@@ -167,7 +167,7 @@ func _shoot() -> void:
 	var b: Battle = await _new(int(args.get("hero", "0")), int(args.get("seed", "7")))
 	# base at the start: the Dawn plateau, fountain and core
 	_advance(b, 30 * 24)
-	_look(b, SimBridge.fountain(0).lerp(Vector2(2400, 2400), 0.18), 1.3)
+	_look(b, SimBridge.fountain(0).lerp(Vector2(2400, 2400), 0.18), 1.1)
 	await _wait(1.5)
 	await _snap("01_base")
 	# first lane clash, ~1:10
@@ -215,14 +215,14 @@ func _shoot() -> void:
 		for p: Vector2 in group:
 			sum += p
 		bc = mid.lerp(sum / group.size(), 0.7)
-	_look(b, bc, 0.9)
+	_look(b, bc, 0.85)
 	await _wait(1.2)
 	await _snap("10_midbridge")
 	# tower dive
 	if _until(b, func(bb): return _tower_on_hero(bb) >= 0, 900.0, 6):
 		var t := _tower_on_hero(b)
 		var tgt := int(b.cur[t * Defs.U_STRIDE + Defs.U_TGT])
-		_look(b, _pos(b, t).lerp(_pos(b, tgt), 0.5), 1.05)
+		_look(b, _pos(b, t).lerp(_pos(b, tgt), 0.5), 0.95)
 		await _wait(0.9)
 		await _snap("06_tower_dive")
 	# teamfight: hold out for six heroes, settle for four late in the game
@@ -236,7 +236,7 @@ func _shoot() -> void:
 		var c := Vector2.ZERO
 		for i in g:
 			c += _pos(b, i)
-		_look(b, c / g.size(), 1.15)
+		_look(b, c / g.size(), 1.0)
 		for k in 4:
 			await _wait(0.5)
 			var g2 := _heroes_fighting(b)
@@ -244,7 +244,7 @@ func _shoot() -> void:
 				c = Vector2.ZERO
 				for i in g2:
 					c += _pos(b, i)
-				_look(b, c / g2.size(), 1.15)
+				_look(b, c / g2.size(), 1.0)
 		await _snap("07_teamfight")
 	# assault on a base: a core under attack
 	var core_hit := func(bb: Battle) -> bool:
@@ -259,7 +259,7 @@ func _shoot() -> void:
 		for i in range(10, n):
 			var o := i * Defs.U_STRIDE
 			if int(b.cur[o + Defs.U_KIND]) == Defs.K_CORE and b.cur[o + Defs.U_HP] < b.cur[o + Defs.U_MHP] * 0.9:
-				_look(b, _pos(b, i).lerp(_hotspot(b), 0.4), 1.25)
+				_look(b, _pos(b, i).lerp(_hotspot(b), 0.4), 1.1)
 				break
 		await _wait(1.5)
 		await _snap("08_base_assault")
@@ -317,7 +317,7 @@ func _fps() -> void:
 		var c := Vector2.ZERO
 		for i in g:
 			c += _pos(b, i)
-		_look(b, c / g.size(), 1.15)
+		_look(b, c / g.size(), 1.0)
 		await _wait(1.0)
 		var tf := await _measure(6.0)
 		print("FPS teamfight %dx%d: avg %.1f fps (%.2f ms), 1%% low %.1f fps" % [size.x, size.y, tf["fps"], tf["ms"], tf["low1"]])
@@ -335,6 +335,17 @@ func _ablate(b: Battle) -> void:
 			await get_tree().process_frame
 			acc += RenderingServer.viewport_get_measured_render_time_gpu(vp_rid)
 		return acc / 20.0
+	var msaa := get_viewport().msaa_3d
+	# the framing before round 1 (vertical FOV 40, 26 m back), at the same focus and pitch
+	var old_cam := Camera3D.new()
+	b.add_child(old_cam)
+	old_cam.fov = 40.0
+	old_cam.far = b.rig.cam.far
+	var cam_xf := b.rig.cam.global_transform
+	var foc := cam_xf.origin - cam_xf.basis.z * CameraRig.DIST * b.rig.zoom
+	var pitch := CameraRig.pitch_at(b.rig.zoom)
+	old_cam.global_transform = Transform3D(Basis(), foc + Vector3(0, sin(pitch), cos(pitch)) * 26.0 * b.rig.zoom).looking_at(foc, Vector3.UP)
+	b.rig.cam.make_current()
 	print("ABLATE base gpu %.2f ms" % await gpu.call())
 	var groups := {}
 	for c in w.get_children():
@@ -349,7 +360,18 @@ func _ablate(b: Battle) -> void:
 		["ssao", func(on): e.ssao_enabled = on],
 		["glow", func(on): e.glow_enabled = on],
 		["fog", func(on): e.fog_enabled = on],
-		["msaa", func(on): get_viewport().msaa_3d = Viewport.MSAA_2X if on else Viewport.MSAA_DISABLED],
+		["msaa", func(on): get_viewport().msaa_3d = msaa if on else Viewport.MSAA_DISABLED],
+		["health bars", func(on): b.overlay.visible = on],
+		["hud", func(on): b.hud.visible = on],
+		["landmarks and props", func(on):
+			for c in w.get_children():
+				if c is Node3D and not (c is MultiMeshInstance3D) and c != w.terrain and c != w.water and c != w.sun:
+					(c as Node3D).visible = on],
+		["new framing (old: fov 40, 26 m)", func(on):
+			if on:
+				b.rig.cam.make_current()
+			else:
+				old_cam.make_current()],
 		["water", func(on): w.water.visible = on],
 		["terrain", func(on): w.terrain.visible = on],
 		["terrain shadow casting", func(on): w.terrain.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if on else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF],
@@ -416,7 +438,7 @@ func _hitch() -> void:
 				for i in g:
 					c += _pos(b, i)
 				centre = c / g.size()
-				_look(b, centre, 1.15)
+				_look(b, centre, 1.0)
 			track.call()
 			# the jump spawns a whole board of views at once: let that settle unrecorded
 			await _wait(1.5)
@@ -431,7 +453,7 @@ func _hitch() -> void:
 		for l in lines:
 			f.store_line(l)
 		f.store_line("")
-		f.store_line("frame, game clock, frame time, process and render CPU of the previous frame, GPU, sim ticks, views spawned, models instantiated, cues, node delta, pipeline compiles | script ms by section (>= 1 ms)")
+		f.store_line("frame, game clock, frame time, main-thread CPU time in the frame, process and render CPU of the previous frame, GPU, sim ticks, views spawned, models instantiated, cues, node delta, pipeline compiles | script ms by section, wall/CPU (>= 1 ms wall)")
 		for r in runs:
 			f.store_line("-- %s" % r[0])
 			for s in r[1]["spikes"]:
@@ -446,6 +468,16 @@ func _record(b: Battle, seconds: float, track: Callable) -> Dictionary:
 	var frames := PackedFloat32Array()
 	var spikes: Array[String] = []
 	var causes := {}
+	# worst time per script section over the whole run, and frames with any section > 4 ms
+	var section_max := {}
+	var cpu_max := {}
+	var over4 := 0
+	var over4_cpu := 0
+	# frames over 33 ms whose main thread ran on a CPU for under 60% of the frame, with
+	# the GPU under 25 ms: the OS parked the thread (machine load), not the game's work
+	var preempted := 0
+	var has_cpu := Perf.has_cpu()
+	var cpu_prev := SimBridge.thread_cpu_usec()
 	var clock0 := b.bridge.time()
 	var start := Time.get_ticks_usec()
 	var t_prev := start
@@ -457,6 +489,9 @@ func _record(b: Battle, seconds: float, track: Callable) -> Dictionary:
 		var now := Time.get_ticks_usec()
 		var ms := (now - t_prev) / 1000.0
 		t_prev = now
+		var cpu_now := SimBridge.thread_cpu_usec()
+		var cpu_ms := (cpu_now - cpu_prev) / 1000.0
+		cpu_prev = cpu_now
 		var p := Perf.take()
 		var pc := _pipelines()
 		var nodes := int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
@@ -473,20 +508,42 @@ func _record(b: Battle, seconds: float, track: Callable) -> Dictionary:
 		frames.append(ms)
 		if track.is_valid() and frames.size() % 15 == 0:
 			track.call()
-		if ms > 25.0:
-			var us: Dictionary = p["usec"]
+		var us: Dictionary = p["usec"]
+		var cu: Dictionary = p["cpu"]
+		var heavy := false
+		var heavy_cpu := false
+		for k: String in us:
+			var v := int(us[k])
+			var c := int(cu.get(k, 0))
+			if v > int(section_max.get(k, 0)):
+				section_max[k] = v
+			if c > int(cpu_max.get(k, 0)):
+				cpu_max[k] = c
+			# top-level script sections (the sim tick is Rust, sub-sections hold a "/" or ":")
+			var top := k != "sim" and not ("/" in k or ":" in k)
+			heavy = heavy or (top and v > 4000)
+			heavy_cpu = heavy_cpu or (top and c > 4000)
+		over4 += int(heavy)
+		over4_cpu += int(heavy_cpu)
+		var gpu_now := RenderingServer.viewport_get_measured_render_time_gpu(vp_rid)
+		var parked := has_cpu and ms > 33.3 and cpu_ms < ms * 0.6 and gpu_now < 25.0
+		preempted += int(parked)
+		if ms > 25.0 or heavy:
 			var parts := []
 			var script_us := 0
-			for k in ["sim", "cues", "units", "spawn", "fx", "hud", "bars"]:
-				var v := int(us.get(k, 0))
-				script_us += v if k != "spawn" else 0
+			for k in ["cues", "units", "fx", "hud", "bars"]:
+				script_us += int(us.get(k, 0))
+			var keys := us.keys()
+			keys.sort_custom(func(a, b): return int(us[a]) > int(us[b]))
+			for k: String in keys:
+				var v := int(us[k])
 				if v >= 1000:
-					parts.append("%s %.1f" % [k, v / 1000.0])
+					parts.append("%s %.1f/%.1f" % [k, v / 1000.0, int(cu.get(k, 0)) / 1000.0])
 			var gpu := RenderingServer.viewport_get_measured_render_time_gpu(vp_rid)
 			var rcpu := RenderingServer.viewport_get_measured_render_time_cpu(vp_rid) + RenderingServer.get_frame_setup_time_cpu()
 			var proc := Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0
-			spikes.append("%6d  %s  %6.1f ms  process %5.1f  render-cpu %5.1f  gpu %5.1f  draws %4d  prims %4dk  ticks %d  views %2d  models %2d  cues %3d  nodes %+4d  pipelines %+d %s | %s" % [
-				frames.size(), Defs.clock(b.bridge.time()), ms, proc, rcpu, gpu,
+			spikes.append("%6d  %s  %6.1f ms  main-thread cpu %5.1f  process %5.1f  render-cpu %5.1f  gpu %5.1f  draws %4d  prims %4dk  ticks %d  views %2d  models %2d  cues %3d  nodes %+4d  pipelines %+d %s | %s" % [
+				frames.size(), Defs.clock(b.bridge.time()), ms, cpu_ms, proc, rcpu, gpu,
 				Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
 				Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME) / 1000,
 				p["ticks"], p["views"], p["models"], p["cues"],
@@ -496,11 +553,14 @@ func _record(b: Battle, seconds: float, track: Callable) -> Dictionary:
 			if int(p["models"]) > 0: tags.append("model instantiate")
 			if int(p["ticks"]) > 2: tags.append("sim catch-up")
 			if script_us > 8000: tags.append("script > 8 ms")
+			if parked: tags.append("OS preemption")
 			if tags.is_empty(): tags.append("other (render/OS)")
 			for t in tags:
 				causes[t] = int(causes.get(t, 0)) + 1
 	return {"frames": frames, "spikes": spikes, "causes": causes, "clock0": clock0,
-		"clock1": b.bridge.time(), "seconds": (Time.get_ticks_usec() - start) / 1000000.0}
+		"clock1": b.bridge.time(), "seconds": (Time.get_ticks_usec() - start) / 1000000.0,
+		"section_max": section_max, "over4": over4, "cpu_max": cpu_max, "over4_cpu": over4_cpu,
+		"preempted": preempted, "has_cpu": has_cpu}
 
 func _hitch_summary(label: String, r: Dictionary) -> Array[String]:
 	var frames: PackedFloat32Array = r["frames"]
@@ -519,11 +579,31 @@ func _hitch_summary(label: String, r: Dictionary) -> Array[String]:
 	lines.append("HITCH %s frame ms: p50 %.1f  p90 %.1f  p99 %.1f  max %.1f  avg fps %.1f" % [label, _pct(sorted, 0.5), _pct(sorted, 0.9),
 		_pct(sorted, 0.99), sorted[sorted.size() - 1] if not sorted.is_empty() else 0.0, frames.size() / maxf(total_s, 0.001)])
 	lines.append("HITCH %s frames over 33 ms: %d, over 20 ms: %d" % [label, over33, over20])
+	if r["has_cpu"]:
+		lines.append("HITCH %s frames over 33 ms with the main thread parked by the OS (on a CPU under 60%% of the frame, GPU under 25 ms): %d" % [label, r["preempted"]])
 	var cl := []
 	var causes: Dictionary = r["causes"]
 	for k in causes:
 		cl.append("%s %d" % [k, causes[k]])
 	lines.append("HITCH %s spike causes (frames over 25 ms, tags overlap): %s" % [label, ", ".join(cl) if not cl.is_empty() else "none"])
+	var smax: Dictionary = r["section_max"]
+	var top := []
+	for k: String in ["sim", "cues", "units", "fx", "hud", "bars"]:
+		top.append("%s %.1f" % [k, int(smax.get(k, 0)) / 1000.0])
+	lines.append("HITCH %s worst ms per section in any frame (wall): %s; frames with a script section over 4 ms: %d" % [label, ", ".join(top), r["over4"]])
+	if r["has_cpu"]:
+		var cmax: Dictionary = r["cpu_max"]
+		var ctop := []
+		for k: String in ["sim", "cues", "units", "fx", "hud", "bars"]:
+			ctop.append("%s %.1f" % [k, int(cmax.get(k, 0)) / 1000.0])
+		lines.append("HITCH %s worst ms per section in any frame (main-thread CPU): %s; frames with a script section over 4 ms of CPU: %d" % [label, ", ".join(ctop), r["over4_cpu"]])
+	var subs := []
+	var keys := smax.keys()
+	keys.sort_custom(func(a, b): return int(smax[a]) > int(smax[b]))
+	for k: String in keys:
+		if ("/" in k or ":" in k) and int(smax[k]) >= 500 and subs.size() < 12:
+			subs.append("%s %.1f" % [k, int(smax[k]) / 1000.0])
+	lines.append("HITCH %s worst sub-sections (ms): %s" % [label, ", ".join(subs) if not subs.is_empty() else "none over 0.5"])
 	return lines
 
 # ------------------------------------------------------------------ smoke

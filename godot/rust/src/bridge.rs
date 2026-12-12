@@ -79,8 +79,15 @@ impl SimBridge {
         vec2(x, y).clamp(Vec2::ZERO, Vec2::splat(SIZE))
     }
 
-    /// Gather cues and freshly spawned effects produced by the step just taken.
-    fn harvest(&mut self) {
+    /// Gather cues and freshly spawned effects.
+    ///
+    /// After a tick (`fresh_from` None) an effect is new when its life is untouched
+    /// (life == duration): `Game::substep` ages every effect first, then the tick's casts,
+    /// landings and deaths spawn theirs. A player order is applied at once, between ticks,
+    /// so the effect it spawns would already be aged when the next tick is harvested; the
+    /// order methods (`cast`) harvest right away instead, taking the effects pushed since
+    /// index `fresh_from`. The next tick ages those, so nothing is reported twice.
+    fn harvest(&mut self, fresh_from: Option<usize>) {
         let g = self.g.as_ref().unwrap();
         // casts and spell landings this tick: (cue position, caster, slot, is_cast)
         let mut casts: Vec<(Vec2, usize, usize, bool)> = vec![];
@@ -100,9 +107,12 @@ impl SimBridge {
             Kind::Hero(h) => h as f32,
             _ => -1.,
         };
-        // An effect is new when its life is untouched (life == duration) after the tick.
-        for e in &g.effects {
-            if e.life < e.duration || (e.kind == 0 && e.radius <= 0.) {
+        for (k, e) in g.effects.iter().enumerate() {
+            let fresh = match fresh_from {
+                Some(first) => k >= first,
+                None => e.life >= e.duration,
+            };
+            if !fresh || (e.kind == 0 && e.radius <= 0.) {
                 continue;
             }
             let mut hero = -1.;
@@ -307,7 +317,7 @@ impl SimBridge {
     #[func]
     fn tick(&mut self) {
         self.game_mut().step(TICK);
-        self.harvest();
+        self.harvest(None);
     }
 
     /// Advance `n` ticks without collecting anything for presentation (fast-forward).
@@ -537,10 +547,15 @@ impl SimBridge {
     fn stop(&mut self) {
         self.game_mut().stop();
     }
+    /// Cast the player's ability `slot` at (x, y). The cue and any effect it spawns are
+    /// collected at once (see `harvest`), so the next `take_spawned` has the cast's visual.
     #[func]
     fn cast(&mut self, slot: i64, x: f32, y: f32) -> bool {
         let p = vec2(x, y);
-        self.game_mut().cast(slot.clamp(0, 3) as usize, p)
+        let first = self.game().effects.len();
+        let ok = self.game_mut().cast(slot.clamp(0, 3) as usize, p);
+        self.harvest(Some(first));
+        ok
     }
     #[func]
     fn learn(&mut self, slot: i64) -> bool {
@@ -679,6 +694,20 @@ impl SimBridge {
         a
     }
 
+    /// Changes whenever the kill feed does, so the HUD rebuilds `events()` only then.
+    #[func]
+    fn event_stamp(&self) -> i64 {
+        use std::hash::{Hash, Hasher};
+        let ev = &self.game().inner.events;
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        ev.len().hash(&mut h);
+        if let Some((t, s)) = ev.last() {
+            t.to_bits().hash(&mut h);
+            s.hash(&mut h);
+        }
+        h.finish() as i64
+    }
+
     /// Damage the player took in the last 8 seconds: [[time, source, amount], ...].
     #[func]
     fn recent_hits(&self) -> VarArray {
@@ -723,6 +752,33 @@ impl SimBridge {
         }
         a
     }
+    /// CPU time the calling thread has used, in microseconds (-1 where unsupported). The
+    /// hitch recorder compares it with wall time to tell script work from OS preemption.
+    #[func]
+    fn thread_cpu_usec() -> i64 {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            #[repr(C)]
+            struct Timespec {
+                sec: i64,
+                nsec: i64,
+            }
+            extern "C" {
+                fn clock_gettime(clock: i32, tp: *mut Timespec) -> i32;
+            }
+            #[cfg(target_os = "macos")]
+            const THREAD_CPU: i32 = 16; // CLOCK_THREAD_CPUTIME_ID
+            #[cfg(target_os = "linux")]
+            const THREAD_CPU: i32 = 3;
+            let mut t = Timespec { sec: 0, nsec: 0 };
+            // SAFETY: clock_gettime only writes the timespec we pass.
+            if unsafe { clock_gettime(THREAD_CPU, &mut t) } == 0 {
+                return t.sec * 1_000_000 + t.nsec / 1000;
+            }
+        }
+        -1
+    }
+
     #[func]
     fn fountain(team: i64) -> Vector2 {
         let p = sim::fountain(team.clamp(0, 1) as usize);

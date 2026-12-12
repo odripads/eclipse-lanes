@@ -1,0 +1,281 @@
+extends SceneTree
+## Headless regression probe for the client and bridge fixes of critic round 1 (findings
+## 1-5). Run it after `sh godot/build.sh`:
+##
+##   godot --headless --path godot -s tools/probe.gd
+##
+## Prints one PROBE line per check and exits non-zero when any check fails.
+##   casts   every player cast reaches take_spawned() at once, tagged, and only once
+##   shop    only an item row buys, and only on a right-click or a double-click
+##   hidden  F_HIDDEN enemies can't be picked, hovered, targeted or seen on the minimap
+##   aim     a unit-target aim at a creep's centre takes that creep; heroes win near ties
+##   camera  650 units all round the hero stay on screen and clear of the HUD at the
+##           default zoom and fully zoomed out, at 16:9 and 16:10
+
+var fails := 0
+
+func _init() -> void:
+	call_deferred("_run")
+
+func _check(name: String, ok: bool, detail: String) -> void:
+	print("PROBE %-7s %s  %s" % [name, "PASS" if ok else "FAIL", detail])
+	if not ok:
+		fails += 1
+
+func _run() -> void:
+	_casts()
+	_shop()
+	_hidden_pick()
+	_aim_and_hidden_target()
+	_camera()
+	print("PROBE done: %d failed" % fails)
+	quit(1 if fails > 0 else 0)
+
+# ------------------------------------------------------------------ 1: player casts
+
+func _casts() -> void:
+	# the critic's trials: [hero, slot], cast at a point in front of the Dawn base
+	for trial in [[0, 0], [1, 0], [2, 0], [4, 1], [7, 2], [8, 2], [9, 1]]:
+		var h: int = trial[0]
+		var slot: int = trial[1]
+		var g := SimBridge.new()
+		g.new_match(h, false, 7)
+		g.learn(slot)
+		var cast := g.cast(slot, 480.0, 4200.0)
+		var now := g.take_spawned()
+		g.tick()
+		var next := g.take_spawned()
+		var dup := 0
+		for k in range(0, next.size(), Defs.E_STRIDE):
+			for j in range(0, now.size(), Defs.E_STRIDE):
+				var same := true
+				for f in [0, 2, 3, 4, 5, 8]:
+					same = same and is_equal_approx(next[k + f], now[j + f])
+				dup += int(same)
+		var n := now.size() / Defs.E_STRIDE
+		var tagged := n > 0 and int(now[9]) == h and int(now[10]) == slot and int(now[11]) == 0
+		_check("casts", cast and n > 0 and tagged and dup == 0,
+			"%s: cast=%s spawned at once=%d first kind=%d hero=%d slot=%d, repeated after the tick=%d" % [
+				SimBridge.spells(h)[slot][0], cast, n, int(now[0]) if n > 0 else -1,
+				int(now[9]) if n > 0 else -9, int(now[10]) if n > 0 else -9, dup])
+
+# ------------------------------------------------------------------ 2: shop clicks
+
+func _click(hud: Hud, at: Vector2, button := MOUSE_BUTTON_LEFT, double := false) -> void:
+	var e := InputEventMouseButton.new()
+	e.button_index = button
+	e.pressed = true
+	e.double_click = double
+	e.position = at
+	e.global_position = at
+	hud._input(e)
+
+func _shop() -> void:
+	var b := Battle.new()
+	b.set_process(false)
+	b.set_process_unhandled_input(false)
+	b.bridge.new_match(8, false, 7)
+	b.bridge.fast_forward(30 * 400)
+	b.shop_items = SimBridge.shop()
+	b.stats = b.bridge.hero_state(0)
+	var hud := Hud.new()
+	hud.set_process(false)
+	hud.battle = b
+	hud.root = Control.new()
+	hud.root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hud.add_child(hud.root)
+	b.hud = hud
+	b.add_child(hud)
+	root.add_child(b)
+	b.toggle_shop()
+	hud.rects = Hud.shop_rects(Vector2(1920, 1080))
+	var panel: Rect2 = hud.rects["shop_panel"]
+	var row := func(i: int) -> Rect2: return hud.rects["shop_row%d" % i]
+	var gold := func() -> int: return int(b.bridge.hero_state(0)["gold"])
+	var g0: int = gold.call()
+	var misses := {
+		"heading": panel.position + Vector2(100, 35),
+		"title bar right": panel.position + Vector2(panel.size.x - 40, 50),
+		"gap between rows": Vector2(row.call(0).get_center().x, row.call(0).end.y + 4),
+		"below the last row": Vector2(panel.get_center().x, panel.end.y - 10),
+	}
+	for what: String in misses:
+		_click(hud, misses[what])
+		_click(hud, misses[what], MOUSE_BUTTON_RIGHT)
+		_click(hud, misses[what], MOUSE_BUTTON_LEFT, true)
+		_check("shop", gold.call() == g0, "left, right and double click on the %s: gold %d -> %d" % [what, g0, gold.call()])
+	_click(hud, row.call(0).get_center())
+	_check("shop", gold.call() == g0 and hud._shop_pick == 0,
+		"single left click on Ember Blade picks the row without buying: gold %d -> %d" % [g0, gold.call()])
+	var cost3 := int(b.shop_items[3][2])
+	_click(hud, row.call(3).get_center(), MOUSE_BUTTON_RIGHT)
+	var g1: int = gold.call()
+	_check("shop", g1 == g0 - cost3, "right click on Swift Boots buys it: gold %d -> %d (cost %d)" % [g0, g1, cost3])
+	var cost2 := int(b.shop_items[2][2])
+	_click(hud, row.call(2).get_center())
+	_click(hud, row.call(2).get_center(), MOUSE_BUTTON_LEFT, true)
+	var g2: int = gold.call()
+	_check("shop", g2 == g1 - cost2, "double click on Focus Prism buys it once: gold %d -> %d (cost %d)" % [g1, g2, cost2])
+	b.free()
+
+# ------------------------------------------------------------------ 3: hidden enemies
+
+func _hidden_pick() -> void:
+	var view := SubViewport.new()
+	view.size = Vector2i(1920, 1080)
+	root.add_child(view)
+	var cam := Camera3D.new()
+	view.add_child(cam)
+	cam.current = true
+	cam.fov = CameraRig.FOV
+	var units := UnitLayer.new()
+	view.add_child(units)
+	var enemy := UnitView.new()
+	enemy.team = 1
+	enemy.alive = true
+	units.add_child(enemy)
+	units.by_index = [null, enemy]
+	var cur := PackedFloat32Array()
+	cur.resize(2 * Defs.U_STRIDE)
+	var b := Defs.U_STRIDE
+	cur[b + Defs.U_TEAM] = 1
+	cur[b + Defs.U_HP] = 123
+	var hero := Vector2(2400, 2400)
+	cam.global_transform = CameraRig.view_at(Defs.w(hero.x, hero.y + CameraRig.FOLLOW_OFFSET), 1.0)
+	enemy.global_position = Defs.w(hero.x + 150, hero.y)
+	var feet := cam.unproject_position(enemy.global_position)
+	var chest := cam.unproject_position(enemy.global_position + Vector3(0, 1.0, 0))
+	for hidden in [false, true]:
+		cur[b + Defs.U_FLAGS] = Defs.F_ALIVE | (Defs.F_HIDDEN if hidden else 0)
+		var at_feet := units.pick(cam, feet, cur, 0)
+		var at_chest := units.pick(cam, chest, cur, 0)
+		var on_map := Hud.minimap_shows(cur, b)
+		if hidden:
+			_check("hidden", at_feet == -1 and at_chest == -1 and not on_map,
+				"F_HIDDEN enemy: pick at feet %d, at chest %d, on minimap %s" % [at_feet, at_chest, on_map])
+		else:
+			_check("hidden", at_feet == 1 and at_chest == 1 and on_map,
+				"same enemy visible (control): pick at feet %d, at chest %d, on minimap %s" % [at_feet, at_chest, on_map])
+	view.free()
+
+# ------------------------------------------------------------------ 4: aim magnetism
+
+func _aim_and_hidden_target() -> void:
+	# Morwen (Q: unit target, 700 reach) on autopilot, as in the critic's probe
+	var g := SimBridge.new()
+	g.new_match(8, false, 7)
+	g.set_autopilot(true)
+	var creep_cases := 0
+	var creep_bad := 0
+	var worst := ""
+	var tie_cases := 0
+	var tie_bad := 0
+	var hidden_cases := 0
+	var hidden_bad := 0
+	var st := Defs.U_STRIDE
+	for it in range(30 * 600):
+		g.tick()
+		g.take_cues()
+		g.take_spawned()
+		if it % 15 != 0:
+			continue
+		var u := g.units()
+		if u[Defs.U_HP] <= 0.0:
+			continue
+		var me := Vector2(u[Defs.U_X], u[Defs.U_Y])
+		var n := u.size() / st
+		for j in range(24, n):
+			var o := j * st
+			if u[o + Defs.U_HP] <= 0.0 or int(u[o + Defs.U_TEAM]) != 1 or int(u[o + Defs.U_KIND]) > Defs.K_RANGED:
+				continue
+			var cp := Vector2(u[o + Defs.U_X], u[o + Defs.U_Y])
+			if me.distance_to(cp) > 690.0:
+				continue
+			# only the interesting aims: an enemy hero within 260 of the creep
+			var near_hero := 1e9
+			for h in range(5, 10):
+				var q := h * st
+				if u[q + Defs.U_HP] > 0.0 and int(u[q + Defs.U_FLAGS]) & Defs.F_HIDDEN == 0:
+					near_hero = minf(near_hero, cp.distance_to(Vector2(u[q + Defs.U_X], u[q + Defs.U_Y])))
+			if near_hero > 260.0:
+				continue
+			creep_cases += 1
+			var pick := g.preview_target(0, cp.x, cp.y)
+			var ok := pick == j or (pick >= 5 and pick < 10 and near_hero < 50.0)
+			if not ok:
+				creep_bad += 1
+				if worst == "":
+					worst = " (first miss at %s: picked %d, hero %.0f units off)" % [Defs.clock(g.time()), pick, near_hero]
+		# near tie: aim straight at an enemy hero with an enemy creep close by
+		for h in range(5, 10):
+			var q := h * st
+			if u[q + Defs.U_HP] <= 0.0:
+				continue
+			var hp := Vector2(u[q + Defs.U_X], u[q + Defs.U_Y])
+			if me.distance_to(hp) > 690.0:
+				continue
+			if int(u[q + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0:
+				hidden_cases += 1
+				var pick := g.preview_target(0, hp.x, hp.y)
+				hidden_bad += int(pick == h)
+				continue
+			var creep_near := false
+			for j in range(24, n):
+				var o := j * st
+				if u[o + Defs.U_HP] > 0.0 and int(u[o + Defs.U_TEAM]) == 1 and hp.distance_to(Vector2(u[o + Defs.U_X], u[o + Defs.U_Y])) < 120.0:
+					creep_near = true
+					break
+			if creep_near:
+				tie_cases += 1
+				tie_bad += int(g.preview_target(0, hp.x, hp.y) != h)
+	_check("aim", creep_cases > 0 and creep_bad == 0,
+		"aim at the centre of a creep with an enemy hero within 260: %d of %d took the creep (or a hero under 50 units off)%s" % [creep_cases - creep_bad, creep_cases, worst])
+	_check("aim", tie_cases > 0 and tie_bad == 0,
+		"aim at an enemy hero with an enemy creep within 120: %d of %d took the hero" % [tie_cases - tie_bad, tie_cases])
+	_check("hidden", hidden_bad == 0,
+		"aim at an F_HIDDEN enemy hero in reach: %d of %d aims targeted it (sim preview_target)" % [hidden_bad, hidden_cases])
+
+# ------------------------------------------------------------------ 5: camera framing
+
+func _camera() -> void:
+	for size: Vector2i in [Vector2i(1920, 1080), Vector2i(1920, 1200)]:
+		var view := SubViewport.new()
+		view.size = size
+		root.add_child(view)
+		var cam := Camera3D.new()
+		view.add_child(cam)
+		cam.current = true
+		cam.fov = CameraRig.FOV
+		var vp := Vector2(size)
+		var covered := Hud.covered_rects(vp)
+		var screen := Rect2(Vector2(4, 4), vp - Vector2(8, 8))
+		for z in [CameraRig.ZMIN, 1.0, CameraRig.ZMAX]:
+			var hero := Vector2(2400, 2400)
+			var focus := CameraRig.follow_point(hero, z)
+			cam.global_transform = CameraRig.view_at(Defs.w(focus.x, focus.y), z)
+			var worst := 1e9
+			var worst_dir := ""
+			for k in 32:
+				var a := TAU * k / 32.0
+				var p := hero + Vector2(sin(a), -cos(a)) * 650.0
+				var s := cam.unproject_position(Defs.w(p.x, p.y))
+				# clearance: pixels to the nearest screen edge or HUD panel (negative: hidden)
+				var c := minf(minf(s.x - screen.position.x, screen.end.x - s.x), minf(s.y - screen.position.y, screen.end.y - s.y))
+				for r in covered:
+					if r.has_point(s):
+						c = minf(c, -minf(minf(s.x - r.position.x, r.end.x - s.x), minf(s.y - r.position.y, r.end.y - s.y)))
+					else:
+						c = minf(c, s.distance_to(s.clamp(r.position, r.end)))
+				if c < worst:
+					worst = c
+					worst_dir = "%d°" % roundi(rad_to_deg(a))
+			var hs := cam.unproject_position(Defs.w(hero.x, hero.y))
+			var north := cam.unproject_position(Defs.w(hero.x, hero.y - 650))
+			var south := cam.unproject_position(Defs.w(hero.x, hero.y + 650))
+			var line := "%dx%d zoom %.2f: hero y %.0f, 650 north y %.0f, 650 south y %.0f (console top %.0f); tightest of 32 directions %s, %.0f px clear" % [
+				size.x, size.y, z, hs.y, north.y, south.y, Hud.console_rect(vp).position.y, worst_dir, worst]
+			if z < 1.0:
+				print("PROBE camera info  " + line)
+			else:
+				_check("camera", worst > 0.0, line)
+		view.free()

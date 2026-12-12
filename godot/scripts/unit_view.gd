@@ -446,16 +446,15 @@ func _drive_forge_structure(cur: PackedFloat32Array, b: int, dt: float) -> void:
 ## Status looks beyond the basic four (created on first use): root, silence, channel,
 ## death mark, poison, rage, frenzy, stone skin, venom; invisibility, spin and rage size.
 func _status_more(dt: float) -> void:
-	var col: Color = Defs.SPELL_COLORS[clampi(hero, 0, 9)][3] if hero >= 0 else Defs.GOLD
-	_status("root", flags & Defs.F_ROOT != 0, func() -> Node3D: return Fx.root_vines(height))
-	_status("silence", flags & Defs.F_SILENCE != 0, func() -> Node3D: return Fx.silence_sigil(height))
-	_status("channel", flags & Defs.F_CHANNEL != 0, func() -> Node3D: return Fx.channel_glow(height, col))
-	_status("mark", flags & Defs.F_MARK != 0, func() -> Node3D: return Fx.mark_sigil(height))
-	_status("poison", flags & Defs.F_DOT != 0 and flags & Defs.F_ROOT == 0, func() -> Node3D: return Fx.poison_bubbles(height))
-	_status("rage", flags & Defs.F_RAGE != 0, func() -> Node3D: return Fx.rage_aura(height, true))
-	_status("frenzy", flags & Defs.F_FRENZY != 0 and flags & Defs.F_RAGE == 0, func() -> Node3D: return Fx.rage_aura(height, false))
-	_status("armor", flags & Defs.F_ARMOR != 0, func() -> Node3D: return Fx.stone_skin(height))
-	_status("venom", flags & Defs.F_VENOM != 0, func() -> Node3D: return Fx.venom_drip(height))
+	_status("root", flags & Defs.F_ROOT != 0)
+	_status("silence", flags & Defs.F_SILENCE != 0)
+	_status("channel", flags & Defs.F_CHANNEL != 0)
+	_status("mark", flags & Defs.F_MARK != 0)
+	_status("poison", flags & Defs.F_DOT != 0 and flags & Defs.F_ROOT == 0)
+	_status("rage", flags & Defs.F_RAGE != 0)
+	_status("frenzy", flags & Defs.F_FRENZY != 0 and flags & Defs.F_RAGE == 0)
+	_status("armor", flags & Defs.F_ARMOR != 0)
+	_status("venom", flags & Defs.F_VENOM != 0)
 	if status.has("armor") and status["armor"].visible:
 		status["armor"].rotation.y += dt * 1.6
 	if status.has("silence") and status["silence"].visible:
@@ -484,27 +483,48 @@ func _status_more(dt: float) -> void:
 
 ## Shield bubble, stun stars, haste wisps, slow frost, then the rest (created on first use).
 func _status_visuals(dt: float) -> void:
-	_status("shield", flags & Defs.F_SHIELD != 0, func() -> Node3D: return Fx.shield_bubble(height))
+	_status("shield", flags & Defs.F_SHIELD != 0)
 	_status_more(dt)
-	_status("stun", flags & Defs.F_STUN != 0, func() -> Node3D: return Fx.stun_stars(height))
-	_status("haste", flags & Defs.F_HASTE != 0, func() -> Node3D: return Fx.haste_wisps(height))
-	_status("slow", flags & Defs.F_SLOW != 0, func() -> Node3D: return Fx.slow_frost(height))
+	_status("stun", flags & Defs.F_STUN != 0)
+	_status("haste", flags & Defs.F_HASTE != 0)
+	_status("slow", flags & Defs.F_SLOW != 0)
 	if status.has("stun") and status["stun"].visible:
 		status["stun"].rotation.y += dt * 4.0
 	if select_ring:
 		select_ring.rotation.y += dt * 0.6
 
-func _status(key: String, on: bool, make: Callable) -> void:
+## Show or hide one status look, building it the first time it shows.
+func _status(key: String, on: bool) -> void:
 	if on and not status.has(key):
-		var n: Node3D = make.call()
+		var t0 := Perf.start()
+		var n := _make_status(key)
 		add_child(n)
 		status[key] = n
+		Perf.add_since("units/status:" + key, t0)
 	if status.has(key):
 		var n: Node3D = status[key]
 		if n.visible != on:
 			n.visible = on
 			if n is GPUParticles3D:
 				(n as GPUParticles3D).emitting = on
+
+func _make_status(key: String) -> Node3D:
+	match key:
+		"shield": return Fx.shield_bubble(height)
+		"stun": return Fx.stun_stars(height)
+		"haste": return Fx.haste_wisps(height)
+		"slow": return Fx.slow_frost(height)
+		"root": return Fx.root_vines(height)
+		"silence": return Fx.silence_sigil(height)
+		"channel":
+			var col: Color = Defs.SPELL_COLORS[clampi(hero, 0, 9)][3] if hero >= 0 else Defs.GOLD
+			return Fx.channel_glow(height, col)
+		"mark": return Fx.mark_sigil(height)
+		"poison": return Fx.poison_bubbles(height)
+		"rage": return Fx.rage_aura(height, true)
+		"frenzy": return Fx.rage_aura(height, false)
+		"armor": return Fx.stone_skin(height)
+	return Fx.venom_drip(height)
 
 ## Per-instance transparency on every mesh (materials stay shared).
 func _set_translucent(t: float) -> void:

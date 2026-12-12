@@ -9,8 +9,15 @@ var world: World
 var units: UnitLayer
 var cam_rig: Node
 
+## Projectile views, reused every frame: node, look (index into LOOKS), the frame it was
+## last drawn and the colour last painted on it.
+const LOOKS := ["arrow", "bolt", "orb", "hex"]
 var _proj_nodes: Array[Node3D] = []
-var _proj_total := {}      # src*1000+tgt -> first seen distance (sim units)
+var _proj_look := PackedInt32Array()
+var _proj_stamp := PackedInt32Array()
+var _proj_col := PackedColorArray()
+var _proj_frame := 0
+var _proj_total := {}      # src*1000+tgt -> Vector2(first seen distance, frame last seen)
 var _pools := {}           # preset -> Array[GPUParticles3D]
 var _live: Array = []      # [node, age, life, kind, data]
 var _lock_beam: MeshInstance3D
@@ -30,6 +37,11 @@ var _missiles := {}        # key -> {node, first, seen}
 static var _spark_tex: Texture2D
 static var _spark_mats := {}
 static var _tex_cache := {}
+## Shared, never-mutated resources, so effects built mid-match only create nodes:
+## the particle fade ramp, spark quads, status-visual meshes, materials and motes.
+static var _ramp_tex: GradientTexture1D
+static var _quads := {}
+static var _res := {}
 
 # ------------------------------------------------------------------ static helpers
 
@@ -64,11 +76,35 @@ static func glow_material(color := Color.WHITE, billboard := true) -> StandardMa
 	_spark_mats[key] = m
 	return m
 
+## A glowing billboard quad (shared: callers must not modify it).
 static func spark_mesh(size: float, color := Color.WHITE) -> QuadMesh:
-	var q := QuadMesh.new()
-	q.size = Vector2(size, size)
-	q.material = glow_material(color)
+	var key := "%.3f|%s" % [size, color.to_html()]
+	var q: QuadMesh = _quads.get(key)
+	if q == null:
+		q = QuadMesh.new()
+		q.size = Vector2(size, size)
+		q.material = glow_material(color)
+		_quads[key] = q
 	return q
+
+## A cached resource built once by `make` (meshes and materials nobody mutates).
+static func _shared(key: String, make: Callable) -> Resource:
+	var r: Resource = _res.get(key)
+	if r == null:
+		r = make.call()
+		_res[key] = r
+	return r
+
+## The particles' fade ramp: one texture for every emitter.
+static func _ramp() -> GradientTexture1D:
+	if _ramp_tex == null:
+		var g := Gradient.new()
+		g.set_color(0, Color(1, 1, 1, 1))
+		g.add_point(0.6, Color(1, 1, 1, 0.8))
+		g.set_color(g.get_point_count() - 1, Color(1, 1, 1, 0))
+		_ramp_tex = GradientTexture1D.new()
+		_ramp_tex.gradient = g
+	return _ramp_tex
 
 static func emissive(color: Color, energy := 3.0, alpha := 1.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -135,13 +171,16 @@ static func decal(kind: String, size: Vector2, color: Color) -> Decal:
 
 static func shield_bubble(h: float) -> Node3D:
 	var m := MeshInstance3D.new()
-	var s := SphereMesh.new()
-	s.radius = h * 0.62
-	s.height = h * 1.24
-	m.mesh = s
-	var mat := ShaderMaterial.new()
-	mat.shader = load("res://shaders/bubble.gdshader")
-	m.material_override = mat
+	m.mesh = _shared("bubble_mesh", func() -> Resource:
+		var s := SphereMesh.new()
+		s.radius = 0.62
+		s.height = 1.24
+		return s)
+	m.scale = Vector3.ONE * h
+	m.material_override = _shared("bubble_mat", func() -> Resource:
+		var mat := ShaderMaterial.new()
+		mat.shader = load("res://shaders/bubble.gdshader")
+		return mat)
 	m.position.y = h * 0.5
 	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return m
@@ -178,18 +217,21 @@ static func slow_frost(h: float) -> Node3D:
 
 ## Looping status motes: particles drifting around a unit (local to it).
 static func _motes(color: Color, amount: int, life: float, size: float, radius: float, up: float) -> GPUParticles3D:
-	var p := _particles(color, amount, life, size)
+	# status motes never change after they are made: share the process material
+	var key := "motes|%s|%.2f|%.2f" % [color.to_html(), radius, up]
+	var p := _emitter(amount, life, size, _shared(key, func() -> Resource:
+		var pm := _process_material(color)
+		pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+		pm.emission_sphere_radius = radius
+		pm.direction = Vector3.UP
+		pm.spread = 25.0
+		pm.initial_velocity_min = up * 0.5
+		pm.initial_velocity_max = up
+		pm.gravity = Vector3.ZERO
+		return pm))
 	p.one_shot = false
 	p.explosiveness = 0.0
 	p.local_coords = true
-	var pm := p.process_material as ParticleProcessMaterial
-	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
-	pm.emission_sphere_radius = radius
-	pm.direction = Vector3.UP
-	pm.spread = 25.0
-	pm.initial_velocity_min = up * 0.5
-	pm.initial_velocity_max = up
-	pm.gravity = Vector3.ZERO
 	p.emitting = true
 	return p
 
@@ -198,19 +240,23 @@ static func root_vines(h: float) -> Node3D:
 	var root := Node3D.new()
 	var ring := decal("ring", Vector2(1.9, 1.9), Color(Defs.ROOT_C, 0.95))
 	root.add_child(ring)
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.28, 0.45, 0.18)
-	mat.emission_enabled = true
-	mat.emission = Defs.ROOT_C
-	mat.emission_energy_multiplier = 0.35
-	mat.roughness = 0.9
+	var mat := _shared("vine_mat", func() -> Resource:
+		var m := StandardMaterial3D.new()
+		m.albedo_color = Color(0.28, 0.45, 0.18)
+		m.emission_enabled = true
+		m.emission = Defs.ROOT_C
+		m.emission_energy_multiplier = 0.35
+		m.roughness = 0.9
+		return m)
 	for k in 7:
 		var thorn := MeshInstance3D.new()
-		var c := CylinderMesh.new()
-		c.top_radius = 0.0
-		c.bottom_radius = 0.09
-		c.height = 0.55 + 0.25 * (k % 3)
-		c.radial_segments = 5
+		var c: CylinderMesh = _shared("thorn%d" % (k % 3), func() -> Resource:
+			var cm := CylinderMesh.new()
+			cm.top_radius = 0.0
+			cm.bottom_radius = 0.09
+			cm.height = 0.55 + 0.25 * (k % 3)
+			cm.radial_segments = 5
+			return cm)
 		thorn.mesh = c
 		thorn.material_override = mat
 		var a := TAU * k / 7.0
@@ -226,19 +272,21 @@ static func silence_sigil(h: float) -> Node3D:
 	var root := Node3D.new()
 	root.position.y = h + 0.5
 	var torus := MeshInstance3D.new()
-	var t := TorusMesh.new()
-	t.inner_radius = 0.3
-	t.outer_radius = 0.38
-	t.rings = 6
-	t.ring_segments = 16
-	torus.mesh = t
-	torus.material_override = emissive(Defs.SILENCE_C, 3.0, 0.9)
+	torus.mesh = _shared("sigil_torus", func() -> Resource:
+		var t := TorusMesh.new()
+		t.inner_radius = 0.3
+		t.outer_radius = 0.38
+		t.rings = 6
+		t.ring_segments = 16
+		return t)
+	torus.material_override = _shared("sigil_mat", func() -> Resource: return emissive(Defs.SILENCE_C, 3.0, 0.9))
 	torus.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(torus)
 	var bar := MeshInstance3D.new()
-	var b := BoxMesh.new()
-	b.size = Vector3(0.62, 0.05, 0.08)
-	bar.mesh = b
+	bar.mesh = _shared("sigil_bar", func() -> Resource:
+		var b := BoxMesh.new()
+		b.size = Vector3(0.62, 0.05, 0.08)
+		return b)
 	bar.material_override = torus.material_override
 	bar.rotation.y = PI * 0.25
 	root.add_child(bar)
@@ -289,16 +337,20 @@ static func rage_aura(h: float, strong: bool) -> Node3D:
 static func stone_skin(h: float) -> Node3D:
 	var root := Node3D.new()
 	root.position.y = h * 0.45
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Defs.STONE_C.darkened(0.2)
-	mat.emission_enabled = true
-	mat.emission = Color(1.0, 0.7, 0.3)
-	mat.emission_energy_multiplier = 0.25
-	mat.roughness = 0.95
+	var mat := _shared("stone_mat", func() -> Resource:
+		var m := StandardMaterial3D.new()
+		m.albedo_color = Defs.STONE_C.darkened(0.2)
+		m.emission_enabled = true
+		m.emission = Color(1.0, 0.7, 0.3)
+		m.emission_energy_multiplier = 0.25
+		m.roughness = 0.95
+		return m)
+	var bm := _shared("stone_box", func() -> Resource:
+		var b := BoxMesh.new()
+		b.size = Vector3(0.28, 0.2, 0.18)
+		return b)
 	for k in 5:
 		var rock := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = Vector3(0.28, 0.2, 0.18)
 		rock.mesh = bm
 		rock.material_override = mat
 		var a := TAU * k / 5.0
@@ -313,7 +365,11 @@ static func venom_drip(h: float) -> Node3D:
 	p.position.y = h * 0.5
 	return p
 
+## A one-shot spark burst of `color` (its process material is its own: callers may tune it).
 static func _particles(color: Color, amount: int, life: float, size: float) -> GPUParticles3D:
+	return _emitter(amount, life, size, _process_material(color))
+
+static func _emitter(amount: int, life: float, size: float, pm: Material) -> GPUParticles3D:
 	var p := GPUParticles3D.new()
 	p.amount = amount
 	p.lifetime = life
@@ -322,6 +378,11 @@ static func _particles(color: Color, amount: int, life: float, size: float) -> G
 	p.local_coords = false
 	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	p.visibility_aabb = AABB(Vector3(-8, -4, -8), Vector3(16, 14, 16))
+	p.process_material = pm
+	p.draw_pass_1 = spark_mesh(size)
+	return p
+
+static func _process_material(color: Color) -> ParticleProcessMaterial:
 	var pm := ParticleProcessMaterial.new()
 	pm.direction = Vector3.UP
 	pm.spread = 180.0
@@ -332,17 +393,9 @@ static func _particles(color: Color, amount: int, life: float, size: float) -> G
 	pm.damping_max = 3.0
 	pm.scale_min = 0.6
 	pm.scale_max = 1.2
-	var g := Gradient.new()
-	g.set_color(0, Color(1, 1, 1, 1))
-	g.add_point(0.6, Color(1, 1, 1, 0.8))
-	g.set_color(g.get_point_count() - 1, Color(1, 1, 1, 0))
-	var ramp := GradientTexture1D.new()
-	ramp.gradient = g
-	pm.color_ramp = ramp
+	pm.color_ramp = _ramp()
 	pm.color = color
-	p.process_material = pm
-	p.draw_pass_1 = spark_mesh(size)
-	return p
+	return pm
 
 # ------------------------------------------------------------------ setup
 
@@ -442,10 +495,18 @@ func clear_transient() -> void:
 # ------------------------------------------------------------------ per frame
 
 func update(dt: float, proj: PackedFloat32Array, alpha: float, cur: PackedFloat32Array, bridge: SimBridge, show_range: bool) -> void:
+	var t := Perf.start()
 	_draw_projectiles(proj, alpha)
+	Perf.add_since("fx/projectiles", t)
+	t = Perf.start()
 	_draw_zones(bridge.zones(), cur, alpha, dt)
+	Perf.add_since("fx/zones", t)
+	t = Perf.start()
 	_draw_missiles(bridge.missiles(), alpha, dt)
+	Perf.add_since("fx/missiles", t)
+	t = Perf.start()
 	_tick_live(dt)
+	Perf.add_since("fx/live", t)
 	_draw_lock(cur, bridge)
 	_draw_ranges(cur, show_range)
 	_click_t += dt
@@ -462,16 +523,6 @@ func click_marker(at: Vector3, attack: bool) -> void:
 	_click.position = at
 	_click.modulate = Defs.TEAM[1] if attack else Color(0.6, 1.0, 0.6)
 	_click_t = 0.0
-
-func _proj_look(kind: int, hero: int, team: int) -> String:
-	match kind:
-		Defs.K_TOWER, Defs.K_CORE: return "bolt"
-		Defs.K_RANGED: return "arrow" if team == 0 else "hex"
-		Defs.K_HERO:
-			if hero == 0 or hero == 6 or hero == 9:
-				return "arrow"
-			return "orb"
-	return "orb"
 
 func _make_proj(look: String) -> Node3D:
 	var root := Node3D.new()
@@ -541,15 +592,15 @@ func _color_for(look: String, kind: int, hero: int, team: int) -> Color:
 	return Color(1, 0.95, 0.8)
 
 func _draw_projectiles(proj: PackedFloat32Array, alpha: float) -> void:
+	_proj_frame += 1
+	var frame := _proj_frame
 	var n := proj.size() / Defs.P_STRIDE
-	var used := {}
-	var seen := {}
 	for i in n:
 		var b := i * Defs.P_STRIDE
 		var kind := int(proj[b + 5])
 		var hero := int(proj[b + 6])
 		var team := int(proj[b + 4])
-		var look := _proj_look(kind, hero, team)
+		var look := _proj_look_of(kind, hero, team)
 		var pos := Vector2(proj[b], proj[b + 1])
 		var tgt := Vector2(proj[b + 2], proj[b + 3])
 		var speed := proj[b + 7]
@@ -560,11 +611,13 @@ func _draw_projectiles(proj: PackedFloat32Array, alpha: float) -> void:
 		pos -= dir * speed * Defs.TICK * (1.0 - alpha)
 		dist = pos.distance_to(tgt)
 		var key := int(proj[b + 8]) * 1000 + int(proj[b + 9])
-		seen[key] = true
-		if not _proj_total.has(key):
-			_proj_total[key] = maxf(dist, 1.0)
-		var total: float = _proj_total[key]
-		var k := clampf(1.0 - pos.distance_to(tgt) / total, 0.0, 1.0)
+		var tot: Vector2 = _proj_total.get(key, Vector2(-1.0, -9.0))
+		if tot.y < frame - 1:
+			tot.x = maxf(dist, 1.0)  # a new shot (this pair was not in flight last frame)
+		tot.y = frame
+		_proj_total[key] = tot
+		var total := tot.x
+		var k := clampf(1.0 - dist / total, 0.0, 1.0)
 		var src_v := units.view(int(proj[b + 8]))
 		var tgt_v := units.view(int(proj[b + 9]))
 		var h0 := 1.6
@@ -575,45 +628,70 @@ func _draw_projectiles(proj: PackedFloat32Array, alpha: float) -> void:
 		elif kind == Defs.K_TOWER or kind == Defs.K_CORE:
 			h0 = 7.0
 		var h1 := tgt_v.height * 0.55 if tgt_v else 1.2
-		var arc := sin(k * PI) * minf(total * S * 0.08, 1.5) if look == "arrow" else 0.0
-		var ground := world.height(pos.x, pos.y)
-		var y := ground + lerpf(h0, h1, k) + arc
-		var node: Node3D = null
-		for c in _proj_nodes:
-			if not used.has(c) and c.get_meta("look") == look:
-				node = c
+		var arc := sin(k * PI) * minf(total * S * 0.08, 1.5) if look == 0 else 0.0
+		var y := world.height(pos.x, pos.y) + lerpf(h0, h1, k) + arc
+		var idx := -1
+		for c in _proj_nodes.size():
+			if _proj_look[c] == look and _proj_stamp[c] != frame:
+				idx = c
 				break
-		if node == null:
-			node = _make_proj(look)
-			_proj_nodes.append(node)
-		used[node] = true
+		if idx < 0:
+			var t0 := Perf.start()
+			_proj_nodes.append(_make_proj(LOOKS[look]))
+			_proj_look.append(look)
+			_proj_stamp.append(0)
+			_proj_col.append(Color(-1, -1, -1))
+			idx = _proj_nodes.size() - 1
+			Perf.add_since("new:projectile", t0)
+		_proj_stamp[idx] = frame
+		var node := _proj_nodes[idx]
 		node.visible = true
 		var p3 := Vector3(pos.x * S, y, pos.y * S)
 		var t3 := Vector3(tgt.x * S, world.height(tgt.x, tgt.y) + h1, tgt.y * S)
-		var fwd := (t3 - p3)
+		var fwd := t3 - p3
 		if fwd.length() > 0.01:
 			node.look_at_from_position(p3, p3 - fwd.normalized(), Vector3.UP)
 		else:
 			node.position = p3
-		var col := _color_for(look, kind, hero, team)
-		for nm in ["Core", "Halo", "Trail"]:
-			var mi := node.get_node_or_null(nm) as MeshInstance3D
-			if mi:
-				if nm == "Trail" and look != "arrow":
-					mi.material_override = emissive(col, 2.5, 0.45) if mi.material_override == null else mi.material_override
-					(mi.material_override as StandardMaterial3D).albedo_color = Color(col, 0.45)
-					(mi.material_override as StandardMaterial3D).emission = col
-				elif nm != "Trail":
-					mi.material_override = glow_material(col.lightened(0.5) if nm == "Core" else Color(col, 0.6))
-		var l := node.get_node_or_null("Light") as OmniLight3D
-		if l:
-			l.light_color = col
-	for c in _proj_nodes:
-		if not used.has(c):
-			c.visible = false
-	for key in _proj_total.keys():
-		if not seen.has(key):
-			_proj_total.erase(key)
+		var col := _color_for(LOOKS[look], kind, hero, team)
+		if _proj_col[idx] != col:
+			_proj_col[idx] = col
+			_paint_proj(node, look, col)
+	for c in _proj_nodes.size():
+		if _proj_stamp[c] != frame and _proj_nodes[c].visible:
+			_proj_nodes[c].visible = false
+	if frame % 60 == 0:
+		for key: int in _proj_total.keys():
+			if (_proj_total[key] as Vector2).y < frame - 2:
+				_proj_total.erase(key)
+
+static func _proj_look_of(kind: int, hero: int, team: int) -> int:
+	match kind:
+		Defs.K_TOWER, Defs.K_CORE:
+			return 1
+		Defs.K_RANGED:
+			return 0 if team == 0 else 3
+		Defs.K_HERO:
+			return 0 if hero == 0 or hero == 6 or hero == 9 else 2
+	return 2
+
+## Colour a projectile view (only when its colour changes, not every frame).
+func _paint_proj(node: Node3D, look: int, col: Color) -> void:
+	var core := node.get_node_or_null("Core") as MeshInstance3D
+	if core:
+		core.material_override = glow_material(col.lightened(0.5))
+	var halo := node.get_node_or_null("Halo") as MeshInstance3D
+	if halo:
+		halo.material_override = glow_material(Color(col, 0.6))
+	var trail := node.get_node_or_null("Trail") as MeshInstance3D
+	if trail and look != 0:
+		if trail.material_override == null:
+			trail.material_override = emissive(col, 2.5, 0.45)
+		(trail.material_override as StandardMaterial3D).albedo_color = Color(col, 0.45)
+		(trail.material_override as StandardMaterial3D).emission = col
+	var l := node.get_node_or_null("Light") as OmniLight3D
+	if l:
+		l.light_color = col
 
 # ------------------------------------------------------------------ bursts
 
@@ -1098,7 +1176,9 @@ func _draw_zones(z: PackedFloat32Array, cur: PackedFloat32Array, alpha: float, d
 		var key := _zone_key(z, b)
 		var kind := int(z[b + 6])
 		if not _zones.has(key):
+			var t0 := Perf.start()
 			_zones[key] = {"node": _make_zone(z, b), "kind": kind, "seen": true, "t": 0.0}
+			Perf.add_since("new:zone%d" % kind, t0)
 		var e: Dictionary = _zones[key]
 		e["seen"] = true
 		e["t"] += dt
@@ -1250,7 +1330,9 @@ func _draw_missiles(m: PackedFloat32Array, alpha: float, dt: float) -> void:
 		var dir := (to - pos).normalized()
 		var draw := pos - dir * m[b + 8] * Defs.TICK * (1.0 - alpha)
 		if not _missiles.has(key):
+			var t0 := Perf.start()
 			_missiles[key] = {"node": _make_missile(int(m[b + 5]), int(m[b + 6]), int(m[b + 7])), "first": pos.distance_to(to) + 1.0, "seen": true}
+			Perf.add_since("new:missile%d" % int(m[b + 5]), t0)
 		var e: Dictionary = _missiles[key]
 		e["seen"] = true
 		var node: Node3D = e["node"]
@@ -1279,11 +1361,12 @@ func _make_missile(kind: int, hero: int, slot: int) -> Node3D:
 	match kind:
 		18:  # boulder: a spinning rock lobbed in an arc
 			var rock := MeshInstance3D.new()
-			rock.mesh = Flora.boulder(2)
-			var mat := StandardMaterial3D.new()
-			mat.albedo_color = Defs.STONE_C.darkened(0.2)
-			mat.roughness = 0.95
-			rock.material_override = mat
+			rock.mesh = _shared("boulder_mesh", func() -> Resource: return Flora.boulder(2))
+			rock.material_override = _shared("boulder_mat", func() -> Resource:
+				var mat := StandardMaterial3D.new()
+				mat.albedo_color = Defs.STONE_C.darkened(0.2)
+				mat.roughness = 0.95
+				return mat)
 			rock.scale = Vector3.ONE * 0.9
 			root.add_child(rock)
 			root.set_meta("lob", 1.0)
@@ -1296,18 +1379,20 @@ func _make_missile(kind: int, hero: int, slot: int) -> Node3D:
 		10:
 			if hero == 9:  # clockwork grenade: a brass ball lobbed high
 				var ball := MeshInstance3D.new()
-				var sph := SphereMesh.new()
-				sph.radius = 0.22
-				sph.height = 0.44
-				ball.mesh = sph
-				var brass := StandardMaterial3D.new()
-				brass.albedo_color = Color(0.8, 0.6, 0.3)
-				brass.metallic = 0.8
-				brass.roughness = 0.35
-				brass.emission_enabled = true
-				brass.emission = Color(1.0, 0.5, 0.2)
-				brass.emission_energy_multiplier = 0.6
-				ball.material_override = brass
+				ball.mesh = _shared("grenade_mesh", func() -> Resource:
+					var sph := SphereMesh.new()
+					sph.radius = 0.22
+					sph.height = 0.44
+					return sph)
+				ball.material_override = _shared("grenade_mat", func() -> Resource:
+					var brass := StandardMaterial3D.new()
+					brass.albedo_color = Color(0.8, 0.6, 0.3)
+					brass.metallic = 0.8
+					brass.roughness = 0.35
+					brass.emission_enabled = true
+					brass.emission = Color(1.0, 0.5, 0.2)
+					brass.emission_energy_multiplier = 0.6
+					return brass)
 				root.add_child(ball)
 				root.set_meta("lob", 1.3)
 				root.set_meta("spin", 12.0)
