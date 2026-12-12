@@ -134,7 +134,13 @@ const PROP_NAMES := ["1H_Crossbow", "2H_Crossbow", "Knife", "Knife_Offhand", "Th
 	"2H_Sword", "Badge_Shield", "Rectangle_Shield", "Round_Shield", "Spike_Shield", "Knight_Helmet",
 	"Skeleton_Mage_Hat", "Skeleton_Warrior_Helmet", "Skeleton_Rogue_Hood"]
 
-## Apply prop visibility, tint and team colour to an instanced placeholder.
+## Dressed materials shared by every instance of the same unit, team and source material,
+## so a creep wave adds no new materials (unit views never mutate them per instance).
+static var _dressed := {}
+
+## Apply prop visibility, tint and team colour to an instanced model. A mesh is team-coloured
+## when its node name (placeholders: the spec's "team" list; forge: "team") or, for forge
+## models, its material's name contains that marker.
 static func dress(root: Node3D, name: String, team: int) -> void:
 	var s := spec(name)
 	var props: Array = s["props"]
@@ -146,21 +152,25 @@ static func dress(root: Node3D, name: String, team: int) -> void:
 		if not s["forge"] and nm in PROP_NAMES and not nm in props:
 			m.visible = false
 			continue
-		var is_team := false
+		var mesh_team := false
 		for t in team_parts:
-			if nm.contains(t):
-				is_team = true
+			if nm.to_lower().contains(String(t).to_lower()):
+				mesh_team = true
 		for si in m.get_surface_override_material_count():
 			var base := m.get_active_material(si)
 			if base == null:
 				continue
-			var mat := base.duplicate() as Material
-			if mat is BaseMaterial3D:
-				var bm := mat as BaseMaterial3D
-				var c := bm.albedo_color * tint
-				if is_team:
-					c = c * Defs.TEAM[team].lerp(Color.WHITE, 0.15) * 1.25
-				bm.albedo_color = c
-				bm.roughness = 0.8
-				bm.metallic_specular = 0.25
-			m.set_surface_override_material(si, mat)
+			var is_team: bool = mesh_team or (s["forge"] and base.resource_name.to_lower().contains("team"))
+			var key := "%s|%d|%d|%d" % [name, team, base.get_instance_id(), int(is_team)]
+			if not _dressed.has(key):
+				var mat := base.duplicate() as Material
+				if mat is BaseMaterial3D:
+					var bm := mat as BaseMaterial3D
+					var c := bm.albedo_color * tint
+					if is_team:
+						c = c * Defs.TEAM[team].lerp(Color.WHITE, 0.15) * 1.25
+					bm.albedo_color = c
+					bm.roughness = 0.8
+					bm.metallic_specular = 0.25
+				_dressed[key] = mat
+			m.set_surface_override_material(si, _dressed[key])

@@ -5,3 +5,4 @@ rust/target/
 # Copied from ../assets by build.sh
 assets/game/
 *.import.tmp
+shots/latest/

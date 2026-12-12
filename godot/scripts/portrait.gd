@@ -16,7 +16,6 @@ func setup(px: Vector2i, full_body: bool) -> void:
 	size = px
 	full = full_body
 	own_world_3d = true
-	world_3d = World3D.new()
 	transparent_bg = true
 	msaa_3d = Viewport.MSAA_4X
 	render_target_update_mode = SubViewport.UPDATE_ALWAYS
