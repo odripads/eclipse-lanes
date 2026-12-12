@@ -164,6 +164,13 @@ func _structure_extras() -> void:
 		fl.position.y = crystal_height()
 		fl.name = "CrystalLight"
 		add_child(fl)
+		if kind == Defs.K_CORE and team == 1:
+			var base_light := OmniLight3D.new()
+			base_light.light_color = Defs.TEAM[team].lightened(0.12)
+			base_light.light_energy = 2.0
+			base_light.omni_range = 7.5
+			base_light.position.y = -crystal_height() + 1.2
+			fl.add_child(base_light)
 		return
 	# a glowing focus crystal that charges with the attack and flares at release
 	crystal = MeshInstance3D.new()

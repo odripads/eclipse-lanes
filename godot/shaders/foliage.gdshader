@@ -9,8 +9,11 @@ uniform vec3 tint : source_color = vec3(1.0);
 // shrubs near the ground).
 uniform float sway_from = 1.2;
 uniform float canopy_from = 2.0;
+uniform bool textured = false;
+uniform sampler2D leaf_albedo : source_color, filter_linear_mipmap, repeat_enable;
 
 varying float hue;
+varying float fade;
 varying vec3 lpos;
 
 void vertex() {
@@ -24,13 +27,21 @@ void vertex() {
 	// leaf flutter on the canopy
 	VERTEX += NORMAL * sin(TIME * 4.0 + phase + VERTEX.y * 3.0) * 0.02 * step(canopy_from - 0.5, VERTEX.y);
 	hue = INSTANCE_CUSTOM.r;
+	fade = INSTANCE_CUSTOM.g;
 	lpos = VERTEX;
 }
 
 void fragment() {
-	vec3 c = COLOR.rgb;
-	float leaf = texture(leaf_noise, lpos.xz * 0.35 + lpos.y * 0.21).r;
 	float canopy = step(canopy_from, lpos.y);
+	if (canopy > 0.5 && fade > 0.0) {
+		vec2 p = floor(FRAGCOORD.xy);
+		float dither = fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+		if (dither < fade) {
+			discard;
+		}
+	}
+	vec3 c = textured ? texture(leaf_albedo, UV).rgb : COLOR.rgb;
+	float leaf = texture(leaf_noise, lpos.xz * 0.35 + lpos.y * 0.21).r;
 	c *= mix(1.0, 0.78 + 0.45 * leaf, canopy);
 	// per-tree hue variety: autumn-gold or deeper green
 	c = mix(c, c * vec3(1.25, 1.05, 0.6), clamp(hue - 0.75, 0.0, 1.0) * 2.0 * canopy);

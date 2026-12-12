@@ -3,6 +3,118 @@ class_name Flora
 ## poplars, boulders, grass tufts and flowers. Colours are baked into vertex colours
 ## (painted light from above, dark undersides); shaders add wind and texture.
 
+class CanopyFade:
+	extends Node
+
+	const CELL_SIZE := 8.0
+	const QUERY_RADIUS := 3.2
+	const FADE_AMOUNT := 0.9
+
+	var world: World
+	var cells := {}
+	var records: Array = []
+	var active := {}
+	var next := {}
+	var last_us := 0
+	var max_us := 0
+
+	func setup(w: World, trees: Array) -> void:
+		world = w
+		process_priority = 10
+		for node in trees:
+			var mm := (node as MultiMeshInstance3D).multimesh
+			var box := mm.mesh.get_aabb()
+			for i in mm.instance_count:
+				var xform := mm.get_instance_transform(i)
+				var width := maxf(box.size.x, box.size.z) * 0.5
+				var radius := width * maxf(xform.basis.x.length(), xform.basis.z.length()) + 0.35
+				var centre := xform.origin + Vector3(0, (box.position.y + box.size.y * 0.65) * xform.basis.y.length(), 0)
+				var id := records.size()
+				records.append([mm, i, centre, radius])
+				var key := _cell(centre)
+				if not cells.has(key):
+					cells[key] = PackedInt32Array()
+				cells[key].append(id)
+
+	func _cell(p: Vector3) -> Vector2i:
+		return Vector2i(floori(p.x / CELL_SIZE), floori(p.z / CELL_SIZE))
+
+	func _clear() -> void:
+		for id in active:
+			var r: Array = records[id]
+			var mm: MultiMesh = r[0]
+			var c := mm.get_instance_custom_data(r[1])
+			c.g = 0.0
+			mm.set_instance_custom_data(r[1], c)
+		active.clear()
+
+	func _process(dt: float) -> void:
+		var started := Time.get_ticks_usec()
+		next.clear()
+		var battle = get_tree().current_scene.get("battle") if get_tree().current_scene else null
+		if battle == null or battle.units == null or battle.rig == null:
+			_clear()
+			return
+		var cam := battle.rig.cam as Camera3D
+		var cam_xz := Vector2(cam.global_position.x, cam.global_position.z)
+		var screen := get_viewport().get_visible_rect().grow(80.0)
+		var views: Array = battle.units.by_index
+		for view: UnitView in views:
+			if not is_instance_valid(view) or not view.alive:
+				continue
+			var player: bool = view.is_player
+			if not player and not view.is_visible_in_tree():
+				continue
+			var feet := (view as Node3D).global_position
+			var unit := feet + Vector3.UP * minf(view.height * 0.55, 1.6)
+			if not player:
+				if cam.is_position_behind(unit) or not screen.has_point(cam.unproject_position(unit)):
+					continue
+			var unit_xz := Vector2(unit.x, unit.z)
+			var ray := unit_xz - cam_xz
+			var ray_len := maxf(ray.length_squared(), 0.001)
+			var lo := _cell(unit - Vector3(QUERY_RADIUS, 0, QUERY_RADIUS))
+			var hi := _cell(unit + Vector3(QUERY_RADIUS, 0, QUERY_RADIUS))
+			for cx in range(lo.x, hi.x + 1):
+				for cz in range(lo.y, hi.y + 1):
+					var key := Vector2i(cx, cz)
+					if not cells.has(key):
+						continue
+					var ids: PackedInt32Array = cells[key]
+					for id in ids:
+						var r: Array = records[id]
+						var centre: Vector3 = r[2]
+						var radius: float = r[3] + (0.8 if player else 0.25)
+						var delta := Vector2(centre.x, centre.z) - unit_xz
+						if delta.length_squared() > radius * radius:
+							continue
+						var t := clampf((Vector2(centre.x, centre.z) - cam_xz).dot(ray) / ray_len, 0.0, 1.0)
+						var ray_y := lerpf(cam.global_position.y, unit.y, t)
+						var between := t > 0.01 and t < 0.995 and absf(ray_y - centre.y) < radius + 1.2
+						if player or between or delta.length_squared() < radius * radius * 0.7:
+							next[id] = true
+		for id in next:
+			_write(id, move_toward(float(active.get(id, 0.0)), FADE_AMOUNT, dt * 7.0))
+		for id in active.keys():
+			if not next.has(id):
+				_write(id, move_toward(float(active[id]), 0.0, dt * 7.0))
+		last_us = Time.get_ticks_usec() - started
+		max_us = maxi(max_us, last_us)
+		Perf.add("canopy", last_us)
+
+	func _write(id: int, amount: float) -> void:
+		var r: Array = records[id]
+		var mm: MultiMesh = r[0]
+		var c := mm.get_instance_custom_data(r[1])
+		if is_equal_approx(c.g, amount):
+			return
+		c.g = amount
+		mm.set_instance_custom_data(r[1], c)
+		if amount > 0.001:
+			active[id] = amount
+		else:
+			active.erase(id)
+
 static func _ico(sub: int) -> Array:
 	var t := (1.0 + sqrt(5.0)) / 2.0
 	var v: Array[Vector3] = []

@@ -10,6 +10,9 @@ const CHUNKS := 8
 ## Trees are authored about 6 m across; the battlefield reads best (lanes and units stay in
 ## view under the 57° camera, as in classic RTS maps) at under half of that.
 const TREE_SCALE := 0.46
+const LANE_TREE_CLEARANCE := 175.0
+const CROSSING_TREE_CLEARANCE := 245.0
+const NEAR_LANE_CANOPY := 0.84
 
 var mg: MapGen
 var terrain: MeshInstance3D
@@ -148,8 +151,9 @@ func _chunk_of(x: float, z: float) -> int:
 ## cast no shadow themselves; the proxy mesh (light, similar silhouette) casts it instead.
 func _multimesh(data: PackedFloat32Array, meshes: Array, mat: Material, shadows: bool,
 		variant_of: Callable, xform_of: Callable, custom := false, vis_end := 0.0, own_material := [],
-		shadow_proxy := {}) -> void:
+		shadow_proxy := {}, variant_materials := {}) -> Array:
 	var buckets := {}
+	var made: Array = []
 	var n := data.size() / 6
 	for i in n:
 		var b := i * 6
@@ -173,7 +177,7 @@ func _multimesh(data: PackedFloat32Array, meshes: Array, mat: Material, shadows:
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
 		if not own_material.has(key % 16):
-			mmi.material_override = mat
+			mmi.material_override = variant_materials.get(key % 16, mat)
 
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if vis_end > 0.0:
@@ -194,6 +198,8 @@ func _multimesh(data: PackedFloat32Array, meshes: Array, mat: Material, shadows:
 			proxy.material_override = mat
 			proxy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 			add_child(proxy)
+		made.append(mmi)
+	return made
 
 func _std_xform(d: PackedFloat32Array, b: int) -> Transform3D:
 	var s := d[b + 3]
@@ -353,9 +359,22 @@ func _build_trees() -> void:
 		meshes.append(forge_pine)
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/foliage.gdshader")
-	mat.set_shader_parameter("leaf_noise", _noise_texture(128, 0.09, 2, 21))
+	var noise := _noise_texture(128, 0.09, 2, 21)
+	mat.set_shader_parameter("leaf_noise", noise)
 	mat.set_shader_parameter("tint", Color(0.78, 0.86, 0.74))
+	var variant_materials := {}
+	if forge_pine:
+		var forge_mat := ShaderMaterial.new()
+		forge_mat.shader = mat.shader
+		forge_mat.set_shader_parameter("leaf_noise", noise)
+		forge_mat.set_shader_parameter("textured", true)
+		var source := forge_pine.surface_get_material(0) as StandardMaterial3D
+		if source:
+			forge_mat.set_shader_parameter("leaf_albedo", source.albedo_texture)
+			forge_mat.set_shader_parameter("tint", source.albedo_color)
+		variant_materials[5] = forge_mat
 	var data := mg.scatter("trees")
+	_open_tree_sightlines(data)
 	var variant := func(v: float, i: int) -> int:
 		if int(v) == 3:
 			return 5 if forge_pine else 2 + (i % 2)
@@ -369,7 +388,41 @@ func _build_trees() -> void:
 		var tall := 0.9 + 0.25 * Flora._hash(b, 5)
 		var basis := Basis(Vector3.UP, d[b + 4]).scaled(Vector3(s, s * tall, s))
 		return Transform3D(basis, Vector3(d[b], d[b + 1] - 0.15, d[b + 2]))
-	_multimesh(data, meshes, mat, true, variant, xform, true, 0.0, [5], {5: meshes[2]})
+	var trees := _multimesh(data, meshes, mat, true, variant, xform, true, 0.0, [], {5: meshes[2]}, variant_materials)
+	var canopy_fade := Flora.CanopyFade.new()
+	add_child(canopy_fade)
+	canopy_fade.setup(self, trees)
+
+func _open_tree_sightlines(data: PackedFloat32Array) -> void:
+	var crossings := MapGen.bridges()
+	for b in range(0, data.size(), 6):
+		var p := Vector2(data[b], data[b + 2]) / S
+		var lane_d := MapGen.lane_distance(p.x, p.y)
+		var crossing_d := INF
+		for c in range(0, crossings.size(), 2):
+			crossing_d = minf(crossing_d, p.distance_to(Vector2(crossings[c], crossings[c + 1])))
+		if lane_d >= 260.0 and crossing_d >= 280.0:
+			continue
+		if lane_d < LANE_TREE_CLEARANCE:
+			var e := 3.0
+			var away := Vector2(
+				MapGen.lane_distance(p.x + e, p.y) - MapGen.lane_distance(p.x - e, p.y),
+				MapGen.lane_distance(p.x, p.y + e) - MapGen.lane_distance(p.x, p.y - e))
+			if away.length_squared() > 0.001:
+				p += away.normalized() * (LANE_TREE_CLEARANCE - lane_d)
+		if crossing_d < CROSSING_TREE_CLEARANCE:
+			for c in range(0, crossings.size(), 2):
+				var centre := Vector2(crossings[c], crossings[c + 1])
+				var away := p - centre
+				var d := away.length()
+				if d < CROSSING_TREE_CLEARANCE and d > 0.01:
+					p += away / d * (CROSSING_TREE_CLEARANCE - d)
+		data[b] = p.x * S
+		data[b + 1] = mg.ground(p.x, p.y)
+		data[b + 2] = p.y * S
+		var near := maxf(1.0 - smoothstep(150.0, 260.0, lane_d),
+			1.0 - smoothstep(200.0, 280.0, crossing_d))
+		data[b + 3] *= lerpf(1.0, NEAR_LANE_CANOPY, near)
 
 func _build_rocks() -> void:
 	var meshes := [Flora.boulder(1), Flora.boulder(4), Flora.boulder(8)]
