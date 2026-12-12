@@ -72,14 +72,11 @@ class CanopyFade:
 			var unit_xz := Vector2(unit.x, unit.z)
 			var ray := unit_xz - cam_xz
 			var ray_len := maxf(ray.length_squared(), 0.001)
-			var seen := {}
-			for dx in [-QUERY_RADIUS, QUERY_RADIUS]:
-				for dz in [-QUERY_RADIUS, QUERY_RADIUS]:
-					var key := _cell(unit + Vector3(dx, 0, dz))
-					for id in cells.get(key, PackedInt32Array()):
-						if seen.has(id):
-							continue
-						seen[id] = true
+			var lo := _cell(unit - Vector3(QUERY_RADIUS, 0, QUERY_RADIUS))
+			var hi := _cell(unit + Vector3(QUERY_RADIUS, 0, QUERY_RADIUS))
+			for cx in range(lo.x, hi.x + 1):
+				for cz in range(lo.y, hi.y + 1):
+					for id in cells.get(Vector2i(cx, cz), PackedInt32Array()):
 						var r: Array = records[id]
 						var centre: Vector3 = r[2]
 						var radius: float = r[3] + (0.8 if player else 0.25)
@@ -104,6 +101,8 @@ class CanopyFade:
 		var r: Array = records[id]
 		var mm: MultiMesh = r[0]
 		var c := mm.get_instance_custom_data(r[1])
+		if is_equal_approx(c.g, amount):
+			return
 		c.g = amount
 		mm.set_instance_custom_data(r[1], c)
 		if amount > 0.001:
