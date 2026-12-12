@@ -169,6 +169,15 @@ inline float boneHook(v3 p, float s) {
     return d * s;
 }
 
+// Wrapped bands (bandages, leather straps): a shallow groove and a dark line between bands laid along
+// the scalar field f (e.g. p.y + 0.3 * p.x for diagonal wraps), `pitch` metres apart.
+inline D banded(D r, float f, float pitch, int line) {
+    float b = std::fabs(std::fmod(f + 64.f * pitch, pitch) - 0.5f * pitch);
+    float e = 0.5f * pitch - b;  // 0 at the band edges
+    r.d += 0.0016f * smoothstep(0.004f, 0.f, e);
+    return Paint(r, e - 0.0016f, line);
+}
+
 // ------------------------------------------------------------------ cloth
 // A hanging cloth panel. Panel space: the hinge line runs along X at y = 0, the panel hangs along -Y and
 // its outer face looks toward +Z. Folds are vertical ripples that deepen toward the hem; wrap curls the
