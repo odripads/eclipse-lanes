@@ -1348,34 +1348,30 @@ impl Game {
     // ---------------------------------------------------------------- abilities
 
     /// Visible enemy (not a structure) that a unit-target spell of hero `i` aimed
-    /// at `p` lands on: the enemy hero nearest the aim point, else the nearest
-    /// enemy unit, within `range` of the caster.
+    /// at `p` lands on: the enemy nearest the aim point (heroes caught within 260,
+    /// other units within 170), within `range` of the caster. Heroes win only a near
+    /// tie (`HERO_AIM_BIAS`), so an aim at a creep's centre takes that creep and not a
+    /// hero standing 200 units off.
     fn spell_target(&self, i: usize, p: Vec2, range: f32, heroes_only: bool) -> Option<usize> {
+        const HERO_AIM_BIAS: f32 = 50.;
         let team = self.units[i].team;
         let pos = self.units[i].pos;
-        let fits = |j: usize, near: f32| {
+        let fits = |j: usize| {
             let u = &self.units[j];
-            self.targetable(j, team)
+            let hero = j < 10;
+            (hero || !heroes_only)
+                && self.targetable(j, team)
                 && !self.hidden(j, team)
                 && !is_struct(u.kind)
                 && pos.distance(u.pos) <= range + radius(u.kind) + 30.
-                && u.pos.distance(p) <= near
+                && u.pos.distance(p) <= if hero { 260. } else { 170. }
         };
-        let closest = |pool: Vec<usize>| {
-            pool.into_iter().min_by(|&a, &b| {
-                self.units[a]
-                    .pos
-                    .distance(p)
-                    .total_cmp(&self.units[b].pos.distance(p))
-            })
+        let score = |j: usize| {
+            self.units[j].pos.distance(p) - if j < 10 { HERO_AIM_BIAS } else { 0. }
         };
-        closest((0..10).filter(|&j| fits(j, 260.)).collect()).or_else(|| {
-            if heroes_only {
-                None
-            } else {
-                closest((10..self.units.len()).filter(|&j| fits(j, 170.)).collect())
-            }
-        })
+        (0..self.units.len())
+            .filter(|&j| fits(j))
+            .min_by(|&a, &b| score(a).total_cmp(&score(b)))
     }
 
     /// Cast range of unit-target spells: (range, heroes only).
