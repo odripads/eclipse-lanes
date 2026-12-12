@@ -291,12 +291,9 @@ impl Game {
         if pos.distance(f) < SHOP_RADIUS {
             self.bot_shop(i);
         }
-        // a channel holds the bot in place unless it is about to die
-        if self.inner.ex[i].channel > 0. {
-            if hpf > 0.25 {
-                return;
-            }
-            self.break_channel(i);
+        // a cast point or a channel holds the bot: it never cuts its own spell short
+        if self.inner.ex[i].channel > 0. || self.inner.ex[i].casting.is_some() {
+            return;
         }
         self.ai_support(i);
         let near_enemy_hero = self.nearest(i, 550., |u| matches!(u.kind, Kind::Hero(_)));

@@ -481,7 +481,8 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 					sync_err_max = maxf(sync_err_max, err)
 			Defs.Cue.ATTACK_HIT:
 				_hit(a, x, pos)
-			Defs.Cue.CAST:
+			Defs.Cue.CAST_START:
+				# the wind-up plays through the spell's cast point; CAST marks it going off
 				var v := units.view(a)
 				if v:
 					v.cast_now()

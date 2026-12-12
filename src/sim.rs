@@ -278,6 +278,24 @@ pub fn is_unit_target(hero: usize, slot: usize) -> bool {
     )
 }
 
+/// Cast point per hero and slot (Q W E R), in `HEROES` order: seconds between
+/// the cast order and the spell's effect. The hero stands and turns to its aim
+/// meanwhile; a stun, silence, knockback or (for movement spells) a root cancels
+/// the cast without spending mana or cooldown. Every cast point is at least one
+/// tick, so a hero starts at most one spell per tick.
+pub const CAST_POINT: [[f32; 4]; 10] = [
+    [0.3, 0.1, 0.1, 0.35],
+    [0.25, 0.1, 0.2, 0.4],
+    [0.3, 0.25, 0.15, 0.35],
+    [0.3, 0.1, 0.25, 0.35],
+    [0.15, 0.1, 0.1, 0.3],
+    [0.3, 0.3, 0.1, 0.4],
+    [0.3, 0.2, 0.3, 0.4],
+    [0.1, 0.1, 0.2, 0.1],
+    [0.3, 0.25, 0.3, 0.3],
+    [0.3, 0.3, 0.1, 0.5],
+];
+
 /// (name, short description, gold). `Unit::items[k]` counts copies of SHOP[k].
 pub const SHOP: [(&str, &str, usize); 6] = [
     ("Ember Blade", "+16 attack damage", 400),
@@ -342,6 +360,21 @@ pub struct Swing {
     pub tgt: (usize, usize),
     /// True once the attack point has passed (damage dealt or projectile launched).
     pub released: bool,
+}
+
+/// A spell in its cast point (see `CAST_POINT`): the effect fires once `t`
+/// reaches `point`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Casting {
+    pub slot: usize,
+    /// Aim point of the cast order.
+    pub p: Vec2,
+    /// (index, id) of the enemy a unit-target spell locked onto.
+    pub tgt: Option<(usize, usize)>,
+    /// Seconds since the cast began.
+    pub t: f32,
+    /// Length of this spell's cast point.
+    pub point: f32,
 }
 
 /// A ranged basic attack in flight. It homes on its target and deals `damage` on arrival.
@@ -435,6 +468,8 @@ pub struct Ex {
     pub ai_t: f32,
     /// Basic attack animation in progress.
     pub swing: Option<Swing>,
+    /// Spell in its cast point.
+    pub casting: Option<Casting>,
     /// Creeps: keep the current (hero) target until this sim time.
     pub taunt: f32,
     /// Heroes: learned rank of each ability slot (Q W E R).
@@ -541,6 +576,12 @@ pub enum Cue {
         src: usize,
         tgt: usize,
     },
+    /// Hero `src` began the cast point of ability `slot` (wind-up animation).
+    CastStart {
+        src: usize,
+        slot: usize,
+    },
+    /// Hero `src`'s ability `slot` went off (end of its cast point).
     Cast {
         src: usize,
         slot: usize,
@@ -1217,6 +1258,7 @@ impl Game {
         if !self.alive(0) {
             return;
         }
+        self.cancel_cast(0);
         self.break_channel(0);
         let hit = (0..self.units.len())
             .filter(|&j| {
@@ -1249,6 +1291,7 @@ impl Game {
     /// Player stop: drop the order and cancel an attack windup.
     pub fn stop(&mut self) {
         self.interrupt(0);
+        self.cancel_cast(0);
         self.break_channel(0);
         self.inner.ex[0].order = Order::Idle;
         self.inner.ex[0].target = None;
@@ -1257,13 +1300,45 @@ impl Game {
     /// Player: cast ability `slot` aimed at `p` (a ground point; unit-target
     /// spells take the enemy nearest to it). After a dash or blink the hero stops,
     /// except after Shadow Step, which keeps attacking its victim.
+    ///
+    /// The spell fires at the end of its cast point (`CAST_POINT`). A cast order
+    /// is an explicit new order: when it is valid it replaces a cast point in
+    /// progress and ends a channel; an invalid one (cooldown, mana, no target)
+    /// changes nothing.
     pub fn cast(&mut self, slot: usize, p: Vec2) -> bool {
-        let ok = self.cast_by(0, slot, p);
+        let Some(target) = self.cast_check(0, slot, p) else {
+            return false;
+        };
+        self.cancel_cast(0);
+        self.break_channel(0);
         let h = self.hero_kind(0).unwrap_or(0);
-        if ok && is_mobility(h, slot) && (h, slot) != (4, 0) {
-            self.stop();
+        if is_mobility(h, slot) && (h, slot) != (4, 0) {
+            self.inner.ex[0].order = Order::Idle;
+            self.inner.ex[0].target = None;
         }
-        ok
+        self.begin_cast(0, slot, p, target);
+        true
+    }
+
+    /// Player H: walk back to the fountain. Like any move order it cancels a
+    /// cast point and ends a channel.
+    pub fn walk_home(&mut self) {
+        if !self.alive(0) {
+            return;
+        }
+        self.cancel_cast(0);
+        self.break_channel(0);
+        self.inner.ex[0].order = Order::Move(fountain(self.units[0].team));
+        self.inner.ex[0].target = None;
+    }
+
+    /// Hero `i`'s spell in its cast point: (slot, seconds elapsed, cast point length).
+    pub fn cast_phase(&self, i: usize) -> Option<(usize, f32, f32)> {
+        self.inner
+            .ex
+            .get(i)
+            .and_then(|e| e.casting)
+            .map(|c| (c.slot, c.t, c.point))
     }
 
     pub fn can_shop(&self, i: usize) -> bool {
@@ -1399,22 +1474,120 @@ impl Game {
         self.spell_target(i, p, range, heroes)
     }
 
+    /// Bot (and autopilot) cast: begin ability `slot`'s cast point aimed at `p`.
+    /// Refused while a cast point or a channel is under way, so a bot never
+    /// starts two spells at once or breaks its own channel.
     pub fn cast_by(&mut self, i: usize, slot: usize, p: Vec2) -> bool {
-        let Some(h) = self.hero_kind(i) else {
+        let e = &self.inner.ex[i];
+        if e.casting.is_some() || e.channel > 0. {
+            return false;
+        }
+        let Some(target) = self.cast_check(i, slot, p) else {
             return false;
         };
+        self.begin_cast(i, slot, p, target);
+        true
+    }
+
+    /// Hero `i` may cast `slot` at `p` now (learned, ready, enough mana, not
+    /// stunned, silenced, knocked back or rooted for movement spells). Returns the
+    /// enemy a unit-target spell would lock onto (None for point spells).
+    fn cast_check(&self, i: usize, slot: usize, p: Vec2) -> Option<Option<usize>> {
+        let h = self.hero_kind(i)?;
         if slot > 3 || !self.alive(i) || self.winner.is_some() {
-            return false;
+            return None;
         }
         let e = &self.inner.ex[i];
         if e.stun > 0. || e.silence > 0. || e.knock_t > 0. || (e.root > 0. && is_mobility(h, slot))
         {
-            return false;
+            return None;
         }
+        let u = &self.units[i];
+        if e.ranks[slot] == 0 || u.cd[slot] > 0. || u.mana < SPELLS[h][slot].2 {
+            return None;
+        }
+        if is_unit_target(h, slot) {
+            let (range, heroes) = Self::target_rule(h, slot);
+            return self.spell_target(i, p, range, heroes).map(Some);
+        }
+        Some(None)
+    }
+
+    /// Start the cast point: drop an attack windup and turn to the aim.
+    fn begin_cast(&mut self, i: usize, slot: usize, p: Vec2, target: Option<usize>) {
+        let h = self.hero_kind(i).unwrap_or(0);
+        self.interrupt(i);
+        let pos = self.units[i].pos;
+        let aim = target.map_or(p, |t| self.units[t].pos);
+        if let Some(f) = (aim - pos).try_normalize() {
+            self.units[i].facing = f;
+        }
+        self.inner.ex[i].casting = Some(Casting {
+            slot,
+            p,
+            tgt: target.map(|t| self.tag(t)),
+            t: 0.,
+            point: CAST_POINT[h % CAST_POINT.len()][slot].max(1. / 30.),
+        });
+        self.cue(pos, Cue::CastStart { src: i, slot });
+    }
+
+    /// Drop hero `i`'s cast point, if any; nothing is spent.
+    fn cancel_cast(&mut self, i: usize) {
+        self.inner.ex[i].casting = None;
+    }
+
+    /// Advance hero `i`'s cast point and fire the spell at its end.
+    fn tick_cast(&mut self, i: usize, dt: f32) {
+        let Some(mut c) = self.inner.ex[i].casting else {
+            return;
+        };
+        let h = self.hero_kind(i).unwrap_or(0);
+        let e = &self.inner.ex[i];
+        let blocked = !self.alive(i)
+            || e.stun > 0.
+            || e.silence > 0.
+            || e.knock_t > 0.
+            || (e.root > 0. && is_mobility(h, c.slot));
+        // a unit-target spell needs its victim visible and roughly in reach
+        let lost = c.tgt.is_some_and(|t| {
+            let (range, _) = Self::target_rule(h, c.slot);
+            !self.valid(t)
+                || self.hidden(t.0, self.units[i].team)
+                || !self.targetable(t.0, self.units[i].team)
+                || self.units[i].pos.distance(self.units[t.0].pos) > range + 300.
+        });
+        if blocked || lost {
+            self.cancel_cast(i);
+            return;
+        }
+        if let Some(t) = c.tgt {
+            if let Some(f) = (self.units[t.0].pos - self.units[i].pos).try_normalize() {
+                self.units[i].facing = f;
+            }
+        }
+        c.t += dt;
+        if c.t + 1e-4 < c.point {
+            self.inner.ex[i].casting = Some(c);
+            return;
+        }
+        self.inner.ex[i].casting = None;
+        if self.fire(i, c.slot, c.p, c.tgt.map(|t| t.0)) && (i != 0 || self.inner.autopilot) {
+            // a bot picks its next move on the following tick
+            self.inner.ex[i].ai_t = 0.;
+        }
+    }
+
+    /// The cast point is over: the spell takes effect and its mana and cooldown are spent.
+    fn fire(&mut self, i: usize, slot: usize, p: Vec2, target: Option<usize>) -> bool {
+        let Some(h) = self.hero_kind(i) else {
+            return false;
+        };
+        let e = &self.inner.ex[i];
         let rank = e.ranks[slot];
         let (_, _, cost, cool) = SPELLS[h][slot];
         let u = &self.units[i];
-        if rank == 0 || u.cd[slot] > 0. || u.mana < cost {
+        if rank == 0 || u.cd[slot] > 0. || u.mana < cost || self.winner.is_some() {
             return false;
         }
         let pos = u.pos;
@@ -1422,16 +1595,6 @@ impl Game {
         let dir = (p - pos).try_normalize().unwrap_or(u.facing);
         let ap = self.ap(i);
         let atk = self.attack_damage(i);
-        // unit-target spells need a victim in reach
-        let target = if is_unit_target(h, slot) {
-            let (range, heroes) = Self::target_rule(h, slot);
-            match self.spell_target(i, p, range, heroes) {
-                Some(t) => Some(t),
-                None => return false,
-            }
-        } else {
-            None
-        };
         let tgt = target.unwrap_or(i);
         let tp = target.map_or(p, |t| self.units[t].pos);
         let mut face = (tp - pos).try_normalize().unwrap_or(dir);
@@ -1440,8 +1603,8 @@ impl Game {
         let reach = |r: f32| {
             (pos + (p - pos).clamp_length_max(r)).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.))
         };
-        // casting ends a channel, an attack windup and invisibility
-        self.break_channel(i);
+        // the spell going off ends an attack windup and invisibility (a cast
+        // only begins once any channel is over: see `cast` and `cast_by`)
         self.interrupt(i);
         self.reveal(i);
         match (h, slot) {
@@ -2061,6 +2224,7 @@ impl Game {
         e.rage = 0.;
         e.spin = 0.;
         e.channel = 0.;
+        e.casting = None;
         e.mark = 0.;
         e.mark_dmg = 0.;
         e.knock_t = 0.;
@@ -2938,7 +3102,12 @@ impl Game {
                 continue;
             }
             match self.units[i].kind {
-                Kind::Hero(_) => self.act_hero(i, dt),
+                Kind::Hero(_) => {
+                    self.tick_cast(i, dt);
+                    if self.alive(i) && self.winner.is_none() {
+                        self.act_hero(i, dt);
+                    }
+                }
                 Kind::Melee | Kind::Ranged => self.act_minion(i, dt),
                 _ => self.act_struct(i, dt),
             }
@@ -3104,7 +3273,7 @@ impl Game {
     fn act_hero(&mut self, i: usize, dt: f32) {
         let team = self.units[i].team;
         let e = &self.inner.ex[i];
-        if e.channel > 0. {
+        if e.channel > 0. || e.casting.is_some() {
             return;
         }
         // invisible heroes never auto-acquire: that would give them away
@@ -3344,11 +3513,20 @@ impl Game {
 }
 
 include!("laning.rs");
+include!("selfplay.rs");
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    /// `cast_now(&mut g, slot, p)` with `p` evaluated first (it may read `g`).
+    macro_rules! cast_now {
+        ($g:ident, $slot:expr, $p:expr) => {{
+            let p = $p;
+            cast_now(&mut $g, $slot, p)
+        }};
+    }
 
     /// Variant name of a cue ("AttackStart", "Bounty", ...).
     fn cue_name(c: &Cue) -> String {
@@ -3613,7 +3791,7 @@ mod tests {
         assert!(matches!(g.inner.ex[0].order, Order::Move(_)));
         g.order(p, false);
         assert!(matches!(g.inner.ex[0].order, Order::Attack(..)));
-        assert!(g.cast(2, BASES[0]));
+        assert!(cast_now!(g, 2, BASES[0]));
         assert_eq!(g.inner.ex[0].order, Order::Idle);
     }
 
@@ -3689,6 +3867,21 @@ mod tests {
         for _ in 0..(seconds * 30.).round() as usize {
             g.step(1. / 30.);
         }
+    }
+
+    /// Player cast that also plays out the cast point, so the spell has fired
+    /// when it returns true.
+    fn cast_now(g: &mut Game, slot: usize, p: Vec2) -> bool {
+        if !g.cast(slot, p) {
+            return false;
+        }
+        for _ in 0..30 {
+            if g.inner.ex[0].casting.is_none() {
+                break;
+            }
+            g.step(1. / 30.);
+        }
+        g.inner.ex[0].casting.is_none()
     }
 
     #[test]
@@ -3954,7 +4147,7 @@ mod tests {
         let mut g = quiet(2);
         assert_eq!((g.skill_points(0), g.rank(0, 0)), (1, 0));
         g.units[0].mana = 1000.;
-        assert!(!g.cast(0, vec2(1800., 1600.)), "rank 0 cannot be cast");
+        assert!(!cast_now!(g, 0, vec2(1800., 1600.)), "rank 0 cannot be cast");
         assert!(!g.learn(3), "ultimate needs level 6");
         assert!(g.learn(0));
         assert!(!g.learn(0), "no points left");
@@ -3989,7 +4182,7 @@ mod tests {
             g.inner.ex[e].stun = 1e6;
             g.inner.ex[0].ranks[0] = rank;
             let hp = g.units[e].hp;
-            assert!(g.cast(0, g.units[e].pos));
+            assert!(cast_now!(g, 0, g.units[e].pos));
             hp - g.units[e].hp
         };
         assert!(
@@ -4118,15 +4311,17 @@ mod tests {
         for hero in 0..10 {
             for slot in 0..4 {
                 let (mut g, e) = duel(hero);
+                // the bot stays put (no AI) so delayed strikes find it
+                g.inner.ex[e].ai_t = 1e6;
                 let ehp = g.units[e].hp;
                 let mana = g.units[0].mana;
                 let p0 = g.units[0].pos;
                 g.units[0].hp -= 300.;
                 let hp0 = g.units[0].hp;
                 let tp = g.units[e].pos;
-                assert!(g.cast(slot, tp), "hero {hero} slot {slot} failed");
+                assert!(cast_now!(g, slot, tp), "hero {hero} slot {slot} failed");
                 assert!(g.units[0].mana < mana && g.units[0].cd[slot] > 0.);
-                assert!(!g.cast(slot, tp), "cooldown not enforced");
+                assert!(!cast_now!(g, slot, tp), "cooldown not enforced");
                 assert!(cues(&g).contains(&Cue::Cast { src: 0, slot }));
                 for _ in 0..12 {
                     g.step(0.1);
@@ -4155,7 +4350,7 @@ mod tests {
             let mut g = Game::with_seed(hero, 1);
             g.units[0].mana = 1000.;
             assert!(!g.learn(3));
-            assert!(!g.cast(3, vec2(500., 500.)));
+            assert!(!cast_now!(g, 3, vec2(500., 500.)));
         }
     }
 
@@ -4261,7 +4456,7 @@ mod tests {
         let hp = g.units[e].hp;
         g.order(g.units[e].pos, false);
         g.stun(0, 1.5);
-        assert!(!g.cast(0, g.units[e].pos), "cast while stunned");
+        assert!(!cast_now!(g, 0, g.units[e].pos), "cast while stunned");
         steps(&mut g, 1.2);
         assert!(g.units[e].hp >= hp, "attacked while stunned");
         assert_eq!(g.units[0].pos, p0, "moved while stunned");
@@ -4273,22 +4468,22 @@ mod tests {
             g.units[0].pos.distance(p0) > 50.,
             "still frozen after the stun"
         );
-        assert!(g.cast(0, g.units[e].pos));
+        assert!(cast_now!(g, 0, g.units[e].pos));
     }
 
     #[test]
     fn silence_blocks_casts_but_not_attacks() {
         let (mut g, e) = lab(0);
         g.silence(0, 1.);
-        assert!(!g.cast(0, g.units[e].pos), "cast while silenced");
+        assert!(!cast_now!(g, 0, g.units[e].pos), "cast while silenced");
         let hp = g.units[e].hp;
         g.order(g.units[e].pos, false);
         steps(&mut g, 1.1);
         assert!(g.units[e].hp < hp, "silence must not stop attacks");
-        assert!(g.cast(0, g.units[e].pos), "silence never wore off");
+        assert!(cast_now!(g, 0, g.units[e].pos), "silence never wore off");
         // Morwen's Hex silences its target
         let (mut g, e) = lab(8);
-        assert!(g.cast(1, g.units[e].pos));
+        assert!(cast_now!(g, 1, g.units[e].pos));
         assert!(g.inner.ex[e].silence > 1. && g.inner.ex[e].slow > 1.);
     }
 
@@ -4300,19 +4495,19 @@ mod tests {
         g.order(p0 + vec2(0., 400.), false);
         steps(&mut g, 0.5);
         assert_eq!(g.units[0].pos, p0, "walked while rooted");
-        assert!(!g.cast(2, p0 + vec2(0., 400.)), "Vault while rooted");
-        assert!(g.cast(0, g.units[e].pos), "a root is not a silence");
+        assert!(!cast_now!(g, 2, p0 + vec2(0., 400.)), "Vault while rooted");
+        assert!(cast_now!(g, 0, g.units[e].pos), "a root is not a silence");
         g.order(p0 + vec2(0., 400.), false);
         steps(&mut g, 0.8);
         assert!(g.units[0].pos.distance(p0) > 50., "still rooted");
         // Rampage shrugs roots off
         let (mut g, _) = lab(7);
-        assert!(g.cast(3, g.units[0].pos));
+        assert!(cast_now!(g, 3, g.units[0].pos));
         g.root(0, 2.);
         assert_eq!(g.inner.ex[0].root, 0.);
         // Entangle roots its target and hurts over time
         let (mut g, e) = lab(6);
-        assert!(g.cast(0, g.units[e].pos));
+        assert!(cast_now!(g, 0, g.units[e].pos));
         assert!(g.inner.ex[e].root > 1.);
         assert!(g.inner.dots.iter().any(|d| d.tgt == e && d.kind == 8));
     }
@@ -4321,7 +4516,7 @@ mod tests {
     fn scatter_shot_knocks_enemies_back() {
         let (mut g, e) = lab(9);
         let p = g.units[e].pos;
-        assert!(g.cast(0, p));
+        assert!(cast_now!(g, 0, p));
         assert!(g.inner.ex[e].knock_t > 0.);
         steps(&mut g, 0.5);
         let pushed = g.units[e].pos - p;
@@ -4332,8 +4527,10 @@ mod tests {
     fn boulder_toss_flies_then_stuns() {
         let (mut g, e) = lab(3);
         g.inner.ex[e].stun = 0.;
+        // keep the bot's brain off so it stands where the boulder lands
+        g.inner.ex[e].ai_t = 1e6;
         let seen = g.inner.cue_seq;
-        assert!(g.cast(0, g.units[e].pos));
+        assert!(cast_now!(g, 0, g.units[e].pos));
         assert_eq!(g.inner.missiles.len(), 1);
         assert_eq!(g.inner.ex[e].stun, 0., "stunned before the boulder landed");
         steps(&mut g, 0.4);
@@ -4353,7 +4550,7 @@ mod tests {
             let c = creep(&mut g, 1, Kind::Ranged, p + vec2(200., 0.));
             g.inner.ex[c].stun = 0.;
             if vanish {
-                assert!(g.cast(1, p));
+                assert!(cast_now!(g, 1, p));
                 assert!(g.hidden(0, 1) && !g.hidden(0, 0));
             }
             let hp = g.units[0].hp;
@@ -4391,7 +4588,7 @@ mod tests {
     fn grove_sentinel_fights_for_its_owner_then_expires() {
         let (mut g, _) = lab(6);
         let at = g.units[0].pos + vec2(0., -200.);
-        assert!(g.cast(2, at));
+        assert!(cast_now!(g, 2, at));
         let s = (FIRST_MINION..g.units.len())
             .find(|&j| g.summon_owner(j) == Some(0))
             .expect("no sentinel");
@@ -4405,9 +4602,9 @@ mod tests {
             .any(|c| c.cue == Cue::Death { unit: s, killer: s }));
         // recasting replaces the old sentinel
         let (mut g, _) = lab(6);
-        assert!(g.cast(2, at));
+        assert!(cast_now!(g, 2, at));
         g.units[0].cd[2] = 0.;
-        assert!(g.cast(2, at));
+        assert!(cast_now!(g, 2, at));
         let alive = (FIRST_MINION..g.units.len())
             .filter(|&j| g.summon_owner(j) == Some(0) && g.alive(j))
             .count();
@@ -4433,7 +4630,7 @@ mod tests {
         let at = g.units[0].pos + vec2(0., 120.);
         let c = creep(&mut g, 1, Kind::Melee, at);
         g.inner.ex[c].stun = 1e6;
-        assert!(g.cast(2, g.units[0].pos));
+        assert!(cast_now!(g, 2, g.units[0].pos));
         g.order(g.units[c].pos, false);
         steps(&mut g, 1.);
         assert!(g.inner.dots.iter().any(|d| d.tgt == c && d.kind == 17));
@@ -4443,7 +4640,7 @@ mod tests {
     fn channels_break_on_orders_and_stuns() {
         let (mut g, e) = lab(0);
         let tp = g.units[e].pos;
-        assert!(g.cast(3, tp));
+        assert!(cast_now!(g, 3, tp));
         assert!(g.inner.ex[0].channel > 0. && g.inner.zones.iter().any(|z| z.channel));
         let hp = g.units[e].hp;
         steps(&mut g, 1.);
@@ -4454,7 +4651,7 @@ mod tests {
         assert!(g.inner.zones.is_empty(), "the barrage outlived its channel");
         // a stun breaks it too, and a channelling hero stands still
         let (mut g, e) = lab(0);
-        assert!(g.cast(3, g.units[e].pos));
+        assert!(cast_now!(g, 3, g.units[e].pos));
         let p0 = g.units[0].pos;
         steps(&mut g, 0.5);
         assert_eq!(g.units[0].pos, p0);
@@ -4465,12 +4662,130 @@ mod tests {
     }
 
     #[test]
+    fn spells_fire_at_the_end_of_their_cast_point() {
+        let (mut g, e) = lab(2); // Aethra: Frost Lance, 0.3 s cast point
+        g.inner.ex[e].ai_t = 1e6;
+        let (mana, hp) = (g.units[0].mana, g.units[e].hp);
+        let seen = g.inner.cue_seq;
+        assert!(g.cast(0, g.units[e].pos));
+        // the order is taken, nothing is spent or hit yet
+        assert_eq!(g.cast_phase(0).map(|c| c.0), Some(0));
+        assert_eq!(g.units[0].mana, mana);
+        assert_eq!(g.units[0].cd[0], 0.);
+        assert!(g.cues_since(seen).any(|c| c.cue == Cue::CastStart { src: 0, slot: 0 }));
+        assert!(!g.cues_since(seen).any(|c| matches!(c.cue, Cue::Cast { .. })));
+        steps(&mut g, CAST_POINT[2][0] - 0.05);
+        assert_eq!(g.units[e].hp, hp, "the lance hit before its cast point");
+        assert!(g.cast_phase(0).is_some());
+        steps(&mut g, 0.1);
+        assert!(g.cast_phase(0).is_none());
+        assert!(g.units[e].hp < hp && g.units[0].mana < mana && g.units[0].cd[0] > 0.);
+        assert!(g.cues_since(seen).any(|c| c.cue == Cue::Cast { src: 0, slot: 0 }));
+        // every spell of every hero takes at least one tick
+        assert!(CAST_POINT.iter().flatten().all(|&t| t >= 1. / 30.));
+    }
+
+    #[test]
+    fn a_hero_casts_one_spell_at_a_time() {
+        let (mut g, e) = lab(1); // Mordren
+        g.inner.autopilot = true;
+        let tp = g.units[e].pos;
+        assert!(g.cast_by(0, 0, tp));
+        for slot in 1..4 {
+            assert!(!g.cast_by(0, slot, tp), "slot {slot} began during a cast point");
+        }
+        // a player cast order replaces the spell being wound up
+        assert!(g.cast(1, tp));
+        assert_eq!(g.cast_phase(0).map(|c| c.0), Some(1));
+        let mut seen = g.inner.cue_seq;
+        let mut fired = 0;
+        for _ in 0..60 {
+            g.step(1. / 30.);
+            let n = g
+                .cues_since(seen)
+                .filter(|c| matches!(c.cue, Cue::Cast { src: 0, .. }))
+                .count();
+            assert!(n <= 1, "{n} spells went off on one tick");
+            fired += n;
+            seen = g.inner.cue_seq;
+            let _ = g.cast_by(0, 0, tp) || g.cast_by(0, 2, tp) || g.cast_by(0, 3, tp);
+        }
+        assert!(fired >= 3, "only {fired} spells fired");
+        assert!(g.units[0].cd[1] > 0., "the replacing cast never fired");
+    }
+
+    #[test]
+    fn orders_and_stuns_cancel_a_cast_point_for_free() {
+        let (mut g, e) = lab(5); // Pyra: Fireball, 0.3 s
+        g.units[0].max_mana = g.units[0].mana;
+        let mana = g.units[0].mana;
+        assert!(g.cast(0, g.units[e].pos));
+        g.order(g.units[0].pos + vec2(0., 200.), false);
+        assert!(g.cast_phase(0).is_none());
+        steps(&mut g, 0.5);
+        assert_eq!(g.units[0].mana, mana);
+        assert_eq!(g.units[0].cd[0], 0.);
+        assert!(g.inner.missiles.is_empty());
+        assert!(g.cast(0, g.units[e].pos));
+        g.stun(0, 0.2);
+        steps(&mut g, 0.5);
+        assert!(g.cast_phase(0).is_none() && g.units[0].cd[0] == 0.);
+        assert!(g.inner.missiles.is_empty(), "a stunned cast still fired");
+        // standing still while casting
+        assert!(g.cast(0, g.units[e].pos));
+        let p0 = g.units[0].pos;
+        g.inner.ex[0].order = Order::Move(p0 + vec2(400., 0.));
+        steps(&mut g, 0.2);
+        assert_eq!(g.units[0].pos, p0, "walked during the cast point");
+    }
+
+    #[test]
+    fn bots_never_break_their_own_channel() {
+        let (mut g, e) = lab(0); // Veyra: Sky Barrage
+        g.inner.autopilot = true;
+        g.inner.ex[e].ai_t = 1e6;
+        assert!(g.cast_by(0, 3, g.units[e].pos));
+        steps(&mut g, 0.5);
+        assert!(g.inner.ex[0].channel > 2., "the barrage did not start");
+        let tp = g.units[e].pos;
+        for slot in 0..3 {
+            assert!(!g.cast_by(0, slot, tp), "slot {slot} cut the channel");
+        }
+        // even badly hurt, the bot holds the channel to the end
+        g.units[0].hp = 0.1 * g.units[0].max_hp;
+        let left = g.inner.ex[0].channel;
+        g.ai(0);
+        steps(&mut g, 1.);
+        assert!(g.inner.ex[0].channel > left - 1.2 && g.inner.ex[0].channel > 0.);
+    }
+
+    #[test]
+    fn players_break_a_channel_only_with_a_new_order() {
+        let (mut g, e) = lab(0);
+        g.inner.ex[e].ai_t = 1e6;
+        assert!(cast_now!(g, 3, g.units[e].pos));
+        assert!(g.inner.ex[0].channel > 2.);
+        // a new cast order ends it
+        assert!(cast_now!(g, 0, g.units[e].pos));
+        assert_eq!(g.inner.ex[0].channel, 0., "a new cast order ends the channel");
+        // a refused order leaves it running; walking home is an order too
+        let (mut g, e) = lab(0);
+        assert!(cast_now!(g, 3, g.units[e].pos));
+        g.units[0].cd[0] = 5.;
+        assert!(!g.cast(0, g.units[e].pos));
+        assert!(g.inner.ex[0].channel > 2., "a refused cast broke the channel");
+        g.walk_home();
+        assert_eq!(g.inner.ex[0].channel, 0.);
+        assert!(matches!(g.inner.ex[0].order, Order::Move(_)));
+    }
+
+    #[test]
     fn death_mark_detonates_with_the_damage_taken() {
         let (mut g, e) = lab(4);
         g.units[e].max_hp = 5000.;
         g.units[e].hp = 5000.;
         let seen = g.inner.cue_seq;
-        assert!(g.cast(3, g.units[e].pos));
+        assert!(cast_now!(g, 3, g.units[e].pos));
         assert!(g.inner.ex[e].mark > 0.);
         let base = g.inner.ex[e].mark_base;
         g.damage(0, e, 500., true);
@@ -4493,7 +4808,7 @@ mod tests {
         let plain = g.damage(e, 0, 100., false);
         let (mut g, e) = lab(3);
         let p = g.units[0].pos;
-        assert!(g.cast(1, p));
+        assert!(cast_now!(g, 1, p));
         let attack = g.damage(e, 0, 100., false);
         let spell = g.damage(e, 0, 100., true);
         let k = hero_base(3).taken / hero_base(0).taken;
@@ -4511,7 +4826,7 @@ mod tests {
             g.units[ally].hp = 200.;
             if grove {
                 let p = g.units[0].pos;
-                assert!(g.cast(1, p));
+                assert!(cast_now!(g, 1, p));
             }
             steps(&mut g, 3.);
             g.units[ally].hp

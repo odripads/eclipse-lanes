@@ -260,8 +260,7 @@ impl Match {
             }
         }
         if is_key_pressed(KeyCode::H) {
-            self.g.inner.ex[0].order = sim::Order::Move(sim::fountain(0));
-            self.g.inner.ex[0].target = None;
+            self.g.walk_home();
             self.toast("Returning to base");
         }
         if !over {

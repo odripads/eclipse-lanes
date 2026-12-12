@@ -51,6 +51,7 @@ fn cue_code(c: &Cue) -> (f32, f32, f32) {
         Cue::Learn { unit, slot } => (14., unit as f32, slot as f32),
         Cue::Respawn { unit } => (15., unit as f32, -1.),
         Cue::SpellImpact { src, slot } => (16., src as f32, slot as f32),
+        Cue::CastStart { src, slot } => (17., src as f32, slot as f32),
     }
 }
 
@@ -553,12 +554,7 @@ impl SimBridge {
     /// H: walk back to the fountain.
     #[func]
     fn walk_home(&mut self) {
-        let g = self.game_mut();
-        if g.units[0].hp <= 0. {
-            return;
-        }
-        g.inner.ex[0].order = Order::Move(sim::fountain(0));
-        g.inner.ex[0].target = None;
+        self.game_mut().walk_home();
     }
     #[func]
     fn can_shop(&self) -> bool {
@@ -665,6 +661,12 @@ impl SimBridge {
         st.set("spin", e.spin);
         st.set("channel", e.channel);
         st.set("channel_slot", e.channel_slot as i64);
+        // cast point in progress: seconds left and slot (-1 when not casting)
+        let (cast_slot, cast_left) = g
+            .cast_phase(i)
+            .map_or((-1, 0.), |(s, t, p)| (s as i64, (p - t).max(0.)));
+        st.set("cast", cast_left);
+        st.set("cast_slot", cast_slot);
         d.set("status", &st);
         d
     }
