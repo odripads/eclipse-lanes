@@ -387,7 +387,20 @@ impl Match {
             })
             .collect();
         units.sort_unstable_by(|a, b| a.1.pos.y.total_cmp(&b.1.pos.y));
+        // Scenery props share the painter's order with units so heroes pass behind trees.
+        let dim = vec2(1440., 900.) * self.zoom;
+        let props = terrain::props_in_view(Rect::new(
+            self.cam.x - dim.x / 2.,
+            self.cam.y - dim.y / 2.,
+            dim.x,
+            dim.y,
+        ));
+        let mut next_prop = 0;
         for &(i, v) in &units {
+            while next_prop < props.len() && props[next_prop].y <= v.pos.y {
+                terrain::draw_prop(&props[next_prop], g.time);
+                next_prop += 1;
+            }
             let ex = &g.inner.ex[i];
             if v.hp <= 0. {
                 sprites::unit(v, g.time, -1., 0.4, -1.);
@@ -449,6 +462,9 @@ impl Match {
             if !sprites::unit(v, g.time, g.attack_phase(i), g.attack_release(i), cast) {
                 art::unit(v, g.time, v.id == u.id, g.attack_phase(i));
             }
+        }
+        for p in &props[next_prop..] {
+            terrain::draw_prop(p, g.time);
         }
         for p in &g.inner.projectiles {
             fx::projectile(p, g.time);

@@ -10,7 +10,7 @@ const FIELD_STEP: f32 = 16.0;
 const FIELD_N: usize = (SIZE as usize / FIELD_STEP as usize) + 1;
 const BUCKET_WORLD: f32 = 400.0;
 const BUCKETS: usize = 12;
-const PROPS_IN_TERRAIN: bool = true;
+const PROPS_IN_TERRAIN: bool = false;
 const CLIFF_HEIGHT: f32 = 60.0;
 
 fn rgb(r: u8, g: u8, b: u8) -> Color {
