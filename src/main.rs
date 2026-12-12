@@ -568,6 +568,13 @@ impl Match {
 #[macroquad::main(config)]
 async fn main() {
     let mut ui = Ui::new();
+    // One presented frame with a loading card, then decode every unit atlas so no texture
+    // is created mid-match.
+    clear_background(Color::from_hex(0x0a1720));
+    set_camera(&view_camera(Rect::new(0., 0., 1440., 900.)));
+    ui.mid("Entering the Vale…", 720., 450., 34., LIGHT);
+    next_frame().await;
+    sprites::preload();
     let a = sound::Audio::new().await;
     a.set_scene(sound::Scene::Menu);
     let mut hero = 0usize;
