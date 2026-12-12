@@ -68,7 +68,7 @@ func _check(path: String) -> bool:
 		print("  WARN no 'team' material")
 	var players := _find(root, "AnimationPlayer")
 	var want := TOWER_CLIPS if name.begins_with("tower") or name.begins_with("core") else UNIT_CLIPS
-	if name.begins_with("tree") or name.begins_with("rock"):
+	if name.begins_with("tree") or name.begins_with("rock") or name.begins_with("stump") or name.begins_with("bush"):
 		want = ["idle"]
 	var have := []
 	var extras := {}
