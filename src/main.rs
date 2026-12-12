@@ -70,6 +70,9 @@ struct Match {
     until: f32,
     acc: f32,
     hit: f32,
+    /// Sim time of each unit's latest spell cast (for the cast animation).
+    cast_at: Vec<f32>,
+    cast_seen: u64,
 }
 impl Match {
     fn new(hero: usize, practice: bool) -> Self {
@@ -93,6 +96,8 @@ impl Match {
             until: 0.,
             acc: 0.,
             hit: 0.,
+            cast_at: Vec::new(),
+            cast_seen: 0,
         }
     }
     fn toast(&mut self, s: &str) {
@@ -296,6 +301,15 @@ impl Match {
             }
         }
         a.react(&self.g, self.cam, 0);
+        for c in self.g.cues_since(self.cast_seen) {
+            if let sim::Cue::Cast { src, .. } = c.cue {
+                if self.cast_at.len() <= src {
+                    self.cast_at.resize(src + 1, f32::MIN);
+                }
+                self.cast_at[src] = c.time;
+            }
+        }
+        self.cast_seen = self.g.inner.cue_seq;
         self.ping -= dt;
         self.hit -= dt;
     }
@@ -324,7 +338,8 @@ impl Match {
             .iter()
             .enumerate()
             .filter(|(_, u)| {
-                u.hp > 0.
+                // Dead units stay in the list while their sprite plays a death/rubble anim.
+                (u.hp > 0. || sprites::has(&sprites::atlas_name(u)))
                     && (u.pos.x - self.cam.x).abs() < 1260.
                     && (u.pos.y - self.cam.y).abs() < 900.
             })
@@ -332,6 +347,10 @@ impl Match {
         units.sort_unstable_by(|a, b| a.1.pos.y.total_cmp(&b.1.pos.y));
         for &(i, v) in &units {
             let ex = &g.inner.ex[i];
+            if v.hp <= 0. {
+                sprites::unit(v, g.time, -1., 0.4, -1.);
+                continue;
+            }
             if ex.shield > 0. || ex.haste > 0. || ex.slow > 0. {
                 let c = if ex.shield > 0. {
                     SKYBLUE
@@ -372,7 +391,17 @@ impl Match {
             if v.team == 1 && v.pos.distance(mouse) < 44. {
                 draw_circle_lines(v.pos.x, v.pos.y, 34., 3., TEAM[1]);
             }
-            art::unit(v, g.time, v.id == u.id, g.attack_phase(i));
+            let cast = self
+                .cast_at
+                .get(i)
+                .map_or(-1., |&t| (g.time - t) / 0.55);
+            let cast = if (0. ..1.).contains(&cast) { cast } else { -1. };
+            if v.id == u.id && v.hp > 0. {
+                draw_ellipse_lines(v.pos.x, v.pos.y + 1., 31., 13., 0., 2., GOLD.with_alpha(0.9));
+            }
+            if !sprites::unit(v, g.time, g.attack_phase(i), 0.4, cast) {
+                art::unit(v, g.time, v.id == u.id, g.attack_phase(i));
+            }
         }
         for e in &g.effects {
             let t = (1. - e.life / e.duration).clamp(0., 1.);
@@ -403,6 +432,9 @@ impl Match {
             }
         }
         for (idx, v) in units {
+            if v.hp <= 0. {
+                continue;
+            }
             let (w, h, y) = match v.kind {
                 Kind::Hero(_) => (76., 7., 86.),
                 Kind::Tower => (88., 8., 143.),

@@ -1191,7 +1191,7 @@ fn core(u: &Unit, time: f32) {
     }
 }
 
-pub fn unit(u: &Unit, time: f32, selected: bool, attack: f32) {
+pub fn unit(u: &Unit, time: f32, selected: bool, _attack: f32) {
     if u.hp <= 0.0 {
         return;
     }
@@ -1205,7 +1205,7 @@ pub fn unit(u: &Unit, time: f32, selected: bool, attack: f32) {
         selection(u, time, radius);
     }
     match u.kind {
-        Kind::Hero(h) => crate::sprites::hero(u, h.min(2), time, attack),
+        Kind::Hero(_) => {} // heroes always come from sprites.rs
         Kind::Melee => minion(u, time, false),
         Kind::Ranged => minion(u, time, true),
         Kind::Tower => tower(u, time),
