@@ -369,6 +369,7 @@ impl Match {
             );
             draw_circle(p.x, p.y, sim::FOUNTAIN_RADIUS, TEAM[team].with_alpha(0.045));
         }
+        self.spell_ground();
         let mouse = self.cam + (ui.mouse - vec2(720., 450.)) * self.zoom;
         let u = &g.units[0];
         if is_key_down(KeyCode::LeftAlt) && u.hp > 0. {
@@ -378,11 +379,13 @@ impl Match {
             .units
             .iter()
             .enumerate()
-            .filter(|(_, u)| {
+            .filter(|&(i, u)| {
                 // Dead units stay in the list while their sprite plays a death/rubble anim.
                 (u.hp > 0. || sprites::has(&sprites::atlas_name(u)))
                     && (u.pos.x - self.cam.x).abs() < 1260.
                     && (u.pos.y - self.cam.y).abs() < 900.
+                    // invisible enemies are not drawn at all
+                    && !g.hidden(i, 0)
             })
             .collect();
         units.sort_unstable_by(|a, b| a.1.pos.y.total_cmp(&b.1.pos.y));
@@ -392,16 +395,7 @@ impl Match {
                 sprites::unit(v, g.time, -1., 0.4, -1.);
                 continue;
             }
-            if ex.shield > 0. || ex.haste > 0. || ex.slow > 0. {
-                let c = if ex.shield > 0. {
-                    SKYBLUE
-                } else if ex.slow > 0. {
-                    VIOLET
-                } else {
-                    GOLD
-                };
-                draw_circle_lines(v.pos.x, v.pos.y - 20., 39., 3., c);
-            }
+            self.status_under(i);
             if v.team == 1 && matches!(v.kind, Kind::Tower | Kind::Core) {
                 let range = v.range + sim::radius(v.kind) * 0.5 + sim::radius(u.kind);
                 let lock = g.structure_lock() == Some(i);
@@ -445,19 +439,27 @@ impl Match {
                     GOLD.with_alpha(0.9),
                 );
             }
-            if !sprites::unit(v, g.time, g.attack_phase(i), g.attack_release(i), cast) {
+            if g.summon_owner(i).is_some() {
+                self.draw_summon(i);
+            } else if !sprites::unit(v, g.time, g.attack_phase(i), g.attack_release(i), cast) {
                 art::unit(v, g.time, v.id == u.id, g.attack_phase(i));
             }
+            self.status_over(i);
         }
         for p in &g.inner.projectiles {
             fx::projectile(p, g.time);
         }
+        self.spell_missiles();
         for &(t0, at, dir, melee) in &self.sparks {
             fx::impact(at, dir, melee, (g.time - t0) / 0.3);
         }
         for e in &g.effects {
             // Basic attacks are drawn as projectiles and impact sparks.
             if e.kind == 0 && e.radius <= 0. {
+                continue;
+            }
+            if e.kind >= 7 {
+                hud::spell_fx(e, g.time);
                 continue;
             }
             let t = (1. - e.life / e.duration).clamp(0., 1.);
@@ -507,8 +509,8 @@ impl Match {
                 diamond(p - vec2(10., -4.), 6., GOLD);
             }
             if let Kind::Hero(i) = v.kind {
-                let name = if g.inner.ex[idx].stun > 0. {
-                    "STUN".into()
+                let name = if let Some(word) = self.status_word(idx) {
+                    word.into()
                 } else if idx == 0 {
                     format!("YOU  {}", v.level)
                 } else {
