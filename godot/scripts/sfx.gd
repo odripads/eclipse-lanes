@@ -18,6 +18,9 @@ const SPELL_SFX := [
 	["magic_cast", "hex", "frost", "wraiths"],
 	["cannon_shot", "grenade", "dash", "artillery"],
 ]
+## Landing sounds of travelling and delayed spells (Cue.SPELL_IMPACT), by "hero:slot".
+const LANDING_SFX := {"2:3": "meteor", "3:0": "boulder", "3:3": "quake", "4:3": "shadow_strike",
+	"5:0": "fire_explode", "8:0": "magic_hit", "9:1": "grenade", "9:3": "artillery"}
 const LAUNCH_SFX := ["bow_shot", "", "magic_cast", "", "", "fire_mote", "bow_shot", "", "magic_cast", "cannon_shot"]
 const IMPACT_SFX := ["arrow_hit", "sword_hit_a", "magic_hit", "boulder", "sword_hit_b", "magic_hit", "arrow_hit", "sword_hit_a", "magic_hit", "magic_hit"]
 const SCENES := {
@@ -191,6 +194,10 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 			Defs.Cue.CAST:
 				if kind_of.call(a) == Defs.K_HERO:
 					play(SPELL_SFX[hero_of.call(a)][mini(x, 3)], 0.55 * v * (1.2 if a == 0 else 1.0), 0.05, pan)
+			Defs.Cue.SPELL_IMPACT:
+				var key := "%d:%d" % [hero_of.call(a), x]
+				if LANDING_SFX.has(key):
+					play(LANDING_SFX[key], 0.6 * v, 0.05, pan)
 			Defs.Cue.DEATH:
 				match kind_of.call(a):
 					Defs.K_HERO:

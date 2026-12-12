@@ -22,6 +22,10 @@ var _aim_range: Decal
 var _aim_line: Decal
 var _click: Decal
 var _click_t := 9.0
+var _aim_cone: Decal
+var _aim_target: Decal
+var _zones := {}           # key -> {node, kind, seen}
+var _missiles := {}        # key -> {node, first, seen}
 
 static var _spark_tex: Texture2D
 static var _spark_mats := {}
@@ -100,6 +104,15 @@ static func disc_texture(kind: String) -> Texture2D:
 					var spokes := pow(absf(sin(ang * 7.0 + sin(r * 9.0) * 0.6)), 24.0)
 					var rings := pow(absf(sin(r * 10.0 + ang * 0.5)), 40.0) * 0.6
 					a = clampf(spokes + rings, 0.0, 1.0) * (1.0 - smoothstep(0.75, 1.0, r)) * smoothstep(0.08, 0.2, r)
+				"cone":
+					# 60 degree wedge from the centre toward +y (decal +Z), soft rim
+					var ang := absf(atan2(d.x, d.y))
+					var inside := 1.0 - smoothstep(PI / 6.0 - 0.04, PI / 6.0, ang)
+					a = inside * (1.0 - smoothstep(0.93, 1.0, r)) * (0.2 + 0.55 * smoothstep(0.8, 0.95, r)) * float(d.y > 0.0)
+				"fire":
+					var ang2 := atan2(d.y, d.x)
+					var tongues := 0.5 + 0.5 * sin(ang2 * 9.0 + sin(r * 14.0) * 1.5)
+					a = (1.0 - smoothstep(0.7, 1.0, r - tongues * 0.12)) * (0.35 + 0.45 * smoothstep(0.4, 0.9, r))
 				"line":
 					var edge := absf(d.x)
 					a = (1.0 - smoothstep(0.85, 1.0, edge)) * (0.25 + 0.5 * smoothstep(0.7, 0.9, edge))
@@ -163,6 +176,143 @@ static func slow_frost(h: float) -> Node3D:
 	var d := decal("ring", Vector2(2.2, 2.2), Color(0.7, 0.55, 1.0, 0.9))
 	return d
 
+## Looping status motes: particles drifting around a unit (local to it).
+static func _motes(color: Color, amount: int, life: float, size: float, radius: float, up: float) -> GPUParticles3D:
+	var p := _particles(color, amount, life, size)
+	p.one_shot = false
+	p.explosiveness = 0.0
+	p.local_coords = true
+	var pm := p.process_material as ParticleProcessMaterial
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	pm.emission_sphere_radius = radius
+	pm.direction = Vector3.UP
+	pm.spread = 25.0
+	pm.initial_velocity_min = up * 0.5
+	pm.initial_velocity_max = up
+	pm.gravity = Vector3.ZERO
+	p.emitting = true
+	return p
+
+## Thorny vines coiled around the feet (rooted).
+static func root_vines(h: float) -> Node3D:
+	var root := Node3D.new()
+	var ring := decal("ring", Vector2(1.9, 1.9), Color(Defs.ROOT_C, 0.95))
+	root.add_child(ring)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.28, 0.45, 0.18)
+	mat.emission_enabled = true
+	mat.emission = Defs.ROOT_C
+	mat.emission_energy_multiplier = 0.35
+	mat.roughness = 0.9
+	for k in 7:
+		var thorn := MeshInstance3D.new()
+		var c := CylinderMesh.new()
+		c.top_radius = 0.0
+		c.bottom_radius = 0.09
+		c.height = 0.55 + 0.25 * (k % 3)
+		c.radial_segments = 5
+		thorn.mesh = c
+		thorn.material_override = mat
+		var a := TAU * k / 7.0
+		thorn.position = Vector3(cos(a) * 0.62, c.height * 0.4, sin(a) * 0.62)
+		thorn.rotation = Vector3(sin(a) * 0.5, 0, -cos(a) * 0.5)
+		thorn.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(thorn)
+	root.add_child(_motes(Defs.ROOT_C, 10, 0.9, 0.18, 0.5, 0.8))
+	return root
+
+## A violet seal turning above the head (silenced / hexed).
+static func silence_sigil(h: float) -> Node3D:
+	var root := Node3D.new()
+	root.position.y = h + 0.5
+	var torus := MeshInstance3D.new()
+	var t := TorusMesh.new()
+	t.inner_radius = 0.3
+	t.outer_radius = 0.38
+	t.rings = 6
+	t.ring_segments = 16
+	torus.mesh = t
+	torus.material_override = emissive(Defs.SILENCE_C, 3.0, 0.9)
+	torus.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(torus)
+	var bar := MeshInstance3D.new()
+	var b := BoxMesh.new()
+	b.size = Vector3(0.62, 0.05, 0.08)
+	bar.mesh = b
+	bar.material_override = torus.material_override
+	bar.rotation.y = PI * 0.25
+	root.add_child(bar)
+	root.add_child(_motes(Defs.SILENCE_C, 8, 0.8, 0.15, 0.35, 0.5))
+	return root
+
+## Gathering light while channelling: motes rising into the caster and a ground ring.
+static func channel_glow(h: float, color: Color) -> Node3D:
+	var root := Node3D.new()
+	root.add_child(decal("ring", Vector2(2.4, 2.4), Color(color, 0.9)))
+	var p := _motes(color.lightened(0.3), 24, 0.8, 0.2, 1.0, 2.2)
+	p.position.y = 0.2
+	root.add_child(p)
+	return root
+
+## A pulsing blood-red eye over a marked hero.
+static func mark_sigil(h: float) -> Node3D:
+	var root := Node3D.new()
+	root.position.y = h + 0.7
+	var eye := MeshInstance3D.new()
+	eye.mesh = spark_mesh(1.1, Defs.BLOOD_C)
+	root.add_child(eye)
+	var pupil := MeshInstance3D.new()
+	pupil.mesh = spark_mesh(0.45, Color(1.0, 0.85, 0.6))
+	root.add_child(pupil)
+	var ring := decal("ring", Vector2(2.0, 2.0), Color(Defs.BLOOD_C, 0.9))
+	ring.position.y = -root.position.y
+	root.add_child(ring)
+	return root
+
+## Poison bubbles rising off a unit (damage over time).
+static func poison_bubbles(h: float) -> Node3D:
+	var p := _motes(Defs.POISON_C, 14, 1.0, 0.18, h * 0.3, 1.0)
+	p.position.y = h * 0.45
+	return p
+
+## A red aura and embers (Rampage, Blood Rage frenzy).
+static func rage_aura(h: float, strong: bool) -> Node3D:
+	var root := Node3D.new()
+	if strong:
+		root.add_child(decal("area", Vector2(2.4, 2.4), Color(Defs.BLOOD_C, 0.7)))
+	var p := _motes(Defs.BLOOD_C.lightened(0.2), 22 if strong else 12, 0.7, 0.22, h * 0.35, 1.6)
+	p.position.y = h * 0.4
+	root.add_child(p)
+	return root
+
+## Stone plates orbiting the waist (Granite Skin armour).
+static func stone_skin(h: float) -> Node3D:
+	var root := Node3D.new()
+	root.position.y = h * 0.45
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Defs.STONE_C.darkened(0.2)
+	mat.emission_enabled = true
+	mat.emission = Color(1.0, 0.7, 0.3)
+	mat.emission_energy_multiplier = 0.25
+	mat.roughness = 0.95
+	for k in 5:
+		var rock := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.28, 0.2, 0.18)
+		rock.mesh = bm
+		rock.material_override = mat
+		var a := TAU * k / 5.0
+		rock.position = Vector3(cos(a) * 0.85, sin(k * 1.3) * 0.25, sin(a) * 0.85)
+		rock.rotation = Vector3(k * 0.7, a, k * 0.4)
+		root.add_child(rock)
+	return root
+
+## Green drips off the weapons (Venom Edge).
+static func venom_drip(h: float) -> Node3D:
+	var p := _motes(Defs.POISON_C, 10, 0.6, 0.12, 0.45, -0.6)
+	p.position.y = h * 0.5
+	return p
+
 static func _particles(color: Color, amount: int, life: float, size: float) -> GPUParticles3D:
 	var p := GPUParticles3D.new()
 	p.amount = amount
@@ -223,6 +373,11 @@ func setup(w: World, u: UnitLayer) -> void:
 	for d in [_aim_area, _aim_range, _aim_line]:
 		d.visible = false
 		add_child(d)
+	_aim_cone = decal("cone", Vector2.ONE, Color(1, 1, 1, 0.8))
+	_aim_target = decal("ring", Vector2(1.6, 1.6), Color(1, 1, 1, 0.9))
+	for d in [_aim_cone, _aim_target]:
+		d.visible = false
+		add_child(d)
 	_click = decal("ring", Vector2(1.2, 1.2), Defs.GOLD)
 	_click.visible = false
 	add_child(_click)
@@ -230,10 +385,66 @@ func setup(w: World, u: UnitLayer) -> void:
 	for preset in ["hit", "hit_melee", "level", "dust"]:
 		_pool(preset)
 
+## Loading warm-up: fire every effect path once around sim point `at` (in front of the
+## camera, behind the loading card) so its meshes, materials and particle pipelines are
+## built and compiled before the match instead of in the first fight. Returns nodes the
+## caller frees when the warm-up frames are done; spells clean themselves up.
+func warm_up(at: Vector2) -> Array:
+	var made: Array = []
+	var to := at + Vector2(240, -120)
+	for h in 10:
+		for s in 4:
+			spell(s + 1, h % 2, at, to, 200.0, 1.0, h, s)
+	spell(5, 0, at, to, 0.0, 0.5, -1, -1)
+	spell(6, 1, at, to, 40.0, 0.2, -1, -1)
+	spell(6, 0, at, to, 120.0, 0.6, -1, -1)
+	for k in range(7, 24):
+		for h in [0, 5]:
+			spell(k, h % 2, at, to, 220.0, 1.4, h, k % 4)
+	for preset in ["hit", "hit_melee", "level", "dust"]:
+		burst(preset, world.at(at.x, at.y, 1.0))
+	for look in ["arrow", "bolt", "orb", "hex"]:
+		var p := _make_proj(look)
+		if p.get_parent() == null:
+			add_child(p)
+		p.global_position = world.at(at.x, at.y, 1.5)
+		made.append(p)
+	for spec: Array in [[18, 3, 0], [10, 5, 0], [10, 9, 1], [12, 4, 3], [12, 8, 0]]:
+		var m := _make_missile(spec[0], spec[1], spec[2])
+		m.visible = true
+		m.global_position = world.at(at.x, at.y, 1.6)
+		made.append(m)
+	for kind in [10, 11, 19, 20, 22, 23]:
+		var z := PackedFloat32Array([at.x, at.y, to.x, to.y, 220.0, 0, kind, 2.0, -1, -1, 0, 6])
+		made.append(_make_zone(z, 0))
+	var h := 2.2
+	for n: Node3D in [shield_bubble(h), stun_stars(h), haste_wisps(h), slow_frost(h), root_vines(h),
+			silence_sigil(h), channel_glow(h, Defs.GOLD), mark_sigil(h), poison_bubbles(h),
+			rage_aura(h, true), rage_aura(h, false), stone_skin(h), venom_drip(h)]:
+		add_child(n)
+		n.global_position = world.at(at.x, at.y)
+		if n is GPUParticles3D:
+			(n as GPUParticles3D).emitting = true
+		made.append(n)
+	return made
+
+## Drop every transient effect (spells in flight, rings, flashes) and stop the particle
+## pools: the end of the loading warm-up.
+func clear_transient() -> void:
+	for e in _live:
+		if is_instance_valid(e[0]):
+			(e[0] as Node).queue_free()
+	_live.clear()
+	for preset in _pools:
+		for p in _pools[preset]:
+			(p as GPUParticles3D).emitting = false
+
 # ------------------------------------------------------------------ per frame
 
 func update(dt: float, proj: PackedFloat32Array, alpha: float, cur: PackedFloat32Array, bridge: SimBridge, show_range: bool) -> void:
 	_draw_projectiles(proj, alpha)
+	_draw_zones(bridge.zones(), cur, alpha, dt)
+	_draw_missiles(bridge.missiles(), alpha, dt)
 	_tick_live(dt)
 	_draw_lock(cur, bridge)
 	_draw_ranges(cur, show_range)
@@ -604,6 +815,15 @@ func _tick_live(dt: float) -> void:
 			"meteor":
 				var ft: Array = e[4]
 				node.global_position = (ft[0] as Vector3).lerp(ft[1], t * t)
+			"close_ring":
+				var s2: float = e[4] * (1.0 - t)
+				(node as Decal).size = Vector3(s2, 4.0, s2)
+				(node as Decal).modulate.a = 0.4 + 0.6 * t
+			"fade_zone":
+				for d in node.find_children("*", "Decal", true, false):
+					(d as Decal).modulate.a *= 0.9
+				for l in node.find_children("*", "OmniLight3D", true, false):
+					(l as OmniLight3D).light_energy *= 0.9
 		keep.append(e)
 	_live = keep
 
@@ -619,6 +839,9 @@ func spell(kind: int, team: int, from: Vector2, to: Vector2, radius: float, dura
 		col = Defs.SPELL_COLORS[hero][slot]
 	elif hero >= 0:
 		col = Defs.ACCENT[hero % 10]
+	if kind >= 7:
+		_spell_kind(kind, team, a, b, r, duration, col, hero, slot)
+		return
 	match kind:
 		5:  # heal spark on an ally
 			burst("level", a + Vector3(0, 0.3, 0), Color(0.5, 1.0, 0.55), 24)
@@ -670,10 +893,9 @@ func spell(kind: int, team: int, from: Vector2, to: Vector2, radius: float, dura
 			_ring(b, r, col, 0.45)
 			burst("dust", b + Vector3(0, 0.3, 0), Color(0.75, 0.68, 0.55, 0.8), 30, r * 0.4)
 			_shake(0.2)
-		"0:3":  # Sky Barrage
-			_ring(b, r, Color(col, 0.8), duration + 0.3, "area", false)
-			_rain(b, r, col, duration, 120, 12.0)
-			burst("dust", b + Vector3(0, 0.3, 0), Color(0.75, 0.68, 0.55, 0.6), 30, r * 0.5)
+		"0:3":  # Sky Barrage: the channel's arrow rain is drawn from its zone
+			burst("level", a + Vector3(0, 0.3, 0), col, 30)
+			_ring(b, r, col, 0.45)
 		"1:0":  # Crescent Cleave
 			_ring(a, r, col, 0.35)
 			_ring(a, r * 0.8, Color(1, 1, 1, 0.8), 0.25)
@@ -715,12 +937,410 @@ func spell(kind: int, team: int, from: Vector2, to: Vector2, radius: float, dura
 			m.add_child(tail)
 			tail.emitting = true
 		_:
-			# kits not in the sim yet: generic shape by slot
+			# other heroes' generic bursts (Blood Rage, Rampage, Bulwark-like buffs)
+			if hero == 7 and slot == 3:  # Rampage: a roar of red
+				_ring(a, 2.6, Defs.BLOOD_C, 0.6)
+				burst("level", a + Vector3(0, 0.3, 0), Defs.BLOOD_C, 50)
+				_flash(a + Vector3(0, 1.5, 0), Defs.BLOOD_C, 5.0, 8.0, 0.5)
+				_shake(0.25)
+				return
 			if radius > 90.0:
 				_ring(b, r, col, maxf(duration, 0.4))
 				burst("hit", b + Vector3(0, 0.6, 0), col, 30, r * 0.5)
 			else:
 				burst("level", a + Vector3(0, 0.2, 0), col, 30)
+
+## Looks of the Fx kinds 7-23 (contract.rs), at a (from) and b (to), r in metres.
+func _spell_kind(kind: int, team: int, a: Vector3, b: Vector3, r: float, duration: float, col: Color, hero: int, slot: int) -> void:
+	var up := Vector3(0, 1.0, 0)
+	match kind:
+		7:  # stun impact: stars and a hard spark
+			burst("hit_melee", b + up, Defs.STUN_C, 30)
+			_ring(b, 1.2, Defs.STUN_C, 0.4)
+			_flash(b + up, Defs.STUN_C, 3.0, 5.0, 0.3)
+			_shake(0.12)
+		8:  # root: vines racing from the caster and bursting up at the target
+			if a.distance_to(b) > 0.5:
+				_streak(a + Vector3(0, 0.25, 0), b + Vector3(0, 0.25, 0), Defs.ROOT_C, 0.45, 0.12)
+			burst("hit", b + Vector3(0, 0.4, 0), Defs.ROOT_C, 26, 0.5)
+			_ring(b, 1.1, Defs.ROOT_C, 0.5)
+		9:  # hex: a violet seal snaps shut
+			_ring(b, 1.4, Defs.SILENCE_C, 0.5)
+			_ring(b, 0.9, Color(1, 1, 1, 0.8), 0.3)
+			burst("level", b + Vector3(0, 0.3, 0), Defs.SILENCE_C, 30)
+			_flash(b + up * 1.5, Defs.SILENCE_C, 3.0, 5.0, 0.4)
+		10:  # fire explosion (radius r)
+			_ring(b, r, Defs.FIRE_C, 0.45, "blast")
+			_ring(b, r * 1.05, Defs.EMBER_C, 0.6)
+			_ring(b, r * 0.8, Color(0.12, 0.07, 0.04, 0.85), 3.0, "cracks", false)
+			burst("hit_melee", b + Vector3(0, 0.6, 0), Defs.FIRE_C, 48, r * 0.6)
+			burst("dust", b + Vector3(0, 0.5, 0), Color(0.35, 0.28, 0.24, 0.8), 20, r * 0.5)
+			_flash(b + up * 1.5, Defs.FIRE_C, 7.0, r * 3.0 + 3.0, 0.5)
+			_shake(0.1 + 0.1 * minf(r / 4.0, 2.0))
+		11:  # nature bloom: a green wave and rising leaves
+			_ring(b, r, Color(0.5, 1.0, 0.55), 0.7)
+			_ring(b, r * 0.6, Color(1, 1, 0.8, 0.7), 0.5)
+			burst("level", b + Vector3(0, 0.3, 0), Color(0.55, 1.0, 0.5), 50, r * 0.5)
+			_flash(b + up * 2.0, Color(0.6, 1.0, 0.55), 3.0, r * 2.0 + 3.0, 0.6)
+		12:  # summon: a column of green-gold light
+			_ring(b, 1.6, Color(0.7, 1.0, 0.5), 0.8)
+			burst("level", b + Vector3(0, 0.3, 0), Color(0.75, 1.0, 0.45), 60)
+			burst("dust", b + Vector3(0, 0.3, 0), Color(0.55, 0.5, 0.35, 0.7), 18, 0.8)
+			_flash(b + up * 2.0, Color(0.7, 1.0, 0.5), 5.0, 8.0, 0.8)
+		13:  # cone blast from a toward b, 60 degrees wide, length r
+			var d := decal("cone", Vector2(r * 2.0, r * 2.0), Color(col, 0.9))
+			add_child(d)
+			d.global_position = a
+			var dir := (b - a)
+			d.global_rotation = Vector3(0, atan2(dir.x, dir.z), 0)
+			_live.append([d, 0.0, 0.45, "fade_decal", 0])
+			for k in 5:
+				var ang := (k - 2) * 0.22
+				var end := a + dir.normalized().rotated(Vector3.UP, ang) * r
+				_streak(a + up, end + up * 0.6, Color(1.0, 0.85, 0.5), 0.22, 0.07)
+			burst("hit_melee", a + dir.normalized() * r * 0.5 + up, Color(1.0, 0.8, 0.45), 40, r * 0.3)
+			burst("dust", a + Vector3(0, 0.6, 0), Color(0.5, 0.45, 0.4, 0.8), 14, 0.5)
+			_flash(a + up * 1.2, Color(1.0, 0.75, 0.4), 4.0, 6.0, 0.2)
+			_shake(0.15)
+		14:  # smoke puff: vanish / reappear
+			for k in 2:
+				burst("dust", b + Vector3(0, 0.4 + k * 0.6, 0), Color(Defs.SMOKE_C, 0.9), 30, 0.7)
+			burst("level", b + Vector3(0, 0.3, 0), Defs.SILENCE_C.darkened(0.2), 16)
+		15:  # death mark detonation
+			_ring(b, 2.4, Defs.BLOOD_C, 0.5, "blast")
+			_ring(b, 3.0, Color(1.0, 0.6, 0.5), 0.6)
+			burst("hit_melee", b + up, Defs.BLOOD_C, 48, 0.6)
+			_flash(b + up * 1.5, Defs.BLOOD_C, 7.0, 8.0, 0.45)
+			_shake(0.3)
+		16:  # telegraph: a strike lands at b when the effect ends (duration = delay)
+			_ring(b, r, Color(1.0, 0.45, 0.2, 0.85), duration, "area", false)
+			var shrink := decal("ring", Vector2(r * 2.0, r * 2.0), Color(1.0, 0.8, 0.4))
+			add_child(shrink)
+			shrink.global_position = b
+			_live.append([shrink, 0.0, duration, "close_ring", r * 2.0])
+			if duration > 0.55:
+				_falling(b, duration, hero, slot)
+		17:  # poison splash
+			burst("hit", b + up, Defs.POISON_C, 28, 0.4)
+			_ring(b, 1.0, Defs.POISON_C, 0.4)
+		18:  # earth shockwave (radius r)
+			_ring(b, r, Color(0.42, 0.3, 0.2, 0.95), 2.4, "cracks", false)
+			_ring(b, r, Defs.STONE_C.lightened(0.2), 0.5)
+			for k in 2:
+				burst("dust", b + Vector3(0, 0.4, 0), Color(0.72, 0.62, 0.48, 0.85), 40, r * 0.5)
+			_flash(b + up, Color(1.0, 0.75, 0.45), 3.0, r * 2.0 + 2.0, 0.35)
+			_shake(0.12 + 0.08 * minf(r / 3.0, 2.0))
+		19:  # soul streak (drain bolt, wraith strike)
+			_streak(a + up * 1.4, b + up * 1.1, Defs.SOUL_C, 0.3, 0.1)
+			burst("hit", b + up, Defs.SOUL_C, 20)
+		20:  # frost burst (radius r)
+			_ring(b, r, Defs.FROST_C, 0.45, "blast")
+			_ring(b, r * 1.05, Color(1, 1, 1, 0.9), 0.5)
+			burst("hit_melee", b + Vector3(0, 0.6, 0), Defs.FROST_C, 44, r * 0.6)
+			_flash(b + up * 1.5, Defs.FROST_C, 4.0, r * 2.5 + 2.0, 0.4)
+		21:  # dash / leap trail
+			_streak(a + Vector3(0, 0.7, 0), b + Vector3(0, 0.7, 0), col, 0.35, 0.2)
+			burst("dust", a + Vector3(0, 0.3, 0), Color(0.75, 0.68, 0.55, 0.7), 14, 0.4)
+			burst("hit", b + up, col, 20)
+			if hero == 9:  # rocket boots: a puff of soot and flame
+				burst("hit_melee", a + Vector3(0, 0.4, 0), Defs.FIRE_C, 24, 0.3)
+		22:  # whirling blades (one-shot)
+			_ring(b, r, Color(1, 0.95, 0.85), 0.3)
+		23:  # arrow rain (one-shot)
+			_rain(b, r, col, maxf(duration, 0.5), 80, 12.0)
+		_:
+			burst("hit", b + up, col, 20)
+
+## Something falling from the sky onto b over `life` seconds (Avalanche rocks, a shell).
+func _falling(b: Vector3, life: float, hero: int, slot: int) -> void:
+	var m := MeshInstance3D.new()
+	if hero == 3:
+		m.mesh = Flora.boulder(3)
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Defs.STONE_C.darkened(0.3)
+		mat.emission_enabled = true
+		mat.emission = Color(1.0, 0.5, 0.2)
+		mat.emission_energy_multiplier = 0.6
+		m.material_override = mat
+		m.scale = Vector3.ONE * 1.6
+	else:
+		var sph := SphereMesh.new()
+		sph.radius = 0.35
+		sph.height = 0.7
+		m.mesh = sph
+		m.material_override = emissive(Color(1.0, 0.65, 0.3), 3.0)
+	add_child(m)
+	var sky := b + Vector3(-6, 24, -4)
+	m.global_position = sky
+	_live.append([m, 0.0, life, "meteor", [sky, b + Vector3(0, 0.4, 0)]])
+	var tail := _particles(Color(1.0, 0.6, 0.25), 30, 0.5, 0.6)
+	tail.one_shot = false
+	tail.explosiveness = 0.0
+	m.add_child(tail)
+	tail.emitting = true
+
+# ------------------------------------------------------------------ lasting areas
+
+func _zone_key(z: PackedFloat32Array, b: int) -> String:
+	var follow := int(z[b + 9])
+	if follow >= 0:
+		return "%d:%d:f%d" % [int(z[b + 8]), int(z[b + 6]), follow]
+	return "%d:%d:%d:%d:%d:%d" % [int(z[b + 8]), int(z[b + 6]), roundi(z[b]), roundi(z[b + 1]), roundi(z[b + 2]), roundi(z[b + 3])]
+
+## Burning ground, groves, chill fields, whirlwinds, wraith swarms and arrow rain, kept in
+## step with SimBridge.zones() (followed zones track their unit's view).
+func _draw_zones(z: PackedFloat32Array, cur: PackedFloat32Array, alpha: float, dt: float) -> void:
+	var st := Defs.Z_STRIDE
+	for k in _zones:
+		_zones[k]["seen"] = false
+	for i in z.size() / st:
+		var b := i * st
+		var key := _zone_key(z, b)
+		var kind := int(z[b + 6])
+		if not _zones.has(key):
+			_zones[key] = {"node": _make_zone(z, b), "kind": kind, "seen": true, "t": 0.0}
+		var e: Dictionary = _zones[key]
+		e["seen"] = true
+		e["t"] += dt
+		var node: Node3D = e["node"]
+		var follow := int(z[b + 9])
+		if follow >= 0 and units.view(follow) != null:
+			node.global_position = units.view(follow).global_position
+		var left := z[b + 7]
+		node.set_meta("left", left)
+		match kind:
+			22:  # whirlwind blades spin
+				node.rotation.y += dt * 14.0
+			19:  # wraiths orbit
+				node.rotation.y += dt * 2.2
+	for key in _zones.keys():
+		var e: Dictionary = _zones[key]
+		if e["seen"]:
+			continue
+		var node: Node3D = e["node"]
+		for c in node.find_children("*", "GPUParticles3D", true, false):
+			(c as GPUParticles3D).emitting = false
+		_live.append([node, 0.0, 0.8, "fade_zone", 0])
+		_zones.erase(key)
+
+func _make_zone(z: PackedFloat32Array, b: int) -> Node3D:
+	var kind := int(z[b + 6])
+	var from := Vector2(z[b], z[b + 1])
+	var to := Vector2(z[b + 2], z[b + 3])
+	var r := z[b + 4] * S
+	var root := Node3D.new()
+	add_child(root)
+	var capsule := from.distance_to(to) > 1.0
+	var centre := from.lerp(to, 0.5)
+	root.global_position = world.at(centre.x, centre.y)
+	var length := from.distance_to(to) * S
+	var yaw := atan2(to.x - from.x, to.y - from.y)
+	var area := Vector2(r * 2.0, r * 2.0 + (length if capsule else 0.0))
+	match kind:
+		10:  # burning ground
+			var d := decal("fire", area, Color(1.0, 0.45, 0.15, 0.95))
+			d.rotation.y = yaw
+			root.add_child(d)
+			var p := _zone_particles(Defs.FIRE_C, 40, 0.8, 0.5, Vector3(r * 0.7, 0.1, r * 0.7 + length * 0.5), 2.2)
+			p.rotation.y = yaw
+			root.add_child(p)
+			var smoke := _zone_particles(Color(0.25, 0.2, 0.18, 0.5), 10, 1.6, 1.2, Vector3(r * 0.6, 0.2, r * 0.6 + length * 0.5), 1.2)
+			smoke.position.y = 1.0
+			smoke.rotation.y = yaw
+			root.add_child(smoke)
+			var l := OmniLight3D.new()
+			l.light_color = Defs.FIRE_C
+			l.light_energy = 2.0
+			l.omni_range = r * 2.0 + length * 0.5 + 2.0
+			l.position.y = 1.2
+			root.add_child(l)
+		11:  # healing grove around the warden
+			root.add_child(decal("area", area, Color(0.45, 1.0, 0.5, 0.55)))
+			root.add_child(decal("ring", area, Color(0.6, 1.0, 0.55, 0.9)))
+			var p := _zone_particles(Color(0.6, 1.0, 0.5), 30, 1.4, 0.3, Vector3(r * 0.7, 0.1, r * 0.7), 1.2)
+			root.add_child(p)
+		19:  # wraith swarm: pale spirits circling the hexer
+			root.add_child(decal("ring", area, Color(Defs.SOUL_C, 0.6)))
+			for k in 5:
+				var w := MeshInstance3D.new()
+				w.mesh = spark_mesh(0.9, Defs.SOUL_C)
+				var ang := TAU * k / 5.0
+				w.position = Vector3(cos(ang) * 1.8, 1.6 + 0.3 * sin(k * 2.0), sin(ang) * 1.8)
+				root.add_child(w)
+				var trail := _zone_particles(Defs.SOUL_C, 8, 0.5, 0.25, Vector3(0.05, 0.05, 0.05), 0.2)
+				trail.local_coords = false
+				w.add_child(trail)
+		20:  # chill field
+			root.add_child(decal("area", area, Color(0.75, 0.9, 1.0, 0.8)))
+			var p := _zone_particles(Color(0.9, 0.97, 1.0), 30, 1.6, 0.18, Vector3(r * 0.7, 1.5, r * 0.7), 0.4)
+			(p.process_material as ParticleProcessMaterial).direction = Vector3.DOWN
+			p.position.y = 1.5
+			root.add_child(p)
+		22:  # whirlwind: steel arcs spinning around the berserker
+			root.add_child(decal("ring", area, Color(1.0, 0.9, 0.8, 0.7)))
+			for k in 3:
+				var arc := MeshInstance3D.new()
+				var box := BoxMesh.new()
+				box.size = Vector3(0.12, 0.05, r * 0.9)
+				arc.mesh = box
+				arc.material_override = emissive(Color(1.0, 0.95, 0.85), 2.5, 0.75)
+				var ang := TAU * k / 3.0
+				arc.position = Vector3(cos(ang) * r * 0.55, 1.0, sin(ang) * r * 0.55)
+				arc.rotation.y = -ang
+				arc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				root.add_child(arc)
+			var dust := _zone_particles(Color(0.7, 0.62, 0.5, 0.6), 16, 0.6, 0.6, Vector3(r * 0.5, 0.1, r * 0.5), 1.0)
+			root.add_child(dust)
+		23:  # arrow rain
+			root.add_child(decal("area", area, Color(Defs.SPELL_COLORS[0][3], 0.75)))
+			var p := _particles(Color(1.0, 0.95, 0.8), 140, 0.45, 0.35)
+			p.one_shot = false
+			p.explosiveness = 0.0
+			var pm := p.process_material as ParticleProcessMaterial
+			pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+			pm.emission_box_extents = Vector3(r * 0.75, 0.2, r * 0.75)
+			pm.direction = Vector3(0.15, -1, 0.1)
+			pm.spread = 5.0
+			pm.initial_velocity_min = 22.0
+			pm.initial_velocity_max = 28.0
+			pm.gravity = Vector3.ZERO
+			pm.damping_min = 0.0
+			pm.damping_max = 0.0
+			var streak := QuadMesh.new()
+			streak.size = Vector2(0.12, 1.4)
+			streak.material = glow_material(Color.WHITE, false).duplicate()
+			(streak.material as StandardMaterial3D).billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
+			p.draw_pass_1 = streak
+			p.position.y = 12.0
+			p.emitting = true
+			root.add_child(p)
+		_:
+			root.add_child(decal("area", area, Color(1, 1, 1, 0.5)))
+	return root
+
+func _zone_particles(color: Color, amount: int, life: float, size: float, box: Vector3, up: float) -> GPUParticles3D:
+	var p := _particles(color, amount, life, size)
+	p.one_shot = false
+	p.explosiveness = 0.0
+	p.local_coords = true
+	var pm := p.process_material as ParticleProcessMaterial
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pm.emission_box_extents = box
+	pm.direction = Vector3.UP
+	pm.spread = 15.0
+	pm.initial_velocity_min = up * 0.5
+	pm.initial_velocity_max = up
+	pm.gravity = Vector3.ZERO
+	p.emitting = true
+	return p
+
+# ------------------------------------------------------------------ travelling spells
+
+## Boulders, fireballs, grenades and soul bolts from SimBridge.missiles(), drawn a fraction
+## of a tick behind so they move in step with the interpolated units.
+func _draw_missiles(m: PackedFloat32Array, alpha: float, dt: float) -> void:
+	var st := Defs.M_STRIDE
+	for k in _missiles:
+		_missiles[k]["seen"] = false
+	for i in m.size() / st:
+		var b := i * st
+		var key := "%d:%d:%d" % [int(m[b + 9]), int(m[b + 7]), int(m[b + 5])]
+		var pos := Vector2(m[b], m[b + 1])
+		var to := Vector2(m[b + 2], m[b + 3])
+		var dir := (to - pos).normalized()
+		var draw := pos - dir * m[b + 8] * Defs.TICK * (1.0 - alpha)
+		if not _missiles.has(key):
+			_missiles[key] = {"node": _make_missile(int(m[b + 5]), int(m[b + 6]), int(m[b + 7])), "first": pos.distance_to(to) + 1.0, "seen": true}
+		var e: Dictionary = _missiles[key]
+		e["seen"] = true
+		var node: Node3D = e["node"]
+		var left := draw.distance_to(to)
+		var k := clampf(1.0 - left / float(e["first"]), 0.0, 1.0)
+		var lob: float = node.get_meta("lob", 0.0)
+		var h := 1.4 + lob * 4.0 * k * (1.0 - k) * minf(float(e["first"]) * S * 0.25, 4.0)
+		node.global_position = world.at(draw.x, draw.y) + Vector3(0, h, 0)
+		if dir != Vector2.ZERO:
+			node.rotation.y = atan2(dir.x, dir.y)
+		node.rotate_object_local(Vector3.RIGHT, dt * float(node.get_meta("spin", 0.0)))
+		node.visible = true
+	for key in _missiles.keys():
+		if not _missiles[key]["seen"]:
+			var node: Node3D = _missiles[key]["node"]
+			for c in node.find_children("*", "GPUParticles3D", true, false):
+				(c as GPUParticles3D).emitting = false
+			_live.append([node, 0.0, 0.5, "fade_zone", 0])
+			_missiles.erase(key)
+
+func _make_missile(kind: int, hero: int, slot: int) -> Node3D:
+	var root := Node3D.new()
+	root.visible = false
+	add_child(root)
+	var col: Color = Defs.SPELL_COLORS[clampi(hero, 0, 9)][clampi(slot, 0, 3)]
+	match kind:
+		18:  # boulder: a spinning rock lobbed in an arc
+			var rock := MeshInstance3D.new()
+			rock.mesh = Flora.boulder(2)
+			var mat := StandardMaterial3D.new()
+			mat.albedo_color = Defs.STONE_C.darkened(0.2)
+			mat.roughness = 0.95
+			rock.material_override = mat
+			rock.scale = Vector3.ONE * 0.9
+			root.add_child(rock)
+			root.set_meta("lob", 1.0)
+			root.set_meta("spin", 9.0)
+			var dust := _particles(Color(0.6, 0.55, 0.45, 0.6), 16, 0.5, 0.4)
+			dust.one_shot = false
+			dust.explosiveness = 0.0
+			root.add_child(dust)
+			dust.emitting = true
+		10:
+			if hero == 9:  # clockwork grenade: a brass ball lobbed high
+				var ball := MeshInstance3D.new()
+				var sph := SphereMesh.new()
+				sph.radius = 0.22
+				sph.height = 0.44
+				ball.mesh = sph
+				var brass := StandardMaterial3D.new()
+				brass.albedo_color = Color(0.8, 0.6, 0.3)
+				brass.metallic = 0.8
+				brass.roughness = 0.35
+				brass.emission_enabled = true
+				brass.emission = Color(1.0, 0.5, 0.2)
+				brass.emission_energy_multiplier = 0.6
+				ball.material_override = brass
+				root.add_child(ball)
+				root.set_meta("lob", 1.3)
+				root.set_meta("spin", 12.0)
+			else:  # fireball
+				var core := MeshInstance3D.new()
+				core.mesh = spark_mesh(1.2, Color(1.0, 0.85, 0.5))
+				root.add_child(core)
+				var halo := MeshInstance3D.new()
+				halo.mesh = spark_mesh(2.2, Defs.FIRE_C)
+				root.add_child(halo)
+				var l := OmniLight3D.new()
+				l.light_color = Defs.FIRE_C
+				l.light_energy = 2.5
+				l.omni_range = 6.0
+				root.add_child(l)
+			var trail := _particles(Defs.FIRE_C, 40, 0.45, 0.5)
+			trail.one_shot = false
+			trail.explosiveness = 0.0
+			root.add_child(trail)
+			trail.emitting = true
+		_:  # soul bolt and anything else: a glowing wisp with a trail
+			var core := MeshInstance3D.new()
+			core.mesh = spark_mesh(0.9, col.lightened(0.4))
+			root.add_child(core)
+			var halo := MeshInstance3D.new()
+			halo.mesh = spark_mesh(1.7, col)
+			root.add_child(halo)
+			var trail := _particles(col, 30, 0.4, 0.35)
+			trail.one_shot = false
+			trail.explosiveness = 0.0
+			root.add_child(trail)
+			trail.emitting = true
+	return root
 
 func _shake(amount: float) -> void:
 	if cam_rig and cam_rig.has_method("shake"):
@@ -793,10 +1413,12 @@ func set_lock(i: int) -> void:
 	_last_lock = i
 
 ## Spell aim preview: shape from Defs.SPELL_SHAPES at the cursor.
-func aim(hero_pos: Vector2, cursor: Vector2, shape: Dictionary, rank: int, color: Color) -> void:
+func aim(hero_pos: Vector2, cursor: Vector2, shape: Dictionary, rank: int, color: Color, target := -1) -> void:
 	_aim_area.visible = false
 	_aim_line.visible = false
 	_aim_range.visible = false
+	_aim_cone.visible = false
+	_aim_target.visible = false
 	if shape.is_empty():
 		return
 	var kind: String = shape["shape"]
@@ -822,6 +1444,32 @@ func aim(hero_pos: Vector2, cursor: Vector2, shape: Dictionary, rank: int, color
 			var rr := maxf(radius, 60.0)
 			_aim_area.size = Vector3(rr * S * 2.0, 6.0, rr * S * 2.0)
 			_aim_area.modulate = Color(color, 0.9)
+		"unit":
+			_aim_range.visible = true
+			_aim_range.global_position = hp
+			_aim_range.size = Vector3(reach * S * 2.0, 8.0, reach * S * 2.0)
+			_aim_range.modulate = Color(color, 0.45)
+			var tv := units.view(target)
+			if tv != null:
+				_aim_target.visible = true
+				_aim_target.global_position = tv.global_position
+				var pulse := 1.0 + 0.12 * sin(Time.get_ticks_msec() * 0.012)
+				_aim_target.size = Vector3(2.4 * pulse, 6.0, 2.4 * pulse)
+				_aim_target.modulate = Color(color.lightened(0.3), 1.0)
+			else:
+				_aim_area.visible = true
+				_aim_area.global_position = world.at(cursor.x, cursor.y)
+				_aim_area.size = Vector3(1.4, 6.0, 1.4)
+				_aim_area.modulate = Color(0.8, 0.8, 0.8, 0.6)
+		"cone":
+			var dir2 := (cursor - hero_pos).normalized()
+			if dir2 == Vector2.ZERO:
+				dir2 = Vector2.UP
+			_aim_cone.visible = true
+			_aim_cone.global_position = hp
+			_aim_cone.size = Vector3(reach * S * 2.0, 8.0, reach * S * 2.0)
+			_aim_cone.global_rotation = Vector3(0, atan2(dir2.x, dir2.y), 0)
+			_aim_cone.modulate = Color(color, 0.9)
 		"line":
 			var dir := (cursor - hero_pos).normalized()
 			if dir == Vector2.ZERO:

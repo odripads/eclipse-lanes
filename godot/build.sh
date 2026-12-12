@@ -23,13 +23,16 @@ case "$(uname -s)" in
   *) cp "$OUT/eclipse_godot.dll" bin/ ;;
 esac
 
-# Audio, music and fonts are shared with the 2D client: copy them in (git-ignored).
+# Audio, music, fonts and forge models are shared with the 2D client: copy them in (git-ignored).
 mkdir -p assets/game/sfx assets/game/music assets/game/fonts assets/game/heroes
 cp ../assets/sfx/*.wav assets/game/sfx/
 cp ../assets/music/*.ogg assets/game/music/
 cp ../assets/display.ttf assets/game/fonts/cinzel.ttf
 cp ../assets/body.ttf assets/game/fonts/manrope.ttf
 cp ../assets/heroes/*.png assets/game/heroes/ 2>/dev/null || true
+# Forge models (tools/forge): every assets/models/<name>.glb replaces its placeholder.
+mkdir -p assets/game/models
+cp ../assets/models/*.glb ../assets/models/*.json assets/game/models/ 2>/dev/null || true
 
 # First run (or new assets): let Godot import everything once, headless.
 "$GODOT" --headless --path . --import >/dev/null 2>&1 || "$GODOT" --headless --path . --editor --quit >/dev/null 2>&1 || true

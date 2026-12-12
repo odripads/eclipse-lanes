@@ -37,7 +37,12 @@ var status: Dictionary = {}
 var rubble: Node3D
 var crystal: MeshInstance3D
 var crystal_mat: StandardMaterial3D
+var forge := false
+var summon := false
 var _time := 0.0
+var _translucent := -1.0
+var _rage_k := 1.0
+var _spin := 0.0
 
 static var _ring_tex: Texture2D
 static var _sel_tex: Texture2D
@@ -87,8 +92,16 @@ func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -
 	hero = int(row[base + Defs.U_HERO])
 	team = int(row[base + Defs.U_TEAM])
 	is_player = player
-	reg_name = Models.name_for(kind, hero, team)
+	# summons are drawn as their owner's creature (Thorne's treant)
+	if int(row[base + Defs.U_FLAGS]) & Defs.F_SUMMON != 0:
+		summon = true
+		var owner := int(row[base + Defs.U_OWNER])
+		var oh := int(row[owner * Defs.U_STRIDE + Defs.U_HERO]) if owner >= 0 and owner * Defs.U_STRIDE < row.size() else -1
+		reg_name = Models.summon_name(oh)
+	else:
+		reg_name = Models.name_for(kind, hero, team)
 	spec = Models.spec(reg_name)
+	forge = spec["forge"]
 	model = Models.instantiate(reg_name)
 	add_child(model)
 	Models.dress(model, reg_name, team)
@@ -134,12 +147,24 @@ func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -
 
 ## Height of the floating focus crystal above a tower or core (projectiles start here).
 func crystal_height() -> float:
+	if forge:
+		return height * 0.9
 	return height + (0.9 if kind == Defs.K_TOWER else 1.4)
 
 static func sim_radius(row: PackedFloat32Array, base: int) -> float:
 	return row[base + Defs.U_RAD]
 
 func _structure_extras() -> void:
+	if forge:
+		# forge structures model their own crystal and animate their attack: add the light
+		var fl := OmniLight3D.new()
+		fl.light_color = Defs.TEAM[team]
+		fl.light_energy = 1.0
+		fl.omni_range = 6.0
+		fl.position.y = crystal_height()
+		fl.name = "CrystalLight"
+		add_child(fl)
+		return
 	# a glowing focus crystal that charges with the attack and flares at release
 	crystal = MeshInstance3D.new()
 	var m := SphereMesh.new()
@@ -300,6 +325,50 @@ func _revive(pos: Vector2) -> void:
 		select_ring.visible = true
 	_play("idle", 0.0)
 
+## Pooling (creeps): park a view that finished dying instead of freeing it ...
+func park() -> void:
+	visible = false
+	process_mode = Node.PROCESS_MODE_DISABLED
+	id = -1
+	index = -1
+	set_hover(false)
+	if anim:
+		anim.stop()
+	for k in status:
+		var n: Node3D = status[k]
+		n.visible = false
+		if n is GPUParticles3D:
+			(n as GPUParticles3D).emitting = false
+
+## ... and bring it back as a new unit of the same model and team: no instantiation, no
+## new materials, so a creep wave costs no more than moving views around.
+func reuse(i: int, row: PackedFloat32Array, base: int) -> void:
+	index = i
+	id = int(row[base + Defs.U_ID])
+	process_mode = Node.PROCESS_MODE_INHERIT
+	alive = true
+	dying = 0.0
+	done = false
+	state = ""
+	cast_until = -1.0
+	last_phase = -1.0
+	flags = 0
+	hp_frac = 1.0
+	_time = 0.0
+	_spin = 0.0
+	_rage_k = 1.0
+	_set_translucent(0.0)
+	model.position = Vector3.ZERO
+	model.scale = (spec["scale"] as Vector3) * Models.CHARACTER_SCALE
+	position = world.at(row[base + Defs.U_X], row[base + Defs.U_Y])
+	ground = position
+	yaw = atan2(row[base + Defs.U_FX], row[base + Defs.U_FY])
+	model.rotation = Vector3(0, yaw, 0)
+	if ring:
+		ring.visible = true
+	visible = true
+	_play("idle", 0.0)
+
 ## Keep animating a creep whose sim slot was reused by a new spawn.
 func drive_orphan(dt: float) -> void:
 	_time += dt
@@ -323,6 +392,9 @@ func _drive_dead(dt: float) -> void:
 		done = true
 
 func _drive_structure(cur: PackedFloat32Array, b: int, dt: float) -> void:
+	if forge:
+		_drive_forge_structure(cur, b, dt)
+		return
 	if not alive:
 		dying += dt
 		if rubble == null:
@@ -347,9 +419,66 @@ func _drive_structure(cur: PackedFloat32Array, b: int, dt: float) -> void:
 		crystal.position.y = crystal_height() + sin(_time * 1.7 + id) * 0.12
 		crystal.rotation.y += dt * 0.8
 
-## Shield bubble, stun stars, haste wisps, slow frost (created on first use).
+## Forge towers and cores: attack clip synced to the sim swing, `destroyed` when they fall.
+func _drive_forge_structure(cur: PackedFloat32Array, b: int, dt: float) -> void:
+	if not alive:
+		if dying == 0.0:
+			if anim and anim.has_animation(_clip("destroyed")):
+				_play("destroyed", 0.1)
+			if has_node("CrystalLight"):
+				get_node("CrystalLight").visible = false
+		dying += dt
+		return
+	var phase := cur[b + Defs.U_PHASE]
+	if phase >= 0.0 and anim and anim.has_animation(_clip("attack")):
+		_drive_attack(cur, b, phase)
+	elif state != "idle":
+		_play("idle", 0.2)
+	last_phase = phase
+
+## Status looks beyond the basic four (created on first use): root, silence, channel,
+## death mark, poison, rage, frenzy, stone skin, venom; invisibility, spin and rage size.
+func _status_more(dt: float) -> void:
+	var col: Color = Defs.SPELL_COLORS[clampi(hero, 0, 9)][3] if hero >= 0 else Defs.GOLD
+	_status("root", flags & Defs.F_ROOT != 0, func() -> Node3D: return Fx.root_vines(height))
+	_status("silence", flags & Defs.F_SILENCE != 0, func() -> Node3D: return Fx.silence_sigil(height))
+	_status("channel", flags & Defs.F_CHANNEL != 0, func() -> Node3D: return Fx.channel_glow(height, col))
+	_status("mark", flags & Defs.F_MARK != 0, func() -> Node3D: return Fx.mark_sigil(height))
+	_status("poison", flags & Defs.F_DOT != 0 and flags & Defs.F_ROOT == 0, func() -> Node3D: return Fx.poison_bubbles(height))
+	_status("rage", flags & Defs.F_RAGE != 0, func() -> Node3D: return Fx.rage_aura(height, true))
+	_status("frenzy", flags & Defs.F_FRENZY != 0 and flags & Defs.F_RAGE == 0, func() -> Node3D: return Fx.rage_aura(height, false))
+	_status("armor", flags & Defs.F_ARMOR != 0, func() -> Node3D: return Fx.stone_skin(height))
+	_status("venom", flags & Defs.F_VENOM != 0, func() -> Node3D: return Fx.venom_drip(height))
+	if status.has("armor") and status["armor"].visible:
+		status["armor"].rotation.y += dt * 1.6
+	if status.has("silence") and status["silence"].visible:
+		status["silence"].rotation.y -= dt * 2.0
+	if status.has("mark") and status["mark"].visible:
+		var pulse := 1.0 + 0.18 * sin(_time * 9.0)
+		status["mark"].scale = Vector3(pulse, pulse, pulse)
+	# invisible: hidden from the player's enemies entirely, a shimmer for allies
+	visible = flags & Defs.F_HIDDEN == 0
+	_set_translucent(0.6 if flags & Defs.F_INVIS != 0 else 0.0)
+	# Rampage: the berserker swells
+	_rage_k = lerpf(_rage_k, 1.18 if flags & Defs.F_RAGE != 0 else 1.0, 1.0 - exp(-6.0 * dt))
+	model.scale = (spec["scale"] as Vector3) * (1.0 if spec["structure"] else Models.CHARACTER_SCALE) * _rage_k
+	# Whirlwind: spin the whole model
+	if flags & Defs.F_SPIN != 0:
+		_spin += dt * 16.0
+		model.rotation.y = yaw + _spin
+	elif _spin != 0.0:
+		_spin = 0.0
+		model.rotation.y = yaw
+	# treant (no skeleton): sway as it walks, lean into its swings
+	if anim == null and summon:
+		var moving := state == "run"
+		model.rotation.z = sin(_time * 7.0) * (0.07 if moving else 0.02)
+		model.rotation.x = 0.25 * maxf(0.0, sin(last_phase * PI)) if last_phase >= 0.0 else 0.0
+
+## Shield bubble, stun stars, haste wisps, slow frost, then the rest (created on first use).
 func _status_visuals(dt: float) -> void:
 	_status("shield", flags & Defs.F_SHIELD != 0, func() -> Node3D: return Fx.shield_bubble(height))
+	_status_more(dt)
 	_status("stun", flags & Defs.F_STUN != 0, func() -> Node3D: return Fx.stun_stars(height))
 	_status("haste", flags & Defs.F_HASTE != 0, func() -> Node3D: return Fx.haste_wisps(height))
 	_status("slow", flags & Defs.F_SLOW != 0, func() -> Node3D: return Fx.slow_frost(height))
@@ -369,6 +498,14 @@ func _status(key: String, on: bool, make: Callable) -> void:
 			n.visible = on
 			if n is GPUParticles3D:
 				(n as GPUParticles3D).emitting = on
+
+## Per-instance transparency on every mesh (materials stay shared).
+func _set_translucent(t: float) -> void:
+	if is_equal_approx(t, _translucent):
+		return
+	_translucent = t
+	for mi in model.find_children("*", "GeometryInstance3D", true, false):
+		(mi as GeometryInstance3D).transparency = t
 
 func set_hover(on: bool) -> void:
 	if on == hover:

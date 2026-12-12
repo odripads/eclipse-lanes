@@ -41,6 +41,7 @@ func _draw_all() -> void:
 	var t0 := Time.get_ticks_usec()
 	_draw_bars()
 	cpu_ms = lerpf(cpu_ms, (Time.get_ticks_usec() - t0) / 1000.0, 0.05)
+	Perf.add("bars", Time.get_ticks_usec() - t0)
 
 func _draw_bars() -> void:
 	if battle == null or battle.cur.is_empty():
@@ -59,6 +60,8 @@ func _draw_bars() -> void:
 			if v == null or not v.alive:
 				continue
 			var b := i * st
+			if int(cur[b + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0:
+				continue
 			var kind := int(cur[b + Defs.U_KIND])
 			if (kind == Defs.K_HERO) != pass_heroes:
 				continue
@@ -153,8 +156,31 @@ func _unit_bar(i: int, b: int, v: UnitView, p: Vector2, kind: int, me_team: int,
 		var name_col := Defs.GOLD if i == 0 else Defs.TEAM[team].lightened(0.25)
 		Ui.mid(canvas, Defs.HEROES[hero_i], p.x, r.position.y - 5.0, 15, name_col, Ui.bold(), 3)
 		var flags := int(cur[b + Defs.U_FLAGS])
+		var tag := ""
+		var tag_col := Defs.LIGHT
 		if flags & Defs.F_STUN:
-			Ui.mid(canvas, "STUNNED", p.x, r.position.y - 23.0, 12, Color8(255, 220, 110), Ui.bold(), 3)
+			tag = "STUNNED"
+			tag_col = Defs.STUN_C
+		elif flags & Defs.F_SILENCE:
+			tag = "SILENCED"
+			tag_col = Defs.SILENCE_C
+		elif flags & Defs.F_ROOT:
+			tag = "ROOTED"
+			tag_col = Defs.ROOT_C
+		elif flags & Defs.F_MARK:
+			tag = "MARKED"
+			tag_col = Defs.BLOOD_C
+		elif flags & Defs.F_INVIS:
+			tag = "HIDDEN"
+			tag_col = Defs.SILENCE_C.lightened(0.2)
+		if tag != "":
+			Ui.mid(canvas, tag, p.x, r.position.y - 23.0, 12, tag_col, Ui.bold(), 3)
+		# channel: a draining bar under the mana bar
+		var chan := cur[b + Defs.U_CHAN]
+		if chan > 0.0:
+			var cr := Rect2(r.position.x + w * 0.1, mr.end.y + 4.0, w * 0.8, 5.0)
+			canvas.draw_rect(cr.grow(1.0), outline)
+			Ui.bar(canvas, cr, clampf(chan / 3.05, 0.0, 1.0), Defs.GOLD)
 	elif kind == Defs.K_TOWER or kind == Defs.K_CORE:
 		if int(cur[b + Defs.U_FLAGS]) & Defs.F_INVULN:
 			Ui.mid(canvas, "PROTECTED", p.x, r.position.y - 5.0, 12, Defs.SOFT, Ui.bold(), 3)

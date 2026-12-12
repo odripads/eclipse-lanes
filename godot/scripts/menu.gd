@@ -2,7 +2,8 @@ class_name Menu
 extends Node3D
 ## Title and champion select over the live battlefield: a slow aerial drift across the
 ## vale, the selected champion idling full-body in a lit 3D portrait, all ten champions
-## on cards (three playable now, seven previewed), practice toggle, Enter to start.
+## on cards (art rendered from each champion's own 3D model at start-up), practice toggle,
+## Enter to start.
 
 signal play(hero: int, practice: bool)
 
@@ -37,12 +38,28 @@ func setup(w: World, a: Sfx) -> void:
 	portrait = Portrait.new()
 	add_child(portrait)
 	portrait.setup(Vector2i(560, 760), true)
-	for i in 10:
-		var path := "res://assets/game/heroes/hero%d.png" % i
-		_cards.append(load(path) if ResourceLoader.exists(path) else null)
+	_cards.resize(10)
+	_render_cards()
 	_select(0)
 	if audio:
 		audio.set_scene("menu")
+
+## Card art: a head-and-shoulders render of each champion's model (forge or placeholder),
+## so all ten cards match. Cards show a monogram until their render is ready.
+func _render_cards() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var p := Portrait.new()
+	add_child(p)
+	p.setup(Vector2i(280, 252), false)
+	for i in 10:
+		p.show_unit(Models.name_for(Defs.K_HERO, i, 0), 0)
+		for k in 3:
+			await RenderingServer.frame_post_draw
+		var img := p.get_texture().get_image()
+		if img:
+			_cards[i] = ImageTexture.create_from_image(img)
+	p.queue_free()
 
 func activate(on: bool) -> void:
 	visible = on
@@ -163,7 +180,7 @@ func _draw_ui() -> void:
 	else:
 		Ui.text(root, "Previewed champion", info.position + Vector2(36, 180), 26, Defs.LIGHT, Ui.display())
 		Ui.text(root, "This champion's kit is still being forged in the simulation.", info.position + Vector2(36, 222), 19, Defs.SOFT)
-		Ui.text(root, "Pick Veyra, Mordren or Aethra to play today.", info.position + Vector2(36, 252), 19, Defs.SOFT)
+		Ui.text(root, "Pick another champion to play today.", info.position + Vector2(36, 252), 19, Defs.SOFT)
 	# start + practice
 	var sr := Rect2(info.end.x - 380, info.end.y + 24, 380, 70)
 	_rects["start"] = sr

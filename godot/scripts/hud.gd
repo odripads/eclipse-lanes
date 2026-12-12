@@ -53,6 +53,18 @@ func banner(title: String, sub: String, team: int) -> void:
 	if _banners.size() < 4:
 		_banners.append([title, sub, team, 0.0])
 
+## Loading: show a toast and a banner holding every glyph the HUD uses, so their first
+## rasterisation happens behind the loading card; end_warm_text() clears them.
+func warm_text() -> void:
+	var abc := "ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789 •·%+-/:!?'()"
+	toast(abc)
+	banner(abc, abc, 0)
+	banner(abc, abc, 1)
+
+func end_warm_text() -> void:
+	_toast_t = 0.0
+	_banners.clear()
+
 func alert(s: String, at: Vector2) -> void:
 	_alert = s
 	_alert_t = 3.0
@@ -201,6 +213,7 @@ func _draw_all() -> void:
 	var t0 := Time.get_ticks_usec()
 	_draw_hud()
 	cpu_ms = lerpf(cpu_ms, (Time.get_ticks_usec() - t0) / 1000.0, 0.05)
+	Perf.add("hud", Time.get_ticks_usec() - t0)
 
 func _draw_hud() -> void:
 	if battle == null or battle.stats.is_empty():
@@ -213,6 +226,7 @@ func _draw_hud() -> void:
 	_kill_feed()
 	_minimap()
 	_console(st)
+	_status_chips(st)
 	_messages(st)
 	if _shop:
 		_shop_panel(st)
@@ -398,6 +412,44 @@ func _console(st: Dictionary) -> void:
 	_abilities(st, x0 + 530, y0 + 22)
 	_items(st, x0 + cw - 222, y0 + 16)
 
+## The player's active effects as chips above the console, and the channel bar (the 2D
+## client's hud.rs status_chips).
+func _status_chips(st: Dictionary) -> void:
+	if float(st["hp"]) <= 0.0 or not st.has("status"):
+		return
+	var s: Dictionary = st["status"]
+	var chips: Array = []
+	var add := func(on: bool, text: String, c: Color) -> void:
+		if on:
+			chips.append([text, c])
+	add.call(s["stun"] > 0.0, "Stunned %.1f" % s["stun"], Defs.STUN_C)
+	add.call(s["silence"] > 0.0, "Silenced %.1f" % s["silence"], Defs.SILENCE_C)
+	add.call(s["root"] > 0.0, "Rooted %.1f" % s["root"], Defs.ROOT_C)
+	add.call(s["slow"] > 0.0, "Slowed %d%%" % roundi(s["slow_pct"] * 100.0), Defs.SLOW_C)
+	add.call(s["dot"] > 0.0, "Poisoned %.1f" % s["dot"], Defs.POISON_C)
+	add.call(s["mark"] > 0.0, "Marked %.1f" % s["mark"], Defs.BLOOD_C)
+	add.call(s["shield"] > 0.0, "Shield %d" % roundi(s["shield"]), Color8(140, 200, 255))
+	add.call(s["haste"] > 0.0, "Haste %.1f" % s["haste"], Defs.GOLD)
+	add.call(s["armor_t"] > 0.0, "Armour +%d" % roundi(s["armor"]), Defs.STONE_C)
+	add.call(s["invis"] > 0.0, "Hidden %.1f" % s["invis"], Defs.SILENCE_C)
+	add.call(s["venom"] > 0.0, "Venom %.1f" % s["venom"], Defs.POISON_C)
+	add.call(s["frenzy"] > 0.0, "Frenzy %.1f" % s["frenzy"], Defs.BLOOD_C)
+	add.call(s["rage"] > 0.0, "Rampage %.1f" % s["rage"], Defs.BLOOD_C)
+	add.call(s["spin"] > 0.0, "Whirlwind %.1f" % s["spin"], Defs.LIGHT)
+	var con: Rect2 = rects.get("console", Rect2(340, _vp.y - 186, 1140, 178))
+	for k in mini(chips.size(), 8):
+		var r := Rect2(con.position.x + 190 + (k % 4) * 118, con.position.y - 36 - (k / 4) * 32, 112, 27)
+		var c: Color = chips[k][1]
+		Ui.panel(root, r, Color(Defs.INK, 0.94), Color(c, 0.8), 4, 1, false)
+		Ui.fit(root, chips[k][0], r.get_center().x, r.end.y - 8, 15, c, 104)
+	if s["channel"] > 0.0:
+		var hero: int = battle.hero
+		var sname: String = battle.spells[clampi(int(s["channel_slot"]), 0, 3)][0]
+		var cr := Rect2(_vp.x * 0.5 - 150, con.position.y - 120, 300, 44)
+		Ui.panel(root, cr, Color(Defs.INK, 0.94), Defs.ACCENT[hero % 10], 4, 1, false)
+		Ui.mid(root, "Channelling %s" % sname, cr.get_center().x, cr.position.y + 22, 17, Defs.LIGHT, Ui.bold())
+		Ui.bar(root, Rect2(cr.position.x + 16, cr.end.y - 13, cr.size.x - 32, 6), clampf(s["channel"] / 3.05, 0.0, 1.0), Defs.ACCENT[hero % 10])
+
 func _abilities(st: Dictionary, x: float, y: float) -> void:
 	var hero: int = battle.hero
 	var cd: PackedFloat32Array = st["cd"]
@@ -549,7 +601,10 @@ func _banner() -> void:
 	root.draw_rect(Rect2(cx - w * 0.5, y - 62, w, 98), Color(0, 0, 0, 0.35 * a))
 	root.draw_line(Vector2(cx - w * 0.5, y + 36), Vector2(cx + w * 0.5, y + 36), Color(team_col, a), 2.0)
 	root.draw_line(Vector2(cx - w * 0.5, y - 62), Vector2(cx + w * 0.5, y - 62), Color(team_col, a * 0.5), 1.0)
-	Ui.mid(root, String(b[0]).to_upper(), cx, y, int(56 * s), Color(Defs.GOLD, a), Ui.display(), 6)
+	# pop-in by transform at one font size: no new glyph sizes to rasterise mid-fight
+	root.draw_set_transform(Vector2(cx, y), 0.0, Vector2(s, s))
+	Ui.mid(root, String(b[0]).to_upper(), 0.0, 0.0, 56, Color(Defs.GOLD, a), Ui.display(), 6)
+	root.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	Ui.mid(root, String(b[1]), cx, y + 28, 20, Color(team_col.lightened(0.3), a), Ui.bold(), 3)
 
 func _shop_panel(st: Dictionary) -> void:

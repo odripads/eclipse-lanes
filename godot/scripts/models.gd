@@ -1,14 +1,15 @@
 class_name Models
 ## Model registry: which mesh, scale, clips and attack-release times each unit uses.
 ##
-## Forge contract (see godot/README.md): when `res://assets/models/<name>.glb` exists it is
-## used instead of the placeholder, with clips named idle / run / attack / cast / death
-## (structures: idle / destroyed), 1 unit = 1 m, +Y up, facing +Z, and an optional sidecar
-## `<name>.json` such as {"scale": 1.0, "attack_release": 0.42, "cast_release": 0.5}.
-## Swapping a placeholder for a forge model is therefore dropping one file in place, or
-## editing the single line of PLACEHOLDERS below for that name.
-
-const FORGE_DIR := "res://assets/models/"
+## Forge contract (tools/forge/README.md, godot/README.md): when `assets/models/<name>.glb`
+## exists (build.sh copies it to res://assets/game/models/) it replaces the placeholder:
+## metres, +Y up, facing +Z, feet at the origin; clips idle / run / attack / cast / death
+## (towers idle / attack / destroyed); materials `body` and `team` (team is authored grey and
+## multiplied by the team colour here); a sidecar `<name>.json` lists the clips with their
+## `release` seconds. So a forge model swaps in by dropping its two files in place.
+const FORGE_DIR := "res://assets/game/models/"
+## Team tints for forge `team` materials (the forge README and render.gd use these).
+const FORGE_TEAM: Array[Color] = [Color(0.12, 0.72, 0.68), Color(0.85, 0.16, 0.14)]
 const P := "res://assets/models/placeholder/"
 const HEX := "res://assets/models/placeholder/hex/"
 
@@ -58,6 +59,8 @@ const PLACEHOLDERS := {
 	"core_dawn": {"file": "hex/building_castle_green.gltf", "scale": 2.5, "structure": true},
 	"core_dusk": {"file": "hex/building_castle_red.gltf", "scale": 2.5, "structure": true},
 	"rubble": {"file": "hex/building_destroyed.gltf", "scale": 2.6, "structure": true},
+	# Thorne's Grove Sentinel: a walking tree built from the forest's own mesh (no skeleton)
+	"summon_treant": {"procedural": "treant", "scale": 1.0},
 }
 
 const DEFAULT_CLIPS := {"idle": "Idle", "run": "Running_A", "death": "Death_A", "victory": "Cheer"}
@@ -78,6 +81,12 @@ static func name_for(kind: int, hero: int, team: int) -> String:
 		Defs.K_TOWER: return "tower_%s" % side
 		_: return "core_%s" % side
 
+## Registry name for a summoned unit, by its owner's hero id.
+static func summon_name(owner_hero: int) -> String:
+	if owner_hero == 6:
+		return "summon_treant"
+	return "creep_dawn_melee"
+
 ## Resolved spec: {scene, scale: Vector3, clips: {idle, run, attack, cast, death, victory},
 ## release: {attack, cast} (seconds into the clip), props, team, tint, structure, forge}.
 static func spec(name: String) -> Dictionary:
@@ -86,19 +95,19 @@ static func spec(name: String) -> Dictionary:
 	var s := {}
 	var forge := FORGE_DIR + name + ".glb"
 	if ResourceLoader.exists(forge):
-		var side := {}
-		var json_path := FORGE_DIR + name + ".json"
-		if FileAccess.file_exists(json_path):
-			var parsed = JSON.parse_string(FileAccess.get_file_as_string(json_path))
-			if parsed is Dictionary:
-				side = parsed
-		var sc: float = side.get("scale", 1.0)
-		s = {"scene": forge, "scale": Vector3.ONE * sc, "forge": true,
-			"clips": {"idle": "idle", "run": "run", "attack": "attack", "cast": "cast",
+		var side := sidecar(name)
+		var release := {"attack": -1.0, "cast": -1.0}
+		var clip_names := {}
+		for c in side.get("clips", []):
+			clip_names[c.get("name", "")] = true
+			if c.get("release") != null and release.has(c.get("name", "")):
+				release[c["name"]] = float(c["release"])
+		var structure := name.begins_with("tower") or name.begins_with("core")
+		s = {"scene": forge, "scale": Vector3.ONE, "forge": true,
+			"clips": {"idle": "idle", "run": "run", "attack": "attack", "cast": "cast" if clip_names.has("cast") or clip_names.is_empty() else "attack",
 				"death": "death", "victory": "idle", "destroyed": "destroyed"},
-			"release": {"attack": side.get("attack_release", -1.0), "cast": side.get("cast_release", -1.0)},
-			"props": [], "team": ["team"], "tint": Color.WHITE,
-			"structure": name.begins_with("tower") or name.begins_with("core")}
+			"release": release, "height": float(side.get("height", 0.0)),
+			"props": [], "team": ["team"], "tint": Color.WHITE, "structure": structure}
 	else:
 		var p: Dictionary = PLACEHOLDERS.get(name, PLACEHOLDERS["creep_dawn_melee"])
 		var sc = p.get("scale", 1.0)
@@ -107,7 +116,8 @@ static func spec(name: String) -> Dictionary:
 		clips["cast"] = p.get("cast", clips["attack"])
 		if p.has("death"):
 			clips["death"] = p["death"]
-		s = {"scene": P + p["file"], "scale": sc if sc is Vector3 else Vector3.ONE * float(sc),
+		s = {"scene": P + p.get("file", ""), "procedural": p.get("procedural", ""),
+			"scale": sc if sc is Vector3 else Vector3.ONE * float(sc),
 			"forge": false, "clips": clips,
 			"release": {"attack": p.get("attack_release", 0.4), "cast": p.get("cast_release", 0.4)},
 			"props": p.get("props", []), "team": p.get("team", []), "tint": p.get("tint", Color.WHITE),
@@ -115,17 +125,76 @@ static func spec(name: String) -> Dictionary:
 	_cache[name] = s
 	return s
 
+## The forge sidecar `<name>.json` ({} when absent).
+static func sidecar(name: String) -> Dictionary:
+	var path := FORGE_DIR + name + ".json"
+	if not FileAccess.file_exists(path):
+		return {}
+	var parsed = JSON.parse_string(FileAccess.get_file_as_string(path))
+	return parsed if parsed is Dictionary else {}
+
+## True when a forge model replaces the placeholder for `name`.
+static func is_forge(name: String) -> bool:
+	return ResourceLoader.exists(FORGE_DIR + name + ".glb")
+
 static var _scenes := {}
 
 static func instantiate(name: String) -> Node3D:
 	var s := spec(name)
+	if s.get("procedural", "") == "treant":
+		return _treant()
 	var path: String = s["scene"]
+	if path.is_empty():
+		return Node3D.new()
 	if not _scenes.has(path):
 		_scenes[path] = load(path)
 	var packed: PackedScene = _scenes[path]
+	Perf.models += 1
 	var n: Node3D = packed.instantiate()
 	n.scale = s["scale"] * (1.0 if s["structure"] else CHARACTER_SCALE)
 	return n
+
+## A treant: a broadleaf tree with a bark body, two branch arms and glowing eyes.
+static func _treant() -> Node3D:
+	var root := Node3D.new()
+	var body := MeshInstance3D.new()
+	body.mesh = Flora.broadleaf(23)
+	var bark := StandardMaterial3D.new()
+	bark.vertex_color_use_as_albedo = true
+	bark.albedo_color = Color(0.9, 1.0, 0.85)
+	bark.roughness = 0.9
+	body.material_override = bark
+	var k := 2.9 / maxf(body.mesh.get_aabb().end.y, 0.1)
+	body.scale = Vector3(k * 1.15, k, k * 1.15)
+	root.add_child(body)
+	var glow := StandardMaterial3D.new()
+	glow.albedo_color = Color(0.7, 1.0, 0.5)
+	glow.emission_enabled = true
+	glow.emission = Color(0.6, 1.0, 0.45)
+	glow.emission_energy_multiplier = 3.0
+	for side in [-1.0, 1.0]:
+		var eye := MeshInstance3D.new()
+		var sph := SphereMesh.new()
+		sph.radius = 0.07
+		sph.height = 0.14
+		eye.mesh = sph
+		eye.material_override = glow
+		eye.position = Vector3(side * 0.16, 1.55, 0.3)
+		root.add_child(eye)
+		var arm := MeshInstance3D.new()
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = 0.05
+		cyl.bottom_radius = 0.12
+		cyl.height = 1.1
+		arm.mesh = cyl
+		var wood := StandardMaterial3D.new()
+		wood.albedo_color = Color(0.35, 0.25, 0.16)
+		wood.roughness = 0.95
+		arm.material_override = wood
+		arm.position = Vector3(side * 0.45, 1.15, 0.1)
+		arm.rotation = Vector3(0.5, 0, side * 0.9)
+		root.add_child(arm)
+	return root
 
 ## Meshes inside a character that are weapons/props (hidden unless listed in "props").
 const PROP_NAMES := ["1H_Crossbow", "2H_Crossbow", "Knife", "Knife_Offhand", "Throwable",
@@ -162,6 +231,12 @@ static func dress(root: Node3D, name: String, team: int) -> void:
 				continue
 			var is_team: bool = mesh_team or (s["forge"] and base.resource_name.to_lower().contains("team"))
 			var key := "%s|%d|%d|%d" % [name, team, base.get_instance_id(), int(is_team)]
+			if not _dressed.has(key) and s["forge"]:
+				# forge textures carry their own painted look: only tint the team parts
+				var fm := base.duplicate() as Material
+				if is_team and fm is BaseMaterial3D:
+					(fm as BaseMaterial3D).albedo_color = FORGE_TEAM[team]
+				_dressed[key] = fm
 			if not _dressed.has(key):
 				var mat := base.duplicate() as Material
 				if mat is BaseMaterial3D:
