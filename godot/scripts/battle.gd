@@ -1,0 +1,579 @@
+class_name Battle
+extends Node
+## One match. Steps the Rust sim at a fixed 30 Hz, interpolates snapshots for drawing,
+## turns player input into SimBridge orders (same controls as the 2D client) and fans the
+## sim's cues out to units, VFX, overlay, HUD, minimap and audio.
+
+signal leave(restart: bool)
+
+const TICK := Defs.TICK
+const SLOT_KEYS := [KEY_Q, KEY_W, KEY_E, KEY_R]
+const SHOP_KEYS := [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6]
+
+var bridge := SimBridge.new()
+var world: World
+var units: UnitLayer
+var fx: Fx
+var rig: CameraRig
+var overlay: Overlay
+var hud: Hud
+var audio: Sfx
+
+var hero := 0
+var prev := PackedFloat32Array()
+var cur := PackedFloat32Array()
+var proj := PackedFloat32Array()
+var acc := 0.0
+var time_scale := 1.0
+## Harness overrides: fixed sim seconds per frame (0 = real time) and a step cap.
+var fixed_step := 0.0
+var max_steps := 10
+var paused := false
+var shop_open := false
+var scoreboard := false
+var aim_slot := -1
+var attack_armed := false
+var input_enabled := true
+var stats := {}
+var spells: Array = []
+var shop_items: Array = []
+var last_lock := -1
+var ended := false
+var _was_alive := true
+## True while the match loads (pools, warm-up); the sim waits.
+var loading := false
+signal loaded
+var _wave_seen := 0
+## Attack sync check: |clip time - authored release time| at each release cue (seconds).
+var sync_err_sum := 0.0
+var sync_err_n := 0
+var sync_err_max := 0.0
+
+func start(w: World, a: Sfx, h: int, practice: bool, seed := -1) -> void:
+	world = w
+	audio = a
+	hero = h
+	bridge.new_match(h, practice, seed)
+	spells = SimBridge.spells(h)
+	shop_items = SimBridge.shop()
+	units = UnitLayer.new()
+	units.world = w
+	add_child(units)
+	fx = Fx.new()
+	add_child(fx)
+	fx.setup(w, units)
+	rig = CameraRig.new()
+	add_child(rig)
+	rig.setup(w)
+	fx.cam_rig = rig
+	cur = bridge.units()
+	prev = cur
+	stats = bridge.hero_state(0)
+	rig.jump(_follow_target(), false)
+	rig.follow = true
+	overlay = Overlay.new()
+	add_child(overlay)
+	overlay.setup(self)
+	hud = Hud.new()
+	add_child(hud)
+	hud.setup(self)
+	loading = true
+	_load.call_deferred()
+
+## Loading card while the match prepares: creep views are pooled up front, and every unit
+## model, effect and HUD panel is drawn once behind the card so models never instantiate,
+## and pipelines never compile, in the middle of a fight.
+func _load() -> void:
+	var card := CanvasLayer.new()
+	card.layer = 50
+	add_child(card)
+	var c := Control.new()
+	c.set_anchors_preset(Control.PRESET_FULL_RECT)
+	c.draw.connect(func() -> void:
+		var vp := c.get_viewport_rect().size
+		c.draw_rect(Rect2(Vector2.ZERO, vp), Color(0.02, 0.035, 0.05))
+		Ui.mid(c, Defs.HEROES[hero], vp.x * 0.5, vp.y * 0.5 - 10, 54, Defs.GOLD, Ui.display(), 3)
+		Ui.mid(c, "Preparing the Vale…", vp.x * 0.5, vp.y * 0.5 + 40, 22, Defs.SOFT))
+	card.add_child(c)
+	await get_tree().process_frame
+	var t0 := Time.get_ticks_msec()
+	units.prewarm()
+	# the opening board (heroes, towers, cores) gets its views now, not on the first frame
+	units.update(prev, cur, 1.0, 0.0)
+	# every model that can appear, both tints, in a grid in front of the camera
+	var stage := Node3D.new()
+	add_child(stage)
+	var names := []
+	for team in 2:
+		for h in 10:
+			names.append([Models.name_for(Defs.K_HERO, h, team), team])
+		for k in [Defs.K_MELEE, Defs.K_RANGED, Defs.K_TOWER, Defs.K_CORE]:
+			names.append([Models.name_for(k, -1, team), team])
+	names.append([Models.summon_name(6), 0])
+	names.append(["rubble", 0])
+	var at := rig.focus
+	for k in names.size():
+		var m := Models.instantiate(names[k][0])
+		stage.add_child(m)
+		Models.dress(m, names[k][0], names[k][1])
+		var g := Vector2((k % 8) - 3.5, (k / 8) - 2.0) * 160.0
+		m.global_position = world.at(at.x + g.x, at.y + g.y)
+		var ap := m.find_child("AnimationPlayer", true, false) as AnimationPlayer
+		if ap and ap.get_animation_list().size() > 0:
+			ap.play(ap.get_animation_list()[0])
+	var made := fx.warm_up(at)
+	shop_open = true
+	scoreboard = true
+	hud.warm_text()
+	for k in 4:
+		await get_tree().process_frame
+	shop_open = false
+	scoreboard = false
+	hud.end_warm_text()
+	fx.clear_transient()
+	for n: Node in made:
+		if is_instance_valid(n):
+			n.queue_free()
+	stage.queue_free()
+	await get_tree().process_frame
+	print("LOAD %d ms (pools + warm-up)" % (Time.get_ticks_msec() - t0))
+	card.queue_free()
+	loading = false
+	if audio:
+		audio.match_start()
+	loaded.emit()
+
+func me_pos() -> Vector2:
+	return Vector2(cur[Defs.U_X], cur[Defs.U_Y])
+
+func me_alive() -> bool:
+	return cur[Defs.U_HP] > 0.0
+
+func _follow_target() -> Vector2:
+	var v := units.view(0) if units else null
+	if v and v.alive:
+		return Defs.sim_of(v.global_position)
+	return me_pos()
+
+# ------------------------------------------------------------------ frame
+
+## Script time spent in this node's frame update (ms, smoothed) for the fps report.
+var cpu_ms := 0.0
+
+func _process(dt: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	_frame(dt)
+	cpu_ms = lerpf(cpu_ms, (Time.get_ticks_usec() - t0) / 1000.0, 0.05)
+
+func _frame(dt: float) -> void:
+	if loading:
+		return
+	dt = minf(dt, 0.1)
+	var running := not paused and bridge.winner() < 0
+	units.process_mode = Node.PROCESS_MODE_INHERIT if running else Node.PROCESS_MODE_DISABLED
+	fx.process_mode = units.process_mode
+	if running:
+		acc += (fixed_step if fixed_step > 0.0 else dt * time_scale * (0.82 if bridge.practice() else 1.0))
+		var steps := 0
+		var ts := Time.get_ticks_usec()
+		while acc >= TICK and bridge.winner() < 0:
+			prev = cur
+			bridge.tick()
+			cur = bridge.units()
+			acc -= TICK
+			steps += 1
+			if steps >= max_steps:
+				acc = 0.0
+				break
+		proj = bridge.projectiles()
+		Perf.ticks += steps
+		Perf.add("sim", Time.get_ticks_usec() - ts)
+	var alpha := clampf(acc / TICK, 0.0, 1.0)
+	stats = bridge.hero_state(0)
+	var tc := Time.get_ticks_usec()
+	_handle_cues(bridge.take_cues())
+	_handle_spawned(bridge.take_spawned())
+	Perf.add("cues", Time.get_ticks_usec() - tc)
+	var udt := dt if running else 0.0
+	units.hovered = _hover_index()
+	var tu := Time.get_ticks_usec()
+	units.update(prev, cur, alpha, udt)
+	Perf.add("units", Time.get_ticks_usec() - tu)
+	var alive := me_alive()
+	if alive and not _was_alive:
+		rig.follow = true
+	_was_alive = alive
+	rig.locked = not input_enabled
+	rig.update(dt, _follow_target(), alive, hud.blocks_edge_pan())
+	var lock := bridge.structure_lock() if alive else -1
+	fx.set_lock(lock)
+	if lock >= 0 and last_lock < 0 and audio:
+		audio.ui("alarm")
+	last_lock = lock
+	var show_range := Input.is_key_pressed(KEY_ALT) and input_enabled
+	var tf := Time.get_ticks_usec()
+	fx.update(udt, proj, alpha, cur, bridge, show_range)
+	Perf.add("fx", Time.get_ticks_usec() - tf)
+	_update_aim()
+	_update_cursor()
+	if audio:
+		audio.listener = rig.focus
+	if bridge.winner() >= 0 and not ended:
+		ended = true
+		hud.show_end(bridge.winner() == int(cur[Defs.U_TEAM]))
+
+func _hover_index() -> int:
+	if not input_enabled or hud.mouse_over_ui():
+		return -1
+	return units.pick(rig.cam, get_viewport().get_mouse_position(), cur, int(cur[Defs.U_TEAM]))
+
+# ------------------------------------------------------------------ input
+
+func _unhandled_input(e: InputEvent) -> void:
+	if not input_enabled:
+		return
+	if e is InputEventMouseButton:
+		var mb := e as InputEventMouseButton
+		if not mb.pressed:
+			return
+		match mb.button_index:
+			MOUSE_BUTTON_WHEEL_UP:
+				rig.wheel(1.0)
+			MOUSE_BUTTON_WHEEL_DOWN:
+				rig.wheel(-1.0)
+			MOUSE_BUTTON_RIGHT:
+				if aim_slot >= 0 or attack_armed:
+					aim_slot = -1
+					attack_armed = false
+				else:
+					command(mb.position, false)
+			MOUSE_BUTTON_LEFT:
+				if mb.shift_pressed:
+					return
+				if aim_slot >= 0:
+					cast(aim_slot, mb.position)
+				elif attack_armed:
+					attack_armed = false
+					command(mb.position, true)
+				else:
+					command(mb.position, false)
+		return
+	if not (e is InputEventKey):
+		return
+	var k := e as InputEventKey
+	if hud.modal():
+		if k.pressed and not k.echo and k.physical_keycode == KEY_ESCAPE and paused and not ended:
+			set_paused(false)
+		return
+	var slot := SLOT_KEYS.find(k.physical_keycode)
+	if not k.pressed:
+		if k.physical_keycode == KEY_TAB:
+			scoreboard = false
+		elif slot >= 0 and slot == aim_slot:
+			# quick cast: the spell goes off where the cursor is when the key comes up
+			cast(slot, get_viewport().get_mouse_position())
+		return
+	if k.echo:
+		return
+	var ctrl := k.ctrl_pressed or k.meta_pressed
+	if slot >= 0:
+		if ctrl:
+			learn(slot)
+		else:
+			begin_aim(slot)
+		get_viewport().set_input_as_handled()
+		return
+	var buy_slot := SHOP_KEYS.find(k.physical_keycode)
+	if buy_slot >= 0 and shop_open:
+		buy(buy_slot)
+		return
+	match k.physical_keycode:
+		KEY_A:
+			if me_alive():
+				attack_armed = true
+				aim_slot = -1
+		KEY_S:
+			bridge.stop()
+			attack_armed = false
+			aim_slot = -1
+		KEY_H:
+			if me_alive():
+				bridge.walk_home()
+				hud.toast("Returning to base")
+		KEY_B:
+			toggle_shop()
+		KEY_TAB:
+			scoreboard = true
+		KEY_ESCAPE:
+			if shop_open:
+				toggle_shop()
+			elif aim_slot >= 0 or attack_armed:
+				aim_slot = -1
+				attack_armed = false
+			elif bridge.winner() < 0:
+				set_paused(not paused)
+
+func set_paused(on: bool) -> void:
+	paused = on
+	hud.show_pause(on)
+
+func toggle_shop() -> void:
+	shop_open = not shop_open
+	hud.show_shop(shop_open)
+	if audio:
+		audio.ui("ui_click")
+
+## Right click / A-click at a screen point: units under the cursor win over the ground.
+func command(screen: Vector2, attack: bool) -> void:
+	var i := units.pick(rig.cam, screen, cur, int(cur[Defs.U_TEAM]))
+	var target: Vector2
+	if i >= 0:
+		var b := i * Defs.U_STRIDE
+		target = Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y])
+	else:
+		target = rig.sim_at(screen)
+	order_at(target, attack, i)
+
+func order_at(target: Vector2, attack: bool, picked := -1) -> void:
+	target = target.clamp(Vector2.ZERO, Vector2(Defs.SIZE, Defs.SIZE))
+	if not bridge.order(target.x, target.y, attack):
+		hud.toast("Protected    •    Break the preceding tower first")
+		if audio:
+			audio.ui("error")
+	var enemy := picked >= 0 and int(cur[picked * Defs.U_STRIDE + Defs.U_TEAM]) != int(cur[Defs.U_TEAM])
+	fx.click_marker(world.at(target.x, target.y), attack or enemy)
+
+func begin_aim(slot: int) -> void:
+	attack_armed = false
+	var shape: Dictionary = _shape(slot)
+	if shape.get("shape", "") == "self" or shape.is_empty():
+		cast(slot, get_viewport().get_mouse_position())
+	else:
+		aim_slot = slot
+
+func _shape(slot: int) -> Dictionary:
+	if hero < Defs.SPELL_SHAPES.size():
+		return Defs.SPELL_SHAPES[hero][slot]
+	return {}
+
+func cast(slot: int, screen: Vector2) -> void:
+	aim_slot = -1
+	var i := units.pick(rig.cam, screen, cur, int(cur[Defs.U_TEAM]))
+	var target: Vector2
+	if i >= 0 and i != 0 and int(cur[i * Defs.U_STRIDE + Defs.U_FLAGS]) & Defs.F_HIDDEN == 0:
+		var b := i * Defs.U_STRIDE
+		target = Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y])
+	else:
+		target = rig.sim_at(screen)
+	if bridge.cast(slot, target.x, target.y):
+		return
+	if audio:
+		audio.ui("error")
+	var cd: PackedFloat32Array = stats["cd"]
+	var ranks: PackedInt32Array = stats["ranks"]
+	var block := bridge.cast_block(slot)
+	var msg := "No valid target in reach"
+	if not me_alive():
+		msg = "Respawning"
+	elif block == "stunned":
+		msg = "Stunned"
+	elif block == "silenced":
+		msg = "Silenced    •    Can't cast"
+	elif block == "rooted":
+		msg = "Rooted    •    Can't move"
+	elif slot == 3 and int(stats["level"]) < 6:
+		msg = "Ultimate unlocks at level 6"
+	elif ranks[slot] == 0:
+		msg = "Not learned yet    •    Ctrl + key to learn"
+	elif cd[slot] > 0.0:
+		msg = "On cooldown"
+	elif float(stats["mana"]) < float(spells[slot][2]):
+		msg = "Need more mana"
+	elif _shape(slot).get("shape", "") == "unit":
+		msg = "No enemy in range"
+	hud.toast(msg)
+
+func learn(slot: int) -> void:
+	var rank := bridge.rank(0, slot)
+	if bridge.learn(slot):
+		if audio:
+			audio.ui("ui_click")
+		hud.toast("%s    •    Rank %d" % [spells[slot][0], rank + 1])
+		hud.flash_slot(slot)
+	elif bridge.skill_points(0) == 0:
+		hud.toast("No skill points    •    Level up to earn one")
+	elif rank >= SimBridge.max_rank(slot):
+		hud.toast("Already at max rank")
+	else:
+		hud.toast("Rank %d needs level %d" % [rank + 1, SimBridge.rank_level(slot, rank)])
+
+func buy(slot: int) -> void:
+	if bridge.buy(slot):
+		if audio:
+			audio.ui("buy")
+		hud.toast(shop_items[slot][0])
+		return
+	if audio:
+		audio.ui("error")
+	var items: PackedInt32Array = stats["items"]
+	var held := 0
+	for n in items:
+		held += n
+	if not bridge.can_shop():
+		hud.toast("Return to base to shop    •    Press H to walk home")
+	elif held >= SimBridge.max_items():
+		hud.toast("All six slots are full")
+	else:
+		hud.toast("Not enough gold")
+
+func minimap_click(p: Vector2, button: int) -> void:
+	if button == MOUSE_BUTTON_RIGHT:
+		order_at(p, attack_armed)
+		attack_armed = false
+	else:
+		rig.jump(p)
+
+func _update_aim() -> void:
+	if aim_slot < 0 or not me_alive():
+		aim_slot = -1 if not me_alive() else aim_slot
+		fx.aim(Vector2.ZERO, Vector2.ZERO, {}, 0, Color.WHITE)
+		return
+	var cursor := rig.sim_at(get_viewport().get_mouse_position())
+	var ranks: PackedInt32Array = stats["ranks"]
+	var col: Color = Defs.SPELL_COLORS[hero][aim_slot] if hero < Defs.SPELL_COLORS.size() else Defs.GOLD
+	var v := units.view(0)
+	var hp := Defs.sim_of(v.global_position) if v else me_pos()
+	var shape := _shape(aim_slot)
+	var target := -1
+	if shape.get("shape", "") == "unit":
+		target = bridge.preview_target(aim_slot, cursor.x, cursor.y)
+	fx.aim(hp, cursor, shape, maxi(ranks[aim_slot], 1), col, target)
+
+func _update_cursor() -> void:
+	var kind := "point"
+	if aim_slot >= 0:
+		kind = "aim"
+	elif attack_armed:
+		kind = "attack"
+	elif units.hovered >= 0 and int(cur[units.hovered * Defs.U_STRIDE + Defs.U_TEAM]) != int(cur[Defs.U_TEAM]):
+		kind = "attack"
+	Cursors.use(kind)
+
+# ------------------------------------------------------------------ cues
+
+func _handle_cues(c: PackedFloat32Array) -> void:
+	Perf.cues += c.size() / 8
+	var n := c.size() / Defs.C_STRIDE
+	var me_team := int(cur[Defs.U_TEAM])
+	for k in n:
+		var b := k * Defs.C_STRIDE
+		var t := int(c[b])
+		var pos := Vector2(c[b + 2], c[b + 3])
+		var a := int(c[b + 4])
+		var x := int(c[b + 5])
+		match t:
+			Defs.Cue.ATTACK_RELEASE:
+				var sv := units.view(a)
+				if sv and sv.anim and sv.state == "attack" and sv.anim.is_playing():
+					var err := absf(sv.anim.current_animation_position - sv._release_time("attack"))
+					sync_err_sum += err
+					sync_err_n += 1
+					sync_err_max = maxf(sync_err_max, err)
+			Defs.Cue.ATTACK_HIT:
+				_hit(a, x, pos)
+			Defs.Cue.CAST:
+				var v := units.view(a)
+				if v:
+					v.cast_now()
+			Defs.Cue.BOUNTY:
+				if a == 0:
+					overlay.popup("+%d" % x, world.at(pos.x, pos.y, 2.6), Defs.GOLD)
+			Defs.Cue.DENY:
+				var dt_team := int(cur[a * Defs.U_STRIDE + Defs.U_TEAM]) if a * Defs.U_STRIDE < cur.size() else 0
+				overlay.popup("!", world.at(pos.x, pos.y, 2.4), Defs.TEAM[dt_team].lightened(0.2), 1.4)
+			Defs.Cue.LEVEL_UP:
+				var v := units.view(a)
+				if v:
+					fx.level_up(v)
+				if a == 0:
+					hud.toast("Level %d reached" % int(stats["level"]))
+			Defs.Cue.FIRST_BLOOD:
+				hud.banner("First Blood", _hero_name(a), _team_of(a))
+			Defs.Cue.MULTI_KILL:
+				var names := ["", "", "Double Kill", "Triple Kill", "Massacre", "Annihilation"]
+				hud.banner(names[clampi(x, 2, 5)], _hero_name(a), _team_of(a))
+			Defs.Cue.STREAK:
+				if x == 3:
+					hud.banner("Bloodlust", "%s · 3 kills in a row" % _hero_name(a), _team_of(a))
+				elif x >= 9:
+					hud.banner("Total Eclipse", "%s · %d kills in a row" % [_hero_name(a), x], _team_of(a))
+				elif x > 3:
+					hud.banner("%d Kill Streak" % x, _hero_name(a), _team_of(a))
+			Defs.Cue.TOWER_FALL:
+				hud.banner("Tower Destroyed", "%s lost a tower" % Defs.TEAM_NAME[a], 1 - a)
+			Defs.Cue.TOWER_UNDER_ATTACK:
+				if a == me_team:
+					hud.alert("Your tower is under attack", pos)
+			Defs.Cue.DEATH:
+				if a < 10:
+					rig.shake(0.15 if a != 0 else 0.3)
+					if a == 0:
+						hud.on_player_death(bridge.recent_hits())
+						aim_slot = -1
+						attack_armed = false
+			Defs.Cue.LEARN:
+				if a == 0:
+					hud.flash_slot(x)
+			Defs.Cue.RESPAWN:
+				if a == 0:
+					rig.follow = true
+			Defs.Cue.SPELL_IMPACT:
+				# a travelling or delayed ability landed: the big ones shake the camera
+				if x == 3:
+					rig.shake(0.35)
+	if audio:
+		audio.react(c, cur)
+		var wave := bridge.wave()
+		if _wave_seen == 0 and wave > 0:
+			audio.wave_started()
+		_wave_seen = wave
+
+func _hit(src: int, tgt: int, pos: Vector2) -> void:
+	var tv := units.view(tgt)
+	if tv == null:
+		return
+	var sb := src * Defs.U_STRIDE
+	if sb >= cur.size():
+		return
+	var kind := int(cur[sb + Defs.U_KIND])
+	var melee := cur[sb + Defs.U_RANGE] <= 250.0 and kind != Defs.K_TOWER and kind != Defs.K_CORE
+	var col := Color(-1, 0, 0)
+	if kind == Defs.K_TOWER or kind == Defs.K_CORE:
+		col = Defs.TEAM[int(cur[sb + Defs.U_TEAM])].lightened(0.3)
+	elif kind == Defs.K_HERO:
+		col = Defs.ACCENT[int(cur[sb + Defs.U_HERO]) % 10].lightened(0.35)
+	var at := tv.chest()
+	var sv := units.view(src)
+	if sv and melee:
+		# nudge the spark towards the attacker so it reads on the near side of the body
+		at += (sv.global_position - tv.global_position).normalized() * 0.35
+	fx.hit_spark(at, melee, col)
+	if tgt == 0 or src == 0:
+		overlay.flash_bar(tgt)
+
+func _handle_spawned(s: PackedFloat32Array) -> void:
+	var n := s.size() / Defs.E_STRIDE
+	for k in n:
+		var b := k * Defs.E_STRIDE
+		fx.spell(int(s[b]), int(s[b + 1]), Vector2(s[b + 2], s[b + 3]), Vector2(s[b + 4], s[b + 5]),
+			s[b + 6], s[b + 8], int(s[b + 9]), int(s[b + 10]))
+
+func _hero_name(i: int) -> String:
+	if i < 0 or i >= 10:
+		return ""
+	return Defs.HEROES[int(cur[i * Defs.U_STRIDE + Defs.U_HERO]) % 10]
+
+func _team_of(i: int) -> int:
+	if i < 0 or i * Defs.U_STRIDE >= cur.size():
+		return 0
+	return int(cur[i * Defs.U_STRIDE + Defs.U_TEAM])

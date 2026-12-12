@@ -1388,6 +1388,17 @@ impl Game {
         }
     }
 
+    /// Read-only aim preview: the unit that hero `i`'s unit-target ability `slot` would
+    /// hit if cast at `p` (None when the ability targets a point or nothing fits).
+    pub fn preview_target(&self, i: usize, slot: usize, p: Vec2) -> Option<usize> {
+        let h = self.hero_kind(i)?;
+        if slot > 3 || !is_unit_target(h, slot) {
+            return None;
+        }
+        let (range, heroes) = Self::target_rule(h, slot);
+        self.spell_target(i, p, range, heroes)
+    }
+
     pub fn cast_by(&mut self, i: usize, slot: usize, p: Vec2) -> bool {
         let Some(h) = self.hero_kind(i) else {
             return false;

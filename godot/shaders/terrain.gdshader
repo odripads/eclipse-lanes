@@ -1,0 +1,131 @@
+// Battlefield ground: photo detail textures re-coloured through painted palettes and
+// blended by the MapGen splat maps (lane dirt, river sand, cliff rock, base stone).
+shader_type spatial;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
+
+uniform sampler2D splat : filter_linear, repeat_disable;   // r dirt, g sand, b rock, a plaza
+uniform sampler2D aux : filter_linear, repeat_disable;     // r forest shade, g meadow, b wet
+uniform sampler2D macro_noise : filter_linear_mipmap, repeat_enable;
+uniform sampler2D grass_tex : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D grass_nrm : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform sampler2D dirt_tex : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D dirt_nrm : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform sampler2D cliff_tex : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D cliff_nrm : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform sampler2D plaza_tex : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D plaza_nrm : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform sampler2D pebble_tex : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D pebble_nrm : hint_normal, filter_linear_mipmap, repeat_enable;
+
+uniform vec3 grass_dark : source_color = vec3(0.13, 0.25, 0.07);
+uniform vec3 grass_mid : source_color = vec3(0.30, 0.47, 0.13);
+uniform vec3 grass_light : source_color = vec3(0.56, 0.64, 0.22);
+uniform vec3 meadow_tint : source_color = vec3(0.62, 0.62, 0.25);
+uniform vec3 litter : source_color = vec3(0.24, 0.2, 0.09);
+uniform vec3 dirt_dark : source_color = vec3(0.36, 0.25, 0.14);
+uniform vec3 dirt_light : source_color = vec3(0.78, 0.62, 0.40);
+uniform vec3 sand_tint : source_color = vec3(0.74, 0.66, 0.48);
+uniform vec3 rock_dark : source_color = vec3(0.24, 0.21, 0.19);
+uniform vec3 rock_light : source_color = vec3(0.66, 0.6, 0.5);
+uniform vec3 plaza_tint : source_color = vec3(0.86, 0.82, 0.72);
+uniform float water_level = -0.34;
+
+varying vec3 wpos;
+varying vec3 wnrm;
+
+void vertex() {
+	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wnrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+}
+
+float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+
+// sharpen blend weights by a height-ish signal so edges look painted, not smeared
+float hblend(float w, float h, float sharp) {
+	return clamp((w - 0.5 + (h - 0.5) * 0.6) * sharp + 0.5, 0.0, 1.0);
+}
+
+// Layers are only sampled where their splat weight is non-zero. Sampling inside a branch
+// needs explicit gradients (textureGrad), taken once from the world position here.
+void fragment() {
+	vec2 p = wpos.xz;
+	vec2 dx = dFdx(p);
+	vec2 dy = dFdy(p);
+	vec4 sp = texture(splat, UV);
+	vec4 ax = texture(aux, UV);
+	float macro = texture(macro_noise, p * 0.012).r;
+	float macro2 = texture(macro_noise, p * 0.05 + vec2(0.3, 0.7)).r;
+
+	// --- grass (everywhere): luminance of the photo texture through a painted ramp
+	vec2 ug = p * 0.22;
+	float gl = luma(texture(grass_tex, ug).rgb);
+	gl = smoothstep(0.08, 0.6, gl * (0.7 + 0.6 * macro2));
+	vec3 col = mix(grass_dark, grass_mid, smoothstep(0.0, 0.5, gl));
+	col = mix(col, grass_light, smoothstep(0.5, 1.0, gl));
+	col = mix(col, meadow_tint * (0.7 + 0.5 * gl), smoothstep(0.55, 0.95, ax.g) * 0.45);
+	col *= 0.85 + 0.3 * macro;
+	// forest floor: shaded, leaf litter
+	col = mix(col, mix(litter, grass_dark, 0.4) * (0.7 + 0.6 * gl), smoothstep(0.15, 0.8, ax.r) * 0.7);
+	vec3 n = texture(grass_nrm, ug).rgb;
+
+	float wd = 0.0;
+	float ws = 0.0;
+	float wpz = 0.0;
+	float wr = 0.0;
+	float under = smoothstep(water_level + 0.08, water_level - 0.25, wpos.y);
+
+	// --- lane dirt
+	if (sp.r > 0.02) {
+		vec2 ud = p * 0.2;
+		vec3 dt = textureGrad(dirt_tex, ud, dx * 0.2, dy * 0.2).rgb;
+		float dl = luma(dt);
+		vec3 dirt = mix(dirt_dark, dirt_light, smoothstep(0.15, 0.75, dl)) * (0.9 + 0.2 * macro2);
+		wd = hblend(sp.r, 1.0 - dl * 0.6 + macro2 * 0.3, 3.0);
+		col = mix(col, dirt, wd);
+		n = mix(n, textureGrad(dirt_nrm, ud, dx * 0.2, dy * 0.2).rgb, wd);
+	}
+	// --- river banks and bed
+	if (sp.g > 0.02) {
+		vec2 ub = p * 0.35;
+		vec3 pb = textureGrad(pebble_tex, ub, dx * 0.35, dy * 0.35).rgb;
+		vec3 sand = mix(sand_tint * (0.75 + 0.45 * luma(pb)), pb * vec3(0.95, 0.92, 0.85) * 1.1, under);
+		ws = hblend(sp.g, macro2, 2.5);
+		col = mix(col, sand, ws);
+		n = mix(n, vec3(0.5, 0.5, 1.0), ws * (1.0 - under));
+	}
+	// --- base stone
+	if (sp.a > 0.02) {
+		vec2 uz = p * 0.28;
+		vec3 pz = textureGrad(plaza_tex, uz, dx * 0.28, dy * 0.28).rgb;
+		wpz = hblend(sp.a, luma(pz), 4.0);
+		col = mix(col, pz * plaza_tint * 1.15, wpz);
+		n = mix(n, textureGrad(plaza_nrm, uz, dx * 0.28, dy * 0.28).rgb, wpz);
+	}
+	// --- cliff rock: biplanar (top and the dominant side), not full triplanar
+	if (sp.b > 0.02) {
+		vec3 an = abs(wnrm);
+		vec2 side = an.x > an.z ? wpos.zy : wpos.xy;
+		vec2 sdx = an.x > an.z ? dFdx(wpos.zy) : dFdx(wpos.xy);
+		vec2 sdy = an.x > an.z ? dFdy(wpos.zy) : dFdy(wpos.xy);
+		float wy = pow(an.y, 4.0);
+		float wsd = pow(max(an.x, an.z), 4.0);
+		vec3 rk = (textureGrad(cliff_tex, p * 0.18, dx * 0.18, dy * 0.18).rgb * wy
+			+ textureGrad(cliff_tex, side * 0.18, sdx * 0.18, sdy * 0.18).rgb * wsd) / (wy + wsd);
+		float rl = luma(rk);
+		vec3 rock = mix(rock_dark, rock_light, smoothstep(0.1, 0.7, rl));
+		rock = mix(rock, grass_dark * 1.3, smoothstep(0.75, 0.95, wnrm.y) * 0.5);
+		wr = hblend(sp.b, rl, 3.0);
+		col = mix(col, rock, wr);
+		n = mix(n, vec3(0.5, 0.5, 1.0), wr * 0.6);
+	}
+
+	// wet darkening at the shoreline
+	float wet = smoothstep(water_level + 0.35, water_level, wpos.y) * ax.b;
+	col *= 1.0 - 0.35 * wet;
+
+	ALBEDO = col;
+	ROUGHNESS = mix(0.92, 0.55, wet + wpz * 0.2);
+	SPECULAR = 0.25;
+	NORMAL_MAP = n;
+	NORMAL_MAP_DEPTH = 0.8;
+}

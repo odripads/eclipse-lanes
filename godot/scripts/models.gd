@@ -1,0 +1,278 @@
+class_name Models
+## Model registry: which mesh, scale, clips and attack-release times each unit uses.
+##
+## Forge contract (tools/forge/README.md, godot/README.md): when `assets/models/<name>.glb`
+## exists (build.sh copies it to res://assets/game/models/) it replaces the placeholder:
+## metres, +Y up, facing +Z, feet at the origin; clips idle / run / attack / cast / death
+## (towers idle / attack / destroyed); materials `body` and `team` (team is authored grey and
+## multiplied by the team colour here); a sidecar `<name>.json` lists the clips with their
+## `release` seconds. So a forge model swaps in by dropping its two files in place.
+const FORGE_DIR := "res://assets/game/models/"
+## Team tints for forge `team` materials (the forge README and render.gd use these).
+const FORGE_TEAM: Array[Color] = [Color(0.12, 0.72, 0.68), Color(0.85, 0.16, 0.14)]
+const P := "res://assets/models/placeholder/"
+const HEX := "res://assets/models/placeholder/hex/"
+
+# KayKit placeholders (CC0): name -> spec. Clip names are the KayKit ones.
+# "show": only these weapon/prop meshes stay visible (body meshes always do).
+# "team": meshes whose material is tinted with the team colour.
+const PLACEHOLDERS := {
+	"hero0": {"file": "rogue_hooded.glb", "scale": 1.18, "props": ["2H_Crossbow"], "team": ["Rogue_Cape"],
+		"attack": "2H_Ranged_Shoot", "attack_release": 0.38, "cast": "Spellcast_Shoot", "cast_release": 0.36,
+		"tint": Color(0.85, 1.0, 0.8)},
+	"hero1": {"file": "knight.glb", "scale": 1.2, "props": ["1H_Sword", "Round_Shield", "Knight_Helmet"], "team": ["Knight_Cape"],
+		"attack": "1H_Melee_Attack_Chop", "attack_release": 0.48, "cast": "1H_Melee_Attack_Slice_Diagonal", "cast_release": 0.42},
+	"hero2": {"file": "mage.glb", "scale": 1.12, "props": ["2H_Staff", "Mage_Hat"], "team": ["Mage_Cape"],
+		"attack": "Spellcast_Shoot", "attack_release": 0.36, "cast": "Spellcast_Raise", "cast_release": 0.7,
+		"tint": Color(0.85, 0.85, 1.1)},
+	"hero3": {"file": "barbarian.glb", "scale": 1.42, "props": [], "team": ["Barbarian_Cape"],
+		"attack": "Unarmed_Melee_Attack_Punch_A", "attack_release": 0.55, "cast": "Spellcast_Raise", "cast_release": 0.7,
+		"tint": Color(0.75, 0.75, 0.72)},
+	"hero4": {"file": "rogue.glb", "scale": 1.12, "props": ["Knife", "Knife_Offhand"], "team": ["Rogue_Cape"],
+		"attack": "Dualwield_Melee_Attack_Chop", "attack_release": 0.42, "cast": "Spellcast_Shoot", "cast_release": 0.36,
+		"tint": Color(0.9, 0.75, 1.0)},
+	"hero5": {"file": "mage.glb", "scale": 1.1, "props": ["1H_Wand", "Mage_Hat"], "team": ["Mage_Cape"],
+		"attack": "Spellcast_Shoot", "attack_release": 0.36, "cast": "Spellcast_Raise", "cast_release": 0.7,
+		"tint": Color(1.15, 0.7, 0.55)},
+	"hero6": {"file": "mage.glb", "scale": 1.14, "props": ["2H_Staff"], "team": ["Mage_Cape"],
+		"attack": "Spellcast_Shoot", "attack_release": 0.36, "cast": "Spellcast_Raise", "cast_release": 0.7,
+		"tint": Color(0.75, 1.05, 0.65)},
+	"hero7": {"file": "barbarian.glb", "scale": 1.25, "props": ["1H_Axe", "1H_Axe_Offhand", "Barbarian_Hat"], "team": ["Barbarian_Cape"],
+		"attack": "Dualwield_Melee_Attack_Chop", "attack_release": 0.42, "cast": "Spellcast_Raise", "cast_release": 0.7,
+		"tint": Color(0.85, 1.0, 0.85)},
+	"hero8": {"file": "skeleton_mage.glb", "scale": 1.2, "props": ["Skeleton_Mage_Hat"], "team": [],
+		"attack": "Spellcast_Shoot", "attack_release": 0.36, "cast": "Spellcast_Raise", "cast_release": 0.7,
+		"tint": Color(0.8, 1.0, 0.85)},
+	"hero9": {"file": "rogue.glb", "scale": Vector3(1.25, 0.98, 1.25), "props": ["2H_Crossbow"], "team": ["Rogue_Cape"],
+		"attack": "2H_Ranged_Shoot", "attack_release": 0.38, "cast": "Spellcast_Shoot", "cast_release": 0.36,
+		"tint": Color(1.1, 0.95, 0.75)},
+	"creep_dawn_melee": {"file": "knight.glb", "scale": 0.86, "props": ["1H_Sword", "Badge_Shield", "Knight_Helmet"], "team": ["Knight_Cape"],
+		"attack": "1H_Melee_Attack_Chop", "attack_release": 0.48, "tint": Color(1.05, 1.05, 1.0)},
+	"creep_dawn_ranged": {"file": "rogue.glb", "scale": 0.84, "props": ["1H_Crossbow"], "team": ["Rogue_Cape"],
+		"attack": "1H_Ranged_Shoot", "attack_release": 0.36},
+	"creep_dusk_melee": {"file": "skeleton_warrior.glb", "scale": 0.92, "props": ["Skeleton_Warrior_Helmet"], "team": ["Skeleton_Warrior_Cloak"],
+		"attack": "1H_Melee_Attack_Chop", "attack_release": 0.48, "death": "Death_C_Skeletons"},
+	"creep_dusk_ranged": {"file": "skeleton_mage.glb", "scale": 0.9, "props": ["Skeleton_Mage_Hat"], "team": [],
+		"attack": "Spellcast_Shoot", "attack_release": 0.36, "death": "Death_C_Skeletons"},
+	"tower_dawn": {"file": "hex/building_tower_A_green.gltf", "scale": 3.1, "structure": true},
+	"tower_dusk": {"file": "hex/building_tower_A_red.gltf", "scale": 3.1, "structure": true},
+	"core_dawn": {"file": "hex/building_castle_green.gltf", "scale": 2.5, "structure": true},
+	"core_dusk": {"file": "hex/building_castle_red.gltf", "scale": 2.5, "structure": true},
+	"rubble": {"file": "hex/building_destroyed.gltf", "scale": 2.6, "structure": true},
+	# Thorne's Grove Sentinel: a walking tree built from the forest's own mesh (no skeleton)
+	"summon_treant": {"procedural": "treant", "scale": 1.0},
+}
+
+const DEFAULT_CLIPS := {"idle": "Idle", "run": "Running_A", "death": "Death_A", "victory": "Cheer"}
+
+## Characters are drawn 25% larger than their placeholder scale so they read at RTS
+## camera distance (classic RTS heroes are much bigger than their collision circle).
+const CHARACTER_SCALE := 1.25
+## Forge characters are authored at true size and slimmer than the chunky placeholders, so
+## they get a bigger boost to read at RTS camera distance, capped so the tall ones (Grothak
+## 2.6 m) don't tower over the lane: total scale min(boost, cap / height). Veyra (1.76 m)
+## stands 3.0 m, a forge creep (1.4 m) 2.2 m.
+const FORGE_HERO_BOOST := 1.7
+const FORGE_HERO_CAP := 3.6
+const FORGE_CREEP_BOOST := 1.6
+const FORGE_CREEP_CAP := 2.3
+
+static var _cache := {}
+
+## Registry name for a unit snapshot row.
+static func name_for(kind: int, hero: int, team: int) -> String:
+	var side := "dawn" if team == 0 else "dusk"
+	match kind:
+		Defs.K_HERO: return "hero%d" % hero
+		Defs.K_MELEE: return "creep_%s_melee" % side
+		Defs.K_RANGED: return "creep_%s_ranged" % side
+		Defs.K_TOWER: return "tower_%s" % side
+		_: return "core_%s" % side
+
+## Registry name for a summoned unit, by its owner's hero id.
+static func summon_name(owner_hero: int) -> String:
+	if owner_hero == 6:
+		return "summon_treant"
+	return "creep_dawn_melee"
+
+## Resolved spec: {scene, scale: Vector3, clips: {idle, run, attack, cast, death, victory},
+## release: {attack, cast} (seconds into the clip), props, team, tint, structure, forge}.
+static func spec(name: String) -> Dictionary:
+	if _cache.has(name):
+		return _cache[name]
+	var s := {}
+	var forge := FORGE_DIR + name + ".glb"
+	if ResourceLoader.exists(forge):
+		var side := sidecar(name)
+		var release := {"attack": -1.0, "cast": -1.0}
+		var clip_names := {}
+		for c in side.get("clips", []):
+			clip_names[c.get("name", "")] = true
+			if c.get("release") != null and release.has(c.get("name", "")):
+				release[c["name"]] = float(c["release"])
+		var structure := name.begins_with("tower") or name.begins_with("core")
+		var k := 1.0
+		if not structure:
+			var h := maxf(float(side.get("height", 2.0)), 0.5)
+			var hero := name.begins_with("hero")
+			k = minf(FORGE_HERO_BOOST if hero else FORGE_CREEP_BOOST, (FORGE_HERO_CAP if hero else FORGE_CREEP_CAP) / h)
+			k /= CHARACTER_SCALE  # callers multiply characters by CHARACTER_SCALE
+		s = {"scene": forge, "scale": Vector3.ONE * k, "forge": true,
+			"clips": {"idle": "idle", "run": "run", "attack": "attack", "cast": "cast" if clip_names.has("cast") or clip_names.is_empty() else "attack",
+				"death": "death", "victory": "idle", "destroyed": "destroyed"},
+			"release": release, "height": float(side.get("height", 0.0)),
+			"props": [], "team": ["team"], "tint": Color.WHITE, "structure": structure}
+	else:
+		var p: Dictionary = PLACEHOLDERS.get(name, PLACEHOLDERS["creep_dawn_melee"])
+		var sc = p.get("scale", 1.0)
+		var clips := DEFAULT_CLIPS.duplicate()
+		clips["attack"] = p.get("attack", "1H_Melee_Attack_Chop")
+		clips["cast"] = p.get("cast", clips["attack"])
+		if p.has("death"):
+			clips["death"] = p["death"]
+		s = {"scene": P + p.get("file", ""), "procedural": p.get("procedural", ""),
+			"scale": sc if sc is Vector3 else Vector3.ONE * float(sc),
+			"forge": false, "clips": clips,
+			"release": {"attack": p.get("attack_release", 0.4), "cast": p.get("cast_release", 0.4)},
+			"props": p.get("props", []), "team": p.get("team", []), "tint": p.get("tint", Color.WHITE),
+			"structure": p.get("structure", false)}
+	_cache[name] = s
+	return s
+
+## The forge sidecar `<name>.json` ({} when absent).
+static func sidecar(name: String) -> Dictionary:
+	var path := FORGE_DIR + name + ".json"
+	if not FileAccess.file_exists(path):
+		return {}
+	var parsed = JSON.parse_string(FileAccess.get_file_as_string(path))
+	return parsed if parsed is Dictionary else {}
+
+## True when a forge model replaces the placeholder for `name`.
+static func is_forge(name: String) -> bool:
+	return ResourceLoader.exists(FORGE_DIR + name + ".glb")
+
+static var _scenes := {}
+
+static func instantiate(name: String) -> Node3D:
+	var s := spec(name)
+	if s.get("procedural", "") == "treant":
+		return _treant()
+	var path: String = s["scene"]
+	if path.is_empty():
+		return Node3D.new()
+	if not _scenes.has(path):
+		_scenes[path] = load(path)
+	var packed: PackedScene = _scenes[path]
+	Perf.models += 1
+	var n: Node3D = packed.instantiate()
+	n.scale = s["scale"] * (1.0 if s["structure"] else CHARACTER_SCALE)
+	return n
+
+## A treant: a broadleaf tree with a bark body, two branch arms and glowing eyes.
+static func _treant() -> Node3D:
+	var root := Node3D.new()
+	var body := MeshInstance3D.new()
+	body.mesh = Flora.broadleaf(23)
+	var bark := StandardMaterial3D.new()
+	bark.vertex_color_use_as_albedo = true
+	bark.albedo_color = Color(0.9, 1.0, 0.85)
+	bark.roughness = 0.9
+	body.material_override = bark
+	var k := 2.9 / maxf(body.mesh.get_aabb().end.y, 0.1)
+	body.scale = Vector3(k * 1.15, k, k * 1.15)
+	root.add_child(body)
+	var glow := StandardMaterial3D.new()
+	glow.albedo_color = Color(0.7, 1.0, 0.5)
+	glow.emission_enabled = true
+	glow.emission = Color(0.6, 1.0, 0.45)
+	glow.emission_energy_multiplier = 3.0
+	for side in [-1.0, 1.0]:
+		var eye := MeshInstance3D.new()
+		var sph := SphereMesh.new()
+		sph.radius = 0.07
+		sph.height = 0.14
+		eye.mesh = sph
+		eye.material_override = glow
+		eye.position = Vector3(side * 0.16, 1.55, 0.3)
+		root.add_child(eye)
+		var arm := MeshInstance3D.new()
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = 0.05
+		cyl.bottom_radius = 0.12
+		cyl.height = 1.1
+		arm.mesh = cyl
+		var wood := StandardMaterial3D.new()
+		wood.albedo_color = Color(0.35, 0.25, 0.16)
+		wood.roughness = 0.95
+		arm.material_override = wood
+		arm.position = Vector3(side * 0.45, 1.15, 0.1)
+		arm.rotation = Vector3(0.5, 0, side * 0.9)
+		root.add_child(arm)
+	return root
+
+## Meshes inside a character that are weapons/props (hidden unless listed in "props").
+const PROP_NAMES := ["1H_Crossbow", "2H_Crossbow", "Knife", "Knife_Offhand", "Throwable",
+	"1H_Axe", "1H_Axe_Offhand", "2H_Axe", "Mug", "Barbarian_Round_Shield", "Barbarian_Hat",
+	"Spellbook", "Spellbook_open", "1H_Wand", "2H_Staff", "Mage_Hat", "1H_Sword", "1H_Sword_Offhand",
+	"2H_Sword", "Badge_Shield", "Rectangle_Shield", "Round_Shield", "Spike_Shield", "Knight_Helmet",
+	"Skeleton_Mage_Hat", "Skeleton_Warrior_Helmet", "Skeleton_Rogue_Hood"]
+
+## Dressed materials shared by every instance of the same unit, team and source material,
+## so a creep wave adds no new materials (unit views never mutate them per instance).
+static var _dressed := {}
+
+## Apply prop visibility, tint and team colour to an instanced model. A mesh is team-coloured
+## when its node name (placeholders: the spec's "team" list; forge: "team") or, for forge
+## models, its material's name contains that marker.
+static func dress(root: Node3D, name: String, team: int) -> void:
+	var s := spec(name)
+	var props: Array = s["props"]
+	var team_parts: Array = s["team"]
+	var tint: Color = s["tint"]
+	for mi in root.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		var nm := String(m.name)
+		if not s["forge"] and nm in PROP_NAMES and not nm in props:
+			m.visible = false
+			continue
+		var mesh_team := false
+		for t in team_parts:
+			if nm.to_lower().contains(String(t).to_lower()):
+				mesh_team = true
+		for si in m.get_surface_override_material_count():
+			var base := m.get_active_material(si)
+			if base == null:
+				continue
+			var is_team: bool = mesh_team or (s["forge"] and base.resource_name.to_lower().contains("team"))
+			var key := "%s|%d|%d|%d" % [name, team, base.get_instance_id(), int(is_team)]
+			if not _dressed.has(key) and s["forge"]:
+				# forge textures carry their own painted look: only tint the team parts
+				var fm := base.duplicate() as Material
+				if fm is BaseMaterial3D:
+					var bm := fm as BaseMaterial3D
+					if is_team:
+						bm.albedo_color = FORGE_TEAM[team]
+					if not s["structure"]:
+						# the forge paints for its own sprite lighting: lift characters a
+						# little and rim them so they separate from the ground from above
+						if not is_team:
+							bm.albedo_color = Color(1.18, 1.18, 1.18)
+						# glTF metallicFactor 1 x the painted metal mask reads near-black
+						# with only the sky to reflect: keep a sheen, not a mirror
+						bm.metallic = minf(bm.metallic, 0.35)
+						bm.rim_enabled = true
+						bm.rim = 0.45
+						bm.rim_tint = 0.35
+				_dressed[key] = fm
+			if not _dressed.has(key):
+				var mat := base.duplicate() as Material
+				if mat is BaseMaterial3D:
+					var bm := mat as BaseMaterial3D
+					var c := bm.albedo_color * tint
+					if is_team:
+						c = c * Defs.TEAM[team].lerp(Color.WHITE, 0.15) * 1.25
+					bm.albedo_color = c
+					bm.roughness = 0.8
+					bm.metallic_specular = 0.25
+				_dressed[key] = mat
+			m.set_surface_override_material(si, _dressed[key])

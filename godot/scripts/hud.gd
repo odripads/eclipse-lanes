@@ -1,0 +1,759 @@
+class_name Hud
+extends CanvasLayer
+## In-match interface, drawn immediate-mode at the 1920x1080 base canvas (wider/taller
+## windows extend it): bottom console with a live 3D portrait, HP/MP/XP, four abilities
+## with cooldown sweeps, rank pips and learn badges, six item slots and gold; minimap;
+## top bar with score and clock; kill feed, announcer banners, toasts, danger warnings,
+## death recap, shop, scoreboard (Tab), pause and victory/defeat screens.
+
+const SLOT_NAMES := ["Q", "W", "E", "R"]
+
+var battle: Battle
+var root: Control
+var portrait: Portrait
+var minimap_tex: Texture2D
+var rects := {}
+var _toast := ""
+var _toast_t := 0.0
+var _banners: Array = []      # [title, subtitle, team, age]
+var _pings: Array = []        # [sim pos, age]
+var _alert := ""
+var _alert_t := 0.0
+var _flash := [0.0, 0.0, 0.0, 0.0]
+var _shop := false
+var _pause := false
+var _end := 0                 # 0 playing, 1 victory, 2 defeat
+var _end_t := 0.0
+var _recap: Array = []
+var _drag_map := false
+var _t := 0.0
+var _vp := Vector2(1920, 1080)
+
+func setup(b: Battle) -> void:
+	battle = b
+	layer = 5
+	root = Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.draw.connect(_draw_all)
+	add_child(root)
+	portrait = Portrait.new()
+	add_child(portrait)
+	portrait.setup(Vector2i(300, 300), false)
+	portrait.show_unit(Models.name_for(Defs.K_HERO, b.hero, 0), 0)
+	minimap_tex = b.world.minimap
+
+# ------------------------------------------------------------------ api used by Battle
+
+func toast(s: String) -> void:
+	_toast = s
+	_toast_t = 2.4
+
+func banner(title: String, sub: String, team: int) -> void:
+	if _banners.size() < 4:
+		_banners.append([title, sub, team, 0.0])
+
+## Loading: show a toast and a banner holding every glyph the HUD uses, so their first
+## rasterisation happens behind the loading card; end_warm_text() clears them.
+func warm_text() -> void:
+	var abc := "ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789 •·%+-/:!?'()"
+	toast(abc)
+	banner(abc, abc, 0)
+	banner(abc, abc, 1)
+
+func end_warm_text() -> void:
+	_toast_t = 0.0
+	_banners.clear()
+
+func alert(s: String, at: Vector2) -> void:
+	_alert = s
+	_alert_t = 3.0
+	_pings.append([at, 0.0])
+
+func flash_slot(i: int) -> void:
+	if i >= 0 and i < 4:
+		_flash[i] = 0.6
+
+func show_shop(on: bool) -> void:
+	_shop = on
+
+func show_pause(on: bool) -> void:
+	_pause = on
+
+func show_end(victory: bool) -> void:
+	_end = 1 if victory else 2
+	_end_t = 0.0
+	if portrait:
+		portrait.play("victory" if victory else "death")
+
+func on_player_death(hits: Array) -> void:
+	_recap = hits.duplicate()
+
+func modal() -> bool:
+	return _pause or _end != 0
+
+func mouse_over_ui() -> bool:
+	if modal():
+		return true
+	var m := root.get_local_mouse_position()
+	for k in rects:
+		if (rects[k] as Rect2).has_point(m):
+			return true
+	return false
+
+func blocks_edge_pan() -> bool:
+	if modal() or _shop:
+		return true
+	var m := root.get_local_mouse_position()
+	return rects.has("minimap") and (rects["minimap"] as Rect2).grow(16).has_point(m)
+
+# ------------------------------------------------------------------ input
+
+func _input(e: InputEvent) -> void:
+	if battle == null or not battle.input_enabled:
+		return
+	if e is InputEventMouseMotion and _drag_map:
+		if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+			var p := _map_point(root.get_local_mouse_position())
+			battle.rig.jump(p)
+		else:
+			_drag_map = false
+		return
+	if not (e is InputEventMouseButton):
+		return
+	var mb := e as InputEventMouseButton
+	if not mb.pressed:
+		if mb.button_index == MOUSE_BUTTON_LEFT:
+			_drag_map = false
+		return
+	if mb.button_index == MOUSE_BUTTON_WHEEL_UP or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+		return
+	var m := root.get_local_mouse_position()
+	var hit := ""
+	for k in rects:
+		if (rects[k] as Rect2).has_point(m):
+			# buttons drawn later sit on top; prefer the most specific (smallest) rect
+			if hit == "" or (rects[k] as Rect2).get_area() < (rects[hit] as Rect2).get_area():
+				hit = k
+	if modal():
+		get_viewport().set_input_as_handled()
+		if mb.button_index != MOUSE_BUTTON_LEFT:
+			return
+		match hit:
+			"btn_resume":
+				battle.set_paused(false)
+			"btn_rematch":
+				battle.leave.emit(true)
+			"btn_menu":
+				battle.leave.emit(false)
+		if hit.begins_with("btn") and battle.audio:
+			battle.audio.ui("ui_click")
+		return
+	if hit == "":
+		return
+	get_viewport().set_input_as_handled()
+	var left := mb.button_index == MOUSE_BUTTON_LEFT
+	if hit == "minimap":
+		var p := _map_point(m)
+		if left and not battle.attack_armed:
+			_drag_map = true
+			battle.minimap_click(p, MOUSE_BUTTON_LEFT)
+		else:
+			battle.minimap_click(p, MOUSE_BUTTON_RIGHT)
+		return
+	if not left:
+		return
+	if hit.begins_with("learn"):
+		battle.learn(int(hit.substr(5)))
+	elif hit.begins_with("ability"):
+		battle.begin_aim(int(hit.substr(7)))
+	elif hit.begins_with("shop"):
+		battle.buy(int(hit.substr(4)))
+	elif hit == "bag":
+		battle.toggle_shop()
+	elif hit == "pause_btn":
+		battle.set_paused(true)
+	elif hit == "follow_btn":
+		battle.rig.follow = true
+
+func _map_rect() -> Rect2:
+	var s := 300.0
+	return Rect2(14, _vp.y - s - 14, s, s)
+
+func _map_point(m: Vector2) -> Vector2:
+	var r := _map_rect()
+	return ((m - r.position) / r.size * Defs.SIZE).clamp(Vector2.ZERO, Vector2(Defs.SIZE, Defs.SIZE))
+
+func _to_map(p: Vector2) -> Vector2:
+	var r := _map_rect()
+	return r.position + p / Defs.SIZE * r.size
+
+# ------------------------------------------------------------------ frame
+
+func _process(dt: float) -> void:
+	_t += dt
+	_toast_t -= dt
+	_alert_t -= dt
+	if _end:
+		_end_t += dt
+	for k in 4:
+		_flash[k] = maxf(_flash[k] - dt, 0.0)
+	if not _banners.is_empty():
+		_banners[0][3] += dt
+		if _banners[0][3] > 2.8:
+			_banners.pop_front()
+	for p in _pings:
+		p[1] += dt
+	_pings = _pings.filter(func(p): return p[1] < 3.0)
+	root.queue_redraw()
+
+var cpu_ms := 0.0
+
+func _draw_all() -> void:
+	var t0 := Time.get_ticks_usec()
+	_draw_hud()
+	cpu_ms = lerpf(cpu_ms, (Time.get_ticks_usec() - t0) / 1000.0, 0.05)
+	Perf.add("hud", Time.get_ticks_usec() - t0)
+
+func _draw_hud() -> void:
+	if battle == null or battle.stats.is_empty():
+		return
+	_vp = root.get_viewport_rect().size
+	rects.clear()
+	var st: Dictionary = battle.stats
+	_danger(st)
+	_top_bar()
+	_kill_feed()
+	_minimap()
+	_console(st)
+	_status_chips(st)
+	_messages(st)
+	if _shop:
+		_shop_panel(st)
+	if float(st["hp"]) <= 0.0 and _end == 0:
+		_death_recap(st)
+	_banner()
+	if battle.scoreboard and not modal():
+		_scoreboard()
+	if modal():
+		_modal(st)
+
+# ------------------------------------------------------------------ pieces
+
+func _danger(st: Dictionary) -> void:
+	var w := _warning(st)
+	if w == "":
+		return
+	var a := 0.32 + 0.16 * sin(_t * 6.0)
+	var c := Color(Defs.TEAM[1], a)
+	for k in 6:
+		var g := float(k) * 6.0
+		root.draw_rect(Rect2(Vector2(g, g), _vp - Vector2(g, g) * 2.0), Color(c, a * (1.0 - k / 6.0)), false, 6.0)
+
+func _warning(st: Dictionary) -> String:
+	if float(st["hp"]) <= 0.0 or _end != 0:
+		return ""
+	var me := battle.me_pos()
+	if me.distance_to(SimBridge.fountain(1)) <= SimBridge.fountain_radius():
+		return "Enemy fountain    •    Leave the red zone"
+	if battle.last_lock >= 0:
+		var k := int(battle.cur[battle.last_lock * Defs.U_STRIDE + Defs.U_KIND])
+		return ("Tower" if k == Defs.K_TOWER else "Core") + " targeting you    •    Retreat"
+	if float(st["hp"]) / maxf(float(st["max_hp"]), 1.0) < 0.3:
+		return "Low health    •    H to walk home"
+	return ""
+
+func _top_bar() -> void:
+	var cx := _vp.x * 0.5
+	var r := Rect2(cx - 190, -6, 380, 72)
+	Ui.frame(root, r)
+	var sc := battle.bridge.score()
+	Ui.mid(root, str(sc[0]), cx - 118, 48, 38, Defs.TEAM[0], Ui.display(), 4)
+	Ui.mid(root, str(sc[1]), cx + 118, 48, 38, Defs.TEAM[1], Ui.display(), 4)
+	Ui.mid(root, Defs.clock(battle.bridge.time()), cx, 40, 26, Defs.LIGHT, Ui.bold())
+	Ui.mid(root, "Dawn  ·  Dusk", cx, 58, 12, Defs.SOFT)
+	rects["topbar"] = r
+	# left: personal tally
+	var st: Dictionary = battle.stats
+	var l := Rect2(14, 12, 330, 44)
+	Ui.panel(root, l, Defs.INK, Color(Defs.SOFT, 0.4))
+	Ui.mid(root, "%d / %d    •    %d / %d CS    •    Tab" % [st["kills"], st["deaths"], st["cs"], st["denies"]], l.get_center().x, l.position.y + 29, 18, Defs.LIGHT)
+	var y := 82.0
+	if battle.bridge.practice():
+		Ui.text(root, "Practice", Vector2(22, y), 18, Defs.GOLD, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+		y += 26
+	if battle.audio and battle.audio.muted:
+		Ui.text(root, "Muted   [M]", Vector2(22, y), 18, Defs.LIGHT, null, HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+	# right: pause button
+	var p := Rect2(_vp.x - 136, 12, 122, 44)
+	_button(p, "II    Esc", "pause_btn", false, 18)
+	if not battle.rig.follow and float(st["hp"]) > 0.0:
+		_button(Rect2(cx - 130, 80, 260, 40), "Space    Follow hero", "follow_btn", false, 17)
+
+func _kill_feed() -> void:
+	if _shop:
+		return
+	var ev: Array = battle.bridge.events()
+	var now := battle.bridge.time()
+	var y := 74.0
+	var shown := 0
+	for k in range(ev.size() - 1, -1, -1):
+		var e: Array = ev[k]
+		if now - float(e[0]) > 7.0 or shown >= 4:
+			break
+		var age := now - float(e[0])
+		var a := 1.0 - smoothstep(6.0, 7.0, age)
+		var r := Rect2(_vp.x - 470, y, 456, 34)
+		Ui.panel(root, r, Color(Defs.INK, 0.9 * a), Color(Defs.SOFT, 0.3 * a), 4, 1, false)
+		Ui.fit(root, String(e[1]), r.get_center().x, r.position.y + 23, 17, Color(Defs.LIGHT, a), 440)
+		y += 39
+		shown += 1
+
+func _minimap() -> void:
+	var r := _map_rect()
+	rects["minimap"] = r
+	Ui.frame(root, r.grow(8))
+	if minimap_tex:
+		root.draw_texture_rect(minimap_tex, r, false)
+	else:
+		root.draw_rect(r, Color(0.12, 0.2, 0.12))
+	# fountains
+	for t in 2:
+		var f := _to_map(SimBridge.fountain(t))
+		root.draw_circle(f, SimBridge.fountain_radius() / Defs.SIZE * r.size.x, Color(Defs.TEAM[t], 0.18))
+	var cur := battle.cur
+	var st := Defs.U_STRIDE
+	var n := cur.size() / st
+	# structures, creeps, then heroes on top
+	for pass_i in 3:
+		for i in n:
+			var b := i * st
+			if cur[b + Defs.U_HP] <= 0.0:
+				continue
+			var kind := int(cur[b + Defs.U_KIND])
+			var team := int(cur[b + Defs.U_TEAM])
+			var p := _to_map(Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y]))
+			var c: Color = Defs.TEAM[team]
+			if pass_i == 0 and (kind == Defs.K_TOWER or kind == Defs.K_CORE):
+				var s := 6.0 if kind == Defs.K_TOWER else 9.0
+				root.draw_rect(Rect2(p - Vector2(s, s), Vector2(s, s) * 2.0), Color(0, 0, 0, 0.85))
+				root.draw_rect(Rect2(p - Vector2(s - 1.5, s - 1.5), Vector2(s - 1.5, s - 1.5) * 2.0), c.darkened(0.15))
+			elif pass_i == 1 and (kind == Defs.K_MELEE or kind == Defs.K_RANGED):
+				root.draw_rect(Rect2(p - Vector2(2, 2), Vector2(4, 4)), c)
+			elif pass_i == 2 and kind == Defs.K_HERO:
+				var rad := 7.5 if i != 0 else 8.5
+				root.draw_circle(p, rad + 1.5, Color(0, 0, 0, 0.9))
+				root.draw_circle(p, rad, c)
+				root.draw_circle(p, rad * 0.5, Defs.ACCENT[int(cur[b + Defs.U_HERO]) % 10])
+				if i == 0:
+					root.draw_arc(p, rad + 2.5, 0, TAU, 24, Defs.GOLD, 2.0, true)
+	for pg in _pings:
+		var p := _to_map(pg[0])
+		var t: float = pg[1]
+		for k in 2:
+			var tt := fmod(t + k * 0.5, 1.0)
+			root.draw_arc(p, 6.0 + tt * 26.0, 0, TAU, 32, Color(Defs.TEAM[1], 1.0 - tt), 2.5, true)
+	# camera frame
+	var q := battle.rig.frustum_quad()
+	var pts := PackedVector2Array()
+	for v in q:
+		var mp := _to_map(v)
+		mp.x = clampf(mp.x, r.position.x, r.end.x)
+		mp.y = clampf(mp.y, r.position.y, r.end.y)
+		pts.append(mp)
+	if pts.size() == 4:
+		pts.append(pts[0])
+		root.draw_polyline(pts, Color(1, 1, 1, 0.85), 1.5, true)
+
+func _console(st: Dictionary) -> void:
+	var cw := 1140.0
+	var ch := 178.0
+	var x0 := maxf(_vp.x * 0.5 - cw * 0.5, 340.0)
+	var y0 := _vp.y - ch - 8.0
+	var r := Rect2(x0, y0, cw, ch)
+	rects["console"] = r
+	Ui.frame(root, r, Color(Defs.INK, 0.96))
+	var hero: int = battle.hero
+	# portrait
+	var pr := Rect2(x0 + 14, y0 + 14, 150, 150)
+	var bg_top := Defs.ACCENT[hero].darkened(0.55)
+	root.draw_polygon(PackedVector2Array([pr.position, Vector2(pr.end.x, pr.position.y), pr.end, Vector2(pr.position.x, pr.end.y)]),
+		PackedColorArray([bg_top, bg_top, Color(0.04, 0.06, 0.08), Color(0.04, 0.06, 0.08)]))
+	if portrait:
+		root.draw_texture_rect(portrait.get_texture(), pr, false)
+	if float(st["hp"]) <= 0.0:
+		root.draw_rect(pr, Color(0.1, 0.0, 0.0, 0.55))
+		Ui.mid(root, "%d" % ceili(float(st["respawn"])), pr.get_center().x, pr.get_center().y + 18, 52, Defs.LIGHT, Ui.display(), 5)
+	root.draw_rect(pr, Defs.GOLD_DEEP, false, 2.0)
+	# level badge with an XP ring
+	var bc := Vector2(pr.end.x - 6, pr.end.y - 6)
+	var xp_frac := clampf(float(st["xp"]) / maxf(float(st["xp_needed"]), 1.0), 0.0, 1.0)
+	root.draw_circle(bc, 22, Color(0.03, 0.04, 0.05))
+	root.draw_arc(bc, 19, -PI * 0.5, -PI * 0.5 + TAU * xp_frac, 40, Defs.GOLD, 4.0, true)
+	root.draw_arc(bc, 22, 0, TAU, 40, Defs.GOLD_DEEP, 1.5, true)
+	Ui.mid(root, str(st["level"]), bc.x, bc.y + 8, 22, Defs.LIGHT, Ui.display())
+	# name, bars, stats
+	var x1 := x0 + 190
+	Ui.text(root, Defs.HEROES[hero], Vector2(x1, y0 + 38), 26, Defs.GOLD, Ui.display(), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+	Ui.text(root, Defs.TITLES[hero], Vector2(x1 + Ui.width_of(Defs.HEROES[hero], 26, Ui.display()) + 12, y0 + 37), 15, Defs.SOFT)
+	var hr := Rect2(x1, y0 + 52, 310, 28)
+	root.draw_rect(hr.grow(2), Color(0, 0, 0, 0.9))
+	Ui.bar(root, hr, float(st["hp"]) / maxf(float(st["max_hp"]), 1.0), Color8(46, 160, 92))
+	Ui.mid(root, "%d / %d" % [maxf(float(st["hp"]), 0.0), float(st["max_hp"])], hr.get_center().x, hr.end.y - 7, 18, Color.WHITE, Ui.bold(), 3)
+	var mr := Rect2(x1, y0 + 86, 310, 22)
+	root.draw_rect(mr.grow(2), Color(0, 0, 0, 0.9))
+	Ui.bar(root, mr, float(st["mana"]) / maxf(float(st["max_mana"]), 1.0), Color8(52, 104, 200))
+	Ui.mid(root, "%d / %d" % [float(st["mana"]), float(st["max_mana"])], mr.get_center().x, mr.end.y - 5, 15, Color.WHITE, Ui.bold(), 3)
+	var xr := Rect2(x1, y0 + 115, 310, 6)
+	Ui.bar(root, xr, xp_frac, Defs.GOLD)
+	var stat := "Damage %d     Range %d     Speed %d" % [float(st["damage"]), float(st["range"]), float(st["speed"])]
+	Ui.text(root, stat, Vector2(x1, y0 + 148), 16, Defs.SOFT)
+	Ui.text(root, "Lv %d   •   %d / %d XP" % [st["level"], float(st["xp"]), float(st["xp_needed"])], Vector2(x1, y0 + 168), 13, Color(Defs.SOFT, 0.7))
+	_abilities(st, x0 + 530, y0 + 22)
+	_items(st, x0 + cw - 222, y0 + 16)
+
+## The player's active effects as chips above the console, and the channel bar (the 2D
+## client's hud.rs status_chips).
+func _status_chips(st: Dictionary) -> void:
+	if float(st["hp"]) <= 0.0 or not st.has("status"):
+		return
+	var s: Dictionary = st["status"]
+	var chips: Array = []
+	var add := func(on: bool, text: String, c: Color) -> void:
+		if on:
+			chips.append([text, c])
+	add.call(s["stun"] > 0.0, "Stunned %.1f" % s["stun"], Defs.STUN_C)
+	add.call(s["silence"] > 0.0, "Silenced %.1f" % s["silence"], Defs.SILENCE_C)
+	add.call(s["root"] > 0.0, "Rooted %.1f" % s["root"], Defs.ROOT_C)
+	add.call(s["slow"] > 0.0, "Slowed %d%%" % roundi(s["slow_pct"] * 100.0), Defs.SLOW_C)
+	add.call(s["dot"] > 0.0, "Poisoned %.1f" % s["dot"], Defs.POISON_C)
+	add.call(s["mark"] > 0.0, "Marked %.1f" % s["mark"], Defs.BLOOD_C)
+	add.call(s["shield"] > 0.0, "Shield %d" % roundi(s["shield"]), Color8(140, 200, 255))
+	add.call(s["haste"] > 0.0, "Haste %.1f" % s["haste"], Defs.GOLD)
+	add.call(s["armor_t"] > 0.0, "Armour +%d" % roundi(s["armor"]), Defs.STONE_C)
+	add.call(s["invis"] > 0.0, "Hidden %.1f" % s["invis"], Defs.SILENCE_C)
+	add.call(s["venom"] > 0.0, "Venom %.1f" % s["venom"], Defs.POISON_C)
+	add.call(s["frenzy"] > 0.0, "Frenzy %.1f" % s["frenzy"], Defs.BLOOD_C)
+	add.call(s["rage"] > 0.0, "Rampage %.1f" % s["rage"], Defs.BLOOD_C)
+	add.call(s["spin"] > 0.0, "Whirlwind %.1f" % s["spin"], Defs.LIGHT)
+	var con: Rect2 = rects.get("console", Rect2(340, _vp.y - 186, 1140, 178))
+	for k in mini(chips.size(), 8):
+		var r := Rect2(con.position.x + 190 + (k % 4) * 118, con.position.y - 36 - (k / 4) * 32, 112, 27)
+		var c: Color = chips[k][1]
+		Ui.panel(root, r, Color(Defs.INK, 0.94), Color(c, 0.8), 4, 1, false)
+		Ui.fit(root, chips[k][0], r.get_center().x, r.end.y - 8, 15, c, 104)
+	if s["channel"] > 0.0:
+		var hero: int = battle.hero
+		var sname: String = battle.spells[clampi(int(s["channel_slot"]), 0, 3)][0]
+		var cr := Rect2(_vp.x * 0.5 - 150, con.position.y - 120, 300, 44)
+		Ui.panel(root, cr, Color(Defs.INK, 0.94), Defs.ACCENT[hero % 10], 4, 1, false)
+		Ui.mid(root, "Channelling %s" % sname, cr.get_center().x, cr.position.y + 22, 17, Defs.LIGHT, Ui.bold())
+		Ui.bar(root, Rect2(cr.position.x + 16, cr.end.y - 13, cr.size.x - 32, 6), clampf(s["channel"] / 3.05, 0.0, 1.0), Defs.ACCENT[hero % 10])
+
+func _abilities(st: Dictionary, x: float, y: float) -> void:
+	var hero: int = battle.hero
+	var cd: PackedFloat32Array = st["cd"]
+	var ranks: PackedInt32Array = st["ranks"]
+	var learn: PackedInt32Array = st["can_learn"]
+	var points := int(st["points"])
+	var m := root.get_local_mouse_position()
+	var hover := -1
+	for i in 4:
+		var r := Rect2(x + i * 98, y, 84, 84)
+		rects["ability%d" % i] = r
+		var spell: Array = battle.spells[i]
+		var rank := ranks[i]
+		var mana_ok := float(st["mana"]) >= float(spell[2])
+		var ready := rank > 0 and cd[i] <= 0.0 and mana_ok
+		root.draw_rect(r.grow(3), Color(0, 0, 0, 0.9))
+		Ui.spell_icon(root, r, hero, i, rank > 0)
+		if rank > 0 and cd[i] > 0.0:
+			var total: float = float(spell[3])
+			Ui.sweep(root, r, clampf(cd[i] / maxf(total, 0.1), 0.0, 1.0))
+			Ui.mid(root, ("%.1f" if cd[i] < 10.0 else "%d") % cd[i], r.get_center().x, r.get_center().y + 12, 30, Color.WHITE, Ui.display(), 4)
+		elif rank > 0 and not mana_ok:
+			root.draw_rect(r, Color(0.1, 0.2, 0.6, 0.45))
+		elif rank == 0:
+			root.draw_rect(r, Color(0, 0, 0, 0.45))
+			var need := SimBridge.rank_level(i, 0)
+			var label := "Learn" if learn[i] else ("Lv %d" % need if int(st["level"]) < need else "")
+			Ui.mid(root, label, r.get_center().x, r.get_center().y + 7, 17, Defs.GOLD if learn[i] else Defs.SOFT, Ui.bold(), 3)
+		var border := Defs.GOLD if ready else Color(Defs.SOFT, 0.5)
+		if battle.aim_slot == i:
+			border = Color.WHITE
+		root.draw_rect(r, border, false, 2.0)
+		if _flash[i] > 0.0:
+			root.draw_rect(r.grow(_flash[i] * 10.0), Color(Defs.GOLD, _flash[i]), false, 3.0)
+		# hotkey tab and mana cost
+		root.draw_rect(Rect2(r.position, Vector2(22, 22)), Color(0, 0, 0, 0.75))
+		Ui.mid(root, SLOT_NAMES[i], r.position.x + 11, r.position.y + 17, 15, Defs.LIGHT, Ui.bold())
+		if float(spell[2]) > 0.0:
+			Ui.right(root, "%d" % float(spell[2]), r.end.x - 4, r.end.y - 5, 14, Color8(140, 190, 255), Ui.bold(), 3)
+		# rank pips
+		var mx := SimBridge.max_rank(i)
+		for k in mx:
+			var pw := 84.0 / mx - 4.0
+			var pr := Rect2(r.position.x + k * (pw + 4.0) + 2.0, r.end.y + 6, pw, 6)
+			root.draw_rect(pr, Defs.ACCENT[hero] if k < rank else Color(0.03, 0.05, 0.07))
+			if k >= rank:
+				root.draw_rect(pr, Color(Defs.SOFT, 0.5), false, 1.0)
+		Ui.fit(root, String(spell[0]), r.get_center().x, r.end.y + 32, 14, Defs.LIGHT if rank > 0 else Defs.SOFT, 96)
+		if learn[i]:
+			var b := Rect2(r.end.x - 20, r.position.y - 16, 32, 32)
+			rects["learn%d" % i] = b
+			var pulse := 0.75 + 0.25 * sin(_t * 5.0)
+			root.draw_circle(b.get_center(), 15, Color(0, 0, 0, 0.8))
+			root.draw_circle(b.get_center(), 13, Color(Defs.GOLD, pulse))
+			Ui.mid(root, "+", b.get_center().x, b.get_center().y + 9, 26, Defs.INK, Ui.bold())
+		if r.has_point(m):
+			hover = i
+	if points > 0:
+		var s := "%d skill point%s    •    Ctrl + Q W E R or click +" % [points, "s" if points > 1 else ""]
+		var w := Ui.width_of(s, 16) + 40
+		var pr := Rect2(x + 190 - w * 0.5, y - 62, w, 30)
+		Ui.panel(root, pr, Defs.INK, Color(Defs.GOLD, 0.6), 4, 1)
+		Ui.mid(root, s, pr.get_center().x, pr.end.y - 9, 16, Defs.GOLD)
+	if hover >= 0:
+		var spell: Array = battle.spells[hover]
+		var tr := Rect2(x - 150, y - 150, 690, 112)
+		Ui.panel(root, tr, Defs.INK, Defs.GOLD)
+		Ui.text(root, String(spell[0]), tr.position + Vector2(20, 36), 24, Defs.GOLD, Ui.display())
+		Ui.right(root, "Rank %d of %d    •    %d mana    •    %.0fs cooldown" % [ranks[hover], SimBridge.max_rank(hover), float(spell[2]), float(spell[3])], tr.end.x - 20, tr.position.y + 34, 16, Defs.SOFT)
+		Ui.text(root, String(spell[1]), tr.position + Vector2(20, 72), 19, Defs.LIGHT)
+		var key_hint := "Hold %s to aim, release to cast    •    Right-click cancels" % SLOT_NAMES[hover]
+		if battle._shape(hover).get("shape", "") == "self":
+			key_hint = "Press %s to cast" % SLOT_NAMES[hover]
+		Ui.text(root, key_hint, tr.position + Vector2(20, 98), 14, Color(Defs.SOFT, 0.8))
+
+func _items(st: Dictionary, x: float, y: float) -> void:
+	var counts: PackedInt32Array = st["items"]
+	var slots: Array = []
+	for k in counts.size():
+		for c in counts[k]:
+			slots.append(k)
+	var m := root.get_local_mouse_position()
+	var hover := -1
+	for s in 6:
+		var r := Rect2(x + (s % 3) * 70, y + (s / 3) * 70, 62, 62)
+		root.draw_rect(r.grow(2), Color(0, 0, 0, 0.9))
+		if s < slots.size():
+			Ui.item_icon(root, r, slots[s])
+			if r.has_point(m):
+				hover = slots[s]
+		else:
+			root.draw_rect(r, Color(0.06, 0.09, 0.12))
+		root.draw_rect(r, Color(Defs.GOLD_DEEP, 0.7), false, 1.5)
+	var g := Rect2(x - 2, y - 56, 212, 40)
+	rects["bag"] = g
+	var hot := g.has_point(m)
+	Ui.panel(root, g, Defs.SLATE_HI if hot else Defs.INK, Defs.GOLD)
+	root.draw_circle(g.position + Vector2(22, 20), 9, Defs.GOLD)
+	root.draw_circle(g.position + Vector2(22, 20), 5, Defs.GOLD_DEEP)
+	Ui.text(root, "%d" % int(st["gold"]), g.position + Vector2(38, 28), 22, Defs.GOLD, Ui.bold())
+	Ui.right(root, "Close  B" if _shop else "Shop  B", g.end.x - 12, g.position.y + 27, 16, Defs.LIGHT)
+	if hover >= 0:
+		var it: Array = battle.shop_items[hover]
+		var tr := Rect2(x - 130, y - 140, 340, 76)
+		Ui.panel(root, tr, Defs.INK, Defs.GOLD)
+		Ui.text(root, String(it[0]), tr.position + Vector2(16, 30), 20, Defs.GOLD, Ui.display())
+		Ui.text(root, String(it[1]), tr.position + Vector2(16, 58), 16, Defs.LIGHT)
+
+func _messages(st: Dictionary) -> void:
+	var cx := _vp.x * 0.5
+	var w := _warning(st)
+	if w != "":
+		var r := Rect2(cx - 260, _vp.y - 300, 520, 46)
+		Ui.panel(root, r, Defs.INK, Defs.TEAM[1])
+		Ui.mid(root, w, cx, r.end.y - 15, 20, Defs.LIGHT, Ui.bold())
+		return
+	if _alert_t > 0.0:
+		var r := Rect2(cx - 240, _vp.y - 300, 480, 42)
+		Ui.panel(root, r, Defs.INK, Defs.TEAM[1])
+		Ui.mid(root, _alert, cx, r.end.y - 14, 19, Defs.LIGHT)
+		return
+	var msg := ""
+	if _toast_t > 0.0:
+		msg = _toast
+	elif battle.bridge.time() < 12.0:
+		msg = "Wait for your wave    •    Stay behind it    •    H to walk home"
+	elif battle.aim_slot >= 0:
+		msg = "%s    •    Release to cast    •    Right-click to cancel" % battle.spells[battle.aim_slot][0]
+	elif battle.attack_armed:
+		msg = "Attack-move    •    Click a target or the ground"
+	if msg != "":
+		var tw := Ui.width_of(msg, 19) + 60
+		var r := Rect2(cx - tw * 0.5, _vp.y - 300, tw, 42)
+		var a := clampf(_toast_t * 3.0, 0.0, 1.0) if _toast_t > 0.0 else 1.0
+		Ui.panel(root, r, Color(Defs.INK, 0.92 * a), Color(Defs.SOFT, 0.6 * a))
+		Ui.mid(root, msg, cx, r.end.y - 14, 19, Color(Defs.LIGHT, a))
+
+func _banner() -> void:
+	if _banners.is_empty():
+		return
+	var b: Array = _banners[0]
+	var t: float = b[3]
+	var a := smoothstep(0.0, 0.18, t) * (1.0 - smoothstep(2.3, 2.8, t))
+	var s := 1.0 + 0.25 * (1.0 - smoothstep(0.0, 0.22, t))
+	var cx := _vp.x * 0.5
+	var y := 220.0
+	var team_col: Color = Defs.TEAM[b[2]]
+	var w := 720.0
+	root.draw_rect(Rect2(cx - w * 0.5, y - 62, w, 98), Color(0, 0, 0, 0.35 * a))
+	root.draw_line(Vector2(cx - w * 0.5, y + 36), Vector2(cx + w * 0.5, y + 36), Color(team_col, a), 2.0)
+	root.draw_line(Vector2(cx - w * 0.5, y - 62), Vector2(cx + w * 0.5, y - 62), Color(team_col, a * 0.5), 1.0)
+	# pop-in by transform at one font size: no new glyph sizes to rasterise mid-fight
+	root.draw_set_transform(Vector2(cx, y), 0.0, Vector2(s, s))
+	Ui.mid(root, String(b[0]).to_upper(), 0.0, 0.0, 56, Color(Defs.GOLD, a), Ui.display(), 6)
+	root.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	Ui.mid(root, String(b[1]), cx, y + 28, 20, Color(team_col.lightened(0.3), a), Ui.bold(), 3)
+
+func _shop_panel(st: Dictionary) -> void:
+	var w := 560.0
+	var r := Rect2(_vp.x - w - 16, 84, w, 6 * 88 + 108)
+	rects["shop_panel"] = r
+	Ui.frame(root, r)
+	Ui.text(root, "Armory", r.position + Vector2(24, 48), 34, Defs.GOLD, Ui.display())
+	var can := bool(st["can_shop"])
+	Ui.right(root, "Keys 1 – 6 to buy" if can else "Return to your fountain to buy", r.end.x - 24, r.position.y + 44, 16, Defs.SOFT if can else Defs.TEAM[1].lightened(0.2))
+	var counts: PackedInt32Array = st["items"]
+	var gold := int(st["gold"])
+	var m := root.get_local_mouse_position()
+	for i in 6:
+		var it: Array = battle.shop_items[i]
+		var row := Rect2(r.position.x + 16, r.position.y + 72 + i * 88, w - 32, 80)
+		rects["shop%d" % i] = row
+		var afford := gold >= int(it[2])
+		var hot := row.has_point(m)
+		Ui.panel(root, row, Defs.SLATE_HI if hot else Defs.SLATE, Color(Defs.GOLD, 0.7 if afford else 0.25), 4, 1, false)
+		var ic := Rect2(row.position + Vector2(8, 8), Vector2(64, 64))
+		Ui.item_icon(root, ic, i)
+		root.draw_rect(ic, Defs.GOLD_DEEP, false, 1.0)
+		Ui.text(root, "%d" % (i + 1), ic.position + Vector2(4, 16), 14, Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+		Ui.text(root, String(it[0]), row.position + Vector2(88, 32), 22, Defs.LIGHT, Ui.bold())
+		Ui.text(root, String(it[1]), row.position + Vector2(88, 60), 16, Defs.SOFT)
+		Ui.right(root, "%d g" % int(it[2]), row.end.x - 16, row.position.y + 32, 20, Defs.GOLD if afford else Color(Defs.SOFT, 0.6), Ui.bold())
+		if counts[i] > 0:
+			Ui.right(root, "owned × %d" % counts[i], row.end.x - 16, row.position.y + 60, 14, Defs.TEAM[0])
+
+func _death_recap(st: Dictionary) -> void:
+	var sources := {}
+	var order: Array = []
+	var last := "Unknown"
+	for h in _recap:
+		var src := String(h[1])
+		if not sources.has(src):
+			sources[src] = 0.0
+			order.append(src)
+		sources[src] += float(h[2])
+		last = src
+	order.sort_custom(func(a, b): return sources[a] > sources[b])
+	var rows := mini(order.size(), 4)
+	var cx := _vp.x * 0.5
+	var r := Rect2(cx - 290, 250, 580, 150 + rows * 32)
+	Ui.frame(root, r)
+	Ui.mid(root, "Respawning in %d" % ceili(float(st["respawn"])), cx, r.position.y + 50, 32, Defs.GOLD, Ui.display())
+	Ui.mid(root, "Final hit: %s    •    Last 8 seconds" % last, cx, r.position.y + 82, 17, Defs.LIGHT)
+	var top := 1.0
+	if rows > 0:
+		top = maxf(sources[order[0]], 1.0)
+	for k in rows:
+		var y := r.position.y + 112 + k * 32
+		Ui.text(root, order[k], Vector2(r.position.x + 30, y + 4), 17, Defs.LIGHT)
+		Ui.bar(root, Rect2(r.position.x + 230, y - 10, 230, 10), sources[order[k]] / top, Defs.TEAM[1])
+		Ui.right(root, "%d" % sources[order[k]], r.end.x - 30, y + 4, 17, Defs.LIGHT, Ui.bold())
+	var tip := "Use your escape, then H to walk home and heal."
+	match last:
+		"Tower", "Core":
+			tip = "Let minions draw fire before you move in."
+		"Fountain":
+			tip = "Stay outside the red circle at the enemy base."
+		"Melee minions", "Ranged minions":
+			tip = "Wait for your wave before crossing the river."
+	Ui.mid(root, tip, cx, r.end.y - 18, 16, Defs.SOFT)
+
+func _scoreboard() -> void:
+	var cx := _vp.x * 0.5
+	var r := Rect2(cx - 520, 130, 1040, 640)
+	Ui.frame(root, r)
+	Ui.mid(root, "Battle Report", cx, r.position.y + 56, 36, Defs.GOLD, Ui.display())
+	var cols := ["Champion", "Lv", "K", "D", "CS", "Gold", "Damage", "Items"]
+	var xs := [r.position.x + 40, r.position.x + 410, r.position.x + 470, r.position.x + 530, r.position.x + 600, r.position.x + 680, r.position.x + 780, r.position.x + 860]
+	for j in cols.size():
+		if j == 0 or j == 7:
+			Ui.text(root, cols[j], Vector2(xs[j], r.position.y + 100), 16, Defs.SOFT)
+		else:
+			Ui.mid(root, cols[j], xs[j], r.position.y + 100, 16, Defs.SOFT)
+	for i in 10:
+		var hs: Dictionary = battle.bridge.hero_state(i)
+		var team := int(hs["team"])
+		var y := r.position.y + 140 + i * 46 + (18 if i >= 5 else 0)
+		if i == 0:
+			root.draw_rect(Rect2(r.position.x + 20, y - 30, r.size.x - 40, 42), Color(Defs.GOLD, 0.08))
+		var h := int(hs.get("hero", 0))
+		root.draw_circle(Vector2(xs[0] + 12, y - 8), 12, Defs.TEAM[team])
+		root.draw_circle(Vector2(xs[0] + 12, y - 8), 6, Defs.ACCENT[h % 10])
+		var nm: String = Defs.HEROES[h % 10] + ("   (you)" if i == 0 else "")
+		Ui.text(root, nm, Vector2(xs[0] + 34, y), 20, Defs.TEAM[team].lightened(0.2), Ui.bold())
+		var vals := [hs["level"], hs["kills"], hs["deaths"], hs["cs"], hs["gold"], int(float(hs["dealt"]))]
+		for j in vals.size():
+			Ui.mid(root, str(vals[j]), xs[j + 1], y, 19, Defs.LIGHT)
+		var counts: PackedInt32Array = hs["items"]
+		var ix := 0
+		for k in counts.size():
+			for c in counts[k]:
+				Ui.item_icon(root, Rect2(xs[7] + ix * 26, y - 20, 22, 22), k)
+				ix += 1
+		if float(hs["hp"]) <= 0.0:
+			Ui.text(root, "%ds" % ceili(float(hs["respawn"])), Vector2(xs[0] + 300, y), 15, Defs.TEAM[1].lightened(0.3))
+
+func _modal(st: Dictionary) -> void:
+	var a := 1.0 if _end == 0 else clampf(_end_t * 1.5, 0.0, 1.0)
+	root.draw_rect(Rect2(Vector2.ZERO, _vp), Color(0, 0, 0, 0.58 * a))
+	var cx := _vp.x * 0.5
+	var r := Rect2(cx - 400, 110, 800, 720)
+	Ui.frame(root, r)
+	var title := "Paused"
+	if _end == 1:
+		title = "Victory"
+	elif _end == 2:
+		title = "Defeat"
+	Ui.mid(root, title, cx, r.position.y + 100, 68, Defs.GOLD if _end != 2 else Defs.TEAM[1].lightened(0.2), Ui.display(), 5)
+	if _end != 0:
+		var sc := battle.bridge.score()
+		Ui.mid(root, "%s    •    Dawn %d  –  %d Dusk" % [Defs.clock(battle.bridge.time()), sc[0], sc[1]], cx, r.position.y + 150, 24, Defs.LIGHT)
+		var pr := Rect2(cx - 120, r.position.y + 180, 240, 240)
+		root.draw_rect(pr, Color(0.04, 0.06, 0.08))
+		if portrait:
+			root.draw_texture_rect(portrait.get_texture(), pr, false)
+		root.draw_rect(pr, Defs.GOLD_DEEP, false, 2.0)
+		Ui.mid(root, "%s   •   Level %d   •   %d / %d   •   %d CS   •   %d damage" % [Defs.HEROES[battle.hero], st["level"], st["kills"], st["deaths"], st["cs"], int(float(st["dealt"]))], cx, r.position.y + 470, 20, Defs.LIGHT)
+		_button(Rect2(cx - 300, r.end.y - 120, 280, 62), "Rematch", "btn_rematch", true)
+		_button(Rect2(cx + 20, r.end.y - 120, 280, 62), "Choose champion", "btn_menu", false)
+		return
+	var lines := [
+		["Right-click  /  click", "Move, or attack the unit under the cursor"],
+		["A  then click   /   S", "Attack-move   /   Stop"],
+		["Q W E R", "Hold to aim, release to cast   •   Ctrl + key to learn"],
+		["B  /  1 – 6   /   H", "Shop  /  Buy   /   Walk home"],
+		["Tab   /   Alt", "Scores   /   Show attack range"],
+		["Arrows, screen edge", "Pan camera   •   Middle-drag or Shift + drag"],
+		["Space   /   Wheel", "Follow hero   /   Zoom"],
+		["Minimap", "Click to look, right-click to move"],
+		["M  /  F  /  Esc", "Audio  /  Fullscreen  /  Resume"],
+	]
+	for j in lines.size():
+		var y := r.position.y + 170 + j * 38
+		Ui.text(root, lines[j][0], Vector2(r.position.x + 60, y), 19, Defs.GOLD, Ui.bold())
+		Ui.text(root, lines[j][1], Vector2(r.position.x + 330, y), 19, Defs.LIGHT)
+	_button(Rect2(cx - 300, r.end.y - 196, 600, 62), "Resume", "btn_resume", true)
+	_button(Rect2(cx - 300, r.end.y - 116, 290, 58), "Restart", "btn_rematch", false)
+	_button(Rect2(cx + 10, r.end.y - 116, 290, 58), "Choose champion", "btn_menu", false)
+
+func _button(r: Rect2, label: String, key: String, primary: bool, size := 22) -> void:
+	rects[key] = r
+	var hot := r.has_point(root.get_local_mouse_position())
+	var fill := Defs.SLATE_HI if hot else Defs.SLATE
+	if primary:
+		fill = Defs.GOLD_DEEP.darkened(0.35) if not hot else Defs.GOLD_DEEP.darkened(0.1)
+	Ui.panel(root, r, fill, Defs.GOLD if (primary or hot) else Color(Defs.GOLD, 0.55), 6, 2, false)
+	Ui.mid(root, label, r.get_center().x, r.get_center().y + size * 0.36, size, Defs.LIGHT if not primary else Color.WHITE, Ui.bold())
