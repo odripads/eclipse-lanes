@@ -1,12 +1,34 @@
 use macroquad::prelude::*;
-pub const SIZE: f32=4800.;
-pub const BASES:[Vec2;2]=[vec2(320.,4480.),vec2(4480.,320.)];
-pub const LANES:[[Vec2;5];3]=[
-[BASES[0],vec2(450.,2475.),vec2(510.,510.),vec2(2475.,450.),BASES[1]],
-[BASES[0],vec2(1360.,3440.),vec2(2400.,2400.),vec2(3440.,1360.),BASES[1]],
-[BASES[0],vec2(2325.,4350.),vec2(4290.,4290.),vec2(4350.,2325.),BASES[1]]
+pub const SIZE: f32 = 4800.;
+pub const BASES: [Vec2; 2] = [vec2(320., 4480.), vec2(4480., 320.)];
+pub const LANES: [[Vec2; 5]; 3] = [
+    [
+        BASES[0],
+        vec2(450., 2475.),
+        vec2(510., 510.),
+        vec2(2475., 450.),
+        BASES[1],
+    ],
+    [
+        BASES[0],
+        vec2(1360., 3440.),
+        vec2(2400., 2400.),
+        vec2(3440., 1360.),
+        BASES[1],
+    ],
+    [
+        BASES[0],
+        vec2(2325., 4350.),
+        vec2(4290., 4290.),
+        vec2(4350., 2325.),
+        BASES[1],
+    ],
 ];
-pub const HEROES: [&str; 3] = ["Veyra", "Mordren", "Aethra"];
+/// Hero names in id order (`Kind::Hero(id)`); docs/heroes.md describes each kit.
+pub const HEROES: [&str; 10] = [
+    "Veyra", "Mordren", "Aethra", "Grothak", "Sable", "Pyra", "Thorne", "Grimjaw", "Morwen",
+    "Brannoc",
+];
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
     Hero(usize),
@@ -38,6 +60,37 @@ pub struct Unit {
     pub items: [usize; 6],
     // simulation may use parallel private state in Game.inner
 }
+/// A short-lived visual. `kind` picks the look:
+///
+/// | kind | meaning |
+/// | --- | --- |
+/// | 0 | basic attack streak |
+/// | 1..4 | generic Q W E R burst (line `from`→`to`, ring of `radius` at `to`) |
+/// | 5 | heal sparkle on a unit |
+/// | 6 | death / structure hit flash |
+/// | 7 | stun impact (stars) at `to` |
+/// | 8 | root: vines burst at `to` |
+/// | 9 | silence / hex mark at `to` |
+/// | 10 | fire explosion at `to` (`radius`) |
+/// | 11 | nature / healing bloom at `to` (`radius`) |
+/// | 12 | summon appears at `to` |
+/// | 13 | cone blast from `from` toward `to` (`radius` = length, 60° wide) |
+/// | 14 | smoke puff: a hero vanishes or reappears at `to` |
+/// | 15 | death-mark detonation on a unit at `to` |
+/// | 16 | telegraph: a delayed strike lands at `to` (`radius`) when the effect ends |
+/// | 17 | poison splash at `to` |
+/// | 18 | earth / stone shockwave at `to` (`radius`) |
+/// | 19 | soul streak `from`→`to` (drain bolt, wraith strike) |
+/// | 20 | frost / chill burst at `to` (`radius`) |
+/// | 21 | dash or leap trail `from`→`to` |
+/// | 22 | whirling blades around a unit (`radius`) |
+/// | 23 | arrow rain falling on `to` (`radius`) |
+///
+/// The same numbers name the look of the lasting spell objects in
+/// `Game.inner`: `zones[..].kind` (10 burning ground, 11 healing grove,
+/// 19 wraith swarm, 20 chill field, 22 whirlwind, 23 arrow rain),
+/// `missiles[..].kind` (10 fireball / grenade, 18 boulder, 19 soul bolt) and
+/// `dots[..].kind` (8 entangling thorns, 17 venom).
 pub struct Fx {
     pub from: Vec2,
     pub to: Vec2,
@@ -46,7 +99,7 @@ pub struct Fx {
     pub life: f32,
     pub duration: f32,
     pub kind: usize,
-} // kind 0 basic attack, 1..4 QWER, 5 heal, 6 death
+}
 pub struct Game {
     pub units: Vec<Unit>,
     pub time: f32,

@@ -4,6 +4,99 @@
 /// Seconds of disciplined laning before bots switch to the looser mid-game logic.
 const LANING_END: f32 = 300.;
 
+/// How bots use an ability (see `ai_spells`, `ai_escape`, `ai_support`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Ai {
+    /// Damage aimed at the target (unit or small area) within range.
+    Nuke(f32),
+    /// Skillshot line within range: fights, harass and creep lines.
+    Line(f32),
+    /// Stun, root or silence on the target within range.
+    Disable(f32),
+    /// Area at a point within range (.0) of radius (.1).
+    Area(f32, f32),
+    /// Area around the caster of this radius.
+    Around(f32),
+    /// Spin around the caster (no attacks meanwhile): worth it on two heroes,
+    /// or when attack-speed buffs are down.
+    Spin(f32),
+    /// Fight buff once the target is within range.
+    Buff(f32),
+    /// Speed buff: fights and escapes.
+    Haste,
+    /// Defensive buff (shield, armour): fights while hurt, and escapes.
+    Guard,
+    /// Heal allied heroes within this radius.
+    Heal(f32),
+    /// Dash or blink of this length: run down a fleeing kill or escape.
+    Dash(f32),
+    /// Leap to a point within range that hurts or stuns where it lands.
+    Leap(f32),
+    /// Blink onto an enemy within range.
+    Jump(f32),
+    /// Invisibility: escape, or close in for an ambush.
+    Vanish,
+    /// Summon a guardian.
+    Summon,
+    /// Mark a hero within range.
+    Mark(f32),
+    /// Channel on an area within range (.0) of radius (.1).
+    Channel(f32, f32),
+    /// Strike an area of radius (.1) anywhere within (.0).
+    Artillery(f32, f32),
+    /// Cone of this length in front of the caster (knocks back).
+    Cone(f32),
+}
+use Ai::*;
+
+/// Bot usage of each hero's Q W E R, in `HEROES` order.
+const BOT_USE: [[Ai; 4]; 10] = [
+    [Line(850.), Haste, Dash(400.), Channel(1000., 300.)],
+    [Around(270.), Guard, Leap(450.), Around(380.)],
+    [Area(800., 150.), Heal(500.), Dash(500.), Area(900., 320.)],
+    [Disable(700.), Guard, Around(300.), Area(800., 400.)],
+    [Jump(700.), Vanish, Buff(400.), Mark(600.)],
+    [Area(900., 220.), Area(700., 250.), Dash(400.), Around(450.)],
+    [Disable(650.), Heal(450.), Summon, Around(600.)],
+    [Spin(250.), Buff(400.), Leap(550.), Buff(500.)],
+    [Nuke(700.), Disable(600.), Area(750., 300.), Around(500.)],
+    [
+        Cone(500.),
+        Area(750., 220.),
+        Dash(500.),
+        Artillery(2500., 300.),
+    ],
+];
+
+/// Skill build per hero: the slot to raise with each point (ultimates are
+/// always taken first when available).
+const BUILD: [[usize; 15]; 10] = [
+    [0, 2, 0, 1, 0, 3, 0, 1, 1, 1, 3, 2, 2, 2, 3],
+    [0, 2, 0, 1, 0, 3, 0, 2, 2, 2, 3, 1, 1, 1, 3],
+    [0, 1, 0, 2, 0, 3, 0, 1, 1, 1, 3, 2, 2, 2, 3],
+    [0, 2, 2, 1, 2, 3, 2, 0, 0, 0, 3, 1, 1, 1, 3],
+    [0, 2, 0, 1, 0, 3, 0, 2, 2, 2, 3, 1, 1, 1, 3],
+    [0, 1, 0, 1, 0, 3, 0, 1, 1, 2, 3, 2, 2, 2, 3],
+    [0, 1, 0, 1, 0, 3, 0, 1, 1, 2, 3, 2, 2, 2, 3],
+    [0, 1, 0, 2, 0, 3, 0, 1, 1, 1, 3, 2, 2, 2, 3],
+    [0, 1, 0, 2, 0, 3, 0, 2, 2, 2, 3, 1, 1, 1, 3],
+    [0, 1, 0, 1, 0, 3, 0, 1, 1, 2, 3, 2, 2, 2, 3],
+];
+
+/// Shop plan per hero (indices into `SHOP`, bought in order).
+const PLAN: [[usize; 6]; 10] = [
+    [0, 3, 4, 0, 1, 0],
+    [1, 3, 0, 1, 4, 0],
+    [5, 3, 2, 5, 1, 5],
+    [1, 3, 2, 1, 5, 1],
+    [0, 3, 0, 4, 0, 1],
+    [5, 3, 5, 2, 5, 1],
+    [2, 3, 5, 1, 2, 5],
+    [0, 3, 4, 0, 0, 1],
+    [5, 3, 2, 1, 5, 5],
+    [0, 3, 5, 0, 1, 5],
+];
+
 impl Game {
     fn push_lane(&self, team: usize) -> usize {
         let et = 1 - team;
@@ -105,7 +198,11 @@ impl Game {
         let mut best: Option<(f32, usize)> = None;
         for j in FIRST_MINION..self.units.len() {
             let u = &self.units[j];
-            if u.hp <= 0. || u.team != team || self.inner.ex[j].lane != lane {
+            if u.hp <= 0.
+                || u.team != team
+                || self.inner.ex[j].lane != lane
+                || self.inner.ex[j].owner.is_some()
+            {
                 continue;
             }
             let s = Self::lane_project(team, lane, u.pos).0;
@@ -126,7 +223,9 @@ impl Game {
         let dir = (ahead - behind)
             .try_normalize()
             .unwrap_or(vec2(1., -1.).normalize());
-        let side = vec2(-dir.y, dir.x);
+        // Dusk's lanes are Dawn's mirrored across the diagonal, so mirror the
+        // sideways offset too: each side's laners then stand the same way round.
+        let side = vec2(-dir.y, dir.x) * if team == 0 { 1. } else { -1. };
         if !self.laning() {
             // mid/late game: march with the wave, as before
             return front - dir * 140. + side * 0.5 * [0., 95., -95., 95., -95.][i % 5];
@@ -181,7 +280,6 @@ impl Game {
     }
 
     fn ai(&mut self, i: usize) {
-        let h = self.hero_kind(i).unwrap();
         let team = self.units[i].team;
         let et = 1 - team;
         let pos = self.units[i].pos;
@@ -193,27 +291,28 @@ impl Game {
         if pos.distance(f) < SHOP_RADIUS {
             self.bot_shop(i);
         }
+        // a channel holds the bot in place unless it is about to die
+        if self.inner.ex[i].channel > 0. {
+            if hpf > 0.25 {
+                return;
+            }
+            self.break_channel(i);
+        }
+        self.ai_support(i);
         let near_enemy_hero = self.nearest(i, 550., |u| matches!(u.kind, Kind::Hero(_)));
-        // retreat
-        if hpf < if early { 0.35 } else { 0.28 } {
+        // retreat when low, or earlier when nearby enemy heroes could burst us
+        if hpf < if early { 0.35 } else { 0.28 }
+            || (hpf < 0.5 && self.units[i].hp < 0.8 * self.burst_near(i, 800.))
+        {
             self.inner.ex[i].retreat = true;
         }
         if self.inner.ex[i].retreat {
             if hpf > 0.9 && mpf > 0.5 {
                 self.inner.ex[i].retreat = false;
             } else {
-                if near_enemy_hero.is_some() {
-                    match h {
-                        1 => {
-                            self.cast_by(i, 1, pos);
-                        }
-                        _ => {
-                            self.cast_by(i, 2, f);
-                        }
-                    }
-                    if h == 0 {
-                        self.cast_by(i, 1, pos);
-                    }
+                let chaser = self.nearest(i, 700., |u| matches!(u.kind, Kind::Hero(_)));
+                if let Some(c) = chaser {
+                    self.ai_escape(i, c);
                 }
                 let step = self.route(i, f);
                 self.inner.ex[i].order = Order::Move(step);
@@ -258,6 +357,7 @@ impl Game {
             .filter(|&j| {
                 self.units[j].team == et
                     && self.alive(j)
+                    && !self.hidden(j, team)
                     && self.units[j].pos.distance(pos) <= reach
                     && self.units[j].pos.distance(anchor) <= leash
             })
@@ -265,15 +365,19 @@ impl Game {
         if !cand.is_empty() {
             let ally = self.power_near(team, pos, 900.) * self.inner.ex[i].aggr;
             let enemy = self.power_near(et, pos, 900.);
+            // focus the weakest hero we can actually reach: melee heroes weigh
+            // distance heavily rather than running through a whole team
+            let falloff = if self.is_ranged_hero(i) { 1500. } else { 450. };
+            let score = |j: usize| {
+                self.units[j].hp / self.units[j].max_hp + self.units[j].pos.distance(pos) / falloff
+            };
             let t = *cand
                 .iter()
-                .min_by(|&&a, &&b| {
-                    (self.units[a].hp / self.units[a].max_hp)
-                        .total_cmp(&(self.units[b].hp / self.units[b].max_hp))
-                })
+                .min_by(|&&a, &&b| score(a).total_cmp(&score(b)))
                 .unwrap();
             let tp = self.units[t].pos;
             let tf = self.units[t].hp / self.units[t].max_hp;
+            let d = pos.distance(tp);
             // Creeps tanking a tower do not help once we hit its heroes: the
             // tower switches to whoever attacks an allied hero in its range.
             let tower_risk = self.under_enemy_tower(team, tp).is_some_and(|s| {
@@ -288,18 +392,23 @@ impl Game {
             // attacking a hero from inside an enemy tower's reach draws its fire;
             // later on, a won fight may still be taken there
             let exposed = early && self.under_enemy_tower(team, pos).is_some();
+            // a ready stun, root, blink or leap runs down a weakened hero
+            let catch = tf < 0.3 && hpf > 0.4 && ally >= 0.8 * enemy && self.can_catch(i, d);
             let commit = if early {
                 // all-in only on a clearly won trade
-                (ally >= enemy * 1.25 && tf < 0.45) || (tf < 0.2 && hpf > 0.5)
+                (ally >= enemy * 1.25 && tf < 0.45) || (tf < 0.2 && hpf > 0.5) || catch
             } else {
-                ally >= enemy
+                ally >= enemy || catch
             };
             if commit && ((!tower_risk && !exposed) || dive_ok) {
                 self.ai_spells(i, t);
-                self.inner.ex[i].order = Order::Attack(t, self.units[t].id);
+                if self.inner.ex[i].channel <= 0. {
+                    self.inner.ex[i].order = Order::Attack(t, self.units[t].id);
+                }
                 return;
             }
-            if enemy > ally * 1.3 && near_enemy_hero.is_some() {
+            // outnumbered, or too hurt to trade while laning: give ground
+            if near_enemy_hero.is_some() && (enemy > ally * 1.3 || (early && hpf < 0.55)) {
                 let away = pos + (f - pos).normalize() * 350.;
                 self.inner.ex[i].order = Order::Move(away);
                 return;
@@ -308,9 +417,8 @@ impl Game {
             // under a tower or next to a big enemy wave that would turn on us
             if early && !tower_risk && !exposed && hpf > 0.5 && self.enemy_creeps_near(i) < 3 {
                 let phase = (self.time + 1.3 * (i % 5) as f32) % 6.;
-                let d = pos.distance(tp);
                 if phase < 1.0 && d < range + 90. {
-                    if mpf > 0.7 && h != 1 && d < 750. {
+                    if mpf > 0.7 && self.harass_reach(i, d) {
                         self.cast_by(i, 0, tp);
                     }
                     self.inner.ex[i].order = Order::Attack(t, self.units[t].id);
@@ -336,9 +444,7 @@ impl Game {
                 let enemy = self.units[m].team != team;
                 if enemy && !contested && mpf > 0.65 && self.aoe_targets(team, mp, 200.).len() >= 3
                 {
-                    if h != 1 || mp.distance(pos) < 250. {
-                        self.cast_by(i, 0, mp);
-                    }
+                    self.ai_farm_spell(i, mp);
                 }
             }
             self.inner.ex[i].order = o;
@@ -358,6 +464,13 @@ impl Game {
                 })
                 .count();
             if tank || (!early && allies >= 3 && hpf > 0.6) {
+                if !early && mpf > 0.5 {
+                    // a guardian soaks tower shots
+                    if let Some(slot) = (0..3).find(|&k| self.bot_use(i, k) == Summon) {
+                        let sp = self.units[s].pos;
+                        self.cast_by(i, slot, sp);
+                    }
+                }
                 self.inner.ex[i].order = Order::Attack(s, self.units[s].id);
                 return;
             }
@@ -380,6 +493,230 @@ impl Game {
         } else {
             Order::AttackMove(step)
         };
+    }
+
+    /// Rough damage the visible enemy heroes within `r` of `i` can deal in a
+    /// couple of seconds (two attacks each plus their spells).
+    fn burst_near(&self, i: usize, r: f32) -> f32 {
+        let team = self.units[i].team;
+        let pos = self.units[i].pos;
+        (0..10)
+            .filter(|&j| {
+                self.units[j].team != team
+                    && self.alive(j)
+                    && !self.hidden(j, team)
+                    && self.units[j].pos.distance(pos) <= r
+            })
+            .map(|j| 2. * self.attack_damage(j) + 40. * self.units[j].level as f32)
+            .sum()
+    }
+
+    fn bot_use(&self, i: usize, slot: usize) -> Ai {
+        BOT_USE[self.hero_kind(i).unwrap_or(0) % BOT_USE.len()][slot]
+    }
+
+    /// Ability `slot` of `i` could be cast right now (learned, cooled down, mana).
+    fn ready(&self, i: usize, slot: usize) -> bool {
+        let h = self.hero_kind(i).unwrap_or(0);
+        let u = &self.units[i];
+        self.rank(i, slot) > 0 && u.cd[slot] <= 0. && u.mana >= SPELLS[h][slot].2
+    }
+
+    /// A ready ability can stop or reach a hero `d` away.
+    fn can_catch(&self, i: usize, d: f32) -> bool {
+        (0..4).any(|k| {
+            self.ready(i, k)
+                && match self.bot_use(i, k) {
+                    Disable(r) | Jump(r) | Leap(r) | Mark(r) => d < r,
+                    Area(r, _) if k == 3 => d < r,
+                    Dash(len) => d < len + self.units[i].range - 60.,
+                    _ => false,
+                }
+        })
+    }
+
+    /// The Q can poke a hero `d` away during lane harass.
+    fn harass_reach(&self, i: usize, d: f32) -> bool {
+        match self.bot_use(i, 0) {
+            Nuke(r) | Line(r) | Area(r, _) => d < r,
+            Cone(len) => d < 0.8 * len,
+            _ => false,
+        }
+    }
+
+    /// Enemy heroes (visible to `team`) within `r` of `c`.
+    fn heroes_near(&self, team: usize, c: Vec2, r: f32) -> usize {
+        (0..10)
+            .filter(|&j| {
+                self.units[j].team != team
+                    && self.alive(j)
+                    && !self.hidden(j, team)
+                    && self.units[j].pos.distance(c) <= r
+            })
+            .count()
+    }
+
+    /// Fight spells against hero `t`: disables, nukes, buffs and, when a clump
+    /// or a kill is on offer, the ultimate.
+    fn ai_spells(&mut self, i: usize, t: usize) {
+        let pos = self.units[i].pos;
+        let tp = self.units[t].pos;
+        let d = pos.distance(tp);
+        let team = self.units[i].team;
+        let hpf = self.units[i].hp / self.units[i].max_hp;
+        let tf = self.units[t].hp / self.units[t].max_hp;
+        let clustered = self.heroes_near(team, tp, 300.);
+        let around = self.heroes_near(team, pos, 400.);
+        let range = self.units[i].range;
+        for slot in [3, 0, 1, 2] {
+            if !self.ready(i, slot) || !self.alive(t) {
+                continue;
+            }
+            let ult = slot == 3;
+            let worth = !ult || clustered >= 2 || tf < 0.55 || hpf < 0.4;
+            let e = &self.inner.ex[t];
+            let held = e.stun.max(e.root) > 0.6;
+            let aim = match self.bot_use(i, slot) {
+                Nuke(r) | Line(r) | Jump(r) => (d < r && worth).then_some(tp),
+                Disable(r) => (d < r && !held && worth).then_some(tp),
+                Area(r, rad) => (d < r + 0.4 * rad && worth && !(ult && held)).then_some(tp),
+                Around(rad) => {
+                    let n = self.heroes_near(team, pos, 0.9 * rad);
+                    (d < 0.85 * rad && (!ult || n >= 2 || tf < 0.5)).then_some(pos)
+                }
+                Spin(rad) => {
+                    let n = self.heroes_near(team, pos, 0.9 * rad);
+                    let buffed = self.inner.ex[i].haste > 0.;
+                    (d < 0.85 * rad && (n >= 2 || (!buffed && !self.ready(i, 1)))).then_some(pos)
+                }
+                Buff(r) => (d < r && worth).then_some(tp),
+                Haste => (d < 700.).then_some(pos),
+                Guard => (hpf < 0.8 || around >= 2).then_some(pos),
+                Dash(len) => (tf < 0.35 && hpf > 0.4 && d > range + 60. && d < len + range - 50.)
+                    .then_some(tp),
+                Leap(r) => (d > 220. && d < r).then_some(tp),
+                // close in unseen on a weakened hero; otherwise keep it to escape
+                Vanish => (hpf > 0.5 && tf < 0.45 && d > 400. && d < 900.).then_some(pos),
+                Summon => (d < 900.).then_some(tp),
+                Mark(r) => (d < r && tf > 0.25).then_some(tp),
+                Channel(r, _) => (d < r
+                    && (clustered >= 2 || tf < 0.5)
+                    && hpf > 0.45
+                    && self.heroes_near(team, pos, 320.) == 0)
+                    .then_some(tp),
+                Artillery(r, _) => (d < r && worth).then_some(tp),
+                Cone(len) => (d < 0.9 * len).then_some(tp),
+                Heal(_) => None,
+            };
+            if let Some(p) = aim {
+                self.cast_by(i, slot, p);
+            }
+        }
+    }
+
+    /// Escape tools while running from `chaser`: dashes home, invisibility,
+    /// shields and disables on the chaser.
+    fn ai_escape(&mut self, i: usize, chaser: usize) {
+        let pos = self.units[i].pos;
+        let f = fountain(self.units[i].team);
+        let home = |len: f32| pos + (f - pos).normalize_or_zero() * len;
+        let cp = self.units[chaser].pos;
+        let d = pos.distance(cp);
+        for slot in 0..4 {
+            if !self.ready(i, slot) {
+                continue;
+            }
+            let aim = match self.bot_use(i, slot) {
+                Dash(len) | Leap(len) => Some(home(len)),
+                Vanish | Guard | Haste => Some(pos),
+                Disable(r) => (d < r).then_some(cp),
+                Cone(len) => (d < 0.8 * len).then_some(cp),
+                Area(r, _) if slot < 3 => (d < r).then_some(cp),
+                Around(rad) => (d < 0.8 * rad).then_some(pos),
+                _ => None,
+            };
+            if let Some(p) = aim {
+                self.cast_by(i, slot, p);
+            }
+        }
+    }
+
+    /// Spells that pay off anywhere: heals for hurt allies and long-range
+    /// artillery on a clump or a weakened hero.
+    fn ai_support(&mut self, i: usize) {
+        let team = self.units[i].team;
+        let pos = self.units[i].pos;
+        for slot in 0..4 {
+            if !self.ready(i, slot) {
+                continue;
+            }
+            match self.bot_use(i, slot) {
+                Heal(r) => {
+                    let hurt = (0..10).any(|j| {
+                        let u = &self.units[j];
+                        u.team == team
+                            && u.hp > 0.
+                            && u.pos.distance(pos) <= 0.9 * r
+                            && u.hp < 0.55 * u.max_hp
+                    });
+                    if hurt {
+                        self.cast_by(i, slot, pos);
+                    }
+                }
+                Artillery(range, rad) => {
+                    let shot = (0..10)
+                        .filter(|&j| {
+                            let u = &self.units[j];
+                            u.team != team
+                                && u.hp > 0.
+                                && !self.hidden(j, team)
+                                && u.pos.distance(pos) <= range
+                                && u.pos.distance(fountain(u.team)) > FOUNTAIN_RADIUS
+                                && (self.heroes_near(team, u.pos, rad) >= 2
+                                    || u.hp < 0.4 * u.max_hp)
+                        })
+                        .max_by(|&a, &b| {
+                            let score = |j: usize| {
+                                self.heroes_near(team, self.units[j].pos, rad) as f32
+                                    - self.units[j].hp / self.units[j].max_hp
+                            };
+                            score(a).total_cmp(&score(b))
+                        });
+                    if let Some(j) = shot {
+                        let p = self.units[j].pos;
+                        self.cast_by(i, slot, p);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Clear a creep clump at `mp` with an area spell (or send a guardian in).
+    fn ai_farm_spell(&mut self, i: usize, mp: Vec2) {
+        let team = self.units[i].team;
+        let pos = self.units[i].pos;
+        let d = pos.distance(mp);
+        for slot in 0..3 {
+            if !self.ready(i, slot) {
+                continue;
+            }
+            let aim = match self.bot_use(i, slot) {
+                Area(r, rad) => (d < r && rad >= 150.).then_some(mp),
+                Line(r) => (d < r).then_some(mp),
+                Cone(len) => (d < 0.8 * len).then_some(mp),
+                Around(rad) | Spin(rad) => {
+                    (self.aoe_targets(team, pos, 0.9 * rad).len() >= 3).then_some(pos)
+                }
+                Summon => Some(mp),
+                _ => None,
+            };
+            if let Some(p) = aim {
+                if self.cast_by(i, slot, p) {
+                    return;
+                }
+            }
+        }
     }
 
     /// Enemy creeps currently attacking hero `i`.
@@ -448,7 +785,7 @@ impl Game {
     fn farm_order(&self, i: usize, early: bool) -> Option<Order> {
         let team = self.units[i].team;
         let pos = self.units[i].pos;
-        let dmg = self.units[i].damage;
+        let dmg = self.attack_damage(i);
         let scan = if early {
             self.units[i].range + 260.
         } else {
@@ -463,6 +800,9 @@ impl Game {
             }
             let enemy = u.team != team;
             if is_struct(u.kind) && (enemy || !self.deniable(i, j)) {
+                continue;
+            }
+            if !enemy && self.inner.ex[j].owner.is_some() {
                 continue;
             }
             if (enemy && !self.targetable(j, team)) || (!enemy && u.hp >= 0.6 * u.max_hp) {
@@ -523,12 +863,7 @@ impl Game {
 
     /// Spend skill points: the ultimate whenever possible, else follow the build.
     fn bot_learn(&mut self, i: usize) {
-        const BUILD: [[usize; 15]; 3] = [
-            [0, 2, 0, 1, 0, 3, 0, 1, 1, 1, 3, 2, 2, 2, 3],
-            [0, 2, 0, 1, 0, 3, 0, 2, 2, 2, 3, 1, 1, 1, 3],
-            [0, 1, 0, 2, 0, 3, 0, 1, 1, 1, 3, 2, 2, 2, 3],
-        ];
-        let h = self.hero_kind(i).unwrap();
+        let h = self.hero_kind(i).unwrap() % BUILD.len();
         while self.inner.ex[i].points > 0 {
             let spent: usize = self.inner.ex[i].ranks.iter().sum();
             let want = BUILD[h][spent.min(14)];
@@ -541,72 +876,8 @@ impl Game {
         }
     }
 
-    fn ai_spells(&mut self, i: usize, t: usize) {
-        let h = self.hero_kind(i).unwrap();
-        let pos = self.units[i].pos;
-        let tp = self.units[t].pos;
-        let d = pos.distance(tp);
-        let team = self.units[i].team;
-        let hpf = self.units[i].hp / self.units[i].max_hp;
-        let clustered = self
-            .aoe_targets(team, tp, 300.)
-            .iter()
-            .filter(|&&j| j < 10)
-            .count();
-        match h {
-            0 => {
-                if d < 850. {
-                    self.cast_by(i, 0, tp);
-                }
-                if d < 600. {
-                    self.cast_by(i, 1, tp);
-                }
-                if d < 950. && (clustered >= 2 || self.units[t].hp < 350.) {
-                    self.cast_by(i, 3, tp);
-                }
-            }
-            1 => {
-                if d > 200. && d < 450. {
-                    self.cast_by(i, 2, tp);
-                }
-                if d < 250. {
-                    self.cast_by(i, 0, tp);
-                }
-                let around = self
-                    .aoe_targets(team, pos, 360.)
-                    .iter()
-                    .filter(|&&j| j < 10)
-                    .count();
-                if around >= 2 || (d < 300. && self.units[t].hp < 400.) {
-                    self.cast_by(i, 3, tp);
-                }
-                if hpf < 0.75 {
-                    self.cast_by(i, 1, pos);
-                }
-            }
-            _ => {
-                if d < 800. {
-                    self.cast_by(i, 0, tp);
-                }
-                let hurt = (0..10).any(|j| {
-                    self.units[j].team == team
-                        && self.alive(j)
-                        && self.units[j].pos.distance(pos) < 480.
-                        && self.units[j].hp < 0.6 * self.units[j].max_hp
-                });
-                if hurt {
-                    self.cast_by(i, 1, pos);
-                }
-                if d < 900. && (clustered >= 2 || self.units[t].hp < 450.) {
-                    self.cast_by(i, 3, tp);
-                }
-            }
-        }
-    }
-
     fn bot_shop(&mut self, i: usize) {
-        const PLAN: [[usize; 6]; 3] = [[0, 3, 4, 0, 1, 0], [1, 3, 0, 1, 4, 0], [5, 3, 2, 5, 1, 5]];
-        let h = self.hero_kind(i).unwrap();
+        let h = self.hero_kind(i).unwrap() % PLAN.len();
         let n = self.units[i].items.iter().sum::<usize>();
         if n < MAX_ITEMS {
             self.buy_by(i, PLAN[h][n]);
