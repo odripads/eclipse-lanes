@@ -97,6 +97,22 @@ const PLAN: [[usize; 6]; 10] = [
     [0, 3, 5, 0, 1, 5],
 ];
 
+/// Upgrades each hero works towards once its opening plan is bought, in order
+/// (indices into `SHOP`). Opening items that no upgrade here needs are the first
+/// to be sold when the slots run out.
+const WANT: [[usize; 6]; 10] = [
+    [10, 6, 9, 6, 10, 7],
+    [9, 7, 10, 6, 7, 10],
+    [11, 8, 7, 11, 8, 7],
+    [9, 7, 8, 7, 11, 6],
+    [10, 6, 9, 6, 7, 10],
+    [11, 8, 7, 11, 8, 7],
+    [8, 9, 8, 7, 11, 11],
+    [10, 6, 9, 7, 6, 10],
+    [11, 8, 7, 11, 8, 7],
+    [11, 6, 9, 7, 11, 6],
+];
+
 impl Game {
     fn push_lane(&self, team: usize) -> usize {
         let et = 1 - team;
@@ -873,12 +889,132 @@ impl Game {
         }
     }
 
+    /// Shop while in reach: the opening plan first, then the hero's upgrades
+    /// (`WANT`), combining held components. With the slots full, sell the cheapest
+    /// item no upgrade still needs when that pays for the next upgrade. After 15
+    /// minutes keep enough gold to buy back.
     fn bot_shop(&mut self, i: usize) {
-        let h = self.hero_kind(i).unwrap() % PLAN.len();
-        let n = self.units[i].items.iter().sum::<usize>();
-        if n < MAX_ITEMS {
-            self.buy_by(i, PLAN[h][n]);
+        for _ in 0..4 {
+            if !self.bot_shop_step(i) {
+                break;
+            }
         }
+    }
+
+    /// One purchase (or a sale and a purchase). False when nothing was bought.
+    fn bot_shop_step(&mut self, i: usize) -> bool {
+        let h = self.hero_kind(i).unwrap() % PLAN.len();
+        let step = self.inner.ex[i].shop_step;
+        if step < PLAN[h].len() {
+            let k = PLAN[h][step];
+            if self.buy_by(i, k) {
+                self.inner.ex[i].shop_step += 1;
+                return true;
+            }
+            return false;
+        }
+        let reserve = if self.time > 900. {
+            self.buyback_cost(i)
+        } else {
+            0
+        };
+        let gold = self.units[i].gold.saturating_sub(reserve);
+        let (target, spare) = self.next_upgrade(i);
+        let Some(k) = target else {
+            return false;
+        };
+        let (cost, used) = self.price(i, k);
+        let fits = self.held(i) + 1 - used <= MAX_ITEMS;
+        if cost <= gold && fits {
+            return self.buy_by(i, k);
+        }
+        // Slots full: trade the cheapest spare item for the upgrade when the sale
+        // makes it affordable.
+        if !fits {
+            if let Some(&w) = spare.iter().min_by_key(|&&w| SHOP[w].2) {
+                if SHOP[w].2 < SHOP[k].2 && cost <= gold + Self::sell_value(w) {
+                    return self.sell_by(i, w) && self.buy_by(i, k);
+                }
+            }
+            return false;
+        }
+        // Otherwise pick up a missing component towards it.
+        let (parts, _) = Self::recipe(k).unwrap();
+        let mut owned = self.units[i].items;
+        for c in parts {
+            if owned[c] > 0 {
+                owned[c] -= 1;
+            } else if SHOP[c].2 <= gold {
+                return self.buy_by(i, c);
+            }
+        }
+        false
+    }
+
+    /// The first upgrade in `WANT` hero `i` does not hold yet, and the held items
+    /// that neither that upgrade nor any later one will use (cheapest first to sell).
+    fn next_upgrade(&self, i: usize) -> (Option<usize>, Vec<usize>) {
+        let h = self.hero_kind(i).unwrap() % WANT.len();
+        let mut free = self.units[i].items;
+        let mut target = None;
+        let mut later: Vec<usize> = vec![];
+        for &k in &WANT[h] {
+            if free[k] > 0 {
+                free[k] -= 1;
+            } else if target.is_none() {
+                target = Some(k);
+                later.push(k);
+            } else {
+                later.push(k);
+            }
+        }
+        // components the missing upgrades will use stay; the rest is spare
+        for k in later {
+            if let Some((parts, _)) = Self::recipe(k) {
+                for c in parts {
+                    if free[c] > 0 {
+                        free[c] -= 1;
+                    }
+                }
+            }
+        }
+        let spare = (0..SHOP.len())
+            .flat_map(|k| std::iter::repeat(k).take(free[k]))
+            .collect();
+        (target, spare)
+    }
+
+    /// Dead bots shop and decide on buyback: when enemy heroes threaten the base,
+    /// or late in the game with gold to spare and a long wait ahead.
+    fn bot_dead(&mut self, i: usize) {
+        let team = self.units[i].team;
+        let wait = self.units[i].respawn;
+        if wait > 12. && self.can_buyback(i) {
+            let core = self.units[core_index(team)].pos;
+            let inner_towers: Vec<Vec2> = (0..3)
+                .map(|l| tower_index(team, l, 1))
+                .filter(|&t| self.alive(t))
+                .map(|t| self.units[t].pos)
+                .chain(std::iter::once(core))
+                .collect();
+            let raid = (0..10)
+                .filter(|&j| {
+                    self.units[j].team != team
+                        && self.alive(j)
+                        && inner_towers.iter().any(|p| p.distance(self.units[j].pos) < 1000.)
+                })
+                .count();
+            let allies_up = (0..10)
+                .filter(|&j| self.units[j].team == team && self.alive(j))
+                .count();
+            let spare = self.units[i].gold >= self.buyback_cost(i) + 1500;
+            let late = self.time > 1200. && wait > 25. && spare;
+            if (raid >= 2 && raid > allies_up) || (raid >= 1 && wait > 20.) || late {
+                self.buyback_by(i);
+                return;
+            }
+        }
+        self.bot_shop(i);
     }
 }
 

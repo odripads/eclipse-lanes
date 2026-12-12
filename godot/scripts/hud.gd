@@ -230,6 +230,7 @@ func _draw_hud() -> void:
 	_messages(st)
 	if _shop:
 		_shop_panel(st)
+	_economy(st)
 	if float(st["hp"]) <= 0.0 and _end == 0:
 		_death_recap(st)
 	_banner()
@@ -757,3 +758,52 @@ func _button(r: Rect2, label: String, key: String, primary: bool, size := 22) ->
 		fill = Defs.GOLD_DEEP.darkened(0.35) if not hot else Defs.GOLD_DEEP.darkened(0.1)
 	Ui.panel(root, r, fill, Defs.GOLD if (primary or hot) else Color(Defs.GOLD, 0.55), 6, 2, false)
 	Ui.mid(root, label, r.get_center().x, r.get_center().y + size * 0.36, size, Defs.LIGHT if not primary else Color.WHITE, Ui.bold())
+
+## Upgrades beside the shop (Shift + 1-6 or a click buys, Alt sells) and the
+## buyback offer while dead (Y).
+func _economy(st: Dictionary) -> void:
+	var base := SimBridge.base_items()
+	if _shop and battle.shop_items.size() > base:
+		var w := 470.0
+		var n := battle.shop_items.size() - base
+		var r := Rect2(_vp.x - 560.0 - 32.0 - w, 84, w, n * 88 + 108)
+		rects["upgrade_panel"] = r
+		Ui.frame(root, r)
+		Ui.text(root, "Upgrades", r.position + Vector2(24, 48), 34, Defs.GOLD, Ui.display())
+		Ui.right(root, "Shift + 1 – 6    •    Alt sells", r.end.x - 24, r.position.y + 44, 16, Defs.SOFT)
+		var counts: PackedInt32Array = st["items"]
+		var gold := int(st["gold"])
+		var m := root.get_local_mouse_position()
+		for i in n:
+			var k := base + i
+			var it: Array = battle.shop_items[k]
+			var row := Rect2(r.position.x + 16, r.position.y + 72 + i * 88, w - 32, 80)
+			rects["shop%d" % k] = row
+			var price := battle.bridge.price(k)
+			var afford := gold >= price
+			var hot := row.has_point(m)
+			Ui.panel(root, row, Defs.SLATE_HI if hot else Defs.SLATE, Color(Defs.GOLD, 0.7 if afford else 0.25), 4, 1, false)
+			var ic := Rect2(row.position + Vector2(8, 8), Vector2(64, 64))
+			Ui.item_icon(root, ic, k)
+			root.draw_rect(ic, Defs.GOLD, false, 2.0)
+			Ui.text(root, "%d" % (i + 1), ic.position + Vector2(4, 16), 14, Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+			Ui.text(root, String(it[0]), row.position + Vector2(88, 32), 21, Defs.LIGHT, Ui.bold())
+			# stats; hovering shows the recipe instead
+			var desc := String(it[1])
+			var line := desc.get_slice("  (", 1).trim_suffix(")") if hot else desc.get_slice("  (", 0)
+			Ui.text(root, line, row.position + Vector2(88, 60), 15, Defs.GOLD if hot else Defs.SOFT)
+			Ui.right(root, "%d g" % price, row.end.x - 16, row.position.y + 32, 20, Defs.GOLD if afford else Color(Defs.SOFT, 0.6), Ui.bold())
+			if counts[k] > 0:
+				Ui.right(root, "owned × %d" % counts[k], row.end.x - 16, row.position.y + 60, 14, Defs.TEAM[0])
+	if float(st["hp"]) <= 0.0 and _end == 0:
+		var cx := _vp.x * 0.5
+		var cd := float(st["buyback_cd"])
+		var cost := int(st["buyback_cost"])
+		var msg := "Buy back now    •    Y    •    %d gold" % cost
+		if cd > 0.0:
+			msg = "Buyback ready in %ds" % ceili(cd)
+		elif int(st["gold"]) < cost:
+			msg = "Buyback costs %d gold" % cost
+		var b := Rect2(cx - 230, _vp.y - 360, 460, 42)
+		Ui.panel(root, b, Defs.INK, Defs.GOLD if bool(st["can_buyback"]) else Defs.SOFT)
+		Ui.mid(root, msg, cx, b.end.y - 14, 18, Defs.GOLD if bool(st["can_buyback"]) else Defs.SOFT, Ui.bold())

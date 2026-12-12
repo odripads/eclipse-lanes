@@ -297,14 +297,108 @@ pub const CAST_POINT: [[f32; 4]; 10] = [
 ];
 
 /// (name, short description, gold). `Unit::items[k]` counts copies of SHOP[k].
-pub const SHOP: [(&str, &str, usize); 6] = [
+/// The first `BASE_ITEMS` are bought outright; the rest are upgrades, each made
+/// from two items plus recipe gold (see `RECIPES`). An upgrade's price here is
+/// its full price: both components plus the recipe.
+pub const SHOP: [(&str, &str, usize); 12] = [
     ("Ember Blade", "+16 attack damage", 400),
     ("Bastion Plate", "+220 max health", 450),
     ("Focus Prism", "+120 mana, -10% cooldowns", 350),
     ("Swift Boots", "+40 move speed", 300),
     ("Thirst Fang", "+12% lifesteal on attacks", 500),
     ("Astral Orb", "+35 ability power", 450),
+    (
+        "Brightiron Cleaver",
+        "+50 attack damage  (2 Ember Blade + 550)",
+        1350,
+    ),
+    (
+        "Cairnstone Mantle",
+        "+650 max health  (2 Bastion Plate + 600)",
+        1500,
+    ),
+    (
+        "Duskglass Diadem",
+        "+250 mana, -20% cooldowns, +60 ability power  (Focus Prism + Astral Orb + 600)",
+        1400,
+    ),
+    (
+        "Galeborne Greaves",
+        "+70 move speed, +250 max health  (Swift Boots + Bastion Plate + 450)",
+        1200,
+    ),
+    (
+        "Gloamfang Saber",
+        "+30 attack damage, +22% lifesteal  (Thirst Fang + Ember Blade + 600)",
+        1500,
+    ),
+    (
+        "Starwell Orb",
+        "+110 ability power  (2 Astral Orb + 650)",
+        1550,
+    ),
 ];
+
+/// Items `SHOP[..BASE_ITEMS]` are bought outright; the rest are upgrades.
+pub const BASE_ITEMS: usize = 6;
+
+/// Upgrade recipes: (upgrade, its two components, recipe gold). Buying an upgrade
+/// uses components the hero holds and buys the missing ones as part of the price.
+pub const RECIPES: [(usize, [usize; 2], usize); 6] = [
+    (6, [0, 0], 550),
+    (7, [1, 1], 600),
+    (8, [2, 5], 600),
+    (9, [3, 1], 450),
+    (10, [4, 0], 600),
+    (11, [5, 5], 650),
+];
+
+/// What an item gives. Move speed is capped at +110 and cooldown cuts at 40%.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ItemStats {
+    pub damage: f32,
+    pub health: f32,
+    pub mana: f32,
+    /// Fraction cut from cooldowns.
+    pub cooldown: f32,
+    pub speed: f32,
+    /// Fraction of basic-attack damage healed.
+    pub lifesteal: f32,
+    pub power: f32,
+}
+
+const fn stats(damage: f32, health: f32, mana: f32, cooldown: f32, speed: f32, lifesteal: f32, power: f32) -> ItemStats {
+    ItemStats {
+        damage,
+        health,
+        mana,
+        cooldown,
+        speed,
+        lifesteal,
+        power,
+    }
+}
+
+/// `ItemStats` of each `SHOP` item.
+pub const ITEM_STATS: [ItemStats; 12] = [
+    stats(16., 0., 0., 0., 0., 0., 0.),
+    stats(0., 220., 0., 0., 0., 0., 0.),
+    stats(0., 0., 120., 0.1, 0., 0., 0.),
+    stats(0., 0., 0., 0., 40., 0., 0.),
+    stats(0., 0., 0., 0., 0., 0.12, 0.),
+    stats(0., 0., 0., 0., 0., 0., 35.),
+    stats(50., 0., 0., 0., 0., 0., 0.),
+    stats(0., 650., 0., 0., 0., 0., 0.),
+    stats(0., 0., 250., 0.2, 0., 0., 60.),
+    stats(0., 250., 0., 0., 70., 0., 0.),
+    stats(30., 0., 0., 0., 0., 0.22, 0.),
+    stats(0., 0., 0., 0., 0., 0., 110.),
+];
+
+/// Selling an item refunds this fraction of its full price.
+pub const SELL_FRACTION: f32 = 0.5;
+/// Seconds before a hero may buy back again.
+pub const BUYBACK_COOLDOWN: f32 = 240.;
 
 /// Level at which the ultimate's first rank can be learned.
 pub const R_LEVEL: usize = 6;
@@ -483,6 +577,10 @@ pub struct Ex {
     pub last_kill: f32,
     /// Heroes: allied creeps and towers denied.
     pub denies: usize,
+    /// Heroes: sim time from which buyback is available again.
+    pub buyback_at: f32,
+    /// Bots: items of the opening shop plan bought so far.
+    pub shop_step: usize,
 }
 
 /// A delayed area strike (meteor, avalanche, artillery shell). Lands after `t`.
@@ -687,6 +785,9 @@ pub struct State {
     pub zones: Vec<Zone>,
     /// Damage over time effects.
     pub dots: Vec<Dot>,
+    /// Items each hero sold and times each hero bought back.
+    pub sold: [usize; 10],
+    pub buybacks: [usize; 10],
 }
 
 struct Base {
@@ -867,7 +968,7 @@ fn mk(id: usize, team: usize, kind: Kind, pos: Vec2) -> Unit {
         cs: 0,
         respawn: 0.,
         cd: [0.; 4],
-        items: [0; 6],
+        items: [0; 12],
     }
 }
 
@@ -920,6 +1021,8 @@ impl Game {
                 missiles: vec![],
                 zones: vec![],
                 dots: vec![],
+                sold: [0; 10],
+                buybacks: [0; 10],
             },
         };
         let picks = lineup(&mut g);
@@ -1042,9 +1145,10 @@ impl Game {
         let l = (u.level - 1) as f32;
         let old = u.max_hp;
         let oldm = u.max_mana;
-        u.max_hp = b.hp + b.hp_l * l + 220. * u.items[1] as f32;
-        u.damage = b.dmg + b.dmg_l * l + 16. * u.items[0] as f32;
-        u.max_mana = b.mana + b.mana_l * l + 120. * u.items[2] as f32;
+        let it = Self::item_stats(&u.items);
+        u.max_hp = b.hp + b.hp_l * l + it.health;
+        u.damage = b.dmg + b.dmg_l * l + it.damage;
+        u.max_mana = b.mana + b.mana_l * l + it.mana;
         u.range = b.range;
         if u.hp > 0. && old > 1. {
             u.hp = (u.hp + (u.max_hp - old).max(0.)).min(u.max_hp);
@@ -1056,7 +1160,7 @@ impl Game {
         let u = &self.units[i];
         let e = &self.inner.ex[i];
         let base = match u.kind {
-            Kind::Hero(h) => hero_base(h).speed + 40. * u.items[3].min(2) as f32,
+            Kind::Hero(h) => hero_base(h).speed + Self::item_stats(&u.items).speed.min(110.),
             Kind::Melee | Kind::Ranged => 300.,
             _ => 0.,
         };
@@ -1128,12 +1232,28 @@ impl Game {
         base_period(self.units[i].kind) * self.haste_factor(i)
     }
 
+    /// Summed `ItemStats` of an inventory.
+    pub fn item_stats(items: &[usize; 12]) -> ItemStats {
+        let mut t = ItemStats::default();
+        for (&n, s) in items.iter().zip(ITEM_STATS.iter()) {
+            let n = n as f32;
+            t.damage += n * s.damage;
+            t.health += n * s.health;
+            t.mana += n * s.mana;
+            t.cooldown += n * s.cooldown;
+            t.speed += n * s.speed;
+            t.lifesteal += n * s.lifesteal;
+            t.power += n * s.power;
+        }
+        t
+    }
+
     fn ap(&self, i: usize) -> f32 {
-        35. * self.units[i].items[5] as f32
+        Self::item_stats(&self.units[i].items).power
     }
 
     fn cdr(&self, i: usize) -> f32 {
-        1. - 0.1 * self.units[i].items[2].min(4) as f32
+        1. - Self::item_stats(&self.units[i].items).cooldown.min(0.4)
     }
 
     fn alive(&self, i: usize) -> bool {
@@ -1345,23 +1465,152 @@ impl Game {
         !self.alive(i) || self.units[i].pos.distance(fountain(self.units[i].team)) <= SHOP_RADIUS
     }
 
+    /// Player: buy `SHOP[slot]` (an upgrade combines held components).
     pub fn buy(&mut self, slot: usize) -> bool {
         self.buy_by(0, slot)
     }
 
-    fn buy_by(&mut self, i: usize, slot: usize) -> bool {
-        if slot >= SHOP.len() || !self.can_shop(i) {
+    /// Player: sell one `SHOP[slot]` for `SELL_FRACTION` of its price.
+    pub fn sell(&mut self, slot: usize) -> bool {
+        self.sell_by(0, slot)
+    }
+
+    /// Player: pay `buyback_cost` to come back at the fountain now.
+    pub fn buyback(&mut self) -> bool {
+        self.buyback_by(0)
+    }
+
+    /// Items hero `i` holds (each takes one of the `MAX_ITEMS` slots).
+    pub fn held(&self, i: usize) -> usize {
+        self.units[i].items.iter().sum()
+    }
+
+    /// Recipe of upgrade `k`: (components, recipe gold); None for base items.
+    pub fn recipe(k: usize) -> Option<([usize; 2], usize)> {
+        RECIPES
+            .iter()
+            .find(|r| r.0 == k)
+            .map(|&(_, parts, gold)| (parts, gold))
+    }
+
+    /// What `SHOP[k]` costs hero `i` now and how many held items it uses up:
+    /// an upgrade takes components from the inventory and adds the price of the
+    /// missing ones to its recipe gold.
+    pub fn price(&self, i: usize, k: usize) -> (usize, usize) {
+        let Some((parts, mut cost)) = Self::recipe(k) else {
+            return (SHOP[k].2, 0);
+        };
+        let mut owned = self.units[i].items;
+        let mut used = 0;
+        for c in parts {
+            if owned[c] > 0 {
+                owned[c] -= 1;
+                used += 1;
+            } else {
+                cost += SHOP[c].2;
+            }
+        }
+        (cost, used)
+    }
+
+    /// Hero `i` could buy `SHOP[k]` right now (in reach of the shop, gold, a slot).
+    pub fn can_buy(&self, i: usize, k: usize) -> bool {
+        if k >= SHOP.len() || !self.can_shop(i) || self.winner.is_some() {
             return false;
         }
-        let cost = SHOP[slot].2;
-        let u = &self.units[i];
-        if u.gold < cost || u.items.iter().sum::<usize>() >= MAX_ITEMS {
+        let (cost, used) = self.price(i, k);
+        self.units[i].gold >= cost && self.held(i) + 1 - used <= MAX_ITEMS
+    }
+
+    fn buy_by(&mut self, i: usize, k: usize) -> bool {
+        if !self.can_buy(i, k) {
             return false;
         }
-        self.units[i].gold -= cost;
-        self.units[i].items[slot] += 1;
+        let (cost, _) = self.price(i, k);
+        let u = &mut self.units[i];
+        if let Some((parts, _)) = Self::recipe(k) {
+            for c in parts {
+                if u.items[c] > 0 {
+                    u.items[c] -= 1;
+                }
+            }
+        }
+        u.gold -= cost;
+        u.items[k] += 1;
         self.recompute(i);
         true
+    }
+
+    /// Gold back for selling one `SHOP[k]`.
+    pub fn sell_value(k: usize) -> usize {
+        (SHOP[k].2 as f32 * SELL_FRACTION) as usize
+    }
+
+    fn sell_by(&mut self, i: usize, k: usize) -> bool {
+        if k >= SHOP.len() || !self.can_shop(i) || self.units[i].items[k] == 0 {
+            return false;
+        }
+        self.units[i].items[k] -= 1;
+        self.units[i].gold += Self::sell_value(k);
+        if i < 10 {
+            self.inner.sold[i] += 1;
+        }
+        self.recompute(i);
+        true
+    }
+
+    /// Gold hero `i` pays to buy back: grows with level and game time.
+    pub fn buyback_cost(&self, i: usize) -> usize {
+        let l = self.units[i].level;
+        150 + 8 * l * l + (15. * self.time / 60.) as usize
+    }
+
+    /// Seconds until hero `i` may buy back again (0 = ready).
+    pub fn buyback_cooldown(&self, i: usize) -> f32 {
+        (self.inner.ex[i].buyback_at - self.time).max(0.)
+    }
+
+    /// Dead hero `i` can buy back now: gold, cooldown, and the match still on.
+    pub fn can_buyback(&self, i: usize) -> bool {
+        i < 10
+            && !self.alive(i)
+            && self.units[i].respawn > 0.
+            && self.winner.is_none()
+            && self.buyback_cooldown(i) <= 0.
+            && self.units[i].gold >= self.buyback_cost(i)
+    }
+
+    fn buyback_by(&mut self, i: usize) -> bool {
+        if !self.can_buyback(i) {
+            return false;
+        }
+        let cost = self.buyback_cost(i);
+        self.units[i].gold -= cost;
+        self.inner.ex[i].buyback_at = self.time + BUYBACK_COOLDOWN;
+        self.inner.buybacks[i] += 1;
+        let name = HEROES[self.hero_kind(i).unwrap_or(0)];
+        let side = ["Dawn", "Dusk"][self.units[i].team];
+        self.log(format!("{name} ({side}) bought back"));
+        self.revive(i);
+        true
+    }
+
+    /// Hero `i` comes back at its fountain with full health and mana.
+    fn revive(&mut self, i: usize) {
+        let u = &mut self.units[i];
+        u.respawn = 0.;
+        u.pos = fountain(u.team);
+        u.hp = u.max_hp;
+        u.mana = u.max_mana;
+        let at = u.pos;
+        if i == 0 {
+            self.inner.hits.clear();
+        }
+        let e = &mut self.inner.ex[i];
+        e.order = Order::Idle;
+        e.target = None;
+        e.swing = None;
+        self.cue(at, Cue::Respawn { unit: i });
     }
 
     pub fn xp(&self, i: usize) -> f32 {
@@ -2902,8 +3151,8 @@ impl Game {
         }
         let dealt = self.damage(src, tgt, dmg, false);
         let e = &self.inner.ex[src];
-        let ls =
-            0.12 * self.units[src].items[4] as f32 + if e.frenzy > 0. { e.lifesteal } else { 0. };
+        let ls = Self::item_stats(&self.units[src].items).lifesteal
+            + if e.frenzy > 0. { e.lifesteal } else { 0. };
         if ls > 0. {
             self.heal(src, dealt * ls);
         }
@@ -3079,11 +3328,17 @@ impl Game {
         let reverse = self.rand() < 0.5;
         for j in 0..10 {
             let i = if reverse { (j + 5) % 10 } else { j };
-            if self.alive(i) && (i != 0 || self.inner.autopilot) {
-                self.inner.ex[i].ai_t -= dt;
-                if self.inner.ex[i].ai_t <= 0. {
+            if i == 0 && !self.inner.autopilot {
+                continue;
+            }
+            self.inner.ex[i].ai_t -= dt;
+            if self.inner.ex[i].ai_t <= 0. {
+                if self.alive(i) {
                     self.inner.ex[i].ai_t = 0.25;
                     self.ai(i);
+                } else {
+                    self.inner.ex[i].ai_t = 1.;
+                    self.bot_dead(i);
                 }
             }
         }
@@ -3210,19 +3465,7 @@ impl Game {
             if u.hp <= 0. {
                 u.respawn -= dt;
                 if u.respawn <= 0. {
-                    u.respawn = 0.;
-                    u.pos = fountain(u.team);
-                    u.hp = u.max_hp;
-                    u.mana = u.max_mana;
-                    let at = u.pos;
-                    if i == 0 {
-                        self.inner.hits.clear();
-                    }
-                    let e = &mut self.inner.ex[i];
-                    e.order = Order::Idle;
-                    e.target = None;
-                    e.swing = None;
-                    self.cue(at, Cue::Respawn { unit: i });
+                    self.revive(i);
                 }
                 continue;
             }
@@ -4379,6 +4622,143 @@ mod tests {
             g.step(0.1);
         }
         assert!(g.units.len() > FIRST_MINION);
+    }
+
+    #[test]
+    fn upgrades_combine_two_items_and_gold() {
+        // every upgrade's shop price is its components plus the recipe
+        for (k, parts, gold) in RECIPES {
+            assert!(k >= BASE_ITEMS && parts.iter().all(|&c| c < BASE_ITEMS));
+            assert_eq!(SHOP[k].2, SHOP[parts[0]].2 + SHOP[parts[1]].2 + gold);
+            let (base, up) = (ITEM_STATS[parts[0]], ITEM_STATS[k]);
+            assert!(up.damage + up.health + up.power + up.speed > base.damage + base.health + base.power + base.speed);
+        }
+        let mut g = Game::new(0);
+        g.units[0].gold = 10_000;
+        let dmg = g.units[0].damage;
+        assert!(g.buy(0) && g.buy(0));
+        let gold = g.units[0].gold;
+        assert_eq!(g.price(0, 6), (550, 2));
+        assert!(g.buy(6));
+        assert_eq!(g.units[0].gold, gold - 550, "only the recipe is paid");
+        assert_eq!((g.units[0].items[0], g.units[0].items[6]), (0, 1));
+        assert_eq!(g.units[0].damage, dmg + 50.);
+        // a missing component is bought as part of the price
+        assert!(g.buy(4));
+        assert_eq!(g.price(0, 10), (600 + 400, 1));
+        assert!(g.buy(10));
+        assert_eq!(g.held(0), 2);
+        // with every slot full, an upgrade that uses a held item still fits
+        let mut g = Game::new(0);
+        g.units[0].gold = 10_000;
+        for k in [0, 0, 1, 2, 3, 4] {
+            assert!(g.buy(k));
+        }
+        assert!(!g.buy(5), "a seventh item");
+        assert!(!g.buy(11), "no Astral Orb held and no slot");
+        assert!(g.can_buy(0, 7), "one held Bastion Plate makes room for the mantle");
+        assert!(g.buy(6) && g.held(0) == 5);
+        assert!(g.buy(9), "Swift Boots and Bastion Plate make Galeborne Greaves");
+        assert_eq!(g.speed(0), hero_base(0).speed + 70.);
+        g.units[0].pos = vec2(1600., 1600.);
+        assert!(!g.buy(11), "bought an upgrade away from the shop");
+    }
+
+    #[test]
+    fn selling_refunds_half_and_frees_a_slot() {
+        let mut g = Game::new(0);
+        g.units[0].gold = 2000;
+        assert!(g.buy(1));
+        let (hp, gold) = (g.units[0].max_hp, g.units[0].gold);
+        assert!(g.sell(1));
+        assert_eq!(g.units[0].gold, gold + 225);
+        assert_eq!(g.units[0].max_hp, hp - 220.);
+        assert!(g.units[0].hp <= g.units[0].max_hp);
+        assert!(!g.sell(1), "sold an item it does not hold");
+        assert!(g.buy(0));
+        g.units[0].pos = vec2(1600., 1600.);
+        assert!(!g.sell(0), "sold away from the shop");
+    }
+
+    #[test]
+    fn buyback_costs_gold_and_has_a_cooldown() {
+        let mut g = quiet(0);
+        g.units[0].level = 10;
+        g.recompute(0);
+        g.units[0].gold = 5000;
+        assert!(!g.buyback(), "bought back alive");
+        g.damage(5, 0, 1e6, true);
+        assert!(!g.alive(0) && g.units[0].respawn > 20.);
+        let cost = g.buyback_cost(0);
+        let gold = g.units[0].gold;
+        assert!(cost > 900 && cost < 2000, "cost {cost}");
+        assert!(g.buyback());
+        assert!(g.alive(0) && g.units[0].pos == fountain(0));
+        assert_eq!(g.units[0].gold, gold - cost);
+        assert!(cues(&g).contains(&Cue::Respawn { unit: 0 }));
+        // the cooldown blocks a second buyback
+        g.damage(5, 0, 1e6, true);
+        assert!(!g.buyback() && g.buyback_cooldown(0) > 200.);
+        // cost grows with level and time
+        let mut h = quiet(0);
+        h.units[0].level = 15;
+        h.time = 1500.;
+        assert!(h.buyback_cost(0) > cost + 800);
+        // gold short: no buyback
+        let mut g = quiet(0);
+        g.damage(5, 0, 1e6, true);
+        g.units[0].gold = 10;
+        assert!(!g.buyback());
+    }
+
+    #[test]
+    fn bots_upgrade_sell_and_buy_back() {
+        // a bot whose opening plan is done combines its items into upgrades
+        let mut g = Game::with_seed(0, 3);
+        let bot = 1;
+        let h = g.hero_of(bot).unwrap();
+        for &k in &PLAN[h] {
+            g.units[bot].gold += SHOP[k].2;
+            g.bot_shop(bot);
+        }
+        assert_eq!(g.held(bot), MAX_ITEMS);
+        assert_eq!(g.inner.ex[bot].shop_step, PLAN[h].len());
+        g.units[bot].gold = 1200;
+        g.bot_shop(bot);
+        assert!(g.units[bot].items[BASE_ITEMS..].iter().sum::<usize>() >= 1, "no upgrade");
+        assert!(g.held(bot) < MAX_ITEMS, "combining frees slots");
+        // full of finished items plus a spare one: sell it for the next upgrade
+        let mut g = Game::with_seed(0, 3);
+        let aethra = (1..10).find(|&i| g.hero_of(i) == Some(2)).unwrap();
+        g.inner.ex[aethra].shop_step = PLAN[2].len();
+        g.units[aethra].items = [0; 12];
+        // Swift Boots are no part of Aethra's upgrades
+        for k in [3, 11, 8, 7, 11, 8] {
+            g.units[aethra].items[k] += 1;
+        }
+        g.units[aethra].gold = 1500;
+        g.bot_shop(aethra);
+        assert_eq!(g.units[aethra].items[3], 0, "the boots were kept");
+        assert_eq!(g.units[aethra].items[7], 2, "no second mantle");
+        assert_eq!(g.inner.sold[aethra], 1);
+        // a dead bot buys back when enemies raid its base
+        let mut g = quiet(0);
+        g.time = 1300.;
+        let bot = 2;
+        g.units[bot].level = 12;
+        g.units[bot].gold = 6000;
+        g.damage(5, bot, 1e6, true);
+        assert!(g.units[bot].respawn > 20.);
+        g.units[6].pos = g.units[core_index(0)].pos + vec2(300., -300.);
+        g.bot_dead(bot);
+        assert!(g.alive(bot), "no buyback with the core under attack");
+        assert!(g.inner.buybacks[bot] == 1);
+        // ...but not to sit at home when nothing is going on early
+        let mut g = quiet(0);
+        g.units[bot].gold = 6000;
+        g.damage(5, bot, 1e6, true);
+        g.bot_dead(bot);
+        assert!(!g.alive(bot));
     }
 
     #[test]

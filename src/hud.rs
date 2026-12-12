@@ -1,6 +1,7 @@
 use super::*;
+/// Shop row `i` (`sim::SHOP` order: six base items, then six upgrades).
 pub fn row(i: usize) -> Rect {
-    Rect::new(1000., 195. + i as f32 * 76., 410., 69.)
+    Rect::new(1000., 195. + i as f32 * 38., 410., 35.)
 }
 /// Ability box for slot `i` (Q W E R).
 pub fn ability(i: usize) -> Rect {
@@ -250,7 +251,7 @@ impl Match {
             ui.title("Armory", 1205., 161., 31., GOLD);
             ui.mid(
                 if g.can_shop(0) {
-                    "Click or press 1 – 6 to buy   •   Six slots"
+                    "1 – 6 buy  •  Shift: upgrades  •  Right-click sells"
                 } else {
                     "Near base only    /    H to walk home"
                 },
@@ -259,27 +260,33 @@ impl Match {
                 16.,
                 SOFT,
             );
-            for (i, (name, desc, cost)) in SHOP.iter().enumerate() {
+            for (i, (name, desc, _)) in SHOP.iter().enumerate() {
                 let r = row(i);
-                let col = if u.gold >= *cost { GOLD } else { SOFT };
+                let cost = g.price(0, i).0;
+                let col = if u.gold >= cost { GOLD } else { SOFT };
+                let hot = r.contains(m);
                 panel(
                     r,
-                    if r.contains(m) {
-                        Color::from_hex(0x253a48)
-                    } else {
-                        INK
-                    },
+                    if hot { Color::from_hex(0x253a48) } else { INK },
                     col.with_alpha(0.6),
                 );
-                ui.text(
-                    &format!("{}    {}   ×{}", i + 1, name, u.items[i]),
-                    1014.,
-                    r.y + 26.,
-                    20.,
-                    LIGHT,
-                );
-                ui.mid(&format!("{cost} g"), 1362., r.y + 26., 19., col);
-                ui.fit(desc, 1205., r.y + 54., 17., SOFT, 389.);
+                let key = if i < sim::BASE_ITEMS {
+                    format!("{}", i + 1)
+                } else {
+                    format!("Shift {}", i + 1 - sim::BASE_ITEMS)
+                };
+                let held = if u.items[i] > 0 {
+                    format!("   ×{}", u.items[i])
+                } else {
+                    String::new()
+                };
+                ui.text(&format!("{key}   {name}{held}"), 1012., r.y + 24., 17., LIGHT);
+                ui.mid(&format!("{cost} g"), 1372., r.y + 24., 16., col);
+                if hot {
+                    // full description (an upgrade's names its recipe) under the panel
+                    panel(Rect::new(1000., 655., 410., 40.), INK, GOLD);
+                    ui.fit(desc, 1205., 681., 15., LIGHT, 396.);
+                }
             }
         }
         let fountain = u.pos.distance(sim::fountain(1)) <= sim::FOUNTAIN_BURN_RADIUS;
@@ -298,6 +305,28 @@ impl Match {
             let last = hits.last().map_or("Unknown", |h| h.source);
             let h = 153. + sources.len().min(4) as f32 * 29.;
             panel(Rect::new(464., 220., 512., h), INK, GOLD);
+            // buyback offer under the recap
+            let cost = g.buyback_cost(0);
+            let wait = g.buyback_cooldown(0);
+            let ready = g.can_buyback(0);
+            panel(
+                Rect::new(544., 232. + h, 352., 36.),
+                INK,
+                if ready { GOLD } else { SOFT },
+            );
+            ui.mid(
+                &if wait > 0. {
+                    format!("Buyback ready in {:.0}s", wait.ceil())
+                } else if ready {
+                    format!("Buy back now   [Y]   {cost} gold")
+                } else {
+                    format!("Buyback costs {cost} gold")
+                },
+                720.,
+                256. + h,
+                17.,
+                if ready { GOLD } else { SOFT },
+            );
             ui.mid(
                 &format!("Respawning in {:.0}s", u.respawn.ceil()),
                 720.,

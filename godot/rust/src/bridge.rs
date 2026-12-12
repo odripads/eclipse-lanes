@@ -561,9 +561,30 @@ impl SimBridge {
     fn learn(&mut self, slot: i64) -> bool {
         self.game_mut().learn(slot.clamp(0, 3) as usize)
     }
+    /// Buy `shop()[slot]`: base items 0..5, upgrades 6..11 (an upgrade combines
+    /// held components and buys the missing ones as part of its price).
     #[func]
     fn buy(&mut self, slot: i64) -> bool {
-        self.game_mut().buy(slot.clamp(0, 5) as usize)
+        self.game_mut()
+            .buy(slot.clamp(0, SHOP.len() as i64 - 1) as usize)
+    }
+    /// Sell one `shop()[slot]` for half its price (in reach of the shop).
+    #[func]
+    fn sell(&mut self, slot: i64) -> bool {
+        self.game_mut()
+            .sell(slot.clamp(0, SHOP.len() as i64 - 1) as usize)
+    }
+    /// Dead: pay `hero_state(0)["buyback_cost"]` to come back at the fountain now.
+    #[func]
+    fn buyback(&mut self) -> bool {
+        self.game_mut().buyback()
+    }
+    /// What `shop()[slot]` costs the player now (held components count).
+    #[func]
+    fn price(&self, slot: i64) -> i64 {
+        self.game()
+            .price(0, slot.clamp(0, SHOP.len() as i64 - 1) as usize)
+            .0 as i64
     }
     /// H: walk back to the fountain.
     #[func]
@@ -648,6 +669,9 @@ impl SimBridge {
         d.set("can_learn", &PackedInt32Array::from(learn));
         let items: Vec<i32> = u.items.iter().map(|&n| n as i32).collect();
         d.set("items", &PackedInt32Array::from(items));
+        d.set("buyback_cost", g.buyback_cost(i) as i64);
+        d.set("buyback_cd", g.buyback_cooldown(i));
+        d.set("can_buyback", g.can_buyback(i));
         d.set("team", u.team as i64);
         if let Kind::Hero(h) = u.kind {
             d.set("hero", h as i64);
@@ -730,7 +754,22 @@ impl SimBridge {
         }
         a
     }
-    /// [[name, description, cost] x6]
+    /// Number of base items at the front of `shop()`; the rest are upgrades.
+    #[func]
+    fn base_items() -> i64 {
+        sim::BASE_ITEMS as i64
+    }
+    /// [[upgrade, component, component, recipe gold] x6], indices into `shop()`.
+    #[func]
+    fn recipes() -> VarArray {
+        let mut a = VarArray::new();
+        for (k, [c0, c1], gold) in sim::RECIPES {
+            a.push(&varray![k as i64, c0 as i64, c1 as i64, gold as i64].to_variant());
+        }
+        a
+    }
+    /// [[name, description, cost] x12]: six base items, then six upgrades
+    /// (an upgrade's cost is its full price, components included).
     #[func]
     fn shop() -> VarArray {
         let mut a = VarArray::new();

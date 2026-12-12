@@ -208,32 +208,55 @@ impl Match {
             || BAG.contains(m)
             || (!on_map && m.y > 774.);
         if self.shop {
-            for i in 0..6 {
-                if (left && hud::row(i).contains(m))
-                    || is_key_pressed(
-                        [
-                            KeyCode::Key1,
-                            KeyCode::Key2,
-                            KeyCode::Key3,
-                            KeyCode::Key4,
-                            KeyCode::Key5,
-                            KeyCode::Key6,
-                        ][i],
-                    )
-                {
+            let shift = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
+            let keys = [
+                KeyCode::Key1,
+                KeyCode::Key2,
+                KeyCode::Key3,
+                KeyCode::Key4,
+                KeyCode::Key5,
+                KeyCode::Key6,
+            ];
+            for i in 0..SHOP.len() {
+                let key = keys[i % sim::BASE_ITEMS];
+                let pressed = is_key_pressed(key) && shift == (i >= sim::BASE_ITEMS);
+                if right && hud::row(i).contains(m) {
+                    // right-click sells one for half its price
+                    if self.g.sell(i) {
+                        a.ui("buy");
+                        self.toast(&format!("Sold {} for {} gold", SHOP[i].0, Game::sell_value(i)));
+                    } else {
+                        self.toast(if !self.g.can_shop(0) {
+                            "Return to base to sell"
+                        } else {
+                            "Nothing to sell"
+                        });
+                    }
+                } else if (left && hud::row(i).contains(m)) || pressed {
                     if self.g.buy(i) {
                         a.ui("buy");
                         self.toast(SHOP[i].0)
                     } else {
-                        self.toast(if !self.g.can_shop(0) {
-                            "Return to base to shop    •    Press H to walk home"
-                        } else if self.g.units[0].items.iter().sum::<usize>() >= sim::MAX_ITEMS {
-                            "All six slots are full"
+                        let need = self.g.price(0, i).0;
+                        self.toast(&if !self.g.can_shop(0) {
+                            "Return to base to shop    •    Press H to walk home".to_string()
+                        } else if self.g.units[0].gold >= need {
+                            "All six slots are full    •    Right-click an item to sell".to_string()
                         } else {
-                            "Not enough gold"
+                            format!("Not enough gold    •    {need} needed")
                         });
                     }
                 }
+            }
+        }
+        if is_key_pressed(KeyCode::Y) && self.g.units[0].hp <= 0. {
+            if self.g.buyback() {
+                a.ui("buy");
+                self.toast("Bought back");
+            } else if self.g.buyback_cooldown(0) > 0. {
+                self.toast("Buyback is cooling down");
+            } else {
+                self.toast(&format!("Buyback needs {} gold", self.g.buyback_cost(0)));
             }
         }
         // Ctrl + Q W E R (or a click on a "+" badge) spends a skill point.

@@ -25,6 +25,8 @@ mod selfplay {
         pub upgrades_end: usize,
         pub sold: usize,
         pub buybacks: usize,
+        pub worth_max: usize,
+        pub worth_mean: usize,
     }
 
     /// Play one autopilot match tick by tick at the bridge's 30 Hz, counting what
@@ -88,6 +90,14 @@ mod selfplay {
             .iter()
             .filter(|(t, s)| *t < 300. && s.contains("slew"))
             .count();
+        let worth: Vec<usize> = (0..10)
+            .map(|i| {
+                let u = &g.units[i];
+                u.gold + u.items.iter().zip(SHOP.iter()).map(|(n, s)| n * s.2).sum::<usize>()
+            })
+            .collect();
+        m.worth_max = *worth.iter().max().unwrap();
+        m.worth_mean = worth.iter().sum::<usize>() / 10;
         for i in 0..10 {
             let u = &g.units[i];
             let n: usize = u.items.iter().sum();
@@ -95,10 +105,13 @@ mod selfplay {
                 m.full_end += 1;
                 m.gold_on_full += u.gold;
             }
+            m.upgrades_end += u.items[BASE_ITEMS..].iter().sum::<usize>();
             
         }
         
-        m.buybacks = buybacks;
+        m.sold = g.inner.sold.iter().sum();
+        m.buybacks = g.inner.buybacks.iter().sum::<usize>();
+        let _ = buybacks;
         m
     }
 
@@ -148,10 +161,10 @@ mod selfplay {
         all.sort_by_key(|m| (m.hero, m.seed));
         for m in &all {
             println!(
-                "{:<8} seed={:<6} t={:>6.1} winner={:?} score={:?} fb={:>6.1} kills<5m={:>2} casts={:>4} multi={} chan={} selfcancel={} full={} gold_full={} upg={} sold={} bb={}",
+                "{:<8} seed={:<6} t={:>6.1} winner={:?} score={:?} fb={:>6.1} kills<5m={:>2} casts={:>4} multi={} chan={} selfcancel={} full={} gold_full={} upg={} sold={} bb={} worth mean={} max={}",
                 HEROES[m.hero], m.seed, m.time, m.winner, m.score, m.first_blood, m.early_kills,
                 m.casts, m.multi_cast_ticks, m.channel_casts, m.self_cancels, m.full_end,
-                m.gold_on_full, m.upgrades_end, m.sold, m.buybacks
+                m.gold_on_full, m.upgrades_end, m.sold, m.buybacks, m.worth_mean, m.worth_max
             );
         }
         let fb: Vec<f32> = all.iter().map(|m| m.first_blood).collect();
