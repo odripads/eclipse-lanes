@@ -99,7 +99,16 @@ pub struct Pending {
     pub dmg: f32,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct Hit {
+    pub time: f32,
+    pub source: &'static str,
+    pub amount: f32,
+    pub origin: Vec2,
+}
 pub struct State {
+    pub practice: bool,
+    pub hits: Vec<Hit>,
     pub rng: u64,
     pub ex: Vec<Ex>,
     pub next_wave: f32,
@@ -254,6 +263,8 @@ impl Game {
             effects: vec![],
             score: [0; 2],
             inner: State {
+                practice: false,
+                hits: vec![],
                 rng: seed | 1,
                 ex: vec![],
                 next_wave: 8.,
@@ -483,8 +494,16 @@ impl Game {
         let team = self.units[0].team;
         let hit = (0..self.units.len())
             .filter(|&j| {
-                self.targetable(j, team)
-                    && self.units[j].pos.distance(p) <= radius(self.units[j].kind) + 40.
+                self.targetable(j, team) && {
+                    let u = &self.units[j];
+                    let height = match u.kind {
+                        Kind::Hero(_) => 62.,
+                        Kind::Core | Kind::Tower => 95.,
+                        _ => 30.,
+                    };
+                    let d = p - u.pos;
+                    vec2(d.x, d.y - d.y.clamp(-height, 0.)).length() <= radius(u.kind) + 5.
+                }
             })
             .min_by(|&a, &b| {
                 self.units[a]
@@ -507,7 +526,11 @@ impl Game {
     }
 
     pub fn cast(&mut self, slot: usize, p: Vec2) -> bool {
-        self.cast_by(0, slot, p)
+        let ok = self.cast_by(0, slot, p);
+        if ok && slot == 2 {
+            self.stop();
+        }
+        ok
     }
 
     pub fn can_shop(&self, i: usize) -> bool {
@@ -687,6 +710,20 @@ impl Game {
 
     // ---------------------------------------------------------------- combat
 
+    fn record_hit(&mut self, source: &'static str, amount: f32, origin: Vec2) {
+        if amount <= 0. {
+            return;
+        }
+        let now = self.time;
+        self.inner.hits.retain(|hit| now - hit.time <= 8.);
+        self.inner.hits.push(Hit {
+            time: now,
+            source,
+            amount,
+            origin,
+        });
+    }
+
     /// Apply damage, returns damage actually dealt to health/shield.
     fn damage(&mut self, src: usize, tgt: usize, amt: f32, ability: bool) -> f32 {
         if !self.targetable(tgt, self.units[src].team) {
@@ -706,12 +743,25 @@ impl Game {
         if tk == Kind::Hero(1) {
             a *= 0.88;
         }
+        if tgt == 0 && self.inner.practice {
+            a *= 0.60;
+        }
         let dealt = a;
         let e = &mut self.inner.ex[tgt];
         if e.shield > 0. {
             let s = e.shield.min(a);
             e.shield -= s;
             a -= s;
+        }
+        if tgt == 0 {
+            let source = match sk {
+                Kind::Hero(h) => HEROES[h],
+                Kind::Melee => "Melee minions",
+                Kind::Ranged => "Ranged minions",
+                Kind::Tower => "Tower",
+                Kind::Core => "Core",
+            };
+            self.record_hit(source, a.min(self.units[0].hp), self.units[src].pos);
         }
         self.units[tgt].hp -= a;
         let now = self.time;
@@ -877,7 +927,11 @@ impl Game {
                 d *= 0.6;
             }
             let team = self.units[i].team;
-            self.fx(a, b, 0., team, 0.18, 0);
+            if t == 0 && is_struct(self.units[i].kind) {
+                self.fx(b, b, 48., team, 0.22, 6);
+            } else {
+                self.fx(a, b, 0., team, 0.18, 0);
+            }
             let dealt = self.damage(i, t, d, false);
             let ls = 0.12 * self.units[i].items[4] as f32;
             if ls > 0. && self.units[i].hp > 0. {
@@ -1032,6 +1086,9 @@ impl Game {
                 u.respawn -= dt;
                 if u.respawn <= 0. {
                     u.respawn = 0.;
+                    if i == 0 {
+                        self.inner.hits.clear();
+                    }
                     u.pos = fountain(u.team);
                     u.hp = u.max_hp;
                     u.mana = u.max_mana;
@@ -1059,7 +1116,15 @@ impl Game {
             if self.alive(i)
                 && self.units[i].pos.distance(fountain(1 - self.units[i].team)) <= FOUNTAIN_RADIUS
             {
-                self.units[i].hp -= 400. * dt;
+                let burn = if i == 0 && self.inner.practice {
+                    200.
+                } else {
+                    400.
+                } * dt;
+                if i == 0 {
+                    self.record_hit("Fountain", burn.min(self.units[0].hp), fountain(1));
+                }
+                self.units[i].hp -= burn;
                 if self.units[i].hp <= 0. {
                     self.units[i].hp = 0.;
                     let c = core_index(1 - self.units[i].team);
@@ -1137,6 +1202,14 @@ impl Game {
         self.move_to(i, lane_pt(team, lane, wp), dt);
     }
 
+    pub fn structure_lock(&self) -> Option<usize> {
+        (STRUCT0..FIRST_MINION).find(|&i| {
+            self.units[i].team == 1
+                && self.alive(i)
+                && self.inner.ex[i].target.is_some_and(|t| t.0 == 0)
+        })
+    }
+
     fn act_struct(&mut self, i: usize, _dt: f32) {
         let team = self.units[i].team;
         let range = self.units[i].range;
@@ -1150,12 +1223,22 @@ impl Game {
             let diver = self.nearest(i, range, |u| {
                 matches!(u.kind, Kind::Hero(_)) && u.team != team
             });
-            let diver = diver.filter(|&j| now - self.inner.ex[j].hero_aggro < 2.);
+            let diver = diver.filter(|&j| {
+                self.inner.ex[j].hero_aggro > 0. && now - self.inner.ex[j].hero_aggro < 2.
+            });
             let t = diver.map(|j| self.tag(j)).or(cur).or_else(|| {
                 self.nearest(i, range, |u| is_minion(u.kind))
                     .or_else(|| self.nearest(i, range, |_| true))
                     .map(|j| self.tag(j))
             });
+            // Telegraph the first shot and let a retreat break the lock.
+            if t.is_some_and(|tag| tag.0 == 0)
+                && self.inner.ex[i].target != t
+                && !self.inner.autopilot
+            {
+                let delay = if self.inner.practice { 1.15 } else { 0.65 };
+                self.inner.ex[i].atk_cd = self.inner.ex[i].atk_cd.max(delay);
+            }
             self.inner.ex[i].target = t;
         }
         if let Some(t) = self.inner.ex[i].target.filter(|&t| self.valid(t)) {
@@ -1524,6 +1607,33 @@ mod tests {
             dealt.iter().cloned().fold(0., f32::max),
         );
         assert!(mx < mn * 2.5, "archetype damage imbalance {dealt:?}");
+    }
+
+    #[test]
+    fn escape_cancels_chase_and_ground_clicks_are_precise() {
+        let (mut g, j) = duel(0);
+        let p = g.units[j].pos;
+        g.order(p + vec2(55., 0.), false);
+        assert!(matches!(g.inner.ex[0].order, Order::Move(_)));
+        g.order(p, false);
+        assert!(matches!(g.inner.ex[0].order, Order::Attack(..)));
+        assert!(g.cast(2, BASES[0]));
+        assert_eq!(g.inner.ex[0].order, Order::Idle);
+    }
+    #[test]
+    fn tower_warns_before_damage_and_practice_records_actual_loss() {
+        let mut g = Game::new(0);
+        let tower = tower_index(1, 1, 0);
+        g.units[0].pos = g.units[tower].pos + vec2(-400., 0.);
+        g.inner.practice = true;
+        let hp = g.units[0].hp;
+        g.act_struct(tower, 0.03);
+        assert_eq!(g.structure_lock(), Some(tower));
+        assert_eq!(g.units[0].hp, hp);
+        g.inner.ex[tower].atk_cd = 0.;
+        g.act_struct(tower, 0.03);
+        assert_eq!(g.inner.hits[0].source, "Tower");
+        assert!((hp - g.units[0].hp - 90.).abs() < 0.01);
     }
 
     fn duel(hero: usize) -> (Game, usize) {

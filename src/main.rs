@@ -57,6 +57,10 @@ struct Match {
     cam: Vec2,
     follow: bool,
     zoom: f32,
+    zoom_goal: f32,
+    previous: Option<Vec2>,
+    edge_time: f32,
+    warning: bool,
     shop: bool,
     paused: bool,
     mark: Vec2,
@@ -67,13 +71,19 @@ struct Match {
     hit: f32,
 }
 impl Match {
-    fn new(hero: usize) -> Self {
+    fn new(hero: usize, practice: bool) -> Self {
+        let mut g = Game::with_seed(hero, (get_time() * 1_000_000.) as u64);
+        g.inner.practice = practice;
         Self {
-            g: Game::with_seed(hero, (get_time() * 1_000_000.) as u64),
+            g,
             hero,
-            cam: BASES[0],
+            cam: vec2(705., 2920.),
             follow: true,
-            zoom: 1.,
+            zoom: 1.24,
+            zoom_goal: 1.24,
+            previous: None,
+            edge_time: 0.,
+            warning: false,
             shop: false,
             paused: false,
             mark: Vec2::ZERO,
@@ -109,37 +119,78 @@ impl Match {
         }
         let on_map = MAP.contains(m);
         let map_point = (m - MAP.point()) * SIZE / MAP.w;
-        if on_map && is_mouse_button_down(MouseButton::Left) {
-            self.cam = map_point;
-            self.follow = false;
-        }
-        let axis = |k| if is_key_down(k) { 1. } else { 0. };
-        let pan = vec2(
-            axis(KeyCode::Right) - axis(KeyCode::Left),
-            axis(KeyCode::Down) - axis(KeyCode::Up),
-        );
-        if pan != Vec2::ZERO {
-            self.cam += pan * dt * 850.;
-            self.follow = false;
-        }
-        let recenter = left && Rect::new(607., 73., 226., 42.).contains(m) && !self.follow;
-        if is_key_down(KeyCode::Space) || recenter {
-            self.follow = true;
-        }
-        self.zoom = (self.zoom - mouse_wheel().1.clamp(-1., 1.) * 0.025).clamp(0.72, 1.18);
-        if self.follow {
-            self.cam = self.g.units[0].pos + vec2(0., 48.);
-        }
-        let margin = vec2(610., 300.) * self.zoom;
-        self.cam = self.cam.clamp(
-            margin,
-            Vec2::splat(SIZE) - margin - vec2(0., -65.) * self.zoom,
-        );
+        // Resolve clicks in the view the player actually saw before moving it.
         let target = if on_map {
             map_point
         } else {
             self.cam + (m - vec2(720., 450.)) * self.zoom
         };
+        let recenter = left && Rect::new(607., 73., 226., 42.).contains(m) && !self.follow;
+        let delta = self.previous.replace(m).map_or(Vec2::ZERO, |prev| m - prev);
+        let axis = |k| if is_key_down(k) { 1. } else { 0. };
+        let mut pan = vec2(
+            axis(KeyCode::Right) - axis(KeyCode::Left),
+            axis(KeyCode::Down) - axis(KeyCode::Up),
+        );
+        let edge = |v: f32, max: f32| {
+            if v < 14. {
+                -1.
+            } else if v > max - 14. {
+                1.
+            } else {
+                0.
+            }
+        };
+        let border = vec2(edge(m.x, 1440.), edge(m.y, 900.));
+        if !self.shop
+            && !on_map
+            && border != Vec2::ZERO
+            && m.x > 0.
+            && m.x < 1440.
+            && m.y > 0.
+            && m.y < 900.
+        {
+            self.edge_time += dt;
+            if self.edge_time > 0.12 {
+                pan += border;
+            }
+        } else {
+            self.edge_time = 0.;
+        }
+        if on_map && is_mouse_button_down(MouseButton::Left) {
+            self.cam = map_point;
+            self.follow = false;
+        } else if is_mouse_button_down(MouseButton::Middle)
+            || is_key_down(KeyCode::LeftShift) && is_mouse_button_down(MouseButton::Left)
+        {
+            self.cam -= delta * self.zoom;
+            self.follow = false;
+        } else if pan != Vec2::ZERO {
+            self.cam += pan.normalize() * dt * 1080. * self.zoom;
+            self.follow = false;
+        }
+        if is_key_down(KeyCode::Space) || recenter {
+            self.follow = true;
+            self.edge_time = 0.;
+        }
+        let wheel = mouse_wheel().1;
+        self.zoom_goal = (self.zoom_goal - wheel.clamp(-1., 1.) * 0.05).clamp(0.82, 1.60);
+        let old_zoom = self.zoom;
+        self.zoom += (self.zoom_goal - self.zoom) * (1. - (-15. * dt).exp());
+        if !self.follow && !on_map {
+            self.cam += (m - vec2(720., 450.)) * (old_zoom - self.zoom);
+        }
+        let margin = vec2(570., 280.) * self.zoom;
+        let max = Vec2::splat(SIZE) - margin + vec2(0., 48.) * self.zoom;
+        if self.follow {
+            let desired = (self.g.units[0].pos + vec2(0., 48.) * self.zoom).clamp(margin, max);
+            if is_key_pressed(KeyCode::Space) || recenter || desired.distance(self.cam) > 1350. {
+                self.cam = desired;
+            } else {
+                self.cam = self.cam.lerp(desired, 1. - (-9. * dt).exp());
+            }
+        }
+        self.cam = self.cam.clamp(margin, max);
         let over = (self.shop && STORE.contains(m))
             || PAUSE.contains(m)
             || recenter
@@ -175,12 +226,13 @@ impl Match {
             }
         }
         if is_key_pressed(KeyCode::H) {
-            self.g.order(sim::fountain(0), false);
+            self.g.inner.ex[0].order = sim::Order::Move(sim::fountain(0));
+            self.g.inner.ex[0].target = None;
             self.toast("Returning to base");
         }
         if !over {
             let attack = is_key_pressed(KeyCode::A);
-            if right || (left && !on_map) || attack {
+            if right || (left && !on_map && !is_key_down(KeyCode::LeftShift)) || attack {
                 let blocked = self.g.units.iter().enumerate().any(|(i, v)| {
                     v.team == 1
                         && v.hp > 0.
@@ -220,7 +272,12 @@ impl Match {
                 }
             }
         }
-        self.acc += dt;
+        let warning = self.g.structure_lock().is_some() && self.g.units[0].hp > 0.;
+        if warning && !self.warning {
+            a.cue(4);
+        }
+        self.warning = warning;
+        self.acc += dt * if self.g.inner.practice { 0.82 } else { 1. };
         while self.acc >= 1. / 30. && self.g.winner.is_none() {
             let old = &self.g.units[0];
             let alive = old.hp > 0.;
@@ -280,8 +337,8 @@ impl Match {
             .enumerate()
             .filter(|(_, u)| {
                 u.hp > 0.
-                    && (u.pos.x - self.cam.x).abs() < 950.
-                    && (u.pos.y - self.cam.y).abs() < 650.
+                    && (u.pos.x - self.cam.x).abs() < 1260.
+                    && (u.pos.y - self.cam.y).abs() < 900.
             })
             .collect();
         units.sort_unstable_by(|a, b| a.1.pos.y.total_cmp(&b.1.pos.y));
@@ -297,14 +354,32 @@ impl Match {
                 };
                 draw_circle_lines(v.pos.x, v.pos.y - 20., 39., 3., c);
             }
-            if v.team == 1 && v.kind == Kind::Tower && v.pos.distance(u.pos) < v.range + 180. {
-                draw_circle_lines(
-                    v.pos.x,
-                    v.pos.y,
-                    v.range + sim::radius(v.kind) + 28.,
-                    3.,
-                    TEAM[1].with_alpha(0.55),
-                );
+            if v.team == 1 && matches!(v.kind, Kind::Tower | Kind::Core) {
+                let range = v.range + sim::radius(v.kind) * 0.5 + sim::radius(u.kind);
+                let lock = g.structure_lock() == Some(i);
+                if v.pos.distance(u.pos) < range + 450. || v.pos.distance(mouse) < 100. {
+                    draw_circle(
+                        v.pos.x,
+                        v.pos.y,
+                        range,
+                        TEAM[1].with_alpha(if lock { 0.105 } else { 0.035 }),
+                    );
+                    draw_circle_lines(
+                        v.pos.x,
+                        v.pos.y,
+                        range,
+                        4.,
+                        TEAM[1].with_alpha(if lock { 1. } else { 0.6 }),
+                    );
+                }
+                if lock && u.hp > 0. {
+                    let from = v.pos - vec2(0., 90.);
+                    let to = u.pos - vec2(0., 28.);
+                    draw_line(from.x, from.y, to.x, to.y, 3., TEAM[1]);
+                    let point = from.lerp(to, (1. - ex.atk_cd / 0.65).clamp(0., 1.));
+                    draw_circle(point.x, point.y, 10., ORANGE);
+                    draw_circle(point.x, point.y, 5., WHITE);
+                }
             }
             if v.team == 1 && v.pos.distance(mouse) < 44. {
                 draw_circle_lines(v.pos.x, v.pos.y, 34., 3., TEAM[1]);
@@ -367,6 +442,25 @@ impl Match {
                 ui.mid(&name, v.pos.x, p.y - 5., 16., LIGHT);
             }
         }
+        if u.hp > 0. {
+            for hit in g
+                .inner
+                .hits
+                .iter()
+                .rev()
+                .take_while(|h| g.time - h.time < 0.78)
+                .take(5)
+            {
+                let age = g.time - hit.time;
+                let normal = (hit.origin - u.pos).normalize_or_zero();
+                let p = u.pos + normal * 65. - vec2(0., 55. + age * 100.);
+                if hit.amount >= 12. {
+                    let n = format!("-{:.0}", hit.amount);
+                    ui.mid(&n, p.x + 1., p.y + 2., 25., BLACK);
+                    ui.mid(&n, p.x, p.y, 25., Color::from_hex(0xff9986));
+                }
+            }
+        }
         if self.ping > 0. {
             draw_circle_lines(self.mark.x, self.mark.y, 8. + self.ping * 50., 3., GOLD);
         }
@@ -377,6 +471,7 @@ async fn main() {
     let mut ui = Ui::new();
     let mut a = sound::Audio::new().await;
     let mut hero = 0usize;
+    let mut practice = true;
     let mut game: Option<Match> = None;
     let screen = view_camera(Rect::new(0., 0., 1440., 900.));
     let smoke = std::env::var_os("ECLIPSE_SMOKE").is_some();
@@ -416,7 +511,7 @@ async fn main() {
             if s.paused || s.g.winner.is_some() {
                 match s.overlay(&ui) {
                     1 => s.paused = false,
-                    2 => game = Some(Match::new(hero)),
+                    2 => game = Some(Match::new(hero, practice)),
                     3 => game = None,
                     _ => {}
                 }
@@ -427,8 +522,8 @@ async fn main() {
             if is_key_pressed(KeyCode::Escape) {
                 break;
             }
-            if ui.menu(&mut hero, get_time() as f32) || (smoke && frame == 4) {
-                game = Some(Match::new(hero));
+            if ui.menu(&mut hero, get_time() as f32, &mut practice) || (smoke && frame == 4) {
+                game = Some(Match::new(hero, practice));
                 a.cue(0);
             }
         }
@@ -443,18 +538,34 @@ async fn main() {
                 for _ in 0..570 {
                     s.g.step(1. / 30.);
                 }
+                s.cam = s.g.units[0].pos;
             }
             if frame == 14 {
-                game.as_mut().unwrap().shop = true;
+                let s = game.as_mut().unwrap();
+                s.g = Game::new(0);
+                s.g.inner.practice = true;
+                let tower = sim::tower_pos(1, 1, 0);
+                s.g.units[0].pos = tower + vec2(-320., 320.);
+                s.cam = s.g.units[0].pos;
+                s.g.step(0.1);
             }
             if frame == 20 {
                 let s = game.as_mut().unwrap();
-                s.shop = false;
-                s.paused = true;
+                assert!(s.g.structure_lock().is_some());
+                for _ in 0..400 {
+                    s.g.step(1. / 30.);
+                    if s.g.units[0].hp <= 0. {
+                        break;
+                    }
+                }
+                assert!(!s.g.inner.hits.is_empty());
+                assert!(s.g.units[0].hp <= 0.);
+                s.paused = false;
             }
             if frame == 26 {
                 let s = game.as_mut().unwrap();
-                s.paused = false;
+                s.g.inner.autopilot = true;
+                s.g.inner.practice = false;
                 for _ in 0..36000 {
                     if s.g.winner.is_some() {
                         break;

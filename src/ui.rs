@@ -100,7 +100,7 @@ impl Ui {
         );
         over && is_mouse_button_pressed(MouseButton::Left)
     }
-    pub fn menu(&self, h: &mut usize, t: f32) -> bool {
+    pub fn menu(&self, h: &mut usize, t: f32, practice: &mut bool) -> bool {
         let m = self.mouse;
         for i in 0..100 {
             let a = i as f32 / 100.;
@@ -208,15 +208,37 @@ impl Ui {
             21.,
             LIGHT,
         );
+        if self.button(
+            Rect::new(349., 738., 358., 62.),
+            if *practice {
+                "Practice    /    Change mode"
+            } else {
+                "Standard    /    Change mode"
+            },
+            false,
+        ) {
+            *practice = !*practice;
+        }
+        self.mid(
+            if *practice {
+                "Practice    •    Slower pace, 40% less incoming combat damage"
+            } else {
+                "Standard    •    Full speed and equal damage rules"
+            },
+            720.,
+            831.,
+            18.,
+            GOLD,
+        );
         let start = self.button(
-            Rect::new(541., 738., 358., 62.),
+            Rect::new(733., 738., 358., 62.),
             "Enter the Vale    [Enter]",
             true,
         );
         self.mid(
             "1 – 3    Select champion          •          Esc    Quit",
             720.,
-            851.,
+            870.,
             18.,
             SOFT,
         );

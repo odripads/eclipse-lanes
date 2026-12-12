@@ -96,6 +96,9 @@ impl Match {
             19.,
             LIGHT,
         );
+        if g.inner.practice {
+            ui.text("Practice", 307., 44., 19., GOLD);
+        }
         if a.muted {
             ui.text("Muted   [M]", 25., 86., 19., LIGHT);
         }
@@ -216,14 +219,82 @@ impl Match {
                 ui.fit(desc, 1205., r.y + 54., 17., SOFT, 389.);
             }
         }
+        let fountain = u.pos.distance(sim::fountain(1)) <= sim::FOUNTAIN_RADIUS;
+        let lock = g.structure_lock();
         if u.hp <= 0. {
-            panel(Rect::new(520., 274., 400., 70.), INK, GOLD);
+            let hits = &g.inner.hits;
+            let mut sources: Vec<(&str, f32)> = vec![];
+            for hit in hits {
+                if let Some(entry) = sources.iter_mut().find(|e| e.0 == hit.source) {
+                    entry.1 += hit.amount;
+                } else {
+                    sources.push((hit.source, hit.amount));
+                }
+            }
+            sources.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let last = hits.last().map_or("Unknown", |h| h.source);
+            let h = 153. + sources.len().min(4) as f32 * 29.;
+            panel(Rect::new(464., 220., 512., h), INK, GOLD);
             ui.mid(
                 &format!("Respawning in {:.0}s", u.respawn.ceil()),
                 720.,
-                319.,
+                260.,
                 29.,
                 GOLD,
+            );
+            ui.mid(
+                &format!("Final hit: {last}    •    Last 8 seconds"),
+                720.,
+                293.,
+                18.,
+                LIGHT,
+            );
+            for (i, (name, dmg)) in sources.iter().take(4).enumerate() {
+                let y = 329. + i as f32 * 29.;
+                ui.text(name, 490., y, 18., LIGHT);
+                bar(
+                    Rect::new(654., y - 12., 208., 9.),
+                    dmg / sources[0].1,
+                    TEAM[1],
+                );
+                ui.mid(&format!("{dmg:.0}"), 918., y, 18., LIGHT);
+            }
+            ui.fit(
+                match last {
+                    "Tower" | "Core" => "Let minions draw fire before you move in.",
+                    "Fountain" => "Stay outside the red circle at the enemy base.",
+                    "Melee minions" | "Ranged minions" => {
+                        "Wait for your wave before crossing the river."
+                    }
+                    _ => "Use E to escape, then H to walk home and heal.",
+                },
+                720.,
+                220. + h - 21.,
+                18.,
+                SOFT,
+                483.,
+            );
+        } else if fountain || lock.is_some() || u.hp / u.max_hp < 0.3 {
+            let warning = if fountain {
+                "Enemy fountain    •    Leave the red zone"
+            } else if let Some(i) = lock {
+                if g.units[i].kind == Kind::Tower {
+                    "Tower targeting you    •    Retreat"
+                } else {
+                    "Core targeting you    •    Retreat"
+                }
+            } else {
+                "Low health    •    H to walk home"
+            };
+            panel(Rect::new(495., 670., 450., 48.), INK, TEAM[1]);
+            ui.mid(warning, 720., 701., 21., LIGHT);
+            draw_rectangle_lines(
+                0.,
+                0.,
+                1440.,
+                900.,
+                15.,
+                TEAM[1].with_alpha(0.42 + 0.18 * (g.time * 6.).sin()),
             );
         } else if self.until > g.time || g.time < 12. {
             panel(Rect::new(334., 126., 640., 46.), INK, SOFT);
@@ -231,7 +302,7 @@ impl Match {
                 if self.until > g.time {
                     &self.msg
                 } else {
-                    "Click to move or attack    •    Q W E R to cast    •    Esc for controls"
+                    "Wait for your wave    •    Stay behind it    •    H to walk home"
                 },
                 654.,
                 156.,
@@ -322,6 +393,7 @@ impl Match {
                 ("Q W E R", "Cast toward cursor. R unlocks at level 6"),
                 ("B  /  H  /  Tab", "Shop  /  Walk home  /  Hold for scores"),
                 ("Arrows   /   Space", "Pan camera   /   Follow hero"),
+                ("Shift + drag", "Move the camera freely"),
                 ("Minimap", "Click to look, right-click to move"),
                 ("Scroll   /   Option", "Zoom   /   Show attack range"),
                 ("M  /  F  /  Esc", "Audio  /  Fullscreen  /  Resume"),
@@ -329,7 +401,7 @@ impl Match {
             .iter()
             .enumerate()
             {
-                let y = 266. + 38. * j as f32;
+                let y = 250. + 35. * j as f32;
                 ui.text(k, 415., y, 20., GOLD);
                 ui.text(v, 632., y, 20., LIGHT);
             }

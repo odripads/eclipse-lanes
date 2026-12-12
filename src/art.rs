@@ -39,10 +39,10 @@ fn hash(x: i32, y: i32, salt: u32) -> f32 {
     (n & 0x00ff_ffff) as f32 / 0x0100_0000 as f32
 }
 fn visible(center: Vec2, p: Vec2, margin: f32) -> bool {
-    p.x > center.x - 800.0 - margin
-        && p.x < center.x + 800.0 + margin
-        && p.y > center.y - 500.0 - margin
-        && p.y < center.y + 500.0 + margin
+    p.x > center.x - 1200.0 - margin
+        && p.x < center.x + 1200.0 + margin
+        && p.y > center.y - 780.0 - margin
+        && p.y < center.y + 780.0 + margin
 }
 fn segment_distance(p: Vec2, a: Vec2, b: Vec2) -> f32 {
     let ab = b - a;
@@ -473,18 +473,18 @@ fn base_ground(p: Vec2, team: usize, time: f32) {
 
 pub fn terrain(time: f32, center: Vec2) {
     draw_rectangle(
-        center.x - 900.0,
-        center.y - 600.0,
-        1800.0,
-        1200.0,
+        center.x - 1240.0,
+        center.y - 810.0,
+        2480.0,
+        1620.0,
         col(31, 57, 44),
     );
     draw_rectangle(0.0, 0.0, MAP, MAP, col(61, 99, 58));
 
-    let min_x = ((center.x - 850.0).max(0.0) / 110.0) as i32 - 1;
-    let max_x = ((center.x + 850.0).min(MAP) / 110.0) as i32 + 1;
-    let min_y = ((center.y - 550.0).max(0.0) / 110.0) as i32 - 1;
-    let max_y = ((center.y + 550.0).min(MAP) / 110.0) as i32 + 1;
+    let min_x = ((center.x - 1200.0).max(0.0) / 110.0) as i32 - 1;
+    let max_x = ((center.x + 1200.0).min(MAP) / 110.0) as i32 + 1;
+    let min_y = ((center.y - 780.0).max(0.0) / 110.0) as i32 - 1;
+    let max_y = ((center.y + 780.0).min(MAP) / 110.0) as i32 + 1;
     for iy in min_y..=max_y {
         for ix in min_x..=max_x {
             grass_tile(
@@ -503,10 +503,10 @@ pub fn terrain(time: f32, center: Vec2) {
         }
     }
 
-    let tree_min_x = ((center.x - 900.0).max(0.0) / 175.0) as i32 - 1;
-    let tree_max_x = ((center.x + 900.0).min(MAP) / 175.0) as i32 + 1;
-    let tree_min_y = ((center.y - 600.0).max(0.0) / 175.0) as i32 - 1;
-    let tree_max_y = ((center.y + 600.0).min(MAP) / 175.0) as i32 + 1;
+    let tree_min_x = ((center.x - 1240.0).max(0.0) / 175.0) as i32 - 1;
+    let tree_max_x = ((center.x + 1240.0).min(MAP) / 175.0) as i32 + 1;
+    let tree_min_y = ((center.y - 810.0).max(0.0) / 175.0) as i32 - 1;
+    let tree_max_y = ((center.y + 810.0).min(MAP) / 175.0) as i32 + 1;
     for iy in tree_min_y..=tree_max_y {
         for ix in tree_min_x..=tree_max_x {
             let n = hash(ix, iy, 101);

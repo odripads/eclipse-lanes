@@ -6,9 +6,11 @@ A small offline 5v5 MOBA built in Rust and Macroquad. Pick a champion, join four
 
 ## First match
 
+**Practice** is selected by default. It runs at 82% speed and reduces incoming combat damage to your hero by 40%. Enemy fountain damage is halved. Select **Change mode** for Standard at full speed.
+
 Choose **Veyra** and press **Enter**. Your base is in the southwest. Wait for the first wave at eight seconds, then follow it up the diagonal lane. Press **A** over the ground ahead to advance and attack nearby enemies. Aim **Q** through a line of minions, use **W** for speed, and save **E** to escape. **R** unlocks at level six.
 
-Break both towers in one lane to expose the enemy core. Gold diamonds mark protected buildings. Stay behind your minions near towers and avoid the red fountain circle. Destroy the core to win.
+Break both towers in one lane to expose the enemy core. Gold diamonds mark protected buildings. Stay behind your minions near towers and avoid the red fountain circle. Destroy the core to win. A red targeting line and alert sound warn you before a tower fires. Move out of range to break its lock. If you die, the recap lists the final hit and the largest sources of damage in the last eight seconds. Kill credit can go to a champion who helped the tower.
 
 | Champion | Q | W | E | R |
 | --- | --- | --- | --- | --- |
@@ -28,7 +30,9 @@ Hover a spell to see its effect, mana cost and cooldown. Earn gold from last hit
 | H | Walk back to your fountain to heal |
 | B then 1–6 | Open the shop and buy an upgrade |
 | Minimap | Left click to look, right click to order |
-| Arrows / Space | Pan / resume camera follow |
+| Screen edges or arrows | Pan freely |
+| Shift + left drag or middle drag | Grab the map and move it |
+| Space | Recenter and resume smooth follow |
 | Scroll / hold left Option or Alt | Zoom / display attack range |
 | Hold Tab | Scoreboard |
 | M / F | Mute / fullscreen |
