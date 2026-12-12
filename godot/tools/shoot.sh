@@ -10,8 +10,9 @@
 #   --hero N                  hero the autopilot plays (default 0)
 #   --fps                     also measure fps in the midlane fight and in a teamfight
 #   --hitch [SECONDS]         also record every frame of a real-time autopilot match
-#                             (default 180 s) into OUT/hitch.txt: p50/p99/max, frames over
-#                             33 ms, and what the client did in each long frame
+#                             (default 180 s), then 30 s of the first teamfight, into
+#                             OUT/hitch.txt: p50/p99/max, frames over 33 ms, and what the
+#                             client did in each long frame
 #   --no-shots                skip the screenshots
 #   --no-smoke                skip the headless smoke match
 #   --foreground              run in a normal fullscreen window (default: out of the way)
@@ -156,7 +157,7 @@ fi
 
 if [ "$HITCH" != 0 ]; then
   echo "== hitch ($QUALITY, ${HITCH} s real time; load: $(uptime | sed 's/.*load averages*: //'))"
-  run_window "$OUT/hitch.log" $((HITCH + 300)) --hitch "$OUT/hitch.txt" --seconds "$HITCH" \
+  run_window "$OUT/hitch.log" $((HITCH + 360)) --hitch "$OUT/hitch.txt" --seconds "$HITCH" \
     --seed "$SEED" --hero "$HERO" --quality "$QUALITY"
   grep -E "^HITCH" "$OUT/hitch.log"
   echo "   load after: $(uptime | sed 's/.*load averages*: //')"

@@ -374,23 +374,71 @@ static func _pct(sorted: PackedFloat32Array, q: float) -> float:
 	return sorted[clampi(int(round(q * (sorted.size() - 1))), 0, sorted.size() - 1)]
 
 ## Frame-time recorder: plays an autopilot match in real time with the camera on the hero,
-## as a player sees it, and logs every frame over 25 ms with what the client did in it
-## (sim ticks, views spawned, models instantiated, cues, new nodes, pipeline compiles,
-## script time per section). Summary and spikes go to the file given after --hitch.
+## as a player sees it, then jumps to the first teamfight (six heroes, else four) and
+## records that too, the camera kept on the fight. Every frame over 25 ms is logged with
+## what the client did in it (sim ticks, views spawned, models instantiated, cues, new
+## nodes, pipeline compiles, script time per section). Summary and spikes go to the file
+## given after --hitch; --teamfight SECONDS sets the fight window (default 30, 0 skips it).
 func _hitch() -> void:
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
-	var vp_rid := get_viewport().get_viewport_rid()
-	RenderingServer.viewport_set_measure_render_time(vp_rid, true)
+	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 	var seconds := float(args.get("seconds", "180"))
+	var fight_s := float(args.get("teamfight", "30"))
 	var path := String(args["hitch"])
 	if path.is_empty():
 		path = "user://hitch.txt"
 	var b: Battle = await _new(int(args.get("hero", "0")), int(args.get("seed", "7")))
 	b.rig.follow = true
 	await _frames(2)
+	var runs := [["match", await _record(b, seconds, Callable())]]
+	if fight_s > 0.0 and b.bridge.winner() < 0:
+		fight_size = 6
+		var found := _until(b, func(bb): return not _heroes_fighting(bb).is_empty(), 1100.0, 10)
+		if not found:
+			fight_size = 4
+			found = _until(b, func(bb): return not _heroes_fighting(bb).is_empty(), 1500.0, 10)
+		if found:
+			b.rig.follow = false
+			var centre := Vector2.ZERO
+			var track := func() -> void:
+				var g := _heroes_fighting(b)
+				if g.is_empty():
+					return
+				var c := Vector2.ZERO
+				for i in g:
+					c += _pos(b, i)
+				centre = c / g.size()
+				_look(b, centre, 1.15)
+			track.call()
+			# the jump spawns a whole board of views at once: let that settle unrecorded
+			await _wait(1.5)
+			runs.append(["teamfight", await _record(b, fight_s, track)])
+	var lines: Array[String] = []
+	for r in runs:
+		lines.append_array(_hitch_summary(r[0], r[1], b))
+	for l in lines:
+		print(l)
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f:
+		for l in lines:
+			f.store_line(l)
+		f.store_line("")
+		f.store_line("frame, game clock, frame time, process and render CPU of the previous frame, GPU, sim ticks, views spawned, models instantiated, cues, node delta, pipeline compiles | script ms by section (>= 1 ms)")
+		for r in runs:
+			f.store_line("-- %s" % r[0])
+			for s in r[1]["spikes"]:
+				f.store_line(s)
+		f.close()
+	print("hitch done: ", ProjectSettings.globalize_path(path))
+
+## Record every frame for `seconds` of real time (or until the match ends). `track`, when
+## valid, is called every 15 frames (it keeps the camera on a fight).
+func _record(b: Battle, seconds: float, track: Callable) -> Dictionary:
+	var vp_rid := get_viewport().get_viewport_rid()
 	var frames := PackedFloat32Array()
 	var spikes: Array[String] = []
 	var causes := {}
+	var clock0 := b.bridge.time()
 	var start := Time.get_ticks_usec()
 	var t_prev := start
 	var pc_prev := _pipelines()
@@ -415,6 +463,8 @@ func _hitch() -> void:
 		pc_prev = pc
 		nodes_prev = nodes
 		frames.append(ms)
+		if track.is_valid() and frames.size() % 15 == 0:
+			track.call()
 		if ms > 25.0:
 			var us: Dictionary = p["usec"]
 			var parts := []
@@ -441,6 +491,12 @@ func _hitch() -> void:
 			if tags.is_empty(): tags.append("other (render/OS)")
 			for t in tags:
 				causes[t] = int(causes.get(t, 0)) + 1
+	return {"frames": frames, "spikes": spikes, "causes": causes, "clock0": clock0,
+		"seconds": (Time.get_ticks_usec() - start) / 1000000.0}
+
+func _hitch_summary(label: String, r: Dictionary, b: Battle) -> Array[String]:
+	var frames: PackedFloat32Array = r["frames"]
+	var total_s: float = r["seconds"]
 	var sorted := frames.duplicate()
 	sorted.sort()
 	var over33 := 0
@@ -448,29 +504,19 @@ func _hitch() -> void:
 	for f in frames:
 		over33 += int(f > 33.3)
 		over20 += int(f > 20.0)
-	var total_s := (Time.get_ticks_usec() - start) / 1000000.0
 	var lines: Array[String] = []
-	lines.append("HITCH %d frames over %.0f s (game %s), %dx%d, quality %s" % [frames.size(), total_s, Defs.clock(b.bridge.time()),
-		get_viewport().get_texture().get_size().x, get_viewport().get_texture().get_size().y, main.world.quality])
-	lines.append("HITCH frame ms: p50 %.1f  p90 %.1f  p99 %.1f  max %.1f  avg fps %.1f" % [_pct(sorted, 0.5), _pct(sorted, 0.9),
+	var size := get_viewport().get_texture().get_size()
+	lines.append("HITCH %s: %d frames over %.0f s (game %s-%s), %dx%d, quality %s" % [label, frames.size(), total_s,
+		Defs.clock(r["clock0"]), Defs.clock(b.bridge.time()), size.x, size.y, main.world.quality])
+	lines.append("HITCH %s frame ms: p50 %.1f  p90 %.1f  p99 %.1f  max %.1f  avg fps %.1f" % [label, _pct(sorted, 0.5), _pct(sorted, 0.9),
 		_pct(sorted, 0.99), sorted[sorted.size() - 1] if not sorted.is_empty() else 0.0, frames.size() / maxf(total_s, 0.001)])
-	lines.append("HITCH frames over 33 ms: %d, over 20 ms: %d" % [over33, over20])
+	lines.append("HITCH %s frames over 33 ms: %d, over 20 ms: %d" % [label, over33, over20])
 	var cl := []
+	var causes: Dictionary = r["causes"]
 	for k in causes:
 		cl.append("%s %d" % [k, causes[k]])
-	lines.append("HITCH spike causes (frames over 25 ms, tags overlap): " + (", ".join(cl) if not cl.is_empty() else "none"))
-	for l in lines:
-		print(l)
-	var f := FileAccess.open(path, FileAccess.WRITE)
-	if f:
-		for l in lines:
-			f.store_line(l)
-		f.store_line("")
-		f.store_line("frame, game clock, frame time, process and render CPU of the previous frame, GPU, sim ticks, views spawned, models instantiated, cues, node delta, pipeline compiles | script ms by section (>= 1 ms)")
-		for s in spikes:
-			f.store_line(s)
-		f.close()
-	print("hitch done: ", ProjectSettings.globalize_path(path))
+	lines.append("HITCH %s spike causes (frames over 25 ms, tags overlap): %s" % [label, ", ".join(cl) if not cl.is_empty() else "none"])
+	return lines
 
 # ------------------------------------------------------------------ smoke
 
