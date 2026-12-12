@@ -508,16 +508,16 @@ inline D treeCrown(v3 p, const TreeMats& m, TreeKind kind) {
         for (int j = 0; j < 3; j++) {
             float a = j * 2.4f + i;
             v3 off{radii.x * 0.35f * std::cos(a), radii.y * 0.25f * (j - 1), radii.z * 0.35f * std::sin(a)};
-            float clump = ellipsoid(p - c - off, radii * (j == 0 ? 0.78f : 0.66f));
+            float clump = ellipsoid(p - c - off, radii * (j == 0 ? 0.58f : 0.5f));
             r = SU(r, clump, j == 1 ? m.leaf3 : leafMat, 0.075f);
         }
-        int leaves = kind == TreeKind::Dusk ? 6 : 10;
+        int leaves = kind == TreeKind::Dusk ? 8 : 14;
         for (int j = 0; j < leaves; j++) {
             float a = j * 2.39996f + i * 0.7f;
             float yy = -0.35f + 0.7f * ((j + 0.5f) / leaves);
             v3 dir{std::cos(a) * std::sqrt(1 - yy * yy), yy, std::sin(a) * std::sqrt(1 - yy * yy)};
-            v3 at = c + v3(dir.x * radii.x, dir.y * radii.y, dir.z * radii.z) * 0.74f;
-            float len = kind == TreeKind::Birch ? 0.28f : 0.36f;
+            v3 at = c + v3(dir.x * radii.x, dir.y * radii.y, dir.z * radii.z) * 0.58f;
+            float len = kind == TreeKind::Birch ? 0.34f : 0.44f;
             r = U(r, veinedLeaf(p, at, {35.f + yy * 45, -a / DEG, 0}, len, len * 0.32f, j % 3 == 0 ? m.leaf3 : leafMat, m.leaf2, 0.018f));
         }
     }
