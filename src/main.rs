@@ -575,6 +575,12 @@ async fn main() {
     let mut game: Option<Match> = None;
     let screen = view_camera(Rect::new(0., 0., 1440., 900.));
     let smoke = std::env::var_os("ECLIPSE_SMOKE").is_some();
+    if smoke {
+        // ECLIPSE_SMOKE_HERO picks the player's hero for the smoke screenshots.
+        if let Some(h) = std::env::var("ECLIPSE_SMOKE_HERO").ok().and_then(|v| v.parse().ok()) {
+            hero = h;
+        }
+    }
     let mut frame = 0;
     let mut fullscreen = false;
     loop {
