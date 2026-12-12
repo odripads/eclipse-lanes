@@ -5,9 +5,9 @@ use eclipse_lanes::{
 };
 use macroquad::prelude::*;
 mod art;
-mod sprites;
 mod hud;
 mod sound;
+mod sprites;
 mod ui;
 use ui::{GOLD, *};
 const MAP: Rect = Rect::new(16., 675., 209., 209.);
@@ -391,13 +391,18 @@ impl Match {
             if v.team == 1 && v.pos.distance(mouse) < 44. {
                 draw_circle_lines(v.pos.x, v.pos.y, 34., 3., TEAM[1]);
             }
-            let cast = self
-                .cast_at
-                .get(i)
-                .map_or(-1., |&t| (g.time - t) / 0.55);
+            let cast = self.cast_at.get(i).map_or(-1., |&t| (g.time - t) / 0.55);
             let cast = if (0. ..1.).contains(&cast) { cast } else { -1. };
             if v.id == u.id && v.hp > 0. {
-                draw_ellipse_lines(v.pos.x, v.pos.y + 1., 31., 13., 0., 2., GOLD.with_alpha(0.9));
+                draw_ellipse_lines(
+                    v.pos.x,
+                    v.pos.y + 1.,
+                    31.,
+                    13.,
+                    0.,
+                    2.,
+                    GOLD.with_alpha(0.9),
+                );
             }
             if !sprites::unit(v, g.time, g.attack_phase(i), 0.4, cast) {
                 art::unit(v, g.time, v.id == u.id, g.attack_phase(i));
@@ -490,6 +495,7 @@ impl Match {
 async fn main() {
     let mut ui = Ui::new();
     let a = sound::Audio::new().await;
+    a.set_scene(sound::Scene::Menu);
     let mut hero = 0usize;
     let mut practice = true;
     let mut game: Option<Match> = None;
@@ -537,7 +543,7 @@ async fn main() {
                     }
                     3 => {
                         game = None;
-                        a.set_ambience(false);
+                        a.set_scene(sound::Scene::Menu);
                     }
                     _ => {}
                 }

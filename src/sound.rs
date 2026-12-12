@@ -14,17 +14,98 @@ macro_rules! clips {
 }
 
 const CLIPS: &[(&str, &[u8])] = clips![
-    "alarm", "arrow_hit", "arrow_rain", "artillery", "blink", "boulder", "bow_shot", "buy",
-    "cannon_shot", "claw_hit_a", "claw_hit_b", "coins", "creep_death_a", "creep_death_b", "dash",
-    "deny", "error", "fire_explode", "fire_mote", "forest_ambience", "frost", "grenade", "heal",
-    "hero_death", "hex", "horn", "inferno", "level_up", "magic_cast", "magic_hit", "meteor",
-    "poison", "quake", "roar", "roots", "shadow_strike", "shield", "sword_hit_a", "sword_hit_b",
-    "tower_fall", "tower_shot", "ui_click", "whirlwind", "wraiths", "vo_battle", "vo_defeat",
-    "vo_double", "vo_enemy_slain", "vo_first_blood", "vo_penta", "vo_quad", "vo_streak3",
-    "vo_streak4", "vo_streak5", "vo_streak6", "vo_streak7", "vo_streak8", "vo_streak9",
-    "vo_streak_broken", "vo_tower_attack", "vo_tower_lost", "vo_tower_won", "vo_triple",
-    "vo_victory", "vo_welcome", "vo_you_fell",
+    "alarm",
+    "arrow_hit",
+    "arrow_rain",
+    "artillery",
+    "blink",
+    "boulder",
+    "bow_shot",
+    "buy",
+    "cannon_shot",
+    "claw_hit_a",
+    "claw_hit_b",
+    "coins",
+    "creep_death_a",
+    "creep_death_b",
+    "dash",
+    "deny",
+    "error",
+    "fire_explode",
+    "fire_mote",
+    "forest_ambience",
+    "frost",
+    "grenade",
+    "heal",
+    "hero_death",
+    "hex",
+    "horn",
+    "inferno",
+    "level_up",
+    "magic_cast",
+    "magic_hit",
+    "meteor",
+    "poison",
+    "quake",
+    "roar",
+    "roots",
+    "shadow_strike",
+    "shield",
+    "sword_hit_a",
+    "sword_hit_b",
+    "tower_fall",
+    "tower_shot",
+    "ui_click",
+    "whirlwind",
+    "wraiths",
+    "vo_battle",
+    "vo_defeat",
+    "vo_double",
+    "vo_enemy_slain",
+    "vo_first_blood",
+    "vo_penta",
+    "vo_quad",
+    "vo_streak3",
+    "vo_streak4",
+    "vo_streak5",
+    "vo_streak6",
+    "vo_streak7",
+    "vo_streak8",
+    "vo_streak9",
+    "vo_streak_broken",
+    "vo_tower_attack",
+    "vo_tower_lost",
+    "vo_tower_won",
+    "vo_triple",
+    "vo_victory",
+    "vo_welcome",
+    "vo_you_fell",
 ];
+
+/// Music (ElevenLabs Music, OGG Vorbis, 90 s loops).
+const MUSIC: &[(&str, &[u8])] = &[
+    ("music_menu", include_bytes!("../assets/music/menu.ogg")),
+    ("music_battle", include_bytes!("../assets/music/battle.ogg")),
+];
+
+/// What is looping in the background.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Scene {
+    Silent,
+    Menu,
+    Battle,
+}
+
+impl Scene {
+    /// Looped layers and their volumes.
+    fn layers(self) -> &'static [(&'static str, f32)] {
+        match self {
+            Scene::Silent => &[],
+            Scene::Menu => &[("music_menu", 0.42)],
+            Scene::Battle => &[("music_battle", 0.12), ("forest_ambience", 0.16)],
+        }
+    }
+}
 
 /// Spell sound per hero (docs/heroes.md order) and slot Q W E R.
 const SPELL_SFX: [[&str; 4]; 10] = [
@@ -56,8 +137,16 @@ const LAUNCH_SFX: [Option<&str>; 10] = [
 
 /// Impact sound per hero basic attack.
 const IMPACT_SFX: [&str; 10] = [
-    "arrow_hit", "sword_hit_a", "magic_hit", "boulder", "sword_hit_b", "magic_hit", "arrow_hit",
-    "sword_hit_a", "magic_hit", "magic_hit",
+    "arrow_hit",
+    "sword_hit_a",
+    "magic_hit",
+    "boulder",
+    "sword_hit_b",
+    "magic_hit",
+    "arrow_hit",
+    "sword_hit_a",
+    "magic_hit",
+    "magic_hit",
 ];
 
 pub struct Audio {
@@ -73,9 +162,9 @@ struct Mix {
     voice: VecDeque<&'static str>,
     voice_until: f64,
     seen: u64,
-    /// Ambience wanted (plays only while unmuted).
-    ambience: bool,
-    ambience_playing: bool,
+    /// Background scene wanted, and the layers actually looping now.
+    scene: Scene,
+    looping: Vec<&'static str>,
     wave_seen: usize,
 }
 
@@ -101,6 +190,11 @@ impl Audio {
                 clips.insert(name, (s, wav_seconds(bytes)));
             }
         }
+        for &(name, bytes) in MUSIC {
+            if let Ok(s) = load_sound_from_bytes(bytes).await {
+                clips.insert(name, (s, 90.));
+            }
+        }
         Self {
             clips,
             st: RefCell::new(Mix {
@@ -109,8 +203,8 @@ impl Audio {
                 voice: VecDeque::new(),
                 voice_until: 0.,
                 seen: 0,
-                ambience: false,
-                ambience_playing: false,
+                scene: Scene::Silent,
+                looping: Vec::new(),
                 wave_seen: 0,
             }),
         }
@@ -160,7 +254,7 @@ impl Audio {
         }
     }
 
-    /// Start a new match: reset cue tracking, greet, start ambience.
+    /// Start a new match: reset cue tracking, greet, start battle music and ambience.
     pub fn match_start(&self) {
         {
             let mut st = self.st.borrow_mut();
@@ -170,32 +264,39 @@ impl Audio {
             st.voice_until = 0.;
         }
         self.announce("vo_welcome");
-        self.set_ambience(true);
+        self.set_scene(Scene::Battle);
     }
 
-    pub fn set_ambience(&self, on: bool) {
-        self.st.borrow_mut().ambience = on;
-        self.sync_ambience();
+    pub fn set_scene(&self, scene: Scene) {
+        self.st.borrow_mut().scene = scene;
+        self.sync_loops();
     }
 
-    fn sync_ambience(&self) {
+    /// Start and stop looped layers so they match the scene (nothing loops while muted).
+    fn sync_loops(&self) {
         let mut st = self.st.borrow_mut();
-        let want = st.ambience && !st.muted;
-        if want == st.ambience_playing {
-            return;
+        let want: &[(&str, f32)] = if st.muted { &[] } else { st.scene.layers() };
+        let looping = std::mem::take(&mut st.looping);
+        for name in looping {
+            if want.iter().any(|&(n, _)| n == name) {
+                st.looping.push(name);
+            } else if let Some((s, _)) = self.clips.get(name) {
+                stop_sound(s);
+            }
         }
-        st.ambience_playing = want;
-        if let Some((s, _)) = self.clips.get("forest_ambience") {
-            if want {
+        for &(name, volume) in want {
+            if st.looping.contains(&name) {
+                continue;
+            }
+            if let Some((s, _)) = self.clips.get(name) {
                 play_sound(
                     s,
                     PlaySoundParams {
                         looped: true,
-                        volume: 0.16,
+                        volume,
                     },
                 );
-            } else {
-                stop_sound(s);
+                st.looping.push(name);
             }
         }
     }
@@ -208,7 +309,7 @@ impl Audio {
                 st.voice.clear();
             }
         }
-        self.sync_ambience();
+        self.sync_loops();
     }
 
     /// Consume new simulation cues. `listener` is the camera centre, `me` the player's unit index.
@@ -296,7 +397,9 @@ impl Audio {
                             self.announce("vo_enemy_slain");
                         }
                     }
-                    Some(Kind::Tower) | Some(Kind::Core) => self.play("tower_fall", 0.8 * v.max(0.4), 0.3),
+                    Some(Kind::Tower) | Some(Kind::Core) => {
+                        self.play("tower_fall", 0.8 * v.max(0.4), 0.3)
+                    }
                     _ => {
                         let name = if c.time as i32 % 2 == 0 {
                             "creep_death_a"
@@ -344,7 +447,7 @@ impl Audio {
                     self.announce("vo_tower_attack");
                 }
                 Cue::Victory { team } => {
-                    self.set_ambience(false);
+                    self.set_scene(Scene::Silent);
                     self.st.borrow_mut().voice.clear();
                     self.announce(if team == my_team {
                         "vo_victory"

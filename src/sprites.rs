@@ -242,7 +242,15 @@ fn ground(u: &Unit, r: f32, ring: bool) {
             Color::from_rgba(238, 77, 86, 255)
         };
         draw_ellipse(u.pos.x, u.pos.y + 1., r, r * 0.42, 0., c.with_alpha(0.14));
-        draw_ellipse_lines(u.pos.x, u.pos.y + 1., r, r * 0.42, 0., 2.5, c.with_alpha(0.8));
+        draw_ellipse_lines(
+            u.pos.x,
+            u.pos.y + 1.,
+            r,
+            r * 0.42,
+            0.,
+            2.5,
+            c.with_alpha(0.8),
+        );
     }
 }
 
@@ -289,8 +297,20 @@ pub fn unit(u: &Unit, time: f32, attack: f32, release: f32, cast: f32) -> bool {
         if dead.is_none() {
             ground(u, foot.max(14.), matches!(u.kind, Kind::Hero(_)));
         }
-        let fade = dead.map_or(1., |t| if structure { 1. } else { (2.5 - t).clamp(0., 1.) });
-        a.draw(frame, direction8(u.facing), u.pos, 1., WHITE.with_alpha(fade));
+        let fade = dead.map_or(1., |t| {
+            if structure {
+                1.
+            } else {
+                (2.5 - t).clamp(0., 1.)
+            }
+        });
+        a.draw(
+            frame,
+            direction8(u.facing),
+            u.pos,
+            1.,
+            WHITE.with_alpha(fade),
+        );
     })
     .is_some()
 }
