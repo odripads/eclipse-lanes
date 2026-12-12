@@ -25,7 +25,7 @@ or after new forge models land.
 | S / H | stop / walk home |
 | Q W E R | hold to aim, release to cast (quick cast); right click cancels |
 | Ctrl + Q W E R | learn the ability |
-| B, then 1-6 | shop, buy |
+| B, then 1-6 (or right-click / double-click an item) | shop, buy |
 | Tab (hold) | scoreboard |
 | Alt (hold) | attack range |
 | Space | centre on the hero and follow |
@@ -90,7 +90,15 @@ bash godot/tools/shoot.sh                   # shots into shots/latest, then a he
 bash godot/tools/shoot.sh --quality high    # screenshot preset
 bash godot/tools/shoot.sh --fps --no-shots  # fps in a midlane fight and a teamfight
 bash godot/tools/shoot.sh OUT --no-shots --no-smoke --hitch 180   # frame-time recorder
+godot --headless --path godot -s tools/probe.gd                   # regression probe
 ```
+
+`tools/probe.gd` is a headless regression probe for player-facing bugs a critic found:
+player casts reach `take_spawned()` at once, only shop rows buy (right-click or
+double-click), hidden enemies can't be picked or seen on the minimap, a unit-target aim
+takes the unit under the cursor, and the default camera shows 650 units all round the
+hero clear of the HUD at 16:9 and 16:10. It prints one `PROBE` line per check and exits
+non-zero when one fails.
 
 Windowed runs stay out of the way. They launch in the background (`open -g`) into a small
 window parked off-screen, the window can't take keyboard focus (a temporary `override.cfg`

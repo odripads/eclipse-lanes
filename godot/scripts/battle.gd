@@ -356,15 +356,20 @@ func _shape(slot: int) -> Dictionary:
 		return Defs.SPELL_SHAPES[hero][slot]
 	return {}
 
+## Where a cast aimed at screen point `screen` goes (sim units): the centre of the unit
+## drawn under the cursor (picked in screen space, never a hidden one), else the ground.
+## The sim's unit-target rule takes the unit nearest this point, so a creep under the
+## cursor is hit even with a hero close by; the aim preview uses the same point.
+func cast_point(screen: Vector2) -> Vector2:
+	var i := units.pick(rig.cam, screen, cur, int(cur[Defs.U_TEAM]))
+	if i > 0:
+		var b := i * Defs.U_STRIDE
+		return Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y])
+	return rig.sim_at(screen)
+
 func cast(slot: int, screen: Vector2) -> void:
 	aim_slot = -1
-	var i := units.pick(rig.cam, screen, cur, int(cur[Defs.U_TEAM]))
-	var target: Vector2
-	if i >= 0 and i != 0 and int(cur[i * Defs.U_STRIDE + Defs.U_FLAGS]) & Defs.F_HIDDEN == 0:
-		var b := i * Defs.U_STRIDE
-		target = Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y])
-	else:
-		target = rig.sim_at(screen)
+	var target := cast_point(screen)
 	if bridge.cast(slot, target.x, target.y):
 		return
 	if audio:
@@ -438,7 +443,8 @@ func _update_aim() -> void:
 		aim_slot = -1 if not me_alive() else aim_slot
 		fx.aim(Vector2.ZERO, Vector2.ZERO, {}, 0, Color.WHITE)
 		return
-	var cursor := rig.sim_at(get_viewport().get_mouse_position())
+	var mouse := get_viewport().get_mouse_position()
+	var cursor := rig.sim_at(mouse)
 	var ranks: PackedInt32Array = stats["ranks"]
 	var col: Color = Defs.SPELL_COLORS[hero][aim_slot] if hero < Defs.SPELL_COLORS.size() else Defs.GOLD
 	var v := units.view(0)
@@ -446,7 +452,8 @@ func _update_aim() -> void:
 	var shape := _shape(aim_slot)
 	var target := -1
 	if shape.get("shape", "") == "unit":
-		target = bridge.preview_target(aim_slot, cursor.x, cursor.y)
+		var at := cast_point(mouse)
+		target = bridge.preview_target(aim_slot, at.x, at.y)
 	fx.aim(hp, cursor, shape, maxi(ranks[aim_slot], 1), col, target)
 
 func _update_cursor() -> void:

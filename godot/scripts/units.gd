@@ -128,14 +128,17 @@ func view(i: int) -> UnitView:
 	return by_index[i]
 
 ## Index of the unit drawn under screen point `m` (enemies of `team` first), else -1.
+## Units hidden from the player (F_HIDDEN: invisible enemies) are never picked, so they
+## can't be hovered, clicked, targeted or aimed at.
 func pick(cam: Camera3D, m: Vector2, cur: PackedFloat32Array, team: int) -> int:
 	var best := -1
 	var best_d := 1e9
-	for i in by_index.size():
+	var n := mini(by_index.size(), cur.size() / Defs.U_STRIDE)
+	for i in n:
 		if not is_instance_valid(by_index[i]):
 			continue
 		var v: UnitView = by_index[i]
-		if not v.alive:
+		if not v.alive or int(cur[i * Defs.U_STRIDE + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0:
 			continue
 		var feet := v.global_position
 		if cam.is_position_behind(feet):

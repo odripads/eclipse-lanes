@@ -26,6 +26,8 @@ var _end := 0                 # 0 playing, 1 victory, 2 defeat
 var _end_t := 0.0
 var _recap: Array = []
 var _drag_map := false
+## Shop row the last single left click picked (-1 none); a right-click or a double-click buys.
+var _shop_pick := -1
 var _t := 0.0
 var _vp := Vector2(1920, 1080)
 
@@ -76,6 +78,7 @@ func flash_slot(i: int) -> void:
 
 func show_shop(on: bool) -> void:
 	_shop = on
+	_shop_pick = -1
 
 func show_pause(on: bool) -> void:
 	_pause = on
@@ -128,13 +131,9 @@ func _input(e: InputEvent) -> void:
 		return
 	if mb.button_index == MOUSE_BUTTON_WHEEL_UP or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 		return
-	var m := root.get_local_mouse_position()
-	var hit := ""
-	for k in rects:
-		if (rects[k] as Rect2).has_point(m):
-			# buttons drawn later sit on top; prefer the most specific (smallest) rect
-			if hit == "" or (rects[k] as Rect2).get_area() < (rects[hit] as Rect2).get_area():
-				hit = k
+	# the click's own position (not the pointer's now), in the HUD's canvas space
+	var m := (root.make_input_local(mb) as InputEventMouseButton).position
+	var hit := hit_at(m)
 	if modal():
 		get_viewport().set_input_as_handled()
 		if mb.button_index != MOUSE_BUTTON_LEFT:
@@ -153,6 +152,16 @@ func _input(e: InputEvent) -> void:
 		return
 	get_viewport().set_input_as_handled()
 	var left := mb.button_index == MOUSE_BUTTON_LEFT
+	if hit.begins_with("shop_row"):
+		# buying is deliberate: right-click or double-click a row (or keys 1-6); a single
+		# left click only picks the row. Headings, gaps and the frame never buy.
+		var i := int(hit.substr(8))
+		if mb.button_index == MOUSE_BUTTON_RIGHT or (left and mb.double_click):
+			battle.buy(i)
+		elif left:
+			_shop_pick = i
+			toast("%s    •    Right-click or double-click to buy" % battle.shop_items[i][0])
+		return
 	if hit == "minimap":
 		var p := _map_point(m)
 		if left and not battle.attack_armed:
@@ -167,8 +176,6 @@ func _input(e: InputEvent) -> void:
 		battle.learn(int(hit.substr(5)))
 	elif hit.begins_with("ability"):
 		battle.begin_aim(int(hit.substr(7)))
-	elif hit.begins_with("shop"):
-		battle.buy(int(hit.substr(4)))
 	elif hit == "bag":
 		battle.toggle_shop()
 	elif hit == "pause_btn":
@@ -176,9 +183,48 @@ func _input(e: InputEvent) -> void:
 	elif hit == "follow_btn":
 		battle.rig.follow = true
 
+## The HUD element under canvas point `m`: the smallest rect holding it (buttons drawn
+## later sit on top of their panels), else "".
+func hit_at(m: Vector2) -> String:
+	var hit := ""
+	for k in rects:
+		if (rects[k] as Rect2).has_point(m):
+			if hit == "" or (rects[k] as Rect2).get_area() < (rects[hit] as Rect2).get_area():
+				hit = k
+	return hit
+
 func _map_rect() -> Rect2:
+	return map_rect(_vp)
+
+# ------------------------------------------------------------------ layout (shared with probes)
+
+static func map_rect(vp: Vector2) -> Rect2:
 	var s := 300.0
-	return Rect2(14, _vp.y - s - 14, s, s)
+	return Rect2(14, vp.y - s - 14, s, s)
+
+static func console_rect(vp: Vector2) -> Rect2:
+	var cw := 1140.0
+	var ch := 178.0
+	return Rect2(maxf(vp.x * 0.5 - cw * 0.5, 340.0), vp.y - ch - 8.0, cw, ch)
+
+## Screen areas the HUD always covers during play (frames included): the top bar, the
+## personal tally, the pause button, the minimap and the console.
+static func covered_rects(vp: Vector2) -> Array[Rect2]:
+	return [Rect2(vp.x * 0.5 - 196, 0, 392, 72), Rect2(8, 6, 342, 56), Rect2(vp.x - 142, 6, 134, 56),
+		map_rect(vp).grow(14), console_rect(vp).grow(6)]
+
+## The shop panel and its six rows ("shop_panel", "shop_row0".."shop_row5").
+static func shop_rects(vp: Vector2) -> Dictionary:
+	var w := 560.0
+	var r := Rect2(vp.x - w - 16, 84, w, 6 * 88 + 108)
+	var out := {"shop_panel": r}
+	for i in 6:
+		out["shop_row%d" % i] = Rect2(r.position.x + 16, r.position.y + 72 + i * 88, w - 32, 80)
+	return out
+
+## Whether the minimap shows the unit at row `b`: alive and not hidden from the player.
+static func minimap_shows(cur: PackedFloat32Array, b: int) -> bool:
+	return cur[b + Defs.U_HP] > 0.0 and int(cur[b + Defs.U_FLAGS]) & Defs.F_HIDDEN == 0
 
 func _map_point(m: Vector2) -> Vector2:
 	var r := _map_rect()
@@ -328,7 +374,7 @@ func _minimap() -> void:
 	for pass_i in 3:
 		for i in n:
 			var b := i * st
-			if cur[b + Defs.U_HP] <= 0.0:
+			if not minimap_shows(cur, b):
 				continue
 			var kind := int(cur[b + Defs.U_KIND])
 			var team := int(cur[b + Defs.U_TEAM])
@@ -366,11 +412,10 @@ func _minimap() -> void:
 		root.draw_polyline(pts, Color(1, 1, 1, 0.85), 1.5, true)
 
 func _console(st: Dictionary) -> void:
-	var cw := 1140.0
-	var ch := 178.0
-	var x0 := maxf(_vp.x * 0.5 - cw * 0.5, 340.0)
-	var y0 := _vp.y - ch - 8.0
-	var r := Rect2(x0, y0, cw, ch)
+	var r := console_rect(_vp)
+	var cw := r.size.x
+	var x0 := r.position.x
+	var y0 := r.position.y
 	rects["console"] = r
 	Ui.frame(root, r, Color(Defs.INK, 0.96))
 	var hero: int = battle.hero
@@ -608,23 +653,24 @@ func _banner() -> void:
 	Ui.mid(root, String(b[1]), cx, y + 28, 20, Color(team_col.lightened(0.3), a), Ui.bold(), 3)
 
 func _shop_panel(st: Dictionary) -> void:
-	var w := 560.0
-	var r := Rect2(_vp.x - w - 16, 84, w, 6 * 88 + 108)
-	rects["shop_panel"] = r
+	var lay := shop_rects(_vp)
+	rects.merge(lay, true)
+	var r: Rect2 = lay["shop_panel"]
 	Ui.frame(root, r)
 	Ui.text(root, "Armory", r.position + Vector2(24, 48), 34, Defs.GOLD, Ui.display())
 	var can := bool(st["can_shop"])
-	Ui.right(root, "Keys 1 – 6 to buy" if can else "Return to your fountain to buy", r.end.x - 24, r.position.y + 44, 16, Defs.SOFT if can else Defs.TEAM[1].lightened(0.2))
+	Ui.right(root, "Right-click, double-click or 1 – 6 to buy" if can else "Return to your fountain to buy", r.end.x - 24, r.position.y + 44, 16, Defs.SOFT if can else Defs.TEAM[1].lightened(0.2))
 	var counts: PackedInt32Array = st["items"]
 	var gold := int(st["gold"])
 	var m := root.get_local_mouse_position()
 	for i in 6:
 		var it: Array = battle.shop_items[i]
-		var row := Rect2(r.position.x + 16, r.position.y + 72 + i * 88, w - 32, 80)
-		rects["shop%d" % i] = row
+		var row: Rect2 = lay["shop_row%d" % i]
 		var afford := gold >= int(it[2])
 		var hot := row.has_point(m)
 		Ui.panel(root, row, Defs.SLATE_HI if hot else Defs.SLATE, Color(Defs.GOLD, 0.7 if afford else 0.25), 4, 1, false)
+		if i == _shop_pick:
+			root.draw_rect(row.grow(1.0), Defs.GOLD, false, 2.0)
 		var ic := Rect2(row.position + Vector2(8, 8), Vector2(64, 64))
 		Ui.item_icon(root, ic, i)
 		root.draw_rect(ic, Defs.GOLD_DEEP, false, 1.0)
