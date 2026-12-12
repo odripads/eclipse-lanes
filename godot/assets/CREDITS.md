@@ -37,6 +37,10 @@ From [Poly Haven](https://polyhaven.com), CC0 1.0 ([licence](https://polyhaven.c
 - Water, foliage, terrain, rock and shield shaders (`shaders/`).
 - Spell and combat effects, cursors, ability and item icons: procedural (`scripts/fx.gd`,
   `scripts/cursors.gd`, `scripts/ui.gd`).
+- Bridges, lane shrines and fountain wards: procedural (`scripts/landmarks.gd`).
+- Forge models (heroes, creeps, towers, the pine): built for Eclipse from code by the
+  project's own `tools/forge` (`../assets/models/`, copied in by `build.sh`). Each one
+  replaces the matching KayKit placeholder.
 
 ## Shared with the 2D client (copied in by `build.sh`, not committed here)
 
