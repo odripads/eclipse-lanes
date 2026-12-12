@@ -148,8 +148,9 @@ func _chunk_of(x: float, z: float) -> int:
 ## cast no shadow themselves; the proxy mesh (light, similar silhouette) casts it instead.
 func _multimesh(data: PackedFloat32Array, meshes: Array, mat: Material, shadows: bool,
 		variant_of: Callable, xform_of: Callable, custom := false, vis_end := 0.0, own_material := [],
-		shadow_proxy := {}) -> void:
+		shadow_proxy := {}, variant_materials := {}) -> Array:
 	var buckets := {}
+	var made: Array = []
 	var n := data.size() / 6
 	for i in n:
 		var b := i * 6
@@ -173,7 +174,7 @@ func _multimesh(data: PackedFloat32Array, meshes: Array, mat: Material, shadows:
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
 		if not own_material.has(key % 16):
-			mmi.material_override = mat
+			mmi.material_override = variant_materials.get(key % 16, mat)
 
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if vis_end > 0.0:
@@ -194,6 +195,8 @@ func _multimesh(data: PackedFloat32Array, meshes: Array, mat: Material, shadows:
 			proxy.material_override = mat
 			proxy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 			add_child(proxy)
+		made.append(mmi)
+	return made
 
 func _std_xform(d: PackedFloat32Array, b: int) -> Transform3D:
 	var s := d[b + 3]
@@ -353,8 +356,20 @@ func _build_trees() -> void:
 		meshes.append(forge_pine)
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/foliage.gdshader")
-	mat.set_shader_parameter("leaf_noise", _noise_texture(128, 0.09, 2, 21))
+	var noise := _noise_texture(128, 0.09, 2, 21)
+	mat.set_shader_parameter("leaf_noise", noise)
 	mat.set_shader_parameter("tint", Color(0.78, 0.86, 0.74))
+	var variant_materials := {}
+	if forge_pine:
+		var forge_mat := ShaderMaterial.new()
+		forge_mat.shader = mat.shader
+		forge_mat.set_shader_parameter("leaf_noise", noise)
+		forge_mat.set_shader_parameter("textured", true)
+		var source := forge_pine.surface_get_material(0) as StandardMaterial3D
+		if source:
+			forge_mat.set_shader_parameter("leaf_albedo", source.albedo_texture)
+			forge_mat.set_shader_parameter("tint", source.albedo_color)
+		variant_materials[5] = forge_mat
 	var data := mg.scatter("trees")
 	var variant := func(v: float, i: int) -> int:
 		if int(v) == 3:
@@ -369,7 +384,10 @@ func _build_trees() -> void:
 		var tall := 0.9 + 0.25 * Flora._hash(b, 5)
 		var basis := Basis(Vector3.UP, d[b + 4]).scaled(Vector3(s, s * tall, s))
 		return Transform3D(basis, Vector3(d[b], d[b + 1] - 0.15, d[b + 2]))
-	_multimesh(data, meshes, mat, true, variant, xform, true, 0.0, [5], {5: meshes[2]})
+	var trees := _multimesh(data, meshes, mat, true, variant, xform, true, 0.0, [], {5: meshes[2]}, variant_materials)
+	var canopy_fade := Flora.CanopyFade.new()
+	add_child(canopy_fade)
+	canopy_fade.setup(self, trees)
 
 func _build_rocks() -> void:
 	var meshes := [Flora.boulder(1), Flora.boulder(4), Flora.boulder(8)]
