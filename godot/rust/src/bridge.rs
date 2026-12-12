@@ -55,6 +55,17 @@ fn cue_code(c: &Cue) -> (f32, f32, f32) {
     }
 }
 
+/// A seed for a new default match: the clock mixed with a per-process counter,
+/// so back-to-back matches in one frame still differ.
+fn fresh_seed() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as u64);
+    nanos ^ COUNT.fetch_add(1, Ordering::Relaxed).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+}
+
 /// A simulation match exposed to GDScript.
 #[derive(GodotClass)]
 #[class(base=RefCounted, init)]
@@ -282,15 +293,18 @@ impl SimBridge {
     #[constant]
     const DOT_STRIDE: i32 = DOT_STRIDE as i32;
 
-    /// Start a match. `seed` < 0 uses the hero's default seed.
+    /// Start a match. `seed` < 0 deals a fresh seed from the clock, so the bots'
+    /// lineup and the match differ every time; a seed >= 0 replays exactly.
+    /// The player always plays `hero`.
     #[func]
     fn new_match(&mut self, hero: i64, practice: bool, seed: i64) {
         let h = hero.clamp(0, HEROES.len() as i64 - 1) as usize;
-        let mut g = if seed < 0 {
-            Game::new(h)
+        let seed = if seed < 0 {
+            fresh_seed()
         } else {
-            Game::with_seed(h, seed as u64)
+            seed as u64
         };
+        let mut g = Game::with_seed(h, seed);
         g.inner.practice = practice;
         self.seen = g.inner.cue_seq;
         self.g = Some(g);
