@@ -368,6 +368,10 @@ impl Match {
                 TEAM[team].with_alpha(0.45),
             );
             draw_circle(p.x, p.y, sim::FOUNTAIN_RADIUS, TEAM[team].with_alpha(0.045));
+            // the inner ring burns enemy heroes
+            let burn = sim::FOUNTAIN_BURN_RADIUS;
+            draw_circle(p.x, p.y, burn, TEAM[team].with_alpha(0.06));
+            draw_circle_lines(p.x, p.y, burn, 4., TEAM[team].with_alpha(0.7));
         }
         self.spell_ground();
         let mouse = self.cam + (ui.mouse - vec2(720., 450.)) * self.zoom;

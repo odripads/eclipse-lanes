@@ -18,7 +18,7 @@ cargo test --locked -- --nocapture
 cargo run --release --locked
 ```
 
-The tests run without a window. For balance work, compare several seeds using `Game::with_seed` with `game.inner.autopilot = true`. Include match lengths, scores and win counts in the pull request. A single seed can be misleading.
+The tests run without a window. For balance work, run the roster harness: `cargo test --release balance_roster -- --nocapture` plays 200 seeded bot matches across all cores and prints win rate, damage, kills, deaths and casts per hero (`ECLIPSE_ROSTER=400` plays more). It fails if a hero leaves 35–65% wins or a side leaves 43–57%. Include its table in the pull request. A single seed can be misleading. `Game::with_lineup` fixes a lineup when you need to compare two heroes directly.
 
 On a Mac with a display, `ECLIPSE_SMOKE=1 cargo run --release --locked` opens a short automated match and writes six framebuffer captures to the system temporary directory as `vale-*.png`. Review the captures directly. The title must appear above the champion cards, and the minimap must sit at the bottom left. Test normal input separately, including trackpad clicks, minimap navigation, pause and rematch.
 

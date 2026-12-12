@@ -30,7 +30,7 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 10] = [
     [
         (
             "Crescent Cleave",
-            "Hit all nearby enemies, heal 20% of the damage",
+            "Hit all nearby enemies, heal 15% of the damage",
             40.,
             5.,
         ),
@@ -194,7 +194,7 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 10] = [
         ),
         (
             "Rampage",
-            "8s: bonus damage, +15% speed, immune to slows and roots",
+            "8s: bonus damage, +15% speed, 20% less damage taken, no slows or roots",
             100.,
             60.,
         ),

@@ -325,7 +325,7 @@ impl Match {
             ui.fit(
                 match last {
                     "Tower" | "Core" => "Let minions draw fire before you move in.",
-                    "Fountain" => "Stay outside the red circle at the enemy base.",
+                    "Fountain" => "Stay out of the inner ring at the enemy fountain.",
                     "Melee minions" | "Ranged minions" => {
                         "Wait for your wave before crossing the river."
                     }
