@@ -10,6 +10,8 @@ fn main() {
         let mut manifests: Vec<_> = dir
             .filter_map(|e| e.ok().map(|e| e.path()))
             .filter(|p| p.extension().is_some_and(|x| x == "txt"))
+            // skip macOS AppleDouble files (`._name`) that exFAT volumes sprout
+            .filter(|p| !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')))
             .collect();
         manifests.sort();
         for txt in manifests {

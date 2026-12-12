@@ -1,0 +1,6 @@
+; Minimal project used only to validate forge output headless:
+;   godot --headless --path tools/forge/godot --script check.gd -- assets/models/hero1.glb ...
+config_version=5
+
+[application]
+config/name="forge-check"
