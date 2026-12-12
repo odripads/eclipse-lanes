@@ -274,7 +274,7 @@ impl Match {
                 ui.fit(desc, 1205., r.y + 54., 17., SOFT, 389.);
             }
         }
-        let fountain = u.pos.distance(sim::fountain(1)) <= sim::FOUNTAIN_RADIUS;
+        let fountain = u.pos.distance(sim::fountain(1)) <= sim::FOUNTAIN_BURN_RADIUS;
         let lock = g.structure_lock();
         if u.hp <= 0. {
             let hits = &g.inner.hits;

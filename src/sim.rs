@@ -299,7 +299,11 @@ pub const MAX_ITEMS: usize = 6;
 pub const WAVE_PERIOD: f32 = 30.;
 pub const GROUP_TIME: f32 = 540.;
 pub const SHOP_RADIUS: f32 = 700.;
+/// Allies heal and restore mana this close to their fountain.
 pub const FOUNTAIN_RADIUS: f32 = 550.;
+/// The fountain burns enemy heroes this close to it. It stops short of the
+/// core's outward face, so a winning team can still take the core.
+pub const FOUNTAIN_BURN_RADIUS: f32 = 360.;
 /// Allied creeps and towers can be attacked (denied) below this fraction of their health.
 pub const DENY_FRACTION: f32 = 0.5;
 /// Enemy creeps this close to a hero who attacks one of their heroes switch to that hero...
@@ -838,7 +842,7 @@ impl Game {
     }
 
     pub fn with_seed(hero: usize, seed: u64) -> Self {
-        Self::build(seed, |g| g.deal_heroes(hero))
+        Self::build(seed, |_| Self::deal_heroes(seed, hero))
     }
 
     /// A match with a fixed lineup: `picks[0..5]` play Dawn (unit 0 is the
@@ -928,12 +932,22 @@ impl Game {
     /// Every hero plays in every match: the player's pick on unit 0 and the
     /// other nine dealt to the bots in a seeded random order (units 1..5 join
     /// the player on Dawn, 5..10 are Dusk).
-    fn deal_heroes(&mut self, hero: usize) -> [usize; 10] {
+    /// `hero` for the player plus the other nine shuffled by `seed`.
+    fn deal_heroes(seed: u64, hero: usize) -> [usize; 10] {
         let n = HEROES.len();
         let hero = hero % n;
+        // splitmix64 spreads even neighbouring seeds over every lineup
+        let mut state = seed;
+        let mut next = || {
+            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        };
         let mut rest: Vec<usize> = (0..n).filter(|&h| h != hero).collect();
         for k in (1..rest.len()).rev() {
-            let j = ((self.rand() * (k + 1) as f32) as usize).min(k);
+            let j = (next() % (k as u64 + 1)) as usize;
             rest.swap(k, j);
         }
         let mut picks = [hero; 10];
@@ -3045,7 +3059,8 @@ impl Game {
         // fountains burn intruding enemy heroes
         for i in 0..10 {
             if self.alive(i)
-                && self.units[i].pos.distance(fountain(1 - self.units[i].team)) <= FOUNTAIN_RADIUS
+                && self.units[i].pos.distance(fountain(1 - self.units[i].team))
+                    <= FOUNTAIN_BURN_RADIUS
             {
                 let burn = if i == 0 && self.inner.practice {
                     200.
@@ -4089,7 +4104,7 @@ mod tests {
 
     #[test]
     fn all_abilities_work() {
-        for hero in 0..3 {
+        for hero in 0..10 {
             for slot in 0..4 {
                 let (mut g, e) = duel(hero);
                 let ehp = g.units[e].hp;
@@ -4106,9 +4121,21 @@ mod tests {
                     g.step(0.1);
                 }
                 let moved = g.units[0].pos.distance(p0) > 100.;
+                let (me, foe) = (&g.inner.ex[0], &g.inner.ex[e]);
+                let buffed = [me.haste, me.shield, me.armor_t, me.invis, me.venom]
+                    .into_iter()
+                    .chain([me.frenzy, me.rage, me.spin, me.channel])
+                    .any(|t| t > 0.);
+                let afflicted = [foe.stun, foe.root, foe.silence, foe.slow, foe.mark]
+                    .into_iter()
+                    .any(|t| t > 0.);
+                let summoned = (FIRST_MINION..g.units.len())
+                    .any(|j| g.summon_owner(j) == Some(0) && g.alive(j));
                 let effect = g.units[e].hp < ehp
-                    || g.inner.ex[0].haste > 0.
-                    || g.inner.ex[0].shield > 0.
+                    || buffed
+                    || afflicted
+                    || summoned
+                    || !g.inner.pending.is_empty()
                     || g.units[0].hp > hp0 + 50.
                     || moved;
                 assert!(effect, "hero {hero} slot {slot} had no effect");
@@ -4168,5 +4195,316 @@ mod tests {
         }
         assert!(g.units[e].hp > 0.);
         assert!(cues(&g).contains(&Cue::Respawn { unit: e }) || g.units[e].deaths > 1);
+    }
+
+    // ------------------------------------------------------------ hero mechanics
+
+    /// Hero `hero` at level 6 with every rank, alone at (1600, 1600); the enemy
+    /// hero 5 is frozen 200 to the east and every other bot at its fountain.
+    fn lab(hero: usize) -> (Game, usize) {
+        let mut g = quiet(hero);
+        g.units[0].level = 6;
+        g.recompute(0);
+        g.units[0].hp = g.units[0].max_hp;
+        g.units[0].mana = 10_000.;
+        g.inner.ex[0].ranks = [1; 4];
+        let e = 5;
+        g.units[e].pos = g.units[0].pos + vec2(200., 0.);
+        (g, e)
+    }
+
+    #[test]
+    fn every_match_fields_all_ten_heroes_once() {
+        for seed in 0..40u64 {
+            for pick in 0..10 {
+                let g = Game::with_seed(pick, seed);
+                let mut heroes: Vec<usize> = (0..10).map(|i| g.hero_of(i).unwrap()).collect();
+                assert_eq!(heroes[0], pick, "the player keeps the picked hero");
+                assert!((0..10).all(|i| g.units[i].team == usize::from(i >= 5)));
+                heroes.sort();
+                assert_eq!(heroes, (0..10).collect::<Vec<_>>(), "seed {seed}");
+                let again = Game::with_seed(pick, seed);
+                assert!(
+                    (0..10).all(|i| again.hero_of(i) == g.hero_of(i)),
+                    "not seeded"
+                );
+            }
+        }
+        // the bots really are shuffled between seeds
+        let lineups: std::collections::BTreeSet<Vec<usize>> = (0..20u64)
+            .map(|s| {
+                let g = Game::with_seed(0, s);
+                (0..10).map(|i| g.hero_of(i).unwrap()).collect()
+            })
+            .collect();
+        assert!(lineups.len() > 10);
+        let fixed = Game::with_lineup([9, 8, 7, 6, 5, 4, 3, 2, 1, 0], 3);
+        assert_eq!(fixed.hero_of(0), Some(9));
+        assert_eq!(fixed.hero_of(9), Some(0));
+    }
+
+    #[test]
+    fn stun_stops_moving_attacking_and_casting() {
+        let (mut g, e) = lab(0);
+        let p0 = g.units[0].pos;
+        let hp = g.units[e].hp;
+        g.order(g.units[e].pos, false);
+        g.stun(0, 1.5);
+        assert!(!g.cast(0, g.units[e].pos), "cast while stunned");
+        steps(&mut g, 1.2);
+        assert!(g.units[e].hp >= hp, "attacked while stunned");
+        assert_eq!(g.units[0].pos, p0, "moved while stunned");
+        g.order(p0 + vec2(0., 400.), false);
+        steps(&mut g, 0.2);
+        assert_eq!(g.units[0].pos, p0, "walked while stunned");
+        steps(&mut g, 0.5);
+        assert!(
+            g.units[0].pos.distance(p0) > 50.,
+            "still frozen after the stun"
+        );
+        assert!(g.cast(0, g.units[e].pos));
+    }
+
+    #[test]
+    fn silence_blocks_casts_but_not_attacks() {
+        let (mut g, e) = lab(0);
+        g.silence(0, 1.);
+        assert!(!g.cast(0, g.units[e].pos), "cast while silenced");
+        let hp = g.units[e].hp;
+        g.order(g.units[e].pos, false);
+        steps(&mut g, 1.1);
+        assert!(g.units[e].hp < hp, "silence must not stop attacks");
+        assert!(g.cast(0, g.units[e].pos), "silence never wore off");
+        // Morwen's Hex silences its target
+        let (mut g, e) = lab(8);
+        assert!(g.cast(1, g.units[e].pos));
+        assert!(g.inner.ex[e].silence > 1. && g.inner.ex[e].slow > 1.);
+    }
+
+    #[test]
+    fn root_holds_position_and_blocks_mobility_spells() {
+        let (mut g, e) = lab(0);
+        g.root(0, 1.);
+        let p0 = g.units[0].pos;
+        g.order(p0 + vec2(0., 400.), false);
+        steps(&mut g, 0.5);
+        assert_eq!(g.units[0].pos, p0, "walked while rooted");
+        assert!(!g.cast(2, p0 + vec2(0., 400.)), "Vault while rooted");
+        assert!(g.cast(0, g.units[e].pos), "a root is not a silence");
+        g.order(p0 + vec2(0., 400.), false);
+        steps(&mut g, 0.8);
+        assert!(g.units[0].pos.distance(p0) > 50., "still rooted");
+        // Rampage shrugs roots off
+        let (mut g, _) = lab(7);
+        assert!(g.cast(3, g.units[0].pos));
+        g.root(0, 2.);
+        assert_eq!(g.inner.ex[0].root, 0.);
+        // Entangle roots its target and hurts over time
+        let (mut g, e) = lab(6);
+        assert!(g.cast(0, g.units[e].pos));
+        assert!(g.inner.ex[e].root > 1.);
+        assert!(g.inner.dots.iter().any(|d| d.tgt == e && d.kind == 8));
+    }
+
+    #[test]
+    fn scatter_shot_knocks_enemies_back() {
+        let (mut g, e) = lab(9);
+        let p = g.units[e].pos;
+        assert!(g.cast(0, p));
+        assert!(g.inner.ex[e].knock_t > 0.);
+        steps(&mut g, 0.5);
+        let pushed = g.units[e].pos - p;
+        assert!(pushed.x > 120. && pushed.y.abs() < 30., "pushed {pushed:?}");
+    }
+
+    #[test]
+    fn boulder_toss_flies_then_stuns() {
+        let (mut g, e) = lab(3);
+        g.inner.ex[e].stun = 0.;
+        let seen = g.inner.cue_seq;
+        assert!(g.cast(0, g.units[e].pos));
+        assert_eq!(g.inner.missiles.len(), 1);
+        assert_eq!(g.inner.ex[e].stun, 0., "stunned before the boulder landed");
+        steps(&mut g, 0.4);
+        assert!(g.inner.missiles.is_empty());
+        assert!(g.inner.ex[e].stun > 0.5);
+        assert!(g
+            .cues_since(seen)
+            .any(|c| c.cue == Cue::SpellImpact { src: 0, slot: 0 }));
+    }
+
+    #[test]
+    fn invisibility_breaks_acquisition_until_the_ambush() {
+        // a ranged creep beside Sable shoots her unless she vanishes
+        let hit = |vanish: bool| {
+            let (mut g, _) = lab(4);
+            let p = g.units[0].pos;
+            let c = creep(&mut g, 1, Kind::Ranged, p + vec2(200., 0.));
+            g.inner.ex[c].stun = 0.;
+            if vanish {
+                assert!(g.cast(1, p));
+                assert!(g.hidden(0, 1) && !g.hidden(0, 0));
+            }
+            let hp = g.units[0].hp;
+            steps(&mut g, 1.5);
+            let was_hit = g.units[0].hp < hp;
+            (g, c, was_hit)
+        };
+        assert!(hit(false).2, "control: the creep never fired");
+        let (mut g, c, was_hit) = hit(true);
+        assert!(!was_hit, "a creep shot an invisible hero");
+        assert!(g.inner.ex[c].target.is_none_or(|t| t.0 != 0));
+        // the first attack out of hiding reveals and adds the ambush damage
+        let ambush = g.inner.ex[0].ambush;
+        assert!(ambush > 0. && g.inner.ex[0].invis > 1.);
+        g.units[c].pos = g.units[0].pos + vec2(100., 0.);
+        g.inner.ex[c].stun = 1e6;
+        let chp = g.units[c].hp;
+        g.order(g.units[c].pos, false);
+        for _ in 0..60 {
+            g.step(1. / 30.);
+            if g.units[c].hp < chp {
+                break;
+            }
+        }
+        assert!(chp - g.units[c].hp > g.attack_damage(0) + 0.5 * ambush);
+        assert_eq!(g.inner.ex[0].invis, 0., "attacking did not reveal");
+        // clicking where an invisible enemy stands only walks there
+        let (mut g, e) = lab(0);
+        g.inner.ex[e].invis = 3.;
+        g.order(g.units[e].pos, false);
+        assert!(matches!(g.inner.ex[0].order, Order::Move(_)));
+    }
+
+    #[test]
+    fn grove_sentinel_fights_for_its_owner_then_expires() {
+        let (mut g, _) = lab(6);
+        let at = g.units[0].pos + vec2(0., -200.);
+        assert!(g.cast(2, at));
+        let s = (FIRST_MINION..g.units.len())
+            .find(|&j| g.summon_owner(j) == Some(0))
+            .expect("no sentinel");
+        let seen = g.inner.cue_seq;
+        steps(&mut g, 24.);
+        assert!(g.alive(s), "the sentinel died early");
+        steps(&mut g, 1.5);
+        assert!(!g.alive(s), "the sentinel outlived its 25 s");
+        assert!(g
+            .cues_since(seen)
+            .any(|c| c.cue == Cue::Death { unit: s, killer: s }));
+        // recasting replaces the old sentinel
+        let (mut g, _) = lab(6);
+        assert!(g.cast(2, at));
+        g.units[0].cd[2] = 0.;
+        assert!(g.cast(2, at));
+        let alive = (FIRST_MINION..g.units.len())
+            .filter(|&j| g.summon_owner(j) == Some(0) && g.alive(j))
+            .count();
+        assert_eq!(alive, 1);
+    }
+
+    #[test]
+    fn damage_over_time_ticks_then_ends() {
+        let (mut g, _) = lab(4);
+        let c = creep(&mut g, 1, Kind::Melee, vec2(1600., 1300.));
+        g.inner.ex[c].stun = 1e6;
+        let hp = g.units[c].hp;
+        g.add_dot(0, c, 40., 3., 17);
+        steps(&mut g, 0.6);
+        let first = hp - g.units[c].hp;
+        assert!((15. ..=25.).contains(&first), "first tick {first}");
+        steps(&mut g, 3.);
+        let total = hp - g.units[c].hp;
+        assert!((110. ..=130.).contains(&total), "total {total}");
+        assert!(g.inner.dots.is_empty());
+        // Venom: Sable's attacks poison
+        let (mut g, _) = lab(4);
+        let at = g.units[0].pos + vec2(0., 120.);
+        let c = creep(&mut g, 1, Kind::Melee, at);
+        g.inner.ex[c].stun = 1e6;
+        assert!(g.cast(2, g.units[0].pos));
+        g.order(g.units[c].pos, false);
+        steps(&mut g, 1.);
+        assert!(g.inner.dots.iter().any(|d| d.tgt == c && d.kind == 17));
+    }
+
+    #[test]
+    fn channels_break_on_orders_and_stuns() {
+        let (mut g, e) = lab(0);
+        let tp = g.units[e].pos;
+        assert!(g.cast(3, tp));
+        assert!(g.inner.ex[0].channel > 0. && g.inner.zones.iter().any(|z| z.channel));
+        let hp = g.units[e].hp;
+        steps(&mut g, 1.);
+        assert!(g.units[e].hp < hp, "the barrage did nothing");
+        g.order(g.units[0].pos + vec2(0., 300.), false);
+        assert_eq!(g.inner.ex[0].channel, 0.);
+        steps(&mut g, 0.1);
+        assert!(g.inner.zones.is_empty(), "the barrage outlived its channel");
+        // a stun breaks it too, and a channelling hero stands still
+        let (mut g, e) = lab(0);
+        assert!(g.cast(3, g.units[e].pos));
+        let p0 = g.units[0].pos;
+        steps(&mut g, 0.5);
+        assert_eq!(g.units[0].pos, p0);
+        g.stun(0, 0.5);
+        assert_eq!(g.inner.ex[0].channel, 0.);
+        steps(&mut g, 0.1);
+        assert!(g.inner.zones.is_empty());
+    }
+
+    #[test]
+    fn death_mark_detonates_with_the_damage_taken() {
+        let (mut g, e) = lab(4);
+        g.units[e].max_hp = 5000.;
+        g.units[e].hp = 5000.;
+        let seen = g.inner.cue_seq;
+        assert!(g.cast(3, g.units[e].pos));
+        assert!(g.inner.ex[e].mark > 0.);
+        let base = g.inner.ex[e].mark_base;
+        g.damage(0, e, 500., true);
+        let before = g.units[e].hp;
+        steps(&mut g, 3.2);
+        let blast = before - g.units[e].hp;
+        let taken = hero_base(g.hero_of(e).unwrap()).taken;
+        // the target regenerates 0.6% of its (inflated) health a second meanwhile
+        let regen = 0.006 * 5000. * 3.2;
+        let want = (base + 0.4 * 500. * taken) * taken - regen;
+        assert!(blast >= 0.95 * want, "blast {blast}, expected {want}");
+        assert!(g
+            .cues_since(seen)
+            .any(|c| c.cue == Cue::SpellImpact { src: 0, slot: 3 }));
+    }
+
+    #[test]
+    fn granite_skin_blunts_attacks_not_spells() {
+        let (mut g, e) = lab(0);
+        let plain = g.damage(e, 0, 100., false);
+        let (mut g, e) = lab(3);
+        let p = g.units[0].pos;
+        assert!(g.cast(1, p));
+        let attack = g.damage(e, 0, 100., false);
+        let spell = g.damage(e, 0, 100., true);
+        let k = hero_base(3).taken / hero_base(0).taken;
+        assert!(attack < 0.7 * plain * k, "armour {attack} vs {plain}");
+        assert!(spell > 0.95 * plain * k, "armour reduced a spell");
+    }
+
+    #[test]
+    fn auras_heal_allies_over_time() {
+        let hurt = |grove: bool| {
+            let (mut g, _) = lab(6);
+            let ally = 1;
+            g.inner.ex[ally].stun = 1e6;
+            g.units[ally].pos = g.units[0].pos + vec2(150., 0.);
+            g.units[ally].hp = 200.;
+            if grove {
+                let p = g.units[0].pos;
+                assert!(g.cast(1, p));
+            }
+            steps(&mut g, 3.);
+            g.units[ally].hp
+        };
+        assert!(hurt(true) > hurt(false) + 60.);
     }
 }
