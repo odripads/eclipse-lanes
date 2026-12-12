@@ -152,6 +152,7 @@ struct Asset {
     int triBudget = 7000;     // total triangles for the glTF mesh
     int texSize = 1024;       // baked texture size
     float meshVoxel = 0.006f; // surface extraction resolution (metres)
+    float meshErr = 0.12f;    // first simplification error bound, in voxels; lower keeps more detail for the budget
     float sampleRate = 30.f;  // glTF animation sampling (Hz)
     float modelHeight = 0.f;  // >0: the glTF is uniformly scaled so the rest-pose mesh top sits at this height (m)
 
