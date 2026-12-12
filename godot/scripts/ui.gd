@@ -44,9 +44,10 @@ static func bold() -> Font:
 
 ## Framed panel: dark fill, thin gold (or given) border, soft drop shadow, inner highlight.
 static func panel(ci: CanvasItem, r: Rect2, fill := INK, border := GOLD, radius := 6, width := 2, shadow := true) -> void:
-	var key := "%s|%s|%d|%d|%s" % [fill.to_html(), border.to_html(), radius, width, shadow]
+	var key := hash(fill) ^ (hash(border) * 31) ^ (radius << 4) ^ (width << 12) ^ (int(shadow) << 20)
 	var sb: StyleBoxFlat = _boxes.get(key)
-	if sb == null:
+	if sb == null or sb.bg_color != fill or sb.border_color != border or sb.border_width_top != width \
+			or sb.corner_radius_top_left != radius or (sb.shadow_size > 0) != shadow:
 		sb = StyleBoxFlat.new()
 		sb.bg_color = fill
 		sb.border_color = border
@@ -99,12 +100,17 @@ static func width_of(s: String, size: int, font: Font = null) -> float:
 		font = body()
 	return font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
 
-## Fit text into `max_w` by shrinking the font size, centred on x.
+## Fit text into `max_w`, centred on x: drawn at `size` and scaled down (never below the
+## look of size 10), so no new glyph size is rasterised mid-match.
 static func fit(ci: CanvasItem, s: String, x: float, y: float, size: int, color: Color, max_w: float, font: Font = null) -> void:
-	var sz := size
-	while sz > 10 and width_of(s, sz, font) > max_w:
-		sz -= 1
-	mid(ci, s, x, y, sz, color, font)
+	var w := width_of(s, size, font)
+	if w <= max_w:
+		mid(ci, s, x, y, size, color, font)
+		return
+	var k := maxf(max_w / w, 10.0 / size)
+	ci.draw_set_transform(Vector2(x, y), 0.0, Vector2(k, k))
+	mid(ci, s, 0.0, 0.0, size, color, font)
+	ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 ## Glossy bar with a darker back, a top sheen and an optional trailing chunk.
 static func bar(ci: CanvasItem, r: Rect2, frac: float, color: Color, trail := -1.0, back := Color(0.04, 0.06, 0.08, 0.92)) -> void:

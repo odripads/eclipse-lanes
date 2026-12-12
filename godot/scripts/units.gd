@@ -69,7 +69,7 @@ func _refill() -> void:
 			var parts := key.split("|")
 			var t0 := Time.get_ticks_usec()
 			_park(_make_parked(int(parts[0]), int(parts[1])))
-			Perf.add("spawn", Time.get_ticks_usec() - t0)
+			Perf.add("units/spawn", Time.get_ticks_usec() - t0)
 			return
 
 func update(prev: PackedFloat32Array, cur: PackedFloat32Array, alpha: float, dt: float) -> void:
@@ -92,7 +92,7 @@ func update(prev: PackedFloat32Array, cur: PackedFloat32Array, alpha: float, dt:
 				v.setup(world, i, cur, b, i == 0)
 			views[id] = v
 			Perf.views += 1
-			Perf.add("spawn", Time.get_ticks_usec() - t0)
+			Perf.add("units/spawn", Time.get_ticks_usec() - t0)
 		by_index[i] = v
 		var cp := Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y])
 		var pp := cp

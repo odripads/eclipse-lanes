@@ -28,6 +28,8 @@ var _recap: Array = []
 var _drag_map := false
 ## Shop row the last single left click picked (-1 none); a right-click or a double-click buys.
 var _shop_pick := -1
+var _feed: Array = []     # the kill feed, fetched again only when its stamp changes
+var _feed_stamp := -1
 var _t := 0.0
 var _vp := Vector2(1920, 1080)
 
@@ -339,7 +341,11 @@ func _top_bar() -> void:
 func _kill_feed() -> void:
 	if _shop:
 		return
-	var ev: Array = battle.bridge.events()
+	var stamp := battle.bridge.event_stamp()
+	if stamp != _feed_stamp:
+		_feed_stamp = stamp
+		_feed = battle.bridge.events()
+	var ev := _feed
 	var now := battle.bridge.time()
 	var y := 74.0
 	var shown := 0

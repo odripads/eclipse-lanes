@@ -539,7 +539,9 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 				if x == 3:
 					rig.shake(0.35)
 	if audio:
+		var ta := Time.get_ticks_usec()
 		audio.react(c, cur)
+		Perf.add("cues/audio", Time.get_ticks_usec() - ta)
 		var wave := bridge.wave()
 		if _wave_seen == 0 and wave > 0:
 			audio.wave_started()
@@ -572,8 +574,10 @@ func _handle_spawned(s: PackedFloat32Array) -> void:
 	var n := s.size() / Defs.E_STRIDE
 	for k in n:
 		var b := k * Defs.E_STRIDE
+		var t0 := Time.get_ticks_usec()
 		fx.spell(int(s[b]), int(s[b + 1]), Vector2(s[b + 2], s[b + 3]), Vector2(s[b + 4], s[b + 5]),
 			s[b + 6], s[b + 8], int(s[b + 9]), int(s[b + 10]))
+		Perf.add("cues/spell%d" % int(s[b]), Time.get_ticks_usec() - t0)
 
 func _hero_name(i: int) -> String:
 	if i < 0 or i >= 10:

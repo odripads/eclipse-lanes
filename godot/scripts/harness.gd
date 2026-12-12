@@ -335,6 +335,17 @@ func _ablate(b: Battle) -> void:
 			await get_tree().process_frame
 			acc += RenderingServer.viewport_get_measured_render_time_gpu(vp_rid)
 		return acc / 20.0
+	var msaa := get_viewport().msaa_3d
+	# the framing before round 1 (vertical FOV 40, 26 m back), at the same focus and pitch
+	var old_cam := Camera3D.new()
+	b.add_child(old_cam)
+	old_cam.fov = 40.0
+	old_cam.far = b.rig.cam.far
+	var cam_xf := b.rig.cam.global_transform
+	var foc := cam_xf.origin - cam_xf.basis.z * CameraRig.DIST * b.rig.zoom
+	var pitch := CameraRig.pitch_at(b.rig.zoom)
+	old_cam.global_transform = Transform3D(Basis(), foc + Vector3(0, sin(pitch), cos(pitch)) * 26.0 * b.rig.zoom).looking_at(foc, Vector3.UP)
+	b.rig.cam.make_current()
 	print("ABLATE base gpu %.2f ms" % await gpu.call())
 	var groups := {}
 	for c in w.get_children():
@@ -349,7 +360,18 @@ func _ablate(b: Battle) -> void:
 		["ssao", func(on): e.ssao_enabled = on],
 		["glow", func(on): e.glow_enabled = on],
 		["fog", func(on): e.fog_enabled = on],
-		["msaa", func(on): get_viewport().msaa_3d = Viewport.MSAA_2X if on else Viewport.MSAA_DISABLED],
+		["msaa", func(on): get_viewport().msaa_3d = msaa if on else Viewport.MSAA_DISABLED],
+		["health bars", func(on): b.overlay.visible = on],
+		["hud", func(on): b.hud.visible = on],
+		["landmarks and props", func(on):
+			for c in w.get_children():
+				if c is Node3D and not (c is MultiMeshInstance3D) and c != w.terrain and c != w.water and c != w.sun:
+					(c as Node3D).visible = on],
+		["new framing (old: fov 40, 26 m)", func(on):
+			if on:
+				b.rig.cam.make_current()
+			else:
+				old_cam.make_current()],
 		["water", func(on): w.water.visible = on],
 		["terrain", func(on): w.terrain.visible = on],
 		["terrain shadow casting", func(on): w.terrain.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if on else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF],
@@ -446,6 +468,9 @@ func _record(b: Battle, seconds: float, track: Callable) -> Dictionary:
 	var frames := PackedFloat32Array()
 	var spikes: Array[String] = []
 	var causes := {}
+	# worst time per script section over the whole run, and frames with any section > 4 ms
+	var section_max := {}
+	var over4 := 0
 	var clock0 := b.bridge.time()
 	var start := Time.get_ticks_usec()
 	var t_prev := start
@@ -473,13 +498,24 @@ func _record(b: Battle, seconds: float, track: Callable) -> Dictionary:
 		frames.append(ms)
 		if track.is_valid() and frames.size() % 15 == 0:
 			track.call()
-		if ms > 25.0:
-			var us: Dictionary = p["usec"]
+		var us: Dictionary = p["usec"]
+		var heavy := false
+		for k: String in us:
+			var v := int(us[k])
+			if v > int(section_max.get(k, 0)):
+				section_max[k] = v
+			# top-level script sections (the sim tick is Rust, sub-sections hold a "/" or ":")
+			heavy = heavy or (v > 4000 and k != "sim" and not ("/" in k or ":" in k))
+		over4 += int(heavy)
+		if ms > 25.0 or heavy:
 			var parts := []
 			var script_us := 0
-			for k in ["sim", "cues", "units", "spawn", "fx", "hud", "bars"]:
-				var v := int(us.get(k, 0))
-				script_us += v if k != "spawn" else 0
+			for k in ["cues", "units", "fx", "hud", "bars"]:
+				script_us += int(us.get(k, 0))
+			var keys := us.keys()
+			keys.sort_custom(func(a, b): return int(us[a]) > int(us[b]))
+			for k: String in keys:
+				var v := int(us[k])
 				if v >= 1000:
 					parts.append("%s %.1f" % [k, v / 1000.0])
 			var gpu := RenderingServer.viewport_get_measured_render_time_gpu(vp_rid)
@@ -500,7 +536,8 @@ func _record(b: Battle, seconds: float, track: Callable) -> Dictionary:
 			for t in tags:
 				causes[t] = int(causes.get(t, 0)) + 1
 	return {"frames": frames, "spikes": spikes, "causes": causes, "clock0": clock0,
-		"clock1": b.bridge.time(), "seconds": (Time.get_ticks_usec() - start) / 1000000.0}
+		"clock1": b.bridge.time(), "seconds": (Time.get_ticks_usec() - start) / 1000000.0,
+		"section_max": section_max, "over4": over4}
 
 func _hitch_summary(label: String, r: Dictionary) -> Array[String]:
 	var frames: PackedFloat32Array = r["frames"]
@@ -524,6 +561,18 @@ func _hitch_summary(label: String, r: Dictionary) -> Array[String]:
 	for k in causes:
 		cl.append("%s %d" % [k, causes[k]])
 	lines.append("HITCH %s spike causes (frames over 25 ms, tags overlap): %s" % [label, ", ".join(cl) if not cl.is_empty() else "none"])
+	var smax: Dictionary = r["section_max"]
+	var top := []
+	for k: String in ["sim", "cues", "units", "fx", "hud", "bars"]:
+		top.append("%s %.1f" % [k, int(smax.get(k, 0)) / 1000.0])
+	lines.append("HITCH %s worst ms per section in any frame: %s; frames with a script section over 4 ms: %d" % [label, ", ".join(top), r["over4"]])
+	var subs := []
+	var keys := smax.keys()
+	keys.sort_custom(func(a, b): return int(smax[a]) > int(smax[b]))
+	for k: String in keys:
+		if ("/" in k or ":" in k) and int(smax[k]) >= 500 and subs.size() < 12:
+			subs.append("%s %.1f" % [k, int(smax[k]) / 1000.0])
+	lines.append("HITCH %s worst sub-sections (ms): %s" % [label, ", ".join(subs) if not subs.is_empty() else "none over 0.5"])
 	return lines
 
 # ------------------------------------------------------------------ smoke

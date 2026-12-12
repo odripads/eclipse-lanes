@@ -694,6 +694,20 @@ impl SimBridge {
         a
     }
 
+    /// Changes whenever the kill feed does, so the HUD rebuilds `events()` only then.
+    #[func]
+    fn event_stamp(&self) -> i64 {
+        use std::hash::{Hash, Hasher};
+        let ev = &self.game().inner.events;
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        ev.len().hash(&mut h);
+        if let Some((t, s)) = ev.last() {
+            t.to_bits().hash(&mut h);
+            s.hash(&mut h);
+        }
+        h.finish() as i64
+    }
+
     /// Damage the player took in the last 8 seconds: [[time, source, amount], ...].
     #[func]
     fn recent_hits(&self) -> VarArray {
