@@ -30,11 +30,21 @@ fn orb(at: Vec2, dir: Vec2, r: f32, core: Color, halo: Color, trail: f32, time: 
     for k in 1..=7 {
         let f = k as f32 / 7.;
         let q = at - dir * trail * f + dir.perp() * (time * 31. + f * 9.).sin() * 2.5 * f;
-        draw_circle(q.x, q.y, r * (1. - f * 0.8), halo.with_alpha(0.42 * (1. - f)));
+        draw_circle(
+            q.x,
+            q.y,
+            r * (1. - f * 0.8),
+            halo.with_alpha(0.42 * (1. - f)),
+        );
     }
     glow(at, r * 2.6, halo);
     draw_circle(at.x, at.y, r, core);
-    draw_circle(at.x - r * 0.25, at.y - r * 0.25, r * 0.45, WHITE.with_alpha(0.85));
+    draw_circle(
+        at.x - r * 0.25,
+        at.y - r * 0.25,
+        r * 0.45,
+        WHITE.with_alpha(0.85),
+    );
 }
 
 /// Arrow seen from the camera angle: shaft, head and fletching.
@@ -58,7 +68,12 @@ fn arrow(at: Vec2, dir: Vec2) {
 fn cannonball(at: Vec2, dir: Vec2) {
     for k in 1..=6 {
         let q = at - dir * k as f32 * 7.;
-        draw_circle(q.x, q.y, 3. + k as f32 * 1.2, Color::new(0.75, 0.73, 0.7, 0.22 - k as f32 * 0.03));
+        draw_circle(
+            q.x,
+            q.y,
+            3. + k as f32 * 1.2,
+            Color::new(0.75, 0.73, 0.7, 0.22 - k as f32 * 0.03),
+        );
     }
     draw_circle(at.x, at.y, 6.5, rgb(52, 54, 60));
     draw_circle(at.x - 2., at.y - 2., 2.4, rgb(150, 152, 160));
@@ -72,14 +87,46 @@ pub fn projectile(p: &Projectile, time: f32) {
     let team = TEAM[p.team];
     match p.kind {
         Kind::Hero(0) => arrow(at, dir),
-        Kind::Hero(2) => orb(at, dir, 6.5, rgb(214, 236, 255), rgb(120, 170, 255), 34., time),
-        Kind::Hero(5) => orb(at, dir, 7., rgb(255, 226, 140), rgb(255, 110, 30), 40., time),
-        Kind::Hero(8) => orb(at, dir, 6.5, rgb(210, 255, 200), rgb(90, 210, 120), 36., time),
+        Kind::Hero(2) => orb(
+            at,
+            dir,
+            6.5,
+            rgb(214, 236, 255),
+            rgb(120, 170, 255),
+            34.,
+            time,
+        ),
+        Kind::Hero(5) => orb(
+            at,
+            dir,
+            7.,
+            rgb(255, 226, 140),
+            rgb(255, 110, 30),
+            40.,
+            time,
+        ),
+        Kind::Hero(8) => orb(
+            at,
+            dir,
+            6.5,
+            rgb(210, 255, 200),
+            rgb(90, 210, 120),
+            36.,
+            time,
+        ),
         Kind::Hero(9) => cannonball(at, dir),
         Kind::Tower | Kind::Core => {
             orb(at, dir, 8.5, rgb(255, 244, 205), team, 52., time);
         }
-        _ => orb(at, dir, 5., team.with_alpha(1.).lerp_white(0.55), team, 24., time),
+        _ => orb(
+            at,
+            dir,
+            5.,
+            team.with_alpha(1.).lerp_white(0.55),
+            team,
+            24.,
+            time,
+        ),
     }
 }
 
@@ -114,7 +161,14 @@ pub fn impact(at: Vec2, dir: Vec2, melee: bool, t: f32) {
             let a = -1. + k as f32 * 0.25;
             let q = at + (n * a.cos() - dir * a.sin() * 0.6) * r * (1. - (a * 0.9).abs() * 0.25);
             let q = at + (q - at).rotate(Vec2::from_angle(-0.6));
-            draw_line(prev.x, prev.y, q.x, q.y, 4. * fade, WHITE.with_alpha(0.85 * fade));
+            draw_line(
+                prev.x,
+                prev.y,
+                q.x,
+                q.y,
+                4. * fade,
+                WHITE.with_alpha(0.85 * fade),
+            );
             prev = q;
         }
         for k in 0..4 {
