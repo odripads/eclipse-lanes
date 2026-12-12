@@ -324,7 +324,12 @@ pub fn unit(u: &Unit, time: f32, attack: f32, release: f32, cast: f32) -> bool {
         } else {
             return;
         };
-        let foot = a.cell * a.scale * vs * 0.24;
+        // footprint by unit kind, not atlas cell size (cells grow to fit big swings)
+        let foot = match u.kind {
+            Kind::Hero(_) => 24. * vs,
+            Kind::Melee | Kind::Ranged => 16. * vs,
+            Kind::Tower | Kind::Core => a.cell * a.scale * vs * 0.24,
+        };
         if dead.is_none() {
             ground(u, foot.max(14.), matches!(u.kind, Kind::Hero(_)));
         }
