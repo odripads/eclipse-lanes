@@ -1,0 +1,16 @@
+{
+  "name": "creep_dawn_melee",
+  "clips": [
+    {"name": "idle", "duration": 1.6, "loop": true, "release": null, "sprite_frames": 16, "sprite_fps": 10},
+    {"name": "run", "duration": 0.75, "loop": true, "release": null, "sprite_frames": 12, "sprite_fps": 16},
+    {"name": "attack", "duration": 0.85, "loop": false, "release": 0.45, "sprite_frames": 18, "sprite_fps": 20},
+    {"name": "cast", "duration": 0.8125, "loop": false, "release": 0.4375, "sprite_frames": 14, "sprite_fps": 16},
+    {"name": "death", "duration": 0.7857143, "loop": false, "release": null, "sprite_frames": 12, "sprite_fps": 14}
+  ],
+  "height": 1.4,
+  "scale": 1.000114,
+  "triangles": 3594,
+  "bones": 26,
+  "materials": ["body", "team"],
+  "team_default": [0.1215686, 0.7215686, 0.6784314]
+}
