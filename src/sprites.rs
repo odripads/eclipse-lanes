@@ -214,6 +214,16 @@ fn track(u: &Unit) -> (bool, f32, Option<f32>) {
     })
 }
 
+/// On-screen size multiplier per unit kind. Classic lane combat reads best when a hero stands
+/// about a third of a ranged attack tall, and creeps a little smaller.
+pub fn visual_scale(kind: Kind) -> f32 {
+    match kind {
+        Kind::Hero(_) => 1.6,
+        Kind::Melee | Kind::Ranged => 1.3,
+        Kind::Tower | Kind::Core => 1.,
+    }
+}
+
 pub fn atlas_name(u: &Unit) -> String {
     let side = if u.team == 0 { "dawn" } else { "dusk" };
     match u.kind {
@@ -273,6 +283,7 @@ pub fn unit(u: &Unit, time: f32, attack: f32, release: f32, cast: f32) -> bool {
     if dead.is_some_and(|t| t > 2.5) && !structure {
         return true;
     }
+    let vs = visual_scale(u.kind);
     with_atlas(&name, |a| {
         let pick = |n: &str| a.anims.get(n).or_else(|| a.anims.get("idle"));
         let frame = if let Some(t) = dead {
@@ -287,13 +298,13 @@ pub fn unit(u: &Unit, time: f32, attack: f32, release: f32, cast: f32) -> bool {
         } else if moving && a.anims.contains_key("run") {
             let an = &a.anims["run"];
             // Advance by distance so feet don't slide: ~330 units/s at the baked fps.
-            a.frame_at(an, walked / 330.)
+            a.frame_at(an, walked / (330. * vs))
         } else if let Some(an) = pick("idle") {
             a.frame_at(an, time + u.id as f32 * 0.37)
         } else {
             return;
         };
-        let foot = a.cell * a.scale * 0.24;
+        let foot = a.cell * a.scale * vs * 0.24;
         if dead.is_none() {
             ground(u, foot.max(14.), matches!(u.kind, Kind::Hero(_)));
         }
@@ -308,7 +319,7 @@ pub fn unit(u: &Unit, time: f32, attack: f32, release: f32, cast: f32) -> bool {
             frame,
             direction8(u.facing),
             u.pos,
-            1.,
+            vs,
             WHITE.with_alpha(fade),
         );
     })
@@ -333,15 +344,16 @@ pub fn prop(name: &str, at: Vec2, variant: usize, size: f32) -> bool {
 
 fn legacy_hero(u: &Unit, hero: usize, time: f32, attack: f32) {
     let (moving, walked, _) = track(u);
+    let vs = visual_scale(u.kind);
     let frame = if attack >= 0.0 {
         14 + 2 + ((attack * 8.0) as usize).min(7)
     } else if moving {
-        4 + ((walked / 17.0) as usize) % 10
+        4 + ((walked / (17.0 * vs)) as usize) % 10
     } else {
         ((time * 5.0 + u.id as f32 * 0.37) as usize) % 4
     };
-    ground(u, 24., true);
-    let size = 150.;
+    ground(u, 24. * vs, true);
+    let size = 150. * vs;
     LEGACY.with(|t| {
         let src = Rect::new(
             (frame % 12) as f32 * 160.,

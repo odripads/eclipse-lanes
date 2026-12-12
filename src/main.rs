@@ -5,6 +5,7 @@ use eclipse_lanes::{
 };
 use macroquad::prelude::*;
 mod art;
+mod fx;
 mod hud;
 mod sound;
 mod sprites;
@@ -73,6 +74,8 @@ struct Match {
     /// Sim time of each unit's latest spell cast (for the cast animation).
     cast_at: Vec<f32>,
     cast_seen: u64,
+    /// Recent basic-attack impacts: (time, where, direction of the blow, melee).
+    sparks: Vec<(f32, Vec2, Vec2, bool)>,
 }
 impl Match {
     fn new(hero: usize, practice: bool) -> Self {
@@ -83,8 +86,8 @@ impl Match {
             hero,
             cam: vec2(705., 2920.),
             follow: true,
-            zoom: 1.24,
-            zoom_goal: 1.24,
+            zoom: 1.12,
+            zoom_goal: 1.12,
             previous: None,
             edge_time: 0.,
             warning: false,
@@ -98,6 +101,7 @@ impl Match {
             hit: 0.,
             cast_at: Vec::new(),
             cast_seen: 0,
+            sparks: Vec::new(),
         }
     }
     fn toast(&mut self, s: &str) {
@@ -326,14 +330,26 @@ impl Match {
             }
         }
         a.react(&self.g, self.cam, 0);
+        let near = |p: Vec2| (p.x - self.cam.x).abs() < 1300. && (p.y - self.cam.y).abs() < 950.;
         for c in self.g.cues_since(self.cast_seen) {
-            if let sim::Cue::Cast { src, .. } = c.cue {
-                if self.cast_at.len() <= src {
-                    self.cast_at.resize(src + 1, f32::MIN);
+            match c.cue {
+                sim::Cue::Cast { src, .. } => {
+                    if self.cast_at.len() <= src {
+                        self.cast_at.resize(src + 1, f32::MIN);
+                    }
+                    self.cast_at[src] = c.time;
                 }
-                self.cast_at[src] = c.time;
+                sim::Cue::AttackHit { src, tgt } if near(c.pos) => {
+                    let (a, b) = (self.g.units[src].pos, self.g.units[tgt].pos);
+                    let melee = sim::attack_profile(self.g.units[src].kind).2 <= 0.;
+                    self.sparks
+                        .push((c.time, c.pos, (b - a).normalize_or(Vec2::X), melee));
+                }
+                _ => {}
             }
         }
+        let now = self.g.time;
+        self.sparks.retain(|s| now - s.0 < 0.3);
         self.cast_seen = self.g.inner.cue_seq;
         self.ping -= dt;
         self.hit -= dt;
@@ -422,18 +438,28 @@ impl Match {
                 draw_ellipse_lines(
                     v.pos.x,
                     v.pos.y + 1.,
-                    31.,
-                    13.,
+                    46.,
+                    19.,
                     0.,
                     2.,
                     GOLD.with_alpha(0.9),
                 );
             }
-            if !sprites::unit(v, g.time, g.attack_phase(i), 0.4, cast) {
+            if !sprites::unit(v, g.time, g.attack_phase(i), g.attack_release(i), cast) {
                 art::unit(v, g.time, v.id == u.id, g.attack_phase(i));
             }
         }
+        for p in &g.inner.projectiles {
+            fx::projectile(p, g.time);
+        }
+        for &(t0, at, dir, melee) in &self.sparks {
+            fx::impact(at, dir, melee, (g.time - t0) / 0.3);
+        }
         for e in &g.effects {
+            // Basic attacks are drawn as projectiles and impact sparks.
+            if e.kind == 0 && e.radius <= 0. {
+                continue;
+            }
             let t = (1. - e.life / e.duration).clamp(0., 1.);
             let p = e.from.lerp(e.to, t);
             let c = match e.kind {
@@ -466,10 +492,10 @@ impl Match {
                 continue;
             }
             let (w, h, y) = match v.kind {
-                Kind::Hero(_) => (76., 7., 86.),
+                Kind::Hero(_) => (76., 7., 138.),
                 Kind::Tower => (88., 8., 143.),
                 Kind::Core => (110., 9., 130.),
-                _ => (35., 4., 50.),
+                _ => (40., 5., 66.),
             };
             let p = v.pos - vec2(w / 2., y);
             bar(
@@ -592,7 +618,12 @@ async fn main() {
             if frame == 8 {
                 let s = game.as_mut().unwrap();
                 s.g.inner.autopilot = true;
-                for _ in 0..570 {
+                // ECLIPSE_SMOKE_STEPS picks the moment of the lane screenshot (30 steps = 1 s).
+                let steps = std::env::var("ECLIPSE_SMOKE_STEPS")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(1200);
+                for _ in 0..steps {
                     s.g.step(1. / 30.);
                 }
                 s.cam = s.g.units[0].pos;
