@@ -1,16 +1,21 @@
 class_name CameraRig
 extends Node3D
-## Classic RTS camera: fixed yaw, ~57° pitch, a narrow zoom band. Edge pan, arrow keys,
+## Classic RTS camera: fixed yaw, ~56° pitch, a narrow zoom band. Edge pan, arrow keys,
 ## middle-drag (or Shift + left drag), wheel zoom anchored at the cursor, Space to
 ## re-centre and follow the hero, minimap jumps, and a small trauma-based shake.
 ##
-## Framing: vertical FOV 40°, 26 m from the focus at zoom 1.0, so about 33 m of ground
-## (1650 sim units) spans the screen width at the focus: a 550 range is ~1/3 of it.
+## Framing, as in the classic lane-battle games: at the default zoom you see a full cast
+## range (650+ sim units) all round the hero, clear of the HUD, at 16:9 and 16:10.
+## Vertical FOV 50°, 33 m from the focus at zoom 1.0, pitch 53° (close) to 59° (far);
+## the hero follows 200 units north of the focus, so the deeper south side (which
+## perspective stretches) clears the bottom console. tools/probe.gd checks this.
 
-const FOV := 40.0
-const DIST := 26.0
+const FOV := 50.0
+const DIST := 33.0
 const ZMIN := 0.8
-const ZMAX := 1.3
+const ZMAX := 1.25
+## The follow focus sits this far south of the hero (sim units at zoom 1).
+const FOLLOW_OFFSET := 200.0
 const PAN_SPEED := 1350.0        # sim units per second at zoom 1
 const EDGE := 10.0               # px from the window border that pans
 
@@ -41,8 +46,17 @@ func shake(amount: float) -> void:
 	_trauma = minf(_trauma + amount, 1.0)
 
 func pitch() -> float:
-	# a touch steeper when zoomed out, flatter when close, as in classic RTS cameras
-	return deg_to_rad(lerpf(54.0, 60.0, inverse_lerp(ZMIN, ZMAX, zoom)))
+	return pitch_at(zoom)
+
+## A touch steeper when zoomed out, flatter when close, as in classic RTS cameras.
+static func pitch_at(z: float) -> float:
+	return deg_to_rad(lerpf(53.0, 59.0, inverse_lerp(ZMIN, ZMAX, z)))
+
+## The camera looking at `target` (metres) from the rig's distance and pitch at zoom `z`.
+static func view_at(target: Vector3, z: float) -> Transform3D:
+	var p := pitch_at(z)
+	var pos := target + Vector3(0, sin(p), cos(p)) * DIST * z
+	return Transform3D(Basis(), pos).looking_at(target, Vector3.UP)
 
 ## Ground point (metres) under a viewport position.
 func ground_at(screen: Vector2) -> Vector3:
@@ -125,23 +139,25 @@ func update(dt: float, hero: Vector2, hero_alive: bool, ui_blocks_edge: bool) ->
 func wheel(dir: float) -> void:
 	zoom_goal = clampf(zoom_goal - dir * 0.06, ZMIN, ZMAX)
 
-## The hero sits a little above screen centre so the bottom console never covers it.
+## The hero sits above screen centre so the bottom console never covers its south side.
 func _follow_point(hero: Vector2) -> Vector2:
-	return hero + Vector2(0, 110.0 * zoom)
+	return follow_point(hero, zoom)
+
+static func follow_point(hero: Vector2, z: float) -> Vector2:
+	return hero + Vector2(0, FOLLOW_OFFSET * z)
 
 func _clamp() -> void:
 	focus.x = clampf(focus.x, 420.0, Defs.SIZE - 420.0)
 	focus.y = clampf(focus.y, 260.0, Defs.SIZE + 120.0)
 
 func _place() -> void:
-	var p := pitch()
 	var target := Vector3(focus.x * Defs.S, _focus_h, focus.y * Defs.S)
-	var d := DIST * zoom
-	var pos := target + Vector3(0, sin(p), cos(p)) * d
+	var xf := view_at(target, zoom)
 	if _trauma > 0.0:
 		var s := _trauma * _trauma * 0.35
-		pos += Vector3(sin(_t * 47.0) * s, sin(_t * 61.0 + 1.3) * s * 0.6, cos(_t * 53.0) * s)
-	cam.global_transform = Transform3D(Basis(), pos).looking_at(target, Vector3.UP)
+		var pos := xf.origin + Vector3(sin(_t * 47.0) * s, sin(_t * 61.0 + 1.3) * s * 0.6, cos(_t * 53.0) * s)
+		xf = Transform3D(Basis(), pos).looking_at(target, Vector3.UP)
+	cam.global_transform = xf
 
 ## Ground footprint of the screen corners, in sim units (minimap frame).
 func frustum_quad() -> PackedVector2Array:

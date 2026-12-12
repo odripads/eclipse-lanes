@@ -71,9 +71,10 @@ const CHARACTER_SCALE := 1.25
 ## Forge characters are authored at true size and slimmer than the chunky placeholders, so
 ## they get a bigger boost to read at RTS camera distance, capped so the tall ones (Grothak
 ## 2.6 m) don't tower over the lane: total scale min(boost, cap / height). Veyra (1.76 m)
-## stands 3.0 m, a forge creep (1.4 m) 2.2 m.
-const FORGE_HERO_BOOST := 1.7
-const FORGE_HERO_CAP := 3.6
+## stands 3.3 m, a forge creep (1.4 m) 2.2 m: heroes clearly outsize creeps at the
+## default camera distance (33 m).
+const FORGE_HERO_BOOST := 1.85
+const FORGE_HERO_CAP := 3.9
 const FORGE_CREEP_BOOST := 1.6
 const FORGE_CREEP_CAP := 2.3
 

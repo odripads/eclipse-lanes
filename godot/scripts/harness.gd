@@ -167,7 +167,7 @@ func _shoot() -> void:
 	var b: Battle = await _new(int(args.get("hero", "0")), int(args.get("seed", "7")))
 	# base at the start: the Dawn plateau, fountain and core
 	_advance(b, 30 * 24)
-	_look(b, SimBridge.fountain(0).lerp(Vector2(2400, 2400), 0.18), 1.3)
+	_look(b, SimBridge.fountain(0).lerp(Vector2(2400, 2400), 0.18), 1.1)
 	await _wait(1.5)
 	await _snap("01_base")
 	# first lane clash, ~1:10
@@ -215,14 +215,14 @@ func _shoot() -> void:
 		for p: Vector2 in group:
 			sum += p
 		bc = mid.lerp(sum / group.size(), 0.7)
-	_look(b, bc, 0.9)
+	_look(b, bc, 0.85)
 	await _wait(1.2)
 	await _snap("10_midbridge")
 	# tower dive
 	if _until(b, func(bb): return _tower_on_hero(bb) >= 0, 900.0, 6):
 		var t := _tower_on_hero(b)
 		var tgt := int(b.cur[t * Defs.U_STRIDE + Defs.U_TGT])
-		_look(b, _pos(b, t).lerp(_pos(b, tgt), 0.5), 1.05)
+		_look(b, _pos(b, t).lerp(_pos(b, tgt), 0.5), 0.95)
 		await _wait(0.9)
 		await _snap("06_tower_dive")
 	# teamfight: hold out for six heroes, settle for four late in the game
@@ -236,7 +236,7 @@ func _shoot() -> void:
 		var c := Vector2.ZERO
 		for i in g:
 			c += _pos(b, i)
-		_look(b, c / g.size(), 1.15)
+		_look(b, c / g.size(), 1.0)
 		for k in 4:
 			await _wait(0.5)
 			var g2 := _heroes_fighting(b)
@@ -244,7 +244,7 @@ func _shoot() -> void:
 				c = Vector2.ZERO
 				for i in g2:
 					c += _pos(b, i)
-				_look(b, c / g2.size(), 1.15)
+				_look(b, c / g2.size(), 1.0)
 		await _snap("07_teamfight")
 	# assault on a base: a core under attack
 	var core_hit := func(bb: Battle) -> bool:
@@ -259,7 +259,7 @@ func _shoot() -> void:
 		for i in range(10, n):
 			var o := i * Defs.U_STRIDE
 			if int(b.cur[o + Defs.U_KIND]) == Defs.K_CORE and b.cur[o + Defs.U_HP] < b.cur[o + Defs.U_MHP] * 0.9:
-				_look(b, _pos(b, i).lerp(_hotspot(b), 0.4), 1.25)
+				_look(b, _pos(b, i).lerp(_hotspot(b), 0.4), 1.1)
 				break
 		await _wait(1.5)
 		await _snap("08_base_assault")
@@ -317,7 +317,7 @@ func _fps() -> void:
 		var c := Vector2.ZERO
 		for i in g:
 			c += _pos(b, i)
-		_look(b, c / g.size(), 1.15)
+		_look(b, c / g.size(), 1.0)
 		await _wait(1.0)
 		var tf := await _measure(6.0)
 		print("FPS teamfight %dx%d: avg %.1f fps (%.2f ms), 1%% low %.1f fps" % [size.x, size.y, tf["fps"], tf["ms"], tf["low1"]])
@@ -416,7 +416,7 @@ func _hitch() -> void:
 				for i in g:
 					c += _pos(b, i)
 				centre = c / g.size()
-				_look(b, centre, 1.15)
+				_look(b, centre, 1.0)
 			track.call()
 			# the jump spawns a whole board of views at once: let that settle unrecorded
 			await _wait(1.5)
