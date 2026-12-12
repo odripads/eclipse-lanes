@@ -272,7 +272,7 @@ pub fn unit(u: &Unit, time: f32, attack: f32, release: f32, cast: f32) -> bool {
     if !has(&name) {
         return match u.kind {
             Kind::Hero(h) if u.hp > 0. => {
-                legacy_hero(u, h.min(2), time, attack);
+                legacy_hero(u, h, time, attack);
                 true
             }
             _ => false,
@@ -342,7 +342,23 @@ pub fn prop(name: &str, at: Vec2, variant: usize, size: f32) -> bool {
 // 160px cells, 12 columns; frame k, direction d at column k % 12, row (k / 12) * 8 + d.
 // Frames: 0..4 idle, 4..14 run, 14..24 attack.
 
+/// Heroes without art of their own borrow the legacy body closest to their
+/// build (0 archer, 1 warrior, 2 mage) in their own colour and size.
+const LEGACY_LOOK: [(usize, [u8; 3], f32); 10] = [
+    (0, [255, 255, 255], 1.),
+    (1, [255, 255, 255], 1.),
+    (2, [255, 255, 255], 1.),
+    (1, [176, 160, 140], 1.15), // Grothak: stone
+    (1, [236, 136, 220], 0.92), // Sable: magenta
+    (2, [255, 156, 96], 0.96),  // Pyra: flame
+    (2, [150, 230, 128], 1.03), // Thorne: leaf
+    (1, [255, 108, 96], 1.1),   // Grimjaw: blood
+    (2, [126, 236, 214], 0.98), // Morwen: spectral
+    (0, [178, 150, 136], 1.12), // Brannoc: gunmetal
+];
+
 fn legacy_hero(u: &Unit, hero: usize, time: f32, attack: f32) {
+    let (body, [r, g, b], grow) = LEGACY_LOOK[hero.min(LEGACY_LOOK.len() - 1)];
     let (moving, walked, _) = track(u);
     let vs = visual_scale(u.kind);
     let frame = if attack >= 0.0 {
@@ -353,7 +369,7 @@ fn legacy_hero(u: &Unit, hero: usize, time: f32, attack: f32) {
         ((time * 5.0 + u.id as f32 * 0.37) as usize) % 4
     };
     ground(u, 24. * vs, true);
-    let size = 150. * vs;
+    let size = 150. * vs * grow;
     LEGACY.with(|t| {
         let src = Rect::new(
             (frame % 12) as f32 * 160.,
@@ -362,10 +378,10 @@ fn legacy_hero(u: &Unit, hero: usize, time: f32, attack: f32) {
             160.,
         );
         draw_texture_ex(
-            &t[hero],
+            &t[body],
             u.pos.x - size * 0.5,
             u.pos.y - size * 0.72,
-            WHITE,
+            Color::from_rgba(r, g, b, 255),
             DrawTextureParams {
                 dest_size: Some(vec2(size, size)),
                 source: Some(src),

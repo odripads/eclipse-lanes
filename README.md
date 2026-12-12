@@ -1,6 +1,6 @@
 # Eclipse · The Sundered Vale
 
-A small offline 5v5 MOBA built in Rust and Macroquad. Pick a champion, join four bots on Dawn, and push through Dusk's defenses. A match lasts roughly ten minutes in bot simulations.
+A small offline 5v5 MOBA built in Rust and Macroquad. Pick one of ten champions, join four bots on Dawn, and push through Dusk's defenses. Every match fields all ten champions, each exactly once. A match lasts about 17 minutes (10 to 27) in bot simulations.
 
 ![Veyra in the middle lane](docs/midlane.png)
 
@@ -8,17 +8,24 @@ A small offline 5v5 MOBA built in Rust and Macroquad. Pick a champion, join four
 
 **Practice** is selected by default. It runs at 82% speed and reduces incoming combat damage to your hero by 40%. Enemy fountain damage is halved. Select **Change mode** for Standard at full speed.
 
-Choose **Veyra** and press **Enter**. Your base is in the southwest. Wait for the first wave at eight seconds, then follow it up the diagonal lane. Press **A** over the ground ahead to advance and attack nearby enemies. Aim **Q** through a line of minions, use **W** for speed, and save **E** to escape. **R** unlocks at level six.
+Choose **Veyra** (click a card or press 1–9, 0) and press **Enter**. Your base is in the southwest. Wait for the first wave at eight seconds, then follow it up the diagonal lane. Press **A** over the ground ahead to advance and attack nearby enemies. Aim **Q** through a line of minions, use **W** for speed, and save **E** to escape. **R** unlocks at level six.
 
-Break both towers in one lane to expose the enemy core. Gold diamonds mark protected buildings. Stay behind your minions near towers and avoid the red fountain circle. Destroy the core to win. A red targeting line and alert sound warn you before a tower fires. Move out of range to break its lock. If you die, the recap lists the final hit and the largest sources of damage in the last eight seconds. Kill credit can go to a champion who helped the tower.
+Break both towers in one lane to expose the enemy core. Gold diamonds mark protected buildings. Stay behind your minions near towers and out of the inner fountain ring at the enemy base, which burns heroes. Destroy the core to win. A red targeting line and alert sound warn you before a tower fires. Move out of range to break its lock. If you die, the recap lists the final hit and the largest sources of damage in the last eight seconds. Kill credit can go to a champion who helped the tower.
 
-| Champion | Q | W | E | R |
-| --- | --- | --- | --- | --- |
-| Veyra · marksman | Piercing Arrow | Gale Step | Vault | Sky Barrage |
-| Mordren · vanguard | Crescent Cleave | Bulwark | Charge | Earthsplitter |
-| Aethra · arcanist | Frost Lance | Mending Light | Blink | Starfall |
+| Key | Champion | Q | W | E | R |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Veyra · marksman | Piercing Arrow | Gale Step | Vault | Sky Barrage (channel) |
+| 2 | Mordren · vanguard | Crescent Cleave | Bulwark | Charge | Earthsplitter |
+| 3 | Aethra · arcanist | Frost Lance | Mending Light | Blink | Starfall |
+| 4 | Grothak · initiator | Boulder Toss | Granite Skin | Tremor | Avalanche |
+| 5 | Sable · assassin | Shadow Step | Smoke Veil (invisibility) | Venom Edge | Death Mark |
+| 6 | Pyra · nuker | Fireball | Ignite | Flame Dash | Inferno |
+| 7 | Thorne · warden | Entangle | Wild Growth | Grove Sentinel (summon) | Wrath of the Grove |
+| 8 | Grimjaw · berserker | Whirlwind | Blood Rage | Leap | Rampage |
+| 9 | Morwen · hexer | Soul Drain | Hex | Grave Chill | Wraith Swarm |
+| 0 | Brannoc · artillery | Scatter Shot (knockback) | Clockwork Grenade | Rocket Boots | Big Bertha |
 
-Hover a spell to see its effect, mana cost and cooldown. Earn gold from last hits, kills, assists, towers and passive income. You share experience with nearby allies. Buy up to six upgrades at home or while waiting to respawn.
+The kits use stuns, roots, silences, slows, knockback, invisibility, a summon, damage over time, lifesteal, channels, auras, delayed strikes and map-wide artillery. Your active effects show as chips above your portrait, and rings and icons mark them on every unit. [docs/heroes.md](docs/heroes.md) lists every number. Hover a spell to see its effect, mana cost and cooldown. Earn gold from last hits, kills, assists, towers and passive income. You share experience with nearby allies. Buy up to six upgrades at home or while waiting to respawn.
 
 ## Controls
 
@@ -27,6 +34,7 @@ Hover a spell to see its effect, mana cost and cooldown. Earn gold from last hit
 | Left or right click on battlefield | Move or focus an enemy |
 | A / S | Attack-move toward cursor / stop moving |
 | Q W E R | Quick-cast at cursor or activate a self ability |
+| Ctrl + Q W E R or click + | Learn a skill rank |
 | H | Walk back to your fountain to heal |
 | B then 1–6 | Open the shop and buy an upgrade |
 | Minimap | Left click to look, right click to order |
@@ -36,6 +44,7 @@ Hover a spell to see its effect, mana cost and cooldown. Earn gold from last hit
 | Scroll / hold left Option or Alt | Zoom / display attack range |
 | Hold Tab | Scoreboard |
 | M / F | Mute / fullscreen |
+| 1–9, 0 | Pick a champion on the select screen |
 | Esc | Close shop, pause a match or quit from champion select |
 
 ## Build and play
@@ -52,7 +61,7 @@ On macOS, `sh scripts/package-mac.sh` creates a locally signed app and ZIP under
 
 ## Scope
 
-Version 0.1 has three lanes, three champion kits, six stackable items, full map visibility and rule-based bots. Both teams can field multiple copies of a champion. Scenery is decorative. Online play, fog of war, collision with scenery and jungle camps are future work.
+Version 0.1 has three lanes, ten champion kits, six stackable items, full map visibility (apart from invisible champions) and rule-based bots that play every kit. Each match deals all ten champions, so no champion appears twice. Veyra, Mordren and Aethra have their own sprites and portraits. The other seven use a tinted stand-in body and an emblem portrait until their art is ready. Scenery is decorative. Online play, fog of war, collision with scenery and jungle camps are future work.
 
 The simulation runs at 30 ticks per second independently of the renderer. Units are pre-rendered 3D sprites. Sound effects, the announcer and the music were generated for the game with ElevenLabs (see [assets/sfx](assets/sfx/README.md)). See [Contributing](CONTRIBUTING.md) for the code guide and test commands.
 
