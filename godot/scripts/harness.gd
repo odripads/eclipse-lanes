@@ -453,7 +453,7 @@ func _hitch() -> void:
 		for l in lines:
 			f.store_line(l)
 		f.store_line("")
-		f.store_line("frame, game clock, frame time, process and render CPU of the previous frame, GPU, sim ticks, views spawned, models instantiated, cues, node delta, pipeline compiles | script ms by section (>= 1 ms)")
+		f.store_line("frame, game clock, frame time, main-thread CPU time in the frame, process and render CPU of the previous frame, GPU, sim ticks, views spawned, models instantiated, cues, node delta, pipeline compiles | script ms by section, wall/CPU (>= 1 ms wall)")
 		for r in runs:
 			f.store_line("-- %s" % r[0])
 			for s in r[1]["spikes"]:
@@ -470,7 +470,14 @@ func _record(b: Battle, seconds: float, track: Callable) -> Dictionary:
 	var causes := {}
 	# worst time per script section over the whole run, and frames with any section > 4 ms
 	var section_max := {}
+	var cpu_max := {}
 	var over4 := 0
+	var over4_cpu := 0
+	# frames over 33 ms whose main thread ran on a CPU for under 60% of the frame, with
+	# the GPU under 25 ms: the OS parked the thread (machine load), not the game's work
+	var preempted := 0
+	var has_cpu := Perf.has_cpu()
+	var cpu_prev := SimBridge.thread_cpu_usec()
 	var clock0 := b.bridge.time()
 	var start := Time.get_ticks_usec()
 	var t_prev := start
@@ -482,6 +489,9 @@ func _record(b: Battle, seconds: float, track: Callable) -> Dictionary:
 		var now := Time.get_ticks_usec()
 		var ms := (now - t_prev) / 1000.0
 		t_prev = now
+		var cpu_now := SimBridge.thread_cpu_usec()
+		var cpu_ms := (cpu_now - cpu_prev) / 1000.0
+		cpu_prev = cpu_now
 		var p := Perf.take()
 		var pc := _pipelines()
 		var nodes := int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
@@ -499,14 +509,25 @@ func _record(b: Battle, seconds: float, track: Callable) -> Dictionary:
 		if track.is_valid() and frames.size() % 15 == 0:
 			track.call()
 		var us: Dictionary = p["usec"]
+		var cu: Dictionary = p["cpu"]
 		var heavy := false
+		var heavy_cpu := false
 		for k: String in us:
 			var v := int(us[k])
+			var c := int(cu.get(k, 0))
 			if v > int(section_max.get(k, 0)):
 				section_max[k] = v
+			if c > int(cpu_max.get(k, 0)):
+				cpu_max[k] = c
 			# top-level script sections (the sim tick is Rust, sub-sections hold a "/" or ":")
-			heavy = heavy or (v > 4000 and k != "sim" and not ("/" in k or ":" in k))
+			var top := k != "sim" and not ("/" in k or ":" in k)
+			heavy = heavy or (top and v > 4000)
+			heavy_cpu = heavy_cpu or (top and c > 4000)
 		over4 += int(heavy)
+		over4_cpu += int(heavy_cpu)
+		var gpu_now := RenderingServer.viewport_get_measured_render_time_gpu(vp_rid)
+		var parked := has_cpu and ms > 33.3 and cpu_ms < ms * 0.6 and gpu_now < 25.0
+		preempted += int(parked)
 		if ms > 25.0 or heavy:
 			var parts := []
 			var script_us := 0
@@ -517,12 +538,12 @@ func _record(b: Battle, seconds: float, track: Callable) -> Dictionary:
 			for k: String in keys:
 				var v := int(us[k])
 				if v >= 1000:
-					parts.append("%s %.1f" % [k, v / 1000.0])
+					parts.append("%s %.1f/%.1f" % [k, v / 1000.0, int(cu.get(k, 0)) / 1000.0])
 			var gpu := RenderingServer.viewport_get_measured_render_time_gpu(vp_rid)
 			var rcpu := RenderingServer.viewport_get_measured_render_time_cpu(vp_rid) + RenderingServer.get_frame_setup_time_cpu()
 			var proc := Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0
-			spikes.append("%6d  %s  %6.1f ms  process %5.1f  render-cpu %5.1f  gpu %5.1f  draws %4d  prims %4dk  ticks %d  views %2d  models %2d  cues %3d  nodes %+4d  pipelines %+d %s | %s" % [
-				frames.size(), Defs.clock(b.bridge.time()), ms, proc, rcpu, gpu,
+			spikes.append("%6d  %s  %6.1f ms  main-thread cpu %5.1f  process %5.1f  render-cpu %5.1f  gpu %5.1f  draws %4d  prims %4dk  ticks %d  views %2d  models %2d  cues %3d  nodes %+4d  pipelines %+d %s | %s" % [
+				frames.size(), Defs.clock(b.bridge.time()), ms, cpu_ms, proc, rcpu, gpu,
 				Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
 				Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME) / 1000,
 				p["ticks"], p["views"], p["models"], p["cues"],
@@ -532,12 +553,14 @@ func _record(b: Battle, seconds: float, track: Callable) -> Dictionary:
 			if int(p["models"]) > 0: tags.append("model instantiate")
 			if int(p["ticks"]) > 2: tags.append("sim catch-up")
 			if script_us > 8000: tags.append("script > 8 ms")
+			if parked: tags.append("OS preemption")
 			if tags.is_empty(): tags.append("other (render/OS)")
 			for t in tags:
 				causes[t] = int(causes.get(t, 0)) + 1
 	return {"frames": frames, "spikes": spikes, "causes": causes, "clock0": clock0,
 		"clock1": b.bridge.time(), "seconds": (Time.get_ticks_usec() - start) / 1000000.0,
-		"section_max": section_max, "over4": over4}
+		"section_max": section_max, "over4": over4, "cpu_max": cpu_max, "over4_cpu": over4_cpu,
+		"preempted": preempted, "has_cpu": has_cpu}
 
 func _hitch_summary(label: String, r: Dictionary) -> Array[String]:
 	var frames: PackedFloat32Array = r["frames"]
@@ -556,6 +579,8 @@ func _hitch_summary(label: String, r: Dictionary) -> Array[String]:
 	lines.append("HITCH %s frame ms: p50 %.1f  p90 %.1f  p99 %.1f  max %.1f  avg fps %.1f" % [label, _pct(sorted, 0.5), _pct(sorted, 0.9),
 		_pct(sorted, 0.99), sorted[sorted.size() - 1] if not sorted.is_empty() else 0.0, frames.size() / maxf(total_s, 0.001)])
 	lines.append("HITCH %s frames over 33 ms: %d, over 20 ms: %d" % [label, over33, over20])
+	if r["has_cpu"]:
+		lines.append("HITCH %s frames over 33 ms with the main thread parked by the OS (on a CPU under 60%% of the frame, GPU under 25 ms): %d" % [label, r["preempted"]])
 	var cl := []
 	var causes: Dictionary = r["causes"]
 	for k in causes:
@@ -565,7 +590,13 @@ func _hitch_summary(label: String, r: Dictionary) -> Array[String]:
 	var top := []
 	for k: String in ["sim", "cues", "units", "fx", "hud", "bars"]:
 		top.append("%s %.1f" % [k, int(smax.get(k, 0)) / 1000.0])
-	lines.append("HITCH %s worst ms per section in any frame: %s; frames with a script section over 4 ms: %d" % [label, ", ".join(top), r["over4"]])
+	lines.append("HITCH %s worst ms per section in any frame (wall): %s; frames with a script section over 4 ms: %d" % [label, ", ".join(top), r["over4"]])
+	if r["has_cpu"]:
+		var cmax: Dictionary = r["cpu_max"]
+		var ctop := []
+		for k: String in ["sim", "cues", "units", "fx", "hud", "bars"]:
+			ctop.append("%s %.1f" % [k, int(cmax.get(k, 0)) / 1000.0])
+		lines.append("HITCH %s worst ms per section in any frame (main-thread CPU): %s; frames with a script section over 4 ms of CPU: %d" % [label, ", ".join(ctop), r["over4_cpu"]])
 	var subs := []
 	var keys := smax.keys()
 	keys.sort_custom(func(a, b): return int(smax[a]) > int(smax[b]))

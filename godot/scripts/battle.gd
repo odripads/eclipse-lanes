@@ -175,7 +175,7 @@ func _frame(dt: float) -> void:
 	if running:
 		acc += (fixed_step if fixed_step > 0.0 else dt * time_scale * (0.82 if bridge.practice() else 1.0))
 		var steps := 0
-		var ts := Time.get_ticks_usec()
+		var ts := Perf.start()
 		while acc >= TICK and bridge.winner() < 0:
 			prev = cur
 			bridge.tick()
@@ -187,18 +187,18 @@ func _frame(dt: float) -> void:
 				break
 		proj = bridge.projectiles()
 		Perf.ticks += steps
-		Perf.add("sim", Time.get_ticks_usec() - ts)
+		Perf.add_since("sim", ts)
 	var alpha := clampf(acc / TICK, 0.0, 1.0)
 	stats = bridge.hero_state(0)
-	var tc := Time.get_ticks_usec()
+	var tc := Perf.start()
 	_handle_cues(bridge.take_cues())
 	_handle_spawned(bridge.take_spawned())
-	Perf.add("cues", Time.get_ticks_usec() - tc)
+	Perf.add_since("cues", tc)
 	var udt := dt if running else 0.0
 	units.hovered = _hover_index()
-	var tu := Time.get_ticks_usec()
+	var tu := Perf.start()
 	units.update(prev, cur, alpha, udt)
-	Perf.add("units", Time.get_ticks_usec() - tu)
+	Perf.add_since("units", tu)
 	var alive := me_alive()
 	if alive and not _was_alive:
 		rig.follow = true
@@ -211,9 +211,9 @@ func _frame(dt: float) -> void:
 		audio.ui("alarm")
 	last_lock = lock
 	var show_range := Input.is_key_pressed(KEY_ALT) and input_enabled
-	var tf := Time.get_ticks_usec()
+	var tf := Perf.start()
 	fx.update(udt, proj, alpha, cur, bridge, show_range)
-	Perf.add("fx", Time.get_ticks_usec() - tf)
+	Perf.add_since("fx", tf)
 	_update_aim()
 	_update_cursor()
 	if audio:
@@ -539,9 +539,9 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 				if x == 3:
 					rig.shake(0.35)
 	if audio:
-		var ta := Time.get_ticks_usec()
+		var ta := Perf.start()
 		audio.react(c, cur)
-		Perf.add("cues/audio", Time.get_ticks_usec() - ta)
+		Perf.add_since("cues/audio", ta)
 		var wave := bridge.wave()
 		if _wave_seen == 0 and wave > 0:
 			audio.wave_started()
@@ -574,10 +574,10 @@ func _handle_spawned(s: PackedFloat32Array) -> void:
 	var n := s.size() / Defs.E_STRIDE
 	for k in n:
 		var b := k * Defs.E_STRIDE
-		var t0 := Time.get_ticks_usec()
+		var t0 := Perf.start()
 		fx.spell(int(s[b]), int(s[b + 1]), Vector2(s[b + 2], s[b + 3]), Vector2(s[b + 4], s[b + 5]),
 			s[b + 6], s[b + 8], int(s[b + 9]), int(s[b + 10]))
-		Perf.add("cues/spell%d" % int(s[b]), Time.get_ticks_usec() - t0)
+		Perf.add_since("cues/spell%d" % int(s[b]), t0)
 
 func _hero_name(i: int) -> String:
 	if i < 0 or i >= 10:

@@ -489,11 +489,11 @@ func _status_visuals(dt: float) -> void:
 ## Show or hide one status look, building it the first time it shows.
 func _status(key: String, on: bool) -> void:
 	if on and not status.has(key):
-		var t0 := Time.get_ticks_usec()
+		var t0 := Perf.start()
 		var n := _make_status(key)
 		add_child(n)
 		status[key] = n
-		Perf.add("units/status:" + key, Time.get_ticks_usec() - t0)
+		Perf.add_since("units/status:" + key, t0)
 	if status.has(key):
 		var n: Node3D = status[key]
 		if n.visible != on:

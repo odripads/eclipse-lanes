@@ -495,19 +495,18 @@ func clear_transient() -> void:
 # ------------------------------------------------------------------ per frame
 
 func update(dt: float, proj: PackedFloat32Array, alpha: float, cur: PackedFloat32Array, bridge: SimBridge, show_range: bool) -> void:
-	var t0 := Time.get_ticks_usec()
+	var t := Perf.start()
 	_draw_projectiles(proj, alpha)
-	var t1 := Time.get_ticks_usec()
-	Perf.add("fx/projectiles", t1 - t0)
+	Perf.add_since("fx/projectiles", t)
+	t = Perf.start()
 	_draw_zones(bridge.zones(), cur, alpha, dt)
-	var t2 := Time.get_ticks_usec()
-	Perf.add("fx/zones", t2 - t1)
+	Perf.add_since("fx/zones", t)
+	t = Perf.start()
 	_draw_missiles(bridge.missiles(), alpha, dt)
-	var t3 := Time.get_ticks_usec()
-	Perf.add("fx/missiles", t3 - t2)
+	Perf.add_since("fx/missiles", t)
+	t = Perf.start()
 	_tick_live(dt)
-	var t4 := Time.get_ticks_usec()
-	Perf.add("fx/live", t4 - t3)
+	Perf.add_since("fx/live", t)
 	_draw_lock(cur, bridge)
 	_draw_ranges(cur, show_range)
 	_click_t += dt
@@ -637,13 +636,13 @@ func _draw_projectiles(proj: PackedFloat32Array, alpha: float) -> void:
 				idx = c
 				break
 		if idx < 0:
-			var t0 := Time.get_ticks_usec()
+			var t0 := Perf.start()
 			_proj_nodes.append(_make_proj(LOOKS[look]))
 			_proj_look.append(look)
 			_proj_stamp.append(0)
 			_proj_col.append(Color(-1, -1, -1))
 			idx = _proj_nodes.size() - 1
-			Perf.add("new:projectile", Time.get_ticks_usec() - t0)
+			Perf.add_since("new:projectile", t0)
 		_proj_stamp[idx] = frame
 		var node := _proj_nodes[idx]
 		node.visible = true
@@ -1177,9 +1176,9 @@ func _draw_zones(z: PackedFloat32Array, cur: PackedFloat32Array, alpha: float, d
 		var key := _zone_key(z, b)
 		var kind := int(z[b + 6])
 		if not _zones.has(key):
-			var t0 := Time.get_ticks_usec()
+			var t0 := Perf.start()
 			_zones[key] = {"node": _make_zone(z, b), "kind": kind, "seen": true, "t": 0.0}
-			Perf.add("new:zone%d" % kind, Time.get_ticks_usec() - t0)
+			Perf.add_since("new:zone%d" % kind, t0)
 		var e: Dictionary = _zones[key]
 		e["seen"] = true
 		e["t"] += dt
@@ -1331,9 +1330,9 @@ func _draw_missiles(m: PackedFloat32Array, alpha: float, dt: float) -> void:
 		var dir := (to - pos).normalized()
 		var draw := pos - dir * m[b + 8] * Defs.TICK * (1.0 - alpha)
 		if not _missiles.has(key):
-			var t0 := Time.get_ticks_usec()
+			var t0 := Perf.start()
 			_missiles[key] = {"node": _make_missile(int(m[b + 5]), int(m[b + 6]), int(m[b + 7])), "first": pos.distance_to(to) + 1.0, "seen": true}
-			Perf.add("new:missile%d" % int(m[b + 5]), Time.get_ticks_usec() - t0)
+			Perf.add_since("new:missile%d" % int(m[b + 5]), t0)
 		var e: Dictionary = _missiles[key]
 		e["seen"] = true
 		var node: Node3D = e["node"]

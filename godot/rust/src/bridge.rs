@@ -752,6 +752,33 @@ impl SimBridge {
         }
         a
     }
+    /// CPU time the calling thread has used, in microseconds (-1 where unsupported). The
+    /// hitch recorder compares it with wall time to tell script work from OS preemption.
+    #[func]
+    fn thread_cpu_usec() -> i64 {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            #[repr(C)]
+            struct Timespec {
+                sec: i64,
+                nsec: i64,
+            }
+            extern "C" {
+                fn clock_gettime(clock: i32, tp: *mut Timespec) -> i32;
+            }
+            #[cfg(target_os = "macos")]
+            const THREAD_CPU: i32 = 16; // CLOCK_THREAD_CPUTIME_ID
+            #[cfg(target_os = "linux")]
+            const THREAD_CPU: i32 = 3;
+            let mut t = Timespec { sec: 0, nsec: 0 };
+            // SAFETY: clock_gettime only writes the timespec we pass.
+            if unsafe { clock_gettime(THREAD_CPU, &mut t) } == 0 {
+                return t.sec * 1_000_000 + t.nsec / 1000;
+            }
+        }
+        -1
+    }
+
     #[func]
     fn fountain(team: i64) -> Vector2 {
         let p = sim::fountain(team.clamp(0, 1) as usize);

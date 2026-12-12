@@ -13,6 +13,9 @@ var _pool := {}
 ## Creep views kept parked per kind and team; a frame tops a short pool up by one view.
 const POOL_PREWARM := {Defs.K_MELEE: 30, Defs.K_RANGED: 20}
 const POOL_LOW := 8
+## Spawning views stops for the frame once it has taken this long (µs); the rest of a
+## wave gets its views over the next frame or two. Heroes are never held back.
+const SPAWN_BUDGET_US := 1500
 
 ## Build parked creep views up front (match load), so waves never instantiate models.
 func prewarm() -> void:
@@ -62,29 +65,31 @@ func _take(cur: PackedFloat32Array, i: int, b: int) -> UnitView:
 	v.reuse(i, cur, b)
 	return v
 
-## Keep every pool above POOL_LOW, one new view per frame at most.
+## Keep every pool above POOL_LOW, one new view per frame at most (and only in frames
+## that spawned no views).
 func _refill() -> void:
 	for key: String in _pool:
 		if (_pool[key] as Array).size() < POOL_LOW:
 			var parts := key.split("|")
-			var t0 := Time.get_ticks_usec()
+			var t0 := Perf.start()
 			_park(_make_parked(int(parts[0]), int(parts[1])))
-			Perf.add("units/spawn", Time.get_ticks_usec() - t0)
+			Perf.add_since("units/spawn", t0)
 			return
 
 func update(prev: PackedFloat32Array, cur: PackedFloat32Array, alpha: float, dt: float) -> void:
 	var st := Defs.U_STRIDE
 	var n := cur.size() / st
 	by_index.resize(n)
+	var spawn_us := 0
 	for i in n:
 		var b := i * st
 		var id := int(cur[b + Defs.U_ID])
 		var v: UnitView = views.get(id)
 		if v == null:
-			if cur[b + Defs.U_HP] <= 0.0 or _gone.has(id):
+			if cur[b + Defs.U_HP] <= 0.0 or _gone.has(id) or (i >= 10 and spawn_us >= SPAWN_BUDGET_US):
 				by_index[i] = null
 				continue
-			var t0 := Time.get_ticks_usec()
+			var t0 := Perf.start()
 			v = _take(cur, i, b)
 			if v == null:
 				v = UnitView.new()
@@ -92,7 +97,8 @@ func update(prev: PackedFloat32Array, cur: PackedFloat32Array, alpha: float, dt:
 				v.setup(world, i, cur, b, i == 0)
 			views[id] = v
 			Perf.views += 1
-			Perf.add("units/spawn", Time.get_ticks_usec() - t0)
+			spawn_us += Perf.since(t0)
+			Perf.add_since("units/spawn", t0)
 		by_index[i] = v
 		var cp := Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y])
 		var pp := cp
@@ -115,7 +121,8 @@ func update(prev: PackedFloat32Array, cur: PackedFloat32Array, alpha: float, dt:
 				_park(v)
 			else:
 				v.queue_free()
-	_refill()
+	if spawn_us == 0:
+		_refill()
 
 static func _pool_key_of(v: UnitView) -> String:
 	if (v.kind != Defs.K_MELEE and v.kind != Defs.K_RANGED) or v.summon:

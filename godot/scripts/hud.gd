@@ -258,10 +258,10 @@ func _process(dt: float) -> void:
 var cpu_ms := 0.0
 
 func _draw_all() -> void:
-	var t0 := Time.get_ticks_usec()
+	var t0 := Perf.start()
 	_draw_hud()
-	cpu_ms = lerpf(cpu_ms, (Time.get_ticks_usec() - t0) / 1000.0, 0.05)
-	Perf.add("hud", Time.get_ticks_usec() - t0)
+	Perf.add_since("hud", t0)
+	cpu_ms = lerpf(cpu_ms, Perf.since(t0) / 1000.0, 0.05)
 
 func _draw_hud() -> void:
 	if battle == null or battle.stats.is_empty():
