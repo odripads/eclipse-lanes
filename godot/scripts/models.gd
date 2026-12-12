@@ -252,6 +252,16 @@ static func dress(root: Node3D, name: String, team: int) -> void:
 					var bm := fm as BaseMaterial3D
 					if is_team:
 						bm.albedo_color = FORGE_TEAM[team]
+					if name == "core_dusk":
+						bm.albedo_color = FORGE_TEAM[team].lightened(0.12) if is_team else Color(1.32, 1.25, 1.3)
+						bm.rim_enabled = true
+						bm.rim = 0.6
+						bm.rim_tint = 0.5
+						bm.metallic = minf(bm.metallic, 0.3)
+						if is_team:
+							bm.emission_enabled = true
+							bm.emission = FORGE_TEAM[team].lightened(0.1)
+							bm.emission_energy_multiplier = 1.6
 					if not s["structure"]:
 						# the forge paints for its own sprite lighting: lift characters a
 						# little and rim them so they separate from the ground from above
