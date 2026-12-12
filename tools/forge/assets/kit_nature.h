@@ -508,16 +508,16 @@ inline D treeCrown(v3 p, const TreeMats& m, TreeKind kind) {
         for (int j = 0; j < 3; j++) {
             float a = j * 2.4f + i;
             v3 off{radii.x * 0.35f * std::cos(a), radii.y * 0.25f * (j - 1), radii.z * 0.35f * std::sin(a)};
-            float clump = ellipsoid(p - c - off, radii * (j == 0 ? 0.9f : 0.75f));
+            float clump = ellipsoid(p - c - off, radii * (j == 0 ? 0.78f : 0.66f));
             r = SU(r, clump, j == 1 ? m.leaf3 : leafMat, 0.075f);
         }
-        int leaves = kind == TreeKind::Dusk ? 5 : 8;
+        int leaves = kind == TreeKind::Dusk ? 6 : 10;
         for (int j = 0; j < leaves; j++) {
             float a = j * 2.39996f + i * 0.7f;
             float yy = -0.35f + 0.7f * ((j + 0.5f) / leaves);
             v3 dir{std::cos(a) * std::sqrt(1 - yy * yy), yy, std::sin(a) * std::sqrt(1 - yy * yy)};
-            v3 at = c + v3(dir.x * radii.x, dir.y * radii.y, dir.z * radii.z) * 0.85f;
-            float len = kind == TreeKind::Birch ? 0.24f : 0.32f;
+            v3 at = c + v3(dir.x * radii.x, dir.y * radii.y, dir.z * radii.z) * 0.74f;
+            float len = kind == TreeKind::Birch ? 0.28f : 0.36f;
             r = U(r, veinedLeaf(p, at, {35.f + yy * 45, -a / DEG, 0}, len, len * 0.32f, j % 3 == 0 ? m.leaf3 : leafMat, m.leaf2, 0.018f));
         }
     }
@@ -570,13 +570,13 @@ inline void buildTree(Asset& a, TreeKind kind) {
     a.bone("trunk", "root", {0, 0, 0});
     a.bone("crown", "trunk", {0, 2, 0});
     a.part("trunk", "trunk", {-1.0f, -0.05f, -1.0f}, {1.0f, 4.1f, 1.0f}, [=](v3 p) { return treeTrunk(p, m, kind); }, 0);
-    a.part("crown", "crown", {-2.35f, -0.15f, -2.0f}, {2.35f, 4.15f, 2.0f}, [=](v3 p) { return treeCrown(p, m, kind); }, 1);
+    a.part("crown", "crown", {-2.75f, -0.4f, -2.4f}, {2.75f, 4.4f, 2.4f}, [=](v3 p) { return treeCrown(p, m, kind); }, 1);
     wind(a, kind == TreeKind::Dusk ? 0.9f : 0.55f, kind == TreeKind::Birch ? 1.8f : 1.35f);
 }
 
 inline void buildRock(Asset& a, int variant) {
     a.cell = 128;
-    a.ppm = 70;
+    a.ppm = 58;
     a.anchor = {64, 94};
     a.dirs = 1;
     a.worldHeight = 42;
@@ -590,6 +590,7 @@ inline void buildRock(Asset& a, int variant) {
     st.top = rgb(0x627348);
     st.topAmt = 0.28f;
     st.topNoise = 5;
+    st.edge = 0.12f;
     int stone = a.mat(st);
     int dark = a.mat(kit::stone(rgb(0x3b423b), rgb(0x242c27)));
     a.bone("root", "", {0, 0, 0});

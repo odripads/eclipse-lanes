@@ -5,7 +5,7 @@ using namespace kit;
 namespace {
 void build(Asset& a) {
     a.cell = 128;
-    a.ppm = 70;
+    a.ppm = 58;
     a.anchor = {64, 99};
     a.dirs = 1;
     a.worldHeight = 44;
@@ -27,14 +27,14 @@ void build(Asset& a) {
         for (int i = 0; i < 5; i++) {
             v3 c = centres[i];
             r = SU(r, rcone(p, {0, 0, 0}, c, 0.04f, 0.014f), bark, 0.025f);
-            v3 rad{0.36f, 0.29f, 0.33f};
+            v3 rad{0.3f, 0.25f, 0.28f};
             r = SU(r, ellipsoid(p - c, rad), i % 2 ? light : leaf, 0.06f);
-            for (int j = 0; j < 7; j++) {
+            for (int j = 0; j < 9; j++) {
                 float ang = j * 2.39996f + i;
                 float yy = -0.25f + j * 0.08f;
                 v3 dir{std::cos(ang), yy, std::sin(ang)};
                 v3 at = c + v3(dir.x * rad.x, dir.y * rad.y, dir.z * rad.z) * 0.9f;
-                r = U(r, nature::veinedLeaf(p, at, {35.f + yy * 50, -ang / DEG, 0}, 0.2f, 0.06f, j % 3 ? leaf : light, light, 0.012f));
+                r = U(r, nature::veinedLeaf(p, at, {35.f + yy * 50, -ang / DEG, 0}, 0.24f, 0.07f, j % 3 ? leaf : light, light, 0.012f));
             }
         }
         r.d = std::max(r.d, -p.y);

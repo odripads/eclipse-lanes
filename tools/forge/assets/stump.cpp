@@ -5,7 +5,7 @@ using namespace kit;
 namespace {
 void build(Asset& a) {
     a.cell = 128;
-    a.ppm = 70;
+    a.ppm = 58;
     a.anchor = {64, 96};
     a.dirs = 1;
     a.worldHeight = 38;
@@ -20,7 +20,7 @@ void build(Asset& a) {
     int dark = a.mat(nature::bark(rgb(0x3b3026), rgb(0x211d18)));
     int moss = a.mat(nature::foliage(rgb(0x617b42), rgb(0x384e30), rgb(0x94a45d)));
     a.bone("root", "", {0, 0, 0});
-    a.part("stump", "root", {-0.95f, -0.05f, -0.9f}, {0.95f, 1.0f, 0.9f}, [=](v3 p) {
+    a.part("stump", "root", {-1.02f, -0.06f, -1.0f}, {1.02f, 1.06f, 1.0f}, [=](v3 p) {
         float d = rcone(p, {0, 0, 0}, {0.025f, 0.68f, 0}, 0.46f, 0.34f);
         D r{d, bark};
         float angle = std::atan2(p.z, p.x);
@@ -28,7 +28,7 @@ void build(Asset& a) {
         for (int i = 0; i < 7; i++) {
             float ang = i * 2 * PI / 7;
             v3 dir{std::cos(ang), 0, std::sin(ang)};
-            r = SU(r, rcone(p, dir * 0.12f + v3(0, 0.26f, 0), dir * 0.78f + v3(0, 0.015f, 0), 0.15f, 0.025f), bark, 0.05f);
+            r = SU(r, rcone(p, dir * 0.12f + v3(0, 0.26f, 0), dir * 0.66f + v3(0, 0.015f, 0), 0.13f, 0.025f), bark, 0.05f);
         }
         r = U(r, rcone(p, {-0.22f, 0.4f, 0}, {-0.58f, 0.78f, 0.05f}, 0.13f, 0.055f), bark);
         r = U(r, cyl(p - v3(0.025f, 0.67f, 0), 0.335f, 0.025f, 0.006f), cut);
