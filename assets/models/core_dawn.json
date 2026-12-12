@@ -1,0 +1,14 @@
+{
+  "name": "core_dawn",
+  "clips": [
+    {"name": "idle", "duration": 2, "loop": true, "release": null, "sprite_frames": 24, "sprite_fps": 12},
+    {"name": "attack", "duration": 1.071429, "loop": false, "release": 0.5714286, "sprite_frames": 16, "sprite_fps": 14},
+    {"name": "destroyed", "duration": 1.916667, "loop": false, "release": null, "sprite_frames": 24, "sprite_fps": 12}
+  ],
+  "height": 9,
+  "scale": 1.034503,
+  "triangles": 13986,
+  "bones": 13,
+  "materials": ["body", "team"],
+  "team_default": [0.1294118, 0.8039216, 0.7450981]
+}

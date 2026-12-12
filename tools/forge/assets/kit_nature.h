@@ -137,6 +137,8 @@ struct CoreMats {
 };
 
 inline D coreBase(v3 p, const CoreMats& m, bool dusk) {
+    p.x /= 2;
+    p.z /= 2;
     float o = oct(v2(p.x, p.z));
     float d = std::max(o - 2.05f, p.y - 0.24f);
     d = std::min(d, std::max(o - 1.82f, p.y - 0.52f));
@@ -166,6 +168,8 @@ inline D coreBase(v3 p, const CoreMats& m, bool dusk) {
 }
 
 inline D corePedestal(v3 p, const CoreMats& m, bool dusk) {
+    p.x /= 2;
+    p.z /= 2;
     float d = octPrism(p, 0.98f, -0.1f, 0.65f);
     d = std::min(d, octPrism(p, 0.76f, 0.55f, 1.35f));
     D r{d, m.stone};
@@ -184,6 +188,8 @@ inline D corePedestal(v3 p, const CoreMats& m, bool dusk) {
 }
 
 inline D coreColumns(v3 p, const CoreMats& m, bool dusk) {
+    p.x /= 2;
+    p.z /= 2;
     D r = NONE;
     int n = dusk ? 6 : 4;
     for (int i = 0; i < n; i++) {
@@ -213,6 +219,8 @@ inline D coreColumns(v3 p, const CoreMats& m, bool dusk) {
 }
 
 inline D coreCrown(v3 p, const CoreMats& m, bool dusk) {
+    p.x /= 2;
+    p.z /= 2;
     float o = oct(v2(p.x, p.z));
     float ring = std::max(std::max(o - 1.18f, -(o - 0.88f)), std::fabs(p.y) - 0.13f);
     D r{ring, m.trim};
@@ -226,6 +234,8 @@ inline D coreCrown(v3 p, const CoreMats& m, bool dusk) {
 }
 
 inline D coreCrystal(v3 p, const CoreMats& m, bool dusk) {
+    p.x /= 2;
+    p.z /= 2;
     float d = crystal(p - v3(0, 0.35f, 0), dusk ? 0.61f : 0.67f, 1.75f, 0.95f, 0.75f);
     D r{d, m.crystal};
     r = Paint(r, std::max(0.25f - p.z, std::fabs(p.y - 1.15f) - 0.055f), m.glow);
@@ -248,6 +258,8 @@ inline D coreCrystal(v3 p, const CoreMats& m, bool dusk) {
 }
 
 inline D coreOrbit(v3 p, const CoreMats& m, bool dusk) {
+    p.x /= 2;
+    p.z /= 2;
     D r = NONE;
     int n = dusk ? 5 : 6;
     for (int i = 0; i < n; i++) {
@@ -285,18 +297,37 @@ inline D coreBannerTrim(v3 p, const CoreMats& m, bool dusk) {
     return r;
 }
 
+inline D coreStairs(v3 p, const CoreMats& m, bool dusk) {
+    D r = NONE;
+    for (int i = 0; i < 5; i++) {
+        float h = 0.82f - i * 0.145f;
+        float z = 3.85f + i * 0.35f;
+        float step = rbox(p - v3(0, h * 0.5f, z), {1.05f + i * 0.07f, h * 0.5f, 0.24f}, 0.025f);
+        r = U(r, step, m.stone);
+        float lip = rbox(p - v3(0, h - 0.025f, z + 0.19f), {1.08f + i * 0.07f, 0.035f, 0.07f}, 0.012f);
+        r = U(r, lip, m.trim);
+    }
+    for (int side : {-1, 1}) {
+        v3 at{side * 1.35f, 0.65f, 3.9f};
+        r = U(r, rbox(p - at, {0.22f, 0.65f, 0.3f}, 0.035f), m.stone);
+        r = U(r, crystal(p - at - v3(0, 0.62f, 0), 0.16f, dusk ? 0.55f : 0.35f, 0.22f), m.trim);
+    }
+    r.d = std::max(r.d, -p.y);
+    return r;
+}
+
 inline void buildCore(Asset& a, bool dusk) {
     a.cell = 384;
-    a.ppm = 25;
+    a.ppm = 21;
     a.anchor = {dusk ? 236.f : 148.f, 292};
     a.dirs = 1;
     a.worldHeight = 360;
     a.lineDepth = 0.3f;
     a.modelHeight = 9;
     a.triBudget = 14000;
-    a.meshVoxel = 0.0065f;
+    a.meshVoxel = 0.0085f;
     a.aoRadius = 0.42f;
-    a.texSize = 4096;
+    a.texSize = 1536;
     a.teamColor = rgb(dusk ? 0xee4d56 : 0x21cdbe);
 
     CoreMats m;
@@ -319,8 +350,8 @@ inline void buildCore(Asset& a, bool dusk) {
     a.bone("crown", "mid", {0, CROWN - MID, 0});
     a.bone("crystal", "root", {0, 5.65f, 0});
     a.bone("orbit", "root", {0, 6.65f, 0});
-    a.bone("banner_f", "mid", {0, 1.6f, 1.0f}, {-6, 0, 0});
-    a.bone("banner_b", "mid", {0, 1.6f, -1.0f}, {-6, 180, 0});
+    a.bone("banner_f", "mid", {0, 1.6f, 2.0f}, {-6, 0, 0});
+    a.bone("banner_b", "mid", {0, 1.6f, -2.0f}, {-6, 180, 0});
     struct Deb { v3 rest, size, land, spin; };
     const Deb debris[] = {{{0.5f, 2.2f, 0.2f}, {0.3f, 0.22f, 0.26f}, {-2.2f, 0.2f, -1.1f}, {20, 35, 8}},
                           {{-0.4f, 2.6f, 0.3f}, {0.34f, 0.2f, 0.28f}, {2.1f, 0.19f, 0.8f}, {-10, 70, 15}},
@@ -330,12 +361,13 @@ inline void buildCore(Asset& a, bool dusk) {
                           {{-0.35f, 3.0f, -0.3f}, {0.24f, 0.18f, 0.22f}, {-2.4f, 0.17f, 1.2f}, {30, -60, 25}}};
     for (int i = 0; i < 6; i++) a.bone("deb" + std::to_string(i), "root", debris[i].rest);
 
-    a.part("base", "root", {-2.25f, -0.05f, -2.25f}, {2.25f, 1.25f, 2.25f}, [=](v3 p) { return coreBase(p, m, dusk); }, 0);
-    a.part("pedestal", "mid", {-1.15f, -0.15f, -1.15f}, {1.15f, 1.45f, 1.15f}, [=](v3 p) { return corePedestal(p, m, dusk); }, 1);
-    a.part("columns", "mid", {-1.85f, -0.15f, -1.85f}, {1.85f, 3.35f, 1.85f}, [=](v3 p) { return coreColumns(p, m, dusk); }, 1);
-    a.part("crown", "crown", {-1.55f, -0.2f, -1.55f}, {1.55f, 0.85f, 1.55f}, [=](v3 p) { return coreCrown(p, m, dusk); }, 1);
-    a.part("crystal", "crystal", {-1.32f, -0.58f, -1.32f}, {1.32f, 3.28f, 1.32f}, [=](v3 p) { return coreCrystal(p, m, dusk); }, 2).voxel = 0.006f;
-    a.part("orbit", "orbit", {-1.35f, -0.5f, -1.35f}, {1.35f, 0.65f, 1.35f}, [=](v3 p) { return coreOrbit(p, m, dusk); }, 2).voxel = 0.006f;
+    a.part("base", "root", {-4.5f, -0.05f, -4.5f}, {4.5f, 1.3f, 4.5f}, [=](v3 p) { return coreBase(p, m, dusk); }, 0);
+    a.part("stairs", "root", {-1.8f, -0.05f, 3.35f}, {1.8f, 2.15f, 5.7f}, [=](v3 p) { return coreStairs(p, m, dusk); }, 1);
+    a.part("pedestal", "mid", {-2.3f, -0.15f, -2.3f}, {2.3f, 1.5f, 2.3f}, [=](v3 p) { return corePedestal(p, m, dusk); }, 1);
+    a.part("columns", "mid", {-3.7f, -0.15f, -3.7f}, {3.7f, 3.4f, 3.7f}, [=](v3 p) { return coreColumns(p, m, dusk); }, 1);
+    a.part("crown", "crown", {-3.1f, -0.2f, -3.1f}, {3.1f, 0.9f, 3.1f}, [=](v3 p) { return coreCrown(p, m, dusk); }, 1);
+    a.part("crystal", "crystal", {-2.64f, -0.6f, -2.64f}, {2.64f, 3.3f, 2.64f}, [=](v3 p) { return coreCrystal(p, m, dusk); }, 2).voxel = 0.006f;
+    a.part("orbit", "orbit", {-2.7f, -0.55f, -2.7f}, {2.7f, 0.7f, 2.7f}, [=](v3 p) { return coreOrbit(p, m, dusk); }, 2).voxel = 0.006f;
     for (const char* bn : {"banner_f", "banner_b"}) {
         std::string b = bn;
         a.part(b, b, {-0.42f, -1.65f, -0.09f}, {0.42f, 0.07f, 0.09f}, [=](v3 p) { return coreBanner(p, m); }, 1).team = true;
@@ -381,8 +413,8 @@ inline void buildCore(Asset& a, bool dusk) {
         kit::Sym{a, crack}.r("mid", 0, 0, dusk ? -5 : 5).t("crystal", 0, -0.25f, 0).r("crystal", 12, 30, dusk ? -10 : 10);
         crack.glow = 2.2f;
         float sign = dusk ? -1.f : 1.f;
-        kit::Sym{a, fall}.t("mid", sign * 0.65f, -0.3f, 0.2f).r("mid", 8, 0, sign * 48).t("crystal", sign * 1.2f, -3.4f, 0.6f).r("crystal", 20, 60, sign * 55).t("orbit", 0, -3.5f, 0).r("orbit", 0, 240, 0);
-        kit::Sym{a, rubble}.t("mid", sign * 1.6f, 0.95f - MID, 0.45f).r("mid", 10, 0, sign * 82).r("crown", 0, 0, sign * 8).t("crystal", sign * 2.0f, 0.68f - 5.65f, 1.25f).r("crystal", 15, 40, sign * 79).t("orbit", sign * 0.8f, 0.5f - 6.65f, 0.4f).r("orbit", 30, 200, 50);
+        kit::Sym{a, fall}.t("mid", sign * 0.65f, 0.75f, 0.2f).r("mid", 8, 0, sign * 30).t("crystal", sign * 1.2f, -3.4f, 0.6f).r("crystal", 20, 60, sign * 55).t("orbit", 0, -3.5f, 0).r("orbit", 0, 240, 0);
+        kit::Sym{a, rubble}.t("mid", sign * 1.6f, 2.2f - MID, 0.45f).r("mid", 10, 0, sign * 35).r("crown", 0, 0, sign * 8).t("crystal", sign * 3.6f, 1.85f - 5.65f, 2.0f).r("crystal", 15, 40, sign * 79).t("orbit", sign * 2.2f, 0.8f - 6.65f, 0.6f).r("orbit", 0, 200, 0);
         for (int i = 0; i < 6; i++) {
             std::string b = "deb" + std::to_string(i);
             v3 land = debris[i].land - debris[i].rest;
@@ -540,6 +572,46 @@ inline void buildTree(Asset& a, TreeKind kind) {
     a.part("trunk", "trunk", {-1.0f, -0.05f, -1.0f}, {1.0f, 4.1f, 1.0f}, [=](v3 p) { return treeTrunk(p, m, kind); }, 0);
     a.part("crown", "crown", {-2.35f, -0.15f, -2.0f}, {2.35f, 4.15f, 2.0f}, [=](v3 p) { return treeCrown(p, m, kind); }, 1);
     wind(a, kind == TreeKind::Dusk ? 0.9f : 0.55f, kind == TreeKind::Birch ? 1.8f : 1.35f);
+}
+
+inline void buildRock(Asset& a, int variant) {
+    a.cell = 128;
+    a.ppm = 70;
+    a.anchor = {64, 94};
+    a.dirs = 1;
+    a.worldHeight = 42;
+    a.lineDepth = 0.08f;
+    a.modelHeight = variant == 0 ? 0.9f : 1.15f;
+    a.triBudget = 2000;
+    a.meshVoxel = 0.0065f;
+    a.texSize = 1024;
+    a.aoRadius = 0.14f;
+    Material st = kit::stone(rgb(0x777b6b), rgb(0x464e43));
+    st.top = rgb(0x627348);
+    st.topAmt = 0.28f;
+    st.topNoise = 5;
+    int stone = a.mat(st);
+    int dark = a.mat(kit::stone(rgb(0x3b423b), rgb(0x242c27)));
+    a.bone("root", "", {0, 0, 0});
+    a.part("rock", "root", {-1.1f, -0.05f, -0.9f}, {1.1f, 1.35f, 0.9f}, [=](v3 p) {
+        v3 r = variant == 0 ? v3(0.72f, 0.46f, 0.58f) : v3(0.55f, 0.68f, 0.48f);
+        v3 c{0, r.y - 0.03f, 0};
+        D d{facetedRock(p - c, r, variant ? 913 : 811, 24, 0.14f), stone};
+        v3 r2 = variant == 0 ? v3(0.32f, 0.25f, 0.3f) : v3(0.3f, 0.36f, 0.27f);
+        d = U(d, facetedRock(p - v3(0.58f, r2.y - 0.02f, 0.16f), r2, 941 + variant, 16, 0.12f), stone);
+        v3 q = rot(p - c, {0, 0, variant ? -22.f : 28.f});
+        float crack = rbox(q - v3(0.05f, 0.03f, r.z * 0.88f), {0.022f, r.y * 0.72f, 0.13f}, 0.005f);
+        d = Carve(d, crack, dark);
+        for (int i = 0; i < 3; i++) {
+            v3 sz{0.11f + i * 0.025f, 0.07f + i * 0.015f, 0.1f + i * 0.02f};
+            v3 at{-0.62f + i * 0.42f, sz.y - 0.01f, 0.5f + 0.06f * (i % 2)};
+            d = U(d, facetedRock(p - at, sz, 970 + i + variant * 10, 10, 0.1f), stone);
+        }
+        d.d = std::max(d.d, -p.y);
+        return d;
+    }, 0);
+    Clip& c = a.clip("idle", 1, 1, true);
+    c.keys = {{0, a.pose()}};
 }
 
 }  // namespace nature
