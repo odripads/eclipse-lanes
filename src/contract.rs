@@ -1,28 +1,10 @@
 use macroquad::prelude::*;
-pub const SIZE: f32 = 3200.;
-pub const BASES: [Vec2; 2] = [vec2(240., 2960.), vec2(2960., 240.)];
-pub const LANES: [[Vec2; 5]; 3] = [
-    [
-        BASES[0],
-        vec2(300., 1650.),
-        vec2(340., 340.),
-        vec2(1650., 300.),
-        BASES[1],
-    ],
-    [
-        BASES[0],
-        vec2(920., 2280.),
-        vec2(1600., 1600.),
-        vec2(2280., 920.),
-        BASES[1],
-    ],
-    [
-        BASES[0],
-        vec2(1550., 2900.),
-        vec2(2860., 2860.),
-        vec2(2900., 1550.),
-        BASES[1],
-    ],
+pub const SIZE: f32=4800.;
+pub const BASES:[Vec2;2]=[vec2(320.,4480.),vec2(4480.,320.)];
+pub const LANES:[[Vec2;5];3]=[
+[BASES[0],vec2(450.,2475.),vec2(510.,510.),vec2(2475.,450.),BASES[1]],
+[BASES[0],vec2(1360.,3440.),vec2(2400.,2400.),vec2(3440.,1360.),BASES[1]],
+[BASES[0],vec2(2325.,4350.),vec2(4290.,4290.),vec2(4350.,2325.),BASES[1]]
 ];
 pub const HEROES: [&str; 3] = ["Veyra", "Mordren", "Aethra"];
 #[derive(Clone, Copy, PartialEq, Debug)]

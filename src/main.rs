@@ -5,6 +5,7 @@ use eclipse_lanes::{
 };
 use macroquad::prelude::*;
 mod art;
+mod sprites;
 mod hud;
 mod sound;
 mod ui;
@@ -384,7 +385,7 @@ impl Match {
             if v.team == 1 && v.pos.distance(mouse) < 44. {
                 draw_circle_lines(v.pos.x, v.pos.y, 34., 3., TEAM[1]);
             }
-            art::unit(v, g.time, v.id == u.id);
+            art::unit(v, g.time, v.id == u.id, g.attack_phase(i));
         }
         for e in &g.effects {
             let t = (1. - e.life / e.duration).clamp(0., 1.);

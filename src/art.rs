@@ -1,9 +1,7 @@
 use crate::contract::*;
 use macroquad::prelude::*;
 
-const MAP: f32 = 3200.0;
 const SQRT2: f32 = 1.414_213_5;
-
 fn col(r: u8, g: u8, b: u8) -> Color {
     Color::from_rgba(r, g, b, 255)
 }
@@ -50,7 +48,7 @@ fn segment_distance(p: Vec2, a: Vec2, b: Vec2) -> f32 {
     p.distance(a + ab * t)
 }
 fn lane_distance(p: Vec2) -> f32 {
-    let mut best = MAP;
+    let mut best = SIZE;
     for lane in LANES {
         for pair in lane.windows(2) {
             best = best.min(segment_distance(p, pair[0], pair[1]));
@@ -234,6 +232,251 @@ fn conifer(p: Vec2, size: f32, seed: i32) {
     }
     draw_circle(p.x + sway, p.y - size * 1.24, 1.7, col(107, 139, 76));
 }
+fn broadleaf(p: Vec2, size: f32, seed: i32) {
+    let variant = (hash(seed, 1, 201) * 3.0) as usize;
+    let (dark, mid, light) = match variant {
+        0 => (col(25, 65, 47), col(48, 105, 59), col(104, 145, 70)),
+        1 => (col(34, 68, 56), col(55, 117, 75), col(127, 157, 79)),
+        _ => (col(43, 63, 45), col(77, 111, 55), col(151, 160, 75)),
+    };
+    draw_ellipse(
+        p.x + 10.0,
+        p.y + 7.0,
+        size * 0.65,
+        size * 0.22,
+        0.15,
+        rgba(15, 34, 28, 115),
+    );
+    draw_line(
+        p.x,
+        p.y,
+        p.x - size * 0.08,
+        p.y - size * 0.85,
+        size * 0.13,
+        col(77, 62, 43),
+    );
+    draw_line(
+        p.x - 2.0,
+        p.y - size * 0.3,
+        p.x - size * 0.36,
+        p.y - size * 0.72,
+        size * 0.07,
+        col(95, 76, 46),
+    );
+    let crown = p + vec2(0.0, -size * 0.88);
+    for offset in [vec2(-0.4, 0.0), vec2(0.35, 0.02), vec2(0.0, -0.34)] {
+        let q = crown + vec2(offset.x * size, offset.y * size);
+        draw_circle(q.x, q.y, size * 0.47, dark);
+    }
+    for offset in [
+        vec2(-0.38, -0.08),
+        vec2(0.28, -0.12),
+        vec2(-0.03, -0.43),
+        vec2(0.0, 0.08),
+    ] {
+        let q = crown + vec2(offset.x * size, offset.y * size);
+        draw_circle(q.x, q.y, size * 0.34, mid);
+    }
+    draw_circle(
+        crown.x - size * 0.24,
+        crown.y - size * 0.32,
+        size * 0.2,
+        light,
+    );
+    draw_circle(
+        crown.x + size * 0.15,
+        crown.y - size * 0.42,
+        size * 0.13,
+        light,
+    );
+    draw_circle(
+        crown.x - size * 0.43,
+        crown.y - size * 0.05,
+        size * 0.07,
+        rgba(190, 205, 116, 150),
+    );
+}
+fn forest_cluster(p: Vec2, size: f32, seed: i32, density: f32) {
+    draw_ellipse(
+        p.x,
+        p.y + 10.0,
+        size * 1.25,
+        size * 0.47,
+        0.0,
+        rgba(26, 63, 43, 85),
+    );
+    conifer(p, size, seed);
+    broadleaf(p + vec2(-size * 0.7, size * 0.27), size * 0.72, seed + 17);
+    if density > 0.56 {
+        conifer(p + vec2(size * 0.73, size * 0.32), size * 0.68, seed - 29);
+    }
+    if density > 0.78 {
+        broadleaf(p + vec2(size * 0.26, -size * 0.48), size * 0.63, seed + 43);
+    }
+    for i in 0..3 {
+        let q = p + vec2(
+            (hash(seed, i, 207) - 0.5) * size * 1.7,
+            hash(seed, i, 208) * size * 0.55,
+        );
+        draw_line(q.x - 5.0, q.y, q.x, q.y - 8.0, 1.5, col(102, 145, 74));
+        draw_line(q.x + 5.0, q.y, q.x, q.y - 8.0, 1.5, col(77, 123, 65));
+    }
+}
+fn mushroom(p: Vec2, size: f32, seed: i32) {
+    let glow = if hash(seed, 0, 217) > 0.5 {
+        col(107, 227, 187)
+    } else {
+        col(170, 134, 230)
+    };
+    draw_line(
+        p.x,
+        p.y,
+        p.x + size * 0.1,
+        p.y - size * 0.75,
+        size * 0.22,
+        col(191, 202, 163),
+    );
+    draw_ellipse(
+        p.x,
+        p.y - size * 0.76,
+        size * 0.62,
+        size * 0.28,
+        0.0,
+        rgba(glow.r as u8, glow.g as u8, glow.b as u8, 35),
+    );
+    draw_ellipse(p.x, p.y - size * 0.83, size * 0.48, size * 0.24, 0.0, glow);
+    draw_circle(
+        p.x - size * 0.17,
+        p.y - size * 0.91,
+        size * 0.07,
+        col(231, 255, 221),
+    );
+}
+fn lane_landmark(p: Vec2, lane: usize, mirror: f32, time: f32) {
+    let accent = match lane {
+        0 => col(190, 139, 245),
+        1 => col(255, 207, 103),
+        _ => col(111, 237, 193),
+    };
+    draw_ellipse(
+        p.x + 8.0,
+        p.y + 12.0,
+        77.0,
+        25.0,
+        0.0,
+        rgba(15, 30, 28, 125),
+    );
+    draw_ellipse(p.x, p.y + 3.0, 69.0, 23.0, 0.0, col(72, 88, 72));
+    draw_ellipse(p.x, p.y, 59.0, 18.0, 0.0, col(139, 137, 103));
+    match lane {
+        0 => {
+            for s in [-1.0, 1.0] {
+                let q = p + vec2(s * 34.0, -8.0);
+                draw_rectangle(q.x - 10.0, q.y - 68.0, 20.0, 68.0, col(83, 83, 83));
+                draw_rectangle(q.x - 8.0, q.y - 66.0, 7.0, 62.0, col(147, 139, 119));
+                draw_rectangle(q.x - 14.0, q.y - 74.0, 28.0, 10.0, col(173, 158, 125));
+                for y in [-24.0, -43.0, -60.0] {
+                    diamond(q + vec2(0.0, y), 3.0, 6.0, accent);
+                }
+                rock(p + vec2(s * 53.0, 3.0), 12.0, 701 + s as i32);
+            }
+            draw_rectangle(p.x - 35.0, p.y - 85.0, 70.0, 14.0, col(113, 108, 103));
+            draw_triangle(
+                p + vec2(-39.0, -85.0),
+                p + vec2(-19.0, -105.0),
+                p + vec2(-5.0, -85.0),
+                col(157, 145, 122),
+            );
+            draw_triangle(
+                p + vec2(39.0, -85.0),
+                p + vec2(20.0, -101.0),
+                p + vec2(5.0, -85.0),
+                col(90, 91, 91),
+            );
+            let gem = p + vec2(0.0, -53.0 + (time * 1.7).sin() * 4.0);
+            draw_circle(gem.x, gem.y, 25.0, rgba(178, 119, 239, 25));
+            diamond(gem, 12.0, 21.0, col(77, 49, 105));
+            diamond(gem + vec2(-2.0, -2.0), 8.0, 16.0, accent);
+            diamond(gem + vec2(-4.0, -8.0), 2.5, 6.0, col(245, 229, 255));
+        }
+        1 => {
+            draw_circle(p.x, p.y - 3.0, 46.0, col(72, 83, 71));
+            draw_circle_lines(p.x, p.y - 3.0, 39.0, 5.0, col(201, 171, 101));
+            for i in 0..8 {
+                let a = i as f32 * std::f32::consts::TAU / 8.0;
+                let q = p + vec2(a.cos() * 47.0, a.sin() * 17.0 - 3.0);
+                diamond(q, 5.0, 10.0, col(174, 158, 112));
+                draw_circle(q.x, q.y - 5.0, 2.0, accent);
+            }
+            for s in [-1.0, 1.0] {
+                let q = p + vec2(s * 27.0, -16.0);
+                draw_line(q.x, q.y, q.x + s * 8.0, q.y - 58.0, 9.0, col(116, 105, 77));
+                draw_triangle(
+                    q + vec2(s * 8.0, -55.0),
+                    q + vec2(s * 27.0, -78.0),
+                    q + vec2(s * 12.0, -39.0),
+                    col(224, 187, 104),
+                );
+            }
+            let orb = p + vec2(0.0, -57.0 + (time * 2.0).sin() * 3.0);
+            draw_circle(orb.x, orb.y, 34.0, rgba(255, 197, 83, 28));
+            draw_circle(orb.x, orb.y, 18.0, col(224, 151, 55));
+            draw_circle(orb.x - 4.0, orb.y - 5.0, 11.0, accent);
+            draw_circle(orb.x - 8.0, orb.y - 10.0, 4.0, col(255, 250, 202));
+            for i in 0..3 {
+                let a = time * 0.6 + i as f32 * std::f32::consts::TAU / 3.0;
+                diamond(orb + vec2(a.cos() * 30.0, a.sin() * 12.0), 3.0, 6.0, accent);
+            }
+        }
+        _ => {
+            for i in 0..5 {
+                let a = i as f32 * std::f32::consts::TAU / 5.0;
+                let q = p + vec2(a.cos() * 44.0, a.sin() * 15.0);
+                draw_line(
+                    q.x,
+                    q.y,
+                    q.x + mirror * 5.0,
+                    q.y - 26.0,
+                    8.0,
+                    col(86, 96, 80),
+                );
+                diamond(q + vec2(mirror * 5.0, -28.0), 5.0, 9.0, accent);
+            }
+            let spine = p + vec2(0.0, -18.0);
+            draw_line(
+                spine.x - 35.0,
+                spine.y,
+                spine.x + 34.0,
+                spine.y - 39.0,
+                8.0,
+                col(199, 204, 166),
+            );
+            for i in 0..4 {
+                let q = spine + vec2(-21.0 + i as f32 * 15.0, -10.0 - i as f32 * 6.0);
+                draw_line(q.x, q.y, q.x - 14.0, q.y - 24.0, 5.0, col(224, 220, 178));
+                draw_line(q.x, q.y, q.x + 13.0, q.y + 11.0, 4.0, col(163, 174, 143));
+            }
+            let skull = p + vec2(mirror * 35.0, -62.0);
+            diamond(skull, 20.0, 17.0, col(211, 213, 171));
+            draw_circle(skull.x - 7.0, skull.y - 2.0, 4.0, col(44, 73, 61));
+            draw_circle(skull.x + 7.0, skull.y - 2.0, 4.0, col(44, 73, 61));
+            draw_triangle(
+                skull + vec2(-14.0, -10.0),
+                skull + vec2(-30.0, -32.0),
+                skull + vec2(-7.0, -15.0),
+                col(232, 224, 179),
+            );
+            draw_triangle(
+                skull + vec2(14.0, -10.0),
+                skull + vec2(30.0, -32.0),
+                skull + vec2(7.0, -15.0),
+                col(180, 190, 153),
+            );
+            mushroom(p + vec2(-45.0, 2.0), 24.0, 811);
+            mushroom(p + vec2(46.0, 7.0), 17.0, 812);
+        }
+    }
+}
 fn cliff_piece(p: Vec2, seed: i32) {
     let s = 43.0 + hash(seed, 0, 90) * 20.0;
     draw_ellipse(
@@ -282,38 +525,68 @@ fn cliff_piece(p: Vec2, seed: i32) {
 
 fn paths(center: Vec2) {
     for (li, lane) in LANES.iter().enumerate() {
-        stroke_path(lane, 91.0, rgba(37, 49, 39, 115));
-        stroke_path(lane, 81.0, col(135, 126, 94));
-        stroke_path(lane, 72.0, col(177, 164, 123));
-        stroke_path(lane, 58.0, col(190, 177, 135));
+        stroke_path(lane, 103.0, rgba(25, 42, 34, 130));
+        stroke_path(lane, 94.0, col(100, 105, 80));
+        stroke_path(lane, 85.0, col(157, 148, 111));
+        stroke_path(lane, 72.0, col(190, 177, 135));
+        stroke_path(lane, 61.0, rgba(205, 190, 146, 95));
         for si in 0..lane.len() - 1 {
             let a = lane[si];
             let b = lane[si + 1];
             let d = (b - a).normalize();
             let side = vec2(-d.y, d.x);
             let len = a.distance(b);
-            let steps = (len / 43.0) as i32;
+            let steps = ((len / 39.0) as i32).max(1);
             for j in 0..steps {
-                let t = (j as f32 + 0.45) / steps as f32;
+                let t = (j as f32 + 0.5) / steps as f32;
                 let p = a.lerp(b, t);
-                if !visible(center, p, 40.0) {
+                if !visible(center, p, 70.0) {
                     continue;
                 }
-                let n = hash(li as i32 * 31 + si as i32, j, 52);
-                let q = p + side * ((n - 0.5) * 43.0);
-                let shade = if n > 0.5 {
-                    rgba(110, 105, 81, 80)
+                let seed = li as i32 * 1009 + si as i32 * 131 + j;
+                let n = hash(seed, j, 52);
+                let wander = (j as f32 * 1.71 + si as f32).sin() * 5.0;
+                let q = p + side * ((n - 0.5) * 48.0 + wander);
+                let stone = if n > 0.66 {
+                    rgba(235, 217, 167, 90)
+                } else if n > 0.33 {
+                    rgba(116, 110, 85, 75)
                 } else {
-                    rgba(232, 215, 164, 95)
+                    rgba(91, 99, 76, 65)
                 };
-                quad(q, d, 13.0 + n * 14.0, 1.4, shade);
-                if j % 3 == 0 {
-                    draw_circle(
-                        q.x + side.x * 6.0,
-                        q.y + side.y * 6.0,
-                        1.5 + n * 1.5,
-                        rgba(91, 96, 72, 100),
+                quad(q, d, 18.0 + n * 17.0, 9.0 + n * 8.0, stone);
+                quad(
+                    q + side * (4.0 + n * 5.0),
+                    d + side * (n - 0.5) * 0.25,
+                    8.0 + n * 12.0,
+                    1.5,
+                    rgba(74, 77, 62, 120),
+                );
+                for s in [-1.0, 1.0] {
+                    let edge_n = hash(seed, s as i32, 55);
+                    let edge = p + side * s * (43.0 + edge_n * 3.0) + d * (edge_n - 0.5) * 8.0;
+                    quad(
+                        edge,
+                        d + side * (edge_n - 0.5) * 0.2,
+                        23.0 + edge_n * 12.0,
+                        7.0,
+                        if (j + s as i32) % 3 == 0 {
+                            col(121, 126, 94)
+                        } else {
+                            col(143, 139, 103)
+                        },
                     );
+                    quad(
+                        edge + vec2(0.0, -1.5),
+                        d,
+                        18.0 + edge_n * 10.0,
+                        2.0,
+                        rgba(218, 203, 150, 150),
+                    );
+                    if j % 5 == 0 {
+                        let moss = edge + side * s * 5.0;
+                        draw_circle(moss.x, moss.y, 3.0 + edge_n * 3.0, col(77, 112, 65));
+                    }
                 }
             }
         }
@@ -321,56 +594,62 @@ fn paths(center: Vec2) {
 }
 fn river(center: Vec2, time: f32) {
     let points = [
-        vec2(-80.0, -80.0),
-        vec2(340.0, 340.0),
-        vec2(790.0, 730.0),
-        vec2(1180.0, 1240.0),
-        vec2(1600.0, 1600.0),
-        vec2(1980.0, 1930.0),
-        vec2(2440.0, 2380.0),
-        vec2(2860.0, 2860.0),
-        vec2(3280.0, 3280.0),
+        vec2(-0.03 * SIZE, -0.03 * SIZE),
+        vec2(0.11 * SIZE, 0.11 * SIZE),
+        vec2(0.25 * SIZE, 0.23 * SIZE),
+        vec2(0.37 * SIZE, 0.39 * SIZE),
+        vec2(0.50 * SIZE, 0.50 * SIZE),
+        vec2(0.62 * SIZE, 0.60 * SIZE),
+        vec2(0.76 * SIZE, 0.745 * SIZE),
+        vec2(0.895 * SIZE, 0.895 * SIZE),
+        vec2(1.03 * SIZE, 1.03 * SIZE),
     ];
-    stroke_path(&points, 166.0, rgba(35, 53, 43, 150));
-    stroke_path(&points, 154.0, col(104, 123, 93));
-    stroke_path(&points, 142.0, col(39, 105, 111));
-    stroke_path(&points, 126.0, col(35, 129, 148));
-    stroke_path(&points, 94.0, col(42, 143, 163));
-    for i in 0..44 {
-        let t = i as f32 * 78.0 + (time * 20.0) % 78.0;
-        let bend = (t * 0.004).sin() * 35.0;
+    stroke_path(&points, 178.0, rgba(28, 48, 39, 170));
+    stroke_path(&points, 166.0, col(103, 127, 91));
+    stroke_path(&points, 153.0, col(42, 105, 112));
+    stroke_path(&points, 137.0, col(31, 133, 157));
+    stroke_path(&points, 105.0, col(37, 153, 177));
+    stroke_path(&points, 62.0, rgba(56, 166, 188, 110));
+    let spacing = SIZE * 1.06 / 72.0;
+    for i in 0..72 {
+        let t = -SIZE * 0.03 + i as f32 * spacing + (time * 25.0) % spacing;
+        let bend = (t / SIZE * 12.0).sin() * SIZE * 0.011;
         let p = vec2(t + bend, t - bend);
-        if !visible(center, p, 50.0) {
+        if !visible(center, p, 70.0) {
             continue;
         }
-        let offset = (hash(i, 3, 70) - 0.5) * 82.0;
+        let offset = (hash(i, 3, 70) - 0.5) * 96.0;
         let q = p + vec2(offset, -offset);
-        let alpha = 45 + (hash(i, 4, 71) * 55.0) as u8;
+        let length = 15.0 + hash(i, 8, 72) * 16.0;
         draw_line(
-            q.x - 8.0,
-            q.y + 8.0,
-            q.x + 14.0,
-            q.y - 14.0,
-            2.0,
-            rgba(156, 225, 218, alpha),
+            q.x - length * 0.55,
+            q.y + length * 0.55,
+            q.x + length,
+            q.y - length,
+            4.0,
+            rgba(119, 231, 238, 165),
+        );
+        draw_line(
+            q.x - length * 0.35,
+            q.y + length * 0.35 - 1.0,
+            q.x + length * 0.8,
+            q.y - length * 0.8 - 1.0,
+            1.7,
+            rgba(224, 255, 242, 220),
         );
         if i % 3 == 0 {
-            draw_line(
-                q.x - 2.0,
-                q.y + 8.0,
-                q.x + 9.0,
-                q.y - 3.0,
-                1.0,
-                rgba(208, 240, 224, 85),
-            );
+            let glint = q + vec2(8.0, 8.0);
+            diamond(glint, 3.0, 6.0, rgba(210, 255, 244, 190));
+        }
+        if i % 6 == 0 {
+            for s in [-1.0, 1.0] {
+                let bank = p + vec2(78.0 * s, -78.0 * s);
+                draw_circle(bank.x, bank.y, 4.0, rgba(190, 224, 185, 115));
+            }
         }
     }
-    for &p in &[
-        vec2(340.0, 340.0),
-        vec2(1600.0, 1600.0),
-        vec2(2860.0, 2860.0),
-    ] {
-        if visible(center, p, 150.0) {
+    for p in [LANES[0][2], LANES[1][2], LANES[2][2]] {
+        if visible(center, p, 170.0) {
             bridge(p);
         }
     }
@@ -427,6 +706,16 @@ fn bridge(p: Vec2) {
             draw_circle(r.x - 1.0, r.y - 4.0, 3.0, col(192, 178, 137));
         }
     }
+    for end in [-1.0, 1.0] {
+        for s in [-1.0, 1.0] {
+            let q = p + d * (end * 94.0) + side * (s * 52.0);
+            draw_rectangle(q.x - 4.0, q.y - 19.0, 8.0, 21.0, col(104, 105, 86));
+            diamond(q + vec2(0.0, -22.0), 6.0, 9.0, col(190, 174, 124));
+            diamond(q + vec2(0.0, -24.0), 3.0, 5.0, col(130, 232, 213));
+        }
+    }
+    diamond(p + vec2(0.0, -2.0), 15.0, 8.0, rgba(90, 104, 86, 130));
+    diamond(p + vec2(0.0, -3.0), 9.0, 5.0, col(203, 188, 137));
 }
 fn base_ground(p: Vec2, team: usize, time: f32) {
     let accent = team_col(team);
@@ -463,12 +752,64 @@ fn base_ground(p: Vec2, team: usize, time: f32) {
         let q = p + vec2(a.cos() * 108.0, a.sin() * 62.0 - 8.0);
         diamond(q, 4.0, 8.0, translucent(accent, 0.5));
     }
+    draw_circle_lines(
+        p.x,
+        p.y - 8.0,
+        124.0,
+        3.0,
+        rgba(accent.r as u8, accent.g as u8, accent.b as u8, 90),
+    );
+    draw_circle_lines(p.x, p.y - 8.0, 91.0, 2.0, rgba(197, 190, 142, 95));
+    for i in 0..8 {
+        let a = i as f32 * std::f32::consts::TAU / 8.0;
+        let d = vec2(a.cos(), a.sin());
+        let q = p + vec2(d.x * 128.0, d.y * 128.0 - 8.0);
+        diamond(q, 5.0, 10.0, col(195, 178, 124));
+        diamond(q, 2.5, 6.0, accent);
+    }
+    for i in 0..4 {
+        let a = std::f32::consts::FRAC_PI_4 + i as f32 * std::f32::consts::FRAC_PI_2;
+        let q = p + vec2(a.cos() * 151.0, a.sin() * 151.0 - 8.0);
+        draw_ellipse(q.x + 4.0, q.y + 4.0, 14.0, 5.0, 0.0, rgba(14, 29, 28, 110));
+        draw_rectangle(q.x - 7.0, q.y - 35.0, 14.0, 35.0, col(87, 94, 82));
+        draw_rectangle(q.x - 5.0, q.y - 34.0, 4.0, 29.0, col(157, 148, 112));
+        diamond(q + vec2(0.0, -40.0), 9.0, 14.0, col(116, 112, 91));
+        diamond(q + vec2(0.0, -42.0), 4.0, 8.0, accent);
+        draw_circle(q.x, q.y - 42.0, 15.0, translucent(accent, 0.09));
+    }
     draw_circle(
         p.x,
         p.y - 8.0,
         78.0 + (time * 1.5).sin() * 2.0,
         rgba(25, 46, 46, 170),
     );
+}
+fn landmark_position(lane: usize, node: usize) -> Vec2 {
+    let anchor = LANES[lane][node];
+    let d = (LANES[lane][node + 1] - LANES[lane][node - 1]).normalize();
+    let side = vec2(-d.y, d.x);
+    let toward_center = vec2(SIZE * 0.5, SIZE * 0.5) - anchor;
+    let dot = side.dot(toward_center);
+    let sign = if dot.abs() < 1.0 {
+        if node == 1 {
+            1.0
+        } else {
+            -1.0
+        }
+    } else {
+        dot.signum()
+    };
+    anchor + side * sign * (128.0 + lane as f32 * 7.0)
+}
+fn landmarks(center: Vec2, time: f32) {
+    for lane in 0..LANES.len() {
+        for node in [1, 3] {
+            let p = landmark_position(lane, node);
+            if visible(center, p, 130.0) {
+                lane_landmark(p, lane, if node == 1 { 1.0 } else { -1.0 }, time);
+            }
+        }
+    }
 }
 
 pub fn terrain(time: f32, center: Vec2) {
@@ -479,12 +820,12 @@ pub fn terrain(time: f32, center: Vec2) {
         1620.0,
         col(31, 57, 44),
     );
-    draw_rectangle(0.0, 0.0, MAP, MAP, col(61, 99, 58));
+    draw_rectangle(0.0, 0.0, SIZE, SIZE, col(61, 99, 58));
 
     let min_x = ((center.x - 1200.0).max(0.0) / 110.0) as i32 - 1;
-    let max_x = ((center.x + 1200.0).min(MAP) / 110.0) as i32 + 1;
+    let max_x = ((center.x + 1200.0).min(SIZE) / 110.0) as i32 + 1;
     let min_y = ((center.y - 780.0).max(0.0) / 110.0) as i32 - 1;
-    let max_y = ((center.y + 780.0).min(MAP) / 110.0) as i32 + 1;
+    let max_y = ((center.y + 780.0).min(SIZE) / 110.0) as i32 + 1;
     for iy in min_y..=max_y {
         for ix in min_x..=max_x {
             grass_tile(
@@ -504,9 +845,9 @@ pub fn terrain(time: f32, center: Vec2) {
     }
 
     let tree_min_x = ((center.x - 1240.0).max(0.0) / 175.0) as i32 - 1;
-    let tree_max_x = ((center.x + 1240.0).min(MAP) / 175.0) as i32 + 1;
+    let tree_max_x = ((center.x + 1240.0).min(SIZE) / 175.0) as i32 + 1;
     let tree_min_y = ((center.y - 810.0).max(0.0) / 175.0) as i32 - 1;
-    let tree_max_y = ((center.y + 810.0).min(MAP) / 175.0) as i32 + 1;
+    let tree_max_y = ((center.y + 810.0).min(SIZE) / 175.0) as i32 + 1;
     for iy in tree_min_y..=tree_max_y {
         for ix in tree_min_x..=tree_max_x {
             let n = hash(ix, iy, 101);
@@ -514,25 +855,36 @@ pub fn terrain(time: f32, center: Vec2) {
                 ix as f32 * 175.0 + n * 105.0,
                 iy as f32 * 175.0 + hash(ix, iy, 102) * 105.0,
             );
-            if p.x < 65.0 || p.y < 65.0 || p.x > MAP - 65.0 || p.y > MAP - 65.0 {
+            if p.x < 65.0 || p.y < 65.0 || p.x > SIZE - 65.0 || p.y > SIZE - 65.0 {
                 continue;
             }
-            if (p.x - p.y).abs() < 145.0
-                || lane_distance(p) < 105.0
-                || BASES.iter().any(|b| b.distance(p) < 245.0)
+            if !visible(center, p, 130.0)
+                || (p.x - p.y).abs() < 165.0
+                || lane_distance(p) < 128.0
+                || BASES.iter().any(|b| b.distance(p) < 265.0)
+                || (0..LANES.len()).any(|lane| {
+                    [1, 3]
+                        .iter()
+                        .any(|&node| landmark_position(lane, node).distance(p) < 115.0)
+                })
             {
                 continue;
             }
-            if n > 0.36 {
-                conifer(p, 46.0 + hash(ix, iy, 103) * 28.0, ix * 71 + iy);
-                if n > 0.8 {
-                    conifer(p + vec2(43.0, 24.0), 35.0 + n * 14.0, ix * 83 - iy);
+            if n > 0.3 {
+                forest_cluster(p, 43.0 + hash(ix, iy, 103) * 25.0, ix * 71 + iy, n);
+                if n > 0.87 {
+                    mushroom(p + vec2(-47.0, 30.0), 13.0, ix * 89 + iy);
                 }
-            } else if n > 0.17 {
+            } else if n > 0.15 {
                 rock(p, 13.0 + n * 23.0, ix * 51 + iy);
+                if n > 0.24 {
+                    broadleaf(p + vec2(31.0, 18.0), 29.0, ix * 83 - iy);
+                }
             }
         }
     }
+
+    landmarks(center, time);
 
     for iy in min_y..=max_y {
         for ix in min_x..=max_x {
@@ -558,12 +910,13 @@ pub fn terrain(time: f32, center: Vec2) {
         }
     }
 
-    for i in 0..30 {
-        let t = 30.0 + i as f32 * 110.0;
+    let border_count = (SIZE / 110.0).ceil() as i32;
+    for i in 0..border_count {
+        let t = (i as f32 + 0.5) * SIZE / border_count as f32;
         for p in [
             vec2(t, 25.0),
-            vec2(MAP - 25.0, t),
-            vec2(t, MAP - 20.0),
+            vec2(SIZE - 25.0, t),
+            vec2(t, SIZE - 20.0),
             vec2(25.0, t),
         ] {
             if visible(center, p, 90.0) {
@@ -609,442 +962,6 @@ fn shadow(u: &Unit, rx: f32, ry: f32) {
         rgba(11, 20, 25, 120),
     );
 }
-fn hero_archer(u: &Unit, time: f32) {
-    let f = facing(u);
-    let bob = (time * 4.2 + u.id as f32).sin() * 1.4;
-    let p = |x: f32, y: f32| local(u, x, y + bob);
-    let accent = team_col(u.team);
-    let violet = col(117, 65, 159);
-    let deep = col(53, 37, 78);
-    draw_ellipse(
-        u.pos.x + 5.0,
-        u.pos.y + 5.0,
-        24.0,
-        9.0,
-        0.0,
-        rgba(12, 20, 27, 125),
-    );
-    draw_line(
-        p(-8.0, -21.0).x,
-        p(-8.0, -21.0).y,
-        p(-10.0, 0.0).x,
-        p(-10.0, 0.0).y,
-        7.0,
-        col(43, 39, 54),
-    );
-    draw_line(
-        p(7.0, -21.0).x,
-        p(7.0, -21.0).y,
-        p(10.0, 0.0).x,
-        p(10.0, 0.0).y,
-        7.0,
-        col(43, 39, 54),
-    );
-    draw_ellipse(
-        p(-11.0, 0.0).x,
-        p(-11.0, 0.0).y,
-        7.0,
-        3.5,
-        0.0,
-        col(30, 29, 40),
-    );
-    draw_ellipse(
-        p(11.0, 0.0).x,
-        p(11.0, 0.0).y,
-        7.0,
-        3.5,
-        0.0,
-        col(30, 29, 40),
-    );
-    draw_triangle(p(-20.0, -21.0), p(-15.0, -58.0), p(16.0, -24.0), deep);
-    draw_triangle(p(-15.0, -58.0), p(17.0, -52.0), p(16.0, -24.0), violet);
-    draw_triangle(
-        p(-15.0, -52.0),
-        p(14.0, -53.0),
-        p(11.0, -22.0),
-        col(91, 52, 128),
-    );
-    draw_line(
-        p(-13.0, -27.0).x,
-        p(-13.0, -27.0).y,
-        p(13.0, -27.0).x,
-        p(13.0, -27.0).y,
-        4.0,
-        col(202, 151, 71),
-    );
-    diamond(p(0.0, -27.0), 4.0, 5.0, accent);
-    draw_ellipse(p(0.0, -49.0).x, p(0.0, -49.0).y, 15.0, 18.0, 0.0, violet);
-    draw_line(
-        p(-12.0, -50.0).x,
-        p(-12.0, -50.0).y,
-        p(19.0 * f, -37.0).x,
-        p(19.0 * f, -37.0).y,
-        7.0,
-        col(151, 103, 123),
-    );
-    draw_circle(p(19.0, -38.0).x, p(19.0, -38.0).y, 4.0, col(229, 182, 143));
-    draw_ellipse(
-        p(0.0, -70.0).x,
-        p(0.0, -70.0).y,
-        11.0,
-        14.0,
-        0.0,
-        col(229, 182, 143),
-    );
-    draw_triangle(p(-15.0, -70.0), p(0.0, -91.0), p(15.0, -69.0), deep);
-    draw_triangle(p(-15.0, -70.0), p(0.0, -91.0), p(2.0, -67.0), violet);
-    draw_ellipse(
-        p(-7.0, -72.0).x,
-        p(-7.0, -72.0).y,
-        5.0,
-        11.0,
-        -0.25 * f,
-        col(60, 38, 66),
-    );
-    draw_circle(p(5.0, -72.0).x, p(5.0, -72.0).y, 1.5, col(202, 238, 207));
-    draw_line(
-        p(-3.0, -62.0).x,
-        p(-3.0, -62.0).y,
-        p(5.0, -62.0).x,
-        p(5.0, -62.0).y,
-        1.5,
-        col(177, 116, 112),
-    );
-    let bow = p(24.0, -44.0);
-    draw_line(
-        bow.x,
-        bow.y - 24.0,
-        bow.x + 8.0 * f,
-        bow.y,
-        3.0,
-        col(218, 166, 82),
-    );
-    draw_line(
-        bow.x + 8.0 * f,
-        bow.y,
-        bow.x,
-        bow.y + 24.0,
-        3.0,
-        col(169, 110, 57),
-    );
-    draw_line(
-        bow.x,
-        bow.y - 24.0,
-        bow.x - 5.0 * f,
-        bow.y,
-        1.0,
-        col(224, 221, 184),
-    );
-    draw_line(
-        bow.x - 5.0 * f,
-        bow.y,
-        bow.x,
-        bow.y + 24.0,
-        1.0,
-        col(224, 221, 184),
-    );
-    draw_line(
-        bow.x - 16.0 * f,
-        bow.y,
-        bow.x + 22.0 * f,
-        bow.y,
-        1.8,
-        col(218, 211, 172),
-    );
-    draw_triangle(
-        bow + vec2(25.0 * f, 0.0),
-        bow + vec2(18.0 * f, -3.0),
-        bow + vec2(18.0 * f, 3.0),
-        accent,
-    );
-}
-fn hero_knight(u: &Unit, time: f32) {
-    let f = facing(u);
-    let bob = (time * 3.4 + u.id as f32).sin().abs() * 1.3;
-    let p = |x: f32, y: f32| local(u, x, y - bob);
-    let accent = team_col(u.team);
-    draw_ellipse(
-        u.pos.x + 6.0,
-        u.pos.y + 6.0,
-        27.0,
-        10.0,
-        0.0,
-        rgba(12, 20, 26, 130),
-    );
-    draw_line(
-        p(-9.0, -24.0).x,
-        p(-9.0, -24.0).y,
-        p(-11.0, -1.0).x,
-        p(-11.0, -1.0).y,
-        10.0,
-        col(63, 67, 73),
-    );
-    draw_line(
-        p(9.0, -24.0).x,
-        p(9.0, -24.0).y,
-        p(11.0, -1.0).x,
-        p(11.0, -1.0).y,
-        10.0,
-        col(63, 67, 73),
-    );
-    draw_ellipse(
-        p(-12.0, 0.0).x,
-        p(-12.0, 0.0).y,
-        9.0,
-        4.0,
-        0.0,
-        col(42, 45, 51),
-    );
-    draw_ellipse(
-        p(12.0, 0.0).x,
-        p(12.0, 0.0).y,
-        9.0,
-        4.0,
-        0.0,
-        col(42, 45, 51),
-    );
-    draw_triangle(
-        p(-22.0, -26.0),
-        p(-16.0, -57.0),
-        p(18.0, -27.0),
-        col(103, 65, 37),
-    );
-    draw_ellipse(
-        p(0.0, -44.0).x,
-        p(0.0, -44.0).y,
-        20.0,
-        24.0,
-        0.0,
-        col(180, 119, 46),
-    );
-    draw_ellipse(
-        p(-4.0, -47.0).x,
-        p(-4.0, -47.0).y,
-        13.0,
-        18.0,
-        0.0,
-        col(224, 167, 72),
-    );
-    draw_line(
-        p(-17.0, -35.0).x,
-        p(-17.0, -35.0).y,
-        p(17.0, -35.0).x,
-        p(17.0, -35.0).y,
-        5.0,
-        col(78, 65, 52),
-    );
-    diamond(p(0.0, -43.0), 6.0, 8.0, accent);
-    draw_circle(p(-18.0, -57.0).x, p(-18.0, -57.0).y, 9.0, col(226, 176, 83));
-    draw_circle(p(18.0, -57.0).x, p(18.0, -57.0).y, 9.0, col(151, 96, 40));
-    draw_ellipse(
-        p(0.0, -70.0).x,
-        p(0.0, -70.0).y,
-        14.0,
-        15.0,
-        0.0,
-        col(202, 143, 60),
-    );
-    draw_rectangle(
-        p(-13.0, -73.0).x,
-        p(-13.0, -73.0).y,
-        26.0 * f,
-        10.0,
-        col(68, 68, 65),
-    );
-    draw_line(
-        p(-10.0, -70.0).x,
-        p(-10.0, -70.0).y,
-        p(10.0, -70.0).x,
-        p(10.0, -70.0).y,
-        2.0,
-        col(239, 199, 99),
-    );
-    draw_circle(p(6.0, -70.0).x, p(6.0, -70.0).y, 1.5, accent);
-    draw_triangle(
-        p(-6.0, -83.0),
-        p(3.0, -100.0),
-        p(8.0, -82.0),
-        col(116, 48, 42),
-    );
-    draw_triangle(
-        p(0.0, -84.0),
-        p(11.0, -96.0),
-        p(8.0, -81.0),
-        col(224, 117, 48),
-    );
-    let shield = p(-21.0, -42.0);
-    draw_ellipse(shield.x, shield.y, 14.0, 22.0, -0.12 * f, col(71, 64, 57));
-    draw_ellipse(
-        shield.x - 1.0 * f,
-        shield.y - 1.0,
-        11.0,
-        18.0,
-        -0.12 * f,
-        col(212, 150, 59),
-    );
-    diamond(shield, 5.0, 11.0, team_dark(u.team));
-    diamond(shield, 2.5, 6.0, accent);
-    let hand = p(22.0, -45.0);
-    draw_line(
-        hand.x,
-        hand.y,
-        hand.x + 15.0 * f,
-        hand.y - 39.0,
-        5.0,
-        col(218, 222, 205),
-    );
-    draw_line(
-        hand.x + 2.0 * f,
-        hand.y - 5.0,
-        hand.x + 14.0 * f,
-        hand.y - 37.0,
-        1.4,
-        col(255, 246, 199),
-    );
-    draw_triangle(
-        hand + vec2(15.0 * f, -43.0),
-        hand + vec2(10.0 * f, -35.0),
-        hand + vec2(19.0 * f, -37.0),
-        col(242, 239, 210),
-    );
-    draw_line(
-        hand.x - 5.0,
-        hand.y - 3.0,
-        hand.x + 6.0,
-        hand.y + 3.0,
-        4.0,
-        col(238, 183, 73),
-    );
-}
-fn hero_mage(u: &Unit, time: f32) {
-    let f = facing(u);
-    let phase = time * 2.7 + u.id as f32;
-    let hover = 3.0 + phase.sin() * 2.0;
-    let p = |x: f32, y: f32| local(u, x, y - hover);
-    let accent = team_col(u.team);
-    draw_ellipse(
-        u.pos.x + 4.0,
-        u.pos.y + 6.0,
-        24.0,
-        8.0,
-        0.0,
-        rgba(11, 21, 29, 105),
-    );
-    draw_ellipse(
-        u.pos.x,
-        u.pos.y + 2.0,
-        18.0 + phase.sin(),
-        5.0,
-        0.0,
-        rgba(71, 224, 235, 38),
-    );
-    draw_triangle(
-        p(-23.0, 0.0),
-        p(-11.0, -53.0),
-        p(21.0, 0.0),
-        col(33, 72, 105),
-    );
-    draw_triangle(
-        p(-11.0, -53.0),
-        p(13.0, -49.0),
-        p(21.0, 0.0),
-        col(42, 125, 146),
-    );
-    draw_triangle(
-        p(-11.0, -53.0),
-        p(1.0, -48.0),
-        p(-5.0, -1.0),
-        col(75, 175, 180),
-    );
-    draw_line(
-        p(-18.0, -5.0).x,
-        p(-18.0, -5.0).y,
-        p(17.0, -5.0).x,
-        p(17.0, -5.0).y,
-        3.0,
-        col(116, 220, 215),
-    );
-    draw_ellipse(
-        p(0.0, -48.0).x,
-        p(0.0, -48.0).y,
-        15.0,
-        18.0,
-        0.0,
-        col(47, 114, 142),
-    );
-    diamond(p(0.0, -45.0), 5.0, 8.0, col(144, 244, 237));
-    draw_line(
-        p(-11.0, -51.0).x,
-        p(-11.0, -51.0).y,
-        p(-23.0, -31.0).x,
-        p(-23.0, -31.0).y,
-        7.0,
-        col(44, 99, 129),
-    );
-    draw_circle(
-        p(-23.0, -30.0).x,
-        p(-23.0, -30.0).y,
-        4.0,
-        col(221, 185, 156),
-    );
-    draw_ellipse(
-        p(0.0, -70.0).x,
-        p(0.0, -70.0).y,
-        11.0,
-        14.0,
-        0.0,
-        col(225, 190, 164),
-    );
-    draw_triangle(
-        p(-17.0, -70.0),
-        p(-2.0, -96.0),
-        p(17.0, -68.0),
-        col(30, 66, 104),
-    );
-    draw_triangle(
-        p(-17.0, -70.0),
-        p(-2.0, -96.0),
-        p(-5.0, -66.0),
-        col(48, 129, 157),
-    );
-    draw_ellipse(
-        p(-7.0, -71.0).x,
-        p(-7.0, -71.0).y,
-        4.0,
-        10.0,
-        -0.2 * f,
-        col(207, 231, 214),
-    );
-    draw_circle(p(5.0, -71.0).x, p(5.0, -71.0).y, 1.7, col(117, 249, 246));
-    let staff_bottom = p(23.0, 0.0);
-    let staff_top = p(26.0, -83.0);
-    draw_line(
-        staff_bottom.x,
-        staff_bottom.y,
-        staff_top.x,
-        staff_top.y,
-        4.0,
-        col(100, 71, 64),
-    );
-    draw_line(
-        staff_bottom.x - 1.0,
-        staff_bottom.y,
-        staff_top.x - 1.0,
-        staff_top.y,
-        1.2,
-        col(190, 143, 84),
-    );
-    let orb = staff_top + vec2(0.0, -7.0 - phase.sin() * 2.0);
-    draw_circle(orb.x, orb.y, 12.0, rgba(77, 231, 239, 30));
-    draw_circle(orb.x, orb.y, 7.0, col(74, 202, 220));
-    draw_circle(orb.x - 2.0, orb.y - 2.0, 3.0, col(207, 255, 244));
-    for i in 0..3 {
-        let a = phase + i as f32 * std::f32::consts::TAU / 3.0;
-        let q = orb + vec2(a.cos() * 15.0, a.sin() * 7.0);
-        diamond(q, 2.0, 3.0, accent);
-    }
-}
-
 fn minion(u: &Unit, time: f32, ranged: bool) {
     let f = facing(u);
     let phase = time * 7.0 + u.id as f32 * 1.7;
@@ -1131,7 +1048,19 @@ fn tower(u: &Unit, time: f32) {
         0.0,
         rgba(10, 20, 25, 130),
     );
-    draw_ellipse(p.x, p.y + 1.0, 43.0, 17.0, 0.0, col(64, 73, 69));
+    draw_ellipse(p.x, p.y + 1.0, 48.0, 19.0, 0.0, col(53, 65, 61));
+    draw_ellipse(p.x, p.y - 2.0, 43.0, 16.0, 0.0, col(128, 124, 98));
+    draw_ellipse(p.x, p.y - 4.0, 36.0, 12.0, 0.0, col(75, 88, 77));
+    for s in [-1.0, 1.0] {
+        let q = p + vec2(s * 34.0, -3.0);
+        draw_triangle(
+            q + vec2(-8.0, 0.0),
+            q + vec2(0.0, -48.0),
+            q + vec2(9.0, 0.0),
+            col(105, 108, 88),
+        );
+        diamond(q + vec2(0.0, -45.0), 5.0, 9.0, col(183, 163, 112));
+    }
     draw_rectangle(p.x - 33.0, p.y - 80.0, 66.0, 81.0, col(77, 85, 78));
     draw_triangle(
         p + vec2(-33.0, -80.0),
@@ -1170,6 +1099,27 @@ fn tower(u: &Unit, time: f32) {
     }
     draw_rectangle(p.x - 7.0, p.y - 62.0, 14.0, 25.0, dark);
     diamond(p + vec2(0.0, -51.0), 4.0, 8.0, accent);
+    for s in [-1.0, 1.0] {
+        let q = p + vec2(s * 23.0, -48.0);
+        diamond(q, 4.0, 9.0, col(45, 64, 60));
+        diamond(q + vec2(0.0, -1.0), 2.0, 5.0, accent);
+        draw_line(
+            p.x + s * 29.0,
+            p.y - 78.0,
+            p.x + s * 29.0,
+            p.y - 87.0,
+            3.0,
+            col(211, 182, 117),
+        );
+    }
+    draw_line(
+        p.x - 36.0,
+        p.y - 92.0,
+        p.x + 36.0,
+        p.y - 92.0,
+        3.0,
+        col(203, 179, 119),
+    );
     let glow = 10.0 + (time * 2.5 + u.id as f32).sin() * 2.0;
     draw_circle(p.x, p.y - 116.0, glow + 9.0, translucent(accent, 0.11));
     diamond(p + vec2(0.0, -116.0), 10.0, 17.0, dark);
@@ -1241,7 +1191,7 @@ fn core(u: &Unit, time: f32) {
     }
 }
 
-pub fn unit(u: &Unit, time: f32, selected: bool) {
+pub fn unit(u: &Unit, time: f32, selected: bool, attack: f32) {
     if u.hp <= 0.0 {
         return;
     }
@@ -1255,10 +1205,7 @@ pub fn unit(u: &Unit, time: f32, selected: bool) {
         selection(u, time, radius);
     }
     match u.kind {
-        Kind::Hero(0) => hero_archer(u, time),
-        Kind::Hero(1) => hero_knight(u, time),
-        Kind::Hero(2) => hero_mage(u, time),
-        Kind::Hero(_) => hero_archer(u, time),
+        Kind::Hero(h) => crate::sprites::hero(u, h.min(2), time, attack),
         Kind::Melee => minion(u, time, false),
         Kind::Ranged => minion(u, time, true),
         Kind::Tower => tower(u, time),

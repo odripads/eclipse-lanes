@@ -393,6 +393,22 @@ impl Game {
         s
     }
 
+    /// Basic-attack animation phase in 0..1 right after an attack fires, else -1.
+    pub fn attack_phase(&self, i: usize) -> f32 {
+        let ex = &self.inner.ex[i];
+        if ex.target.is_none() {
+            return -1.;
+        }
+        let p = self.period(i);
+        let since = p - ex.atk_cd;
+        let dur = (p * 0.8).min(0.55);
+        if (0. ..dur).contains(&since) {
+            since / dur
+        } else {
+            -1.
+        }
+    }
+
     fn period(&self, i: usize) -> f32 {
         let p = match self.units[i].kind {
             Kind::Hero(h) => hero_base(h).period,
@@ -1249,276 +1265,9 @@ impl Game {
     }
 
     // ---------------------------------------------------------------- bot AI
-
-    fn push_lane(&self, team: usize) -> usize {
-        let et = 1 - team;
-        let alive = |l: usize| {
-            (0..2)
-                .filter(|&t| self.alive(tower_index(et, l, t)))
-                .count()
-        };
-        *[1, 0, 2].iter().min_by_key(|&&l| alive(l)).unwrap()
-    }
-
-    fn front_point(&self, i: usize, lane: usize) -> Vec2 {
-        let team = self.units[i].team;
-        let mut best: Option<(f32, usize)> = None;
-        for j in FIRST_MINION..self.units.len() {
-            let u = &self.units[j];
-            if u.hp <= 0. || u.team != team || self.inner.ex[j].lane != lane {
-                continue;
-            }
-            let wp = self.inner.ex[j].wp;
-            let mut rem = u.pos.distance(lane_pt(team, lane, wp));
-            for k in wp..4 {
-                rem += lane_pt(team, lane, k).distance(lane_pt(team, lane, k + 1));
-            }
-            if best.map_or(true, |b| rem < b.0) {
-                best = Some((rem, j));
-            }
-        }
-        match best {
-            Some((_, j)) => {
-                let p = self.units[j].pos;
-                p + (fountain(team) - p).normalize() * 140.
-            }
-            None => lane_pt(team, lane, 1).lerp(lane_pt(team, lane, 2), 0.3),
-        }
-    }
-
-    fn power_near(&self, team: usize, at: Vec2, r: f32) -> f32 {
-        (0..10)
-            .filter(|&j| {
-                self.units[j].team == team && self.alive(j) && self.units[j].pos.distance(at) <= r
-            })
-            .map(|j| self.units[j].hp * (self.units[j].damage + 12. * self.units[j].level as f32))
-            .sum()
-    }
-
-    fn under_enemy_tower(&self, team: usize, p: Vec2) -> Option<usize> {
-        (STRUCT0..FIRST_MINION).find(|&s| {
-            self.units[s].team != team
-                && self.alive(s)
-                && self.units[s].pos.distance(p) <= self.units[s].range + 30.
-        })
-    }
-
-    fn ai(&mut self, i: usize) {
-        let h = self.hero_kind(i).unwrap();
-        let team = self.units[i].team;
-        let et = 1 - team;
-        let pos = self.units[i].pos;
-        let f = fountain(team);
-        let hpf = self.units[i].hp / self.units[i].max_hp;
-        let mpf = self.units[i].mana / self.units[i].max_mana.max(1.);
-        if pos.distance(f) < SHOP_RADIUS {
-            self.bot_shop(i);
-        }
-        let near_enemy_hero = self.nearest(i, 550., |u| matches!(u.kind, Kind::Hero(_)));
-        // retreat
-        if hpf < 0.28 {
-            self.inner.ex[i].retreat = true;
-        }
-        if self.inner.ex[i].retreat {
-            if hpf > 0.9 && mpf > 0.5 {
-                self.inner.ex[i].retreat = false;
-            } else {
-                if near_enemy_hero.is_some() {
-                    match h {
-                        1 => {
-                            self.cast_by(i, 1, pos);
-                        }
-                        _ => {
-                            self.cast_by(i, 2, f);
-                        }
-                    }
-                    if h == 0 {
-                        self.cast_by(i, 1, pos);
-                    }
-                }
-                self.inner.ex[i].order = Order::Move(f);
-                return;
-            }
-        }
-        // tower danger
-        for s in STRUCT0..FIRST_MINION {
-            if self.units[s].team == et
-                && self.alive(s)
-                && self.inner.ex[s].target.map(|t| t.0) == Some(i)
-            {
-                let push = self.power_near(team, self.units[s].pos, 800.) > 0.
-                    && self.units[s].hp < 500.
-                    && hpf > 0.5;
-                if !push {
-                    let away = pos + (f - pos).normalize() * 400.;
-                    self.inner.ex[i].order = Order::Move(away);
-                    return;
-                }
-            }
-        }
-        // fight enemy heroes
-        let cand: Vec<usize> = (0..10)
-            .filter(|&j| {
-                self.units[j].team == et && self.alive(j) && self.units[j].pos.distance(pos) <= 800.
-            })
-            .collect();
-        if !cand.is_empty() {
-            let ally = self.power_near(team, pos, 900.) * self.inner.ex[i].aggr;
-            let enemy = self.power_near(et, pos, 900.);
-            let t = *cand
-                .iter()
-                .min_by(|&&a, &&b| {
-                    (self.units[a].hp / self.units[a].max_hp)
-                        .total_cmp(&(self.units[b].hp / self.units[b].max_hp))
-                })
-                .unwrap();
-            let tp = self.units[t].pos;
-            let tf = self.units[t].hp / self.units[t].max_hp;
-            let tower_risk = self.under_enemy_tower(team, tp).is_some_and(|s| {
-                !(FIRST_MINION..self.units.len()).any(|m| {
-                    self.units[m].team == team
-                        && self.alive(m)
-                        && self.units[m].pos.distance(self.units[s].pos) < self.units[s].range
-                })
-            });
-            if ally >= enemy && (!tower_risk || tf < 0.2) {
-                self.ai_spells(i, t);
-                self.inner.ex[i].order = Order::Attack(t, self.units[t].id);
-                return;
-            }
-            if enemy > ally * 1.3 && near_enemy_hero.is_some() {
-                let away = pos + (f - pos).normalize() * 350.;
-                self.inner.ex[i].order = Order::Move(away);
-                return;
-            }
-        }
-        // farm minions
-        let m = (FIRST_MINION..self.units.len())
-            .filter(|&j| self.targetable(j, team) && self.units[j].pos.distance(pos) <= 650.)
-            .min_by(|&a, &b| self.units[a].hp.total_cmp(&self.units[b].hp));
-        if let Some(m) = m {
-            let mp = self.units[m].pos;
-            if mpf > 0.65 && self.aoe_targets(team, mp, 200.).len() >= 3 {
-                let slot = 0;
-                if h == 1 {
-                    if mp.distance(pos) < 250. {
-                        self.cast_by(i, slot, mp);
-                    }
-                } else {
-                    self.cast_by(i, slot, mp);
-                }
-            }
-            self.inner.ex[i].order = Order::Attack(m, self.units[m].id);
-            return;
-        }
-        // siege structures
-        let s =
-            (STRUCT0..FIRST_MINION).find(|&s| self.targetable(s, team) && self.edge(i, s) < 750.);
-        if let Some(s) = s {
-            let tank = self.inner.ex[s].target.is_some_and(|t| t.0 >= FIRST_MINION);
-            let allies = (0..10)
-                .filter(|&j| {
-                    self.units[j].team == team
-                        && self.alive(j)
-                        && self.units[j].pos.distance(pos) < 700.
-                })
-                .count();
-            if tank || (allies >= 3 && hpf > 0.6) {
-                self.inner.ex[i].order = Order::Attack(s, self.units[s].id);
-                return;
-            }
-        }
-        // defend base: enemies near our core
-        let core = core_index(team);
-        let threat = (FIRST_MINION..self.units.len()).find(|&j| {
-            self.units[j].team == et
-                && self.alive(j)
-                && self.units[j].pos.distance(self.units[core].pos) < 1100.
-        });
-        let lane = if self.time > GROUP_TIME {
-            self.push_lane(team)
-        } else {
-            self.inner.ex[i].lane
-        };
-        let goal = match threat {
-            Some(j) if self.time > 240. => self.units[j].pos,
-            _ => self.front_point(i, lane),
-        };
-        self.inner.ex[i].order = Order::AttackMove(goal);
-    }
-
-    fn ai_spells(&mut self, i: usize, t: usize) {
-        let h = self.hero_kind(i).unwrap();
-        let pos = self.units[i].pos;
-        let tp = self.units[t].pos;
-        let d = pos.distance(tp);
-        let team = self.units[i].team;
-        let hpf = self.units[i].hp / self.units[i].max_hp;
-        let clustered = self
-            .aoe_targets(team, tp, 300.)
-            .iter()
-            .filter(|&&j| j < 10)
-            .count();
-        match h {
-            0 => {
-                if d < 850. {
-                    self.cast_by(i, 0, tp);
-                }
-                if d < 600. {
-                    self.cast_by(i, 1, tp);
-                }
-                if d < 950. && (clustered >= 2 || self.units[t].hp < 350.) {
-                    self.cast_by(i, 3, tp);
-                }
-            }
-            1 => {
-                if d > 200. && d < 450. {
-                    self.cast_by(i, 2, tp);
-                }
-                if d < 250. {
-                    self.cast_by(i, 0, tp);
-                }
-                let around = self
-                    .aoe_targets(team, pos, 360.)
-                    .iter()
-                    .filter(|&&j| j < 10)
-                    .count();
-                if around >= 2 || (d < 300. && self.units[t].hp < 400.) {
-                    self.cast_by(i, 3, tp);
-                }
-                if hpf < 0.75 {
-                    self.cast_by(i, 1, pos);
-                }
-            }
-            _ => {
-                if d < 800. {
-                    self.cast_by(i, 0, tp);
-                }
-                let hurt = (0..10).any(|j| {
-                    self.units[j].team == team
-                        && self.alive(j)
-                        && self.units[j].pos.distance(pos) < 480.
-                        && self.units[j].hp < 0.6 * self.units[j].max_hp
-                });
-                if hurt {
-                    self.cast_by(i, 1, pos);
-                }
-                if d < 900. && (clustered >= 2 || self.units[t].hp < 450.) {
-                    self.cast_by(i, 3, tp);
-                }
-            }
-        }
-    }
-
-    fn bot_shop(&mut self, i: usize) {
-        const PLAN: [[usize; 6]; 3] = [[0, 3, 4, 0, 1, 0], [1, 3, 0, 1, 4, 0], [5, 3, 2, 5, 1, 5]];
-        let h = self.hero_kind(i).unwrap();
-        let n = self.units[i].items.iter().sum::<usize>();
-        if n < MAX_ITEMS {
-            self.buy_by(i, PLAN[h][n]);
-        }
-    }
 }
+
+include!("laning.rs");
 
 #[cfg(test)]
 mod tests {
