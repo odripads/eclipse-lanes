@@ -99,6 +99,40 @@ pub struct Pending {
     pub dmg: f32,
 }
 
+/// Gameplay events for the presentation layer (audio, popups, announcer).
+/// The sim appends; the frontend reads entries newer than the last one it saw
+/// (`State::cue_seq` counts every cue ever pushed, so readers track that).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Cue {
+    /// Basic attack started its windup.
+    AttackStart { src: usize },
+    /// Melee strike landed or ranged projectile launched.
+    AttackRelease { src: usize, tgt: usize },
+    /// A projectile (or melee strike) dealt damage.
+    AttackHit { src: usize, tgt: usize },
+    Cast { src: usize, slot: usize },
+    Death { unit: usize, killer: usize },
+    /// Gold awarded to `src` for a last hit or kill.
+    Bounty { src: usize, gold: usize },
+    Deny { src: usize, victim: usize },
+    LevelUp { unit: usize },
+    FirstBlood { killer: usize },
+    /// n = 2 double, 3 triple, 4 ultra, 5 rampage.
+    MultiKill { killer: usize, n: usize },
+    /// n = consecutive kills without dying (3 = killing spree ... 10+ = beyond godlike).
+    Streak { killer: usize, n: usize },
+    TowerFall { team: usize },
+    TowerUnderAttack { team: usize },
+    Victory { team: usize },
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct CueAt {
+    pub time: f32,
+    pub pos: Vec2,
+    pub cue: Cue,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Hit {
     pub time: f32,
@@ -122,6 +156,10 @@ pub struct State {
     /// Total damage dealt per hero.
     pub dealt: [f32; 10],
     pub casts: [usize; 10],
+    /// Recent gameplay cues (bounded ring; see `Cue`).
+    pub cues: std::collections::VecDeque<CueAt>,
+    /// Total cues ever pushed; the newest cue has sequence number `cue_seq - 1`.
+    pub cue_seq: u64,
 }
 
 struct Base {
@@ -275,6 +313,8 @@ impl Game {
                 events: vec![],
                 dealt: [0.; 10],
                 casts: [0; 10],
+                cues: std::collections::VecDeque::new(),
+                cue_seq: 0,
             },
         };
         let hero = hero % 3;
@@ -491,6 +531,27 @@ impl Game {
             duration,
             kind,
         });
+    }
+
+    /// Record a presentation cue at `pos`.
+    pub fn cue(&mut self, pos: Vec2, cue: Cue) {
+        let c = &mut self.inner;
+        if c.cues.len() >= 256 {
+            c.cues.pop_front();
+        }
+        c.cues.push_back(CueAt {
+            time: self.time,
+            pos,
+            cue,
+        });
+        c.cue_seq += 1;
+    }
+
+    /// Cues pushed after sequence number `seen` (pass the previous `cue_seq`).
+    pub fn cues_since(&self, seen: u64) -> impl Iterator<Item = &CueAt> {
+        let c = &self.inner;
+        let fresh = (c.cue_seq.saturating_sub(seen) as usize).min(c.cues.len());
+        c.cues.iter().skip(c.cues.len() - fresh)
     }
 
     fn log(&mut self, s: String) {
