@@ -1,14 +1,52 @@
 class_name Overlay
 extends CanvasLayer
-## Screen-space unit bars (projected from 3D each frame), hero levels and names, gold and
-## deny popups. Drawn under the HUD so the console always stays on top.
+## Screen-space unit bars (projected from 3D each frame), gold and deny popups. Drawn under
+## the HUD so the console always stays on top.
+##
+## Readability in fights: creep bars are small and thin; structures next; hero bars last,
+## each in a dark frame with its level and name. Hero frames never overlap: when heroes
+## stand together their frames stack upward into a column, each tied to its hero by a
+## thin leader, so five heroes in one spot still read as five bars.
+##
+## Frame budget: no per-frame arrays or dictionaries beyond a few reused buffers, and text
+## only at fixed sizes (popups animate by transform), so no glyphs rasterise mid-match.
+
+const CREEP_W := 34.0
+const CREEP_H := 4.0
+const HERO_W := 104.0
+const HERO_H := 32.0
+const NAME_SIZE := 12
+const LEVEL_SIZE := 13
+const POPUP_SIZE := 26
 
 var battle: Battle
 var canvas: Control
-var popups: Array = []       # [text, world pos, color, age, scale]
-var trail := {}              # unit id -> trailing hp fraction (damage chunk)
-var trail_hold := {}         # unit id -> seconds the chunk waits before draining
-var flashes := {}            # sim index -> flash time left
+## Popups: parallel arrays (text, world pos, colour, age, scale), oldest first.
+var _pop_text: PackedStringArray = []
+var _pop_at: PackedVector3Array = []
+var _pop_col: PackedColorArray = []
+var _pop_age: PackedFloat32Array = []
+var _pop_scale: PackedFloat32Array = []
+## Damage trail per sim index: unit id it belongs to, trailing hp fraction, hold seconds.
+var _trail_id := PackedInt32Array()
+var _trail := PackedFloat32Array()
+var _trail_hold := PackedFloat32Array()
+## Bar flash per sim index (seconds left).
+var _flash := PackedFloat32Array()
+## Hero frames this frame: sim index, anchor, status tag (index into TAGS or -1), whether
+## it channels, the frame rect and the box it takes in the stack (frame, tag pill above,
+## channel line below). Reused buffers.
+var _hero_i := PackedInt32Array()
+var _hero_anchor := PackedVector2Array()
+var _hero_tag := PackedInt32Array()
+var _hero_chan := PackedByteArray()
+var _hero_rect: Array[Rect2] = []
+var _hero_box: Array[Rect2] = []
+
+## Disable and mark tags, most important first; drawn in a pill on the frame's top edge.
+const TAGS := ["STUNNED", "SILENCED", "ROOTED", "MARKED", "HIDDEN"]
+const TAG_H := 12.0
+const CHAN_H := 5.0
 
 func setup(b: Battle) -> void:
 	battle = b
@@ -18,21 +56,38 @@ func setup(b: Battle) -> void:
 	canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	canvas.draw.connect(_draw_all)
 	add_child(canvas)
+	_hero_rect.resize(10)
+	_hero_box.resize(10)
 
 func popup(text: String, at: Vector3, color: Color, scale := 1.0) -> void:
-	popups.append([text, at, color, 0.0, scale])
+	if _pop_text.size() >= 24:
+		_drop_popup(0)
+	_pop_text.append(text)
+	_pop_at.append(at)
+	_pop_col.append(color)
+	_pop_age.append(0.0)
+	_pop_scale.append(scale)
+
+func _drop_popup(k: int) -> void:
+	_pop_text.remove_at(k)
+	_pop_at.remove_at(k)
+	_pop_col.remove_at(k)
+	_pop_age.remove_at(k)
+	_pop_scale.remove_at(k)
 
 func flash_bar(i: int) -> void:
-	flashes[i] = 0.15
+	if i >= _flash.size():
+		_flash.resize(i + 1)
+	_flash[i] = 0.15
 
 func _process(dt: float) -> void:
-	for p in popups:
-		p[3] += dt
-	popups = popups.filter(func(p): return p[3] < 1.3)
-	for k in flashes.keys():
-		flashes[k] -= dt
-		if flashes[k] <= 0.0:
-			flashes.erase(k)
+	for k in _pop_age.size():
+		_pop_age[k] += dt
+	while not _pop_age.is_empty() and _pop_age[0] >= 1.3:
+		_drop_popup(0)
+	for k in _flash.size():
+		if _flash[k] > 0.0:
+			_flash[k] -= dt
 	canvas.queue_redraw()
 
 var cpu_ms := 0.0
@@ -42,6 +97,10 @@ func _draw_all() -> void:
 	_draw_bars()
 	cpu_ms = lerpf(cpu_ms, (Time.get_ticks_usec() - t0) / 1000.0, 0.05)
 	Perf.add("bars", Time.get_ticks_usec() - t0)
+
+## Bar scale for the camera zoom: a little smaller when the camera pulls back.
+func _zoom_k() -> float:
+	return clampf(1.0 - (battle.rig.zoom - 1.0) * 0.6, 0.85, 1.12)
 
 func _draw_bars() -> void:
 	if battle == null or battle.cur.is_empty():
@@ -53,134 +112,247 @@ func _draw_bars() -> void:
 	var vp := canvas.get_viewport_rect().size
 	var st := Defs.U_STRIDE
 	var n := cur.size() / st
-	# creeps first, heroes last so hero bars sit on top
-	for pass_heroes in [false, true]:
-		for i in n:
-			var v: UnitView = battle.units.view(i)
-			if v == null or not v.alive:
-				continue
+	if _trail.size() < n:
+		_trail_id.resize(n)
+		_trail.resize(n)
+		_trail_hold.resize(n)
+	if _flash.size() < n:
+		_flash.resize(n)
+	var z := _zoom_k()
+	_hero_i.clear()
+	_hero_anchor.clear()
+	_hero_tag.clear()
+	_hero_chan.clear()
+	# creeps and summons, then structures; heroes are collected and drawn last, on top
+	for pass_i in 2:
+		for i in range(10, n):
 			var b := i * st
-			if int(cur[b + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0:
-				continue
 			var kind := int(cur[b + Defs.U_KIND])
-			if (kind == Defs.K_HERO) != pass_heroes:
+			var structure := kind == Defs.K_TOWER or kind == Defs.K_CORE
+			if structure != (pass_i == 1):
 				continue
-			var anchor := v.head()
-			if cam.is_position_behind(anchor):
-				continue
-			var p := cam.unproject_position(anchor)
-			if p.x < -100 or p.y < -60 or p.x > vp.x + 100 or p.y > vp.y + 60:
-				continue
-			_unit_bar(i, b, v, p, kind, me_team, dt)
-	# popups
-	for pp in popups:
-		var t: float = pp[3]
-		var at: Vector3 = pp[1]
-		if cam.is_position_behind(at):
-			continue
-		var p := cam.unproject_position(at) + Vector2(0, -60.0 * t)
-		var a := 1.0 - smoothstep(0.75, 1.3, t)
-		var s: float = pp[4] * (1.0 + 0.35 * (1.0 - smoothstep(0.0, 0.15, t)))
-		var col: Color = pp[2]
-		Ui.mid(canvas, pp[0], p.x, p.y, int(26 * s), Color(col, a), Ui.display(), 5)
+			var p := _anchor(i, b, cam, vp)
+			if p.x > -1e8:
+				_small_bar(i, b, p, kind, me_team, dt, z)
+	for i in mini(10, n):
+		var p := _anchor(i, i * st, cam, vp)
+		if p.x > -1e8:
+			var b := i * st
+			_hero_i.append(i)
+			_hero_anchor.append(p)
+			_hero_tag.append(_tag_of(int(cur[b + Defs.U_FLAGS])))
+			_hero_chan.append(1 if cur[b + Defs.U_CHAN] > 0.0 else 0)
+	_layout_heroes(z, vp)
+	# leaders first, so no line crosses another hero's frame
+	for k in _hero_i.size():
+		var p := _hero_anchor[k]
+		var box: Rect2 = _hero_box[k]
+		if box.end.y < p.y - 6.0:
+			var edge := Defs.GOLD if _hero_i[k] == 0 else Defs.TEAM[int(cur[_hero_i[k] * st + Defs.U_TEAM])]
+			canvas.draw_line(Vector2(p.x, box.end.y), Vector2(p.x, p.y - 2.0), Color(edge, 0.7), 1.0)
+			canvas.draw_circle(p - Vector2(0, 2), 2.0, Color(edge, 0.9))
+	for k in _hero_i.size():
+		_hero_bar(_hero_i[k], _hero_rect[k], _hero_tag[k], me_team, dt)
+	_draw_popups(cam)
 
-func _unit_bar(i: int, b: int, v: UnitView, p: Vector2, kind: int, me_team: int, dt: float) -> void:
-	var cur := battle.cur
-	var team := int(cur[b + Defs.U_TEAM])
-	var hp := cur[b + Defs.U_HP]
-	var mhp := maxf(cur[b + Defs.U_MHP], 1.0)
-	var frac := hp / mhp
-	var id := int(cur[b + Defs.U_ID])
-	var w := 46.0
-	var h := 6.0
-	match kind:
-		Defs.K_HERO:
-			w = 112.0
-			h = 11.0
-		Defs.K_TOWER:
-			w = 128.0
-			h = 9.0
-		Defs.K_CORE:
-			w = 170.0
-			h = 11.0
-	# zoom-aware: bars shrink a little when the camera pulls back
-	var z := clampf(1.15 - (battle.rig.zoom - 1.0) * 0.6, 0.85, 1.25)
-	w *= z
-	var ally := team == me_team
-	var col := Defs.HP_GREEN if ally else Color8(214, 58, 52)
-	if i == 0:
-		col = Color8(120, 220, 80)
-	var r := Rect2(p.x - w * 0.5, p.y - h, w, h)
-	# damage trail: the lost chunk lingers briefly, then drains
-	var tr: float = trail.get(id, frac)
+## Screen point above unit `i`'s head, or x = -1e9 when it has no bar this frame.
+func _anchor(i: int, b: int, cam: Camera3D, vp: Vector2) -> Vector2:
+	var v: UnitView = battle.units.view(i)
+	if v == null or not v.alive or int(battle.cur[b + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0:
+		return Vector2(-1e9, 0)
+	var head := v.head()
+	if cam.is_position_behind(head):
+		return Vector2(-1e9, 0)
+	var p := cam.unproject_position(head)
+	if p.x < -120 or p.y < -60 or p.x > vp.x + 120 or p.y > vp.y + 80:
+		return Vector2(-1e9, 0)
+	return p
+
+## Trailing damage chunk for unit `i`: the lost part lingers briefly, then drains.
+func _trail_of(i: int, id: int, frac: float, dt: float) -> float:
+	if _trail_id[i] != id:
+		_trail_id[i] = id
+		_trail[i] = frac
+		_trail_hold[i] = 0.0
+	var tr := _trail[i]
 	if frac >= tr:
 		tr = frac
-		trail_hold[id] = 0.0
+		_trail_hold[i] = 0.0
 	else:
-		trail_hold[id] = trail_hold.get(id, 0.0) + dt
-		if trail_hold[id] > 0.35:
+		_trail_hold[i] += dt
+		if _trail_hold[i] > 0.35:
 			tr = maxf(frac, tr - dt * 0.9)
-	trail[id] = tr
-	var outline := Color(0, 0, 0, 0.9)
-	var deniable := ally and i != 0 and (int(cur[b + Defs.U_FLAGS]) & Defs.F_DENY) != 0
-	canvas.draw_rect(r.grow(1.5), outline)
-	if deniable:
-		canvas.draw_rect(r.grow(2.5), Color(1, 1, 1, 0.75), false, 1.0)
-	Ui.bar(canvas, r, frac, col, tr)
-	# shield overlay
+	_trail[i] = tr
+	return tr
+
+func _hp_colour(i: int, ally: bool) -> Color:
+	if i == 0:
+		return Color8(120, 220, 80)
+	return Defs.HP_GREEN if ally else Color8(214, 58, 52)
+
+## Creeps, summons, towers and cores: a plain outlined bar.
+func _small_bar(i: int, b: int, p: Vector2, kind: int, me_team: int, dt: float, z: float) -> void:
+	var cur := battle.cur
+	var team := int(cur[b + Defs.U_TEAM])
+	var mhp := maxf(cur[b + Defs.U_MHP], 1.0)
+	var frac := clampf(cur[b + Defs.U_HP] / mhp, 0.0, 1.0)
+	var flags := int(cur[b + Defs.U_FLAGS])
+	var w := CREEP_W * z
+	var h := CREEP_H
+	if kind == Defs.K_TOWER:
+		w = 112.0 * z
+		h = 8.0
+	elif kind == Defs.K_CORE:
+		w = 150.0 * z
+		h = 10.0
+	elif flags & Defs.F_SUMMON != 0:
+		w = 46.0 * z
+		h = 5.0
+	var ally := team == me_team
+	var r := Rect2(roundf(p.x - w * 0.5), roundf(p.y - h), roundf(w), h)
+	var tr := _trail_of(i, int(cur[b + Defs.U_ID]), frac, dt)
+	canvas.draw_rect(r.grow(1.0), Color(0, 0, 0, 0.85))
+	if ally and flags & Defs.F_DENY != 0:
+		canvas.draw_rect(r.grow(2.0), Color(1, 1, 1, 0.8), false, 1.0)
+	Ui.bar(canvas, r, frac, _hp_colour(i, ally), tr)
+	if _flash[i] > 0.0:
+		canvas.draw_rect(r, Color(1, 1, 1, _flash[i] / 0.15 * 0.5))
+	if kind == Defs.K_TOWER or kind == Defs.K_CORE:
+		_ticks(r, mhp, 500.0)
+		if flags & Defs.F_INVULN:
+			Ui.mid(canvas, "PROTECTED", p.x, r.position.y - 5.0, NAME_SIZE, Defs.SOFT, Ui.bold(), 3)
+
+## Health ticks every `step` hp help read trades (every 5th is full height).
+func _ticks(r: Rect2, mhp: float, step: float) -> void:
+	var k := step
+	var c := Color(0, 0, 0, 0.55)
+	var m := 1
+	while k < mhp:
+		var x := roundf(r.position.x + r.size.x * k / mhp) + 0.5
+		var short := m % 5 != 0
+		canvas.draw_line(Vector2(x, r.position.y), Vector2(x, r.end.y - (r.size.y * 0.45 if short else 0.0)), c, 1.0)
+		k += step
+		m += 1
+
+## Hero frame rects for this frame: each starts centred above its hero; any whose box
+## (frame, tag pill, channel line) would overlap one already placed (nearest the camera
+## first) moves up above it.
+func _layout_heroes(z: float, vp: Vector2) -> void:
+	var count := _hero_i.size()
+	var w := roundf(HERO_W * z)
+	var h := HERO_H
+	# nearest the camera (lowest on screen) first: they keep their natural spot
+	var order := PackedInt32Array()
+	order.resize(count)
+	for k in count:
+		order[k] = k
+	for a in count:
+		for c in range(a + 1, count):
+			if _hero_anchor[order[c]].y > _hero_anchor[order[a]].y:
+				var t := order[a]
+				order[a] = order[c]
+				order[c] = t
+	for a in count:
+		var k := order[a]
+		var p := _hero_anchor[k]
+		var top := TAG_H if _hero_tag[k] >= 0 else 0.0
+		var bottom := CHAN_H if _hero_chan[k] else 0.0
+		var bh := top + h + bottom
+		var box := Rect2(roundf(clampf(p.x - w * 0.5, 4.0, vp.x - w - 4.0)), roundf(p.y - 2.0 - bh), w, bh)
+		var moved := true
+		var guard := 0
+		while moved and guard < 12:
+			moved = false
+			guard += 1
+			for c in a:
+				var o: Rect2 = _hero_box[order[c]]
+				if box.grow(1.0).intersects(o):
+					box.position.y = o.position.y - bh - 3.0
+					moved = true
+		_hero_box[k] = box
+		_hero_rect[k] = Rect2(box.position.x, box.position.y + top, w, h)
+
+static func _tag_of(flags: int) -> int:
+	if flags & Defs.F_STUN:
+		return 0
+	if flags & Defs.F_SILENCE:
+		return 1
+	if flags & Defs.F_ROOT:
+		return 2
+	if flags & Defs.F_MARK:
+		return 3
+	if flags & Defs.F_INVIS:
+		return 4
+	return -1
+
+static func _tag_colour(t: int) -> Color:
+	match t:
+		0: return Defs.STUN_C
+		1: return Defs.SILENCE_C
+		2: return Defs.ROOT_C
+		3: return Defs.BLOOD_C
+	return Defs.SILENCE_C.lightened(0.2)
+
+func _hero_bar(i: int, r: Rect2, tag: int, me_team: int, dt: float) -> void:
+	var cur := battle.cur
+	var b := i * Defs.U_STRIDE
+	var team := int(cur[b + Defs.U_TEAM])
+	var mhp := maxf(cur[b + Defs.U_MHP], 1.0)
+	var frac := clampf(cur[b + Defs.U_HP] / mhp, 0.0, 1.0)
+	var ally := team == me_team
+	var edge := Defs.GOLD if i == 0 else Defs.TEAM[team]
+	# frame: dark fill, team (or gold) border
+	canvas.draw_rect(r, Color(0.02, 0.03, 0.045, 0.9))
+	canvas.draw_rect(r, Color(edge, 0.95), false, 1.0)
+	# level box on the left
+	var lv := Rect2(r.position + Vector2(2, 2), Vector2(20, r.size.y - 4))
+	canvas.draw_rect(lv, Defs.TEAM_DEEP[team].darkened(0.35))
+	Ui.mid(canvas, str(int(cur[b + Defs.U_LVL])), lv.get_center().x, lv.get_center().y + 5.0, LEVEL_SIZE, Defs.LIGHT, Ui.bold())
+	# name on the top row, bars below it
+	var x1 := lv.end.x + 3.0
+	var inner_w := r.end.x - 3.0 - x1
+	var hero_i := int(cur[b + Defs.U_HERO]) % 10
+	var name_col := Defs.GOLD if i == 0 else Defs.TEAM[team].lightened(0.35)
+	Ui.text(canvas, Defs.HEROES[hero_i], Vector2(x1, r.position.y + 12.0), NAME_SIZE, name_col, Ui.bold())
+	var hr := Rect2(x1, r.position.y + 15.0, inner_w, 9.0)
+	var tr := _trail_of(i, int(cur[b + Defs.U_ID]), frac, dt)
+	Ui.bar(canvas, hr, frac, _hp_colour(i, ally), tr)
 	var shield := cur[b + Defs.U_SHIELD]
 	if shield > 0.0:
 		var sf := clampf(shield / mhp, 0.0, 1.0 - frac)
-		canvas.draw_rect(Rect2(r.position + Vector2(w * frac, 0), Vector2(w * sf, h)), Color(0.75, 0.9, 1.0, 0.85))
-	if flashes.has(i):
-		canvas.draw_rect(r, Color(1, 1, 1, flashes[i] / 0.15 * 0.5))
-	if kind == Defs.K_HERO or kind == Defs.K_TOWER or kind == Defs.K_CORE:
-		# health ticks every 200 hp help read trades
-		var step := 200.0 if kind == Defs.K_HERO else 500.0
-		var k := step
-		while k < mhp:
-			var x := r.position.x + w * k / mhp
-			canvas.draw_line(Vector2(x, r.position.y + 1), Vector2(x, r.end.y - (h * 0.4 if int(k) % 1000 != 0 else 0.0)), Color(0, 0, 0, 0.55), 1.0)
-			k += step
-	if kind == Defs.K_HERO:
-		var mr := Rect2(r.position.x, r.end.y + 2.0, w, 4.0)
-		canvas.draw_rect(mr.grow(1.0), outline)
-		Ui.bar(canvas, mr, cur[b + Defs.U_MP] / maxf(cur[b + Defs.U_MMP], 1.0), Defs.MANA_BLUE)
-		# level badge
-		var lv := int(cur[b + Defs.U_LVL])
-		var badge := Rect2(r.position.x - 24.0, r.position.y - 3.0, 21.0, 21.0)
-		Ui.panel(canvas, badge, Defs.INK, Defs.TEAM[team], 3, 1, false)
-		Ui.mid(canvas, str(lv), badge.get_center().x, badge.end.y - 5.0, 14, Defs.LIGHT, Ui.bold())
-		# name, coloured by team; the player's in gold
-		var hero_i := int(cur[b + Defs.U_HERO]) % 10
-		var name_col := Defs.GOLD if i == 0 else Defs.TEAM[team].lightened(0.25)
-		Ui.mid(canvas, Defs.HEROES[hero_i], p.x, r.position.y - 5.0, 15, name_col, Ui.bold(), 3)
-		var flags := int(cur[b + Defs.U_FLAGS])
-		var tag := ""
-		var tag_col := Defs.LIGHT
-		if flags & Defs.F_STUN:
-			tag = "STUNNED"
-			tag_col = Defs.STUN_C
-		elif flags & Defs.F_SILENCE:
-			tag = "SILENCED"
-			tag_col = Defs.SILENCE_C
-		elif flags & Defs.F_ROOT:
-			tag = "ROOTED"
-			tag_col = Defs.ROOT_C
-		elif flags & Defs.F_MARK:
-			tag = "MARKED"
-			tag_col = Defs.BLOOD_C
-		elif flags & Defs.F_INVIS:
-			tag = "HIDDEN"
-			tag_col = Defs.SILENCE_C.lightened(0.2)
-		if tag != "":
-			Ui.mid(canvas, tag, p.x, r.position.y - 23.0, 12, tag_col, Ui.bold(), 3)
-		# channel: a draining bar under the mana bar
-		var chan := cur[b + Defs.U_CHAN]
-		if chan > 0.0:
-			var cr := Rect2(r.position.x + w * 0.1, mr.end.y + 4.0, w * 0.8, 5.0)
-			canvas.draw_rect(cr.grow(1.0), outline)
-			Ui.bar(canvas, cr, clampf(chan / 3.05, 0.0, 1.0), Defs.GOLD)
-	elif kind == Defs.K_TOWER or kind == Defs.K_CORE:
-		if int(cur[b + Defs.U_FLAGS]) & Defs.F_INVULN:
-			Ui.mid(canvas, "PROTECTED", p.x, r.position.y - 5.0, 12, Defs.SOFT, Ui.bold(), 3)
+		canvas.draw_rect(Rect2(hr.position + Vector2(hr.size.x * frac, 0), Vector2(hr.size.x * sf, hr.size.y)), Color(0.75, 0.9, 1.0, 0.85))
+	_ticks(hr, mhp, 200.0)
+	if _flash[i] > 0.0:
+		canvas.draw_rect(hr, Color(1, 1, 1, _flash[i] / 0.15 * 0.5))
+	var mr := Rect2(x1, hr.end.y + 2.0, inner_w, 3.0)
+	Ui.bar(canvas, mr, cur[b + Defs.U_MP] / maxf(cur[b + Defs.U_MMP], 1.0), Defs.MANA_BLUE)
+	# a disable or mark: a pill on the frame's top edge, right-aligned
+	if tag >= 0:
+		var col := _tag_colour(tag)
+		var text: String = TAGS[tag]
+		var tw := Ui.width_of(text, NAME_SIZE - 2, Ui.bold())
+		var pill := Rect2(r.end.x - tw - 10.0, r.position.y - TAG_H, tw + 10.0, TAG_H + 1.0)
+		canvas.draw_rect(pill, Color(0.02, 0.03, 0.045, 0.92))
+		canvas.draw_rect(pill, Color(col, 0.9), false, 1.0)
+		Ui.text(canvas, text, Vector2(pill.position.x + 5.0, pill.end.y - 3.0), NAME_SIZE - 2, col, Ui.bold())
+	# channel: a draining gold line under the frame
+	var chan := cur[b + Defs.U_CHAN]
+	if chan > 0.0:
+		var cr := Rect2(r.position.x + 2.0, r.end.y + 1.0, r.size.x - 4.0, 3.0)
+		canvas.draw_rect(cr.grow(1.0), Color(0, 0, 0, 0.85))
+		Ui.bar(canvas, cr, clampf(chan / 3.05, 0.0, 1.0), Defs.GOLD)
+
+## Gold and deny popups rise and fade; the pop-in scales by transform at one font size.
+func _draw_popups(cam: Camera3D) -> void:
+	var font := Ui.display()
+	for k in _pop_text.size():
+		var at := _pop_at[k]
+		if cam.is_position_behind(at):
+			continue
+		var t := _pop_age[k]
+		var p := cam.unproject_position(at) + Vector2(0, -60.0 * t)
+		var a := 1.0 - smoothstep(0.75, 1.3, t)
+		var s := _pop_scale[k] * (1.0 + 0.35 * (1.0 - smoothstep(0.0, 0.15, t)))
+		canvas.draw_set_transform(p, 0.0, Vector2(s, s))
+		Ui.mid(canvas, _pop_text[k], 0.0, 0.0, POPUP_SIZE, Color(_pop_col[k], a), font, 5)
+	canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
