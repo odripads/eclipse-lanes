@@ -58,7 +58,8 @@ class CanopyFade:
 		var cam := battle.rig.cam as Camera3D
 		var cam_xz := Vector2(cam.global_position.x, cam.global_position.z)
 		var screen := get_viewport().get_visible_rect().grow(80.0)
-		for view in battle.units.by_index:
+		var views: Array = battle.units.by_index
+		for view: UnitView in views:
 			if not is_instance_valid(view) or not view.alive:
 				continue
 			var player: bool = view.is_player
@@ -76,7 +77,11 @@ class CanopyFade:
 			var hi := _cell(unit + Vector3(QUERY_RADIUS, 0, QUERY_RADIUS))
 			for cx in range(lo.x, hi.x + 1):
 				for cz in range(lo.y, hi.y + 1):
-					for id in cells.get(Vector2i(cx, cz), PackedInt32Array()):
+					var key := Vector2i(cx, cz)
+					if not cells.has(key):
+						continue
+					var ids: PackedInt32Array = cells[key]
+					for id in ids:
 						var r: Array = records[id]
 						var centre: Vector3 = r[2]
 						var radius: float = r[3] + (0.8 if player else 0.25)
