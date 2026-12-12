@@ -418,6 +418,7 @@ inline void buildCore(Asset& a, bool dusk) {
         for (int i = 0; i < 6; i++) {
             std::string b = "deb" + std::to_string(i);
             v3 land = debris[i].land - debris[i].rest;
+            land.y += 0.32f;
             kit::Sym{a, fall}.t(b, land.x * 0.55f, land.y * 0.3f + 0.8f, land.z * 0.55f).r(b, debris[i].spin.x * 0.5f, debris[i].spin.y * 0.5f, debris[i].spin.z * 0.5f);
             kit::Sym{a, rubble}.t(b, land.x, land.y, land.z).r(b, debris[i].spin.x, debris[i].spin.y, debris[i].spin.z);
         }
