@@ -16,4 +16,10 @@ Each clip was trimmed of leading/trailing silence, peak-normalised to -1 dBFS an
   streaks (bloodlust → total eclipse), streak broken, towers, victory/defeat, welcome, battle start,
   "You have fallen", "Enemy slain".
 
-`src/sound.rs` maps simulation cues to these clips.
+## Music
+
+`assets/music/menu.ogg` (champion select theme) and `assets/music/battle.ogg` (quiet in-match
+loop) are 90 s instrumental tracks from ElevenLabs Music, faded at the ends, peak-normalised and
+stored as 44.1 kHz stereo OGG Vorbis.
+
+`src/sound.rs` maps simulation cues to these clips and switches the looped layers per scene.

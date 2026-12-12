@@ -54,7 +54,7 @@ On macOS, `sh scripts/package-mac.sh` creates a locally signed app and ZIP under
 
 Version 0.1 has three lanes, three champion kits, six stackable items, full map visibility and rule-based bots. Both teams can field multiple copies of a champion. Scenery is decorative. Online play, fog of war, collision with scenery and jungle camps are future work.
 
-The simulation runs at 30 ticks per second independently of the renderer. The art uses procedural shapes, and the sounds are synthesized at launch. See [Contributing](CONTRIBUTING.md) for the code guide and test commands.
+The simulation runs at 30 ticks per second independently of the renderer. Units are pre-rendered 3D sprites. Sound effects, the announcer and the music were generated for the game with ElevenLabs (see [assets/sfx](assets/sfx/README.md)). See [Contributing](CONTRIBUTING.md) for the code guide and test commands.
 
 ## License
 
