@@ -212,7 +212,7 @@ impl Match {
                     )
                 {
                     if self.g.buy(i) {
-                        a.cue(3);
+                        a.ui("buy");
                         self.toast(SHOP[i].0)
                     } else {
                         self.toast(if !self.g.can_shop(0) {
@@ -254,9 +254,8 @@ impl Match {
             }
             for (i, key) in KEYS.iter().enumerate() {
                 if is_key_pressed(*key) {
-                    if self.g.cast(i, target) {
-                        a.cue(2);
-                    } else {
+                    if !self.g.cast(i, target) {
+                        a.ui("error");
                         let u = &self.g.units[0];
                         self.toast(if u.hp <= 0. {
                             "Respawning"
@@ -275,7 +274,7 @@ impl Match {
         }
         let warning = self.g.structure_lock().is_some() && self.g.units[0].hp > 0.;
         if warning && !self.warning {
-            a.cue(4);
+            a.ui("alarm");
         }
         self.warning = warning;
         self.acc += dt * if self.g.inner.practice { 0.82 } else { 1. };
@@ -288,27 +287,15 @@ impl Match {
             self.acc -= 1. / 30.;
             let u = &self.g.units[0];
             if self.g.winner.is_some() {
-                a.cue(if self.g.winner == Some(0) { 5 } else { 4 });
-            } else if alive && u.hp <= 0. {
-                a.cue(4);
             } else if !alive && u.hp > 0. {
                 self.follow = true;
-                a.cue(3);
             } else if u.kills > kills {
-                a.cue(5);
                 self.toast("Enemy champion slain");
             } else if u.level > level {
-                a.cue(3);
                 self.toast(&format!("Level {} reached", u.level));
-            } else if self.hit <= 0.
-                && self.g.effects.iter().any(|e| {
-                    e.kind == 0 && e.life >= e.duration - 0.04 && e.from.distance(u.pos) < 250.
-                })
-            {
-                a.cue(1);
-                self.hit = 0.18;
             }
         }
+        a.react(&self.g, self.cam, 0);
         self.ping -= dt;
         self.hit -= dt;
     }
@@ -470,7 +457,7 @@ impl Match {
 #[macroquad::main(config)]
 async fn main() {
     let mut ui = Ui::new();
-    let mut a = sound::Audio::new().await;
+    let a = sound::Audio::new().await;
     let mut hero = 0usize;
     let mut practice = true;
     let mut game: Option<Match> = None;
@@ -491,7 +478,7 @@ async fn main() {
             set_fullscreen(fullscreen);
         }
         if is_key_pressed(KeyCode::M) {
-            a.muted = !a.muted;
+            a.toggle_mute();
         }
         if let Some(s) = game.as_mut() {
             if is_key_pressed(KeyCode::Escape)
@@ -512,8 +499,14 @@ async fn main() {
             if s.paused || s.g.winner.is_some() {
                 match s.overlay(&ui) {
                     1 => s.paused = false,
-                    2 => game = Some(Match::new(hero, practice)),
-                    3 => game = None,
+                    2 => {
+                        game = Some(Match::new(hero, practice));
+                        a.match_start();
+                    }
+                    3 => {
+                        game = None;
+                        a.set_ambience(false);
+                    }
                     _ => {}
                 }
             } else if is_key_down(KeyCode::Tab) {
@@ -525,7 +518,7 @@ async fn main() {
             }
             if ui.menu(&mut hero, get_time() as f32, &mut practice) || (smoke && frame == 4) {
                 game = Some(Match::new(hero, practice));
-                a.cue(0);
+                a.match_start();
             }
         }
         if smoke {

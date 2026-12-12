@@ -99,7 +99,7 @@ impl Match {
         if g.inner.practice {
             ui.text("Practice", 307., 44., 19., GOLD);
         }
-        if a.muted {
+        if a.muted() {
             ui.text("Muted   [M]", 25., 86., 19., LIGHT);
         }
         if !self.follow {
