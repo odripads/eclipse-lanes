@@ -1,0 +1,11 @@
+HITCH 12357 frames over 180 s (game 03:00), 1920x1080, quality balanced
+HITCH frame ms: p50 14.3  p90 15.9  p99 17.1  max 38.8  avg fps 68.6
+HITCH frames over 33 ms: 1, over 20 ms: 22
+HITCH spike causes (frames over 25 ms, tags overlap): script > 8 ms 1, other (render/OS) 4
+
+frame, game clock, frame time, process and render CPU of the previous frame, GPU, sim ticks, views spawned, models instantiated, cues, node delta, pipeline compiles | script ms by section (>= 1 ms)
+   615  00:08    25.2 ms  process  16.1  render-cpu   1.3  gpu  14.0  draws  683  prims 2215k  ticks 1  views  0  models  0  cues   0  nodes   +0  pipelines +0  | hud 10.7
+  1446  00:20    25.4 ms  process  22.3  render-cpu   1.4  gpu  19.4  draws  778  prims 2294k  ticks 1  views  0  models  0  cues   0  nodes   +0  pipelines +0  | hud 1.5
+  2466  00:36    27.7 ms  process  16.4  render-cpu   1.1  gpu  15.3  draws  778  prims 2294k  ticks 1  views  0  models  0  cues   0  nodes   +0  pipelines +0  | hud 1.4
+  2659  00:39    38.8 ms  process  23.1  render-cpu   1.6  gpu  15.6  draws  943  prims 2423k  ticks 1  views  0  models  0  cues   0  nodes   +0  pipelines +0  | hud 1.4
+  8140  01:59    33.1 ms  process  15.7  render-cpu   2.0  gpu  20.9  draws 1040  prims 2487k  ticks 0  views  0  models  0  cues   0  nodes   +0  pipelines +0  | units 1.1, hud 1.2

@@ -40,6 +40,9 @@ var shop_items: Array = []
 var last_lock := -1
 var ended := false
 var _was_alive := true
+## True while the match loads (pools, warm-up); the sim waits.
+var loading := false
+signal loaded
 var _wave_seen := 0
 ## Attack sync check: |clip time - authored release time| at each release cue (seconds).
 var sync_err_sum := 0.0
@@ -74,8 +77,69 @@ func start(w: World, a: Sfx, h: int, practice: bool, seed := -1) -> void:
 	hud = Hud.new()
 	add_child(hud)
 	hud.setup(self)
+	loading = true
+	_load.call_deferred()
+
+## Loading card while the match prepares: creep views are pooled up front, and every unit
+## model, effect and HUD panel is drawn once behind the card so models never instantiate,
+## and pipelines never compile, in the middle of a fight.
+func _load() -> void:
+	var card := CanvasLayer.new()
+	card.layer = 50
+	add_child(card)
+	var c := Control.new()
+	c.set_anchors_preset(Control.PRESET_FULL_RECT)
+	c.draw.connect(func() -> void:
+		var vp := c.get_viewport_rect().size
+		c.draw_rect(Rect2(Vector2.ZERO, vp), Color(0.02, 0.035, 0.05))
+		Ui.mid(c, Defs.HEROES[hero], vp.x * 0.5, vp.y * 0.5 - 10, 54, Defs.GOLD, Ui.display(), 3)
+		Ui.mid(c, "Preparing the Vale…", vp.x * 0.5, vp.y * 0.5 + 40, 22, Defs.SOFT))
+	card.add_child(c)
+	await get_tree().process_frame
+	var t0 := Time.get_ticks_msec()
+	units.prewarm()
+	# every model that can appear, both tints, in a grid in front of the camera
+	var stage := Node3D.new()
+	add_child(stage)
+	var names := []
+	for team in 2:
+		for h in 10:
+			names.append([Models.name_for(Defs.K_HERO, h, team), team])
+		for k in [Defs.K_MELEE, Defs.K_RANGED, Defs.K_TOWER, Defs.K_CORE]:
+			names.append([Models.name_for(k, -1, team), team])
+	names.append([Models.summon_name(6), 0])
+	names.append(["rubble", 0])
+	var at := rig.focus
+	for k in names.size():
+		var m := Models.instantiate(names[k][0])
+		stage.add_child(m)
+		Models.dress(m, names[k][0], names[k][1])
+		var g := Vector2((k % 8) - 3.5, (k / 8) - 2.0) * 160.0
+		m.global_position = world.at(at.x + g.x, at.y + g.y)
+		var ap := m.find_child("AnimationPlayer", true, false) as AnimationPlayer
+		if ap and ap.get_animation_list().size() > 0:
+			ap.play(ap.get_animation_list()[0])
+	var made := fx.warm_up(at)
+	shop_open = true
+	scoreboard = true
+	hud.warm_text()
+	for k in 4:
+		await get_tree().process_frame
+	shop_open = false
+	scoreboard = false
+	hud.end_warm_text()
+	fx.clear_transient()
+	for n: Node in made:
+		if is_instance_valid(n):
+			n.queue_free()
+	stage.queue_free()
+	await get_tree().process_frame
+	print("LOAD %d ms (pools + warm-up)" % (Time.get_ticks_msec() - t0))
+	card.queue_free()
+	loading = false
 	if audio:
 		audio.match_start()
+	loaded.emit()
 
 func me_pos() -> Vector2:
 	return Vector2(cur[Defs.U_X], cur[Defs.U_Y])
@@ -100,6 +164,8 @@ func _process(dt: float) -> void:
 	cpu_ms = lerpf(cpu_ms, (Time.get_ticks_usec() - t0) / 1000.0, 0.05)
 
 func _frame(dt: float) -> void:
+	if loading:
+		return
 	dt = minf(dt, 0.1)
 	var running := not paused and bridge.winner() < 0
 	units.process_mode = Node.PROCESS_MODE_INHERIT if running else Node.PROCESS_MODE_DISABLED
@@ -107,6 +173,7 @@ func _frame(dt: float) -> void:
 	if running:
 		acc += (fixed_step if fixed_step > 0.0 else dt * time_scale * (0.82 if bridge.practice() else 1.0))
 		var steps := 0
+		var ts := Time.get_ticks_usec()
 		while acc >= TICK and bridge.winner() < 0:
 			prev = cur
 			bridge.tick()
@@ -117,13 +184,19 @@ func _frame(dt: float) -> void:
 				acc = 0.0
 				break
 		proj = bridge.projectiles()
+		Perf.ticks += steps
+		Perf.add("sim", Time.get_ticks_usec() - ts)
 	var alpha := clampf(acc / TICK, 0.0, 1.0)
 	stats = bridge.hero_state(0)
+	var tc := Time.get_ticks_usec()
 	_handle_cues(bridge.take_cues())
 	_handle_spawned(bridge.take_spawned())
+	Perf.add("cues", Time.get_ticks_usec() - tc)
 	var udt := dt if running else 0.0
 	units.hovered = _hover_index()
+	var tu := Time.get_ticks_usec()
 	units.update(prev, cur, alpha, udt)
+	Perf.add("units", Time.get_ticks_usec() - tu)
 	var alive := me_alive()
 	if alive and not _was_alive:
 		rig.follow = true
@@ -136,7 +209,9 @@ func _frame(dt: float) -> void:
 		audio.ui("alarm")
 	last_lock = lock
 	var show_range := Input.is_key_pressed(KEY_ALT) and input_enabled
+	var tf := Time.get_ticks_usec()
 	fx.update(udt, proj, alpha, cur, bridge, show_range)
+	Perf.add("fx", Time.get_ticks_usec() - tf)
 	_update_aim()
 	_update_cursor()
 	if audio:
@@ -283,7 +358,7 @@ func cast(slot: int, screen: Vector2) -> void:
 	aim_slot = -1
 	var i := units.pick(rig.cam, screen, cur, int(cur[Defs.U_TEAM]))
 	var target: Vector2
-	if i >= 0 and i != 0:
+	if i >= 0 and i != 0 and int(cur[i * Defs.U_STRIDE + Defs.U_FLAGS]) & Defs.F_HIDDEN == 0:
 		var b := i * Defs.U_STRIDE
 		target = Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y])
 	else:
@@ -294,9 +369,16 @@ func cast(slot: int, screen: Vector2) -> void:
 		audio.ui("error")
 	var cd: PackedFloat32Array = stats["cd"]
 	var ranks: PackedInt32Array = stats["ranks"]
+	var block := bridge.cast_block(slot)
 	var msg := "No valid target in reach"
 	if not me_alive():
 		msg = "Respawning"
+	elif block == "stunned":
+		msg = "Stunned"
+	elif block == "silenced":
+		msg = "Silenced    •    Can't cast"
+	elif block == "rooted":
+		msg = "Rooted    •    Can't move"
 	elif slot == 3 and int(stats["level"]) < 6:
 		msg = "Ultimate unlocks at level 6"
 	elif ranks[slot] == 0:
@@ -305,6 +387,8 @@ func cast(slot: int, screen: Vector2) -> void:
 		msg = "On cooldown"
 	elif float(stats["mana"]) < float(spells[slot][2]):
 		msg = "Need more mana"
+	elif _shape(slot).get("shape", "") == "unit":
+		msg = "No enemy in range"
 	hud.toast(msg)
 
 func learn(slot: int) -> void:
@@ -357,7 +441,11 @@ func _update_aim() -> void:
 	var col: Color = Defs.SPELL_COLORS[hero][aim_slot] if hero < Defs.SPELL_COLORS.size() else Defs.GOLD
 	var v := units.view(0)
 	var hp := Defs.sim_of(v.global_position) if v else me_pos()
-	fx.aim(hp, cursor, _shape(aim_slot), maxi(ranks[aim_slot], 1), col)
+	var shape := _shape(aim_slot)
+	var target := -1
+	if shape.get("shape", "") == "unit":
+		target = bridge.preview_target(aim_slot, cursor.x, cursor.y)
+	fx.aim(hp, cursor, shape, maxi(ranks[aim_slot], 1), col, target)
 
 func _update_cursor() -> void:
 	var kind := "point"
@@ -372,6 +460,7 @@ func _update_cursor() -> void:
 # ------------------------------------------------------------------ cues
 
 func _handle_cues(c: PackedFloat32Array) -> void:
+	Perf.cues += c.size() / 8
 	var n := c.size() / Defs.C_STRIDE
 	var me_team := int(cur[Defs.U_TEAM])
 	for k in n:
@@ -436,6 +525,10 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 			Defs.Cue.RESPAWN:
 				if a == 0:
 					rig.follow = true
+			Defs.Cue.SPELL_IMPACT:
+				# a travelling or delayed ability landed: the big ones shake the camera
+				if x == 3:
+					rig.shake(0.35)
 	if audio:
 		audio.react(c, cur)
 		var wave := bridge.wave()

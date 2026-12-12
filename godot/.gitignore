@@ -6,3 +6,5 @@ rust/target/
 assets/game/
 *.import.tmp
 shots/latest/
+override.cfg
+perf/*/hitch.log

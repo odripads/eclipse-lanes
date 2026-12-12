@@ -14,6 +14,8 @@ func run(m: Node, a: Dictionary) -> void:
 	var code := 0
 	if a.has("smoke"):
 		code = await _smoke()
+	elif a.has("hitch"):
+		await _hitch()
 	elif a.has("fps"):
 		await _fps()
 	else:
@@ -143,6 +145,8 @@ func _new(hero: int, seed: int) -> Battle:
 	var b: Battle = main.start_battle(hero, false, seed)
 	b.bridge.set_autopilot(true)
 	b.input_enabled = false
+	if b.loading:
+		await b.loaded
 	return b
 
 # ------------------------------------------------------------------ screenshots
@@ -158,7 +162,7 @@ func _shoot() -> void:
 	menu.queue_free()
 	await _frames(2)
 
-	var b := _new(int(args.get("hero", "0")), int(args.get("seed", "7")))
+	var b: Battle = await _new(int(args.get("hero", "0")), int(args.get("seed", "7")))
 	# base at the start: the Dawn plateau, fountain and core
 	_advance(b, 30 * 24)
 	_look(b, SimBridge.fountain(0).lerp(Vector2(2400, 2400), 0.18), 1.3)
@@ -184,6 +188,28 @@ func _shoot() -> void:
 	await _wait(0.3)
 	await _snap("05_scoreboard")
 	b.scoreboard = false
+	# the stone mid bridge at ~1:50, beside the 2D client's docs/shots/2d-midbridge.png
+	var mb := MapGen.bridges()
+	var mid := Vector2(mb[2], mb[3])
+	var near := func(bb: Battle) -> Array:
+		var out := []
+		for i in bb.cur.size() / Defs.U_STRIDE:
+			var o := i * Defs.U_STRIDE
+			if bb.cur[o + Defs.U_HP] > 0.0 and int(bb.cur[o + Defs.U_KIND]) < Defs.K_TOWER and _pos(bb, i).distance_to(mid) < 700.0:
+				out.append(_pos(bb, i))
+		return out
+	_advance(b, maxi(0, int((100.0 - b.bridge.time()) * 30.0)))
+	_until(b, func(bb): return (near.call(bb) as Array).size() >= 6, 220.0, 6)
+	var group: Array = near.call(b)
+	var bc := mid
+	if not group.is_empty():
+		var sum := Vector2.ZERO
+		for p: Vector2 in group:
+			sum += p
+		bc = mid.lerp(sum / group.size(), 0.6)
+	_look(b, bc, 1.0)
+	await _wait(1.5)
+	await _snap("10_midbridge")
 	# tower dive
 	if _until(b, func(bb): return _tower_on_hero(bb) >= 0, 900.0, 6):
 		var t := _tower_on_hero(b)
@@ -265,7 +291,7 @@ func _measure(seconds: float) -> Dictionary:
 func _fps() -> void:
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
-	var b := _new(0, int(args.get("seed", "7")))
+	var b: Battle = await _new(0, int(args.get("seed", "7")))
 	_advance(b, 30 * 62)
 	b.rig.follow = false
 	_look(b, _hotspot(b), 1.0)
@@ -331,12 +357,129 @@ func _ablate(b: Battle) -> void:
 		st[1].call(true)
 		print("ABLATE without %-28s gpu %.2f ms" % [st[0], t])
 
+# ------------------------------------------------------------------ hitches
+
+## Pipeline compilations so far: canvas, mesh, surface, draw, specialization.
+func _pipelines() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for m in [Performance.PIPELINE_COMPILATIONS_CANVAS, Performance.PIPELINE_COMPILATIONS_MESH,
+			Performance.PIPELINE_COMPILATIONS_SURFACE, Performance.PIPELINE_COMPILATIONS_DRAW,
+			Performance.PIPELINE_COMPILATIONS_SPECIALIZATION]:
+		out.append(int(Performance.get_monitor(m)))
+	return out
+
+static func _pct(sorted: PackedFloat32Array, q: float) -> float:
+	if sorted.is_empty():
+		return 0.0
+	return sorted[clampi(int(round(q * (sorted.size() - 1))), 0, sorted.size() - 1)]
+
+## Frame-time recorder: plays an autopilot match in real time with the camera on the hero,
+## as a player sees it, and logs every frame over 25 ms with what the client did in it
+## (sim ticks, views spawned, models instantiated, cues, new nodes, pipeline compiles,
+## script time per section). Summary and spikes go to the file given after --hitch.
+func _hitch() -> void:
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	var vp_rid := get_viewport().get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(vp_rid, true)
+	var seconds := float(args.get("seconds", "180"))
+	var path := String(args["hitch"])
+	if path.is_empty():
+		path = "user://hitch.txt"
+	var b: Battle = await _new(int(args.get("hero", "0")), int(args.get("seed", "7")))
+	b.rig.follow = true
+	await _frames(2)
+	var frames := PackedFloat32Array()
+	var spikes: Array[String] = []
+	var causes := {}
+	var start := Time.get_ticks_usec()
+	var t_prev := start
+	var pc_prev := _pipelines()
+	var nodes_prev := int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
+	Perf.take()
+	while Time.get_ticks_usec() - start < seconds * 1000000.0 and b.bridge.winner() < 0:
+		await get_tree().process_frame
+		var now := Time.get_ticks_usec()
+		var ms := (now - t_prev) / 1000.0
+		t_prev = now
+		var p := Perf.take()
+		var pc := _pipelines()
+		var nodes := int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
+		var d_pc := 0
+		var pc_kinds := []
+		for k in pc.size():
+			var d := pc[k] - pc_prev[k]
+			d_pc += d
+			if d > 0:
+				pc_kinds.append("%s %d" % [["canvas", "mesh", "surface", "draw", "spec"][k], d])
+		var d_nodes := nodes - nodes_prev
+		pc_prev = pc
+		nodes_prev = nodes
+		frames.append(ms)
+		if ms > 25.0:
+			var us: Dictionary = p["usec"]
+			var parts := []
+			var script_us := 0
+			for k in ["sim", "cues", "units", "spawn", "fx", "hud", "bars"]:
+				var v := int(us.get(k, 0))
+				script_us += v if k != "spawn" else 0
+				if v >= 1000:
+					parts.append("%s %.1f" % [k, v / 1000.0])
+			var gpu := RenderingServer.viewport_get_measured_render_time_gpu(vp_rid)
+			var rcpu := RenderingServer.viewport_get_measured_render_time_cpu(vp_rid) + RenderingServer.get_frame_setup_time_cpu()
+			var proc := Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0
+			spikes.append("%6d  %s  %6.1f ms  process %5.1f  render-cpu %5.1f  gpu %5.1f  draws %4d  prims %4dk  ticks %d  views %2d  models %2d  cues %3d  nodes %+4d  pipelines %+d %s | %s" % [
+				frames.size(), Defs.clock(b.bridge.time()), ms, proc, rcpu, gpu,
+				Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
+				Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME) / 1000,
+				p["ticks"], p["views"], p["models"], p["cues"],
+				d_nodes, d_pc, ("(" + ", ".join(pc_kinds) + ")") if not pc_kinds.is_empty() else "", ", ".join(parts)])
+			var tags := []
+			if d_pc > 0: tags.append("pipeline compile")
+			if int(p["models"]) > 0: tags.append("model instantiate")
+			if int(p["ticks"]) > 2: tags.append("sim catch-up")
+			if script_us > 8000: tags.append("script > 8 ms")
+			if tags.is_empty(): tags.append("other (render/OS)")
+			for t in tags:
+				causes[t] = int(causes.get(t, 0)) + 1
+	var sorted := frames.duplicate()
+	sorted.sort()
+	var over33 := 0
+	var over20 := 0
+	for f in frames:
+		over33 += int(f > 33.3)
+		over20 += int(f > 20.0)
+	var total_s := (Time.get_ticks_usec() - start) / 1000000.0
+	var lines: Array[String] = []
+	lines.append("HITCH %d frames over %.0f s (game %s), %dx%d, quality %s" % [frames.size(), total_s, Defs.clock(b.bridge.time()),
+		get_viewport().get_texture().get_size().x, get_viewport().get_texture().get_size().y, main.world.quality])
+	lines.append("HITCH frame ms: p50 %.1f  p90 %.1f  p99 %.1f  max %.1f  avg fps %.1f" % [_pct(sorted, 0.5), _pct(sorted, 0.9),
+		_pct(sorted, 0.99), sorted[sorted.size() - 1] if not sorted.is_empty() else 0.0, frames.size() / maxf(total_s, 0.001)])
+	lines.append("HITCH frames over 33 ms: %d, over 20 ms: %d" % [over33, over20])
+	var cl := []
+	for k in causes:
+		cl.append("%s %d" % [k, causes[k]])
+	lines.append("HITCH spike causes (frames over 25 ms, tags overlap): " + (", ".join(cl) if not cl.is_empty() else "none"))
+	for l in lines:
+		print(l)
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f:
+		for l in lines:
+			f.store_line(l)
+		f.store_line("")
+		f.store_line("frame, game clock, frame time, process and render CPU of the previous frame, GPU, sim ticks, views spawned, models instantiated, cues, node delta, pipeline compiles | script ms by section (>= 1 ms)")
+		for s in spikes:
+			f.store_line(s)
+		f.close()
+	print("hitch done: ", ProjectSettings.globalize_path(path))
+
 # ------------------------------------------------------------------ smoke
 
 func _smoke() -> int:
 	var t0 := Time.get_ticks_msec()
 	var b: Battle = main.start_battle(int(args.get("hero", "0")), false, int(args.get("seed", "11")))
 	b.bridge.set_autopilot(true)
+	if b.loading:
+		await b.loaded
 	b.fixed_step = 0.5
 	b.max_steps = 20
 	var frames := 0
