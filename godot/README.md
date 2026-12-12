@@ -112,6 +112,13 @@ the first big teamfight and records 30 s more. It writes p50/p90/p99/max, frames
 and 20 ms, and, for every frame over 25 ms, what the client did in it (sim ticks, views
 spawned, models instantiated, pipeline compiles, script time per section).
 
+Script sections are timed in wall time and in the main thread's own CPU time (the bridge's
+`thread_cpu_usec`). On a busy machine the OS parks Godot's main thread mid-section, so wall
+time blames whichever script was running: judge script cost by the CPU columns. The summary
+also counts long frames whose main thread was parked (on a CPU under 60% of the frame, GPU
+under 25 ms). `--fps --ablate` switches features off one at a time and prints the GPU time
+each saves, including the framing from before round 1.
+
 ## Performance
 
 Measured on the M2 Air at 1920x1080, balanced preset, with vsync off so frame times are

@@ -30,6 +30,8 @@ var _drag_map := false
 var _shop_pick := -1
 var _feed: Array = []     # the kill feed, fetched again only when its stamp changes
 var _feed_stamp := -1
+var _mm_creeps := PackedInt32Array()   # minimap: creeps and heroes to draw this frame
+var _mm_heroes := PackedInt32Array()
 var _t := 0.0
 var _vp := Vector2(1920, 1080)
 
@@ -270,12 +272,22 @@ func _draw_hud() -> void:
 	rects.clear()
 	var st: Dictionary = battle.stats
 	_danger(st)
+	var t := Perf.start()
 	_top_bar()
+	Perf.add_since("hud/top", t)
+	t = Perf.start()
 	_kill_feed()
+	Perf.add_since("hud/feed", t)
+	t = Perf.start()
 	_minimap()
+	Perf.add_since("hud/minimap", t)
+	t = Perf.start()
 	_console(st)
+	Perf.add_since("hud/console", t)
+	t = Perf.start()
 	_status_chips(st)
 	_messages(st)
+	Perf.add_since("hud/messages", t)
 	if _shop:
 		_shop_panel(st)
 	if float(st["hp"]) <= 0.0 and _end == 0:
@@ -376,29 +388,36 @@ func _minimap() -> void:
 	var cur := battle.cur
 	var st := Defs.U_STRIDE
 	var n := cur.size() / st
-	# structures, creeps, then heroes on top
-	for pass_i in 3:
-		for i in n:
-			var b := i * st
-			if not minimap_shows(cur, b):
-				continue
-			var kind := int(cur[b + Defs.U_KIND])
-			var team := int(cur[b + Defs.U_TEAM])
+	# structures, creeps, then heroes on top: one pass draws structures and sorts the rest
+	_mm_creeps.clear()
+	_mm_heroes.clear()
+	for i in n:
+		var b := i * st
+		if not minimap_shows(cur, b):
+			continue
+		var kind := int(cur[b + Defs.U_KIND])
+		if kind == Defs.K_TOWER or kind == Defs.K_CORE:
 			var p := _to_map(Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y]))
-			var c: Color = Defs.TEAM[team]
-			if pass_i == 0 and (kind == Defs.K_TOWER or kind == Defs.K_CORE):
-				var s := 6.0 if kind == Defs.K_TOWER else 9.0
-				root.draw_rect(Rect2(p - Vector2(s, s), Vector2(s, s) * 2.0), Color(0, 0, 0, 0.85))
-				root.draw_rect(Rect2(p - Vector2(s - 1.5, s - 1.5), Vector2(s - 1.5, s - 1.5) * 2.0), c.darkened(0.15))
-			elif pass_i == 1 and (kind == Defs.K_MELEE or kind == Defs.K_RANGED):
-				root.draw_rect(Rect2(p - Vector2(2, 2), Vector2(4, 4)), c)
-			elif pass_i == 2 and kind == Defs.K_HERO:
-				var rad := 7.5 if i != 0 else 8.5
-				root.draw_circle(p, rad + 1.5, Color(0, 0, 0, 0.9))
-				root.draw_circle(p, rad, c)
-				root.draw_circle(p, rad * 0.5, Defs.ACCENT[int(cur[b + Defs.U_HERO]) % 10])
-				if i == 0:
-					root.draw_arc(p, rad + 2.5, 0, TAU, 24, Defs.GOLD, 2.0, true)
+			var s := 6.0 if kind == Defs.K_TOWER else 9.0
+			root.draw_rect(Rect2(p - Vector2(s, s), Vector2(s, s) * 2.0), Color(0, 0, 0, 0.85))
+			root.draw_rect(Rect2(p - Vector2(s - 1.5, s - 1.5), Vector2(s - 1.5, s - 1.5) * 2.0), Defs.TEAM[int(cur[b + Defs.U_TEAM])].darkened(0.15))
+		elif kind == Defs.K_MELEE or kind == Defs.K_RANGED:
+			_mm_creeps.append(i)
+		elif kind == Defs.K_HERO:
+			_mm_heroes.append(i)
+	for i in _mm_creeps:
+		var b := i * st
+		var p := _to_map(Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y]))
+		root.draw_rect(Rect2(p - Vector2(2, 2), Vector2(4, 4)), Defs.TEAM[int(cur[b + Defs.U_TEAM])])
+	for i in _mm_heroes:
+		var b := i * st
+		var p := _to_map(Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y]))
+		var rad := 7.5 if i != 0 else 8.5
+		root.draw_circle(p, rad + 1.5, Color(0, 0, 0, 0.9))
+		root.draw_circle(p, rad, Defs.TEAM[int(cur[b + Defs.U_TEAM])])
+		root.draw_circle(p, rad * 0.5, Defs.ACCENT[int(cur[b + Defs.U_HERO]) % 10])
+		if i == 0:
+			root.draw_arc(p, rad + 2.5, 0, TAU, 24, Defs.GOLD, 2.0, true)
 	for pg in _pings:
 		var p := _to_map(pg[0])
 		var t: float = pg[1]

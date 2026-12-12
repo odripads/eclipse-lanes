@@ -11,6 +11,8 @@ static var _display: Font
 static var _body: Font
 static var _bold: Font
 static var _boxes := {}
+static var _fan_idx := PackedInt32Array()   # cooldown sweep: fan indices and points, reused
+static var _fan_pts := PackedVector2Array()
 
 static func _load_font(path: String) -> Font:
 	if ResourceLoader.exists(path):
@@ -124,24 +126,26 @@ static func bar(ci: CanvasItem, r: Rect2, frac: float, color: Color, trail := -1
 	ci.draw_rect(Rect2(f.position + Vector2(0, r.size.y * 0.72), Vector2(f.size.x, r.size.y * 0.28)), Color(0, 0, 0, 0.18))
 
 ## Radial cooldown sweep over a square (dark wedge for the remaining fraction).
+## Drawn as one indexed triangle fan (no triangulation, so clamped points that coincide
+## at the corners raise no degenerate-polygon errors).
 static func sweep(ci: CanvasItem, r: Rect2, remaining: float, color := Color(0, 0, 0, 0.62)) -> void:
 	if remaining <= 0.0:
 		return
+	const STEPS := 40
+	if _fan_idx.is_empty():
+		for k in STEPS:
+			_fan_idx.append(0)
+			_fan_idx.append(k + 1)
+			_fan_idx.append(k + 2)
+		_fan_pts.resize(STEPS + 2)
 	var c := r.get_center()
 	var rad := r.size.length() * 0.5
-	var steps := 40
-	var a0 := -PI * 0.5
-	var prev := Vector2.ZERO
-	var cols := PackedColorArray([color, color, color])
-	for k in steps + 1:
-		var a := a0 + TAU * remaining * float(k) / steps
+	_fan_pts[0] = c
+	for k in STEPS + 1:
+		var a := -PI * 0.5 + TAU * remaining * float(k) / STEPS
 		var p := c + Vector2(cos(a), sin(a)) * rad
-		p.x = clampf(p.x, r.position.x, r.end.x)
-		p.y = clampf(p.y, r.position.y, r.end.y)
-		if k > 0:
-			# fan triangles drawn directly: no triangulation, no degenerate-polygon errors
-			ci.draw_primitive(PackedVector2Array([c, prev, p]), cols, PackedVector2Array())
-		prev = p
+		_fan_pts[k + 1] = Vector2(clampf(p.x, r.position.x, r.end.x), clampf(p.y, r.position.y, r.end.y))
+	RenderingServer.canvas_item_add_triangle_array(ci.get_canvas_item(), _fan_idx, _fan_pts, PackedColorArray([color]))
 
 ## Procedural spell glyph inside rect r (glyph from Defs.SPELL_GLYPHS).
 static func spell_icon(ci: CanvasItem, r: Rect2, hero: int, slot: int, ready: bool) -> void:
