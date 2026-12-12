@@ -4,6 +4,7 @@ use eclipse_lanes::{
     sim::{SHOP, SPELLS},
 };
 use macroquad::prelude::*;
+mod terrain;
 mod art;
 mod fx;
 mod hud;
