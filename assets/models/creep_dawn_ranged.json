@@ -1,0 +1,16 @@
+{
+  "name": "creep_dawn_ranged",
+  "clips": [
+    {"name": "idle", "duration": 1, "loop": true, "release": null, "sprite_frames": 8, "sprite_fps": 8},
+    {"name": "run", "duration": 0.7142857, "loop": true, "release": null, "sprite_frames": 10, "sprite_fps": 14},
+    {"name": "attack", "duration": 0.8, "loop": false, "release": 0.45, "sprite_frames": 17, "sprite_fps": 20},
+    {"name": "cast", "duration": 0.65, "loop": false, "release": 0.4, "sprite_frames": 14, "sprite_fps": 20},
+    {"name": "death", "duration": 0.7857143, "loop": false, "release": null, "sprite_frames": 12, "sprite_fps": 14}
+  ],
+  "height": 1.48,
+  "scale": 0.799127,
+  "triangles": 3734,
+  "bones": 31,
+  "materials": ["body", "team"],
+  "team_default": [0.1294118, 0.8039216, 0.7450981]
+}
