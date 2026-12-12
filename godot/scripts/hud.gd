@@ -195,7 +195,14 @@ func _process(dt: float) -> void:
 	_pings = _pings.filter(func(p): return p[1] < 3.0)
 	root.queue_redraw()
 
+var cpu_ms := 0.0
+
 func _draw_all() -> void:
+	var t0 := Time.get_ticks_usec()
+	_draw_hud()
+	cpu_ms = lerpf(cpu_ms, (Time.get_ticks_usec() - t0) / 1000.0, 0.05)
+
+func _draw_hud() -> void:
 	if battle == null or battle.stats.is_empty():
 		return
 	_vp = root.get_viewport_rect().size

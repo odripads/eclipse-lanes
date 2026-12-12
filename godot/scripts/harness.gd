@@ -247,6 +247,14 @@ func _measure(seconds: float) -> Dictionary:
 		deltas.append((now - last) / 1000.0)
 		last = now
 	deltas.sort()
+	var vp_rid := get_viewport().get_viewport_rid()
+	print("  process %.2f ms  gpu %.2f ms  render-cpu %.2f ms  draws %d  prims %dk  objects %d" % [
+		Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0,
+		RenderingServer.viewport_get_measured_render_time_gpu(vp_rid),
+		RenderingServer.viewport_get_measured_render_time_cpu(vp_rid),
+		Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
+		Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME) / 1000,
+		Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)])
 	var sum := 0.0
 	for d in deltas:
 		sum += d
@@ -256,14 +264,20 @@ func _measure(seconds: float) -> Dictionary:
 
 func _fps() -> void:
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 	var b := _new(0, int(args.get("seed", "7")))
 	_advance(b, 30 * 62)
 	b.rig.follow = false
 	_look(b, _hotspot(b), 1.0)
 	await _wait(2.0)
 	var size := get_viewport().get_texture().get_size()
+	if args.has("ablate"):
+		await _ablate(b)
+		return
 	var lane := await _measure(float(args.get("seconds", "10")))
 	print("FPS midlane %dx%d: avg %.1f fps (%.2f ms), 1%% low %.1f fps, %d frames" % [size.x, size.y, lane["fps"], lane["ms"], lane["low1"], lane["frames"]])
+	print("CPU script: battle %.2f ms, bars %.2f ms, hud %.2f ms" % [b.cpu_ms, b.overlay.cpu_ms, b.hud.cpu_ms])
+	print("SYNC attack release: mean %.3f s, max %.3f s over %d releases" % [b.sync_err_sum / maxf(b.sync_err_n, 1), b.sync_err_max, b.sync_err_n])
 	if _until(b, func(bb): return not _heroes_fighting(bb).is_empty(), 1500.0, 10):
 		var g := _heroes_fighting(b)
 		var c := Vector2.ZERO
@@ -273,6 +287,49 @@ func _fps() -> void:
 		await _wait(1.0)
 		var tf := await _measure(6.0)
 		print("FPS teamfight %dx%d: avg %.1f fps (%.2f ms), 1%% low %.1f fps" % [size.x, size.y, tf["fps"], tf["ms"], tf["low1"]])
+		print("CPU script: battle %.2f ms, bars %.2f ms, hud %.2f ms" % [b.cpu_ms, b.overlay.cpu_ms, b.hud.cpu_ms])
+
+## Switch features off one at a time and report the GPU time each saves.
+func _ablate(b: Battle) -> void:
+	var w: World = main.world
+	var e: Environment = w.env.environment
+	var vp_rid := get_viewport().get_viewport_rid()
+	var gpu := func() -> float:
+		await _wait(1.5)
+		var acc := 0.0
+		for k in 20:
+			await get_tree().process_frame
+			acc += RenderingServer.viewport_get_measured_render_time_gpu(vp_rid)
+		return acc / 20.0
+	print("ABLATE base gpu %.2f ms" % await gpu.call())
+	var groups := {}
+	for c in w.get_children():
+		if c is MultiMeshInstance3D:
+			var mesh_name := str((c as MultiMeshInstance3D).multimesh.mesh.get_rid())
+			var key := "mm_%d_tris" % (c as MultiMeshInstance3D).multimesh.mesh.get_faces().size()
+			if not groups.has(key):
+				groups[key] = []
+			groups[key].append(c)
+	var steps := [
+		["sun shadows", func(on): w.sun.shadow_enabled = on],
+		["ssao", func(on): e.ssao_enabled = on],
+		["glow", func(on): e.glow_enabled = on],
+		["fog", func(on): e.fog_enabled = on],
+		["msaa", func(on): get_viewport().msaa_3d = Viewport.MSAA_2X if on else Viewport.MSAA_DISABLED],
+		["water", func(on): w.water.visible = on],
+		["terrain", func(on): w.terrain.visible = on],
+		["terrain shadow casting", func(on): w.terrain.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if on else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF],
+		["terrain shader (plain mat)", func(on): w.terrain.material_override = w.terrain_mat if on else StandardMaterial3D.new()],
+		["units", func(on): b.units.visible = on],
+	]
+	for key in groups:
+		var list: Array = groups[key]
+		steps.append([key + " x%d chunks" % list.size(), func(on): for c in list: c.visible = on])
+	for st in steps:
+		st[1].call(false)
+		var t: float = await gpu.call()
+		st[1].call(true)
+		print("ABLATE without %-28s gpu %.2f ms" % [st[0], t])
 
 # ------------------------------------------------------------------ smoke
 

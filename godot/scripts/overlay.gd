@@ -35,7 +35,14 @@ func _process(dt: float) -> void:
 			flashes.erase(k)
 	canvas.queue_redraw()
 
+var cpu_ms := 0.0
+
 func _draw_all() -> void:
+	var t0 := Time.get_ticks_usec()
+	_draw_bars()
+	cpu_ms = lerpf(cpu_ms, (Time.get_ticks_usec() - t0) / 1000.0, 0.05)
+
+func _draw_bars() -> void:
 	if battle == null or battle.cur.is_empty():
 		return
 	var cam := battle.rig.cam

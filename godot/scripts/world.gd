@@ -13,6 +13,7 @@ const TREE_SCALE := 0.6
 
 var mg: MapGen
 var terrain: MeshInstance3D
+var terrain_mat: ShaderMaterial
 var water: MeshInstance3D
 var sun: DirectionalLight3D
 var env: WorldEnvironment
@@ -69,6 +70,22 @@ func render_minimap(px := 600) -> void:
 	if img:
 		minimap = ImageTexture.create_from_image(img)
 	vp.queue_free()
+
+## Graphics presets. "balanced" holds 60 fps at 1080p on an M2 MacBook Air in fights;
+## "high" adds MSAA, SSAO, sharper shadows and refracting water.
+var quality := "balanced"
+
+func set_quality(q: String) -> void:
+	quality = q
+	var high := q == "high"
+	var vp := get_viewport()
+	vp.msaa_3d = Viewport.MSAA_2X if high else Viewport.MSAA_DISABLED
+	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if high else Viewport.SCREEN_SPACE_AA_FXAA
+	env.environment.ssao_enabled = high
+	RenderingServer.directional_shadow_atlas_set_size(4096 if high else 2048, true)
+	RenderingServer.directional_soft_shadow_filter_set_quality(
+		RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM if high else RenderingServer.SHADOW_QUALITY_SOFT_LOW)
+	(water.material_override as ShaderMaterial).set_shader_parameter("refract", high)
 
 ## Ground height (m) under sim point (x, y).
 func height(x: float, y: float) -> float:
@@ -213,12 +230,12 @@ func _build_env() -> void:
 	sun.shadow_enabled = true
 	sun.shadow_bias = 0.04
 	sun.shadow_normal_bias = 1.2
-	sun.shadow_blur = 1.3
+	sun.shadow_blur = 1.8
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_split_1 = 0.4
-	sun.directional_shadow_max_distance = 75.0
+	sun.directional_shadow_max_distance = 62.0
 	sun.directional_shadow_blend_splits = true
-	sun.light_angular_distance = 0.8
+	sun.light_angular_distance = 0.0  # PCSS is too costly on integrated GPUs; blur instead
 	add_child(sun)
 	sun.basis = Basis.looking_at(Vector3(0.42, -0.78, 0.46).normalized(), Vector3.UP)
 
@@ -249,6 +266,7 @@ func _build_terrain() -> void:
 	terrain = MeshInstance3D.new()
 	terrain.mesh = mesh
 	terrain.material_override = mat
+	terrain_mat = mat
 	terrain.layers = 1 | DECAL_LAYER
 	terrain.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	add_child(terrain)

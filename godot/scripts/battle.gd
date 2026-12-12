@@ -41,6 +41,10 @@ var last_lock := -1
 var ended := false
 var _was_alive := true
 var _wave_seen := 0
+## Attack sync check: |clip time - authored release time| at each release cue (seconds).
+var sync_err_sum := 0.0
+var sync_err_n := 0
+var sync_err_max := 0.0
 
 func start(w: World, a: Sfx, h: int, practice: bool, seed := -1) -> void:
 	world = w
@@ -87,7 +91,15 @@ func _follow_target() -> Vector2:
 
 # ------------------------------------------------------------------ frame
 
+## Script time spent in this node's frame update (ms, smoothed) for the fps report.
+var cpu_ms := 0.0
+
 func _process(dt: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	_frame(dt)
+	cpu_ms = lerpf(cpu_ms, (Time.get_ticks_usec() - t0) / 1000.0, 0.05)
+
+func _frame(dt: float) -> void:
 	dt = minf(dt, 0.1)
 	var running := not paused and bridge.winner() < 0
 	units.process_mode = Node.PROCESS_MODE_INHERIT if running else Node.PROCESS_MODE_DISABLED
@@ -369,6 +381,13 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 		var a := int(c[b + 4])
 		var x := int(c[b + 5])
 		match t:
+			Defs.Cue.ATTACK_RELEASE:
+				var sv := units.view(a)
+				if sv and sv.anim and sv.state == "attack" and sv.anim.is_playing():
+					var err := absf(sv.anim.current_animation_position - sv._release_time("attack"))
+					sync_err_sum += err
+					sync_err_n += 1
+					sync_err_max = maxf(sync_err_max, err)
 			Defs.Cue.ATTACK_HIT:
 				_hit(a, x, pos)
 			Defs.Cue.CAST:

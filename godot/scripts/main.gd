@@ -17,6 +17,7 @@ func _ready() -> void:
 	world = World.new()
 	add_child(world)
 	world.build()
+	world.set_quality(String(args.get("quality", "balanced")))
 	audio = Sfx.new()
 	add_child(audio)
 	if args.has("mute") or args.has("smoke") or args.has("shoot") or args.has("fps"):
@@ -75,6 +76,10 @@ func _unhandled_input(e: InputEvent) -> void:
 		match (e as InputEventKey).physical_keycode:
 			KEY_M:
 				audio.toggle_mute()
+			KEY_G:
+				world.set_quality("high" if world.quality == "balanced" else "balanced")
+				if battle:
+					battle.hud.toast("Graphics: %s" % world.quality.capitalize())
 			KEY_F:
 				var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
 				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
