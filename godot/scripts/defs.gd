@@ -7,7 +7,7 @@ const SIZE := 4800.0
 const TICK := 1.0 / 30.0
 
 # --- unit snapshot layout (SimBridge.units(), UNIT_STRIDE floats per unit) ---
-const U_STRIDE := 28
+const U_STRIDE := 32
 const U_ID := 0
 const U_TEAM := 1
 const U_KIND := 2
@@ -36,6 +36,13 @@ const U_TIER := 24
 const U_LANE := 25
 const U_GOLD := 26
 const U_XP := 27
+## Summons: owner unit index, else -1.
+const U_OWNER := 28
+## Channel seconds left and its slot (-1 when not channelling).
+const U_CHAN := 29
+const U_CHSLOT := 30
+## Stun (or knockback) seconds left.
+const U_STUNT := 31
 
 const K_HERO := 0
 const K_MELEE := 1
@@ -50,6 +57,22 @@ const F_HASTE := 8
 const F_SLOW := 16
 const F_DENY := 32
 const F_ALIVE := 64
+const F_ROOT := 128
+const F_SILENCE := 256
+const F_CHANNEL := 512
+## Invisible (to its enemies).
+const F_INVIS := 1024
+## Invisible to the player's team: do not draw it at all.
+const F_HIDDEN := 2048
+const F_SUMMON := 4096
+const F_RAGE := 8192
+const F_SPIN := 16384
+const F_MARK := 32768
+const F_DOT := 65536
+const F_ARMOR := 131072
+const F_VENOM := 262144
+const F_FRENZY := 524288
+const F_KNOCK := 1048576
 
 # --- projectiles (PROJ_STRIDE) ---
 const P_STRIDE := 10
@@ -58,7 +81,33 @@ const E_STRIDE := 12
 # --- cues (CUE_STRIDE): type, time, x, y, a, b, id(a), 0
 const C_STRIDE := 8
 enum Cue { ATTACK_START, ATTACK_RELEASE, ATTACK_HIT, CAST, DEATH, BOUNTY, DENY, LEVEL_UP,
-	FIRST_BLOOD, MULTI_KILL, STREAK, TOWER_FALL, TOWER_UNDER_ATTACK, VICTORY, LEARN, RESPAWN }
+	FIRST_BLOOD, MULTI_KILL, STREAK, TOWER_FALL, TOWER_UNDER_ATTACK, VICTORY, LEARN, RESPAWN,
+	SPELL_IMPACT }
+# --- travelling spells (MISSILE_STRIDE): x, y, to x, to y, team, kind, hero, slot, speed, src
+const M_STRIDE := 10
+# --- lasting areas (ZONE_STRIDE): x, y, to x, to y, radius, team, kind, left, src, follow,
+#     channelled, hero
+const Z_STRIDE := 12
+# --- damage over time (DOT_STRIDE): target, kind, left, src
+const D_STRIDE := 4
+
+## Fx kinds (contract.rs): one-shot looks, and the looks of zones / missiles / dots.
+enum FxKind { STREAK, Q, W, E, R, HEAL, DEATH, STUN, ROOT, SILENCE, FIRE, BLOOM, SUMMON,
+	CONE, SMOKE, MARK, TELEGRAPH, POISON, QUAKE, SOUL, FROST, DASH, BLADES, ARROWS }
+
+# --- status colours (the 2D client's hud.rs) ---
+const STUN_C := Color8(255, 222, 96)
+const ROOT_C := Color8(122, 204, 92)
+const SILENCE_C := Color8(194, 126, 255)
+const SLOW_C := Color8(150, 186, 255)
+const POISON_C := Color8(150, 232, 96)
+const FIRE_C := Color8(255, 132, 48)
+const EMBER_C := Color8(255, 214, 120)
+const BLOOD_C := Color8(236, 58, 58)
+const STONE_C := Color8(178, 142, 104)
+const FROST_C := Color8(176, 228, 255)
+const SOUL_C := Color8(112, 236, 204)
+const SMOKE_C := Color8(96, 84, 120)
 
 # --- palette (matches the 2D client's ui.rs) ---
 const GOLD := Color8(235, 195, 124)
@@ -74,7 +123,7 @@ const TEAM_NAME: Array[String] = ["Dawn", "Dusk"]
 const HP_GREEN := Color8(66, 200, 92)
 const MANA_BLUE := Color8(70, 128, 230)
 
-# --- roster (docs/heroes.md). Kits for 0-2 exist in the sim; the rest are previewed. ---
+# --- roster (docs/heroes.md); every kit is in the sim and every hero is playable ---
 const HEROES: Array[String] = ["Veyra", "Mordren", "Aethra", "Grothak", "Sable",
 	"Pyra", "Thorne", "Grimjaw", "Morwen", "Brannoc"]
 const TITLES: Array[String] = ["the Gale Marksman", "the Iron Vanguard", "the Star Arcanist",
@@ -87,8 +136,10 @@ const ACCENT: Array[Color] = [Color8(150, 214, 120), Color8(235, 195, 124), Colo
 	Color8(214, 160, 92), Color8(190, 130, 230), Color8(255, 140, 70), Color8(170, 220, 110),
 	Color8(230, 90, 70), Color8(140, 230, 150), Color8(240, 190, 90)]
 
-## Ability targeting shapes for indicators (mirrors Game::cast_by in src/sim.rs).
-## shape: "line" (length, width), "point" (reach, radius), "self" (radius), "dash" (reach, radius)
+## Ability targeting for the aim indicators (mirrors Game::cast_by in src/sim.rs).
+## shape: "line" (reach, radius = half width), "point" (reach, radius), "self" (radius),
+## "dash" (reach per rank, radius at the landing), "unit" (reach: an enemy near the cursor),
+## "cone" (reach = length, 60 degrees wide). Self-cast abilities fire on key press.
 const SPELL_SHAPES := [
 	[{"shape": "line", "reach": 900.0, "radius": 60.0}, {"shape": "self", "radius": 70.0},
 		{"shape": "dash", "reach": [300.0, 350.0, 400.0, 450.0], "radius": 40.0},
@@ -99,6 +150,23 @@ const SPELL_SHAPES := [
 	[{"shape": "point", "reach": 800.0, "radius": 150.0}, {"shape": "self", "radius": 500.0},
 		{"shape": "dash", "reach": [400.0, 450.0, 500.0, 550.0], "radius": 40.0},
 		{"shape": "point", "reach": 900.0, "radius": 320.0}],
+	[{"shape": "unit", "reach": 700.0, "radius": 40.0}, {"shape": "self", "radius": 70.0},
+		{"shape": "self", "radius": 300.0}, {"shape": "point", "reach": 800.0, "radius": 400.0}],
+	[{"shape": "unit", "reach": 700.0, "radius": 40.0}, {"shape": "self", "radius": 70.0},
+		{"shape": "self", "radius": 60.0}, {"shape": "unit", "reach": 600.0, "radius": 40.0}],
+	[{"shape": "point", "reach": 900.0, "radius": 220.0}, {"shape": "point", "reach": 700.0, "radius": 250.0},
+		{"shape": "dash", "reach": [400.0, 400.0, 400.0, 400.0], "radius": 90.0},
+		{"shape": "self", "radius": 450.0}],
+	[{"shape": "unit", "reach": 650.0, "radius": 40.0}, {"shape": "self", "radius": 450.0},
+		{"shape": "point", "reach": 400.0, "radius": 70.0}, {"shape": "self", "radius": 600.0}],
+	[{"shape": "self", "radius": 250.0}, {"shape": "self", "radius": 70.0},
+		{"shape": "dash", "reach": [550.0, 550.0, 550.0, 550.0], "radius": 200.0},
+		{"shape": "self", "radius": 80.0}],
+	[{"shape": "unit", "reach": 700.0, "radius": 40.0}, {"shape": "unit", "reach": 600.0, "radius": 40.0},
+		{"shape": "point", "reach": 750.0, "radius": 300.0}, {"shape": "self", "radius": 500.0}],
+	[{"shape": "cone", "reach": 500.0, "radius": 60.0}, {"shape": "point", "reach": 750.0, "radius": 220.0},
+		{"shape": "dash", "reach": [500.0, 500.0, 500.0, 500.0], "radius": 40.0},
+		{"shape": "point", "reach": 2500.0, "radius": 300.0}],
 ]
 
 ## Spell colour per hero and slot (VFX and HUD icons).
@@ -106,6 +174,27 @@ const SPELL_COLORS := [
 	[Color8(180, 255, 150), Color8(150, 255, 210), Color8(200, 255, 170), Color8(255, 230, 140)],
 	[Color8(255, 210, 130), Color8(130, 200, 255), Color8(255, 170, 90), Color8(255, 150, 70)],
 	[Color8(140, 220, 255), Color8(150, 255, 160), Color8(200, 160, 255), Color8(255, 170, 90)],
+	[Color8(200, 160, 110), Color8(255, 190, 90), Color8(214, 176, 120), Color8(230, 150, 80)],
+	[Color8(194, 126, 255), Color8(160, 140, 210), Color8(150, 232, 96), Color8(236, 58, 58)],
+	[Color8(255, 132, 48), Color8(255, 170, 60), Color8(255, 214, 120), Color8(255, 96, 40)],
+	[Color8(122, 204, 92), Color8(150, 255, 160), Color8(190, 220, 110), Color8(140, 230, 100)],
+	[Color8(255, 205, 170), Color8(236, 58, 58), Color8(255, 170, 90), Color8(255, 80, 60)],
+	[Color8(112, 236, 204), Color8(194, 126, 255), Color8(176, 228, 255), Color8(140, 255, 200)],
+	[Color8(255, 200, 110), Color8(255, 170, 60), Color8(255, 150, 80), Color8(255, 120, 60)],
+]
+
+## Icon glyph per hero and slot (Ui.spell_icon).
+const SPELL_GLYPHS := [
+	["arrow", "wind", "chevrons", "rain"],
+	["crescent", "shield", "charge", "quake"],
+	["lance", "heal", "blink", "meteor"],
+	["boulder", "shield", "quake", "meteor"],
+	["blink", "smoke", "drop", "eye"],
+	["orb", "flame", "chevrons", "ring"],
+	["vine", "heal", "tree", "vine"],
+	["whirl", "flame", "charge", "fist"],
+	["skull", "eye", "frost", "skull"],
+	["cone", "orb", "chevrons", "meteor"],
 ]
 
 static func w(x: float, y: float, h: float = 0.0) -> Vector3:

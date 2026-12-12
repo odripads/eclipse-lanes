@@ -108,6 +108,7 @@ dependencies = [
  "eclipse-lanes",
  "glam 0.27.0",
  "godot",
+ "macroquad",
 ]
 
 [[package]]

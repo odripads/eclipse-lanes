@@ -1,18 +1,24 @@
 //! `SimBridge`: owns one `Game`, steps it at the fixed 30 Hz tick and hands Godot packed
 //! snapshots (units, projectiles, effects, cues) plus every player order the 2D client has.
 use eclipse_lanes::contract::{Game, Kind, Unit, HEROES, SIZE};
-use eclipse_lanes::sim::{self, Cue, Order, SHOP, SPELLS};
+use eclipse_lanes::sim::{self, Cue, Order, ROLES, SHOP, SPELLS};
 use glam::{vec2, Vec2};
 use godot::prelude::*;
 
-/// Floats per unit in `units()`. Keep in sync with `godot/scripts/sim_layout.gd`.
-pub const UNIT_STRIDE: usize = 28;
+/// Floats per unit in `units()`. Keep in sync with `godot/scripts/defs.gd` (U_*).
+pub const UNIT_STRIDE: usize = 32;
 /// Floats per projectile in `projectiles()`.
 pub const PROJ_STRIDE: usize = 10;
 /// Floats per effect in `effects()` and `take_spawned()`.
 pub const FX_STRIDE: usize = 12;
 /// Floats per cue in `take_cues()`.
 pub const CUE_STRIDE: usize = 8;
+/// Floats per travelling spell in `missiles()`.
+pub const MISSILE_STRIDE: usize = 10;
+/// Floats per lasting area in `zones()`.
+pub const ZONE_STRIDE: usize = 12;
+/// Floats per damage-over-time in `dots()`.
+pub const DOT_STRIDE: usize = 4;
 /// One simulation tick.
 pub const TICK: f32 = 1. / 30.;
 
@@ -44,6 +50,7 @@ fn cue_code(c: &Cue) -> (f32, f32, f32) {
         Cue::Victory { team } => (13., team as f32, -1.),
         Cue::Learn { unit, slot } => (14., unit as f32, slot as f32),
         Cue::Respawn { unit } => (15., unit as f32, -1.),
+        Cue::SpellImpact { src, slot } => (16., src as f32, slot as f32),
     }
 }
 
@@ -75,17 +82,24 @@ impl SimBridge {
     /// Gather cues and freshly spawned effects produced by the step just taken.
     fn harvest(&mut self) {
         let g = self.g.as_ref().unwrap();
-        let mut casts: Vec<(Vec2, usize, usize)> = vec![];
+        // casts and spell landings this tick: (cue position, caster, slot, is_cast)
+        let mut casts: Vec<(Vec2, usize, usize, bool)> = vec![];
         for c in g.cues_since(self.seen) {
             let (t, a, b) = cue_code(&c.cue);
             let id = g.units.get(a.max(0.) as usize).map_or(-1., |u| u.id as f32);
             self.cues
                 .extend_from_slice(&[t, c.time, c.pos.x, c.pos.y, a, b, id, 0.]);
-            if let Cue::Cast { src, slot } = c.cue {
-                casts.push((c.pos, src, slot));
+            match c.cue {
+                Cue::Cast { src, slot } => casts.push((c.pos, src, slot, true)),
+                Cue::SpellImpact { src, slot } => casts.push((c.pos, src, slot, false)),
+                _ => {}
             }
         }
         self.seen = g.inner.cue_seq;
+        let hero_of = |s: usize| match g.units[s].kind {
+            Kind::Hero(h) => h as f32,
+            _ => -1.,
+        };
         // An effect is new when its life is untouched (life == duration) after the tick.
         for e in &g.effects {
             if e.life < e.duration || (e.kind == 0 && e.radius <= 0.) {
@@ -95,13 +109,11 @@ impl SimBridge {
             let mut slot = -1.;
             let mut src = -1.;
             if (1..=4).contains(&e.kind) {
-                if let Some(&(_, s, sl)) = casts
+                if let Some(&(_, s, sl, _)) = casts
                     .iter()
-                    .find(|(p, _, sl)| *sl + 1 == e.kind && p.distance(e.from) < 1.)
+                    .find(|(p, _, sl, cast)| *cast && *sl + 1 == e.kind && p.distance(e.from) < 1.)
                 {
-                    if let Kind::Hero(h) = g.units[s].kind {
-                        hero = h as f32;
-                    }
+                    hero = hero_of(s);
                     slot = sl as f32;
                     src = s as f32;
                 } else if e.kind == 4 {
@@ -109,12 +121,22 @@ impl SimBridge {
                     slot = 3.;
                     hero = -2.;
                 }
-            } else if e.kind == 2 || e.kind == 5 {
+            } else if e.kind == 5 {
                 // heal sparks are spawned by the same cast
-                if let Some(&(_, s, sl)) = casts.iter().find(|(_, _, sl)| *sl == 1) {
-                    if let Kind::Hero(h) = g.units[s].kind {
-                        hero = h as f32;
-                    }
+                if let Some(&(_, s, sl, _)) = casts.iter().find(|(_, _, sl, c)| *c && *sl == 1) {
+                    hero = hero_of(s);
+                    slot = sl as f32;
+                    src = s as f32;
+                }
+            } else if e.kind >= 7 {
+                // the cast or landing nearest either end of the effect
+                let near = casts.iter().min_by(|a, b| {
+                    let da = a.0.distance(e.from).min(a.0.distance(e.to));
+                    let db = b.0.distance(e.from).min(b.0.distance(e.to));
+                    da.total_cmp(&db)
+                });
+                if let Some(&(_, s, sl, _)) = near {
+                    hero = hero_of(s);
                     slot = sl as f32;
                     src = s as f32;
                 }
@@ -161,6 +183,27 @@ impl SimBridge {
         if u.hp > 0. {
             f |= 64;
         }
+        let bits = [
+            (e.root > 0., 128),
+            (e.silence > 0., 256),
+            (e.channel > 0., 512),
+            (e.invis > 0., 1024),
+            (g.hidden(i, 0), 2048),
+            (e.owner.is_some(), 4096),
+            (e.rage > 0., 8192),
+            (e.spin > 0., 16384),
+            (e.mark > 0., 32768),
+            (e.dot > 0., 65536),
+            (e.armor_t > 0., 131072),
+            (e.venom > 0., 262144),
+            (e.frenzy > 0., 524288),
+            (e.knock_t > 0., 1048576),
+        ];
+        for (on, b) in bits {
+            if on {
+                f |= b;
+            }
+        }
         f as f32
     }
 
@@ -169,7 +212,12 @@ impl SimBridge {
         let e = &g.inner.ex[i];
         let (k, h) = kind_code(u.kind);
         let (p, b, _) = sim::attack_profile(u.kind);
-        let haste = if e.haste > 0. { 1. / 1.4 } else { 1. };
+        // attack speed buffs shorten the swing (mirrors Game::haste_factor)
+        let haste = if e.haste > 0. {
+            1. / (1. + e.haste_as.max(0.))
+        } else {
+            1.
+        };
         let target = match e.order {
             Order::Attack(t, id) if g.units.get(t).is_some_and(|v| v.id == id) => t as f32,
             _ => e.target.map_or(-1., |t| t.0 as f32),
@@ -208,6 +256,10 @@ impl SimBridge {
             e.lane as f32,
             u.gold as f32,
             level_xp,
+            e.owner.map_or(-1., |o| o as f32),
+            e.channel,
+            if e.channel > 0. { e.channel_slot as f32 } else { -1. },
+            e.stun.max(e.knock_t),
         ]);
     }
 }
@@ -222,6 +274,12 @@ impl SimBridge {
     const FX_STRIDE: i32 = FX_STRIDE as i32;
     #[constant]
     const CUE_STRIDE: i32 = CUE_STRIDE as i32;
+    #[constant]
+    const MISSILE_STRIDE: i32 = MISSILE_STRIDE as i32;
+    #[constant]
+    const ZONE_STRIDE: i32 = ZONE_STRIDE as i32;
+    #[constant]
+    const DOT_STRIDE: i32 = DOT_STRIDE as i32;
 
     /// Start a match. `seed` < 0 uses the hero's default seed.
     #[func]
@@ -372,6 +430,76 @@ impl SimBridge {
         PackedFloat32Array::from(out)
     }
 
+    /// Travelling spells (boulder, fireball, soul bolt, grenade): x, y, destination x/y
+    /// (the target's position when homing), team, Fx kind, caster hero, slot, speed, caster.
+    #[func]
+    fn missiles(&self) -> PackedFloat32Array {
+        let g = self.game();
+        let mut out = Vec::with_capacity(g.inner.missiles.len() * MISSILE_STRIDE);
+        for m in &g.inner.missiles {
+            let to = match m.tgt {
+                Some((t, id)) if g.units.get(t).is_some_and(|v| v.id == id) => g.units[t].pos,
+                _ => m.to,
+            };
+            out.extend_from_slice(&[
+                m.pos.x,
+                m.pos.y,
+                to.x,
+                to.y,
+                m.team as f32,
+                m.kind as f32,
+                m.hero as f32,
+                m.slot as f32,
+                m.speed,
+                m.src as f32,
+            ]);
+        }
+        PackedFloat32Array::from(out)
+    }
+
+    /// Lasting areas (burning ground, groves, chill fields, whirlwinds, arrow rain):
+    /// x, y, end x/y (a capsule; equal for circles), radius, team, Fx kind, seconds left,
+    /// caster, followed unit (-1 when fixed), channelled (0/1), caster hero.
+    #[func]
+    fn zones(&self) -> PackedFloat32Array {
+        let g = self.game();
+        let mut out = Vec::with_capacity(g.inner.zones.len() * ZONE_STRIDE);
+        for z in &g.inner.zones {
+            let hero = match g.units.get(z.src).map(|u| u.kind) {
+                Some(Kind::Hero(h)) => h as f32,
+                _ => -1.,
+            };
+            out.extend_from_slice(&[
+                z.pos.x,
+                z.pos.y,
+                z.to.x,
+                z.to.y,
+                z.r,
+                z.team as f32,
+                z.kind as f32,
+                z.left,
+                z.src as f32,
+                z.follow.map_or(-1., |f| f as f32),
+                z.channel as i32 as f32,
+                hero,
+            ]);
+        }
+        PackedFloat32Array::from(out)
+    }
+
+    /// Damage over time: target unit, Fx kind (17 venom, 8 thorns), seconds left, source.
+    #[func]
+    fn dots(&self) -> PackedFloat32Array {
+        let g = self.game();
+        let mut out = Vec::with_capacity(g.inner.dots.len() * DOT_STRIDE);
+        for d in &g.inner.dots {
+            if g.units.get(d.tgt).is_some_and(|u| u.id == d.tgt_id) {
+                out.extend_from_slice(&[d.tgt as f32, d.kind as f32, d.left, d.src as f32]);
+            }
+        }
+        PackedFloat32Array::from(out)
+    }
+
     /// Effects created since the last call, with the caster's hero index and slot when
     /// known (hero -2 marks a delayed landing such as Starfall).
     #[func]
@@ -517,6 +645,27 @@ impl SimBridge {
         }
         d.set("can_shop", g.can_shop(i));
         d.set("dealt", g.inner.dealt[i]);
+        // status timers (seconds left) for the console chips and the channel bar
+        let mut st = VarDictionary::new();
+        st.set("stun", e.stun.max(e.knock_t));
+        st.set("silence", e.silence);
+        st.set("root", if e.rage > 0. { 0. } else { e.root });
+        st.set("slow", if e.rage > 0. { 0. } else { e.slow });
+        st.set("slow_pct", e.slow_pct);
+        st.set("dot", e.dot);
+        st.set("mark", e.mark);
+        st.set("shield", if e.shield_t > 0. { e.shield } else { 0. });
+        st.set("haste", e.haste);
+        st.set("armor_t", e.armor_t);
+        st.set("armor", e.armor);
+        st.set("invis", e.invis);
+        st.set("venom", e.venom);
+        st.set("frenzy", e.frenzy);
+        st.set("rage", e.rage);
+        st.set("spin", e.spin);
+        st.set("channel", e.channel);
+        st.set("channel_slot", e.channel_slot as i64);
+        d.set("status", &st);
         d
     }
 
@@ -582,6 +731,52 @@ impl SimBridge {
     #[func]
     fn fountain_radius() -> f32 {
         sim::FOUNTAIN_RADIUS
+    }
+    /// Enemy heroes inside this radius of a fountain burn.
+    #[func]
+    fn fountain_burn_radius() -> f32 {
+        sim::FOUNTAIN_BURN_RADIUS
+    }
+    #[func]
+    fn roles() -> PackedStringArray {
+        ROLES.iter().map(|s| GString::from(*s)).collect()
+    }
+    /// Targeting flags of hero `h`'s ability `slot`: 1 = cast on an enemy unit (nearest the
+    /// aim point), 2 = moves the caster (roots block it).
+    #[func]
+    fn spell_flags(h: i64, slot: i64) -> i64 {
+        let (h, s) = (h.clamp(0, 9) as usize, slot.clamp(0, 3) as usize);
+        sim::is_unit_target(h, s) as i64 | (sim::is_mobility(h, s) as i64) << 1
+    }
+    /// The unit the player's unit-target ability `slot` would hit if cast at (x, y), else -1.
+    #[func]
+    fn preview_target(&self, slot: i64, x: f32, y: f32) -> i64 {
+        self.game()
+            .preview_target(0, slot.clamp(0, 3) as usize, vec2(x, y))
+            .map_or(-1, |t| t as i64)
+    }
+    /// Why the player cannot cast right now: "" when nothing blocks it, else "stunned",
+    /// "silenced" or "rooted" (mobility spells only).
+    #[func]
+    fn cast_block(&self, slot: i64) -> GString {
+        let g = self.game();
+        let e = &g.inner.ex[0];
+        let h = g.hero_of(0).unwrap_or(0);
+        let s = if e.stun > 0. || e.knock_t > 0. {
+            "stunned"
+        } else if e.silence > 0. {
+            "silenced"
+        } else if e.root > 0. && e.rage <= 0. && sim::is_mobility(h, slot.clamp(0, 3) as usize) {
+            "rooted"
+        } else {
+            ""
+        };
+        GString::from(s)
+    }
+    /// Hero id of unit `i` (-1 for non-heroes).
+    #[func]
+    fn hero_of(&self, i: i64) -> i64 {
+        self.game().hero_of(i.max(0) as usize).map_or(-1, |h| h as i64)
     }
     #[func]
     fn shop_radius() -> f32 {

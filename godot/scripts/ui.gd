@@ -137,44 +137,151 @@ static func sweep(ci: CanvasItem, r: Rect2, remaining: float, color := Color(0, 
 			ci.draw_primitive(PackedVector2Array([c, prev, p]), cols, PackedVector2Array())
 		prev = p
 
-## Procedural spell glyph inside rect r (shape from Defs.SPELL_SHAPES).
+## Procedural spell glyph inside rect r (glyph from Defs.SPELL_GLYPHS).
 static func spell_icon(ci: CanvasItem, r: Rect2, hero: int, slot: int, ready: bool) -> void:
-	var col: Color = Defs.SPELL_COLORS[hero][slot] if hero < Defs.SPELL_COLORS.size() else Defs.ACCENT[hero % 10]
+	hero = clampi(hero, 0, Defs.SPELL_COLORS.size() - 1)
+	var col: Color = Defs.SPELL_COLORS[hero][slot]
 	var dim := 1.0 if ready else 0.45
-	# gradient background
+	# gradient background with a soft radial glow behind the glyph
 	var top := col.darkened(0.55) * Color(dim, dim, dim)
 	var bot := col.darkened(0.85)
 	var pts := PackedVector2Array([r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)])
 	ci.draw_polygon(pts, PackedColorArray([top, top.lightened(0.1), bot, bot]))
 	var c := r.get_center()
 	var s := r.size.x * 0.5
+	ci.draw_circle(c, s * 0.62, Color(col, 0.10 * dim))
 	var g := Color(col.lightened(0.35), 0.95 * dim)
-	var shape: String = "self"
-	if hero < Defs.SPELL_SHAPES.size():
-		shape = Defs.SPELL_SHAPES[hero][slot]["shape"]
-	match shape:
-		"line":
-			ci.draw_line(c + Vector2(-s * 0.6, s * 0.6), c + Vector2(s * 0.55, -s * 0.55), g, 4.0, true)
-			ci.draw_colored_polygon(PackedVector2Array([c + Vector2(s * 0.62, -s * 0.62), c + Vector2(s * 0.18, -s * 0.5), c + Vector2(s * 0.5, -s * 0.18)]), g)
+	var soft := Color(g, 0.45 * dim)
+	glyph(ci, Defs.SPELL_GLYPHS[hero][slot], c, s, g, soft)
+
+## One spell glyph centred on c, half-size s.
+static func glyph(ci: CanvasItem, kind: String, c: Vector2, s: float, g: Color, soft: Color) -> void:
+	var P := func(x: float, y: float) -> Vector2: return c + Vector2(x, y) * s
+	match kind:
+		"arrow":
+			ci.draw_line(P.call(-0.6, 0.6), P.call(0.55, -0.55), g, 4.0, true)
+			ci.draw_colored_polygon(PackedVector2Array([P.call(0.62, -0.62), P.call(0.18, -0.5), P.call(0.5, -0.18)]), g)
 			for k in 3:
-				var o := Vector2(-s * 0.6 + k * 0.12 * s, s * 0.6 - k * 0.12 * s)
-				ci.draw_line(c + o, c + o + Vector2(-s * 0.18, 0), g, 2.0, true)
-		"self":
+				var o := -0.6 + k * 0.12
+				ci.draw_line(P.call(o, -o), P.call(o - 0.18, -o), g, 2.0, true)
+		"wind":
+			for k in 3:
+				var y := -0.35 + k * 0.35
+				ci.draw_arc(P.call(-0.1 + k * 0.08, y), s * (0.42 - k * 0.06), PI * 0.9, PI * 2.1, 16, g if k == 1 else soft, 3.0, true)
+		"chevrons":
+			for k in 3:
+				var x0 := -0.55 + k * 0.38
+				ci.draw_polyline(PackedVector2Array([P.call(x0, -0.42), P.call(x0 + 0.3, 0), P.call(x0, 0.42)]), Color(g, 0.45 + 0.27 * k), 4.0, true)
+		"rain", "meteor":
+			ci.draw_circle(P.call(0, 0.3), s * 0.28, soft)
+			ci.draw_arc(P.call(0, 0.3), s * 0.42, 0, TAU, 32, g, 2.5, true)
+			if kind == "meteor":
+				ci.draw_circle(P.call(0.3, -0.42), s * 0.18, g)
+				ci.draw_line(P.call(0.3, -0.42), P.call(-0.15, 0.1), soft, 5.0, true)
+			else:
+				for k in 3:
+					var x := (k - 1) * 0.35
+					ci.draw_line(P.call(x - 0.15, -0.7), P.call(x * 0.4, 0.05), g, 3.0, true)
+		"crescent", "whirl":
+			ci.draw_arc(c, s * 0.55, -PI * 0.15, PI * 1.05, 24, g, 5.0, true)
+			ci.draw_arc(c, s * 0.36, -PI * 0.1, PI * 0.9, 20, soft, 3.0, true)
+			if kind == "whirl":
+				ci.draw_arc(c, s * 0.55, PI * 1.2, PI * 1.9, 12, g, 5.0, true)
+				ci.draw_circle(c, s * 0.12, g)
+		"shield":
+			var sh := PackedVector2Array([P.call(-0.45, -0.55), P.call(0.45, -0.55), P.call(0.42, 0.05), P.call(0, 0.62), P.call(-0.42, 0.05)])
+			ci.draw_colored_polygon(sh, soft)
+			sh.append(sh[0])
+			ci.draw_polyline(sh, g, 3.0, true)
+			ci.draw_line(P.call(0, -0.45), P.call(0, 0.45), g, 2.0, true)
+		"charge":
+			ci.draw_line(P.call(-0.6, 0.35), P.call(0.25, 0.35), soft, 5.0, true)
+			ci.draw_colored_polygon(PackedVector2Array([P.call(0.05, 0.05), P.call(0.6, 0.35), P.call(0.05, 0.65)]), g)
+			for k in 3:
+				var a := -PI * 0.5 + (k - 1) * 0.6
+				ci.draw_line(P.call(0.2, -0.2) + Vector2(cos(a), sin(a)) * s * 0.18, P.call(0.2, -0.2) + Vector2(cos(a), sin(a)) * s * 0.42, g, 2.5, true)
+		"quake", "ring":
+			ci.draw_arc(P.call(0, 0.15), s * 0.6, 0, TAU, 32, soft, 3.0, true)
+			ci.draw_arc(P.call(0, 0.15), s * 0.32, 0, TAU, 24, g, 3.0, true)
+			if kind == "quake":
+				ci.draw_polyline(PackedVector2Array([P.call(-0.6, 0.0), P.call(-0.25, 0.2), P.call(0.0, -0.1), P.call(0.3, 0.25), P.call(0.6, -0.05)]), g, 3.0, true)
+			else:
+				for k in 6:
+					var a := TAU * k / 6.0
+					var q: Vector2 = P.call(0, 0.15) + Vector2(cos(a), sin(a) * 0.8) * s * 0.6
+					ci.draw_colored_polygon(PackedVector2Array([q + Vector2(-0.1, 0) * s, q + Vector2(0.1, 0) * s, q + Vector2(0, -0.3) * s]), g)
+		"lance", "frost":
+			for k in 6:
+				var a := TAU * k / 6.0 + PI / 6.0
+				ci.draw_line(c, c + Vector2(cos(a), sin(a)) * s * 0.62, g, 3.0, true)
+				ci.draw_line(c + Vector2(cos(a), sin(a)) * s * 0.38, c + Vector2(cos(a + 0.5), sin(a + 0.5)) * s * 0.5, soft, 2.0, true)
+			ci.draw_circle(c, s * 0.14, g)
+		"heal":
+			ci.draw_rect(Rect2(P.call(-0.14, -0.55), Vector2(0.28, 1.1) * s), g)
+			ci.draw_rect(Rect2(P.call(-0.55, -0.14), Vector2(1.1, 0.28) * s), g)
+			ci.draw_arc(c, s * 0.68, 0, TAU, 32, soft, 2.0, true)
+		"blink":
+			ci.draw_colored_polygon(PackedVector2Array([P.call(-0.45, -0.1), P.call(-0.25, -0.45), P.call(-0.05, -0.1), P.call(-0.25, 0.25)]), soft)
+			ci.draw_colored_polygon(PackedVector2Array([P.call(0.05, 0.1), P.call(0.3, -0.3), P.call(0.55, 0.1), P.call(0.3, 0.5)]), g)
+			for k in 4:
+				ci.draw_circle(P.call(-0.2 + k * 0.12, 0.25 - k * 0.12), s * 0.04, soft)
+		"boulder", "orb":
+			ci.draw_circle(c, s * 0.42, soft)
+			ci.draw_circle(c, s * 0.3, g)
+			ci.draw_circle(P.call(-0.1, -0.12), s * 0.1, Color(1, 1, 1, 0.6 * g.a))
+			if kind == "orb":
+				for k in 3:
+					ci.draw_line(P.call(-0.3 - k * 0.12, 0.3 + k * 0.1), P.call(-0.65 - k * 0.1, 0.55 + k * 0.08), soft, 3.0, true)
+		"smoke":
+			for k in 4:
+				ci.draw_circle(P.call(-0.3 + k * 0.2, 0.15 - sin(k * 1.7) * 0.2), s * (0.25 - k * 0.02), soft)
+			ci.draw_arc(c, s * 0.5, PI * 0.2, PI * 1.6, 20, g, 2.5, true)
+		"drop":
+			ci.draw_colored_polygon(PackedVector2Array([P.call(0, -0.6), P.call(0.32, 0.05), P.call(0.25, 0.35), P.call(0, 0.48), P.call(-0.25, 0.35), P.call(-0.32, 0.05)]), g)
+			ci.draw_circle(P.call(-0.08, 0.15), s * 0.08, Color(1, 1, 1, 0.5 * g.a))
+		"eye":
+			var eye := PackedVector2Array()
+			for k in 17:
+				var t := float(k) / 16.0 * TAU
+				eye.append(c + Vector2(cos(t) * 0.62, sin(t) * 0.3 * (1.0 if t < PI else 1.0)) * s)
+			ci.draw_polyline(eye, g, 3.0, true)
+			ci.draw_circle(c, s * 0.2, g)
+			ci.draw_circle(c, s * 0.08, Color(0, 0, 0, 0.8))
+		"flame":
+			ci.draw_colored_polygon(PackedVector2Array([P.call(0, -0.65), P.call(0.25, -0.2), P.call(0.42, 0.2), P.call(0.25, 0.55), P.call(-0.25, 0.55), P.call(-0.42, 0.2), P.call(-0.15, -0.05)]), soft)
+			ci.draw_colored_polygon(PackedVector2Array([P.call(0.02, -0.3), P.call(0.2, 0.15), P.call(0.12, 0.45), P.call(-0.12, 0.45), P.call(-0.2, 0.15)]), g)
+		"vine":
+			var pts := PackedVector2Array()
+			for k in 25:
+				var t := float(k) / 24.0
+				pts.append(P.call(-0.6 + t * 1.2, sin(t * TAU * 1.5) * 0.3))
+			ci.draw_polyline(pts, g, 4.0, true)
+			for k in 3:
+				var q: Vector2 = P.call(-0.35 + k * 0.35, -0.3 if k % 2 == 0 else 0.3)
+				ci.draw_colored_polygon(PackedVector2Array([q, q + Vector2(0.18, -0.1) * s, q + Vector2(0.08, 0.12) * s]), soft)
+		"tree":
+			ci.draw_rect(Rect2(P.call(-0.08, 0.05), Vector2(0.16, 0.55) * s), g)
+			ci.draw_circle(P.call(0, -0.18), s * 0.38, soft)
+			ci.draw_circle(P.call(-0.18, -0.05), s * 0.22, g)
+			ci.draw_circle(P.call(0.2, -0.28), s * 0.2, g)
+		"fist":
+			ci.draw_rect(Rect2(P.call(-0.38, -0.3), Vector2(0.76, 0.55) * s), g)
+			for k in 4:
+				ci.draw_line(P.call(-0.38 + k * 0.19, -0.3), P.call(-0.38 + k * 0.19, 0.0), Color(0, 0, 0, 0.5), 2.0)
+			ci.draw_rect(Rect2(P.call(-0.25, 0.25), Vector2(0.5, 0.35) * s), soft)
+		"skull":
+			ci.draw_circle(P.call(0, -0.1), s * 0.42, g)
+			ci.draw_rect(Rect2(P.call(-0.22, 0.2), Vector2(0.44, 0.3) * s), g)
+			ci.draw_circle(P.call(-0.16, -0.1), s * 0.11, Color(0, 0, 0, 0.75))
+			ci.draw_circle(P.call(0.16, -0.1), s * 0.11, Color(0, 0, 0, 0.75))
+			ci.draw_arc(c, s * 0.68, 0, TAU, 32, soft, 2.0, true)
+		"cone":
+			ci.draw_colored_polygon(PackedVector2Array([P.call(-0.55, 0.05), P.call(0.55, -0.55), P.call(0.55, 0.65)]), soft)
+			for k in 3:
+				ci.draw_circle(P.call(0.2 + k * 0.12, -0.2 + k * 0.25), s * 0.07, g)
+			ci.draw_circle(P.call(-0.55, 0.05), s * 0.12, g)
+		_:
 			ci.draw_arc(c, s * 0.55, 0, TAU, 32, g, 3.0, true)
-			ci.draw_arc(c, s * 0.3, 0, TAU, 24, Color(g, 0.6), 2.0, true)
-			for k in 8:
-				var a := TAU * k / 8.0
-				ci.draw_line(c + Vector2(cos(a), sin(a)) * s * 0.62, c + Vector2(cos(a), sin(a)) * s * 0.82, g, 2.0, true)
-		"dash":
-			for k in 3:
-				var x0 := -s * 0.55 + k * s * 0.38
-				ci.draw_polyline(PackedVector2Array([c + Vector2(x0, -s * 0.42), c + Vector2(x0 + s * 0.3, 0), c + Vector2(x0, s * 0.42)]), Color(g, 0.45 + 0.27 * k), 4.0, true)
-		"point":
-			ci.draw_circle(c + Vector2(0, s * 0.18), s * 0.3, Color(g, 0.35))
-			ci.draw_arc(c + Vector2(0, s * 0.18), s * 0.45, 0, TAU, 32, g, 2.5, true)
-			for k in 3:
-				var x := (k - 1) * s * 0.35
-				ci.draw_line(c + Vector2(x - s * 0.15, -s * 0.7), c + Vector2(x * 0.4, s * 0.05), g, 3.0, true)
 
 ## Procedural item glyphs, in SimBridge.shop() order.
 static func item_icon(ci: CanvasItem, r: Rect2, item: int) -> void:
