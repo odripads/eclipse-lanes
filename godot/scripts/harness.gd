@@ -157,7 +157,9 @@ func _shoot() -> void:
 	main.add_child(menu)
 	menu.setup(main.world, main.audio)
 	menu._select(int(args.get("hero", "1")))
-	await _wait(1.2)
+	if not menu.cards_done:
+		await menu.cards_ready
+	await _wait(0.6)
 	await _snap("00_menu")
 	menu.queue_free()
 	await _frames(2)
@@ -415,7 +417,7 @@ func _hitch() -> void:
 			runs.append(["teamfight", await _record(b, fight_s, track)])
 	var lines: Array[String] = []
 	for r in runs:
-		lines.append_array(_hitch_summary(r[0], r[1], b))
+		lines.append_array(_hitch_summary(r[0], r[1]))
 	for l in lines:
 		print(l)
 	var f := FileAccess.open(path, FileAccess.WRITE)
@@ -492,9 +494,9 @@ func _record(b: Battle, seconds: float, track: Callable) -> Dictionary:
 			for t in tags:
 				causes[t] = int(causes.get(t, 0)) + 1
 	return {"frames": frames, "spikes": spikes, "causes": causes, "clock0": clock0,
-		"seconds": (Time.get_ticks_usec() - start) / 1000000.0}
+		"clock1": b.bridge.time(), "seconds": (Time.get_ticks_usec() - start) / 1000000.0}
 
-func _hitch_summary(label: String, r: Dictionary, b: Battle) -> Array[String]:
+func _hitch_summary(label: String, r: Dictionary) -> Array[String]:
 	var frames: PackedFloat32Array = r["frames"]
 	var total_s: float = r["seconds"]
 	var sorted := frames.duplicate()
@@ -507,7 +509,7 @@ func _hitch_summary(label: String, r: Dictionary, b: Battle) -> Array[String]:
 	var lines: Array[String] = []
 	var size := get_viewport().get_texture().get_size()
 	lines.append("HITCH %s: %d frames over %.0f s (game %s-%s), %dx%d, quality %s" % [label, frames.size(), total_s,
-		Defs.clock(r["clock0"]), Defs.clock(b.bridge.time()), size.x, size.y, main.world.quality])
+		Defs.clock(r["clock0"]), Defs.clock(r["clock1"]), size.x, size.y, main.world.quality])
 	lines.append("HITCH %s frame ms: p50 %.1f  p90 %.1f  p99 %.1f  max %.1f  avg fps %.1f" % [label, _pct(sorted, 0.5), _pct(sorted, 0.9),
 		_pct(sorted, 0.99), sorted[sorted.size() - 1] if not sorted.is_empty() else 0.0, frames.size() / maxf(total_s, 0.001)])
 	lines.append("HITCH %s frames over 33 ms: %d, over 20 ms: %d" % [label, over33, over20])

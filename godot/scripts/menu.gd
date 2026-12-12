@@ -6,6 +6,8 @@ extends Node3D
 ## Enter to start.
 
 signal play(hero: int, practice: bool)
+## All ten card renders are done (or skipped when headless).
+signal cards_ready
 
 var world: World
 var audio: Sfx
@@ -15,6 +17,7 @@ var root: Control
 var portrait: Portrait
 var hero := 0
 var practice := true
+var cards_done := false
 var _t := 0.0
 var _rects := {}
 var _hover := ""
@@ -48,6 +51,7 @@ func setup(w: World, a: Sfx) -> void:
 ## so all ten cards match. Cards show a monogram until their render is ready.
 func _render_cards() -> void:
 	if DisplayServer.get_name() == "headless":
+		cards_done = true
 		return
 	var p := Portrait.new()
 	add_child(p)
@@ -60,6 +64,8 @@ func _render_cards() -> void:
 		if img:
 			_cards[i] = ImageTexture.create_from_image(img)
 	p.queue_free()
+	cards_done = true
+	cards_ready.emit()
 
 func activate(on: bool) -> void:
 	visible = on

@@ -68,6 +68,14 @@ const DEFAULT_CLIPS := {"idle": "Idle", "run": "Running_A", "death": "Death_A", 
 ## Characters are drawn 25% larger than their placeholder scale so they read at RTS
 ## camera distance (classic RTS heroes are much bigger than their collision circle).
 const CHARACTER_SCALE := 1.25
+## Forge characters are authored at true size and slimmer than the chunky placeholders, so
+## they get a bigger boost to read at RTS camera distance, capped so the tall ones (Grothak
+## 2.6 m) don't tower over the lane: total scale min(boost, cap / height). Veyra (1.76 m)
+## stands 3.0 m, a forge creep (1.4 m) 2.2 m.
+const FORGE_HERO_BOOST := 1.7
+const FORGE_HERO_CAP := 3.6
+const FORGE_CREEP_BOOST := 1.6
+const FORGE_CREEP_CAP := 2.3
 
 static var _cache := {}
 
@@ -103,7 +111,13 @@ static func spec(name: String) -> Dictionary:
 			if c.get("release") != null and release.has(c.get("name", "")):
 				release[c["name"]] = float(c["release"])
 		var structure := name.begins_with("tower") or name.begins_with("core")
-		s = {"scene": forge, "scale": Vector3.ONE, "forge": true,
+		var k := 1.0
+		if not structure:
+			var h := maxf(float(side.get("height", 2.0)), 0.5)
+			var hero := name.begins_with("hero")
+			k = minf(FORGE_HERO_BOOST if hero else FORGE_CREEP_BOOST, (FORGE_HERO_CAP if hero else FORGE_CREEP_CAP) / h)
+			k /= CHARACTER_SCALE  # callers multiply characters by CHARACTER_SCALE
+		s = {"scene": forge, "scale": Vector3.ONE * k, "forge": true,
 			"clips": {"idle": "idle", "run": "run", "attack": "attack", "cast": "cast" if clip_names.has("cast") or clip_names.is_empty() else "attack",
 				"death": "death", "victory": "idle", "destroyed": "destroyed"},
 			"release": release, "height": float(side.get("height", 0.0)),
@@ -234,8 +248,21 @@ static func dress(root: Node3D, name: String, team: int) -> void:
 			if not _dressed.has(key) and s["forge"]:
 				# forge textures carry their own painted look: only tint the team parts
 				var fm := base.duplicate() as Material
-				if is_team and fm is BaseMaterial3D:
-					(fm as BaseMaterial3D).albedo_color = FORGE_TEAM[team]
+				if fm is BaseMaterial3D:
+					var bm := fm as BaseMaterial3D
+					if is_team:
+						bm.albedo_color = FORGE_TEAM[team]
+					if not s["structure"]:
+						# the forge paints for its own sprite lighting: lift characters a
+						# little and rim them so they separate from the ground from above
+						if not is_team:
+							bm.albedo_color = Color(1.18, 1.18, 1.18)
+						# glTF metallicFactor 1 x the painted metal mask reads near-black
+						# with only the sky to reflect: keep a sheen, not a mirror
+						bm.metallic = minf(bm.metallic, 0.35)
+						bm.rim_enabled = true
+						bm.rim = 0.45
+						bm.rim_tint = 0.35
 				_dressed[key] = fm
 			if not _dressed.has(key):
 				var mat := base.duplicate() as Material

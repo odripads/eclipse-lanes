@@ -98,6 +98,8 @@ func _load() -> void:
 	await get_tree().process_frame
 	var t0 := Time.get_ticks_msec()
 	units.prewarm()
+	# the opening board (heroes, towers, cores) gets its views now, not on the first frame
+	units.update(prev, cur, 1.0, 0.0)
 	# every model that can appear, both tints, in a grid in front of the camera
 	var stage := Node3D.new()
 	add_child(stage)
