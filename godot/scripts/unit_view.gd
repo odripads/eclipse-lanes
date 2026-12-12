@@ -1,0 +1,385 @@
+class_name UnitView
+extends Node3D
+## One sim unit on screen: model + animation state, ring decals, status visuals.
+## Driven every frame by UnitLayer with interpolated snapshot rows.
+
+const S := Defs.S
+
+var id := -1
+var index := -1
+var kind := 0
+var hero := -1
+var team := 0
+var reg_name := ""
+var spec := {}
+var world: World
+var model: Node3D
+var anim: AnimationPlayer
+var ring: Decal
+var select_ring: Decal
+var height := 2.0
+var bar_lift := 2.6
+
+var alive := true
+var dying := 0.0          # seconds since death began (structures: since collapse)
+var done := false         # creep finished dying: layer frees it
+var yaw := 0.0
+var state := ""
+var cast_until := -1.0
+var cast_clip_t := 0.0
+var last_phase := -1.0
+var hover := false
+var is_player := false
+var flags := 0
+var hp_frac := 1.0
+var ground := Vector3.ZERO
+var status: Dictionary = {}
+var rubble: Node3D
+var crystal: MeshInstance3D
+var crystal_mat: StandardMaterial3D
+var _time := 0.0
+
+static var _ring_tex: Texture2D
+static var _sel_tex: Texture2D
+
+static func ring_texture() -> Texture2D:
+	if _ring_tex == null:
+		_ring_tex = _make_ring(128, 0.78, 0.94, 0.22)
+	return _ring_tex
+
+static func select_texture() -> Texture2D:
+	if _sel_tex == null:
+		_sel_tex = _make_ring(128, 0.84, 0.98, 0.0, true)
+	return _sel_tex
+
+## Soft ring (inner..outer radius as fractions), optional faint fill and dashed segments.
+static func _make_ring(n: int, inner: float, outer: float, fill: float, dashed := false) -> Texture2D:
+	var img := Image.create(n, n, true, Image.FORMAT_RGBA8)
+	for y in n:
+		for x in n:
+			var d := Vector2(x + 0.5 - n * 0.5, y + 0.5 - n * 0.5) / (n * 0.5)
+			var r := d.length()
+			var a := smoothstep(inner - 0.06, inner, r) * (1.0 - smoothstep(outer - 0.04, outer, r))
+			if dashed:
+				var ang := atan2(d.y, d.x)
+				a *= 0.35 + 0.65 * smoothstep(-0.2, 0.2, sin(ang * 8.0))
+			a = maxf(a, fill * (1.0 - smoothstep(inner - 0.1, inner, r)) * (0.4 + 0.6 * r))
+			img.set_pixel(x, y, Color(1, 1, 1, a))
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+static func make_decal(tex: Texture2D, diameter: float, color: Color) -> Decal:
+	var d := Decal.new()
+	d.texture_albedo = tex
+	d.size = Vector3(diameter, 3.0, diameter)
+	d.modulate = color
+	d.cull_mask = World.DECAL_LAYER
+	d.upper_fade = 0.3
+	d.lower_fade = 0.3
+	d.albedo_mix = 1.0
+	return d
+
+func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -> void:
+	world = w
+	index = i
+	id = int(row[base + Defs.U_ID])
+	kind = int(row[base + Defs.U_KIND])
+	hero = int(row[base + Defs.U_HERO])
+	team = int(row[base + Defs.U_TEAM])
+	is_player = player
+	reg_name = Models.name_for(kind, hero, team)
+	spec = Models.spec(reg_name)
+	model = Models.instantiate(reg_name)
+	add_child(model)
+	Models.dress(model, reg_name, team)
+	# heights from the dressed model's real bounds (bars, projectiles and popups anchor here)
+	var box := Portrait._bounds(model)
+	var top := box.end.y if box.size.y > 0.3 else 2.0
+	height = top
+	match kind:
+		Defs.K_HERO:
+			bar_lift = top + 0.45
+		Defs.K_MELEE, Defs.K_RANGED:
+			bar_lift = top + 0.2
+		Defs.K_TOWER:
+			bar_lift = top + 1.9
+		Defs.K_CORE:
+			bar_lift = top + 2.2
+	anim = model.find_child("AnimationPlayer", true, false) as AnimationPlayer
+	if anim:
+		for loop in ["idle", "run"]:
+			var clip: String = spec["clips"][loop]
+			if anim.has_animation(clip):
+				anim.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
+		_play("idle", 0.0)
+	var r := sim_radius(row, base)
+	if kind == Defs.K_HERO:
+		ring = make_decal(ring_texture(), r * S * 2.0 * 2.1, Defs.TEAM[team] * Color(1, 1, 1, 0.95))
+		add_child(ring)
+	elif kind == Defs.K_MELEE or kind == Defs.K_RANGED:
+		ring = make_decal(ring_texture(), r * S * 2.0 * 2.0, Defs.TEAM[team] * Color(1, 1, 1, 0.45))
+		add_child(ring)
+	if player:
+		select_ring = make_decal(select_texture(), r * S * 2.0 * 2.7, Defs.GOLD * Color(1.3, 1.2, 1, 0.95))
+		add_child(select_ring)
+	if kind == Defs.K_TOWER or kind == Defs.K_CORE:
+		_structure_extras()
+	var x := row[base + Defs.U_X]
+	var y := row[base + Defs.U_Y]
+	position = world.at(x, y)
+	yaw = atan2(row[base + Defs.U_FX], row[base + Defs.U_FY])
+	if kind == Defs.K_TOWER or kind == Defs.K_CORE:
+		yaw = PI * 0.25 if team == 0 else -PI * 0.75
+	model.rotation.y = yaw
+
+## Height of the floating focus crystal above a tower or core (projectiles start here).
+func crystal_height() -> float:
+	return height + (0.9 if kind == Defs.K_TOWER else 1.4)
+
+static func sim_radius(row: PackedFloat32Array, base: int) -> float:
+	return row[base + Defs.U_RAD]
+
+func _structure_extras() -> void:
+	# a glowing focus crystal that charges with the attack and flares at release
+	crystal = MeshInstance3D.new()
+	var m := SphereMesh.new()
+	# a faceted gem: four radial segments and two rings make an octahedron
+	m.radius = 0.34 if kind == Defs.K_TOWER else 0.5
+	m.height = m.radius * 3.0
+	m.radial_segments = 4
+	m.rings = 2
+	crystal.mesh = m
+	crystal_mat = StandardMaterial3D.new()
+	crystal_mat.albedo_color = Defs.TEAM_DEEP[team]
+	crystal_mat.emission_enabled = true
+	crystal_mat.emission = Defs.TEAM[team]
+	crystal_mat.emission_energy_multiplier = 0.8
+	crystal.material_override = crystal_mat
+	crystal.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	crystal.position.y = crystal_height()
+	add_child(crystal)
+	var light := OmniLight3D.new()
+	light.light_color = Defs.TEAM[team]
+	light.light_energy = 1.2
+	light.omni_range = 6.0
+	light.position = crystal.position
+	light.name = "CrystalLight"
+	add_child(light)
+
+func _clip(state_name: String) -> String:
+	return spec["clips"].get(state_name, "")
+
+func _play(state_name: String, blend: float, speed := 1.0) -> void:
+	state = state_name
+	if anim == null:
+		return
+	var clip := _clip(state_name)
+	if clip == "" or not anim.has_animation(clip):
+		return
+	anim.speed_scale = speed
+	anim.play(clip, blend)
+
+## Seconds into the clip where the attack (or cast) lands.
+func _release_time(which: String) -> float:
+	var clip := _clip(which)
+	var r: float = spec["release"].get(which, -1.0)
+	if r < 0.0 and anim and anim.has_animation(clip):
+		r = anim.get_animation(clip).length * 0.4
+	return maxf(r, 0.05)
+
+func cast_now() -> void:
+	if not alive or anim == null:
+		return
+	var clip := _clip("cast")
+	if not anim.has_animation(clip):
+		return
+	var rel := _release_time("cast")
+	var len := anim.get_animation(clip).length
+	_play("cast", 0.06, 1.3)
+	cast_clip_t = maxf(rel - 0.18, 0.0)
+	anim.seek(cast_clip_t, true)
+	cast_until = _time + (len - cast_clip_t) / 1.3 * 0.85
+
+## Per-frame update from interpolated sim state.
+func drive(cur: PackedFloat32Array, b: int, pos: Vector2, speed: float, dt: float) -> void:
+	_time += dt
+	flags = int(cur[b + Defs.U_FLAGS])
+	var hp := cur[b + Defs.U_HP]
+	hp_frac = clampf(hp / maxf(cur[b + Defs.U_MHP], 1.0), 0.0, 1.0)
+	var now_alive := hp > 0.0
+	if now_alive and not alive:
+		_revive(pos)
+	elif not now_alive and alive:
+		_die()
+	alive = now_alive
+	if kind == Defs.K_TOWER or kind == Defs.K_CORE:
+		_drive_structure(cur, b, dt)
+		return
+	if not alive:
+		_drive_dead(dt)
+		return
+	# position: follow the terrain, wade a little in the river
+	var h := world.height(pos.x, pos.y)
+	position = Vector3(pos.x * S, h, pos.y * S)
+	ground = position
+	# facing
+	var fx := cur[b + Defs.U_FX]
+	var fy := cur[b + Defs.U_FY]
+	var target_yaw := atan2(fx, fy)
+	yaw = lerp_angle(yaw, target_yaw, 1.0 - exp(-14.0 * dt))
+	model.rotation.y = yaw
+	# animation
+	var phase := cur[b + Defs.U_PHASE]
+	if phase >= 0.0:
+		_drive_attack(cur, b, phase)
+	elif _time < cast_until:
+		pass
+	elif speed > 25.0:
+		var natural := 230.0 * (spec["scale"] as Vector3).y * Models.CHARACTER_SCALE
+		var rate := clampf(speed / natural, 0.7, 2.6)
+		if state != "run":
+			_play("run", 0.12, rate)
+		elif anim:
+			anim.speed_scale = rate
+	else:
+		if state != "idle":
+			_play("idle", 0.18)
+	last_phase = phase
+	_status_visuals(dt)
+
+func _drive_attack(cur: PackedFloat32Array, b: int, phase: float) -> void:
+	if anim == null:
+		return
+	var clip := _clip("attack")
+	if not anim.has_animation(clip):
+		return
+	var len := anim.get_animation(clip).length
+	var rel_clip := minf(_release_time("attack"), len * 0.9)
+	var rel := clampf(cur[b + Defs.U_REL], 0.05, 0.95)
+	var wind := maxf(cur[b + Defs.U_WIND], 0.05)
+	var back := maxf(cur[b + Defs.U_BACK], 0.05)
+	# piecewise map: sim phase -> clip time, release lands on the release frame
+	var t: float
+	var spd: float
+	if phase < rel:
+		t = phase / rel * rel_clip
+		spd = rel_clip / wind
+	else:
+		t = rel_clip + (phase - rel) / (1.0 - rel) * (len - rel_clip)
+		spd = (len - rel_clip) / back
+	var restart := state != "attack" or phase + 0.05 < last_phase
+	anim.speed_scale = clampf(spd, 0.3, 4.0)
+	if restart:
+		state = "attack"
+		anim.play(clip, 0.06)
+		anim.seek(t, true)
+	elif absf(anim.current_animation_position - t) > 0.05:
+		anim.seek(t, true)
+
+func _die() -> void:
+	dying = 0.0
+	if kind == Defs.K_TOWER or kind == Defs.K_CORE:
+		return
+	_play("death", 0.08)
+	if ring:
+		ring.visible = false
+	if select_ring:
+		select_ring.visible = false
+	for k in status:
+		(status[k] as Node3D).visible = false
+
+func _revive(pos: Vector2) -> void:
+	dying = 0.0
+	done = false
+	visible = true
+	model.position.y = 0.0
+	position = world.at(pos.x, pos.y)
+	if ring:
+		ring.visible = true
+	if select_ring:
+		select_ring.visible = true
+	_play("idle", 0.0)
+
+## Keep animating a creep whose sim slot was reused by a new spawn.
+func drive_orphan(dt: float) -> void:
+	_time += dt
+	if alive:
+		alive = false
+		_die()
+	_drive_dead(dt)
+
+func _drive_dead(dt: float) -> void:
+	dying += dt
+	if kind == Defs.K_HERO:
+		# heroes lie still, then fade into the ground until they respawn
+		if dying > 3.0:
+			model.position.y = -minf((dying - 3.0) * 0.5, 2.5)
+		if dying > 8.0:
+			visible = false
+		return
+	if dying > 2.2:
+		model.position.y = -(dying - 2.2) * 0.9
+	if dying > 4.0:
+		done = true
+
+func _drive_structure(cur: PackedFloat32Array, b: int, dt: float) -> void:
+	if not alive:
+		dying += dt
+		if rubble == null:
+			rubble = Models.instantiate("rubble")
+			add_child(rubble)
+			rubble.rotation.y = yaw
+			if crystal:
+				crystal.visible = false
+				get_node("CrystalLight").visible = false
+		# the tower sinks into its rubble
+		model.position.y = -minf(dying * 3.0, height * 1.2)
+		if dying > 3.0:
+			model.visible = false
+		return
+	if crystal:
+		var phase := cur[b + Defs.U_PHASE]
+		var rel := cur[b + Defs.U_REL]
+		var glow := 0.8
+		if phase >= 0.0:
+			glow = 0.8 + 2.4 * smoothstep(0.0, rel, phase) if phase < rel else 3.2 * (1.0 - (phase - rel) / (1.0 - rel)) + 0.8
+		crystal_mat.emission_energy_multiplier = lerpf(crystal_mat.emission_energy_multiplier, glow, 1.0 - exp(-20.0 * dt))
+		crystal.position.y = crystal_height() + sin(_time * 1.7 + id) * 0.12
+		crystal.rotation.y += dt * 0.8
+
+## Shield bubble, stun stars, haste wisps, slow frost (created on first use).
+func _status_visuals(dt: float) -> void:
+	_status("shield", flags & Defs.F_SHIELD != 0, func() -> Node3D: return Fx.shield_bubble(height))
+	_status("stun", flags & Defs.F_STUN != 0, func() -> Node3D: return Fx.stun_stars(height))
+	_status("haste", flags & Defs.F_HASTE != 0, func() -> Node3D: return Fx.haste_wisps(height))
+	_status("slow", flags & Defs.F_SLOW != 0, func() -> Node3D: return Fx.slow_frost(height))
+	if status.has("stun") and status["stun"].visible:
+		status["stun"].rotation.y += dt * 4.0
+	if select_ring:
+		select_ring.rotation.y += dt * 0.6
+
+func _status(key: String, on: bool, make: Callable) -> void:
+	if on and not status.has(key):
+		var n: Node3D = make.call()
+		add_child(n)
+		status[key] = n
+	if status.has(key):
+		var n: Node3D = status[key]
+		if n.visible != on:
+			n.visible = on
+			if n is GPUParticles3D:
+				(n as GPUParticles3D).emitting = on
+
+func set_hover(on: bool) -> void:
+	if on == hover:
+		return
+	hover = on
+	if ring:
+		ring.modulate = (Defs.TEAM[team] * Color(1.4, 1.4, 1.4, 1.0)) if on else Defs.TEAM[team] * Color(1, 1, 1, 0.95 if kind == Defs.K_HERO else 0.45)
+
+## Screen anchor for bars and popups.
+func head() -> Vector3:
+	return global_position + Vector3(0, bar_lift + model.position.y, 0)
+
+func chest() -> Vector3:
+	return global_position + Vector3(0, height * 0.55, 0)

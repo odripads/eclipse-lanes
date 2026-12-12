@@ -1,0 +1,166 @@
+class_name Models
+## Model registry: which mesh, scale, clips and attack-release times each unit uses.
+##
+## Forge contract (see godot/README.md): when `res://assets/models/<name>.glb` exists it is
+## used instead of the placeholder, with clips named idle / run / attack / cast / death
+## (structures: idle / destroyed), 1 unit = 1 m, +Y up, facing +Z, and an optional sidecar
+## `<name>.json` such as {"scale": 1.0, "attack_release": 0.42, "cast_release": 0.5}.
+## Swapping a placeholder for a forge model is therefore dropping one file in place, or
+## editing the single line of PLACEHOLDERS below for that name.
+
+const FORGE_DIR := "res://assets/models/"
+const P := "res://assets/models/placeholder/"
+const HEX := "res://assets/models/placeholder/hex/"
+
+# KayKit placeholders (CC0): name -> spec. Clip names are the KayKit ones.
+# "show": only these weapon/prop meshes stay visible (body meshes always do).
+# "team": meshes whose material is tinted with the team colour.
+const PLACEHOLDERS := {
+	"hero0": {"file": "rogue_hooded.glb", "scale": 1.18, "props": ["2H_Crossbow"], "team": ["Rogue_Cape"],
+		"attack": "2H_Ranged_Shoot", "attack_release": 0.38, "cast": "Spellcast_Shoot", "cast_release": 0.36,
+		"tint": Color(0.85, 1.0, 0.8)},
+	"hero1": {"file": "knight.glb", "scale": 1.2, "props": ["1H_Sword", "Round_Shield", "Knight_Helmet"], "team": ["Knight_Cape"],
+		"attack": "1H_Melee_Attack_Chop", "attack_release": 0.48, "cast": "1H_Melee_Attack_Slice_Diagonal", "cast_release": 0.42},
+	"hero2": {"file": "mage.glb", "scale": 1.12, "props": ["2H_Staff", "Mage_Hat"], "team": ["Mage_Cape"],
+		"attack": "Spellcast_Shoot", "attack_release": 0.36, "cast": "Spellcast_Raise", "cast_release": 0.7,
+		"tint": Color(0.85, 0.85, 1.1)},
+	"hero3": {"file": "barbarian.glb", "scale": 1.42, "props": [], "team": ["Barbarian_Cape"],
+		"attack": "Unarmed_Melee_Attack_Punch_A", "attack_release": 0.55, "cast": "Spellcast_Raise", "cast_release": 0.7,
+		"tint": Color(0.75, 0.75, 0.72)},
+	"hero4": {"file": "rogue.glb", "scale": 1.12, "props": ["Knife", "Knife_Offhand"], "team": ["Rogue_Cape"],
+		"attack": "Dualwield_Melee_Attack_Chop", "attack_release": 0.42, "cast": "Spellcast_Shoot", "cast_release": 0.36,
+		"tint": Color(0.9, 0.75, 1.0)},
+	"hero5": {"file": "mage.glb", "scale": 1.1, "props": ["1H_Wand", "Mage_Hat"], "team": ["Mage_Cape"],
+		"attack": "Spellcast_Shoot", "attack_release": 0.36, "cast": "Spellcast_Raise", "cast_release": 0.7,
+		"tint": Color(1.15, 0.7, 0.55)},
+	"hero6": {"file": "mage.glb", "scale": 1.14, "props": ["2H_Staff"], "team": ["Mage_Cape"],
+		"attack": "Spellcast_Shoot", "attack_release": 0.36, "cast": "Spellcast_Raise", "cast_release": 0.7,
+		"tint": Color(0.75, 1.05, 0.65)},
+	"hero7": {"file": "barbarian.glb", "scale": 1.25, "props": ["1H_Axe", "1H_Axe_Offhand", "Barbarian_Hat"], "team": ["Barbarian_Cape"],
+		"attack": "Dualwield_Melee_Attack_Chop", "attack_release": 0.42, "cast": "Spellcast_Raise", "cast_release": 0.7,
+		"tint": Color(0.85, 1.0, 0.85)},
+	"hero8": {"file": "skeleton_mage.glb", "scale": 1.2, "props": ["Skeleton_Mage_Hat"], "team": [],
+		"attack": "Spellcast_Shoot", "attack_release": 0.36, "cast": "Spellcast_Raise", "cast_release": 0.7,
+		"tint": Color(0.8, 1.0, 0.85)},
+	"hero9": {"file": "rogue.glb", "scale": Vector3(1.25, 0.98, 1.25), "props": ["2H_Crossbow"], "team": ["Rogue_Cape"],
+		"attack": "2H_Ranged_Shoot", "attack_release": 0.38, "cast": "Spellcast_Shoot", "cast_release": 0.36,
+		"tint": Color(1.1, 0.95, 0.75)},
+	"creep_dawn_melee": {"file": "knight.glb", "scale": 0.86, "props": ["1H_Sword", "Badge_Shield", "Knight_Helmet"], "team": ["Knight_Cape"],
+		"attack": "1H_Melee_Attack_Chop", "attack_release": 0.48, "tint": Color(1.05, 1.05, 1.0)},
+	"creep_dawn_ranged": {"file": "rogue.glb", "scale": 0.84, "props": ["1H_Crossbow"], "team": ["Rogue_Cape"],
+		"attack": "1H_Ranged_Shoot", "attack_release": 0.36},
+	"creep_dusk_melee": {"file": "skeleton_warrior.glb", "scale": 0.92, "props": ["Skeleton_Warrior_Helmet"], "team": ["Skeleton_Warrior_Cloak"],
+		"attack": "1H_Melee_Attack_Chop", "attack_release": 0.48, "death": "Death_C_Skeletons"},
+	"creep_dusk_ranged": {"file": "skeleton_mage.glb", "scale": 0.9, "props": ["Skeleton_Mage_Hat"], "team": [],
+		"attack": "Spellcast_Shoot", "attack_release": 0.36, "death": "Death_C_Skeletons"},
+	"tower_dawn": {"file": "hex/building_tower_A_green.gltf", "scale": 3.1, "structure": true},
+	"tower_dusk": {"file": "hex/building_tower_A_red.gltf", "scale": 3.1, "structure": true},
+	"core_dawn": {"file": "hex/building_castle_green.gltf", "scale": 2.5, "structure": true},
+	"core_dusk": {"file": "hex/building_castle_red.gltf", "scale": 2.5, "structure": true},
+	"rubble": {"file": "hex/building_destroyed.gltf", "scale": 2.6, "structure": true},
+}
+
+const DEFAULT_CLIPS := {"idle": "Idle", "run": "Running_A", "death": "Death_A", "victory": "Cheer"}
+
+## Characters are drawn 25% larger than their placeholder scale so they read at RTS
+## camera distance (classic RTS heroes are much bigger than their collision circle).
+const CHARACTER_SCALE := 1.25
+
+static var _cache := {}
+
+## Registry name for a unit snapshot row.
+static func name_for(kind: int, hero: int, team: int) -> String:
+	var side := "dawn" if team == 0 else "dusk"
+	match kind:
+		Defs.K_HERO: return "hero%d" % hero
+		Defs.K_MELEE: return "creep_%s_melee" % side
+		Defs.K_RANGED: return "creep_%s_ranged" % side
+		Defs.K_TOWER: return "tower_%s" % side
+		_: return "core_%s" % side
+
+## Resolved spec: {scene, scale: Vector3, clips: {idle, run, attack, cast, death, victory},
+## release: {attack, cast} (seconds into the clip), props, team, tint, structure, forge}.
+static func spec(name: String) -> Dictionary:
+	if _cache.has(name):
+		return _cache[name]
+	var s := {}
+	var forge := FORGE_DIR + name + ".glb"
+	if ResourceLoader.exists(forge):
+		var side := {}
+		var json_path := FORGE_DIR + name + ".json"
+		if FileAccess.file_exists(json_path):
+			var parsed = JSON.parse_string(FileAccess.get_file_as_string(json_path))
+			if parsed is Dictionary:
+				side = parsed
+		var sc: float = side.get("scale", 1.0)
+		s = {"scene": forge, "scale": Vector3.ONE * sc, "forge": true,
+			"clips": {"idle": "idle", "run": "run", "attack": "attack", "cast": "cast",
+				"death": "death", "victory": "idle", "destroyed": "destroyed"},
+			"release": {"attack": side.get("attack_release", -1.0), "cast": side.get("cast_release", -1.0)},
+			"props": [], "team": ["team"], "tint": Color.WHITE,
+			"structure": name.begins_with("tower") or name.begins_with("core")}
+	else:
+		var p: Dictionary = PLACEHOLDERS.get(name, PLACEHOLDERS["creep_dawn_melee"])
+		var sc = p.get("scale", 1.0)
+		var clips := DEFAULT_CLIPS.duplicate()
+		clips["attack"] = p.get("attack", "1H_Melee_Attack_Chop")
+		clips["cast"] = p.get("cast", clips["attack"])
+		if p.has("death"):
+			clips["death"] = p["death"]
+		s = {"scene": P + p["file"], "scale": sc if sc is Vector3 else Vector3.ONE * float(sc),
+			"forge": false, "clips": clips,
+			"release": {"attack": p.get("attack_release", 0.4), "cast": p.get("cast_release", 0.4)},
+			"props": p.get("props", []), "team": p.get("team", []), "tint": p.get("tint", Color.WHITE),
+			"structure": p.get("structure", false)}
+	_cache[name] = s
+	return s
+
+static var _scenes := {}
+
+static func instantiate(name: String) -> Node3D:
+	var s := spec(name)
+	var path: String = s["scene"]
+	if not _scenes.has(path):
+		_scenes[path] = load(path)
+	var packed: PackedScene = _scenes[path]
+	var n: Node3D = packed.instantiate()
+	n.scale = s["scale"] * (1.0 if s["structure"] else CHARACTER_SCALE)
+	return n
+
+## Meshes inside a character that are weapons/props (hidden unless listed in "props").
+const PROP_NAMES := ["1H_Crossbow", "2H_Crossbow", "Knife", "Knife_Offhand", "Throwable",
+	"1H_Axe", "1H_Axe_Offhand", "2H_Axe", "Mug", "Barbarian_Round_Shield", "Barbarian_Hat",
+	"Spellbook", "Spellbook_open", "1H_Wand", "2H_Staff", "Mage_Hat", "1H_Sword", "1H_Sword_Offhand",
+	"2H_Sword", "Badge_Shield", "Rectangle_Shield", "Round_Shield", "Spike_Shield", "Knight_Helmet",
+	"Skeleton_Mage_Hat", "Skeleton_Warrior_Helmet", "Skeleton_Rogue_Hood"]
+
+## Apply prop visibility, tint and team colour to an instanced placeholder.
+static func dress(root: Node3D, name: String, team: int) -> void:
+	var s := spec(name)
+	var props: Array = s["props"]
+	var team_parts: Array = s["team"]
+	var tint: Color = s["tint"]
+	for mi in root.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		var nm := String(m.name)
+		if not s["forge"] and nm in PROP_NAMES and not nm in props:
+			m.visible = false
+			continue
+		var is_team := false
+		for t in team_parts:
+			if nm.contains(t):
+				is_team = true
+		for si in m.get_surface_override_material_count():
+			var base := m.get_active_material(si)
+			if base == null:
+				continue
+			var mat := base.duplicate() as Material
+			if mat is BaseMaterial3D:
+				var bm := mat as BaseMaterial3D
+				var c := bm.albedo_color * tint
+				if is_team:
+					c = c * Defs.TEAM[team].lerp(Color.WHITE, 0.15) * 1.25
+				bm.albedo_color = c
+				bm.roughness = 0.8
+				bm.metallic_specular = 0.25
+			m.set_surface_override_material(si, mat)
