@@ -79,8 +79,15 @@ impl SimBridge {
         vec2(x, y).clamp(Vec2::ZERO, Vec2::splat(SIZE))
     }
 
-    /// Gather cues and freshly spawned effects produced by the step just taken.
-    fn harvest(&mut self) {
+    /// Gather cues and freshly spawned effects.
+    ///
+    /// After a tick (`fresh_from` None) an effect is new when its life is untouched
+    /// (life == duration): `Game::substep` ages every effect first, then the tick's casts,
+    /// landings and deaths spawn theirs. A player order is applied at once, between ticks,
+    /// so the effect it spawns would already be aged when the next tick is harvested; the
+    /// order methods (`cast`) harvest right away instead, taking the effects pushed since
+    /// index `fresh_from`. The next tick ages those, so nothing is reported twice.
+    fn harvest(&mut self, fresh_from: Option<usize>) {
         let g = self.g.as_ref().unwrap();
         // casts and spell landings this tick: (cue position, caster, slot, is_cast)
         let mut casts: Vec<(Vec2, usize, usize, bool)> = vec![];
@@ -100,9 +107,12 @@ impl SimBridge {
             Kind::Hero(h) => h as f32,
             _ => -1.,
         };
-        // An effect is new when its life is untouched (life == duration) after the tick.
-        for e in &g.effects {
-            if e.life < e.duration || (e.kind == 0 && e.radius <= 0.) {
+        for (k, e) in g.effects.iter().enumerate() {
+            let fresh = match fresh_from {
+                Some(first) => k >= first,
+                None => e.life >= e.duration,
+            };
+            if !fresh || (e.kind == 0 && e.radius <= 0.) {
                 continue;
             }
             let mut hero = -1.;
@@ -307,7 +317,7 @@ impl SimBridge {
     #[func]
     fn tick(&mut self) {
         self.game_mut().step(TICK);
-        self.harvest();
+        self.harvest(None);
     }
 
     /// Advance `n` ticks without collecting anything for presentation (fast-forward).
@@ -537,10 +547,15 @@ impl SimBridge {
     fn stop(&mut self) {
         self.game_mut().stop();
     }
+    /// Cast the player's ability `slot` at (x, y). The cue and any effect it spawns are
+    /// collected at once (see `harvest`), so the next `take_spawned` has the cast's visual.
     #[func]
     fn cast(&mut self, slot: i64, x: f32, y: f32) -> bool {
         let p = vec2(x, y);
-        self.game_mut().cast(slot.clamp(0, 3) as usize, p)
+        let first = self.game().effects.len();
+        let ok = self.game_mut().cast(slot.clamp(0, 3) as usize, p);
+        self.harvest(Some(first));
+        ok
     }
     #[func]
     fn learn(&mut self, slot: i64) -> bool {
