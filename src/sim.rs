@@ -2,43 +2,281 @@
 use crate::contract::*;
 use macroquad::prelude::*;
 
-/// (name, short description, mana, cooldown) per hero archetype and slot (Q W E R).
-/// Effects scale with the ability's rank (see `Game::learn`).
-pub const SPELLS: [[(&str, &str, f32, f32); 4]; 3] = [
+/// (name, short description, mana, cooldown) per hero and slot (Q W E R), in
+/// `HEROES` order. Effects scale with the ability's rank (see `Game::learn`);
+/// docs/heroes.md lists every number.
+pub const SPELLS: [[(&str, &str, f32, f32); 4]; 10] = [
     [
         (
             "Piercing Arrow",
-            "Line shot that pierces every enemy",
+            "Arrow in a line that pierces every enemy",
             50.,
             6.,
         ),
-        ("Gale Step", "+40% move & attack speed, 3 to 4.5s", 60., 14.),
-        ("Vault", "Dash a short distance", 40., 11.),
-        ("Sky Barrage", "Rain arrows on an area and slow", 120., 60.),
+        (
+            "Gale Step",
+            "+40% move and attack speed for 3 to 4.5s",
+            60.,
+            14.,
+        ),
+        ("Vault", "Dash 300 to 450 toward the cursor", 40., 11.),
+        (
+            "Sky Barrage",
+            "Channel 3s: arrows rain on an area, damage and 30% slow",
+            120.,
+            60.,
+        ),
     ],
     [
         (
             "Crescent Cleave",
-            "Hit nearby enemies, heal from damage",
+            "Hit all nearby enemies, heal 15% of the damage",
             40.,
             5.,
         ),
-        ("Bulwark", "Absorb damage for 4s", 50., 14.),
-        ("Charge", "Dash to a point, stun on landing", 50., 12.),
+        ("Bulwark", "Absorb 150 to 390 damage for 4s", 50., 14.),
+        (
+            "Charge",
+            "Dash to a point and stun enemies where you land",
+            50.,
+            12.,
+        ),
         (
             "Earthsplitter",
-            "Quake that stuns all around you",
+            "Quake around you: heavy damage and a long stun",
             120.,
             70.,
         ),
     ],
     [
-        ("Frost Lance", "Blast an area and slow enemies", 60., 5.),
-        ("Mending Light", "Heal yourself and nearby allies", 70., 15.),
-        ("Blink", "Teleport a short distance", 60., 13.),
-        ("Starfall", "Delayed meteor on a wide area", 150., 75.),
+        (
+            "Frost Lance",
+            "Blast an area: damage and 35% slow for 2s",
+            60.,
+            5.,
+        ),
+        (
+            "Mending Light",
+            "Heal yourself and allied heroes within 500",
+            70.,
+            15.,
+        ),
+        ("Blink", "Teleport 400 to 550 toward the cursor", 60., 13.),
+        (
+            "Starfall",
+            "After 0.8s a meteor crushes a wide area",
+            150.,
+            75.,
+        ),
+    ],
+    [
+        (
+            "Boulder Toss",
+            "Hurl a rock at an enemy: damage and 1 to 1.6s stun",
+            90.,
+            13.,
+        ),
+        (
+            "Granite Skin",
+            "+8 to 20 armour for 5s; melee attackers take damage",
+            60.,
+            16.,
+        ),
+        (
+            "Tremor",
+            "Stomp: damage and 40% slow to enemies within 300",
+            70.,
+            9.,
+        ),
+        (
+            "Avalanche",
+            "After 0.6s rocks crush an area: damage and stun",
+            150.,
+            80.,
+        ),
+    ],
+    [
+        (
+            "Shadow Step",
+            "Blink behind an enemy and strike it",
+            70.,
+            9.,
+        ),
+        (
+            "Smoke Veil",
+            "Shed slows, turn invisible, +25% speed; next attack ambushes",
+            60.,
+            15.,
+        ),
+        (
+            "Venom Edge",
+            "For 6s your attacks poison and slow",
+            40.,
+            12.,
+        ),
+        (
+            "Death Mark",
+            "After 3s the hero takes damage plus 40% of damage taken",
+            120.,
+            70.,
+        ),
+    ],
+    [
+        (
+            "Fireball",
+            "Hurl a fireball that explodes in a 220 radius",
+            80.,
+            7.,
+        ),
+        (
+            "Ignite",
+            "Set an area ablaze for 4s, burning enemies inside",
+            90.,
+            12.,
+        ),
+        (
+            "Flame Dash",
+            "Dash 400 and leave a burning trail for 3s",
+            60.,
+            14.,
+        ),
+        (
+            "Inferno",
+            "A ring of fire erupts around you: damage and slow",
+            160.,
+            70.,
+        ),
+    ],
+    [
+        (
+            "Entangle",
+            "Root an enemy for 1.2 to 2.4s, damaging it while rooted",
+            80.,
+            11.,
+        ),
+        (
+            "Wild Growth",
+            "For 5s allied heroes near you regenerate health",
+            90.,
+            16.,
+        ),
+        (
+            "Grove Sentinel",
+            "Summon a treant guardian that fights for 25s",
+            100.,
+            30.,
+        ),
+        (
+            "Wrath of the Grove",
+            "Root and damage every enemy within 600",
+            150.,
+            75.,
+        ),
+    ],
+    [
+        (
+            "Whirlwind",
+            "Spin for 2s cutting enemies within 250; no attacks meanwhile",
+            90.,
+            12.,
+        ),
+        (
+            "Blood Rage",
+            "+30 to 75% attack speed and lifesteal for 5s",
+            50.,
+            14.,
+        ),
+        (
+            "Leap",
+            "Leap to a point and smash enemies where you land",
+            60.,
+            12.,
+        ),
+        (
+            "Rampage",
+            "8s: bonus damage, +15% speed, 20% less damage taken, no slows or roots",
+            100.,
+            60.,
+        ),
+    ],
+    [
+        (
+            "Soul Drain",
+            "Bolt at an enemy; heal for half the damage dealt",
+            75.,
+            7.,
+        ),
+        (
+            "Hex",
+            "Silence an enemy and slow it 50% for 1.5 to 3s",
+            90.,
+            14.,
+        ),
+        (
+            "Grave Chill",
+            "Frost an area: damage, then a 3s field that slows 40%",
+            80.,
+            10.,
+        ),
+        (
+            "Wraith Swarm",
+            "6s: wraiths strike the nearest enemy every 0.5s",
+            150.,
+            70.,
+        ),
+    ],
+    [
+        (
+            "Scatter Shot",
+            "Cone blast that damages and knocks enemies back",
+            70.,
+            8.,
+        ),
+        (
+            "Clockwork Grenade",
+            "Lob a grenade: after 0.5s it stuns an area",
+            90.,
+            13.,
+        ),
+        ("Rocket Boots", "Rocket 500 toward the cursor", 60., 13.),
+        (
+            "Big Bertha",
+            "Shell a point up to 2500 away; it lands after 1.5s",
+            150.,
+            70.,
+        ),
     ],
 ];
+
+/// One-word role per hero, in `HEROES` order.
+pub const ROLES: [&str; 10] = [
+    "Marksman",
+    "Vanguard",
+    "Arcanist",
+    "Initiator",
+    "Assassin",
+    "Nuker",
+    "Warden",
+    "Berserker",
+    "Hexer",
+    "Artillery",
+];
+
+/// True for abilities that move the caster (dashes, blinks, leaps). Roots block them.
+pub fn is_mobility(hero: usize, slot: usize) -> bool {
+    matches!(
+        (hero, slot),
+        (0, 2) | (1, 2) | (2, 2) | (4, 0) | (5, 2) | (7, 2) | (9, 2)
+    )
+}
+
+/// True for abilities cast on an enemy unit (the one nearest the aim point).
+pub fn is_unit_target(hero: usize, slot: usize) -> bool {
+    matches!(
+        (hero, slot),
+        (3, 0) | (4, 0) | (4, 3) | (6, 0) | (8, 0) | (8, 1)
+    )
+}
 
 /// (name, short description, gold). `Unit::items[k]` counts copies of SHOP[k].
 pub const SHOP: [(&str, &str, usize); 6] = [
@@ -61,7 +299,11 @@ pub const MAX_ITEMS: usize = 6;
 pub const WAVE_PERIOD: f32 = 30.;
 pub const GROUP_TIME: f32 = 540.;
 pub const SHOP_RADIUS: f32 = 700.;
+/// Allies heal and restore mana this close to their fountain.
 pub const FOUNTAIN_RADIUS: f32 = 550.;
+/// The fountain burns enemy heroes this close to it. It stops short of the
+/// core's outward face, so a winning team can still take the core.
+pub const FOUNTAIN_BURN_RADIUS: f32 = 360.;
 /// Allied creeps and towers can be attacked (denied) below this fraction of their health.
 pub const DENY_FRACTION: f32 = 0.5;
 /// Enemy creeps this close to a hero who attacks one of their heroes switch to that hero...
@@ -131,11 +373,60 @@ pub struct Ex {
     pub lane: usize,
     pub wp: usize, // minion waypoint / tower tier
     pub xp: f32,
+    // ---- status effects (seconds left unless noted). Renderers read these.
+    /// Cannot move, attack or cast.
     pub stun: f32,
+    /// Cannot move or use movement abilities; may still attack and cast.
+    pub root: f32,
+    /// Cannot cast; may still move and attack.
+    pub silence: f32,
+    /// Slowed by `slow_pct` (0..1, the strongest active slow).
     pub slow: f32,
+    pub slow_pct: f32,
+    /// Speed buff: +`haste_ms` move speed and +`haste_as` attack speed (fractions).
     pub haste: f32,
+    pub haste_ms: f32,
+    pub haste_as: f32,
+    /// Absorbs damage until `shield_t` runs out.
     pub shield: f32,
     pub shield_t: f32,
+    /// Bonus armour (cuts basic-attack damage) until `armor_t` runs out; melee
+    /// attackers take `thorns` damage per hit meanwhile.
+    pub armor: f32,
+    pub armor_t: f32,
+    pub thorns: f32,
+    /// Invisible: enemies cannot acquire or target this unit. Attacking or
+    /// casting reveals it; the revealing attack deals `ambush` bonus damage.
+    pub invis: f32,
+    pub ambush: f32,
+    /// Basic attacks poison for `venom_dps` over 3 s while `venom` lasts.
+    pub venom: f32,
+    pub venom_dps: f32,
+    /// Lifesteal fraction on basic attacks while `frenzy` lasts.
+    pub frenzy: f32,
+    pub lifesteal: f32,
+    /// Bonus attack damage, +15% move speed, immune to slows and roots, while `rage` lasts.
+    pub rage: f32,
+    pub rage_dmg: f32,
+    /// Spinning (Whirlwind): no basic attacks.
+    pub spin: f32,
+    /// Channelling ability `channel_slot`; moving, stuns and silences end it.
+    pub channel: f32,
+    pub channel_slot: usize,
+    /// Death mark: when `mark` runs out, `mark_src` deals `mark_base` plus 40% of
+    /// `mark_dmg` (damage taken while marked).
+    pub mark: f32,
+    pub mark_src: usize,
+    pub mark_base: f32,
+    pub mark_dmg: f32,
+    /// Knocked back: displaced by `knock` units per second while `knock_t` lasts.
+    pub knock: Vec2,
+    pub knock_t: f32,
+    /// Longest damage-over-time effect on this unit (see `State::dots`).
+    pub dot: f32,
+    /// Summons: the hero that owns this unit, and the sim time it expires.
+    pub owner: Option<usize>,
+    pub expire: f32,
     pub dmg_by: [f32; 10],
     /// Last time this hero started a basic attack on an enemy hero.
     pub hero_aggro: f32,
@@ -159,12 +450,76 @@ pub struct Ex {
     pub denies: usize,
 }
 
+/// A delayed area strike (meteor, avalanche, artillery shell). Lands after `t`.
 pub struct Pending {
     pub t: f32,
     pub src: usize,
     pub pos: Vec2,
     pub r: f32,
     pub dmg: f32,
+    /// Stun applied to every enemy hit (0 = none).
+    pub stun: f32,
+    /// Ability slot that created it.
+    pub slot: usize,
+    /// Fx kind of the landing burst.
+    pub kind: usize,
+}
+
+/// An ability projectile in flight (boulder, soul bolt, fireball, grenade). It
+/// homes on `tgt` when set, else flies to the ground point `to`, and resolves the
+/// spell `(hero, slot)` at `rank` on arrival.
+#[derive(Clone, Copy, Debug)]
+pub struct Missile {
+    pub pos: Vec2,
+    pub to: Vec2,
+    pub tgt: Option<(usize, usize)>,
+    pub speed: f32,
+    pub src: usize,
+    pub team: usize,
+    pub hero: usize,
+    pub slot: usize,
+    pub rank: usize,
+    /// Fx kind to draw it with (see `Fx`).
+    pub kind: usize,
+}
+
+/// A lasting area: burning ground, a chill field, an aura that follows a hero.
+/// Every `period` seconds it pulses: `dmg` to enemies inside (only the nearest one
+/// when `single`), `heal` to allied heroes and summons inside, and `slow` (a
+/// fraction) on enemies inside. A capsule from `pos` to `to` (equal for circles).
+#[derive(Clone, Copy, Debug)]
+pub struct Zone {
+    pub pos: Vec2,
+    pub to: Vec2,
+    pub r: f32,
+    pub team: usize,
+    pub src: usize,
+    pub left: f32,
+    pub tick: f32,
+    pub period: f32,
+    pub dmg: f32,
+    pub heal: f32,
+    pub slow: f32,
+    /// Aura: stays centred on this unit and ends when it dies.
+    pub follow: Option<usize>,
+    /// Ends when `src` stops channelling.
+    pub channel: bool,
+    pub single: bool,
+    /// Fx kind to draw it with (see `Fx`).
+    pub kind: usize,
+}
+
+/// Damage over time on one unit: `dps` for `left` seconds, ticking every 0.5 s.
+#[derive(Clone, Copy, Debug)]
+pub struct Dot {
+    pub src: usize,
+    pub tgt: usize,
+    pub tgt_id: usize,
+    pub dps: f32,
+    pub left: f32,
+    pub tick: f32,
+    /// Fx kind of the effect (17 poison, 8 thorns).
+    pub kind: usize,
 }
 
 /// Gameplay events for the presentation layer (audio, popups, announcer).
@@ -237,6 +592,12 @@ pub enum Cue {
     Respawn {
         unit: usize,
     },
+    /// A delayed or travelling ability of hero `src` (slot Q W E R) landed at the
+    /// cue position: a missile arrived, a shell fell, a death mark detonated.
+    SpellImpact {
+        src: usize,
+        slot: usize,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -279,6 +640,12 @@ pub struct State {
     pub tower_alarm: [f32; 2],
     /// First blood has been drawn.
     pub first_blood: bool,
+    /// Ability projectiles in flight.
+    pub missiles: Vec<Missile>,
+    /// Lasting areas and auras.
+    pub zones: Vec<Zone>,
+    /// Damage over time effects.
+    pub dots: Vec<Dot>,
 }
 
 struct Base {
@@ -291,54 +658,76 @@ struct Base {
     mana: f32,
     mana_l: f32,
     period: f32,
+    /// Multiplier on damage taken (sturdy frames take less).
+    taken: f32,
 }
 
-fn hero_base(h: usize) -> Base {
-    match h {
-        0 => Base {
-            hp: 540.,
-            hp_l: 85.,
-            dmg: 50.,
-            dmg_l: 4.5,
-            range: 550.,
-            speed: 330.,
-            mana: 300.,
-            mana_l: 35.,
-            period: 0.8,
-        },
-        1 => Base {
-            hp: 700.,
-            hp_l: 105.,
-            dmg: 56.,
-            dmg_l: 4.,
-            range: 160.,
-            speed: 335.,
-            mana: 260.,
-            mana_l: 25.,
-            period: 0.9,
-        },
-        _ => Base {
-            hp: 500.,
-            hp_l: 80.,
-            dmg: 42.,
-            dmg_l: 3.,
-            range: 500.,
-            speed: 325.,
-            mana: 420.,
-            mana_l: 45.,
-            period: 0.9,
-        },
+const fn base(
+    hp: f32,
+    hp_l: f32,
+    dmg: f32,
+    dmg_l: f32,
+    range: f32,
+    speed: f32,
+    mana: f32,
+    mana_l: f32,
+    period: f32,
+    taken: f32,
+) -> Base {
+    Base {
+        hp,
+        hp_l,
+        dmg,
+        dmg_l,
+        range,
+        speed,
+        mana,
+        mana_l,
+        period,
+        taken,
     }
 }
+
+/// Base stats per hero, in `HEROES` order:
+/// hp (+/level), attack damage (+/level), range, move speed, mana (+/level),
+/// attack period, damage-taken multiplier.
+const HERO_BASE: [Base; 10] = [
+    base(540., 85., 50., 4.5, 550., 330., 300., 35., 0.8, 1.),
+    base(700., 105., 56., 4., 160., 335., 260., 25., 0.9, 0.92),
+    base(500., 80., 42., 3., 500., 325., 420., 45., 0.9, 1.),
+    base(730., 110., 60., 4., 150., 310., 280., 28., 1.05, 0.9),
+    base(660., 104., 64., 6.5, 150., 350., 260., 26., 0.68, 0.88),
+    base(480., 75., 41., 3., 575., 320., 440., 48., 0.95, 1.),
+    base(520., 82., 42., 3., 550., 320., 400., 42., 0.95, 1.),
+    base(760., 118., 64., 6.5, 155., 340., 230., 22., 0.85, 0.86),
+    base(500., 78., 43., 3.2, 550., 315., 420., 45., 0.95, 1.),
+    base(580., 90., 50., 4., 575., 300., 300., 32., 1.0, 1.),
+];
+
+fn hero_base(h: usize) -> &'static Base {
+    &HERO_BASE[h % HERO_BASE.len()]
+}
+
+/// Basic attack timing per hero: (attack point, backswing, projectile speed).
+const HERO_ATTACK: [(f32, f32, f32); 10] = [
+    (0.3, 0.4, 1200.),
+    (0.35, 0.35, 0.),
+    (0.45, 0.35, 900.),
+    (0.5, 0.45, 0.),
+    (0.25, 0.3, 0.),
+    (0.4, 0.45, 1000.),
+    (0.4, 0.4, 950.),
+    (0.35, 0.35, 0.),
+    (0.45, 0.4, 900.),
+    (0.45, 0.45, 850.),
+];
 
 /// Basic attack timing at normal attack speed: (attack point, backswing, projectile speed).
 /// Damage lands (melee) or the projectile launches (ranged) at the attack point.
 /// A projectile speed of 0 means melee.
 pub fn attack_profile(k: Kind) -> (f32, f32, f32) {
     match k {
-        Kind::Hero(0) => (0.3, 0.4, 1200.),
-        Kind::Hero(1) => (0.35, 0.35, 0.),
-        Kind::Hero(_) => (0.45, 0.35, 900.),
+        Kind::Hero(h) => HERO_ATTACK[h % HERO_ATTACK.len()],
         Kind::Melee => (0.45, 0.4, 0.),
         Kind::Ranged => (0.45, 0.4, 900.),
         Kind::Tower => (0.25, 0.4, 750.),
@@ -453,6 +842,16 @@ impl Game {
     }
 
     pub fn with_seed(hero: usize, seed: u64) -> Self {
+        Self::build(seed, |_| Self::deal_heroes(seed, hero))
+    }
+
+    /// A match with a fixed lineup: `picks[0..5]` play Dawn (unit 0 is the
+    /// player), `picks[5..10]` Dusk. Every hero id must appear once.
+    pub fn with_lineup(picks: [usize; 10], seed: u64) -> Self {
+        Self::build(seed, |_| picks)
+    }
+
+    fn build(seed: u64, lineup: impl FnOnce(&mut Game) -> [usize; 10]) -> Self {
         let mut g = Game {
             units: vec![],
             time: 0.,
@@ -477,12 +876,15 @@ impl Game {
                 projectiles: vec![],
                 tower_alarm: [-TOWER_ALARM_PERIOD; 2],
                 first_blood: false,
+                missiles: vec![],
+                zones: vec![],
+                dots: vec![],
             },
         };
-        let hero = hero % 3;
+        let picks = lineup(&mut g);
         for team in 0..2 {
             for slot in 0..5 {
-                let h = (hero + slot) % 3;
+                let h = picks[team * 5 + slot];
                 let i = g.push(team, Kind::Hero(h), fountain(team));
                 // Leave the middle of the fountain free for the player.
                 let offset = [
@@ -525,6 +927,37 @@ impl Game {
         }
         debug_assert_eq!(g.units.len(), FIRST_MINION);
         g
+    }
+
+    /// Every hero plays in every match: the player's pick on unit 0 and the
+    /// other nine dealt to the bots in a seeded random order (units 1..5 join
+    /// the player on Dawn, 5..10 are Dusk).
+    /// `hero` for the player plus the other nine shuffled by `seed`.
+    fn deal_heroes(seed: u64, hero: usize) -> [usize; 10] {
+        let n = HEROES.len();
+        let hero = hero % n;
+        // splitmix64 spreads even neighbouring seeds over every lineup
+        let mut state = seed;
+        let mut next = || {
+            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        };
+        let mut rest: Vec<usize> = (0..n).filter(|&h| h != hero).collect();
+        for k in (1..rest.len()).rev() {
+            let j = (next() % (k as u64 + 1)) as usize;
+            rest.swap(k, j);
+        }
+        let mut picks = [hero; 10];
+        picks[1..].copy_from_slice(&rest);
+        picks
+    }
+
+    /// Hero id of unit `i` (heroes are units 0..10).
+    pub fn hero_of(&self, i: usize) -> Option<usize> {
+        self.hero_kind(i)
     }
 
     fn rand(&mut self) -> f32 {
@@ -588,10 +1021,13 @@ impl Game {
         };
         let mut s = base;
         if e.haste > 0. {
-            s *= 1.4
+            s *= 1. + e.haste_ms;
         }
-        if e.slow > 0. {
-            s *= 0.6
+        if e.slow > 0. && e.rage <= 0. {
+            s *= 1. - e.slow_pct.clamp(0., 0.9);
+        }
+        if e.rage > 0. {
+            s *= 1.15;
         }
         s
     }
@@ -623,11 +1059,28 @@ impl Game {
     }
 
     fn haste_factor(&self, i: usize) -> f32 {
-        if self.inner.ex[i].haste > 0. {
-            1. / 1.4
+        let e = &self.inner.ex[i];
+        if e.haste > 0. {
+            1. / (1. + e.haste_as.max(0.))
         } else {
             1.
         }
+    }
+
+    /// Basic attack damage of unit `i`, including temporary bonuses.
+    pub fn attack_damage(&self, i: usize) -> f32 {
+        let e = &self.inner.ex[i];
+        self.units[i].damage + if e.rage > 0. { e.rage_dmg } else { 0. }
+    }
+
+    /// Unit `j` is invisible to `team` (it cannot be acquired or targeted).
+    pub fn hidden(&self, j: usize, team: usize) -> bool {
+        self.inner.ex[j].invis > 0. && self.units[j].team != team
+    }
+
+    /// Owner of a summoned unit (None for heroes, creeps and structures).
+    pub fn summon_owner(&self, i: usize) -> Option<usize> {
+        self.inner.ex.get(i).and_then(|e| e.owner)
     }
 
     fn period(&self, i: usize) -> f32 {
@@ -680,6 +1133,7 @@ impl Game {
             && b.team == a.team
             && b.hp > 0.
             && (is_minion(b.kind) || b.kind == Kind::Tower)
+            && self.inner.ex[j].owner.is_none()
             && b.hp < DENY_FRACTION * b.max_hp
             && !self.invulnerable(j)
     }
@@ -703,7 +1157,7 @@ impl Game {
         let mut best = None;
         let mut bd = r;
         for j in 0..self.units.len() {
-            if !self.targetable(j, team) || !f(&self.units[j]) {
+            if !self.targetable(j, team) || self.hidden(j, team) || !f(&self.units[j]) {
                 continue;
             }
             let d = self.edge(i, j);
@@ -763,9 +1217,10 @@ impl Game {
         if !self.alive(0) {
             return;
         }
+        self.break_channel(0);
         let hit = (0..self.units.len())
             .filter(|&j| {
-                self.can_attack(0, j) && {
+                self.can_attack(0, j) && !self.hidden(j, 0) && {
                     let u = &self.units[j];
                     let height = match u.kind {
                         Kind::Hero(_) => 62.,
@@ -794,13 +1249,18 @@ impl Game {
     /// Player stop: drop the order and cancel an attack windup.
     pub fn stop(&mut self) {
         self.interrupt(0);
+        self.break_channel(0);
         self.inner.ex[0].order = Order::Idle;
         self.inner.ex[0].target = None;
     }
 
+    /// Player: cast ability `slot` aimed at `p` (a ground point; unit-target
+    /// spells take the enemy nearest to it). After a dash or blink the hero stops,
+    /// except after Shadow Step, which keeps attacking its victim.
     pub fn cast(&mut self, slot: usize, p: Vec2) -> bool {
         let ok = self.cast_by(0, slot, p);
-        if ok && slot == 2 {
+        let h = self.hero_kind(0).unwrap_or(0);
+        if ok && is_mobility(h, slot) && (h, slot) != (4, 0) {
             self.stop();
         }
         ok
@@ -887,28 +1347,94 @@ impl Game {
 
     // ---------------------------------------------------------------- abilities
 
+    /// Visible enemy (not a structure) that a unit-target spell of hero `i` aimed
+    /// at `p` lands on: the enemy hero nearest the aim point, else the nearest
+    /// enemy unit, within `range` of the caster.
+    fn spell_target(&self, i: usize, p: Vec2, range: f32, heroes_only: bool) -> Option<usize> {
+        let team = self.units[i].team;
+        let pos = self.units[i].pos;
+        let fits = |j: usize, near: f32| {
+            let u = &self.units[j];
+            self.targetable(j, team)
+                && !self.hidden(j, team)
+                && !is_struct(u.kind)
+                && pos.distance(u.pos) <= range + radius(u.kind) + 30.
+                && u.pos.distance(p) <= near
+        };
+        let closest = |pool: Vec<usize>| {
+            pool.into_iter().min_by(|&a, &b| {
+                self.units[a]
+                    .pos
+                    .distance(p)
+                    .total_cmp(&self.units[b].pos.distance(p))
+            })
+        };
+        closest((0..10).filter(|&j| fits(j, 260.)).collect()).or_else(|| {
+            if heroes_only {
+                None
+            } else {
+                closest((10..self.units.len()).filter(|&j| fits(j, 170.)).collect())
+            }
+        })
+    }
+
+    /// Cast range of unit-target spells: (range, heroes only).
+    fn target_rule(h: usize, slot: usize) -> (f32, bool) {
+        match (h, slot) {
+            (4, 3) => (600., true),
+            (6, 0) => (650., false),
+            (8, 1) => (600., false),
+            _ => (700., false),
+        }
+    }
+
     pub fn cast_by(&mut self, i: usize, slot: usize, p: Vec2) -> bool {
         let Some(h) = self.hero_kind(i) else {
             return false;
         };
-        if slot > 3 || !self.alive(i) || self.inner.ex[i].stun > 0. || self.winner.is_some() {
+        if slot > 3 || !self.alive(i) || self.winner.is_some() {
             return false;
         }
-        let rank = self.inner.ex[i].ranks[slot];
+        let e = &self.inner.ex[i];
+        if e.stun > 0. || e.silence > 0. || e.knock_t > 0. || (e.root > 0. && is_mobility(h, slot))
+        {
+            return false;
+        }
+        let rank = e.ranks[slot];
         let (_, _, cost, cool) = SPELLS[h][slot];
         let u = &self.units[i];
         if rank == 0 || u.cd[slot] > 0. || u.mana < cost {
             return false;
         }
-        // value for the learned rank
-        let rv = |v: [f32; 4]| v[(rank - 1).min(3)];
         let pos = u.pos;
         let team = u.team;
         let dir = (p - pos).try_normalize().unwrap_or(u.facing);
         let ap = self.ap(i);
-        let atk = u.damage;
-        let reach = |r: f32| pos + (p - pos).clamp_length_max(r);
+        let atk = self.attack_damage(i);
+        // unit-target spells need a victim in reach
+        let target = if is_unit_target(h, slot) {
+            let (range, heroes) = Self::target_rule(h, slot);
+            match self.spell_target(i, p, range, heroes) {
+                Some(t) => Some(t),
+                None => return false,
+            }
+        } else {
+            None
+        };
+        let tgt = target.unwrap_or(i);
+        let tp = target.map_or(p, |t| self.units[t].pos);
+        let mut face = (tp - pos).try_normalize().unwrap_or(dir);
+        // value for the learned rank
+        let rv = |v: [f32; 4]| v[(rank - 1).min(3)];
+        let reach = |r: f32| {
+            (pos + (p - pos).clamp_length_max(r)).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.))
+        };
+        // casting ends a channel, an attack windup and invisibility
+        self.break_channel(i);
+        self.interrupt(i);
+        self.reveal(i);
         match (h, slot) {
+            // ---- Veyra
             (0, 0) => {
                 let end = pos + dir * 900.;
                 let d = rv([110., 170., 230., 290.]) + 0.9 * ap + 0.5 * atk;
@@ -920,36 +1446,38 @@ impl Game {
                 self.fx(pos, end, 60., team, 0.35, 1);
             }
             (0, 1) => {
-                self.inner.ex[i].haste = rv([3., 3.5, 4., 4.5]);
+                self.haste(i, rv([3., 3.5, 4., 4.5]), 0.4, 0.4);
                 self.fx(pos, pos, 60., team, 4., 2);
             }
-            (0, 2) | (2, 2) => {
-                let r = if h == 0 {
-                    rv([300., 350., 400., 450.])
-                } else {
-                    rv([400., 450., 500., 550.])
+            (0, 2) | (2, 2) | (9, 2) => {
+                let r = match h {
+                    0 => rv([300., 350., 400., 450.]),
+                    2 => rv([400., 450., 500., 550.]),
+                    _ => 500.,
                 };
-                let to = reach(r).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
+                let to = reach(r);
                 self.units[i].pos = to;
-                self.fx(pos, to, 40., team, 0.3, 3);
+                self.fx(pos, to, 40., team, 0.3, if h == 9 { 21 } else { 3 });
             }
             (0, 3) => {
                 let c = reach(1000.);
-                let d = rv([450., 700., 950., 950.]) + 1.5 * ap;
-                for j in self.aoe_targets(team, c, 300.) {
-                    self.damage(i, j, d, true);
-                    self.inner.ex[j].slow = self.inner.ex[j].slow.max(2.5);
-                }
-                self.fx(pos, c, 300., team, 0.8, 4);
+                let e = &mut self.inner.ex[i];
+                e.channel = 3.05;
+                e.channel_slot = 3;
+                let z = self.add_zone(i, c, 300., 3., 0.5, 23);
+                z.dmg = rv([75., 110., 145., 145.]) + 0.25 * ap;
+                z.slow = 0.3;
+                z.channel = true;
+                self.fx(pos, c, 300., team, 0.4, 4);
             }
+            // ---- Mordren
             (1, 0) => {
-                let d = rv([120., 190., 260., 330.]) + 0.9 * ap + 0.6 * atk;
+                let d = rv([100., 155., 210., 265.]) + 0.8 * ap + 0.5 * atk;
                 let mut tot = 0.;
                 for j in self.aoe_targets(team, pos, 270.) {
                     tot += self.damage(i, j, d, true);
                 }
-                let u = &mut self.units[i];
-                u.hp = (u.hp + 0.25 * tot).min(u.max_hp);
+                self.heal(i, 0.15 * tot);
                 self.fx(pos, pos, 270., team, 0.35, 1);
             }
             (1, 1) => {
@@ -959,45 +1487,42 @@ impl Game {
                 self.fx(pos, pos, 50., team, 4., 2);
             }
             (1, 2) => {
-                let to = reach(450.).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
+                let to = reach(450.);
                 self.units[i].pos = to;
                 let d = rv([80., 130., 180., 230.]) + 0.6 * ap;
                 let stun = rv([0.8, 1.0, 1.2, 1.4]);
                 for j in self.aoe_targets(team, to, 170.) {
                     self.damage(i, j, d, true);
-                    if !is_struct(self.units[j].kind) {
-                        self.stun(j, stun);
-                    }
+                    self.stun(j, stun);
                 }
                 self.fx(pos, to, 170., team, 0.4, 3);
             }
             (1, 3) => {
-                let d = rv([450., 650., 850., 850.]) + 1.5 * ap;
-                let stun = rv([1.4, 1.6, 1.8, 1.8]);
+                let d = rv([300., 450., 600., 600.]) + 1.4 * ap;
+                let stun = rv([1.25, 1.5, 1.75, 1.75]);
                 for j in self.aoe_targets(team, pos, 380.) {
                     self.damage(i, j, d, true);
-                    if !is_struct(self.units[j].kind) {
-                        self.stun(j, stun);
-                    }
+                    self.stun(j, stun);
                 }
                 self.fx(pos, pos, 380., team, 0.8, 4);
             }
+            // ---- Aethra
             (2, 0) => {
                 let c = reach(800.);
-                let d = rv([130., 200., 270., 340.]) + 1.1 * ap;
+                let d = rv([120., 180., 240., 300.]) + 1.1 * ap;
                 for j in self.aoe_targets(team, c, 150.) {
                     self.damage(i, j, d, true);
-                    self.inner.ex[j].slow = self.inner.ex[j].slow.max(2.);
+                    self.slow(j, 2., 0.35);
                 }
                 self.fx(pos, c, 150., team, 0.4, 1);
             }
             (2, 1) => {
-                let heal = rv([110., 170., 230., 290.]) + ap;
+                let heal = rv([100., 155., 210., 265.]) + ap;
                 for j in 0..10 {
-                    let u = &mut self.units[j];
+                    let u = &self.units[j];
                     if u.team == team && u.hp > 0. && u.pos.distance(pos) <= 500. {
-                        u.hp = (u.hp + heal).min(u.max_hp);
-                        let to = u.pos;
+                        self.heal(j, heal);
+                        let to = self.units[j].pos;
                         self.fx(to, to, 40., team, 0.6, 5);
                     }
                 }
@@ -1005,33 +1530,530 @@ impl Game {
             }
             (2, 3) => {
                 let c = reach(900.);
-                let d = rv([520., 780., 1040., 1040.]) + 2. * ap;
-                self.inner.pending.push(Pending {
-                    t: 0.8,
-                    src: i,
-                    pos: c,
-                    r: 320.,
-                    dmg: d,
-                });
+                let d = rv([420., 630., 840., 840.]) + 2. * ap;
+                self.pending(i, 3, c, 320., d, 0., 0.8, 4);
                 self.fx(pos, c, 320., team, 0.8, 4);
+            }
+            // ---- Grothak
+            (3, 0) => self.launch(i, slot, rank, tp, target, 900., 18),
+            (3, 1) => {
+                let e = &mut self.inner.ex[i];
+                e.armor = rv([8., 12., 16., 20.]);
+                e.armor_t = 5.;
+                e.thorns = rv([20., 30., 40., 50.]);
+                self.fx(pos, pos, 70., team, 0.5, 18);
+            }
+            (3, 2) => {
+                let d = rv([60., 100., 140., 180.]) + 0.6 * ap;
+                for j in self.aoe_targets(team, pos, 300.) {
+                    self.damage(i, j, d, true);
+                    self.slow(j, 2., 0.4);
+                }
+                self.fx(pos, pos, 300., team, 0.5, 18);
+            }
+            (3, 3) => {
+                let c = reach(800.);
+                let d = rv([300., 425., 550., 550.]) + 1.2 * ap;
+                self.pending(i, 3, c, 400., d, rv([1.5, 1.75, 2., 2.]), 0.6, 18);
+                self.fx(pos, c, 400., team, 0.6, 16);
+            }
+            // ---- Sable
+            (4, 0) => {
+                let away = (tp - pos).try_normalize().unwrap_or(dir);
+                let gap = radius(self.units[tgt].kind) + 20.;
+                let to = (tp + away * gap).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
+                self.units[i].pos = to;
+                face = -away;
+                self.fx(pos, pos, 50., team, 0.4, 14);
+                self.fx(pos, to, 30., team, 0.25, 21);
+                let d = rv([90., 140., 190., 240.]) + 0.8 * ap + 0.6 * atk;
+                self.damage(i, tgt, d, true);
+                if self.alive(tgt) {
+                    let tag = self.tag(tgt);
+                    self.inner.ex[i].order = Order::Attack(tag.0, tag.1);
+                    self.inner.ex[i].target = Some(tag);
+                }
+            }
+            (4, 1) => {
+                let t = rv([3., 3.5, 4., 4.5]);
+                let e = &mut self.inner.ex[i];
+                e.invis = t;
+                e.ambush = rv([60., 100., 140., 180.]) + 0.5 * ap;
+                e.slow = 0.;
+                self.haste(i, t, 0.25, 0.);
+                self.fx(pos, pos, 70., team, 0.5, 14);
+            }
+            (4, 2) => {
+                let e = &mut self.inner.ex[i];
+                e.venom = 6.;
+                e.venom_dps = rv([30., 42., 54., 66.]) + 0.1 * ap;
+                self.fx(pos, pos, 50., team, 0.5, 17);
+            }
+            (4, 3) => {
+                let e = &mut self.inner.ex[tgt];
+                e.mark = 3.;
+                e.mark_src = i;
+                e.mark_dmg = 0.;
+                e.mark_base = rv([400., 560., 720., 720.]) + ap;
+                self.fx(tp, tp, 0., team, 0.5, 15);
+            }
+            // ---- Pyra
+            (5, 0) => self.launch(i, slot, rank, reach(900.), None, 1100., 10),
+            (5, 1) => {
+                let c = reach(700.);
+                let z = self.add_zone(i, c, 250., 4., 0.5, 10);
+                z.dmg = 0.5 * (rv([30., 45., 60., 75.]) + 0.2 * ap);
+                self.fx(c, c, 250., team, 0.4, 10);
+            }
+            (5, 2) => {
+                let to = reach(400.);
+                self.units[i].pos = to;
+                let z = self.add_zone(i, pos, 90., 3., 0.5, 10);
+                z.to = to;
+                z.dmg = 0.5 * (rv([20., 30., 40., 50.]) + 0.15 * ap);
+                self.fx(pos, to, 40., team, 0.3, 21);
+            }
+            (5, 3) => {
+                let d = rv([280., 420., 560., 560.]) + 1.5 * ap;
+                for j in self.aoe_targets(team, pos, 450.) {
+                    self.damage(i, j, d, true);
+                    self.slow(j, 2.5, 0.3);
+                }
+                self.fx(pos, pos, 450., team, 0.7, 10);
+            }
+            // ---- Thorne
+            (6, 0) => {
+                let t = rv([1.2, 1.6, 2., 2.4]);
+                self.root(tgt, t);
+                self.add_dot(i, tgt, rv([20., 30., 40., 50.]) + 0.2 * ap, t, 8);
+                self.fx(pos, tp, 40., team, 0.5, 8);
+            }
+            (6, 1) => {
+                let z = self.add_zone(i, pos, 450., 5., 0.5, 11);
+                z.heal = 0.5 * (rv([20., 32., 44., 56.]) + 0.2 * ap);
+                z.follow = Some(i);
+                self.fx(pos, pos, 450., team, 0.6, 11);
+            }
+            (6, 2) => {
+                let c = reach(400.);
+                for j in FIRST_MINION..self.units.len() {
+                    if self.inner.ex[j].owner == Some(i) && self.alive(j) {
+                        self.unsummon(j);
+                    }
+                }
+                let hp = rv([380., 520., 660., 800.]) + 2. * ap;
+                let dmg = rv([22., 32., 42., 52.]) + 0.3 * ap;
+                self.summon(i, c, hp, dmg, 25.);
+                self.fx(c, c, 60., team, 0.6, 12);
+            }
+            (6, 3) => {
+                let t = rv([1.5, 2., 2.5, 2.5]);
+                let d = rv([200., 300., 400., 400.]) + 1.2 * ap;
+                for j in self.aoe_targets(team, pos, 600.) {
+                    self.damage(i, j, d, true);
+                    if self.alive(j) && !is_struct(self.units[j].kind) {
+                        self.root(j, t);
+                        let at = self.units[j].pos;
+                        self.fx(at, at, 40., team, 0.6, 8);
+                    }
+                }
+                self.fx(pos, pos, 600., team, 0.8, 11);
+            }
+            // ---- Grimjaw
+            (7, 0) => {
+                self.inner.ex[i].spin = 2.;
+                let z = self.add_zone(i, pos, 250., 2., 0.25, 22);
+                z.dmg = rv([18., 28., 38., 48.]) + 0.1 * ap;
+                z.follow = Some(i);
+            }
+            (7, 1) => {
+                self.haste(i, 5., 0., rv([0.5, 0.65, 0.8, 0.95]));
+                let e = &mut self.inner.ex[i];
+                e.frenzy = 5.;
+                e.lifesteal = rv([0.3, 0.35, 0.4, 0.45]);
+                self.fx(pos, pos, 60., team, 0.5, 2);
+            }
+            (7, 2) => {
+                let to = reach(550.);
+                self.units[i].pos = to;
+                let d = rv([100., 150., 200., 250.]) + 0.5 * ap;
+                for j in self.aoe_targets(team, to, 200.) {
+                    self.damage(i, j, d, true);
+                }
+                self.fx(pos, to, 30., team, 0.35, 21);
+                self.fx(to, to, 200., team, 0.4, 18);
+            }
+            (7, 3) => {
+                let e = &mut self.inner.ex[i];
+                e.rage = 8.;
+                e.rage_dmg = rv([50., 75., 100., 100.]);
+                e.slow = 0.;
+                e.root = 0.;
+                self.fx(pos, pos, 80., team, 0.6, 4);
+            }
+            // ---- Morwen
+            (8, 0) => self.launch(i, slot, rank, tp, target, 1000., 19),
+            (8, 1) => {
+                let t = rv([1.5, 2., 2.5, 3.]);
+                self.silence(tgt, t);
+                self.slow(tgt, t, 0.5);
+                self.fx(tp, tp, 40., team, 0.6, 9);
+            }
+            (8, 2) => {
+                let c = reach(750.);
+                let d = rv([60., 95., 130., 165.]) + 0.8 * ap;
+                for j in self.aoe_targets(team, c, 300.) {
+                    self.damage(i, j, d, true);
+                    self.slow(j, 0.5, 0.4);
+                }
+                let z = self.add_zone(i, c, 300., 3., 0.25, 20);
+                z.slow = 0.4;
+                self.fx(c, c, 300., team, 0.5, 20);
+            }
+            (8, 3) => {
+                let z = self.add_zone(i, pos, 500., 6., 0.5, 19);
+                z.dmg = rv([50., 70., 90., 90.]) + 0.3 * ap;
+                z.follow = Some(i);
+                z.single = true;
+            }
+            // ---- Brannoc
+            (9, 0) => {
+                let d = rv([70., 115., 160., 205.]) + 0.8 * ap;
+                let cos = 30f32.to_radians().cos();
+                let hits = self.enemies_where(team, |g, j| {
+                    let v = g.units[j].pos - pos;
+                    let l = v.length();
+                    l <= 500. + radius(g.units[j].kind) && (l < 1. || v.dot(dir) / l >= cos)
+                });
+                for j in hits {
+                    self.damage(i, j, d, true);
+                    if self.alive(j) {
+                        let away = (self.units[j].pos - pos).try_normalize().unwrap_or(dir);
+                        self.knock(j, away, 160.);
+                    }
+                }
+                self.fx(pos, pos + dir * 500., 500., team, 0.35, 13);
+            }
+            (9, 1) => {
+                let c = reach(750.);
+                let speed = pos.distance(c).max(60.) / 0.5;
+                self.launch(i, slot, rank, c, None, speed, 10);
+                self.fx(c, c, 220., team, 0.5, 16);
+            }
+            (9, 3) => {
+                let c = reach(2500.);
+                let d = rv([250., 375., 500., 500.]) + 1.5 * ap;
+                self.pending(i, 3, c, 300., d, 0., 1.5, 10);
+                self.fx(c, c, 300., team, 1.5, 16);
             }
             _ => return false,
         }
-        // casting interrupts a basic attack in progress
-        self.interrupt(i);
         let cdr = self.cdr(i);
         let u = &mut self.units[i];
         u.mana -= cost;
         u.cd[slot] = cool * cdr;
-        u.facing = dir;
+        u.facing = face;
         self.inner.casts[i] += 1;
         self.cue(pos, Cue::Cast { src: i, slot });
         true
     }
 
+    /// A travelling ability of hero `i` arrives (see `Missile`).
+    fn missile_hit(&mut self, m: Missile) {
+        let i = m.src;
+        let rv = |v: [f32; 4]| v[(m.rank.max(1) - 1).min(3)];
+        let ap = self.ap(i);
+        let team = m.team;
+        let at = m.pos;
+        self.cue(
+            at,
+            Cue::SpellImpact {
+                src: i,
+                slot: m.slot,
+            },
+        );
+        let tgt = m.tgt.filter(|&t| self.valid(t)).map(|t| t.0);
+        match (m.hero, m.slot) {
+            (3, 0) => {
+                if let Some(t) = tgt {
+                    self.damage(i, t, rv([80., 140., 200., 260.]) + 0.8 * ap, true);
+                    self.stun(t, rv([1.0, 1.2, 1.4, 1.6]));
+                    self.fx(at, at, 40., team, 0.6, 7);
+                }
+            }
+            (5, 0) => {
+                let d = rv([95., 155., 215., 275.]) + ap;
+                for j in self.aoe_targets(team, at, 220.) {
+                    self.damage(i, j, d, true);
+                }
+                self.fx(at, at, 220., team, 0.5, 10);
+            }
+            (8, 0) => {
+                if let Some(t) = tgt {
+                    let dealt = self.damage(i, t, rv([90., 145., 200., 255.]) + 0.9 * ap, true);
+                    if self.alive(i) && dealt > 0. {
+                        self.heal(i, 0.5 * dealt);
+                        let p = self.units[i].pos;
+                        self.fx(p, p, 40., team, 0.6, 5);
+                    }
+                }
+            }
+            (9, 1) => {
+                let d = rv([60., 100., 140., 180.]) + 0.7 * ap;
+                let stun = rv([0.7, 0.8, 0.9, 1.0]);
+                for j in self.aoe_targets(team, at, 220.) {
+                    self.damage(i, j, d, true);
+                    self.stun(j, stun);
+                }
+                self.fx(at, at, 220., team, 0.5, 10);
+            }
+            _ => {}
+        }
+    }
+
+    // ---------------------------------------------------------------- status effects
+
+    fn heal(&mut self, j: usize, amount: f32) {
+        let u = &mut self.units[j];
+        if u.hp > 0. {
+            u.hp = (u.hp + amount.max(0.)).min(u.max_hp);
+        }
+    }
+
     fn stun(&mut self, j: usize, t: f32) {
+        if is_struct(self.units[j].kind) || !self.alive(j) {
+            return;
+        }
         self.inner.ex[j].stun = self.inner.ex[j].stun.max(t);
         self.interrupt(j);
+        self.break_channel(j);
+    }
+
+    fn root(&mut self, j: usize, t: f32) {
+        let e = &mut self.inner.ex[j];
+        if is_struct(self.units[j].kind) || e.rage > 0. {
+            return;
+        }
+        e.root = e.root.max(t);
+    }
+
+    fn silence(&mut self, j: usize, t: f32) {
+        if is_struct(self.units[j].kind) {
+            return;
+        }
+        self.inner.ex[j].silence = self.inner.ex[j].silence.max(t);
+        self.break_channel(j);
+    }
+
+    fn slow(&mut self, j: usize, t: f32, pct: f32) {
+        let e = &mut self.inner.ex[j];
+        if is_struct(self.units[j].kind) || e.rage > 0. {
+            return;
+        }
+        e.slow_pct = if e.slow > 0. {
+            e.slow_pct.max(pct)
+        } else {
+            pct
+        };
+        e.slow = e.slow.max(t);
+    }
+
+    fn haste(&mut self, i: usize, t: f32, ms: f32, attack: f32) {
+        let e = &mut self.inner.ex[i];
+        e.haste = e.haste.max(t);
+        e.haste_ms = ms;
+        e.haste_as = attack;
+    }
+
+    /// Shove unit `j` `dist` units along `dir` over 0.25 s; it cannot act meanwhile.
+    fn knock(&mut self, j: usize, dir: Vec2, dist: f32) {
+        if is_struct(self.units[j].kind) || !self.alive(j) {
+            return;
+        }
+        const T: f32 = 0.25;
+        self.stun(j, T);
+        let e = &mut self.inner.ex[j];
+        e.knock = dir * dist / T;
+        e.knock_t = T;
+    }
+
+    fn break_channel(&mut self, i: usize) {
+        self.inner.ex[i].channel = 0.;
+    }
+
+    /// End invisibility (casting or attacking).
+    fn reveal(&mut self, i: usize) {
+        let e = &mut self.inner.ex[i];
+        if e.invis > 0. {
+            e.invis = 0.;
+            e.ambush = 0.;
+            let (p, team) = (self.units[i].pos, self.units[i].team);
+            self.fx(p, p, 50., team, 0.4, 14);
+        }
+    }
+
+    /// Damage over time from `src` on `tgt`; refreshes the same kind from the same source.
+    fn add_dot(&mut self, src: usize, tgt: usize, dps: f32, t: f32, kind: usize) {
+        if !self.alive(tgt) || is_struct(self.units[tgt].kind) {
+            return;
+        }
+        let id = self.units[tgt].id;
+        let e = &mut self.inner.ex[tgt];
+        e.dot = e.dot.max(t);
+        if let Some(d) = self
+            .inner
+            .dots
+            .iter_mut()
+            .find(|d| d.src == src && d.tgt == tgt && d.tgt_id == id && d.kind == kind)
+        {
+            d.left = d.left.max(t);
+            d.dps = d.dps.max(dps);
+            return;
+        }
+        self.inner.dots.push(Dot {
+            src,
+            tgt,
+            tgt_id: id,
+            dps,
+            left: t,
+            tick: 0.5,
+            kind,
+        });
+    }
+
+    fn add_zone(
+        &mut self,
+        src: usize,
+        pos: Vec2,
+        r: f32,
+        left: f32,
+        period: f32,
+        kind: usize,
+    ) -> &mut Zone {
+        let team = self.units[src].team;
+        self.inner.zones.push(Zone {
+            pos,
+            to: pos,
+            r,
+            team,
+            src,
+            left,
+            tick: period * 0.5,
+            period,
+            dmg: 0.,
+            heal: 0.,
+            slow: 0.,
+            follow: None,
+            channel: false,
+            single: false,
+            kind,
+        });
+        self.inner.zones.last_mut().unwrap()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn pending(
+        &mut self,
+        src: usize,
+        slot: usize,
+        pos: Vec2,
+        r: f32,
+        dmg: f32,
+        stun: f32,
+        t: f32,
+        kind: usize,
+    ) {
+        self.inner.pending.push(Pending {
+            t,
+            src,
+            pos,
+            r,
+            dmg,
+            stun,
+            slot,
+            kind,
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn launch(
+        &mut self,
+        i: usize,
+        slot: usize,
+        rank: usize,
+        to: Vec2,
+        tgt: Option<usize>,
+        speed: f32,
+        kind: usize,
+    ) {
+        let pos = self.units[i].pos;
+        self.inner.missiles.push(Missile {
+            pos,
+            to,
+            tgt: tgt.map(|t| self.tag(t)),
+            speed,
+            src: i,
+            team: self.units[i].team,
+            hero: self.hero_kind(i).unwrap_or(0),
+            slot,
+            rank,
+            kind,
+        });
+    }
+
+    /// Summon a melee guardian for hero `owner` (see `Ex::owner`).
+    fn summon(&mut self, owner: usize, pos: Vec2, hp: f32, dmg: f32, life: f32) -> usize {
+        let team = self.units[owner].team;
+        let j = self.push(team, Kind::Melee, pos);
+        let facing = self.units[owner].facing;
+        let u = &mut self.units[j];
+        u.max_hp = hp;
+        u.hp = hp;
+        u.damage = dmg;
+        u.range = 90.;
+        u.facing = facing;
+        let e = &mut self.inner.ex[j];
+        e.owner = Some(owner);
+        e.expire = self.time + life;
+        e.lane = 1;
+        e.wp = 1;
+        j
+    }
+
+    /// A summon's time runs out (or it is replaced): it vanishes without a bounty.
+    fn unsummon(&mut self, j: usize) {
+        let (p, team) = (self.units[j].pos, self.units[j].team);
+        self.units[j].hp = 0.;
+        self.inner.ex[j].swing = None;
+        self.fx(p, p, 40., team, 0.6, 12);
+        self.cue(p, Cue::Death { unit: j, killer: j });
+    }
+
+    /// Drop every timed effect on unit `i` (death).
+    fn clear_status(&mut self, i: usize) {
+        let e = &mut self.inner.ex[i];
+        e.stun = 0.;
+        e.root = 0.;
+        e.silence = 0.;
+        e.slow = 0.;
+        e.slow_pct = 0.;
+        e.haste = 0.;
+        e.shield = 0.;
+        e.shield_t = 0.;
+        e.armor = 0.;
+        e.armor_t = 0.;
+        e.thorns = 0.;
+        e.invis = 0.;
+        e.ambush = 0.;
+        e.venom = 0.;
+        e.frenzy = 0.;
+        e.rage = 0.;
+        e.spin = 0.;
+        e.channel = 0.;
+        e.mark = 0.;
+        e.mark_dmg = 0.;
+        e.knock_t = 0.;
+        e.dot = 0.;
     }
 
     fn enemies_where(&self, team: usize, f: impl Fn(&Game, usize) -> bool) -> Vec<usize> {
@@ -1044,6 +2066,181 @@ impl Game {
         self.enemies_where(team, |g, j| {
             g.units[j].pos.distance(c) <= r + radius(g.units[j].kind)
         })
+    }
+
+    // ---------------------------------------------------------------- lasting effects
+
+    /// Advance ability missiles; they resolve on arrival.
+    fn fly_missiles(&mut self, dt: f32) {
+        let mut flying = std::mem::take(&mut self.inner.missiles);
+        let mut landed = vec![];
+        flying.retain_mut(|m| {
+            if let Some(t) = m.tgt {
+                if self.valid(t) {
+                    m.to = self.units[t.0].pos;
+                }
+            }
+            let d = m.to - m.pos;
+            let len = d.length();
+            let step = m.speed * dt;
+            if len <= step + 1. {
+                m.pos = m.to;
+                landed.push(*m);
+                false
+            } else {
+                m.pos += d / len * step;
+                true
+            }
+        });
+        self.inner.missiles = flying;
+        for m in landed {
+            if self.winner.is_some() {
+                return;
+            }
+            self.missile_hit(m);
+        }
+    }
+
+    /// Pulse lasting areas and auras.
+    fn tick_zones(&mut self, dt: f32) {
+        let mut zones = std::mem::take(&mut self.inner.zones);
+        for z in zones.iter_mut() {
+            if let Some(f) = z.follow {
+                if self.alive(f) {
+                    z.pos = self.units[f].pos;
+                    z.to = z.pos;
+                } else {
+                    z.left = 0.;
+                    continue;
+                }
+            }
+            if z.channel && self.inner.ex[z.src].channel <= 0. {
+                z.left = 0.;
+                continue;
+            }
+            z.left -= dt;
+            z.tick -= dt;
+            if z.tick <= 1e-4 && z.left > -1e-3 && self.winner.is_none() {
+                z.tick += z.period;
+                self.pulse(z);
+            }
+        }
+        zones.retain(|z| z.left > 1e-3);
+        zones.append(&mut self.inner.zones);
+        self.inner.zones = zones;
+    }
+
+    fn pulse(&mut self, z: &Zone) {
+        let team = z.team;
+        let inside = |g: &Game, j: usize| {
+            seg_dist(g.units[j].pos, z.pos, z.to) <= z.r + radius(g.units[j].kind)
+        };
+        if z.single {
+            // wraiths: strike the nearest visible enemy, heroes first
+            let pick = |heroes: bool| {
+                (0..self.units.len())
+                    .filter(|&j| {
+                        (j < 10) == heroes
+                            && self.targetable(j, team)
+                            && !self.hidden(j, team)
+                            && !is_struct(self.units[j].kind)
+                            && inside(self, j)
+                    })
+                    .min_by(|&a, &b| {
+                        self.units[a]
+                            .pos
+                            .distance(z.pos)
+                            .total_cmp(&self.units[b].pos.distance(z.pos))
+                    })
+            };
+            if let Some(j) = pick(true).or_else(|| pick(false)) {
+                let at = self.units[j].pos;
+                self.damage(z.src, j, z.dmg, true);
+                self.fx(z.pos, at, 0., team, 0.3, 19);
+            }
+            return;
+        }
+        if z.dmg > 0. || z.slow > 0. {
+            for j in self.enemies_where(team, |g, j| !is_struct(g.units[j].kind) && inside(g, j)) {
+                if z.dmg > 0. {
+                    self.damage(z.src, j, z.dmg, true);
+                }
+                if z.slow > 0. && self.alive(j) {
+                    self.slow(j, z.period + 0.3, z.slow);
+                }
+            }
+        }
+        if z.heal > 0. {
+            for j in 0..self.units.len() {
+                let u = &self.units[j];
+                if u.team == team
+                    && u.hp > 0.
+                    && (j < 10 || self.inner.ex[j].owner.is_some())
+                    && inside(self, j)
+                {
+                    self.heal(j, z.heal);
+                }
+            }
+        }
+    }
+
+    /// Tick damage over time.
+    fn tick_dots(&mut self, dt: f32) {
+        let mut dots = std::mem::take(&mut self.inner.dots);
+        for d in dots.iter_mut() {
+            if !self.valid((d.tgt, d.tgt_id)) || self.winner.is_some() {
+                d.left = 0.;
+                continue;
+            }
+            d.left -= dt;
+            d.tick -= dt;
+            if d.tick <= 1e-4 {
+                d.tick += 0.5;
+                self.damage(d.src, d.tgt, 0.5 * d.dps, true);
+            }
+        }
+        dots.retain(|d| d.left > 1e-3);
+        dots.append(&mut self.inner.dots);
+        self.inner.dots = dots;
+    }
+
+    /// Knockback displacement, death-mark detonations and summon expiry.
+    fn tick_effects(&mut self, dt: f32) {
+        let mut boom = vec![];
+        for i in 0..self.units.len() {
+            if !self.alive(i) {
+                continue;
+            }
+            let e = &mut self.inner.ex[i];
+            if e.knock_t > 0. {
+                let step = dt.min(e.knock_t);
+                e.knock_t -= dt;
+                let v = e.knock * step;
+                let u = &mut self.units[i];
+                u.pos = (u.pos + v).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
+            }
+            if e.mark > 0. {
+                e.mark -= dt;
+                if e.mark <= 0. {
+                    e.mark = 0.;
+                    boom.push(i);
+                }
+            }
+            if e.owner.is_some() && self.time >= e.expire {
+                self.unsummon(i);
+            }
+        }
+        for i in boom {
+            let e = &self.inner.ex[i];
+            let (src, d) = (e.mark_src, e.mark_base + 0.4 * e.mark_dmg);
+            let (p, team) = (self.units[i].pos, self.units[src].team);
+            self.fx(p, p, 140., team, 0.6, 15);
+            self.cue(p, Cue::SpellImpact { src, slot: 3 });
+            self.damage(src, i, d, true);
+            if self.winner.is_some() {
+                return;
+            }
+        }
     }
 
     // ---------------------------------------------------------------- combat
@@ -1088,8 +2285,17 @@ impl Game {
                 self.cue(at, Cue::TowerUnderAttack { team: tt });
             }
         }
-        if tk == Kind::Hero(1) {
-            a *= 0.88;
+        if let Kind::Hero(h) = tk {
+            a *= hero_base(h).taken;
+        }
+        // a raging berserker shrugs off a fifth of every hit
+        if self.inner.ex[tgt].rage > 0. {
+            a *= 0.8;
+        }
+        // armour only blunts basic attacks
+        let armor = self.inner.ex[tgt].armor;
+        if !ability && self.inner.ex[tgt].armor_t > 0. && armor > 0. {
+            a *= 1. - 0.06 * armor / (1. + 0.06 * armor);
         }
         if tgt == 0 && self.inner.practice {
             a *= 0.60;
@@ -1101,9 +2307,14 @@ impl Game {
             e.shield -= s;
             a -= s;
         }
+        if e.mark > 0. {
+            e.mark_dmg += a;
+        }
         if tgt == 0 {
+            let summoned = self.inner.ex[src].owner.is_some();
             let source = match sk {
                 Kind::Hero(h) => HEROES[h],
+                Kind::Melee if summoned => "Grove Sentinel",
                 Kind::Melee => "Melee minions",
                 Kind::Ranged => "Ranged minions",
                 Kind::Tower => "Tower",
@@ -1113,9 +2324,15 @@ impl Game {
         }
         self.units[tgt].hp -= a;
         let now = self.time;
-        if src < 10 && enemy {
-            self.inner.dealt[src] += dealt;
-            self.inner.ex[tgt].dmg_by[src] = now;
+        // summons fight for their owner: damage and kill credit go to the hero
+        let hero = if src < 10 {
+            Some(src)
+        } else {
+            self.inner.ex[src].owner
+        };
+        if let Some(h) = hero.filter(|_| enemy) {
+            self.inner.dealt[h] += dealt;
+            self.inner.ex[tgt].dmg_by[h] = now;
         }
         if self.units[tgt].hp <= 0. {
             self.units[tgt].hp = 0.;
@@ -1196,6 +2413,12 @@ impl Game {
         }
         match self.units[v].kind {
             Kind::Hero(_) => self.hero_death(v, credit),
+            Kind::Melee if self.inner.ex[v].owner.is_some() => {
+                if hero_killer {
+                    self.bounty(killer, 25);
+                }
+                self.share_xp(et, vp, 1000., 40.);
+            }
             Kind::Melee | Kind::Ranged => {
                 if hero_killer {
                     let gold = if self.units[v].kind == Kind::Melee {
@@ -1252,6 +2475,7 @@ impl Game {
         e.retreat = false;
         e.streak = 0;
         e.multi = 0;
+        self.clear_status(v);
         self.score[et] += 1;
         if let Some(k) = credit {
             let kp = self.units[k].pos;
@@ -1324,7 +2548,8 @@ impl Game {
     }
 
     fn move_to(&mut self, i: usize, p: Vec2, dt: f32) {
-        if self.inner.ex[i].stun > 0. {
+        let e = &self.inner.ex[i];
+        if e.stun > 0. || e.root > 0. || e.channel > 0. {
             return;
         }
         let s = self.speed(i) * dt;
@@ -1430,6 +2655,7 @@ impl Game {
             && (self.inner.ex[i].stun > 0.
                 || !self.valid(s.tgt)
                 || !self.can_attack(i, s.tgt.0)
+                || self.hidden(s.tgt.0, self.units[i].team)
                 || self.units[i].pos.distance(self.units[s.tgt.0].pos)
                     > self.attack_reach(i, s.tgt.0) + RANGE_BUFFER)
         {
@@ -1454,9 +2680,14 @@ impl Game {
         let (a, b) = (self.units[i].pos, self.units[t].pos);
         let team = self.units[i].team;
         let kind = self.units[i].kind;
-        let mut d = self.units[i].damage;
+        let mut d = self.attack_damage(i);
         if is_struct(kind) && is_minion(self.units[t].kind) {
             d *= 0.6;
+        }
+        // an attack from invisibility reveals the attacker and ambushes
+        if self.inner.ex[i].invis > 0. {
+            d += self.inner.ex[i].ambush;
+            self.reveal(i);
         }
         self.cue(a, Cue::AttackRelease { src: i, tgt: t });
         let speed = attack_profile(kind).2;
@@ -1495,10 +2726,29 @@ impl Game {
             self.fx(at, at, 48., team, 0.22, 6);
         }
         let dealt = self.damage(src, tgt, dmg, false);
-        let ls = 0.12 * self.units[src].items[4] as f32;
-        if ls > 0. && self.units[src].hp > 0. {
-            let u = &mut self.units[src];
-            u.hp = (u.hp + dealt * ls).min(u.max_hp);
+        let e = &self.inner.ex[src];
+        let ls =
+            0.12 * self.units[src].items[4] as f32 + if e.frenzy > 0. { e.lifesteal } else { 0. };
+        if ls > 0. {
+            self.heal(src, dealt * ls);
+        }
+        // poisoned blades
+        let e = &self.inner.ex[src];
+        if e.venom > 0. && self.alive(tgt) && !is_struct(self.units[tgt].kind) {
+            let dps = e.venom_dps;
+            self.add_dot(src, tgt, dps, 3., 17);
+            self.slow(tgt, 3., 0.15);
+        }
+        // granite skin hurts melee attackers
+        let t = &self.inner.ex[tgt];
+        if t.armor_t > 0.
+            && t.thorns > 0.
+            && self.alive(tgt)
+            && self.alive(src)
+            && attack_profile(self.units[src].kind).2 <= 0.
+        {
+            let thorns = t.thorns;
+            self.damage(tgt, src, thorns, true);
         }
     }
 
@@ -1614,20 +2864,40 @@ impl Game {
         self.timers(dt);
         // delayed abilities
         let mut k = 0;
-        while k < self.inner.pending.len() {
+        while k < self.inner.pending.len() && self.winner.is_none() {
             self.inner.pending[k].t -= dt;
             if self.inner.pending[k].t <= 0. {
                 let p = self.inner.pending.swap_remove(k);
-                if self.units[p.src].level > 0 {
-                    let team = self.units[p.src].team;
-                    for j in self.aoe_targets(team, p.pos, p.r) {
-                        self.damage(p.src, j, p.dmg, true);
+                let team = self.units[p.src].team;
+                for j in self.aoe_targets(team, p.pos, p.r) {
+                    self.damage(p.src, j, p.dmg, true);
+                    if p.stun > 0. {
+                        self.stun(j, p.stun);
                     }
-                    self.fx(p.pos, p.pos, p.r, team, 0.5, 4);
                 }
+                self.fx(p.pos, p.pos, p.r, team, 0.5, p.kind);
+                self.cue(
+                    p.pos,
+                    Cue::SpellImpact {
+                        src: p.src,
+                        slot: p.slot,
+                    },
+                );
             } else {
                 k += 1;
             }
+        }
+        if self.winner.is_none() {
+            self.tick_effects(dt);
+        }
+        if self.winner.is_none() {
+            self.tick_dots(dt);
+        }
+        if self.winner.is_none() {
+            self.tick_zones(dt);
+        }
+        if self.winner.is_some() {
+            return;
         }
         // A fixed iteration order gives Dawn first strike on simultaneous attacks.
         // Use the match RNG to settle ties reproducibly on each simulation tick.
@@ -1667,6 +2937,11 @@ impl Game {
         }
         if self.winner.is_none() {
             self.fly(dt);
+        }
+        if self.winner.is_none() {
+            self.fly_missiles(dt);
+        }
+        if self.winner.is_none() {
             self.separate();
         }
     }
@@ -1713,12 +2988,33 @@ impl Game {
             let e = &mut self.inner.ex[i];
             e.atk_cd -= dt;
             e.retarget -= dt;
-            e.stun = (e.stun - dt).max(0.);
-            e.slow = (e.slow - dt).max(0.);
-            e.haste = (e.haste - dt).max(0.);
+            let tick = |v: &mut f32| *v = (*v - dt).max(0.);
+            tick(&mut e.stun);
+            tick(&mut e.root);
+            tick(&mut e.silence);
+            tick(&mut e.slow);
+            if e.slow <= 0. {
+                e.slow_pct = 0.;
+            }
+            tick(&mut e.haste);
+            tick(&mut e.venom);
+            tick(&mut e.frenzy);
+            tick(&mut e.rage);
+            tick(&mut e.spin);
+            tick(&mut e.channel);
+            tick(&mut e.dot);
+            tick(&mut e.invis);
+            if e.invis <= 0. {
+                e.ambush = 0.;
+            }
             e.shield_t -= dt;
             if e.shield_t <= 0. {
                 e.shield = 0.;
+            }
+            e.armor_t -= dt;
+            if e.armor_t <= 0. {
+                e.armor = 0.;
+                e.thorns = 0.;
             }
             if i >= 10 {
                 continue;
@@ -1763,7 +3059,8 @@ impl Game {
         // fountains burn intruding enemy heroes
         for i in 0..10 {
             if self.alive(i)
-                && self.units[i].pos.distance(fountain(1 - self.units[i].team)) <= FOUNTAIN_RADIUS
+                && self.units[i].pos.distance(fountain(1 - self.units[i].team))
+                    <= FOUNTAIN_BURN_RADIUS
             {
                 let burn = if i == 0 && self.inner.practice {
                     200.
@@ -1795,6 +3092,34 @@ impl Game {
 
     fn act_hero(&mut self, i: usize, dt: f32) {
         let team = self.units[i].team;
+        let e = &self.inner.ex[i];
+        if e.channel > 0. {
+            return;
+        }
+        // invisible heroes never auto-acquire: that would give them away
+        let acquire = e.invis <= 0.;
+        let spinning = e.spin > 0.;
+        let sees = |g: &Game, t: (usize, usize)| g.valid(t) && !g.hidden(t.0, team);
+        if spinning {
+            // Whirlwind: no basic attacks; chase the order's target instead
+            self.interrupt(i);
+            let goal = match self.inner.ex[i].order {
+                Order::Move(p) | Order::AttackMove(p) => Some(p),
+                Order::Attack(t, id) if sees(self, (t, id)) => Some(self.units[t].pos),
+                _ => None,
+            };
+            let near = self
+                .nearest(i, 450., |u| is_hero(u.kind))
+                .map(|j| self.units[j].pos);
+            let goal = match self.inner.ex[i].order {
+                Order::AttackMove(_) => near.or(goal),
+                _ => goal,
+            };
+            if let Some(p) = goal {
+                self.move_to(i, p, dt);
+            }
+            return;
+        }
         match self.inner.ex[i].order {
             Order::Move(p) => {
                 self.interrupt(i);
@@ -1805,7 +3130,7 @@ impl Game {
                 }
             }
             Order::Attack(t, id) => {
-                if self.valid((t, id)) && self.can_attack(i, t) {
+                if sees(self, (t, id)) && self.can_attack(i, t) {
                     self.engage(i, t, dt);
                 } else {
                     self.interrupt(i);
@@ -1814,9 +3139,15 @@ impl Game {
             }
             Order::AttackMove(p) => {
                 let keep = self.inner.ex[i].target.filter(|&t| {
-                    self.valid(t) && self.targetable(t.0, team) && self.edge(i, t.0) < 650.
+                    sees(self, t) && self.targetable(t.0, team) && self.edge(i, t.0) < 650.
                 });
-                let t = keep.or_else(|| self.nearest(i, 450., |_| true).map(|j| self.tag(j)));
+                let t = keep.or_else(|| {
+                    if acquire {
+                        self.nearest(i, 450., |_| true).map(|j| self.tag(j))
+                    } else {
+                        None
+                    }
+                });
                 self.inner.ex[i].target = t;
                 if let Some((t, _)) = t {
                     self.engage(i, t, dt);
@@ -1832,9 +3163,15 @@ impl Game {
             Order::Idle => {
                 let r = self.units[i].range + 30.;
                 let keep = self.inner.ex[i].target.filter(|&t| {
-                    self.valid(t) && self.targetable(t.0, team) && self.edge(i, t.0) <= r
+                    sees(self, t) && self.targetable(t.0, team) && self.edge(i, t.0) <= r
                 });
-                let t = keep.or_else(|| self.nearest(i, r, |_| true).map(|j| self.tag(j)));
+                let t = keep.or_else(|| {
+                    if acquire {
+                        self.nearest(i, r, |_| true).map(|j| self.tag(j))
+                    } else {
+                        None
+                    }
+                });
                 self.inner.ex[i].target = t;
                 match t {
                     Some((t, _)) => {
@@ -1848,10 +3185,14 @@ impl Game {
     }
 
     fn act_minion(&mut self, i: usize, dt: f32) {
+        if let Some(owner) = self.inner.ex[i].owner {
+            self.act_summon(i, owner, dt);
+            return;
+        }
         let team = self.units[i].team;
         let now = self.time;
         let fits = |g: &Game, t: (usize, usize), r: f32| {
-            g.valid(t) && g.targetable(t.0, team) && g.edge(i, t.0) < r
+            g.valid(t) && g.targetable(t.0, team) && !g.hidden(t.0, team) && g.edge(i, t.0) < r
         };
         let taunted = self.inner.ex[i].taunt > now
             && self.inner.ex[i].target.is_some_and(|t| fits(self, t, 900.));
@@ -1870,7 +3211,10 @@ impl Game {
             });
             self.inner.ex[i].target = t;
         }
-        if let Some(t) = self.inner.ex[i].target.filter(|&t| self.valid(t)) {
+        if let Some(t) = self.inner.ex[i]
+            .target
+            .filter(|&t| self.valid(t) && !self.hidden(t.0, team))
+        {
             self.engage(i, t.0, dt);
             return;
         }
@@ -1883,6 +3227,51 @@ impl Game {
             self.inner.ex[i].wp = wp;
         }
         self.move_to(i, lane_pt(team, lane, wp), dt);
+    }
+
+    /// A summoned guardian: fights its owner's quarry or whatever comes close, and
+    /// otherwise stays at its owner's side.
+    fn act_summon(&mut self, i: usize, owner: usize, dt: f32) {
+        let team = self.units[i].team;
+        let home = self.units[owner].pos;
+        let with_owner = self.alive(owner);
+        let fits = |g: &Game, t: (usize, usize), r: f32| {
+            g.valid(t) && g.targetable(t.0, team) && !g.hidden(t.0, team) && g.edge(i, t.0) < r
+        };
+        if with_owner && self.units[i].pos.distance(home) > 1100. {
+            self.interrupt(i);
+            self.inner.ex[i].target = None;
+            self.move_to(i, home, dt);
+            return;
+        }
+        if self.inner.ex[i].retarget <= 0. {
+            self.inner.ex[i].retarget = 0.3;
+            let quarry = match self.inner.ex[owner].order {
+                Order::Attack(t, id)
+                    if with_owner && self.units[t].team != team && fits(self, (t, id), 800.) =>
+                {
+                    Some((t, id))
+                }
+                _ => None,
+            };
+            let keep = self.inner.ex[i].target.filter(|&t| fits(self, t, 500.));
+            let t = quarry
+                .or(keep)
+                .or_else(|| self.nearest(i, 450., |_| true).map(|j| self.tag(j)));
+            if t != self.inner.ex[i].target {
+                self.interrupt(i);
+            }
+            self.inner.ex[i].target = t;
+        }
+        if let Some(t) = self.inner.ex[i].target.filter(|&t| fits(self, t, 900.)) {
+            self.engage(i, t.0, dt);
+            return;
+        }
+        self.interrupt(i);
+        if with_owner && self.units[i].pos.distance(home) > 200. {
+            let side = vec2(-self.units[owner].facing.y, self.units[owner].facing.x);
+            self.move_to(i, home + side * 90., dt);
+        }
     }
 
     pub fn structure_lock(&self) -> Option<usize> {
@@ -1915,7 +3304,10 @@ impl Game {
             // Keep the current target until it dies or leaves range; heroes who
             // attack our heroes take the lock in `draw_aggro`.
             let cur = self.inner.ex[i].target.filter(|&t| {
-                self.valid(t) && self.targetable(t.0, team) && self.edge(i, t.0) <= range
+                self.valid(t)
+                    && self.targetable(t.0, team)
+                    && !self.hidden(t.0, team)
+                    && self.edge(i, t.0) <= range
             });
             let t = cur.or_else(|| {
                 self.nearest(i, range, |u| is_minion(u.kind))
@@ -1924,7 +3316,10 @@ impl Game {
             });
             self.struct_target(i, t);
         }
-        match self.inner.ex[i].target.filter(|&t| self.valid(t)) {
+        match self.inner.ex[i]
+            .target
+            .filter(|&t| self.valid(t) && !self.hidden(t.0, team))
+        {
             Some(t) => {
                 if !self.attack(i, t.0) {
                     self.inner.ex[i].target = None;
@@ -1999,7 +3394,7 @@ mod tests {
     fn matches_complete_in_target_window() {
         let mut all = BTreeMap::new();
         for seed in 1..=4u64 {
-            let (g, cues) = run_counting(seed as usize % 3, seed * 7717, MATCH_LIMIT);
+            let (g, cues) = run_counting(seed as usize % 10, seed * 7717, MATCH_LIMIT);
             println!("{}", summary(&g));
             for (k, v) in cues {
                 *all.entry(k).or_insert(0) += v;
@@ -2060,37 +3455,143 @@ mod tests {
         assert_eq!(all["Victory"], 4, "one victory per match");
     }
 
-    #[test]
-    fn balance_both_teams_can_win() {
-        let mut wins = [0; 2];
-        let mut dealt = [0f32; 3];
-        let mut total = 0.;
-        for seed in 10..18u64 {
-            let g = run(seed as usize % 3, seed * 104729 + 3, MATCH_LIMIT);
-            println!("{}", summary(&g));
+    /// Per-hero results over many seeded autopilot matches.
+    #[derive(Default, Debug)]
+    struct Roster {
+        games: usize,
+        decided: usize,
+        side_wins: [usize; 2],
+        lengths: Vec<f32>,
+        wins: [usize; 10],
+        dealt: [f32; 10],
+        kills: [usize; 10],
+        deaths: [usize; 10],
+        casts: [usize; 10],
+        never_cast: usize,
+    }
+
+    /// Play `n` matches (player hero `k % 10`) on all cores.
+    fn roster(n: usize, salt: u64) -> Roster {
+        let threads = std::thread::available_parallelism().map_or(4, |c| c.get());
+        let games: Vec<Game> = std::thread::scope(|s| {
+            let jobs: Vec<_> = (0..threads)
+                .map(|t| {
+                    s.spawn(move || {
+                        (t..n)
+                            .step_by(threads)
+                            .map(|k| {
+                                let g = run(k % 10, k as u64 * 7919 + salt, MATCH_LIMIT);
+                                if g.winner.is_none() {
+                                    println!(
+                                        "undecided: hero {} seed {}",
+                                        k % 10,
+                                        k as u64 * 7919 + salt
+                                    );
+                                }
+                                g
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
+        });
+        let mut r = Roster::default();
+        for g in &games {
+            r.games += 1;
+            r.lengths.push(g.time);
             if let Some(w) = g.winner {
-                wins[w] += 1;
+                r.decided += 1;
+                r.side_wins[w] += 1;
             }
-            total += g.time;
             for i in 0..10 {
-                if let Kind::Hero(h) = g.units[i].kind {
-                    dealt[h] += g.inner.dealt[i];
+                let h = g.hero_of(i).unwrap();
+                if g.winner == Some(g.units[i].team) {
+                    r.wins[h] += 1;
                 }
-                assert!(g.inner.casts[i] > 0, "hero {i} never cast");
+                r.dealt[h] += g.inner.dealt[i];
+                r.kills[h] += g.units[i].kills;
+                r.deaths[h] += g.units[i].deaths;
+                r.casts[h] += g.inner.casts[i];
+                if g.inner.casts[i] == 0 {
+                    r.never_cast += 1;
+                }
             }
         }
+        r
+    }
+
+    fn print_roster(r: &Roster) {
+        let n = r.games as f32;
+        let avg = r.lengths.iter().sum::<f32>() / n;
+        let (lo, hi) = r
+            .lengths
+            .iter()
+            .fold((f32::MAX, 0f32), |(a, b), &t| (a.min(t), b.max(t)));
         println!(
-            "wins={wins:?} avg_len={:.0}s dealt_by_archetype={dealt:?}",
-            total / 8.
+            "{} matches, {} decided; Dawn {} / Dusk {}; length avg {:.0}s min {:.0}s max {:.0}s",
+            r.games, r.decided, r.side_wins[0], r.side_wins[1], avg, lo, hi
         );
-        assert!(wins[0] >= 1 && wins[1] >= 1, "one-sided: {wins:?}");
-        let avg = total / 8.;
+        println!(
+            "| Hero | Win % | Damage / match | Kills / match | Deaths / match | Casts / match |"
+        );
+        println!("| --- | --- | --- | --- | --- | --- |");
+        for h in 0..10 {
+            println!(
+                "| {} | {:.1} | {:.0} | {:.1} | {:.1} | {:.0} |",
+                HEROES[h],
+                100. * r.wins[h] as f32 / n,
+                r.dealt[h] / n,
+                r.kills[h] as f32 / n,
+                r.deaths[h] as f32 / n,
+                r.casts[h] as f32 / n,
+            );
+        }
+    }
+
+    #[test]
+    fn balance_both_teams_can_win() {
+        let r = roster(12, 3);
+        print_roster(&r);
+        assert_eq!(r.decided, r.games, "a match ran out of time");
+        assert!(r.side_wins[0] >= 1 && r.side_wins[1] >= 1, "one-sided");
+        let avg = r.lengths.iter().sum::<f32>() / r.games as f32;
         assert!((720. ..=1500.).contains(&avg), "avg length {avg}");
-        let (mn, mx) = (
-            dealt.iter().cloned().fold(f32::MAX, f32::min),
-            dealt.iter().cloned().fold(0., f32::max),
+        assert_eq!(r.never_cast, 0, "a hero never cast a spell");
+    }
+
+    /// Every hero against every other over 200 seeded matches: each hero wins
+    /// 35–65% of its games, sides stay near even and matches last 12–25 minutes.
+    /// Release builds only (it plays 200 full matches).
+    #[test]
+    #[cfg_attr(debug_assertions, ignore)]
+    fn balance_roster() {
+        // ECLIPSE_ROSTER=n plays more matches while tuning
+        let n = std::env::var("ECLIPSE_ROSTER")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(200);
+        let r = roster(n, 0xB417);
+        print_roster(&r);
+        let n = r.games as f32;
+        assert_eq!(r.decided, r.games, "a match ran out of time");
+        let dawn = r.side_wins[0] as f32 / n;
+        assert!(
+            (0.43..=0.57).contains(&dawn),
+            "side bias: Dawn wins {dawn:.2}"
         );
-        assert!(mx < mn * 2.5, "archetype damage imbalance {dealt:?}");
+        let avg = r.lengths.iter().sum::<f32>() / n;
+        assert!((720. ..=1500.).contains(&avg), "avg length {avg:.0}");
+        for h in 0..10 {
+            let rate = r.wins[h] as f32 / n;
+            assert!(
+                (0.35..=0.65).contains(&rate),
+                "{} wins {:.0}% of matches",
+                HEROES[h],
+                rate * 100.
+            );
+        }
+        assert_eq!(r.never_cast, 0, "a hero never cast a spell");
     }
 
     #[test]
@@ -2603,7 +4104,7 @@ mod tests {
 
     #[test]
     fn all_abilities_work() {
-        for hero in 0..3 {
+        for hero in 0..10 {
             for slot in 0..4 {
                 let (mut g, e) = duel(hero);
                 let ehp = g.units[e].hp;
@@ -2620,9 +4121,21 @@ mod tests {
                     g.step(0.1);
                 }
                 let moved = g.units[0].pos.distance(p0) > 100.;
+                let (me, foe) = (&g.inner.ex[0], &g.inner.ex[e]);
+                let buffed = [me.haste, me.shield, me.armor_t, me.invis, me.venom]
+                    .into_iter()
+                    .chain([me.frenzy, me.rage, me.spin, me.channel])
+                    .any(|t| t > 0.);
+                let afflicted = [foe.stun, foe.root, foe.silence, foe.slow, foe.mark]
+                    .into_iter()
+                    .any(|t| t > 0.);
+                let summoned = (FIRST_MINION..g.units.len())
+                    .any(|j| g.summon_owner(j) == Some(0) && g.alive(j));
                 let effect = g.units[e].hp < ehp
-                    || g.inner.ex[0].haste > 0.
-                    || g.inner.ex[0].shield > 0.
+                    || buffed
+                    || afflicted
+                    || summoned
+                    || !g.inner.pending.is_empty()
                     || g.units[0].hp > hp0 + 50.
                     || moved;
                 assert!(effect, "hero {hero} slot {slot} had no effect");
@@ -2682,5 +4195,316 @@ mod tests {
         }
         assert!(g.units[e].hp > 0.);
         assert!(cues(&g).contains(&Cue::Respawn { unit: e }) || g.units[e].deaths > 1);
+    }
+
+    // ------------------------------------------------------------ hero mechanics
+
+    /// Hero `hero` at level 6 with every rank, alone at (1600, 1600); the enemy
+    /// hero 5 is frozen 200 to the east and every other bot at its fountain.
+    fn lab(hero: usize) -> (Game, usize) {
+        let mut g = quiet(hero);
+        g.units[0].level = 6;
+        g.recompute(0);
+        g.units[0].hp = g.units[0].max_hp;
+        g.units[0].mana = 10_000.;
+        g.inner.ex[0].ranks = [1; 4];
+        let e = 5;
+        g.units[e].pos = g.units[0].pos + vec2(200., 0.);
+        (g, e)
+    }
+
+    #[test]
+    fn every_match_fields_all_ten_heroes_once() {
+        for seed in 0..40u64 {
+            for pick in 0..10 {
+                let g = Game::with_seed(pick, seed);
+                let mut heroes: Vec<usize> = (0..10).map(|i| g.hero_of(i).unwrap()).collect();
+                assert_eq!(heroes[0], pick, "the player keeps the picked hero");
+                assert!((0..10).all(|i| g.units[i].team == usize::from(i >= 5)));
+                heroes.sort();
+                assert_eq!(heroes, (0..10).collect::<Vec<_>>(), "seed {seed}");
+                let again = Game::with_seed(pick, seed);
+                assert!(
+                    (0..10).all(|i| again.hero_of(i) == g.hero_of(i)),
+                    "not seeded"
+                );
+            }
+        }
+        // the bots really are shuffled between seeds
+        let lineups: std::collections::BTreeSet<Vec<usize>> = (0..20u64)
+            .map(|s| {
+                let g = Game::with_seed(0, s);
+                (0..10).map(|i| g.hero_of(i).unwrap()).collect()
+            })
+            .collect();
+        assert!(lineups.len() > 10);
+        let fixed = Game::with_lineup([9, 8, 7, 6, 5, 4, 3, 2, 1, 0], 3);
+        assert_eq!(fixed.hero_of(0), Some(9));
+        assert_eq!(fixed.hero_of(9), Some(0));
+    }
+
+    #[test]
+    fn stun_stops_moving_attacking_and_casting() {
+        let (mut g, e) = lab(0);
+        let p0 = g.units[0].pos;
+        let hp = g.units[e].hp;
+        g.order(g.units[e].pos, false);
+        g.stun(0, 1.5);
+        assert!(!g.cast(0, g.units[e].pos), "cast while stunned");
+        steps(&mut g, 1.2);
+        assert!(g.units[e].hp >= hp, "attacked while stunned");
+        assert_eq!(g.units[0].pos, p0, "moved while stunned");
+        g.order(p0 + vec2(0., 400.), false);
+        steps(&mut g, 0.2);
+        assert_eq!(g.units[0].pos, p0, "walked while stunned");
+        steps(&mut g, 0.5);
+        assert!(
+            g.units[0].pos.distance(p0) > 50.,
+            "still frozen after the stun"
+        );
+        assert!(g.cast(0, g.units[e].pos));
+    }
+
+    #[test]
+    fn silence_blocks_casts_but_not_attacks() {
+        let (mut g, e) = lab(0);
+        g.silence(0, 1.);
+        assert!(!g.cast(0, g.units[e].pos), "cast while silenced");
+        let hp = g.units[e].hp;
+        g.order(g.units[e].pos, false);
+        steps(&mut g, 1.1);
+        assert!(g.units[e].hp < hp, "silence must not stop attacks");
+        assert!(g.cast(0, g.units[e].pos), "silence never wore off");
+        // Morwen's Hex silences its target
+        let (mut g, e) = lab(8);
+        assert!(g.cast(1, g.units[e].pos));
+        assert!(g.inner.ex[e].silence > 1. && g.inner.ex[e].slow > 1.);
+    }
+
+    #[test]
+    fn root_holds_position_and_blocks_mobility_spells() {
+        let (mut g, e) = lab(0);
+        g.root(0, 1.);
+        let p0 = g.units[0].pos;
+        g.order(p0 + vec2(0., 400.), false);
+        steps(&mut g, 0.5);
+        assert_eq!(g.units[0].pos, p0, "walked while rooted");
+        assert!(!g.cast(2, p0 + vec2(0., 400.)), "Vault while rooted");
+        assert!(g.cast(0, g.units[e].pos), "a root is not a silence");
+        g.order(p0 + vec2(0., 400.), false);
+        steps(&mut g, 0.8);
+        assert!(g.units[0].pos.distance(p0) > 50., "still rooted");
+        // Rampage shrugs roots off
+        let (mut g, _) = lab(7);
+        assert!(g.cast(3, g.units[0].pos));
+        g.root(0, 2.);
+        assert_eq!(g.inner.ex[0].root, 0.);
+        // Entangle roots its target and hurts over time
+        let (mut g, e) = lab(6);
+        assert!(g.cast(0, g.units[e].pos));
+        assert!(g.inner.ex[e].root > 1.);
+        assert!(g.inner.dots.iter().any(|d| d.tgt == e && d.kind == 8));
+    }
+
+    #[test]
+    fn scatter_shot_knocks_enemies_back() {
+        let (mut g, e) = lab(9);
+        let p = g.units[e].pos;
+        assert!(g.cast(0, p));
+        assert!(g.inner.ex[e].knock_t > 0.);
+        steps(&mut g, 0.5);
+        let pushed = g.units[e].pos - p;
+        assert!(pushed.x > 120. && pushed.y.abs() < 30., "pushed {pushed:?}");
+    }
+
+    #[test]
+    fn boulder_toss_flies_then_stuns() {
+        let (mut g, e) = lab(3);
+        g.inner.ex[e].stun = 0.;
+        let seen = g.inner.cue_seq;
+        assert!(g.cast(0, g.units[e].pos));
+        assert_eq!(g.inner.missiles.len(), 1);
+        assert_eq!(g.inner.ex[e].stun, 0., "stunned before the boulder landed");
+        steps(&mut g, 0.4);
+        assert!(g.inner.missiles.is_empty());
+        assert!(g.inner.ex[e].stun > 0.5);
+        assert!(g
+            .cues_since(seen)
+            .any(|c| c.cue == Cue::SpellImpact { src: 0, slot: 0 }));
+    }
+
+    #[test]
+    fn invisibility_breaks_acquisition_until_the_ambush() {
+        // a ranged creep beside Sable shoots her unless she vanishes
+        let hit = |vanish: bool| {
+            let (mut g, _) = lab(4);
+            let p = g.units[0].pos;
+            let c = creep(&mut g, 1, Kind::Ranged, p + vec2(200., 0.));
+            g.inner.ex[c].stun = 0.;
+            if vanish {
+                assert!(g.cast(1, p));
+                assert!(g.hidden(0, 1) && !g.hidden(0, 0));
+            }
+            let hp = g.units[0].hp;
+            steps(&mut g, 1.5);
+            let was_hit = g.units[0].hp < hp;
+            (g, c, was_hit)
+        };
+        assert!(hit(false).2, "control: the creep never fired");
+        let (mut g, c, was_hit) = hit(true);
+        assert!(!was_hit, "a creep shot an invisible hero");
+        assert!(g.inner.ex[c].target.is_none_or(|t| t.0 != 0));
+        // the first attack out of hiding reveals and adds the ambush damage
+        let ambush = g.inner.ex[0].ambush;
+        assert!(ambush > 0. && g.inner.ex[0].invis > 1.);
+        g.units[c].pos = g.units[0].pos + vec2(100., 0.);
+        g.inner.ex[c].stun = 1e6;
+        let chp = g.units[c].hp;
+        g.order(g.units[c].pos, false);
+        for _ in 0..60 {
+            g.step(1. / 30.);
+            if g.units[c].hp < chp {
+                break;
+            }
+        }
+        assert!(chp - g.units[c].hp > g.attack_damage(0) + 0.5 * ambush);
+        assert_eq!(g.inner.ex[0].invis, 0., "attacking did not reveal");
+        // clicking where an invisible enemy stands only walks there
+        let (mut g, e) = lab(0);
+        g.inner.ex[e].invis = 3.;
+        g.order(g.units[e].pos, false);
+        assert!(matches!(g.inner.ex[0].order, Order::Move(_)));
+    }
+
+    #[test]
+    fn grove_sentinel_fights_for_its_owner_then_expires() {
+        let (mut g, _) = lab(6);
+        let at = g.units[0].pos + vec2(0., -200.);
+        assert!(g.cast(2, at));
+        let s = (FIRST_MINION..g.units.len())
+            .find(|&j| g.summon_owner(j) == Some(0))
+            .expect("no sentinel");
+        let seen = g.inner.cue_seq;
+        steps(&mut g, 24.);
+        assert!(g.alive(s), "the sentinel died early");
+        steps(&mut g, 1.5);
+        assert!(!g.alive(s), "the sentinel outlived its 25 s");
+        assert!(g
+            .cues_since(seen)
+            .any(|c| c.cue == Cue::Death { unit: s, killer: s }));
+        // recasting replaces the old sentinel
+        let (mut g, _) = lab(6);
+        assert!(g.cast(2, at));
+        g.units[0].cd[2] = 0.;
+        assert!(g.cast(2, at));
+        let alive = (FIRST_MINION..g.units.len())
+            .filter(|&j| g.summon_owner(j) == Some(0) && g.alive(j))
+            .count();
+        assert_eq!(alive, 1);
+    }
+
+    #[test]
+    fn damage_over_time_ticks_then_ends() {
+        let (mut g, _) = lab(4);
+        let c = creep(&mut g, 1, Kind::Melee, vec2(1600., 1300.));
+        g.inner.ex[c].stun = 1e6;
+        let hp = g.units[c].hp;
+        g.add_dot(0, c, 40., 3., 17);
+        steps(&mut g, 0.6);
+        let first = hp - g.units[c].hp;
+        assert!((15. ..=25.).contains(&first), "first tick {first}");
+        steps(&mut g, 3.);
+        let total = hp - g.units[c].hp;
+        assert!((110. ..=130.).contains(&total), "total {total}");
+        assert!(g.inner.dots.is_empty());
+        // Venom: Sable's attacks poison
+        let (mut g, _) = lab(4);
+        let at = g.units[0].pos + vec2(0., 120.);
+        let c = creep(&mut g, 1, Kind::Melee, at);
+        g.inner.ex[c].stun = 1e6;
+        assert!(g.cast(2, g.units[0].pos));
+        g.order(g.units[c].pos, false);
+        steps(&mut g, 1.);
+        assert!(g.inner.dots.iter().any(|d| d.tgt == c && d.kind == 17));
+    }
+
+    #[test]
+    fn channels_break_on_orders_and_stuns() {
+        let (mut g, e) = lab(0);
+        let tp = g.units[e].pos;
+        assert!(g.cast(3, tp));
+        assert!(g.inner.ex[0].channel > 0. && g.inner.zones.iter().any(|z| z.channel));
+        let hp = g.units[e].hp;
+        steps(&mut g, 1.);
+        assert!(g.units[e].hp < hp, "the barrage did nothing");
+        g.order(g.units[0].pos + vec2(0., 300.), false);
+        assert_eq!(g.inner.ex[0].channel, 0.);
+        steps(&mut g, 0.1);
+        assert!(g.inner.zones.is_empty(), "the barrage outlived its channel");
+        // a stun breaks it too, and a channelling hero stands still
+        let (mut g, e) = lab(0);
+        assert!(g.cast(3, g.units[e].pos));
+        let p0 = g.units[0].pos;
+        steps(&mut g, 0.5);
+        assert_eq!(g.units[0].pos, p0);
+        g.stun(0, 0.5);
+        assert_eq!(g.inner.ex[0].channel, 0.);
+        steps(&mut g, 0.1);
+        assert!(g.inner.zones.is_empty());
+    }
+
+    #[test]
+    fn death_mark_detonates_with_the_damage_taken() {
+        let (mut g, e) = lab(4);
+        g.units[e].max_hp = 5000.;
+        g.units[e].hp = 5000.;
+        let seen = g.inner.cue_seq;
+        assert!(g.cast(3, g.units[e].pos));
+        assert!(g.inner.ex[e].mark > 0.);
+        let base = g.inner.ex[e].mark_base;
+        g.damage(0, e, 500., true);
+        let before = g.units[e].hp;
+        steps(&mut g, 3.2);
+        let blast = before - g.units[e].hp;
+        let taken = hero_base(g.hero_of(e).unwrap()).taken;
+        // the target regenerates 0.6% of its (inflated) health a second meanwhile
+        let regen = 0.006 * 5000. * 3.2;
+        let want = (base + 0.4 * 500. * taken) * taken - regen;
+        assert!(blast >= 0.95 * want, "blast {blast}, expected {want}");
+        assert!(g
+            .cues_since(seen)
+            .any(|c| c.cue == Cue::SpellImpact { src: 0, slot: 3 }));
+    }
+
+    #[test]
+    fn granite_skin_blunts_attacks_not_spells() {
+        let (mut g, e) = lab(0);
+        let plain = g.damage(e, 0, 100., false);
+        let (mut g, e) = lab(3);
+        let p = g.units[0].pos;
+        assert!(g.cast(1, p));
+        let attack = g.damage(e, 0, 100., false);
+        let spell = g.damage(e, 0, 100., true);
+        let k = hero_base(3).taken / hero_base(0).taken;
+        assert!(attack < 0.7 * plain * k, "armour {attack} vs {plain}");
+        assert!(spell > 0.95 * plain * k, "armour reduced a spell");
+    }
+
+    #[test]
+    fn auras_heal_allies_over_time() {
+        let hurt = |grove: bool| {
+            let (mut g, _) = lab(6);
+            let ally = 1;
+            g.inner.ex[ally].stun = 1e6;
+            g.units[ally].pos = g.units[0].pos + vec2(150., 0.);
+            g.units[ally].hp = 200.;
+            if grove {
+                let p = g.units[0].pos;
+                assert!(g.cast(1, p));
+            }
+            steps(&mut g, 3.);
+            g.units[ally].hp
+        };
+        assert!(hurt(true) > hurt(false) + 60.);
     }
 }
