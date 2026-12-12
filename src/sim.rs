@@ -3,6 +3,7 @@ use crate::contract::*;
 use macroquad::prelude::*;
 
 /// (name, short description, mana, cooldown) per hero archetype and slot (Q W E R).
+/// Effects scale with the ability's rank (see `Game::learn`).
 pub const SPELLS: [[(&str, &str, f32, f32); 4]; 3] = [
     [
         (
@@ -11,7 +12,7 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 3] = [
             50.,
             6.,
         ),
-        ("Gale Step", "+40% move & attack speed for 4s", 60., 14.),
+        ("Gale Step", "+40% move & attack speed, 3 to 4.5s", 60., 14.),
         ("Vault", "Dash a short distance", 40., 11.),
         ("Sky Barrage", "Rain arrows on an area and slow", 120., 60.),
     ],
@@ -49,13 +50,32 @@ pub const SHOP: [(&str, &str, usize); 6] = [
     ("Astral Orb", "+35 ability power", 450),
 ];
 
+/// Level at which the ultimate's first rank can be learned.
 pub const R_LEVEL: usize = 6;
+/// Hero level required for ultimate ranks 1, 2 and 3.
+pub const R_LEVELS: [usize; 3] = [6, 11, 15];
+/// Highest rank of each ability slot (Q W E R).
+pub const MAX_RANK: [usize; 4] = [4, 4, 4, 3];
 pub const MAX_LEVEL: usize = 15;
 pub const MAX_ITEMS: usize = 6;
 pub const WAVE_PERIOD: f32 = 30.;
-pub const GROUP_TIME: f32 = 420.;
+pub const GROUP_TIME: f32 = 540.;
 pub const SHOP_RADIUS: f32 = 700.;
 pub const FOUNTAIN_RADIUS: f32 = 550.;
+/// Allied creeps and towers can be attacked (denied) below this fraction of their health.
+pub const DENY_FRACTION: f32 = 0.5;
+/// Enemy creeps this close to a hero who attacks one of their heroes switch to that hero...
+pub const CREEP_AGGRO_RANGE: f32 = 500.;
+/// ...for this many seconds.
+pub const CREEP_AGGRO_TIME: f32 = 2.3;
+/// Hero kills closer together than this chain into a multi-kill.
+pub const MULTI_KILL_WINDOW: f32 = 18.;
+/// "Tower under attack" is announced at most this often per team.
+pub const TOWER_ALARM_PERIOD: f32 = 15.;
+/// A ranged attack still releases if the target is at most this far beyond attack range.
+const RANGE_BUFFER: f32 = 250.;
+/// After this many seconds creeps deal growing bonus damage to structures.
+const STALL_TIME: f32 = 840.;
 const STRUCT0: usize = 10; // towers/cores start index
 const FIRST_MINION: usize = 24;
 const LANE_OF_SLOT: [usize; 5] = [1, 0, 0, 2, 2];
@@ -67,6 +87,38 @@ pub enum Order {
     Move(Vec2),
     Attack(usize, usize), // (index, id)
     AttackMove(Vec2),
+    /// Stand still without auto-acquiring targets (bots waiting for a last hit).
+    Hold,
+}
+
+/// A basic attack in progress: windup until the attack point, then backswing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Swing {
+    /// Seconds since the windup began.
+    pub t: f32,
+    /// (index, id) of the unit being attacked.
+    pub tgt: (usize, usize),
+    /// True once the attack point has passed (damage dealt or projectile launched).
+    pub released: bool,
+}
+
+/// A ranged basic attack in flight. It homes on its target and deals `damage` on arrival.
+/// If the target dies first it flies on to `target_pos` and fizzles.
+#[derive(Clone, Copy, Debug)]
+pub struct Projectile {
+    pub pos: Vec2,
+    /// The target's current position (its last known one once it died).
+    pub target_pos: Vec2,
+    pub src: usize,
+    pub src_id: usize,
+    pub tgt: usize,
+    pub tgt_id: usize,
+    pub team: usize,
+    /// Kind of the attacker, to pick the projectile's look.
+    pub kind: Kind,
+    /// Units per second.
+    pub speed: f32,
+    pub damage: f32,
 }
 
 /// Private per-unit state, parallel to `Game::units`.
@@ -85,10 +137,26 @@ pub struct Ex {
     pub shield: f32,
     pub shield_t: f32,
     pub dmg_by: [f32; 10],
+    /// Last time this hero started a basic attack on an enemy hero.
     pub hero_aggro: f32,
     pub retreat: bool,
     pub aggr: f32,
     pub ai_t: f32,
+    /// Basic attack animation in progress.
+    pub swing: Option<Swing>,
+    /// Creeps: keep the current (hero) target until this sim time.
+    pub taunt: f32,
+    /// Heroes: learned rank of each ability slot (Q W E R).
+    pub ranks: [usize; 4],
+    /// Heroes: unspent skill points.
+    pub points: usize,
+    /// Heroes: kills since the last death.
+    pub streak: usize,
+    /// Heroes: kills in the current multi-kill chain and the time of the last one.
+    pub multi: usize,
+    pub last_kill: f32,
+    /// Heroes: allied creeps and towers denied.
+    pub denies: usize,
 }
 
 pub struct Pending {
@@ -105,25 +173,70 @@ pub struct Pending {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Cue {
     /// Basic attack started its windup.
-    AttackStart { src: usize },
+    AttackStart {
+        src: usize,
+    },
     /// Melee strike landed or ranged projectile launched.
-    AttackRelease { src: usize, tgt: usize },
+    AttackRelease {
+        src: usize,
+        tgt: usize,
+    },
     /// A projectile (or melee strike) dealt damage.
-    AttackHit { src: usize, tgt: usize },
-    Cast { src: usize, slot: usize },
-    Death { unit: usize, killer: usize },
-    /// Gold awarded to `src` for a last hit or kill.
-    Bounty { src: usize, gold: usize },
-    Deny { src: usize, victim: usize },
-    LevelUp { unit: usize },
-    FirstBlood { killer: usize },
+    AttackHit {
+        src: usize,
+        tgt: usize,
+    },
+    Cast {
+        src: usize,
+        slot: usize,
+    },
+    Death {
+        unit: usize,
+        killer: usize,
+    },
+    /// Gold awarded to hero `src` for a last hit, kill, assist or tower.
+    Bounty {
+        src: usize,
+        gold: usize,
+    },
+    Deny {
+        src: usize,
+        victim: usize,
+    },
+    LevelUp {
+        unit: usize,
+    },
+    FirstBlood {
+        killer: usize,
+    },
     /// n = 2 double, 3 triple, 4 ultra, 5 rampage.
-    MultiKill { killer: usize, n: usize },
+    MultiKill {
+        killer: usize,
+        n: usize,
+    },
     /// n = consecutive kills without dying (3 = killing spree ... 10+ = beyond godlike).
-    Streak { killer: usize, n: usize },
-    TowerFall { team: usize },
-    TowerUnderAttack { team: usize },
-    Victory { team: usize },
+    Streak {
+        killer: usize,
+        n: usize,
+    },
+    TowerFall {
+        team: usize,
+    },
+    TowerUnderAttack {
+        team: usize,
+    },
+    Victory {
+        team: usize,
+    },
+    /// Hero `unit` put a skill point into `slot`.
+    Learn {
+        unit: usize,
+        slot: usize,
+    },
+    /// Hero `unit` came back at its fountain.
+    Respawn {
+        unit: usize,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -153,13 +266,19 @@ pub struct State {
     pub next_id: usize,
     /// Kill feed: (time, text).
     pub events: Vec<(f32, String)>,
-    /// Total damage dealt per hero.
+    /// Total damage dealt to enemies per hero.
     pub dealt: [f32; 10],
     pub casts: [usize; 10],
     /// Recent gameplay cues (bounded ring; see `Cue`).
     pub cues: std::collections::VecDeque<CueAt>,
     /// Total cues ever pushed; the newest cue has sequence number `cue_seq - 1`.
     pub cue_seq: u64,
+    /// Ranged basic attacks in flight.
+    pub projectiles: Vec<Projectile>,
+    /// Last "tower under attack" announcement per team.
+    pub tower_alarm: [f32; 2],
+    /// First blood has been drawn.
+    pub first_blood: bool,
 }
 
 struct Base {
@@ -212,6 +331,29 @@ fn hero_base(h: usize) -> Base {
     }
 }
 
+/// Basic attack timing at normal attack speed: (attack point, backswing, projectile speed).
+/// Damage lands (melee) or the projectile launches (ranged) at the attack point.
+/// A projectile speed of 0 means melee.
+pub fn attack_profile(k: Kind) -> (f32, f32, f32) {
+    match k {
+        Kind::Hero(0) => (0.3, 0.4, 1200.),
+        Kind::Hero(1) => (0.35, 0.35, 0.),
+        Kind::Hero(_) => (0.45, 0.35, 900.),
+        Kind::Melee => (0.45, 0.4, 0.),
+        Kind::Ranged => (0.45, 0.4, 900.),
+        Kind::Tower => (0.25, 0.4, 750.),
+        Kind::Core => (0.3, 0.5, 750.),
+    }
+}
+
+fn base_period(k: Kind) -> f32 {
+    match k {
+        Kind::Hero(h) => hero_base(h).period,
+        Kind::Core => 1.2,
+        _ => 1.0,
+    }
+}
+
 pub fn radius(k: Kind) -> f32 {
     match k {
         Kind::Hero(_) => 28.,
@@ -221,6 +363,20 @@ pub fn radius(k: Kind) -> f32 {
         Kind::Core => 80.,
     }
 }
+
+/// Soft-collision body: (radius, mobility). Structures never move; heroes are
+/// heavier than creeps so they shoulder through a wave instead of bouncing off it.
+fn body(k: Kind) -> (f32, f32) {
+    match k {
+        Kind::Hero(_) => (24., 0.45),
+        Kind::Melee => (17., 1.),
+        Kind::Ranged => (15., 1.),
+        Kind::Tower => (44., 0.),
+        Kind::Core => (72., 0.),
+    }
+}
+/// Largest sum of two body radii.
+const BODY_REACH: f32 = 72. + 24.;
 
 pub fn fountain(team: usize) -> Vec2 {
     let c = vec2(SIZE / 2., SIZE / 2.);
@@ -256,6 +412,9 @@ fn is_struct(k: Kind) -> bool {
 }
 fn is_minion(k: Kind) -> bool {
     matches!(k, Kind::Melee | Kind::Ranged)
+}
+fn is_hero(k: Kind) -> bool {
+    matches!(k, Kind::Hero(_))
 }
 
 fn mk(id: usize, team: usize, kind: Kind, pos: Vec2) -> Unit {
@@ -315,6 +474,9 @@ impl Game {
                 casts: [0; 10],
                 cues: std::collections::VecDeque::new(),
                 cue_seq: 0,
+                projectiles: vec![],
+                tower_alarm: [-TOWER_ALARM_PERIOD; 2],
+                first_blood: false,
             },
         };
         let hero = hero % 3;
@@ -335,6 +497,7 @@ impl Game {
                 g.units[i].hp = g.units[i].max_hp;
                 g.units[i].mana = g.units[i].max_mana;
                 g.inner.ex[i].lane = LANE_OF_SLOT[slot];
+                g.inner.ex[i].points = 1;
                 let a = 0.85 + 0.4 * g.rand();
                 g.inner.ex[i].aggr = a;
             }
@@ -433,33 +596,42 @@ impl Game {
         s
     }
 
-    /// Basic-attack animation phase in 0..1 right after an attack fires, else -1.
+    /// Basic-attack animation phase: -1 when unit `i` is not attacking, otherwise
+    /// 0..1 across windup + backswing (0 = windup starts). Damage lands or the
+    /// projectile launches at `attack_release(i)`.
     pub fn attack_phase(&self, i: usize) -> f32 {
-        let ex = &self.inner.ex[i];
-        if ex.target.is_none() {
-            return -1.;
+        match self.inner.ex.get(i).and_then(|e| e.swing) {
+            None => -1.,
+            Some(s) => {
+                let (p, b) = self.swing_times(i);
+                (s.t / (p + b)).clamp(0., 0.999)
+            }
         }
-        let p = self.period(i);
-        let since = p - ex.atk_cd;
-        let dur = (p * 0.8).min(0.55);
-        if (0. ..dur).contains(&since) {
-            since / dur
+    }
+
+    /// Fraction of `attack_phase` at which unit `i`'s attack releases.
+    pub fn attack_release(&self, i: usize) -> f32 {
+        let (p, b) = self.swing_times(i);
+        p / (p + b)
+    }
+
+    /// Current (attack point, backswing) in seconds, shortened by attack speed.
+    fn swing_times(&self, i: usize) -> (f32, f32) {
+        let (p, b, _) = attack_profile(self.units[i].kind);
+        let f = self.haste_factor(i);
+        (p * f, b * f)
+    }
+
+    fn haste_factor(&self, i: usize) -> f32 {
+        if self.inner.ex[i].haste > 0. {
+            1. / 1.4
         } else {
-            -1.
+            1.
         }
     }
 
     fn period(&self, i: usize) -> f32 {
-        let p = match self.units[i].kind {
-            Kind::Hero(h) => hero_base(h).period,
-            Kind::Core => 1.2,
-            _ => 1.0,
-        };
-        if self.inner.ex[i].haste > 0. {
-            p / 1.4
-        } else {
-            p
-        }
+        base_period(self.units[i].kind) * self.haste_factor(i)
     }
 
     fn ap(&self, i: usize) -> f32 {
@@ -500,8 +672,30 @@ impl Game {
         u.hp > 0. && u.team != by_team && !self.invulnerable(j)
     }
 
+    /// Hero `i` may deny allied creep or tower `j`: it is below `DENY_FRACTION` health.
+    pub fn deniable(&self, i: usize, j: usize) -> bool {
+        let (a, b) = (&self.units[i], &self.units[j]);
+        i != j
+            && is_hero(a.kind)
+            && b.team == a.team
+            && b.hp > 0.
+            && (is_minion(b.kind) || b.kind == Kind::Tower)
+            && b.hp < DENY_FRACTION * b.max_hp
+            && !self.invulnerable(j)
+    }
+
+    /// Unit `i` may basic-attack `j` (an enemy, or an ally it can deny).
+    fn can_attack(&self, i: usize, j: usize) -> bool {
+        self.targetable(j, self.units[i].team) || self.deniable(i, j)
+    }
+
     fn edge(&self, i: usize, j: usize) -> f32 {
         self.units[i].pos.distance(self.units[j].pos) - radius(self.units[j].kind)
+    }
+
+    /// Centre distance at which `i` can attack `j`.
+    fn attack_reach(&self, i: usize, j: usize) -> f32 {
+        self.units[i].range + radius(self.units[j].kind) + radius(self.units[i].kind) * 0.5
     }
 
     fn nearest(&self, i: usize, r: f32, f: impl Fn(&Unit) -> bool) -> Option<usize> {
@@ -563,15 +757,15 @@ impl Game {
 
     // ---------------------------------------------------------------- public API
 
-    /// Player right-click: attack a clicked enemy, else move (or attack-move).
+    /// Player right-click: attack a clicked enemy (or a deniable ally), else move
+    /// (or attack-move).
     pub fn order(&mut self, p: Vec2, attack_move: bool) {
         if !self.alive(0) {
             return;
         }
-        let team = self.units[0].team;
         let hit = (0..self.units.len())
             .filter(|&j| {
-                self.targetable(j, team) && {
+                self.can_attack(0, j) && {
                     let u = &self.units[j];
                     let height = match u.kind {
                         Kind::Hero(_) => 62.,
@@ -597,7 +791,9 @@ impl Game {
         self.inner.ex[0].target = None;
     }
 
+    /// Player stop: drop the order and cancel an attack windup.
     pub fn stop(&mut self) {
+        self.interrupt(0);
         self.inner.ex[0].order = Order::Idle;
         self.inner.ex[0].target = None;
     }
@@ -640,6 +836,55 @@ impl Game {
         120. + 95. * level as f32
     }
 
+    // ---------------------------------------------------------------- skill points
+
+    /// Player: spend a skill point on ability `slot` (0..4 = Q W E R).
+    pub fn learn(&mut self, slot: usize) -> bool {
+        self.learn_by(0, slot)
+    }
+
+    /// Learned rank of hero `i`'s ability `slot` (0 = not learned, cannot be cast).
+    pub fn rank(&self, i: usize, slot: usize) -> usize {
+        self.inner.ex[i].ranks[slot.min(3)]
+    }
+
+    /// Unspent skill points of hero `i`.
+    pub fn skill_points(&self, i: usize) -> usize {
+        self.inner.ex[i].points
+    }
+
+    /// Hero level needed to take ability `slot` from rank `rank` to `rank + 1`:
+    /// Q W E ranks at levels 1/3/5/7, R at 6/11/15.
+    pub fn rank_level(slot: usize, rank: usize) -> usize {
+        if slot == 3 {
+            R_LEVELS[rank.min(2)]
+        } else {
+            2 * rank + 1
+        }
+    }
+
+    /// Hero `i` has a point and may put it into `slot` now.
+    pub fn can_learn(&self, i: usize, slot: usize) -> bool {
+        if slot > 3 || self.hero_kind(i).is_none() {
+            return false;
+        }
+        let e = &self.inner.ex[i];
+        let r = e.ranks[slot];
+        e.points > 0 && r < MAX_RANK[slot] && self.units[i].level >= Self::rank_level(slot, r)
+    }
+
+    fn learn_by(&mut self, i: usize, slot: usize) -> bool {
+        if !self.can_learn(i, slot) {
+            return false;
+        }
+        let e = &mut self.inner.ex[i];
+        e.ranks[slot] += 1;
+        e.points -= 1;
+        let at = self.units[i].pos;
+        self.cue(at, Cue::Learn { unit: i, slot });
+        true
+    }
+
     // ---------------------------------------------------------------- abilities
 
     pub fn cast_by(&mut self, i: usize, slot: usize, p: Vec2) -> bool {
@@ -649,22 +894,24 @@ impl Game {
         if slot > 3 || !self.alive(i) || self.inner.ex[i].stun > 0. || self.winner.is_some() {
             return false;
         }
+        let rank = self.inner.ex[i].ranks[slot];
         let (_, _, cost, cool) = SPELLS[h][slot];
         let u = &self.units[i];
-        if (slot == 3 && u.level < R_LEVEL) || u.cd[slot] > 0. || u.mana < cost {
+        if rank == 0 || u.cd[slot] > 0. || u.mana < cost {
             return false;
         }
+        // value for the learned rank
+        let rv = |v: [f32; 4]| v[(rank - 1).min(3)];
         let pos = u.pos;
         let team = u.team;
         let dir = (p - pos).try_normalize().unwrap_or(u.facing);
-        let lvl = u.level as f32;
         let ap = self.ap(i);
         let atk = u.damage;
         let reach = |r: f32| pos + (p - pos).clamp_length_max(r);
         match (h, slot) {
             (0, 0) => {
                 let end = pos + dir * 900.;
-                let d = 70. + 22. * lvl + 0.9 * ap + 0.5 * atk;
+                let d = rv([110., 170., 230., 290.]) + 0.9 * ap + 0.5 * atk;
                 for j in self.enemies_where(team, |g, j| {
                     seg_dist(g.units[j].pos, pos, end) <= 60. + radius(g.units[j].kind)
                 }) {
@@ -673,18 +920,22 @@ impl Game {
                 self.fx(pos, end, 60., team, 0.35, 1);
             }
             (0, 1) => {
-                self.inner.ex[i].haste = 4.;
+                self.inner.ex[i].haste = rv([3., 3.5, 4., 4.5]);
                 self.fx(pos, pos, 60., team, 4., 2);
             }
             (0, 2) | (2, 2) => {
-                let to = reach(if h == 0 { 350. } else { 450. })
-                    .clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
+                let r = if h == 0 {
+                    rv([300., 350., 400., 450.])
+                } else {
+                    rv([400., 450., 500., 550.])
+                };
+                let to = reach(r).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
                 self.units[i].pos = to;
                 self.fx(pos, to, 40., team, 0.3, 3);
             }
             (0, 3) => {
                 let c = reach(1000.);
-                let d = 180. + 55. * lvl + 1.5 * ap;
+                let d = rv([450., 700., 950., 950.]) + 1.5 * ap;
                 for j in self.aoe_targets(team, c, 300.) {
                     self.damage(i, j, d, true);
                     self.inner.ex[j].slow = self.inner.ex[j].slow.max(2.5);
@@ -692,7 +943,7 @@ impl Game {
                 self.fx(pos, c, 300., team, 0.8, 4);
             }
             (1, 0) => {
-                let d = 65. + 24. * lvl + 0.9 * ap + 0.4 * atk;
+                let d = rv([120., 190., 260., 330.]) + 0.9 * ap + 0.6 * atk;
                 let mut tot = 0.;
                 for j in self.aoe_targets(team, pos, 270.) {
                     tot += self.damage(i, j, d, true);
@@ -703,35 +954,37 @@ impl Game {
             }
             (1, 1) => {
                 let e = &mut self.inner.ex[i];
-                e.shield = 100. + 45. * lvl + 1.2 * ap;
+                e.shield = rv([150., 230., 310., 390.]) + 1.2 * ap;
                 e.shield_t = 4.;
                 self.fx(pos, pos, 50., team, 4., 2);
             }
             (1, 2) => {
                 let to = reach(450.).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
                 self.units[i].pos = to;
-                let d = 50. + 20. * lvl + 0.6 * ap;
+                let d = rv([80., 130., 180., 230.]) + 0.6 * ap;
+                let stun = rv([0.8, 1.0, 1.2, 1.4]);
                 for j in self.aoe_targets(team, to, 170.) {
                     self.damage(i, j, d, true);
                     if !is_struct(self.units[j].kind) {
-                        self.inner.ex[j].stun = self.inner.ex[j].stun.max(1.0);
+                        self.stun(j, stun);
                     }
                 }
                 self.fx(pos, to, 170., team, 0.4, 3);
             }
             (1, 3) => {
-                let d = 170. + 50. * lvl + 1.5 * ap;
+                let d = rv([450., 650., 850., 850.]) + 1.5 * ap;
+                let stun = rv([1.4, 1.6, 1.8, 1.8]);
                 for j in self.aoe_targets(team, pos, 380.) {
                     self.damage(i, j, d, true);
                     if !is_struct(self.units[j].kind) {
-                        self.inner.ex[j].stun = self.inner.ex[j].stun.max(1.6);
+                        self.stun(j, stun);
                     }
                 }
                 self.fx(pos, pos, 380., team, 0.8, 4);
             }
             (2, 0) => {
                 let c = reach(800.);
-                let d = 85. + 30. * lvl + 1.1 * ap;
+                let d = rv([130., 200., 270., 340.]) + 1.1 * ap;
                 for j in self.aoe_targets(team, c, 150.) {
                     self.damage(i, j, d, true);
                     self.inner.ex[j].slow = self.inner.ex[j].slow.max(2.);
@@ -739,7 +992,7 @@ impl Game {
                 self.fx(pos, c, 150., team, 0.4, 1);
             }
             (2, 1) => {
-                let heal = 70. + 28. * lvl + ap;
+                let heal = rv([110., 170., 230., 290.]) + ap;
                 for j in 0..10 {
                     let u = &mut self.units[j];
                     if u.team == team && u.hp > 0. && u.pos.distance(pos) <= 500. {
@@ -752,7 +1005,7 @@ impl Game {
             }
             (2, 3) => {
                 let c = reach(900.);
-                let d = 240. + 70. * lvl + 2. * ap;
+                let d = rv([520., 780., 1040., 1040.]) + 2. * ap;
                 self.inner.pending.push(Pending {
                     t: 0.8,
                     src: i,
@@ -764,13 +1017,21 @@ impl Game {
             }
             _ => return false,
         }
+        // casting interrupts a basic attack in progress
+        self.interrupt(i);
         let cdr = self.cdr(i);
         let u = &mut self.units[i];
         u.mana -= cost;
         u.cd[slot] = cool * cdr;
         u.facing = dir;
         self.inner.casts[i] += 1;
+        self.cue(pos, Cue::Cast { src: i, slot });
         true
+    }
+
+    fn stun(&mut self, j: usize, t: f32) {
+        self.inner.ex[j].stun = self.inner.ex[j].stun.max(t);
+        self.interrupt(j);
     }
 
     fn enemies_where(&self, team: usize, f: impl Fn(&Game, usize) -> bool) -> Vec<usize> {
@@ -801,20 +1062,30 @@ impl Game {
         });
     }
 
-    /// Apply damage, returns damage actually dealt to health/shield.
+    /// Apply damage, returns damage actually dealt to health/shield. Abilities only
+    /// hurt enemies; basic attacks may also hit a deniable ally.
     fn damage(&mut self, src: usize, tgt: usize, amt: f32, ability: bool) -> f32 {
-        if !self.targetable(tgt, self.units[src].team) {
+        let st = self.units[src].team;
+        let enemy = self.targetable(tgt, st);
+        if !enemy && (ability || !self.deniable(src, tgt)) {
             return 0.;
         }
         let sk = self.units[src].kind;
         let tk = self.units[tgt].kind;
+        let tt = self.units[tgt].team;
         let mut a = amt;
         if is_struct(tk) {
             if ability {
                 a *= 0.5;
             }
-            if is_minion(sk) && self.time > 600. {
-                a *= 1. + (self.time - 600.) / 60.;
+            // late creeps wear structures down so stalled games still end
+            if is_minion(sk) && self.time > STALL_TIME {
+                a *= 1. + (self.time - STALL_TIME) / 60.;
+            }
+            if enemy && self.time - self.inner.tower_alarm[tt] >= TOWER_ALARM_PERIOD {
+                self.inner.tower_alarm[tt] = self.time;
+                let at = self.units[tgt].pos;
+                self.cue(at, Cue::TowerUnderAttack { team: tt });
             }
         }
         if tk == Kind::Hero(1) {
@@ -842,12 +1113,9 @@ impl Game {
         }
         self.units[tgt].hp -= a;
         let now = self.time;
-        if src < 10 {
+        if src < 10 && enemy {
             self.inner.dealt[src] += dealt;
             self.inner.ex[tgt].dmg_by[src] = now;
-            if tgt < 10 {
-                self.inner.ex[src].hero_aggro = now;
-            }
         }
         if self.units[tgt].hp <= 0. {
             self.units[tgt].hp = 0.;
@@ -866,7 +1134,10 @@ impl Game {
         {
             self.inner.ex[i].xp -= Self::xp_needed(self.units[i].level);
             self.units[i].level += 1;
+            self.inner.ex[i].points += 1;
             self.recompute(i);
+            let at = self.units[i].pos;
+            self.cue(at, Cue::LevelUp { unit: i });
         }
     }
 
@@ -885,14 +1156,24 @@ impl Game {
         }
     }
 
+    fn bounty(&mut self, k: usize, gold: usize) {
+        self.units[k].gold += gold;
+        let at = self.units[k].pos;
+        self.cue(at, Cue::Bounty { src: k, gold });
+    }
+
     fn on_death(&mut self, v: usize, killer: usize) {
         let vp = self.units[v].pos;
         let vt = self.units[v].team;
         let et = 1 - vt;
         self.fx(vp, vp, radius(self.units[v].kind) * 2., vt, 0.8, 6);
+        self.inner.ex[v].swing = None;
+        self.cue(vp, Cue::Death { unit: v, killer });
         let now = self.time;
+        let hero_killer = killer < 10 && self.units[killer].team == et;
+        let denied = killer < 10 && killer != v && self.units[killer].team == vt;
         // most recent enemy hero who hurt the victim gets credit if a non-hero lands the blow
-        let credit = if killer < 10 && self.units[killer].team == et {
+        let credit = if hero_killer {
             Some(killer)
         } else {
             (0..10)
@@ -903,70 +1184,143 @@ impl Game {
                 })
                 .max_by(|&a, &b| self.inner.ex[v].dmg_by[a].total_cmp(&self.inner.ex[v].dmg_by[b]))
         };
+        if denied {
+            self.inner.ex[killer].denies += 1;
+            self.cue(
+                vp,
+                Cue::Deny {
+                    src: killer,
+                    victim: v,
+                },
+            );
+        }
         match self.units[v].kind {
-            Kind::Hero(_) => {
-                let lvl = self.units[v].level;
-                let u = &mut self.units[v];
-                u.deaths += 1;
-                u.respawn = 5. + 1.6 * lvl as f32 + now / 90.;
-                self.inner.ex[v].order = Order::Idle;
-                self.inner.ex[v].target = None;
-                self.inner.ex[v].retreat = false;
-                self.score[et] += 1;
-                if let Some(k) = credit {
-                    self.units[k].kills += 1;
-                    self.units[k].gold += 240 + 20 * lvl;
-                    let kn = HEROES[self.hero_kind(k).unwrap_or(0)];
-                    let vn = HEROES[self.hero_kind(v).unwrap_or(0)];
-                    self.log(format!(
-                        "{kn} ({}) slew {vn} ({})",
-                        ["Dawn", "Dusk"][et],
-                        ["Dawn", "Dusk"][vt]
-                    ));
-                } else {
-                    self.log(format!(
-                        "{} ({}) fell",
-                        HEROES[self.hero_kind(v).unwrap_or(0)],
-                        ["Dawn", "Dusk"][vt]
-                    ));
-                }
-                for j in 0..10 {
-                    if Some(j) != credit
-                        && self.units[j].team == et
-                        && self.inner.ex[v].dmg_by[j] > 0.
-                        && now - self.inner.ex[v].dmg_by[j] < 10.
-                    {
-                        self.units[j].gold += 80;
-                    }
-                }
-                self.share_xp(et, vp, 1200., 140. + 45. * lvl as f32);
-                self.inner.ex[v].dmg_by = [0.; 10];
-            }
+            Kind::Hero(_) => self.hero_death(v, credit),
             Kind::Melee | Kind::Ranged => {
-                if killer < 10 && self.units[killer].team == et {
-                    self.units[killer].gold += if self.units[v].kind == Kind::Melee {
+                if hero_killer {
+                    let gold = if self.units[v].kind == Kind::Melee {
                         22
                     } else {
                         32
                     };
+                    self.bounty(killer, gold);
                     self.units[killer].cs += 1;
                 }
-                self.share_xp(et, vp, 1000., 62.);
+                // a denied creep gives the enemy half experience and no gold
+                self.share_xp(et, vp, 1000., if denied { 31. } else { 62. });
             }
             Kind::Tower => {
-                for j in 0..10 {
-                    if self.units[j].team == et {
-                        self.units[j].gold += 160;
+                self.cue(vp, Cue::TowerFall { team: vt });
+                if denied {
+                    self.share_xp(et, vp, 1400., 110.);
+                    self.log(format!("{} denied a tower", ["Dawn", "Dusk"][vt]));
+                } else {
+                    for j in 0..10 {
+                        if self.units[j].team == et {
+                            let last_hit = if hero_killer && j == killer { 90 } else { 0 };
+                            self.bounty(j, 160 + last_hit);
+                        }
                     }
+                    self.share_xp(et, vp, 1400., 220.);
+                    self.log(format!("{} destroyed a tower", ["Dawn", "Dusk"][et]));
                 }
-                self.share_xp(et, vp, 1400., 220.);
-                self.log(format!("{} destroyed a tower", ["Dawn", "Dusk"][et]));
             }
             Kind::Core => {
                 self.winner = Some(et);
+                self.inner.projectiles.clear();
+                self.cue(vp, Cue::Victory { team: et });
                 self.log(format!("{} wins!", ["Dawn", "Dusk"][et]));
             }
         }
+    }
+
+    fn hero_death(&mut self, v: usize, credit: Option<usize>) {
+        let vp = self.units[v].pos;
+        let vt = self.units[v].team;
+        let et = 1 - vt;
+        let now = self.time;
+        let lvl = self.units[v].level;
+        let streak = self.inner.ex[v].streak;
+        let u = &mut self.units[v];
+        u.deaths += 1;
+        u.respawn = 5. + 1.6 * lvl as f32 + now / 90.;
+        // dying costs unreliable gold
+        u.gold = u.gold.saturating_sub(30 * lvl);
+        let e = &mut self.inner.ex[v];
+        e.order = Order::Idle;
+        e.target = None;
+        e.retreat = false;
+        e.streak = 0;
+        e.multi = 0;
+        self.score[et] += 1;
+        if let Some(k) = credit {
+            let kp = self.units[k].pos;
+            self.units[k].kills += 1;
+            let first = !self.inner.first_blood;
+            self.inner.first_blood = true;
+            // ending a streak pays extra
+            let shutdown = if streak >= 3 {
+                (60 * (streak - 2)).min(480)
+            } else {
+                0
+            };
+            let gold = 240 + 20 * lvl + shutdown + if first { 150 } else { 0 };
+            if first {
+                self.cue(kp, Cue::FirstBlood { killer: k });
+            }
+            self.bounty(k, gold);
+            let e = &mut self.inner.ex[k];
+            e.streak += 1;
+            e.multi = if e.multi > 0 && now - e.last_kill <= MULTI_KILL_WINDOW {
+                e.multi + 1
+            } else {
+                1
+            };
+            e.last_kill = now;
+            let (multi, streak_k) = (e.multi, e.streak);
+            if multi >= 2 {
+                self.cue(
+                    kp,
+                    Cue::MultiKill {
+                        killer: k,
+                        n: multi.min(5),
+                    },
+                );
+            }
+            if streak_k >= 3 {
+                self.cue(
+                    kp,
+                    Cue::Streak {
+                        killer: k,
+                        n: streak_k.min(10),
+                    },
+                );
+            }
+            let kn = HEROES[self.hero_kind(k).unwrap_or(0)];
+            let vn = HEROES[self.hero_kind(v).unwrap_or(0)];
+            self.log(format!(
+                "{kn} ({}) slew {vn} ({})",
+                ["Dawn", "Dusk"][et],
+                ["Dawn", "Dusk"][vt]
+            ));
+        } else {
+            self.log(format!(
+                "{} ({}) fell",
+                HEROES[self.hero_kind(v).unwrap_or(0)],
+                ["Dawn", "Dusk"][vt]
+            ));
+        }
+        for j in 0..10 {
+            if Some(j) != credit
+                && self.units[j].team == et
+                && self.inner.ex[v].dmg_by[j] > 0.
+                && now - self.inner.ex[v].dmg_by[j] < 10.
+            {
+                self.bounty(j, 80);
+            }
+        }
+        self.share_xp(et, vp, 1200., 140. + 45. * lvl as f32);
+        self.inner.ex[v].dmg_by = [0.; 10];
     }
 
     fn move_to(&mut self, i: usize, p: Vec2, dt: f32) {
@@ -986,43 +1340,250 @@ impl Game {
         u.facing = n;
     }
 
-    /// Attack if in range; returns false when the target is out of range.
+    /// Drop the attack in progress. A windup cancelled before its attack point
+    /// refunds the attack cooldown (classic animation cancel); a backswing just ends.
+    fn interrupt(&mut self, i: usize) {
+        let e = &mut self.inner.ex[i];
+        if let Some(s) = e.swing.take() {
+            if !s.released {
+                e.atk_cd = e.atk_cd.min(0.);
+            }
+        }
+    }
+
+    /// Drive a basic attack against `t`. Returns false when `t` is out of reach and
+    /// the unit should close in; true while attacking (or rooted in a windup).
     fn attack(&mut self, i: usize, t: usize) -> bool {
-        let r = self.units[i].range + radius(self.units[t].kind) + radius(self.units[i].kind) * 0.5;
-        let (a, b) = (self.units[i].pos, self.units[t].pos);
-        if a.distance(b) > r {
+        let tag = self.tag(t);
+        let reach = self.attack_reach(i, t);
+        let d = self.units[i].pos.distance(self.units[t].pos);
+        if let Some(s) = self.inner.ex[i].swing {
+            if s.tgt == tag {
+                if !s.released || d <= reach {
+                    return true;
+                }
+                // the target walked off during the backswing: give chase
+                self.inner.ex[i].swing = None;
+                return false;
+            }
+            self.interrupt(i);
+        }
+        if d > reach {
             return false;
         }
         if self.inner.ex[i].stun > 0. {
             return true;
         }
+        let (a, b) = (self.units[i].pos, self.units[t].pos);
         self.units[i].facing = (b - a).try_normalize().unwrap_or(vec2(1., 0.));
         if self.inner.ex[i].atk_cd <= 0. {
             self.inner.ex[i].atk_cd = self.period(i);
-            let mut d = self.units[i].damage;
-            if is_struct(self.units[i].kind) && is_minion(self.units[t].kind) {
-                d *= 0.6;
-            }
-            let team = self.units[i].team;
-            if t == 0 && is_struct(self.units[i].kind) {
-                self.fx(b, b, 48., team, 0.22, 6);
-            } else {
-                self.fx(a, b, 0., team, 0.18, 0);
-            }
-            let dealt = self.damage(i, t, d, false);
-            let ls = 0.12 * self.units[i].items[4] as f32;
-            if ls > 0. && self.units[i].hp > 0. {
-                let u = &mut self.units[i];
-                u.hp = (u.hp + dealt * ls).min(u.max_hp);
+            self.inner.ex[i].swing = Some(Swing {
+                t: 0.,
+                tgt: tag,
+                released: false,
+            });
+            self.cue(a, Cue::AttackStart { src: i });
+            if i < 10 && t < 10 && self.units[t].team != self.units[i].team {
+                self.draw_aggro(i);
             }
         }
         true
+    }
+
+    /// Hero `i` started a basic attack on an enemy hero: nearby enemy creeps switch
+    /// to it for a moment and enemy towers in range lock onto it.
+    fn draw_aggro(&mut self, i: usize) {
+        let now = self.time;
+        let team = self.units[i].team;
+        let pos = self.units[i].pos;
+        let tag = self.tag(i);
+        self.inner.ex[i].hero_aggro = now;
+        for c in FIRST_MINION..self.units.len() {
+            if self.units[c].team != team
+                && self.alive(c)
+                && self.units[c].pos.distance(pos) <= CREEP_AGGRO_RANGE
+            {
+                if self.inner.ex[c].target != Some(tag) {
+                    self.interrupt(c);
+                }
+                self.inner.ex[c].target = Some(tag);
+                self.inner.ex[c].taunt = now + CREEP_AGGRO_TIME;
+            }
+        }
+        for s in STRUCT0..FIRST_MINION {
+            if self.units[s].team != team && self.alive(s) && self.edge(s, i) <= self.units[s].range
+            {
+                self.struct_target(s, Some(tag));
+            }
+        }
+    }
+
+    /// Advance unit `i`'s attack animation: release at the attack point, finish
+    /// after the backswing. Stuns, deaths and invalid targets cancel the windup.
+    fn tick_swing(&mut self, i: usize, dt: f32) {
+        let Some(mut s) = self.inner.ex[i].swing else {
+            return;
+        };
+        let (point, back) = self.swing_times(i);
+        if !s.released
+            && (self.inner.ex[i].stun > 0.
+                || !self.valid(s.tgt)
+                || !self.can_attack(i, s.tgt.0)
+                || self.units[i].pos.distance(self.units[s.tgt.0].pos)
+                    > self.attack_reach(i, s.tgt.0) + RANGE_BUFFER)
+        {
+            self.interrupt(i);
+            return;
+        }
+        s.t += dt;
+        if !s.released && s.t >= point {
+            s.released = true;
+            self.inner.ex[i].swing = Some(s);
+            self.release(i, s.tgt.0);
+        }
+        // the release may have ended the match or the swing
+        if self.inner.ex[i].swing.is_none() {
+            return;
+        }
+        self.inner.ex[i].swing = if s.t >= point + back { None } else { Some(s) };
+    }
+
+    /// Attack point reached: strike (melee) or launch a projectile (ranged).
+    fn release(&mut self, i: usize, t: usize) {
+        let (a, b) = (self.units[i].pos, self.units[t].pos);
+        let team = self.units[i].team;
+        let kind = self.units[i].kind;
+        let mut d = self.units[i].damage;
+        if is_struct(kind) && is_minion(self.units[t].kind) {
+            d *= 0.6;
+        }
+        self.cue(a, Cue::AttackRelease { src: i, tgt: t });
+        let speed = attack_profile(kind).2;
+        let src_id = self.units[i].id;
+        if speed <= 0. {
+            self.fx(a, b, 0., team, 0.12, 0);
+            self.land(i, src_id, t, d);
+        } else {
+            // Legacy streak effect timed to the projectile's flight.
+            self.fx(a, b, 0., team, (a.distance(b) / speed).max(0.08), 0);
+            self.inner.projectiles.push(Projectile {
+                pos: a,
+                target_pos: b,
+                src: i,
+                src_id,
+                tgt: t,
+                tgt_id: self.units[t].id,
+                team,
+                kind,
+                speed,
+                damage: d,
+            });
+        }
+    }
+
+    /// A basic attack connects with `tgt`.
+    fn land(&mut self, src: usize, src_id: usize, tgt: usize, dmg: f32) {
+        // the attacker's slot was reused by a new creep: drop the hit
+        if self.units[src].id != src_id || !self.alive(tgt) || !self.can_attack(src, tgt) {
+            return;
+        }
+        let at = self.units[tgt].pos;
+        let team = self.units[src].team;
+        self.cue(at, Cue::AttackHit { src, tgt });
+        if tgt == 0 && is_struct(self.units[src].kind) {
+            self.fx(at, at, 48., team, 0.22, 6);
+        }
+        let dealt = self.damage(src, tgt, dmg, false);
+        let ls = 0.12 * self.units[src].items[4] as f32;
+        if ls > 0. && self.units[src].hp > 0. {
+            let u = &mut self.units[src];
+            u.hp = (u.hp + dealt * ls).min(u.max_hp);
+        }
+    }
+
+    /// Move projectiles; they home on live targets and hit on arrival.
+    fn fly(&mut self, dt: f32) {
+        let mut k = 0;
+        while k < self.inner.projectiles.len() {
+            let mut p = self.inner.projectiles[k];
+            let live = self.valid((p.tgt, p.tgt_id));
+            if live {
+                p.target_pos = self.units[p.tgt].pos;
+            }
+            let to = p.target_pos - p.pos;
+            let len = to.length();
+            let step = p.speed * dt;
+            if len <= step + 1. {
+                self.inner.projectiles.remove(k);
+                if live {
+                    self.land(p.src, p.src_id, p.tgt, p.damage);
+                }
+                if self.winner.is_some() {
+                    return;
+                }
+            } else {
+                p.pos += to / len * step;
+                self.inner.projectiles[k] = p;
+                k += 1;
+            }
+        }
     }
 
     fn engage(&mut self, i: usize, t: usize, dt: f32) {
         if !self.attack(i, t) {
             let p = self.units[t].pos;
             self.move_to(i, p, dt);
+        }
+    }
+
+    /// Soft collision: push overlapping heroes and creeps apart (structures stay put).
+    fn separate(&mut self) {
+        let n = self.units.len();
+        let mut order: Vec<usize> = (0..n).filter(|&i| self.alive(i)).collect();
+        order.sort_unstable_by(|&a, &b| {
+            self.units[a]
+                .pos
+                .x
+                .total_cmp(&self.units[b].pos.x)
+                .then(a.cmp(&b))
+        });
+        let mut push = vec![Vec2::ZERO; n];
+        for (k, &a) in order.iter().enumerate() {
+            let pa = self.units[a].pos;
+            let (ra, ma) = body(self.units[a].kind);
+            for &b in &order[k + 1..] {
+                let pb = self.units[b].pos;
+                if pb.x - pa.x >= BODY_REACH {
+                    break;
+                }
+                let (rb, mb) = body(self.units[b].kind);
+                if ma + mb <= 0. {
+                    continue;
+                }
+                let d = pb - pa;
+                let min = ra + rb;
+                let dist2 = d.length_squared();
+                if dist2 >= min * min {
+                    continue;
+                }
+                let dist = dist2.sqrt();
+                let dir = if dist > 1e-3 {
+                    d / dist
+                } else {
+                    Vec2::from_angle((a * 7 + b * 13) as f32)
+                };
+                // resolve half the overlap per tick, split by mobility
+                let corr = dir * (min - dist) * 0.5 / (ma + mb);
+                push[a] -= corr * ma;
+                push[b] += corr * mb;
+            }
+        }
+        for (i, p) in push.into_iter().enumerate() {
+            if p != Vec2::ZERO {
+                let u = &mut self.units[i];
+                u.pos = (u.pos + p).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
+            }
         }
     }
 
@@ -1100,6 +1661,13 @@ impl Game {
                 Kind::Melee | Kind::Ranged => self.act_minion(i, dt),
                 _ => self.act_struct(i, dt),
             }
+            if self.alive(i) && self.winner.is_none() {
+                self.tick_swing(i, dt);
+            }
+        }
+        if self.winner.is_none() {
+            self.fly(dt);
+            self.separate();
         }
     }
 
@@ -1159,25 +1727,29 @@ impl Game {
             for c in &mut u.cd {
                 *c = (*c - dt).max(0.);
             }
+            // passive income, also while dead
+            let before = (now - dt) * 2.5;
+            let after = now * 2.5;
+            u.gold += (after.floor() - before.floor()).max(0.) as usize;
             if u.hp <= 0. {
                 u.respawn -= dt;
                 if u.respawn <= 0. {
                     u.respawn = 0.;
-                    if i == 0 {
-                        self.inner.hits.clear();
-                    }
                     u.pos = fountain(u.team);
                     u.hp = u.max_hp;
                     u.mana = u.max_mana;
-                    self.inner.ex[i].order = Order::Idle;
-                    self.inner.ex[i].target = None;
+                    let at = u.pos;
+                    if i == 0 {
+                        self.inner.hits.clear();
+                    }
+                    let e = &mut self.inner.ex[i];
+                    e.order = Order::Idle;
+                    e.target = None;
+                    e.swing = None;
+                    self.cue(at, Cue::Respawn { unit: i });
                 }
                 continue;
             }
-            // passive income
-            let before = (now - dt) * 2.5;
-            let after = now * 2.5;
-            u.gold += (after.floor() - before.floor()).max(0.) as usize;
             let in_fountain = u.pos.distance(fountain(u.team)) <= FOUNTAIN_RADIUS;
             let (hr, mr) = if in_fountain {
                 (0.14, 0.14)
@@ -1211,21 +1783,33 @@ impl Game {
         }
     }
 
+    /// Bots (and the autopilot player) hold still when out of orders; the player
+    /// idles and auto-attacks like a classic hero.
+    fn rest_order(&self, i: usize) -> Order {
+        if i != 0 || self.inner.autopilot {
+            Order::Hold
+        } else {
+            Order::Idle
+        }
+    }
+
     fn act_hero(&mut self, i: usize, dt: f32) {
         let team = self.units[i].team;
         match self.inner.ex[i].order {
             Order::Move(p) => {
+                self.interrupt(i);
                 if self.units[i].pos.distance(p) < 6. {
-                    self.inner.ex[i].order = Order::Idle;
+                    self.inner.ex[i].order = self.rest_order(i);
                 } else {
                     self.move_to(i, p, dt);
                 }
             }
             Order::Attack(t, id) => {
-                if self.valid((t, id)) && self.targetable(t, team) {
+                if self.valid((t, id)) && self.can_attack(i, t) {
                     self.engage(i, t, dt);
                 } else {
-                    self.inner.ex[i].order = Order::Idle;
+                    self.interrupt(i);
+                    self.inner.ex[i].order = self.rest_order(i);
                 }
             }
             Order::AttackMove(p) => {
@@ -1236,30 +1820,51 @@ impl Game {
                 self.inner.ex[i].target = t;
                 if let Some((t, _)) = t {
                     self.engage(i, t, dt);
-                } else if self.units[i].pos.distance(p) < 6. {
-                    self.inner.ex[i].order = Order::Idle;
                 } else {
-                    self.move_to(i, p, dt);
+                    self.interrupt(i);
+                    if self.units[i].pos.distance(p) < 6. {
+                        self.inner.ex[i].order = self.rest_order(i);
+                    } else {
+                        self.move_to(i, p, dt);
+                    }
                 }
             }
             Order::Idle => {
                 let r = self.units[i].range + 30.;
-                if let Some(t) = self.nearest(i, r, |_| true) {
-                    self.attack(i, t);
+                let keep = self.inner.ex[i].target.filter(|&t| {
+                    self.valid(t) && self.targetable(t.0, team) && self.edge(i, t.0) <= r
+                });
+                let t = keep.or_else(|| self.nearest(i, r, |_| true).map(|j| self.tag(j)));
+                self.inner.ex[i].target = t;
+                match t {
+                    Some((t, _)) => {
+                        self.attack(i, t);
+                    }
+                    None => self.interrupt(i),
                 }
             }
+            Order::Hold => self.interrupt(i),
         }
     }
 
     fn act_minion(&mut self, i: usize, dt: f32) {
         let team = self.units[i].team;
-        if self.inner.ex[i].retarget <= 0. {
+        let now = self.time;
+        let fits = |g: &Game, t: (usize, usize), r: f32| {
+            g.valid(t) && g.targetable(t.0, team) && g.edge(i, t.0) < r
+        };
+        let taunted = self.inner.ex[i].taunt > now
+            && self.inner.ex[i].target.is_some_and(|t| fits(self, t, 900.));
+        if !taunted && self.inner.ex[i].retarget <= 0. {
             self.inner.ex[i].retarget = 0.3;
+            // Creeps prefer the nearest non-hero threat; they only keep chasing a
+            // hero while nothing else is around.
+            let other = self.nearest(i, 450., |u| !is_hero(u.kind));
             let keep = self.inner.ex[i].target.filter(|&t| {
-                self.valid(t) && self.targetable(t.0, team) && self.edge(i, t.0) < 550.
+                fits(self, t, 550.) && (other.is_none() || !is_hero(self.units[t.0].kind))
             });
             let t = keep.or_else(|| {
-                self.nearest(i, 450., |u| !matches!(u.kind, Kind::Hero(_)))
+                other
                     .or_else(|| self.nearest(i, 380., |_| true))
                     .map(|j| self.tag(j))
             });
@@ -1269,6 +1874,7 @@ impl Game {
             self.engage(i, t.0, dt);
             return;
         }
+        self.interrupt(i);
         let lane = self.inner.ex[i].lane;
         let mut wp = self.inner.ex[i].wp;
         let p = lane_pt(team, lane, wp);
@@ -1287,41 +1893,44 @@ impl Game {
         })
     }
 
+    /// Point structure `i` at `t`. A fresh lock on the player is telegraphed: the
+    /// first shot waits so a retreat can break it.
+    fn struct_target(&mut self, i: usize, t: Option<(usize, usize)>) {
+        if self.inner.ex[i].target == t {
+            return;
+        }
+        self.interrupt(i);
+        if t.is_some_and(|tag| tag.0 == 0) && !self.inner.autopilot {
+            let delay = if self.inner.practice { 1.15 } else { 0.65 };
+            self.inner.ex[i].atk_cd = self.inner.ex[i].atk_cd.max(delay);
+        }
+        self.inner.ex[i].target = t;
+    }
+
     fn act_struct(&mut self, i: usize, _dt: f32) {
         let team = self.units[i].team;
         let range = self.units[i].range;
-        let now = self.time;
         if self.inner.ex[i].retarget <= 0. {
             self.inner.ex[i].retarget = 0.25;
-            let cur = self.inner.ex[i]
-                .target
-                .filter(|&t| self.valid(t) && self.edge(i, t.0) <= range);
-            // heroes who strike our heroes near the tower draw aggro
-            let diver = self.nearest(i, range, |u| {
-                matches!(u.kind, Kind::Hero(_)) && u.team != team
+            // Keep the current target until it dies or leaves range; heroes who
+            // attack our heroes take the lock in `draw_aggro`.
+            let cur = self.inner.ex[i].target.filter(|&t| {
+                self.valid(t) && self.targetable(t.0, team) && self.edge(i, t.0) <= range
             });
-            let diver = diver.filter(|&j| {
-                self.inner.ex[j].hero_aggro > 0. && now - self.inner.ex[j].hero_aggro < 2.
-            });
-            let t = diver.map(|j| self.tag(j)).or(cur).or_else(|| {
+            let t = cur.or_else(|| {
                 self.nearest(i, range, |u| is_minion(u.kind))
                     .or_else(|| self.nearest(i, range, |_| true))
                     .map(|j| self.tag(j))
             });
-            // Telegraph the first shot and let a retreat break the lock.
-            if t.is_some_and(|tag| tag.0 == 0)
-                && self.inner.ex[i].target != t
-                && !self.inner.autopilot
-            {
-                let delay = if self.inner.practice { 1.15 } else { 0.65 };
-                self.inner.ex[i].atk_cd = self.inner.ex[i].atk_cd.max(delay);
-            }
-            self.inner.ex[i].target = t;
+            self.struct_target(i, t);
         }
-        if let Some(t) = self.inner.ex[i].target.filter(|&t| self.valid(t)) {
-            if !self.attack(i, t.0) {
-                self.inner.ex[i].target = None;
+        match self.inner.ex[i].target.filter(|&t| self.valid(t)) {
+            Some(t) => {
+                if !self.attack(i, t.0) {
+                    self.inner.ex[i].target = None;
+                }
             }
+            None => self.interrupt(i),
         }
     }
 
@@ -1333,14 +1942,32 @@ include!("laning.rs");
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
-    fn run(hero: usize, seed: u64, limit: f32) -> Game {
+    /// Variant name of a cue ("AttackStart", "Bounty", ...).
+    fn cue_name(c: &Cue) -> String {
+        let s = format!("{c:?}");
+        s.split([' ', '{', '(']).next().unwrap().to_string()
+    }
+
+    /// Autopilot match; also tallies every cue the match emitted.
+    fn run_counting(hero: usize, seed: u64, limit: f32) -> (Game, BTreeMap<String, usize>) {
         let mut g = Game::with_seed(hero, seed);
         g.inner.autopilot = true;
+        let mut seen = 0;
+        let mut cues = BTreeMap::new();
         while g.winner.is_none() && g.time < limit {
             g.step(0.1);
+            for c in g.cues_since(seen) {
+                *cues.entry(cue_name(&c.cue)).or_insert(0) += 1;
+            }
+            seen = g.inner.cue_seq;
         }
-        g
+        (g, cues)
+    }
+
+    fn run(hero: usize, seed: u64, limit: f32) -> Game {
+        run_counting(hero, seed, limit).0
     }
 
     fn summary(g: &Game) -> String {
@@ -1352,29 +1979,40 @@ mod tests {
             })
             .collect();
         format!(
-            "t={:.0}s winner={:?} score={:?} towers_left={:?} lvls={:?}",
+            "t={:.0}s winner={:?} score={:?} towers_left={:?} lvls={:?} cs={:?} dn={:?}",
             g.time,
             g.winner,
             g.score,
             towers,
-            g.units[..10].iter().map(|u| u.level).collect::<Vec<_>>()
+            g.units[..10].iter().map(|u| u.level).collect::<Vec<_>>(),
+            g.units[..10].iter().map(|u| u.cs).collect::<Vec<_>>(),
+            g.inner.ex[..10]
+                .iter()
+                .map(|e| e.denies)
+                .collect::<Vec<_>>(),
         )
     }
 
+    const MATCH_LIMIT: f32 = 1800.;
+
     #[test]
     fn matches_complete_in_target_window() {
+        let mut all = BTreeMap::new();
         for seed in 1..=4u64 {
-            let g = run(seed as usize % 3, seed * 7717, 900.);
+            let (g, cues) = run_counting(seed as usize % 3, seed * 7717, MATCH_LIMIT);
             println!("{}", summary(&g));
+            for (k, v) in cues {
+                *all.entry(k).or_insert(0) += v;
+            }
             assert!(g.winner.is_some(), "no winner: {}", summary(&g));
             assert!(
-                g.time > 330. && g.time < 840.,
+                g.time > 600. && g.time < 1560.,
                 "length out of range: {}",
                 summary(&g)
             );
             assert!(g.score[0] + g.score[1] > 0, "no hero kills");
             assert!(
-                g.units[..10].iter().all(|u| u.level >= 6),
+                g.units[..10].iter().all(|u| u.level >= 8),
                 "heroes underleveled"
             );
             assert!(
@@ -1383,7 +2021,43 @@ mod tests {
                     .any(|u| u.items.iter().sum::<usize>() >= 2),
                 "no shopping"
             );
+            assert!(
+                g.units[..10].iter().map(|u| u.cs).sum::<usize>() > 100,
+                "bots are not last hitting"
+            );
+            assert!(
+                g.inner.ex[..10].iter().map(|e| e.denies).sum::<usize>() > 0,
+                "bots never deny"
+            );
+            // bots spend every point they can
+            for i in 0..10 {
+                let e = &g.inner.ex[i];
+                assert!(e.ranks[0] >= 1 && e.points <= 1, "hero {i} skills {e:?}");
+            }
         }
+        println!("cues: {all:?}");
+        for name in [
+            "AttackStart",
+            "AttackRelease",
+            "AttackHit",
+            "Cast",
+            "Death",
+            "Bounty",
+            "Deny",
+            "LevelUp",
+            "FirstBlood",
+            "MultiKill",
+            "Streak",
+            "TowerFall",
+            "TowerUnderAttack",
+            "Victory",
+            "Learn",
+            "Respawn",
+        ] {
+            assert!(all.get(name).is_some_and(|&n| n > 0), "no {name} cue");
+        }
+        assert_eq!(all["FirstBlood"], 4, "one first blood per match");
+        assert_eq!(all["Victory"], 4, "one victory per match");
     }
 
     #[test]
@@ -1392,7 +2066,7 @@ mod tests {
         let mut dealt = [0f32; 3];
         let mut total = 0.;
         for seed in 10..18u64 {
-            let g = run(seed as usize % 3, seed * 104729 + 3, 900.);
+            let g = run(seed as usize % 3, seed * 104729 + 3, MATCH_LIMIT);
             println!("{}", summary(&g));
             if let Some(w) = g.winner {
                 wins[w] += 1;
@@ -1411,7 +2085,7 @@ mod tests {
         );
         assert!(wins[0] >= 1 && wins[1] >= 1, "one-sided: {wins:?}");
         let avg = total / 8.;
-        assert!((360. ..=720.).contains(&avg), "avg length {avg}");
+        assert!((720. ..=1500.).contains(&avg), "avg length {avg}");
         let (mn, mx) = (
             dealt.iter().cloned().fold(f32::MAX, f32::min),
             dealt.iter().cloned().fold(0., f32::max),
@@ -1430,20 +2104,27 @@ mod tests {
         assert!(g.cast(2, BASES[0]));
         assert_eq!(g.inner.ex[0].order, Order::Idle);
     }
+
     #[test]
     fn tower_warns_before_damage_and_practice_records_actual_loss() {
         let mut g = Game::new(0);
         let tower = tower_index(1, 1, 0);
         g.units[0].pos = g.units[tower].pos + vec2(-400., 0.);
+        g.inner.ex[0].order = Order::Hold;
         g.inner.practice = true;
         let hp = g.units[0].hp;
         g.act_struct(tower, 0.03);
         assert_eq!(g.structure_lock(), Some(tower));
         assert_eq!(g.units[0].hp, hp);
-        g.inner.ex[tower].atk_cd = 0.;
-        g.act_struct(tower, 0.03);
+        let t0 = g.time;
+        while g.inner.hits.is_empty() && g.time - t0 < 5. {
+            g.step(1. / 30.);
+        }
+        // telegraph, attack point and projectile flight all come before the hit
+        let delay = g.time - t0;
+        assert!(delay > 1.15 + 0.25 + 0.4, "tower hit after {delay:.2}s");
         assert_eq!(g.inner.hits[0].source, "Tower");
-        assert!((hp - g.units[0].hp - 90.).abs() < 0.01);
+        assert!((g.inner.hits[0].amount - 90.).abs() < 0.01);
     }
 
     fn duel(hero: usize) -> (Game, usize) {
@@ -1454,9 +2135,470 @@ mod tests {
         g.recompute(0);
         g.units[0].hp = g.units[0].max_hp;
         g.units[0].mana = 10_000.;
+        g.inner.ex[0].ranks = [1; 4];
         let e = 5;
         g.units[e].pos = p + vec2(200., 0.);
         (g, e)
+    }
+
+    /// The player at (1600, 1600) and every bot frozen at its fountain.
+    fn quiet(hero: usize) -> Game {
+        let mut g = Game::with_seed(hero, 5);
+        g.units[0].pos = vec2(1600., 1600.);
+        for i in 1..10 {
+            g.inner.ex[i].stun = 1e6;
+        }
+        g
+    }
+
+    /// A lane creep with wave-one stats.
+    fn creep(g: &mut Game, team: usize, kind: Kind, pos: Vec2) -> usize {
+        let i = g.push(team, kind, pos);
+        let u = &mut g.units[i];
+        let (hp, dmg, range) = if kind == Kind::Melee {
+            (420., 17., 70.)
+        } else {
+            (290., 25., 420.)
+        };
+        u.max_hp = hp;
+        u.hp = hp;
+        u.damage = dmg;
+        u.range = range;
+        g.inner.ex[i].lane = 1;
+        g.inner.ex[i].wp = 1;
+        i
+    }
+
+    fn cues(g: &Game) -> Vec<Cue> {
+        g.cues_since(0).map(|c| c.cue).collect()
+    }
+
+    fn steps(g: &mut Game, seconds: f32) {
+        for _ in 0..(seconds * 30.).round() as usize {
+            g.step(1. / 30.);
+        }
+    }
+
+    #[test]
+    fn melee_damage_lands_at_the_attack_point() {
+        let mut g = quiet(1); // Mordren: 0.35 s attack point, melee
+        let c = creep(&mut g, 1, Kind::Melee, vec2(1720., 1600.));
+        g.inner.ex[c].stun = 1e6;
+        let hp = g.units[c].hp;
+        g.order(g.units[c].pos, false);
+        g.step(1. / 30.);
+        let phase = g.attack_phase(0);
+        assert!((0. ..0.1).contains(&phase), "windup should start: {phase}");
+        assert!((g.attack_release(0) - 0.5).abs() < 1e-4);
+        assert!(cues(&g).contains(&Cue::AttackStart { src: 0 }));
+        steps(&mut g, 0.25);
+        assert_eq!(g.units[c].hp, hp, "damage before the attack point");
+        assert!(g.attack_phase(0) < g.attack_release(0));
+        steps(&mut g, 0.1);
+        assert_eq!(g.units[c].hp, hp - g.units[0].damage);
+        assert!(g.attack_phase(0) >= g.attack_release(0));
+        let cs = cues(&g);
+        assert!(cs.contains(&Cue::AttackRelease { src: 0, tgt: c }));
+        assert!(cs.contains(&Cue::AttackHit { src: 0, tgt: c }));
+        assert!(g.inner.projectiles.is_empty(), "melee attacks do not fly");
+        // the backswing ends, then the next attack waits for the cooldown
+        steps(&mut g, 0.4);
+        assert_eq!(g.attack_phase(0), -1.);
+    }
+
+    #[test]
+    fn moving_during_windup_cancels_the_attack() {
+        let mut g = quiet(1);
+        let c = creep(&mut g, 1, Kind::Melee, vec2(1720., 1600.));
+        g.inner.ex[c].stun = 1e6;
+        let hp = g.units[c].hp;
+        g.order(g.units[c].pos, false);
+        steps(&mut g, 0.2);
+        assert!(g.attack_phase(0) >= 0.);
+        g.order(vec2(1400., 1600.), false);
+        g.step(1. / 30.);
+        assert_eq!(g.attack_phase(0), -1.);
+        assert!(
+            g.inner.ex[0].atk_cd <= 0.,
+            "cancelled windup refunds the attack"
+        );
+        steps(&mut g, 1.);
+        assert_eq!(g.units[c].hp, hp, "cancelled attack must not land");
+        // stop cancels too
+        let mut g = quiet(1);
+        let c = creep(&mut g, 1, Kind::Melee, vec2(1720., 1600.));
+        g.inner.ex[c].stun = 1e6;
+        g.order(g.units[c].pos, false);
+        steps(&mut g, 0.2);
+        g.stop();
+        assert_eq!(g.attack_phase(0), -1.);
+    }
+
+    #[test]
+    fn moving_during_backswing_is_immediate() {
+        let mut g = quiet(1);
+        let c = creep(&mut g, 1, Kind::Melee, vec2(1720., 1600.));
+        g.inner.ex[c].stun = 1e6;
+        let hp = g.units[c].hp;
+        g.order(g.units[c].pos, false);
+        steps(&mut g, 0.45);
+        assert!(g.units[c].hp < hp);
+        assert!(g.attack_phase(0) > g.attack_release(0));
+        let p0 = g.units[0].pos;
+        g.order(vec2(1400., 1600.), false);
+        g.step(1. / 30.);
+        assert_eq!(g.attack_phase(0), -1.);
+        assert!(g.units[0].pos.distance(p0) > 5., "hero should move at once");
+        assert!(g.units[c].hp < hp, "a released attack still counts");
+    }
+
+    #[test]
+    fn ranged_attacks_fly_home_and_land() {
+        let mut g = quiet(0); // Veyra: 0.3 s attack point, 1200 speed
+        let c = creep(&mut g, 1, Kind::Melee, vec2(2100., 1600.));
+        g.inner.ex[c].stun = 1e6;
+        let hp = g.units[c].hp;
+        g.order(g.units[c].pos, false);
+        let mut t = 0.;
+        while g.inner.projectiles.is_empty() {
+            g.step(1. / 30.);
+            t += 1. / 30.;
+            assert!(t < 0.5, "no projectile launched");
+        }
+        assert!(t >= 0.29, "launched before the attack point ({t})");
+        let p = g.inner.projectiles[0];
+        assert_eq!((p.src, p.team, p.kind, p.tgt), (0, 0, Kind::Hero(0), c));
+        assert_eq!(g.units[c].hp, hp, "damage waits for the projectile");
+        // it homes on a target that moves
+        g.units[c].pos += vec2(0., 120.);
+        let mut flight = 0.;
+        while !g.inner.projectiles.is_empty() {
+            g.step(1. / 30.);
+            flight += 1. / 30.;
+            assert!(flight < 1., "projectile never arrived");
+        }
+        assert!(flight > 0.3, "500 units at 1200/s took {flight}");
+        assert_eq!(g.units[c].hp, hp - g.units[0].damage);
+        assert!(cues(&g).contains(&Cue::AttackHit { src: 0, tgt: c }));
+
+        // a projectile whose target died on the way fizzles
+        let mut g = quiet(0);
+        let c = creep(&mut g, 1, Kind::Melee, vec2(2100., 1600.));
+        g.inner.ex[c].stun = 1e6;
+        g.order(g.units[c].pos, false);
+        while g.inner.projectiles.is_empty() {
+            g.step(1. / 30.);
+        }
+        let gold = g.units[0].gold;
+        g.units[c].hp = 0.;
+        steps(&mut g, 1.);
+        assert!(g.inner.projectiles.is_empty());
+        assert_eq!(g.units[0].cs, 0);
+        assert!(g.units[0].gold <= gold + 3, "no bounty for a dead target");
+    }
+
+    #[test]
+    fn denies_follow_the_half_health_rule() {
+        let mut g = quiet(0);
+        let ally = creep(&mut g, 0, Kind::Melee, vec2(1900., 1600.));
+        g.inner.ex[ally].stun = 1e6;
+        let max = g.units[ally].max_hp;
+        g.units[ally].hp = 0.6 * max;
+        assert!(!g.deniable(0, ally));
+        g.order(g.units[ally].pos, false);
+        assert!(matches!(g.inner.ex[0].order, Order::Move(_)));
+        g.order(g.units[ally].pos, true);
+        assert!(matches!(g.inner.ex[0].order, Order::AttackMove(_)));
+        // auto-acquire never picks an ally, even a deniable one
+        g.units[ally].hp = 0.3 * max;
+        g.stop();
+        steps(&mut g, 1.);
+        assert_eq!(g.units[ally].hp, 0.3 * max);
+        // a click on a deniable ally attacks it
+        g.order(g.units[ally].pos, false);
+        assert!(matches!(g.inner.ex[0].order, Order::Attack(j, _) if j == ally));
+        // the enemy laner nearby gets half experience and nobody gets gold
+        let enemy = 5;
+        g.units[enemy].pos = vec2(2300., 1600.);
+        g.units[ally].hp = 10.;
+        let (xp, gold) = (g.xp(enemy), g.units[0].gold);
+        steps(&mut g, 1.);
+        assert_eq!(g.units[ally].hp, 0.);
+        assert_eq!(g.inner.ex[0].denies, 1);
+        assert_eq!(g.units[0].cs, 0);
+        let gained = g.xp(enemy) - xp;
+        assert!(
+            (31. ..33.).contains(&gained),
+            "enemy xp from a deny: {gained}"
+        );
+        assert!(g.units[0].gold <= gold + 3, "denies pay nothing");
+        let cs = cues(&g);
+        assert!(cs.contains(&Cue::Deny {
+            src: 0,
+            victim: ally
+        }));
+        assert!(!cs.iter().any(|c| matches!(c, Cue::Bounty { .. })));
+        // creeps never attack allies, even deniable ones
+        let mut g = quiet(0);
+        let a = creep(&mut g, 0, Kind::Melee, vec2(2000., 1600.));
+        let b = creep(&mut g, 0, Kind::Ranged, vec2(2050., 1600.));
+        g.units[a].hp = 20.;
+        g.inner.ex[0].order = Order::Hold;
+        steps(&mut g, 2.);
+        assert_eq!(g.units[a].hp, 20., "creep {b} attacked its ally");
+    }
+
+    #[test]
+    fn only_the_last_hitter_earns_creep_gold() {
+        let mut g = quiet(0);
+        let foe = creep(&mut g, 1, Kind::Ranged, vec2(1900., 1600.));
+        let mate = creep(&mut g, 0, Kind::Melee, vec2(1820., 1600.));
+        g.inner.ex[foe].stun = 1e6;
+        g.inner.ex[0].order = Order::Hold;
+        g.units[foe].hp = 10.;
+        steps(&mut g, 1.5);
+        assert_eq!(g.units[foe].hp, 0., "creep {mate} should finish it");
+        assert_eq!(g.units[0].cs, 0);
+        assert!(!cues(&g).iter().any(|c| matches!(c, Cue::Bounty { .. })));
+        let foe = creep(&mut g, 1, Kind::Ranged, vec2(2050., 1500.));
+        g.inner.ex[foe].stun = 1e6;
+        g.units[mate].hp = 0.; // nobody else competes for this one
+        g.units[foe].hp = 10.;
+        let gold = g.units[0].gold;
+        g.order(g.units[foe].pos, false);
+        steps(&mut g, 1.);
+        assert_eq!(g.units[foe].hp, 0.);
+        assert_eq!(g.units[0].cs, 1);
+        assert!(g.units[0].gold >= gold + 32);
+        assert!(cues(&g).contains(&Cue::Bounty { src: 0, gold: 32 }));
+    }
+
+    #[test]
+    fn attacking_a_hero_draws_creep_and_tower_aggro() {
+        let mut g = quiet(0);
+        let p = g.units[0].pos;
+        let mate = creep(&mut g, 0, Kind::Melee, p + vec2(260., 0.));
+        g.inner.ex[mate].stun = 1e6;
+        g.units[mate].max_hp = 1e6;
+        g.units[mate].hp = 1e6;
+        let near = [
+            creep(&mut g, 1, Kind::Melee, p + vec2(300., 120.)),
+            creep(&mut g, 1, Kind::Ranged, p + vec2(380., -150.)),
+        ];
+        let far = creep(&mut g, 1, Kind::Ranged, p + vec2(640., 0.));
+        for c in near.into_iter().chain([far]) {
+            g.inner.ex[c].stun = 1e6;
+        }
+        let hero = 5;
+        g.units[hero].pos = p + vec2(450., 0.);
+        g.inner.ex[0].order = Order::Hold;
+        steps(&mut g, 0.5);
+        for c in near {
+            assert_eq!(g.inner.ex[c].target.map(|t| t.0), Some(mate));
+        }
+        g.order(g.units[hero].pos, false);
+        g.step(1. / 30.);
+        for c in near {
+            assert_eq!(g.inner.ex[c].target.map(|t| t.0), Some(0), "creep {c}");
+        }
+        assert_eq!(g.inner.ex[far].target.map(|t| t.0), Some(mate));
+        g.order(p - vec2(150., 0.), false);
+        steps(&mut g, 1.5);
+        for c in near {
+            assert_eq!(g.inner.ex[c].target.map(|t| t.0), Some(0), "still taunted");
+        }
+        steps(&mut g, 1.5);
+        for c in near {
+            assert_eq!(
+                g.inner.ex[c].target.map(|t| t.0),
+                Some(mate),
+                "creeps return to the wave once the aggro wears off"
+            );
+        }
+
+        // towers drop their creep for a hero who attacks an allied hero
+        let mut g = quiet(0);
+        let tower = tower_index(1, 1, 0);
+        let tp = g.units[tower].pos;
+        let bait = creep(&mut g, 0, Kind::Melee, tp + vec2(-200., 150.));
+        g.inner.ex[bait].stun = 1e6;
+        g.units[0].pos = tp + vec2(-560., 200.);
+        g.inner.ex[0].order = Order::Hold;
+        g.units[hero].pos = tp + vec2(-250., 300.);
+        steps(&mut g, 0.5);
+        assert_eq!(g.inner.ex[tower].target.map(|t| t.0), Some(bait));
+        assert_eq!(g.structure_lock(), None);
+        g.order(g.units[hero].pos, false);
+        g.step(1. / 30.);
+        assert_eq!(g.structure_lock(), Some(tower));
+        // and keep it while the hero stays in range
+        g.inner.ex[0].order = Order::Hold;
+        steps(&mut g, 2.);
+        assert_eq!(g.structure_lock(), Some(tower));
+    }
+
+    #[test]
+    fn skill_points_unlock_ranks() {
+        let mut g = quiet(2);
+        assert_eq!((g.skill_points(0), g.rank(0, 0)), (1, 0));
+        g.units[0].mana = 1000.;
+        assert!(!g.cast(0, vec2(1800., 1600.)), "rank 0 cannot be cast");
+        assert!(!g.learn(3), "ultimate needs level 6");
+        assert!(g.learn(0));
+        assert!(!g.learn(0), "no points left");
+        assert_eq!((g.skill_points(0), g.rank(0, 0)), (0, 1));
+        g.give_xp(0, Game::xp_needed(1));
+        assert_eq!((g.units[0].level, g.skill_points(0)), (2, 1));
+        assert!(!g.learn(0), "rank 2 needs level 3");
+        assert!(g.learn(1));
+        while g.units[0].level < 6 {
+            let need = Game::xp_needed(g.units[0].level) - g.xp(0);
+            g.give_xp(0, need);
+        }
+        assert_eq!(g.skill_points(0), 4);
+        assert!(g.learn(3));
+        assert!(!g.learn(3), "rank 2 of the ultimate needs level 11");
+        assert!(
+            g.learn(0) && g.learn(0) && !g.learn(0),
+            "Q rank 4 needs level 7"
+        );
+        g.give_xp(0, 1e6);
+        assert_eq!(g.units[0].level, MAX_LEVEL);
+        while (0..4).any(|s| g.learn(s)) {}
+        assert_eq!(g.inner.ex[0].ranks, MAX_RANK);
+        assert_eq!(g.skill_points(0), 0);
+        let cs = cues(&g);
+        assert!(cs.contains(&Cue::LevelUp { unit: 0 }));
+        assert!(cs.contains(&Cue::Learn { unit: 0, slot: 3 }));
+
+        // values scale with rank
+        let hit = |rank: usize| {
+            let (mut g, e) = duel(2);
+            g.inner.ex[e].stun = 1e6;
+            g.inner.ex[0].ranks[0] = rank;
+            let hp = g.units[e].hp;
+            assert!(g.cast(0, g.units[e].pos));
+            hp - g.units[e].hp
+        };
+        assert!(
+            hit(4) > hit(1) + 150.,
+            "rank 4 {} vs rank 1 {}",
+            hit(4),
+            hit(1)
+        );
+    }
+
+    #[test]
+    fn kills_announce_first_blood_multi_kills_and_streaks() {
+        let mut g = quiet(0);
+        for v in [5, 6, 7] {
+            g.damage(0, v, 1e5, true);
+            g.time += 5.;
+        }
+        let cs = cues(&g);
+        let has = |c: Cue| cs.contains(&c);
+        assert!(has(Cue::FirstBlood { killer: 0 }));
+        assert!(has(Cue::Bounty {
+            src: 0,
+            gold: 240 + 20 + 150
+        }));
+        assert!(has(Cue::MultiKill { killer: 0, n: 2 }));
+        assert!(has(Cue::MultiKill { killer: 0, n: 3 }));
+        assert!(has(Cue::Streak { killer: 0, n: 3 }));
+        assert!(has(Cue::Death { unit: 7, killer: 0 }));
+        assert_eq!(
+            cs.iter()
+                .filter(|c| matches!(c, Cue::FirstBlood { .. }))
+                .count(),
+            1
+        );
+        // a kill outside the window starts a new chain
+        g.time += MULTI_KILL_WINDOW + 1.;
+        g.damage(0, 8, 1e5, true);
+        assert!(!cues(&g).contains(&Cue::MultiKill { killer: 0, n: 4 }));
+        assert!(cues(&g).contains(&Cue::Streak { killer: 0, n: 4 }));
+        // ending a 4-kill streak pays a bonus; the victim loses unreliable gold
+        g.units[0].gold = 100;
+        g.damage(9, 0, 1e5, true);
+        assert!(cues(&g).contains(&Cue::Bounty {
+            src: 9,
+            gold: 240 + 20 + 120
+        }));
+        assert_eq!(g.units[0].gold, 70);
+        assert_eq!(g.inner.ex[0].streak, 0);
+        // towers: under attack (throttled), fall, victory
+        let tower = tower_index(1, 0, 0);
+        let before = g.inner.cue_seq;
+        g.damage(1, tower, 10., false);
+        g.damage(1, tower, 10., false);
+        let alarms = |g: &Game, since| {
+            g.cues_since(since)
+                .filter(|c| c.cue == Cue::TowerUnderAttack { team: 1 })
+                .count()
+        };
+        assert_eq!(alarms(&g, before), 1);
+        g.time += TOWER_ALARM_PERIOD;
+        g.damage(1, tower, 10., false);
+        assert_eq!(alarms(&g, before), 2);
+        g.damage(1, tower, 1e5, false);
+        assert!(cues(&g).contains(&Cue::TowerFall { team: 1 }));
+        assert!(cues(&g).contains(&Cue::Bounty { src: 1, gold: 250 }));
+        g.units[core_index(1)].hp = 1.;
+        for l in 0..3 {
+            for t in 0..2 {
+                g.units[tower_index(1, l, t)].hp = 0.;
+            }
+        }
+        g.damage(1, core_index(1), 10., false);
+        assert!(cues(&g).contains(&Cue::Victory { team: 0 }));
+    }
+
+    #[test]
+    fn units_do_not_stack() {
+        let mut g = quiet(0);
+        let p = vec2(2600., 2600.);
+        let pack: Vec<usize> = (0..6)
+            .map(|k| {
+                let kind = if k < 4 { Kind::Melee } else { Kind::Ranged };
+                let c = creep(&mut g, 0, kind, p);
+                g.inner.ex[c].stun = 1e6;
+                c
+            })
+            .collect();
+        steps(&mut g, 1.);
+        for (n, &a) in pack.iter().enumerate() {
+            for &b in &pack[n + 1..] {
+                let min = body(g.units[a].kind).0 + body(g.units[b].kind).0;
+                let d = g.units[a].pos.distance(g.units[b].pos);
+                assert!(d > 0.9 * min, "creeps {a} and {b} overlap: {d:.1}");
+            }
+        }
+        // heroes are pushed out of structures and never move them
+        let tower = tower_index(0, 1, 0);
+        let tp = g.units[tower].pos;
+        g.units[0].pos = tp + vec2(5., 0.);
+        g.inner.ex[0].order = Order::Hold;
+        steps(&mut g, 1.);
+        assert_eq!(g.units[tower].pos, tp);
+        assert!(g.units[0].pos.distance(tp) > 0.9 * (44. + 24.));
+    }
+
+    #[test]
+    fn death_costs_gold_and_respawn_grows_with_level() {
+        let mut g = quiet(0);
+        g.units[5].gold = 1000;
+        g.damage(0, 5, 1e5, true);
+        let low = g.units[5].respawn;
+        assert_eq!(g.units[5].gold, 1000 - 30);
+        g.units[6].level = 10;
+        g.units[6].gold = 50;
+        g.damage(0, 6, 1e5, true);
+        assert!(g.units[6].respawn > low + 10.);
+        assert_eq!(g.units[6].gold, 0, "gold never goes negative");
+        // passive income keeps flowing while dead
+        let gold = g.units[6].gold;
+        steps(&mut g, 4.);
+        assert!(g.units[6].gold >= gold + 9);
     }
 
     #[test]
@@ -1473,6 +2615,7 @@ mod tests {
                 assert!(g.cast(slot, tp), "hero {hero} slot {slot} failed");
                 assert!(g.units[0].mana < mana && g.units[0].cd[slot] > 0.);
                 assert!(!g.cast(slot, tp), "cooldown not enforced");
+                assert!(cues(&g).contains(&Cue::Cast { src: 0, slot }));
                 for _ in 0..12 {
                     g.step(0.1);
                 }
@@ -1487,6 +2630,7 @@ mod tests {
             // R is locked before level 6
             let mut g = Game::with_seed(hero, 1);
             g.units[0].mana = 1000.;
+            assert!(!g.learn(3));
             assert!(!g.cast(3, vec2(500., 500.)));
         }
     }
@@ -1522,6 +2666,8 @@ mod tests {
     fn hero_death_and_respawn() {
         let (mut g, e) = duel(0);
         g.units[e].hp = 1.;
+        // a 1 hp bot would flee; hold it still so the kill is deterministic
+        g.inner.ex[e].stun = 2.;
         g.units[0].pos = g.units[e].pos - vec2(300., 0.);
         g.order(g.units[e].pos, false);
         for _ in 0..10 {
@@ -1535,5 +2681,6 @@ mod tests {
             g.step(0.1);
         }
         assert!(g.units[e].hp > 0.);
+        assert!(cues(&g).contains(&Cue::Respawn { unit: e }) || g.units[e].deaths > 1);
     }
 }

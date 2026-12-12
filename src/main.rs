@@ -231,6 +231,29 @@ impl Match {
                 }
             }
         }
+        // Ctrl + Q W E R (or a click on a "+" badge) spends a skill point.
+        let ctrl = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
+        for (i, key) in KEYS.iter().enumerate() {
+            let click = left && hud::learn_badge(i).contains(m) && self.g.can_learn(0, i);
+            if (ctrl && is_key_pressed(*key)) || click {
+                let rank = self.g.rank(0, i);
+                if self.g.learn(i) {
+                    a.ui("ui_click");
+                    self.toast(&format!(
+                        "{}    •    Rank {}",
+                        SPELLS[self.hero][i].0,
+                        rank + 1
+                    ));
+                } else if self.g.skill_points(0) == 0 {
+                    self.toast("No skill points    •    Level up to earn one");
+                } else if rank >= sim::MAX_RANK[i] {
+                    self.toast("Already at max rank");
+                } else {
+                    let need = Game::rank_level(i, rank);
+                    self.toast(&format!("Rank {} needs level {need}", rank + 1));
+                }
+            }
+        }
         if is_key_pressed(KeyCode::H) {
             self.g.inner.ex[0].order = sim::Order::Move(sim::fountain(0));
             self.g.inner.ex[0].target = None;
@@ -258,7 +281,7 @@ impl Match {
                 self.g.stop();
             }
             for (i, key) in KEYS.iter().enumerate() {
-                if is_key_pressed(*key) {
+                if is_key_pressed(*key) && !ctrl {
                     if !self.g.cast(i, target) {
                         a.ui("error");
                         let u = &self.g.units[0];
@@ -266,6 +289,8 @@ impl Match {
                             "Respawning"
                         } else if i == 3 && u.level < 6 {
                             "Ultimate unlocks at level 6"
+                        } else if self.g.rank(0, i) == 0 {
+                            "Not learned yet    •    Ctrl + key to learn"
                         } else if u.cd[i] > 0. {
                             "On cooldown"
                         } else if u.mana < SPELLS[self.hero][i].2 {
@@ -598,7 +623,8 @@ async fn main() {
                 let s = game.as_mut().unwrap();
                 s.g.inner.autopilot = true;
                 s.g.inner.practice = false;
-                for _ in 0..36000 {
+                // matches run 12 to 25 minutes; allow up to 30
+                for _ in 0..54000 {
                     if s.g.winner.is_some() {
                         break;
                     }

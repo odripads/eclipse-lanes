@@ -2,6 +2,15 @@ use super::*;
 pub fn row(i: usize) -> Rect {
     Rect::new(1000., 195. + i as f32 * 76., 410., 69.)
 }
+/// Ability box for slot `i` (Q W E R).
+pub fn ability(i: usize) -> Rect {
+    Rect::new(596. + 141. * i as f32, 789., 132., 86.)
+}
+/// "+" learn badge on the top right of ability box `i`; clicking it spends a point.
+pub fn learn_badge(i: usize) -> Rect {
+    let r = ability(i);
+    Rect::new(r.right() - 30., r.y - 14., 26., 26.)
+}
 fn clock(t: f32) -> String {
     format!("{:02}:{:02}", t as i32 / 60, t as i32 % 60)
 }
@@ -90,7 +99,10 @@ impl Match {
         ui.button(PAUSE, "Esc   II", false);
         panel(Rect::new(15., 15., 275., 45.), INK, SOFT.with_alpha(0.4));
         ui.mid(
-            &format!("{} / {}    •    {} CS    •    Tab", u.kills, u.deaths, u.cs),
+            &format!(
+                "{} / {}    •    {} / {} CS    •    Tab",
+                u.kills, u.deaths, u.cs, g.inner.ex[0].denies
+            ),
             152.,
             45.,
             19.,
@@ -140,27 +152,70 @@ impl Match {
                 WHITE,
             );
         }
+        let points = g.skill_points(0);
+        if points > 0 {
+            panel(Rect::new(690., 742., 370., 29.), INK, GOLD.with_alpha(0.5));
+            ui.mid(
+                &format!(
+                    "{points} skill point{}    •    Ctrl + Q W E R or click +",
+                    if points > 1 { "s" } else { "" }
+                ),
+                875.,
+                763.,
+                17.,
+                GOLD,
+            );
+        }
         for (i, (name, desc, cost, cd)) in SPELLS[self.hero].iter().enumerate() {
-            let r = Rect::new(596. + 141. * i as f32, 789., 132., 86.);
-            let locked = i == 3 && u.level < 6;
-            let ready = u.cd[i] <= 0. && !locked && u.mana >= *cost;
+            let r = ability(i);
+            let rank = g.rank(0, i);
+            let learnable = g.can_learn(0, i);
+            let ready = u.cd[i] <= 0. && rank > 0 && u.mana >= *cost;
             let c = if ready { ACC[self.hero] } else { SOFT };
             panel(r, Color::from_hex(0x182838), c.with_alpha(0.6));
             ui.text(["Q", "W", "E", "R"][i], r.x + 9., 813., 18., c);
             ui.text(&format!("{cost:.0}"), r.x + 94., 813., 15., SKYBLUE);
             let x = r.center().x;
-            if locked {
-                ui.mid("Lv 6", x, 836., 18., SOFT);
+            if rank == 0 {
+                let need = Game::rank_level(i, 0);
+                let label = if learnable {
+                    "Learn".to_string()
+                } else if u.level < need {
+                    format!("Lv {need}")
+                } else {
+                    "Not learned".to_string()
+                };
+                ui.mid(&label, x, 836., 18., if learnable { GOLD } else { SOFT });
             } else if u.cd[i] > 0. {
                 ui.mid(&format!("{:.1}", u.cd[i]), x, 833., 23., LIGHT);
             } else {
                 rune(vec2(x, 819.), i, c);
             }
             ui.fit(name, x, 863., 18., c, 120.);
+            // rank pips under the box
+            let max = sim::MAX_RANK[i];
+            for k in 0..max {
+                let px = x + (k as f32 - (max as f32 - 1.) / 2.) * 19.;
+                let pip = Rect::new(px - 7., 877., 14., 5.);
+                if k < rank {
+                    draw_rectangle(pip.x, pip.y, pip.w, pip.h, ACC[self.hero]);
+                } else {
+                    draw_rectangle(pip.x, pip.y, pip.w, pip.h, INK);
+                    draw_rectangle_lines(pip.x, pip.y, pip.w, pip.h, 1., SOFT.with_alpha(0.7));
+                }
+            }
+            if learnable {
+                let b = learn_badge(i);
+                let pulse = 0.75 + 0.25 * (g.time * 5.).sin();
+                panel(b, GOLD.with_alpha(pulse), LIGHT);
+                ui.mid("+", b.center().x, b.y + 21., 26., INK);
+            }
             if r.contains(m) {
                 panel(Rect::new(403., 671., 745., 94.), INK, GOLD);
                 ui.mid(
-                    &format!("{name}    /    {cost:.0} mana    /    {cd:.1}s cooldown"),
+                    &format!(
+                        "{name}    /    Rank {rank} of {max}    /    {cost:.0} mana    /    {cd:.1}s cooldown"
+                    ),
                     775.,
                     705.,
                     21.,
@@ -390,7 +445,7 @@ impl Match {
             for (j, (k, v)) in [
                 ("Click or right-click", "Move or focus an enemy"),
                 ("A   /   S", "Attack-move to cursor   /   Stop"),
-                ("Q W E R", "Cast toward cursor. R unlocks at level 6"),
+                ("Q W E R", "Cast toward cursor   •   Ctrl + key to learn"),
                 ("B  /  H  /  Tab", "Shop  /  Walk home  /  Hold for scores"),
                 ("Arrows   /   Space", "Pan camera   /   Follow hero"),
                 ("Shift + drag", "Move the camera freely"),
