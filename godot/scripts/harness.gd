@@ -193,24 +193,30 @@ func _shoot() -> void:
 	# the stone mid bridge at ~1:50, beside the 2D client's docs/shots/2d-midbridge.png
 	var mb := MapGen.bridges()
 	var mid := Vector2(mb[2], mb[3])
+	var sides := [0, 0]
 	var near := func(bb: Battle) -> Array:
 		var out := []
+		sides[0] = 0
+		sides[1] = 0
 		for i in bb.cur.size() / Defs.U_STRIDE:
 			var o := i * Defs.U_STRIDE
-			if bb.cur[o + Defs.U_HP] > 0.0 and int(bb.cur[o + Defs.U_KIND]) < Defs.K_TOWER and _pos(bb, i).distance_to(mid) < 700.0:
+			if bb.cur[o + Defs.U_HP] > 0.0 and int(bb.cur[o + Defs.U_KIND]) < Defs.K_TOWER and _pos(bb, i).distance_to(mid) < 650.0:
 				out.append(_pos(bb, i))
+				sides[int(bb.cur[o + Defs.U_TEAM])] += 1
 		return out
 	_advance(b, maxi(0, int((100.0 - b.bridge.time()) * 30.0)))
-	_until(b, func(bb): return (near.call(bb) as Array).size() >= 6, 220.0, 6)
+	# a clash on the bridge: both waves (and ideally a hero) at it
+	if not _until(b, func(bb): return (near.call(bb) as Array).size() >= 8 and mini(sides[0], sides[1]) >= 3, 260.0, 3):
+		_until(b, func(bb): return (near.call(bb) as Array).size() >= 6, 320.0, 6)
 	var group: Array = near.call(b)
 	var bc := mid
 	if not group.is_empty():
 		var sum := Vector2.ZERO
 		for p: Vector2 in group:
 			sum += p
-		bc = mid.lerp(sum / group.size(), 0.6)
-	_look(b, bc, 1.0)
-	await _wait(1.5)
+		bc = mid.lerp(sum / group.size(), 0.7)
+	_look(b, bc, 0.9)
+	await _wait(1.2)
 	await _snap("10_midbridge")
 	# tower dive
 	if _until(b, func(bb): return _tower_on_hero(bb) >= 0, 900.0, 6):

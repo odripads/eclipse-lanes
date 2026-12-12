@@ -57,7 +57,7 @@ the aim indicator can highlight the unit a unit-target cast would hit.
 
 ## Quality presets
 
-- **balanced** (default): 3D rendered at 0.8 scale and upscaled with MetalFX spatial on
+- **balanced** (default): 3D rendered at 0.75 scale and upscaled with MetalFX spatial on
   Metal (FSR elsewhere), FXAA, 2k soft-low sun shadows, no SSAO, no water refraction.
   Built for 60 fps at 1080p on an M2 Air.
 - **high**: native resolution, 2x MSAA, SSAO, 4k soft-medium shadows, water refraction.
@@ -106,7 +106,36 @@ spawned, models instantiated, pipeline compiles, script time per section).
 
 ## Performance
 
-PERF_PLACEHOLDER
+Measured on the M2 Air at 1920x1080, balanced preset, with vsync off so frame times are
+real. Every run happened while three forge model bakes were running on the same laptop
+(about 6 of 8 cores busy). The raw files are in `perf/`.
+
+Frame times over a 3-minute real-time autopilot match, then 30 s of the first teamfight:
+
+| Run | Load avg | p50 | p99 | max | > 33 ms | > 20 ms | avg fps |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `perf/before`: no pooling, no warm-up | 7.4 to 2.3 | 15.6 | 17.0 | 307.8 | 4 | 27 | 63.5 |
+| `perf/after`: pools + loading warm-up | 4.0 to 2.8 | 14.3 | 17.1 | 38.8 | 1 | 22 | 68.6 |
+| `perf/premerge`: final code, 4 forge models | 18 to 6 | 13.5 | 15.2 | 26.9 | 0 | 5 | 73.4 |
+| same run, teamfight (9:36) | | 14.5 | 16.4 | 17.3 | 0 | 0 | 68.7 |
+| `perf/final`: 13 forge models, 0.75 scale | 8.4 to 9.0 | 14.7 | 17.5 | 65.4 | 8 | 64 | 68.2 |
+| same run, teamfight (9:36) | | 14.9 | 17.3 | 28.5 | 0 | 3 | 66.6 |
+
+In the "before" run, the long frames came from the client itself: a creep wave building
+30 models in one frame (31 ms), and first-use pipeline compiles (35, 37 and 294 ms).
+Its 308 ms maximum was an OS stall.
+Since the fixes, no long frame coincides with client work: no views spawned, no model
+built, no pipeline compiled, at most one sim tick, and about 4 ms of script. In the
+`perf/final` run the long frames cluster in two windows (1:31-1:46 and 2:10-2:24). In
+several of them the GPU time of an unchanged scene doubles (14 ms to 30 ms) while the
+forge bakes render on the same GPU. Without those bakes (the `premerge` run had fewer
+running) the same build has no frame over 33 ms.
+
+Steady-state fps (`perf/final/fps.log`): midlane fight 92.4 fps (GPU 10.2 ms, 1% low
+86.6); teamfight 70.6 fps (GPU 13.7 ms, 1% low 61.4). Script time per frame: battle
+1.4 ms, health bars 0.3 ms, HUD 1.8 ms. The attack animation lands within 13 ms of the
+sim's hit on average (36 ms at worst). The loading phase takes 0.3-0.9 s depending on
+load.
 
 Hitch fixes:
 

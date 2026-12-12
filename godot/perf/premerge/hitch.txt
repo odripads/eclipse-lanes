@@ -1,0 +1,14 @@
+HITCH match: 13208 frames over 180 s (game 00:00-03:00), 1920x1080, quality balanced
+HITCH match frame ms: p50 13.5  p90 14.4  p99 15.2  max 26.9  avg fps 73.4
+HITCH match frames over 33 ms: 0, over 20 ms: 5
+HITCH match spike causes (frames over 25 ms, tags overlap): other (render/OS) 2
+HITCH teamfight: 2060 frames over 30 s (game 09:36-10:06), 1920x1080, quality balanced
+HITCH teamfight frame ms: p50 14.5  p90 15.3  p99 16.4  max 17.3  avg fps 68.7
+HITCH teamfight frames over 33 ms: 0, over 20 ms: 0
+HITCH teamfight spike causes (frames over 25 ms, tags overlap): none
+
+frame, game clock, frame time, process and render CPU of the previous frame, GPU, sim ticks, views spawned, models instantiated, cues, node delta, pipeline compiles | script ms by section (>= 1 ms)
+-- match
+  1190  00:16    26.9 ms  process  18.7  render-cpu   1.1  gpu  21.6  draws  778  prims 2294k  ticks 0  views  0  models  0  cues   0  nodes   +0  pipelines +0  | units 1.1, hud 1.6
+  1230  00:16    25.0 ms  process  18.7  render-cpu   0.8  gpu  18.1  draws  778  prims 2294k  ticks 0  views  0  models  0  cues   0  nodes   +0  pipelines +0  | hud 1.1
+-- teamfight

@@ -91,7 +91,7 @@ func set_quality(q: String) -> void:
 	var metal := RenderingServer.get_current_rendering_driver_name() == "metal"
 	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR if high else (
 		Viewport.SCALING_3D_MODE_METALFX_SPATIAL if metal else Viewport.SCALING_3D_MODE_FSR)
-	vp.scaling_3d_scale = 1.0 if high else 0.8
+	vp.scaling_3d_scale = 1.0 if high else 0.75
 	env.environment.ssao_enabled = high
 	RenderingServer.directional_shadow_atlas_set_size(4096 if high else 2048, true)
 	RenderingServer.directional_soft_shadow_filter_set_quality(
