@@ -465,7 +465,7 @@ ModelMesh buildMesh(const Asset& a, int threads) {
     std::vector<Raw> raws(NC);
     std::vector<std::unique_ptr<Decimator>> dec(NC);
     // extraction + first simplification to a small geometric error (decides each chunk's share)
-    const double e0 = (double)(h * 0.12f) * (h * 0.12f);
+    const double e0 = (double)(h * a.meshErr) * (h * a.meshErr);
     parallelFor(NC, threads, [&](int i) {
         Chunk& c = mm.chunks[i];
         v3 lo(1e9f), hi(-1e9f);

@@ -170,6 +170,16 @@ fn with_atlas<R>(name: &str, f: impl FnOnce(&Atlas) -> R) -> Option<R> {
     })
 }
 
+/// Decode every embedded atlas (and the legacy hero sheets) up front. Loading lazily meant
+/// multi-megabyte PNG decodes and texture uploads in the middle of a match frame: a visible
+/// hitch, and on that frame the UI text rendered as black boxes.
+pub fn preload() {
+    for e in EMBEDDED {
+        with_atlas(e.0, |_| ());
+    }
+    LEGACY.with(|_| ());
+}
+
 pub fn has(name: &str) -> bool {
     EMBEDDED.iter().any(|e| e.0 == name)
 }
@@ -216,6 +226,16 @@ fn track(u: &Unit) -> (bool, f32, Option<f32>) {
 
 /// On-screen size multiplier per unit kind. Classic lane combat reads best when a hero stands
 /// about a third of a ranged attack tall, and creeps a little smaller.
+/// Forge atlases already carry each character's true height (Grothak 2.6 m, a creep 1.4 m),
+/// so they need less boost than the small legacy sheets.
+fn forge_scale(kind: Kind) -> f32 {
+    match kind {
+        Kind::Hero(_) => 1.3,
+        Kind::Melee | Kind::Ranged => 1.15,
+        Kind::Tower | Kind::Core => 1.,
+    }
+}
+
 pub fn visual_scale(kind: Kind) -> f32 {
     match kind {
         Kind::Hero(_) => 1.6,
@@ -283,7 +303,7 @@ pub fn unit(u: &Unit, time: f32, attack: f32, release: f32, cast: f32) -> bool {
     if dead.is_some_and(|t| t > 2.5) && !structure {
         return true;
     }
-    let vs = visual_scale(u.kind);
+    let vs = forge_scale(u.kind);
     with_atlas(&name, |a| {
         let pick = |n: &str| a.anims.get(n).or_else(|| a.anims.get("idle"));
         let frame = if let Some(t) = dead {
