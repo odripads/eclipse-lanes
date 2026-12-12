@@ -4,8 +4,8 @@
     {"name": "idle", "duration": 1, "loop": true, "release": null, "sprite_frames": 1, "sprite_fps": 1}
   ],
   "height": 0.85,
-  "scale": 0.8442059,
-  "triangles": 1030,
+  "scale": 0.8322192,
+  "triangles": 822,
   "bones": 1,
   "materials": ["body", "team"],
   "team_default": [0.1843137, 0.3333333, 0.7215686]

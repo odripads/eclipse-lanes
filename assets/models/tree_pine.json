@@ -3,10 +3,10 @@
   "clips": [
     {"name": "idle", "duration": 2, "loop": true, "release": null, "sprite_frames": 16, "sprite_fps": 8}
   ],
-  "height": 5.599999,
-  "scale": 1.108943,
-  "triangles": 2402,
-  "bones": 3,
+  "height": 5.6,
+  "scale": 1.08594,
+  "triangles": 2586,
+  "bones": 13,
   "materials": ["body", "team"],
   "team_default": [0.1843137, 0.3333333, 0.7215686]
 }
