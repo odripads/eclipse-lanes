@@ -1,0 +1,25 @@
+[package]
+name = "eclipse-godot"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "GDExtension bridge: drives the eclipse_lanes simulation from the Godot 3D client"
+publish = false
+
+# Standalone workspace: this crate is built by godot/build.sh, not by the root package.
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+eclipse-lanes = { path = "../.." }
+glam = "0.27"
+godot = "0.5"
+
+[profile.dev]
+opt-level = 1
+
+[profile.release]
+opt-level = 3
+lto = "thin"

@@ -1,0 +1,7 @@
+# Godot cache and build products
+.godot/
+bin/
+rust/target/
+# Copied from ../assets by build.sh
+assets/game/
+*.import.tmp
