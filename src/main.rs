@@ -14,6 +14,33 @@ const STORE: Rect = Rect::new(986., 115., 438., 554.);
 const BAG: Rect = Rect::new(1188., 796., 235., 80.);
 const PAUSE: Rect = Rect::new(1300., 15., 123., 45.);
 const KEYS: [KeyCode; 4] = [KeyCode::Q, KeyCode::W, KeyCode::E, KeyCode::R];
+// Macroquad flips the Y scale internally for window cameras. Positive zoom
+// keeps the origin at the top left, matching mouse and minimap coordinates.
+fn view_camera(r: Rect) -> Camera2D {
+    Camera2D {
+        target: r.center(),
+        zoom: vec2(2. / r.w, 2. / r.h),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn window_camera_matches_pointer_coordinates() {
+    use macroquad::camera::Camera;
+    for rect in [
+        Rect::new(0., 0., 1440., 900.),
+        Rect::new(480., 640., 1080., 675.),
+    ] {
+        let matrix = view_camera(rect).matrix();
+        for (x, y) in [(0., 0.), (1., 1.), (0.2, 0.8)] {
+            let world = rect.point() + rect.size() * vec2(x, y);
+            let clip = matrix.transform_point3(world.extend(0.));
+            assert!((clip.x - (2. * x - 1.)).abs() < 0.0001);
+            assert!((clip.y - (1. - 2. * y)).abs() < 0.0001);
+        }
+    }
+}
+
 fn config() -> Conf {
     Conf {
         window_title: "Eclipse • The Sundered Vale".into(),
@@ -63,7 +90,7 @@ impl Match {
     }
     fn camera(&self) -> Camera2D {
         let dim = vec2(1440., 900.) * self.zoom;
-        Camera2D::from_display_rect(Rect::new(
+        view_camera(Rect::new(
             self.cam.x - dim.x / 2.,
             self.cam.y - dim.y / 2.,
             dim.x,
@@ -351,7 +378,7 @@ async fn main() {
     let mut a = sound::Audio::new().await;
     let mut hero = 0usize;
     let mut game: Option<Match> = None;
-    let screen = Camera2D::from_display_rect(Rect::new(0., 0., 1440., 900.));
+    let screen = view_camera(Rect::new(0., 0., 1440., 900.));
     let smoke = std::env::var_os("ECLIPSE_SMOKE").is_some();
     let mut frame = 0;
     let mut fullscreen = false;

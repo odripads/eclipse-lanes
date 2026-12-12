@@ -20,7 +20,7 @@ cargo run --release --locked
 
 The tests run without a window. For balance work, compare several seeds using `Game::with_seed` with `game.inner.autopilot = true`. Include match lengths, scores and win counts in the pull request. A single seed can be misleading.
 
-On a Mac with a display, `ECLIPSE_SMOKE=1 cargo run --release --locked` opens a short automated match and writes six framebuffer captures to the system temporary directory as `vale-*.png`. Flip the captures vertically on macOS with `sips -f vertical` for review. Test normal input separately, including trackpad clicks, minimap navigation, pause and rematch.
+On a Mac with a display, `ECLIPSE_SMOKE=1 cargo run --release --locked` opens a short automated match and writes six framebuffer captures to the system temporary directory as `vale-*.png`. Review the captures directly. The title must appear above the champion cards, and the minimap must sit at the bottom left. Test normal input separately, including trackpad clicks, minimap navigation, pause and rematch.
 
 ## Good starting points
 
