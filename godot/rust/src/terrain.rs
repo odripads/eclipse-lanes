@@ -310,8 +310,9 @@ impl MapGen {
             let rot = hash(ki, 3, 16) * tau;
             match kind {
                 0..=2 => {
-                    // oak: broadleaf, pine: conifer, alder: tall poplar
-                    let variant = [0., 1., 2.][kind as usize];
+                    // oak: broadleaf, pine: conifer (3: a 2D-layout pine, which the client
+                    // may draw with the detailed forge model), alder: tall poplar
+                    let variant = [0., 3., 2.][kind as usize];
                     Self::push_inst(&mut self.trees, p, y, scale / 52., rot, variant);
                 }
                 3 => {
@@ -324,7 +325,7 @@ impl MapGen {
         // 2. thicken the 2D groves into WC3-style forest walls (only where 2D has trees),
         //    and forest the hills beyond the map edge where the 2D client draws nothing
         let groves = Groves::new();
-        let step = 62.;
+        let step = 70.;
         let cells = (s / step) as i32;
         for gy in 0..cells {
             for gx in 0..cells {
@@ -349,7 +350,8 @@ impl MapGen {
                 } else if lane_d < 260. || base_distance(p) < 700. {
                     continue;
                 }
-                if structures.iter().any(|t| t.distance(p) < 260.) || hash(gx, gy, 13) < 0.12 {
+                let thin = if inside { 0.3 } else { 0.12 };
+                if structures.iter().any(|t| t.distance(p) < 260.) || hash(gx, gy, 13) < thin {
                     continue;
                 }
                 let y = self.h_at(p);
@@ -391,9 +393,10 @@ impl MapGen {
                     continue;
                 }
                 let y = self.h_at(p);
-                let big = cliff > 0.3;
+                // river banks keep small stones; the big boulders sit on cliffs
+                let big = cliff > 0.3 && river_d > 210.;
                 let scale = if big {
-                    0.9 + 1.1 * hash(gx, gy, 24)
+                    0.7 + 0.8 * hash(gx, gy, 24)
                 } else {
                     0.35 + 0.5 * hash(gx, gy, 24) * hash(gx, gy, 25)
                 };
@@ -635,7 +638,8 @@ impl MapGen {
     }
 
     /// Instances, 6 floats each: x, y, z (metres), scale, rotation, variant.
-    /// `kind` is "trees", "rocks", "shrubs", "grass" or "flowers".
+    /// `kind` is "trees", "rocks", "shrubs", "grass" or "flowers". Tree variants: 0 broadleaf,
+    /// 1 pine, 2 poplar, 3 a pine of the 2D layout (rather than forest filler).
     #[func]
     fn scatter(&self, kind: GString) -> PackedFloat32Array {
         let v = match kind.to_string().as_str() {

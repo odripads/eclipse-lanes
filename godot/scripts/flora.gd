@@ -173,6 +173,40 @@ static func poplar(seed: int) -> ArrayMesh:
 	st.index()
 	return st.commit()
 
+## A low leafy shrub about 1 m across; `berries` dots it with fruit.
+static func bush(seed: int, berries := false) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var ico := _ico(1)
+	var dark := Color(0.05, 0.14, 0.06)
+	var mid := Color(0.16, 0.36, 0.1)
+	var light := Color(0.46, 0.6, 0.18)
+	var center := Vector3(0, 0.35, 0)
+	var n := 4 + int(_hash(seed, 3) * 3)
+	_puff(st, ico, Vector3(0, 0.42, 0), Vector3(0.55, 0.42, 0.55), center, 0.95, -0.05, dark, mid, light, seed)
+	for k in n:
+		var a := TAU * k / n + _hash(seed, k + 10) * 0.8
+		var rr := 0.32 + 0.18 * _hash(seed, k + 20)
+		var s := 0.3 + 0.16 * _hash(seed, k + 40)
+		_puff(st, ico, Vector3(cos(a) * rr, 0.22 + 0.15 * _hash(seed, k + 30), sin(a) * rr), Vector3(s, s * 0.8, s),
+			center, 0.95, -0.05, dark, mid, light, seed + k + 1)
+	if berries:
+		var fruit := Color(0.75, 0.12, 0.16) if seed % 2 == 0 else Color(0.35, 0.3, 0.85)
+		for k in 9:
+			var a := TAU * _hash(seed, k + 60)
+			var y := 0.3 + 0.45 * _hash(seed, k + 70)
+			var rr := 0.58 * sqrt(maxf(0.15, 1.0 - pow((y - 0.4) / 0.55, 2.0)))
+			var c := Vector3(cos(a) * rr, y, sin(a) * rr)
+			var o := c.normalized()
+			for f in 4:
+				var b0 := TAU * f / 4.0
+				var b1 := TAU * (f + 1) / 4.0
+				var p0 := c + Vector3(cos(b0), 0, sin(b0)) * 0.05
+				var p1 := c + Vector3(cos(b1), 0, sin(b1)) * 0.05
+				_tri(st, p0, c + Vector3(0, 0.05, 0) + o * 0.03, p1, o, Vector3.UP, o, fruit, fruit.lightened(0.4), fruit, o + Vector3.UP)
+	st.index()
+	return st.commit()
+
 static func boulder(seed: int) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)

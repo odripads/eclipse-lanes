@@ -7,9 +7,9 @@ const S := Defs.S
 ## Visual layer that decals (rings, AoE indicators) project onto: terrain only.
 const DECAL_LAYER := 2
 const CHUNKS := 8
-## Trees are authored about 6 m across; the battlefield reads best (and lanes stay open,
-## as in classic RTS maps) at roughly 60% of that.
-const TREE_SCALE := 0.6
+## Trees are authored about 6 m across; the battlefield reads best (lanes and units stay in
+## view under the 57° camera, as in classic RTS maps) at under half of that.
+const TREE_SCALE := 0.46
 
 var mg: MapGen
 var terrain: MeshInstance3D
@@ -22,6 +22,9 @@ var size_m: float
 var _noise_tex: ImageTexture
 ## Top-down render of the playable map (made once by render_minimap).
 var minimap: Texture2D
+## Shrine pieces that float and turn: [node, base height, phase].
+var _floaters: Array = []
+var _clock := 0.0
 
 func build() -> void:
 	mg = MapGen.new()
@@ -34,8 +37,10 @@ func build() -> void:
 	_build_water()
 	_build_trees()
 	_build_rocks()
+	_build_shrubs()
 	_build_grass()
 	_build_bases()
+	_build_landmarks()
 
 ## Render the battlefield straight down with an orthographic camera into a texture for the
 ## minimap (no fog, no units: call before any match spawns them).
@@ -71,8 +76,10 @@ func render_minimap(px := 600) -> void:
 		minimap = ImageTexture.create_from_image(img)
 	vp.queue_free()
 
-## Graphics presets. "balanced" holds 60 fps at 1080p on an M2 MacBook Air in fights;
-## "high" adds MSAA, SSAO, sharper shadows and refracting water.
+## Graphics presets. "balanced" holds 60 fps at 1080p on an M2 MacBook Air in fights with
+## headroom to spare (3D at 80% resolution, upscaled by MetalFX on Metal or FSR elsewhere;
+## the HUD stays native), so a busy frame does not miss vsync; "high" renders 3D at full
+## resolution and adds MSAA, SSAO, sharper shadows and refracting water.
 var quality := "balanced"
 
 func set_quality(q: String) -> void:
@@ -81,6 +88,10 @@ func set_quality(q: String) -> void:
 	var vp := get_viewport()
 	vp.msaa_3d = Viewport.MSAA_2X if high else Viewport.MSAA_DISABLED
 	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if high else Viewport.SCREEN_SPACE_AA_FXAA
+	var metal := RenderingServer.get_current_rendering_driver_name() == "metal"
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR if high else (
+		Viewport.SCALING_3D_MODE_METALFX_SPATIAL if metal else Viewport.SCALING_3D_MODE_FSR)
+	vp.scaling_3d_scale = 1.0 if high else 0.8
 	env.environment.ssao_enabled = high
 	RenderingServer.directional_shadow_atlas_set_size(4096 if high else 2048, true)
 	RenderingServer.directional_soft_shadow_filter_set_quality(
@@ -132,8 +143,12 @@ func _chunk_of(x: float, z: float) -> int:
 
 ## Spread instances (x, y, z, scale, rot, variant per 6 floats) over a chunk grid of
 ## MultiMeshInstance3D nodes so cameras and shadow cascades cull most of them.
+## `mat` overrides every mesh's material except the meshes listed in `own_material`, which
+## keep their surface materials (forge models). Meshes with an entry in `shadow_proxy`
+## cast no shadow themselves; the proxy mesh (light, similar silhouette) casts it instead.
 func _multimesh(data: PackedFloat32Array, meshes: Array, mat: Material, shadows: bool,
-		variant_of: Callable, xform_of: Callable, custom := false, vis_end := 0.0) -> void:
+		variant_of: Callable, xform_of: Callable, custom := false, vis_end := 0.0, own_material := [],
+		shadow_proxy := {}) -> void:
 	var buckets := {}
 	var n := data.size() / 6
 	for i in n:
@@ -157,13 +172,28 @@ func _multimesh(data: PackedFloat32Array, meshes: Array, mat: Material, shadows:
 				mm.set_instance_custom_data(k, Color(Flora._hash(ids[k], 77), 0, 0, 0))
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
-		mmi.material_override = mat
+		if not own_material.has(key % 16):
+			mmi.material_override = mat
+
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if vis_end > 0.0:
 			mmi.visibility_range_end = vis_end
 			mmi.visibility_range_end_margin = 6.0
 			mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		add_child(mmi)
+		if shadows and shadow_proxy.has(key % 16):
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var proxy := MultiMeshInstance3D.new()
+			var pm := MultiMesh.new()
+			pm.transform_format = MultiMesh.TRANSFORM_3D
+			pm.mesh = shadow_proxy[key % 16]
+			pm.instance_count = mm.instance_count
+			for k in mm.instance_count:
+				pm.set_instance_transform(k, mm.get_instance_transform(k))
+			proxy.multimesh = pm
+			proxy.material_override = mat
+			proxy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			add_child(proxy)
 
 func _std_xform(d: PackedFloat32Array, b: int) -> Transform3D:
 	var s := d[b + 3]
@@ -288,14 +318,47 @@ func _build_water() -> void:
 
 # ------------------------------------------------------------------ flora
 
+## Forge tree model (assets/models/tree_pine.glb) if present: its mesh in rest pose, with
+## its own baked material. It is detailed (2.4k triangles), so only the pines the 2D layout
+## places use it; forest filler and the rim forest keep the light procedural pine.
+func _forge_mesh(name: String) -> Mesh:
+	if not Models.is_forge(name):
+		return null
+	var scene: PackedScene = load(Models.FORGE_DIR + name + ".glb")
+	if scene == null:
+		return null
+	var n := scene.instantiate()
+	var found: Array = n.find_children("*", "MeshInstance3D", true, false)
+	var mesh: Mesh = (found[0] as MeshInstance3D).mesh if not found.is_empty() else null
+	n.free()
+	if mesh == null:
+		return null
+	# the baked forge textures are darker than the painted procedural foliage: lift them so
+	# both read as one forest under the battlefield's sun
+	mesh = mesh.duplicate()
+	for s in mesh.get_surface_count():
+		var m := mesh.surface_get_material(s) as StandardMaterial3D
+		if m:
+			m = m.duplicate()
+			m.albedo_color = Color(1.55, 1.6, 1.4)
+			m.backlight_enabled = true
+			m.backlight = Color(0.25, 0.32, 0.1)
+			mesh.surface_set_material(s, m)
+	return mesh
+
 func _build_trees() -> void:
 	var meshes := [Flora.broadleaf(1), Flora.broadleaf(7), Flora.pine(3), Flora.pine(9), Flora.poplar(5)]
+	var forge_pine := _forge_mesh("tree_pine")
+	if forge_pine:
+		meshes.append(forge_pine)
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/foliage.gdshader")
 	mat.set_shader_parameter("leaf_noise", _noise_texture(128, 0.09, 2, 21))
 	mat.set_shader_parameter("tint", Color(0.78, 0.86, 0.74))
 	var data := mg.scatter("trees")
 	var variant := func(v: float, i: int) -> int:
+		if int(v) == 3:
+			return 5 if forge_pine else 2 + (i % 2)
 		if int(v) == 1:
 			return 2 + (i % 2)
 		if int(v) == 2:
@@ -306,7 +369,7 @@ func _build_trees() -> void:
 		var tall := 0.9 + 0.25 * Flora._hash(b, 5)
 		var basis := Basis(Vector3.UP, d[b + 4]).scaled(Vector3(s, s * tall, s))
 		return Transform3D(basis, Vector3(d[b], d[b + 1] - 0.15, d[b + 2]))
-	_multimesh(data, meshes, mat, true, variant, xform, true)
+	_multimesh(data, meshes, mat, true, variant, xform, true, 0.0, [5], {5: meshes[2]})
 
 func _build_rocks() -> void:
 	var meshes := [Flora.boulder(1), Flora.boulder(4), Flora.boulder(8)]
@@ -317,6 +380,17 @@ func _build_rocks() -> void:
 	_multimesh(data, meshes, mat, true,
 		func(v: float, _i: int) -> int: return int(v) % 3,
 		_std_xform)
+
+func _build_shrubs() -> void:
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/foliage.gdshader")
+	mat.set_shader_parameter("leaf_noise", _noise_texture(128, 0.09, 2, 21))
+	mat.set_shader_parameter("tint", Color(0.82, 0.9, 0.76))
+	mat.set_shader_parameter("sway_from", 0.1)
+	mat.set_shader_parameter("canopy_from", 0.12)
+	_multimesh(mg.scatter("shrubs"), [Flora.bush(2), Flora.bush(5), Flora.bush(8, true), Flora.bush(11, true)], mat, true,
+		func(v: float, _i: int) -> int: return int(v * 4.0) % 4,
+		_std_xform, true, 70.0)
 
 func _build_grass() -> void:
 	var mat := ShaderMaterial.new()
@@ -427,3 +501,36 @@ func _fountain(f: Vector2, team: int) -> void:
 	p.process_material = pm
 	p.draw_pass_1 = Fx.spark_mesh(0.12)
 	root.add_child(p)
+
+# ------------------------------------------------------------------ landmarks
+
+## Bridges, lane shrines and fountain wards from the shared 2D layout (see Landmarks).
+func _build_landmarks() -> void:
+	var dims := MapGen.bridge_dims()
+	var b := MapGen.bridges()
+	for i in b.size() / 2:
+		add_child(Landmarks.bridge(Vector2(b[i * 2], b[i * 2 + 1]), i, dims))
+	var lm := MapGen.landmarks()
+	for i in lm.size() / 4:
+		var p := Vector2(lm[i * 4], lm[i * 4 + 1])
+		var made := Landmarks.shrine(int(lm[i * 4 + 2]), int(lm[i * 4 + 3]), mg.ground(p.x, p.y))
+		var node: Node3D = made[0]
+		node.position.x = p.x * S
+		node.position.z = p.y * S
+		node.rotation.y = Flora._hash(i, 5) * TAU
+		add_child(node)
+		var piece: Node3D = made[1]
+		_floaters.append([piece, piece.position.y, i * 1.3])
+	var burn: float = SimBridge.fountain_burn_radius() * S
+	for team in 2:
+		var f: Vector2 = SimBridge.fountain(team)
+		var ward := Landmarks.ward(burn, Color(Defs.TEAM[team].lightened(0.25), 0.8))
+		ward.position = at(f.x, f.y)
+		add_child(ward)
+
+func _process(dt: float) -> void:
+	_clock += dt
+	for f: Array in _floaters:
+		var n: Node3D = f[0]
+		n.position.y = f[1] + sin(_clock * 1.7 + f[2]) * 0.09
+		n.rotation.y += dt * 0.8
