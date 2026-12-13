@@ -529,7 +529,7 @@ pub const MAX_RANK: [usize; 4] = [4, 4, 4, 3];
 pub const MAX_LEVEL: usize = 15;
 pub const MAX_ITEMS: usize = 6;
 pub const WAVE_PERIOD: f32 = 30.;
-pub const GROUP_TIME: f32 = 540.;
+pub const GROUP_TIME: f32 = 900.;
 pub const SHOP_RADIUS: f32 = 700.;
 /// Allies heal and restore mana this close to their fountain.
 pub const FOUNTAIN_RADIUS: f32 = 550.;
@@ -561,9 +561,9 @@ const SIGHT_PERIOD: f32 = 0.2;
 /// Lane creeps deal this fraction of their attack damage to towers and cores.
 const CREEP_SIEGE: f32 = 0.35;
 /// After this many seconds creeps deal growing bonus damage to structures.
-const STALL_TIME: f32 = 840.;
+const STALL_TIME: f32 = 2100.;
 /// Respawn times start climbing steeply after this (see `hero_death`).
-const LATE_RESPAWN: f32 = 1500.;
+const LATE_RESPAWN: f32 = 2400.;
 const STRUCT0: usize = 10; // towers/cores start index
 const FIRST_MINION: usize = 24;
 const LANE_OF_SLOT: [usize; 5] = [1, 0, 0, 2, 2];
@@ -1315,9 +1315,9 @@ impl Game {
                     let i = g.push(team, Kind::Tower, tower_pos(team, lane, tier));
                     let u = &mut g.units[i];
                     // inner towers hold longer: a lost lane is not a lost base
-                    u.max_hp = [3600., 4600.][tier];
+                    u.max_hp = [6000., 10000.][tier];
                     u.hp = u.max_hp;
-                    u.damage = 150.;
+                    u.damage = 170.;
                     u.range = 620.;
                     g.inner.ex[i].lane = lane;
                     g.inner.ex[i].wp = tier;
@@ -1325,8 +1325,8 @@ impl Game {
             }
             let i = g.push(team, Kind::Core, BASES[team]);
             let u = &mut g.units[i];
-            u.max_hp = 8000.;
-            u.hp = 8000.;
+            u.max_hp = 22000.;
+            u.hp = 22000.;
             u.damage = 180.;
             u.range = 650.;
         }
@@ -2202,7 +2202,7 @@ impl Game {
         self.inner.ex[i].xp
     }
     pub fn xp_needed(level: usize) -> f32 {
-        120. + 95. * level as f32
+        180. + 140. * level as f32
     }
 
     // ---------------------------------------------------------------- skill points
@@ -3407,7 +3407,7 @@ impl Game {
                 a *= CREEP_SIEGE;
                 // late creeps wear structures down so stalled games still end
                 if self.time > STALL_TIME {
-                    a *= 1. + (self.time - STALL_TIME) / 60.;
+                    a *= 1. + (self.time - STALL_TIME) / 120.;
                 }
             }
             if enemy && self.time - self.inner.tower_alarm[tt] >= TOWER_ALARM_PERIOD {
@@ -3612,7 +3612,8 @@ impl Game {
         let streak = self.inner.ex[v].streak;
         let u = &mut self.units[v];
         u.deaths += 1;
-        // past 25 minutes a lost fight costs much longer, so late games close out
+        // past `LATE_RESPAWN` (40 minutes) a lost fight costs much longer, so late
+        // games close out
         u.respawn = 5. + 1.6 * lvl as f32 + now / 90. + ((now - LATE_RESPAWN) / 5.).max(0.);
         // dying costs unreliable gold
         u.gold = u.gold.saturating_sub(30 * lvl);
@@ -3635,7 +3636,7 @@ impl Game {
             } else {
                 0
             };
-            let gold = 240 + 20 * lvl + shutdown + if first { 150 } else { 0 };
+            let gold = 200 + 14 * lvl + shutdown + if first { 150 } else { 0 };
             if first {
                 self.cue(kp, Cue::FirstBlood { killer: k });
             }
@@ -3696,7 +3697,7 @@ impl Game {
                 && self.inner.ex[v].dmg_by[j] > 0.
                 && now - self.inner.ex[v].dmg_by[j] < 10.
             {
-                self.bounty(j, 80);
+                self.bounty(j, 65);
             }
         }
         for j in 0..10 {
@@ -4230,7 +4231,7 @@ impl Game {
 
     fn spawn_wave(&mut self) {
         self.inner.wave += 1;
-        let f = 1. + self.time / 540.;
+        let f = 1. + self.time / 1000.;
         let extra = if self.time > 480. { 1 } else { 0 };
         for team in 0..2 {
             for lane in 0..3 {
@@ -4748,7 +4749,8 @@ mod tests {
         )
     }
 
-    const MATCH_LIMIT: f32 = 1800.;
+    /// Sim seconds a test match may run before it counts as undecided.
+    const MATCH_LIMIT: f32 = 3600.;
 
     #[test]
     fn matches_complete_in_target_window() {
@@ -4761,7 +4763,7 @@ mod tests {
             }
             assert!(g.winner.is_some(), "no winner: {}", summary(&g));
             assert!(
-                g.time > 600. && g.time < 1560.,
+                g.time > 1200. && g.time < 3000.,
                 "length out of range: {}",
                 summary(&g)
             );
@@ -4976,12 +4978,13 @@ mod tests {
         assert_eq!(r.decided, r.games, "a match ran out of time");
         assert!(r.side_wins[0] >= 1 && r.side_wins[1] >= 1, "one-sided");
         let avg = r.lengths.iter().sum::<f32>() / r.games as f32;
-        assert!((720. ..=1500.).contains(&avg), "avg length {avg}");
+        assert!((1500. ..=2700.).contains(&avg), "avg length {avg}");
         assert_eq!(r.never_cast, 0, "a hero never cast a spell");
     }
 
     /// Every hero against every other over 400 seeded matches: each hero wins
-    /// 35–65% of its games, sides stay near even and matches last 12–25 minutes.
+    /// 35–65% of its games, sides stay near even and matches last 25–45 minutes on average
+    /// (the 2015-era pacing docs/balance.md tunes for).
     /// 400 rather than 200 puts the 43–57% side band's edges near three
     /// standard errors out: with 200, an even matchup misses it about one run
     /// in twenty.
@@ -5004,7 +5007,7 @@ mod tests {
             "side bias: Dawn wins {dawn:.2}"
         );
         let avg = r.lengths.iter().sum::<f32>() / n;
-        assert!((720. ..=1500.).contains(&avg), "avg length {avg:.0}");
+        assert!((1500. ..=2700.).contains(&avg), "avg length {avg:.0}");
         for h in 0..10 {
             let rate = r.wins[h] as f32 / n;
             assert!(
@@ -5262,7 +5265,8 @@ mod tests {
         let delay = g.time - t0;
         assert!(delay > 1.15 + 0.25 + 0.4, "tower hit after {delay:.2}s");
         assert_eq!(g.inner.hits[0].source, "Tower");
-        assert!((g.inner.hits[0].amount - 90.).abs() < 0.01);
+        // a 170 tower shot, cut to 60% in practice
+        assert!((g.inner.hits[0].amount - 102.).abs() < 0.01);
     }
 
     fn duel(hero: usize) -> (Game, usize) {
@@ -5739,7 +5743,7 @@ mod tests {
         assert!(has(Cue::FirstBlood { killer: 0 }));
         assert!(has(Cue::Bounty {
             src: 0,
-            gold: 240 + 20 + 150
+            gold: 200 + 14 + 150
         }));
         assert!(has(Cue::MultiKill { killer: 0, n: 2 }));
         assert!(has(Cue::MultiKill { killer: 0, n: 3 }));
@@ -5761,7 +5765,7 @@ mod tests {
         g.damage(9, 0, 1e5, true);
         assert!(cues(&g).contains(&Cue::Bounty {
             src: 9,
-            gold: 240 + 20 + 120
+            gold: 200 + 14 + 120
         }));
         assert_eq!(g.units[0].gold, 70);
         assert_eq!(g.inner.ex[0].streak, 0);

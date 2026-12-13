@@ -2,9 +2,9 @@
 // Included into sim.rs at module scope.
 
 /// Seconds of disciplined laning before bots switch to the looser mid-game logic.
-const LANING_END: f32 = 300.;
+const LANING_END: f32 = 480.;
 /// Bots stop rotating back to defend towers (the core still) after this.
-const LATE_DEFENCE: f32 = 1200.;
+const LATE_DEFENCE: f32 = 2100.;
 
 /// How bots use an ability (see `ai_spells`, `ai_escape`, `ai_support`).
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -742,8 +742,8 @@ impl Game {
             if heroes == 0 && !(core && creeps >= 3) {
                 continue;
             }
-            // From 20 minutes only the core pulls the team back: late games are
-            // won by pushing, and guarding every tower stalls them.
+            // From `LATE_DEFENCE` (35 minutes) only the core pulls the team back:
+            // late games are won by pushing, and guarding every tower stalls them.
             if !core && now > LATE_DEFENCE {
                 continue;
             }
