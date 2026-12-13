@@ -221,6 +221,7 @@ pub struct MapGen {
     splat: Vec<u8>,
     aux: Vec<u8>,
     trees: Vec<f32>,
+    rim_trees: Vec<f32>,
     rocks: Vec<f32>,
     shrubs: Vec<f32>,
     grass: Vec<f32>,
@@ -306,6 +307,7 @@ impl MapGen {
         let (o, s) = Self::extent();
         let tau = std::f32::consts::TAU;
         self.trees.clear();
+        self.rim_trees.clear();
         self.rocks.clear();
         self.shrubs.clear();
         // 1. every tree, rock and shrub of the 2D layout, where the 2D client draws it
@@ -341,7 +343,7 @@ impl MapGen {
         }
         // The shared layout forests the first 900 units beyond the map. Continue that
         // visual forest over the wider Godot-only skirt; these trees never affect nav.
-        let step = 190.;
+        let step = 240.;
         let cells = (s / step).ceil() as i32;
         for gy in 0..cells {
             for gx in 0..cells {
@@ -358,7 +360,7 @@ impl MapGen {
                 }
                 let scale = 0.8 + 0.65 * hash(gx, gy, 84);
                 let variant = (hash(gx, gy, 85) * 4.).floor();
-                Self::push_inst(&mut self.trees, p, y, scale, hash(gx, gy, 86) * tau, variant);
+                Self::push_inst(&mut self.rim_trees, p, y, scale, hash(gx, gy, 86) * tau, variant);
             }
         }
         // 3. boulders on cliff faces and river banks
@@ -368,6 +370,9 @@ impl MapGen {
             for gx in 0..cells {
                 let jit = vec2(hash(gx, gy, 21), hash(gx, gy, 22)) - Vec2::splat(0.5);
                 let p = vec2(o, o) + (vec2(gx as f32, gy as f32) + Vec2::splat(0.5) + jit) * step;
+                if edge_distance(p) < -900. {
+                    continue;
+                }
                 let lane_d = lane_distance(p);
                 let river_d = river_distance(p);
                 let slope = self.slope_at(p);
@@ -699,13 +704,15 @@ impl MapGen {
     }
 
     /// Instances, 6 floats each: x, y, z (metres), scale, rotation, variant.
-    /// `kind` is "trees", "rocks", "shrubs", "grass", "flowers" or "props". Tree variants:
+    /// `kind` is "trees", the Godot-only low-detail "rim_trees", "rocks", "shrubs",
+    /// "grass", "flowers" or "props". Tree variants:
     /// 0 broadleaf, 1 pine, 2 poplar, 3 a pine of the 2D layout (rather than forest filler).
     /// Props (forest-edge dressing): 0 bush, 1 stump, 2 and 3 small rocks.
     #[func]
     fn scatter(&self, kind: GString) -> PackedFloat32Array {
         let v = match kind.to_string().as_str() {
             "trees" => &self.trees,
+            "rim_trees" => &self.rim_trees,
             "rocks" => &self.rocks,
             "shrubs" => &self.shrubs,
             "grass" => &self.grass,

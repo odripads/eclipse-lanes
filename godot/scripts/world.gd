@@ -27,7 +27,6 @@ var env: WorldEnvironment
 var origin_m: float
 var size_m: float
 var _noise_tex: ImageTexture
-var _lane_distance_tex: ImageTexture
 ## Top-down render of the playable map (made once by render_minimap).
 var minimap: Texture2D
 ## Scenery MultiMesh chunks by kind (perf ablation and LOD tuning read these).
@@ -50,7 +49,6 @@ func build() -> void:
 	origin_m = MapGen.extent_origin() * S
 	size_m = MapGen.extent_size() * S
 	_noise_tex = _noise_texture(256, 0.02, 3, 1)
-	_lane_distance_tex = _lane_distance_texture()
 	_build_env()
 	_build_terrain()
 	_build_water()
@@ -159,21 +157,7 @@ func _noise_texture(size: int, freq: float, octaves: int, seed: int, normal := f
 func _tex(path: String) -> Texture2D:
 	return load(path)
 
-func _lane_distance_texture() -> ImageTexture:
-	var n := 256
-	var img := Image.create(n, n, false, Image.FORMAT_L8)
-	for y in n:
-		for x in n:
-			var sx := MapGen.extent_origin() + (float(x) + 0.5) / n * MapGen.extent_size()
-			var sy := MapGen.extent_origin() + (float(y) + 0.5) / n * MapGen.extent_size()
-			var quiet := 1.0 - smoothstep(150.0, 360.0, MapGen.lane_distance(sx, sy))
-			img.set_pixel(x, y, Color(quiet, 0, 0))
-	return ImageTexture.create_from_image(img)
-
 func _lane_params(mat: ShaderMaterial) -> void:
-	mat.set_shader_parameter("lane_distance_map", _lane_distance_tex)
-	mat.set_shader_parameter("lane_map_origin", Vector2.ONE * MapGen.extent_origin())
-	mat.set_shader_parameter("lane_map_size", MapGen.extent_size())
 	mat.set_shader_parameter("lane_quiet", 1.0)
 
 func _chunk_of(x: float, z: float) -> int:
@@ -215,7 +199,9 @@ func _multimesh(data: PackedFloat32Array, meshes: Array, mat: Material, shadows:
 			xforms.append(xf)
 			mm.set_instance_transform(k, xf)
 			if custom:
-				mm.set_instance_custom_data(k, Color(Flora._hash(ids[k], 77), 0, 0, 0))
+				var lane_d := MapGen.lane_distance(data[b] / S, data[b + 2] / S)
+				var quiet := 1.0 - smoothstep(150.0, 360.0, lane_d)
+				mm.set_instance_custom_data(k, Color(Flora._hash(ids[k], 77), 0, quiet, 0))
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
 		mmi.set_meta("xforms", xforms)
@@ -463,6 +449,7 @@ func _build_trees() -> void:
 	var fade_shader: Shader = load("res://shaders/foliage_fade.gdshader")
 	var fallback := [Flora.broadleaf(1), Flora.poplar(5), Flora.broadleaf(7), Flora.pine(3), Flora.pine(9)]
 	var meshes := []
+	var rim_meshes := []
 	var mats := {}
 	var proxies := {}
 	var looks := []   # per key: [scale, squash]
@@ -476,10 +463,12 @@ func _build_trees() -> void:
 		var baked := Forest.bake(sp["name"], TREE_TRIS, TREE_SHADOW_TRIS)
 		if baked.is_empty():
 			meshes.append(fallback[key])
+			rim_meshes.append(fallback[key])
 			mats[key] = proc_mat
 			looks.append([TREE_SCALE, 1.0])
 			continue
 		meshes.append(baked[0])
+		rim_meshes.append(baked[1])
 		proxies[key] = baked[1]
 		var m := ShaderMaterial.new()
 		m.shader = shader
@@ -526,6 +515,22 @@ func _build_trees() -> void:
 	canopy_fade = Flora.CanopyFade.new()
 	add_child(canopy_fade)
 	canopy_fade.setup(self, trees, fade_of)
+	var rim_data := mg.scatter("rim_trees")
+	if not rim_data.is_empty():
+		var rim_species := PackedInt32Array()
+		rim_species.resize(rim_data.size() / 6)
+		for i in rim_species.size():
+			rim_species[i] = _species(rim_data, i * 6)
+		var rim_variant := func(_v: float, i: int) -> int: return rim_species[i]
+		var rim_xform := func(d: PackedFloat32Array, b: int) -> Transform3D:
+			var look: Array = looks[rim_species[b / 6]]
+			var s: float = d[b + 3] * look[0]
+			var tall: float = look[1] * (0.9 + 0.2 * Flora._hash(b, 5))
+			var wide := 0.93 + 0.14 * Flora._hash(b, 6)
+			var basis := Basis(Vector3.UP, d[b + 4]).scaled(Vector3(s * wide, s * tall, s * wide))
+			return Transform3D(basis, Vector3(d[b], d[b + 1] - 0.15, d[b + 2]))
+		var rim := _multimesh(rim_data, rim_meshes, proc_mat, false, rim_variant, rim_xform, true, 0.0, [], {}, mats)
+		tree_nodes.append_array(rim)
 
 ## The species of tree `b` (offset in the scatter data), from where it stands: its side of
 ## the river (blended across it), grove noise for clusters of one kind, and the 2D layout's

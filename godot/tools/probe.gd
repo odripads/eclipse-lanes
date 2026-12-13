@@ -496,11 +496,12 @@ func _canopy() -> void:
 	root.add_child(world)
 	world.build()
 	var outer := 0
-	for id in world.canopy_fade.cx.size():
-		var x: float = world.canopy_fade.cx[id] / Defs.S
-		var y: float = world.canopy_fade.cz[id] / Defs.S
-		if minf(minf(x, y), minf(Defs.SIZE - x, Defs.SIZE - y)) < -900.0:
-			outer += 1
+	for node: MultiMeshInstance3D in world.tree_nodes:
+		for xf: Transform3D in node.get_meta("xforms"):
+			var x := xf.origin.x / Defs.S
+			var y := xf.origin.z / Defs.S
+			if minf(minf(x, y), minf(Defs.SIZE - x, Defs.SIZE - y)) < -900.0:
+				outer += 1
 	_check("boundary", outer > 100, "extended skirt has %d rim trees beyond the shared layout's forest" % outer)
 	var fade := world.canopy_fade
 	var hulls := {}
