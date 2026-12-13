@@ -1317,9 +1317,9 @@ func _make_zone(z: PackedFloat32Array, b: int) -> Node3D:
 		22:  # whirlwind: steel arcs spinning around the berserker
 			root.add_child(decal("ring", area, Color(1.0, 0.9, 0.8, 0.7)))
 			var arc_box: BoxMesh = _shared("whirlwind_arc", func() -> Resource:
-				var b := BoxMesh.new()
-				b.size = Vector3(0.12, 0.05, 1.0)
-				return b)
+				var box := BoxMesh.new()
+				box.size = Vector3(0.12, 0.05, 1.0)
+				return box)
 			var arc_mat: Material = _shared("whirlwind_mat", func() -> Resource: return emissive(Color(1.0, 0.95, 0.85), 2.5, 0.75))
 			for k in 3:
 				var arc := MeshInstance3D.new()

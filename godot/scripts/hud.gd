@@ -659,7 +659,9 @@ func _warning(st: Dictionary) -> String:
 		return ""
 	var me := battle.me_pos()
 	# the enemy fountain burns only within its burn radius (its 550 heal ring is harmless)
-	if me.distance_to(_fountains[1]) <= _fountain_burn_r:
+	var enemy_fountain: Vector2 = _fountains[1] if _fountains.size() == 2 else SimBridge.fountain(1)
+	var burn_r := _fountain_burn_r if _fountains.size() == 2 else SimBridge.fountain_burn_radius()
+	if me.distance_to(enemy_fountain) <= burn_r:
 		return "Enemy fountain    •    Leave the red zone"
 	if battle.last_lock >= 0:
 		var k := int(battle.cur[battle.last_lock * Defs.U_STRIDE + Defs.U_KIND])
@@ -838,8 +840,9 @@ func _minimap() -> void:
 	# fountains: our healing ring faintly; the enemy's burning ring, the one that hurts
 	var me_team := int(battle.cur[Defs.U_TEAM]) if not battle.cur.is_empty() else 0
 	for t in 2:
-		var f := _to_map(_fountains[t])
-		var fr := (_fountain_r if t == me_team else _fountain_burn_r) / Defs.SIZE * r.size.x
+		var f := _to_map(_fountains[t] if _fountains.size() == 2 else SimBridge.fountain(t))
+		var ring_r := (_fountain_r if t == me_team else _fountain_burn_r) if _fountains.size() == 2 else minimap_fountain_radius(t, me_team)
+		var fr := ring_r / Defs.SIZE * r.size.x
 		if t == me_team:
 			root.draw_circle(f, fr, Color(Defs.TEAM[t], 0.18))
 		else:

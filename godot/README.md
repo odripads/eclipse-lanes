@@ -77,8 +77,10 @@ the aim indicator can highlight the unit a unit-target cast would hit.
 ## Quality presets
 
 - **balanced** (default): 3D rendered at 0.75 scale and upscaled with MetalFX spatial on
-  Metal (FSR elsewhere), FXAA, 2k soft-low sun shadows, no SSAO, no water refraction.
-  Built for 60 fps at 1080p on an M2 Air.
+  Metal (FSR elsewhere), FXAA, one 52 m 2k soft-low sun-shadow region, no prop shadows,
+  no SSAO and no water refraction. Decorative lights are high-only, local effect lights are
+  capped, and the 192 px live HUD portrait renders at 20 Hz. Built for 60 fps at 1080p on
+  an M2 Air. G switches presets and applies the change to existing units and effects.
 - **high**: native resolution, 2x MSAA, SSAO, 4k soft-medium shadows, water refraction.
   For screenshots and stronger GPUs.
 
@@ -233,6 +235,25 @@ Hitch fixes:
   size used to rasterise new glyphs mid-match.
 - **Sim catch-up is capped** at 10 ticks a frame with dt at most 0.1 s. Frames never ran
   more than 3 ticks.
+
+### GPU and allocation pass
+
+The follow-up pass adds stitched adaptive terrain density, river-only water geometry,
+steep-only terrain shadows, mipmapped terrain textures, lower scenery polygon budgets,
+one-tap baked rock grain and cheaper fog updates. Hero outlines preserve imported mesh
+LODs. Repeated FX share resources; quality presets control local lights, unit shadows and
+portrait rate. Sim/fountain reads, pool thresholds, status updates, dictionary iteration
+and HUD drawing avoid their previous steady-state allocations.
+
+`perf/gpu_pass/README.md` records the paired A/B/A/B methodology, load averages, valid
+ablation deltas and excluded harness-error rows. In the quieter teamfight log, balanced's
+0.75 scale saves a measured 3.32 ms over native, SSAO-off saves 1.11 ms over enabling it,
+and clear water saves 0.56 ms over refraction; these are separate alternatives, not gains
+to add together. Soft shadows (+0.45 ms to hard) and glow (+2.02 ms to disabled) stay for
+art direction. The latest preserved 30 s match plus 15 s teamfight has zero frames >=33 ms
+and 13.6/13.5 ms average GPU, but one teamfight pipeline compile. An older 180 s premerge
+run also has zero >=33 ms frames. The exact final cook merge was verified headless only;
+no new final 180 s GPU run or after screenshots are claimed.
 
 ## Credits
 
