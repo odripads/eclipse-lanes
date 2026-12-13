@@ -504,6 +504,27 @@ func _select() -> void:
 # ------------------------------------------------------------------ 5: camera framing
 
 func _camera() -> void:
+	var chest := Vector3(0, 1, 0)
+	var eye := Vector3(0, 26, 18)
+	_check("camera", UnitView.tower_occludes(Vector3(0, 0, 2), 7, chest, eye)
+		and not UnitView.tower_occludes(Vector3(4, 0, 2), 7, chest, eye)
+		and not UnitView.tower_occludes(Vector3(0, 0, -2), 7, chest, eye),
+		"only a tower between the camera and the local hero fades")
+	var battle := Battle.new()
+	battle.bridge.new_match(9, false, 7)
+	battle.cur = battle.bridge.units()
+	var bars := Overlay.new()
+	bars.setup(battle)
+	bars._boss_box = Rect2(885, 400, 150, 30)
+	bars._hero_i.append(0)
+	bars._hero_anchor.append(Vector2(960, 435))
+	bars._hero_tag.append(-1)
+	bars._hero_chan.append(0)
+	bars._layout_heroes(1.0, Vector2(1920, 1080))
+	_check("camera", bars._hero_box[0].end.y < bars._boss_box.position.y,
+		"Brannoc's plate clears Tharvok's name and bar")
+	bars.free()
+	battle.free()
 	for size: Vector2i in [Vector2i(1920, 1080), Vector2i(1920, 1200)]:
 		var view := SubViewport.new()
 		view.size = size
@@ -544,6 +565,20 @@ func _camera() -> void:
 				print("PROBE camera info  " + line)
 			else:
 				_check("camera", worst > 0.0, line)
+		var rig := CameraRig.new()
+		view.add_child(rig)
+		rig.cam = cam
+		rig.focus = Vector2(2400, 2400)
+		cam.global_transform = CameraRig.view_at(Defs.w(2400, 2400), 1.0)
+		var fx := Fx.new()
+		fx.cam_rig = rig
+		fx._shake(Defs.w(100, 100), 0.28)
+		fx._shake(Defs.w(2400, 3700), 0.28) # within 1400, below the viewport
+		var quiet := rig._trauma == 0.0
+		fx._shake(Defs.w(2400, 2400), 0.28)
+		_check("camera", quiet and is_equal_approx(rig._trauma, 0.28),
+			"offscreen impacts add zero shake, one centred impact adds 0.28")
+		fx.free()
 		view.free()
 
 # ------------------------------------------------------------------ map boundary

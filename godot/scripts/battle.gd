@@ -885,7 +885,7 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 			Defs.Cue.DEATH:
 				# news: an enemy hero fell in the fog (kill feed only, no shake)
 				if a < 10 and c[b + Defs.C_NEWS] == 0.0:
-					rig.shake(0.15 if a != 0 else 0.3)
+					rig.shake_at(world.at(pos.x, pos.y), 0.15 if a != 0 else 0.3)
 					if a == 0:
 						hud.on_player_death(bridge.recent_hits())
 						aim_slot = -1
@@ -896,10 +896,7 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 			Defs.Cue.RESPAWN:
 				if a == 0:
 					rig.follow = true
-			Defs.Cue.SPELL_IMPACT:
-				# a travelling or delayed ability landed: the big ones shake the camera
-				if x == 3:
-					rig.shake(0.35)
+			# Impacts shake once through their spawned effect, never the cue as well.
 			Defs.Cue.SHRINE_RISE:
 				hud.alert("The Gloamwell rises in the %s river" % ("north" if x % 2 == 0 else "south"), pos)
 			Defs.Cue.SHRINE_CLAIM:
@@ -911,14 +908,9 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 				var nv := units.view(a)
 				if nv != null:
 					nv.skill(["cast", "cast", "shockwave", "slam"][clampi(x, 0, 3)], x == 0 or x == 2)
-				# the shockwave and the slams shake the ground near the camera
-				if (x == 2 or x == 0) and pos.distance_to(rig.focus) < 1400.0:
-					rig.shake(0.3 if x == 2 else 0.12)
 			Defs.Cue.BOSS_SLAIN:
 				var slayers := clampi(x, 0, 1)
 				hud.banner("The Undertide Falls", "%s slew Tharvok" % Defs.TEAM_NAME[slayers], slayers)
-				if pos.distance_to(rig.focus) < 1600.0:
-					rig.shake(0.4)
 			Defs.Cue.PICKUP:
 				if _team_of(a) == me_team:
 					var item: String = Defs.DROP_NAMES[clampi(x, 0, 1)]

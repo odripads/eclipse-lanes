@@ -165,6 +165,8 @@ func update(prev: PackedFloat32Array, cur: PackedFloat32Array, alpha: float, dt:
 			var k := i * 3
 			v.windup = Vector3(cast_phases[k], cast_phases[k + 1], cast_phases[k + 2]) if cast_phases.size() >= k + 3 else Vector3(-1, 0, 0)
 		v.drive(cur, b, pp.lerp(cp, alpha), pp.distance_to(cp) / Defs.TICK, dt)
+		if v.kind == Defs.K_TOWER:
+			v.fade_tower(by_index[0], get_viewport().get_camera_3d())
 		v.set_hover(i == hovered, i == selected)
 	for id in views.keys():
 		var v: UnitView = views[id]

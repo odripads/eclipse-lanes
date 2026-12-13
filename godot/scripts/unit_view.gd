@@ -51,6 +51,7 @@ var forge := false
 var summon := false
 var _time := 0.0
 var _translucent := -1.0
+var _tower_meshes: Array[Node] = []
 var _rage_k := 1.0
 var _spin := 0.0
 
@@ -167,6 +168,7 @@ func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -
 		# the trees and behind the top bar)
 		Defs.K_TOWER:
 			bar_lift = top + 0.35
+			_tower_meshes = model.find_children("*", "GeometryInstance3D", true, false)
 		Defs.K_CORE:
 			bar_lift = top + 0.45
 	anim = model.find_child("AnimationPlayer", true, false) as AnimationPlayer
@@ -734,6 +736,24 @@ func _make_status(key: String) -> Node3D:
 		"frenzy": return Fx.rage_aura(height, false)
 		"armor": return Fx.stone_skin(height)
 	return Fx.venom_drip(height)
+
+## Does the line from the local hero's chest to the camera cross this tower?
+static func tower_occludes(foot: Vector3, h: float, chest_at: Vector3, eye: Vector3) -> bool:
+	var ray := eye - chest_at
+	var flat := Vector2(ray.x, ray.z)
+	var delta := Vector2(foot.x - chest_at.x, foot.z - chest_at.z)
+	var t := delta.dot(flat) / maxf(flat.length_squared(), 0.001)
+	return t > 0.0 and t < 1.0 and chest_at.y + t * ray.y < foot.y + h \
+		and (delta - flat * t).length_squared() < 1.6 * 1.6
+
+func fade_tower(player: UnitView, cam: Camera3D) -> void:
+	var cover := alive and player != null and player.alive and cam != null \
+		and tower_occludes(global_position, height, player.chest(), cam.global_position)
+	var alpha := 0.65 if cover else 0.0
+	if alpha != _translucent:
+		_translucent = alpha
+		for mesh in _tower_meshes:
+			(mesh as GeometryInstance3D).transparency = alpha
 
 ## Per-instance transparency on every mesh (materials stay shared).
 func _set_translucent(t: float) -> void:
