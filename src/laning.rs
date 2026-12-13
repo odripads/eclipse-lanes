@@ -1324,8 +1324,9 @@ impl Game {
     }
 
     /// A wave crashing into one of our towers with nobody there to meet it
-    /// (three enemy lane creeps in sight within 900, no allied hero within
-    /// 1300): the nearest bot farming the jungle or between waves goes to clear
+    /// (three enemy lane creeps in sight within 900, no allied defender within
+    /// 1300; a jungler, puller or boss group nearby does not count): the nearest
+    /// bot farming the jungle or between waves goes to clear
     /// it, so nobody farms camps while a lane crashes.
     fn plan_waves(&mut self, team: usize) {
         let now = self.time;
@@ -1345,11 +1346,18 @@ impl Game {
                         && u.pos.distance(sp) < 900.
                 })
                 .count();
-            let met = self.allies_near(team, sp, 1300.) > 0
-                || (0..10).any(|j| {
-                    self.units[j].team == team
-                        && matches!(self.inner.ex[j].task, Some((Task::Defend(x), _)) if x == s)
-                });
+            let met = (0..10).any(|j| {
+                self.units[j].team == team
+                    && self.alive(j)
+                    && self.units[j].pos.distance(sp) < 1300.
+                    && !matches!(
+                        self.inner.ex[j].task,
+                        Some((Task::Jungle(_) | Task::Pull { .. } | Task::Boss, _))
+                    )
+            }) || (0..10).any(|j| {
+                self.units[j].team == team
+                    && matches!(self.inner.ex[j].task, Some((Task::Defend(x), _)) if x == s)
+            });
             if creeps < 3 || met {
                 continue;
             }
@@ -3741,8 +3749,8 @@ mod laning_tests {
     fn bots_take_tharvok_when_it_is_safe_and_fight_over_him() {
         let mut g = planner_lab(BOT_BOSS_TIME + 120.);
         assert!(g.boss_unit().is_some(), "Tharvok stands in his pit");
-        // Dawn's five, strong enough for him, wait on their side of the river
-        let wait = BOSS_PIT + (fountain(0) - BOSS_PIT).normalize() * 900.;
+        // Dawn's five, strong enough for him, wait at their real gathering spot
+        let wait = BOSS_PIT + (fountain(0) - BOSS_PIT).normalize() * 650.;
         for i in 0..5 {
             let u = &mut g.units[i];
             (u.max_hp, u.hp, u.damage) = (2200., 2200., 150.);
@@ -3775,7 +3783,7 @@ mod laning_tests {
             g.units[i].hp = g.units[i].max_hp;
         }
         for (k, j) in (5..8).enumerate() {
-            g.units[j].pos = BOSS_PIT + vec2(150. * k as f32 - 150., 200.);
+            g.units[j].pos = BOSS_PIT + vec2(10. * k as f32 - 10., 0.);
         }
         g.update_sight();
         assert!(g.heroes_near(0, BOSS_PIT, 1000.) >= 2, "Dawn can't see the pit");

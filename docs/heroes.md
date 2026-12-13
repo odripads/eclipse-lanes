@@ -352,8 +352,9 @@ their side pushes, while the carry farms the lane where an enemy wave has come d
 enemy hero near (`farm_lane`) until 20:00. After the laning, a bot with no wave of its own in
 its lane goes to meet the enemy creeps on its half (`farm_spot`), so nobody stands waiting.
 
-- *River boss.* From about 15:00, `plan_boss` reads Tharvok's real pit, health and respawn through
-  `boss_unit()` and `boss_known()`. Three or more healthy bots gather only when `boss_fight_ok`
+- *River boss.* From about 15:00 (or earlier to contest a visible attempt), `plan_boss` reads
+  Tharvok's real pit, health and respawn through `boss_unit()` and `boss_known()`. Three or more
+  healthy bots gather only when `boss_fight_ok`
   says their attacks and ready spells can take him without feeding, and `boss_clear` says enough
   enemies are dead or too far away to contest. They fight visible enemies over the pit, call off
   an attempt when outnumbered, and focus him again for a low-health finish. `plan_pickups` sends
@@ -389,8 +390,8 @@ Easy 35-5 as Dawn and 36-4 as Dusk, Normal beat Easy 29-11 and Hard beat Normal 
 
 **Thinking budget.** Each bot decides on its own staggered timer (the ten start 25 ms apart),
 at most three decisions in any tick (`THINK_BUDGET`); in between, a bot only watches its
-last-hit creep. Over 40 matches the bots' thinking took 3 µs a tick on average, 13 µs at p99 and
-60 µs at most (thread CPU time, release build). Before the budget, up to ten bots decided in the
+last-hit creep. Over 40 matches the bots' thinking took 2.6 µs a tick on average, 13 µs at p99 and
+53 µs at most (thread CPU time, release build). Before the budget, up to ten bots decided in the
 same tick.
 
 **Measured** with `ECLIPSE_BOTS_N=40 cargo test --release bot_quality_report -- --ignored
@@ -424,6 +425,30 @@ most likely from the new caution (no chasing past the wave, no lone dives, a los
 off together; not measured one by one). About two kills a minute is still a bloody public match.
 If matches should be bloodier, the main knob is the 1.7× margin in `fight_lost`.
 
+**Post-merge jungle and Tharvok report.** The same 40-seed report after merging `cook/dota-feel`
+through `6c8ae89` (all matches decided):
+
+| Role | LH at 10:00 | DN at 10:00 | LH / 10 min | DN / 10 min | Idle % |
+| --- | --- | --- | --- | --- | --- |
+| carry | 59.5 | 25.0 | 73.9 | 18.7 | 0.66 |
+| mid | 57.5 | 20.5 | 62.5 | 12.7 | 0.90 |
+| offlane | 20.3 | 8.4 | 23.7 | 6.5 | 1.11 |
+| roamer | 13.5 | 12.3 | 18.6 | 8.4 | 0.61 |
+| support | 13.0 | 11.1 | 18.6 | 7.1 | 0.73 |
+
+Median length was 1085 s (18:05; average 1076 s, range 817–1451), with 8.9 towers taken, 35.8
+kills in 20.5 fights (1.75 kills per fight), and 4.1 fights of three or more deaths per match.
+Dawn won 18 and Dusk 22. Bots idled 0.80% of their living time; the longest reported idle run was
+23.7 s (offlane).
+
+Tharvok fell 1.20 times per match and in 92% of matches (Dawn 22, Dusk 26). The first fall was at
+9:18 median (p10 6:13, p90 15:40); early falls are contests, while uncontested attempts start at
+about 15:00. A match saw 7.47 hero deaths at the pit while he stood. Embers were taken 1.17 times
+per match, 96% by a core, and burned 0.52 times; Deep Pearls were used 0.12 times. Supports pulled
+1.10 times per match for Dawn and 1.73 for Dusk (at least one pull in 98% of matches), and stacked
+0.12 and 0.20 times respectively. Jungle last hits per hero were 57.1 carry, 58.1 mid, 6.7 offlane,
+6.6 roamer and 7.9 support.
+
 ## Balance
 
 Seeded bot-vs-bot matches (`cargo test --release balance_roster -- --nocapture`; set
@@ -438,11 +463,12 @@ ahead of an upgrade it can't yet afford: at 8:00 1105 of 8000 heroes hold an act
 end 360 hold two. Of 47 hero deaths a match, 31 come within 3 s of a disable (most after stuns,
 which the Charm doesn't wash off).
 
-The jungle: heroes last-hit 257 creatures a match (lane creeps and towers kill 26 more, mostly
-pulled camps); bots pull 2.7 times and stack 0.26 times a match (1.1 stacks counting every
-source). Tharvok falls 0.64 times a match, in 64% of matches; the first kill comes at 16:00
+Cook's pre-merge jungle run: heroes last-hit 257 creatures a match (lane creeps and towers kill 26
+more, mostly pulled camps); bots pull 2.7 times and stack 0.26 times a match (1.1 stacks counting
+every source). Tharvok falls 0.64 times a match, in 64% of matches; the first kill comes at 16:00
 (p10 15:27, p90 17:38). An Ember is taken 0.61 times a match, 87% by a core, and burns (raises
 its holder) 0.29 times. Few matches last long enough for his second fall, so Deep Pearls are rare.
+The merged bots' current measurements are in the post-merge report above.
 
 Every team fields the five roles dealt by `assign_roles` above: a carry and mid as its cores, an
 offlaner, and two supports. Cores farm the jungle once the laning stage is over and take the Ember;

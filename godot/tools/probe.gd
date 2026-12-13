@@ -233,18 +233,22 @@ func _shop() -> void:
 	_check("shop", g4 == g3 - price and count.call(up) == 1 and count.call(3) == 0,
 		"right click on Galeborne Greaves buys the upgrade: gold %d -> %d (price %d), greaves %d, boots left %d" % [g3, g4, price, count.call(up), count.call(3)])
 	# sell the greaves back (half price) so the next upgrade is affordable before the
-	# idle player's match ends
+	# idle player's match ends. An idle hero may chase a raid away from the fountain:
+	# walk home before exercising the real in-shop-range purchase rule.
 	b.sell(up)
 	var up2 := 8
-	while gold.call() < b.bridge.price(up2) and waited < 160:
-		b.bridge.fast_forward(30 * 30)
-		waited += 1
+	var shop_wait := 0
+	while (gold.call() < b.bridge.price(up2) or not b.bridge.can_shop()) and b.bridge.winner() < 0 and shop_wait < 240:
+		if not b.bridge.can_shop():
+			b.bridge.walk_home()
+		b.bridge.fast_forward(30)
+		shop_wait += 1
 	var g5: int = gold.call()
 	var price2: int = b.bridge.price(up2)
 	_click(hud, row.call(up2).get_center())
 	_click(hud, row.call(up2).get_center(), MOUSE_BUTTON_LEFT, true)
 	_check("shop", gold.call() == g5 - price2 and count.call(up2) == 1,
-		"double click on Duskglass Diadem (Focus Prism held) buys the upgrade once: gold %d -> %d (price %d)" % [g5, gold.call(), price2])
+		"double click on Duskglass Diadem (Focus Prism held) buys the upgrade once: gold %d -> %d (price %d), held %d, shop %s, winner %d at %.0f s" % [g5, gold.call(), price2, count.call(up2), b.bridge.can_shop(), b.bridge.winner(), b.bridge.time()])
 	b.free()
 
 # ------------------------------------------------------------------ 3: hidden enemies
