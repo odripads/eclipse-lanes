@@ -368,28 +368,30 @@ instead of feeding one by one; about two kills a minute remains a bloody public 
 ## Balance
 
 Seeded bot-vs-bot matches (`cargo test --release balance_roster -- --nocapture`; set
-`ECLIPSE_ROSTER=800` for more). 800 matches: all decided, Dawn 397 / Dusk 403, length 623–1740 s
-(average 998 s, about 17 minutes; p10 811 s, p90 1208 s). Towers have 3600 / 4600 HP (outer /
-inner) and cores 8000. The Gloamwell rises 7.9 times a match; each side claims it 3.8 times, 2.7
-claims a match are fought over, and both sides claim it in 94% of matches. Bots use the Charm
-12.2, the Shard 7.4 and the Lantern 5.5 times a match.
+`ECLIPSE_ROSTER=800` for more). 800 matches: all decided, Dawn 393 / Dusk 407, length 655–1499 s
+(average 964 s, about 16 minutes; p10 812 s, p90 1113 s). Towers have 3600 / 4600 HP (outer /
+inner) and cores 8000. The Gloamwell rises 7.6 times a match; Dawn claims it 3.5 times and Dusk
+3.9, 1.9 claims a match are fought over, and both sides claim it in 97% of matches. Bots use the
+Charm 8.5, the Shard 4.1 and the Lantern 6.3 times a match.
 
 | Hero | Win % | Damage / match | Kills / match | Deaths / match | Casts / match | Charm / Shard / Lantern held % |
 | --- | --- | --- | --- | --- | --- | --- |
-| Veyra | 51.9 | 86020 | 5.0 | 4.6 | 85 | 45 / 0 / 12 |
-| Mordren | 55.6 | 50335 | 5.9 | 4.5 | 72 | 25 / 0 / 15 |
-| Aethra | 44.8 | 72440 | 4.1 | 5.7 | 106 | 58 / 0 / 23 |
-| Grothak | 50.0 | 35388 | 3.4 | 5.9 | 68 | 20 / 26 / 0 |
-| Sable | 56.5 | 41712 | 9.2 | 3.4 | 51 | 54 / 27 / 0 |
-| Pyra | 46.4 | 93307 | 4.4 | 5.6 | 101 | 64 / 1 / 11 |
-| Thorne | 46.4 | 26600 | 3.3 | 5.3 | 62 | 19 / 0 / 18 |
-| Grimjaw | 52.4 | 58514 | 6.1 | 3.6 | 56 | 48 / 26 / 0 |
-| Morwen | 47.6 | 49693 | 4.0 | 5.7 | 86 | 36 / 0 / 21 |
-| Brannoc | 48.5 | 58392 | 3.5 | 4.8 | 73 | 29 / 0 / 16 |
+| Veyra | 48.4 | 80176 | 3.0 | 2.8 | 64 | 51 / 0 / 17 |
+| Mordren | 50.6 | 41635 | 3.9 | 3.4 | 56 | 23 / 0 / 22 |
+| Aethra | 51.5 | 68513 | 3.0 | 3.7 | 87 | 55 / 0 / 24 |
+| Grothak | 46.8 | 30341 | 2.0 | 4.7 | 54 | 16 / 8 / 10 |
+| Sable | 57.5 | 38896 | 6.0 | 2.7 | 36 | 49 / 23 / 2 |
+| Pyra | 48.9 | 89680 | 3.5 | 3.7 | 91 | 62 / 0 / 23 |
+| Thorne | 41.9 | 21165 | 2.4 | 3.2 | 47 | 20 / 0 / 19 |
+| Grimjaw | 56.1 | 58502 | 3.4 | 2.3 | 40 | 51 / 30 / 0 |
+| Morwen | 49.4 | 44117 | 2.7 | 3.6 | 70 | 30 / 0 / 36 |
+| Brannoc | 49.0 | 54290 | 2.6 | 2.6 | 59 | 27 / 0 / 24 |
 
-Over 800 matches the spread is 44.8 (Aethra) to 56.5% (Sable), measured after the active items,
-the Gloamwell and the Stoneweight / Nightbound rework. The previous table (400 matches, before
-them) had Grothak at 57.2 and Sable at 56.2.
+Over 800 matches the spread is 41.9 (Thorne) to 57.5% (Sable), measured with the lane roles,
+last-hit timing and fight rules in § Bots. Before them (also 800 matches) it was 44.8 (Aethra) to
+56.5% (Sable). Thorne lost the most (46.4 → 41.9): she is nearly always dealt the hard support,
+who leaves the lane's creeps to the carry. Aethra gained the most (44.8 → 51.5). Kills per hero
+fell by about a third with the bots' new caution (see § Bots).
 Damage counts everything (creeps and structures too), so casters with area farming spells lead
 it. At 400 matches one hero's win rate carries about ±2.5% noise; the test fails if any hero
 leaves 35–65% or a side leaves 43–57%.
