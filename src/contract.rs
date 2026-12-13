@@ -57,7 +57,8 @@ pub struct Unit {
     pub cs: usize,
     pub respawn: f32,
     pub cd: [f32; 4],
-    pub items: [usize; 6],
+    /// Copies held of each `sim::SHOP` item (base items, then upgrades).
+    pub items: [usize; 12],
     // simulation may use parallel private state in Game.inner
 }
 /// A short-lived visual. `kind` picks the look:

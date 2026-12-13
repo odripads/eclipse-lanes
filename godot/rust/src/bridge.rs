@@ -51,7 +51,19 @@ fn cue_code(c: &Cue) -> (f32, f32, f32) {
         Cue::Learn { unit, slot } => (14., unit as f32, slot as f32),
         Cue::Respawn { unit } => (15., unit as f32, -1.),
         Cue::SpellImpact { src, slot } => (16., src as f32, slot as f32),
+        Cue::CastStart { src, slot } => (17., src as f32, slot as f32),
     }
+}
+
+/// A seed for a new default match: the clock mixed with a per-process counter,
+/// so back-to-back matches in one frame still differ.
+fn fresh_seed() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as u64);
+    nanos ^ COUNT.fetch_add(1, Ordering::Relaxed).wrapping_mul(0x9E37_79B9_7F4A_7C15)
 }
 
 /// A simulation match exposed to GDScript.
@@ -291,15 +303,18 @@ impl SimBridge {
     #[constant]
     const DOT_STRIDE: i32 = DOT_STRIDE as i32;
 
-    /// Start a match. `seed` < 0 uses the hero's default seed.
+    /// Start a match. `seed` < 0 deals a fresh seed from the clock, so the bots'
+    /// lineup and the match differ every time; a seed >= 0 replays exactly.
+    /// The player always plays `hero`.
     #[func]
     fn new_match(&mut self, hero: i64, practice: bool, seed: i64) {
         let h = hero.clamp(0, HEROES.len() as i64 - 1) as usize;
-        let mut g = if seed < 0 {
-            Game::new(h)
+        let seed = if seed < 0 {
+            fresh_seed()
         } else {
-            Game::with_seed(h, seed as u64)
+            seed as u64
         };
+        let mut g = Game::with_seed(h, seed);
         g.inner.practice = practice;
         self.seen = g.inner.cue_seq;
         self.g = Some(g);
@@ -561,19 +576,35 @@ impl SimBridge {
     fn learn(&mut self, slot: i64) -> bool {
         self.game_mut().learn(slot.clamp(0, 3) as usize)
     }
+    /// Buy `shop()[slot]`: base items 0..5, upgrades 6..11 (an upgrade combines
+    /// held components and buys the missing ones as part of its price).
     #[func]
     fn buy(&mut self, slot: i64) -> bool {
-        self.game_mut().buy(slot.clamp(0, 5) as usize)
+        self.game_mut()
+            .buy(slot.clamp(0, SHOP.len() as i64 - 1) as usize)
+    }
+    /// Sell one `shop()[slot]` for half its price (in reach of the shop).
+    #[func]
+    fn sell(&mut self, slot: i64) -> bool {
+        self.game_mut()
+            .sell(slot.clamp(0, SHOP.len() as i64 - 1) as usize)
+    }
+    /// Dead: pay `hero_state(0)["buyback_cost"]` to come back at the fountain now.
+    #[func]
+    fn buyback(&mut self) -> bool {
+        self.game_mut().buyback()
+    }
+    /// What `shop()[slot]` costs the player now (held components count).
+    #[func]
+    fn price(&self, slot: i64) -> i64 {
+        self.game()
+            .price(0, slot.clamp(0, SHOP.len() as i64 - 1) as usize)
+            .0 as i64
     }
     /// H: walk back to the fountain.
     #[func]
     fn walk_home(&mut self) {
-        let g = self.game_mut();
-        if g.units[0].hp <= 0. {
-            return;
-        }
-        g.inner.ex[0].order = Order::Move(sim::fountain(0));
-        g.inner.ex[0].target = None;
+        self.game_mut().walk_home();
     }
     #[func]
     fn can_shop(&self) -> bool {
@@ -653,6 +684,9 @@ impl SimBridge {
         d.set("can_learn", &PackedInt32Array::from(learn));
         let items: Vec<i32> = u.items.iter().map(|&n| n as i32).collect();
         d.set("items", &PackedInt32Array::from(items));
+        d.set("buyback_cost", g.buyback_cost(i) as i64);
+        d.set("buyback_cd", g.buyback_cooldown(i));
+        d.set("can_buyback", g.can_buyback(i));
         d.set("team", u.team as i64);
         if let Kind::Hero(h) = u.kind {
             d.set("hero", h as i64);
@@ -680,6 +714,12 @@ impl SimBridge {
         st.set("spin", e.spin);
         st.set("channel", e.channel);
         st.set("channel_slot", e.channel_slot as i64);
+        // cast point in progress: seconds left and slot (-1 when not casting)
+        let (cast_slot, cast_left) = g
+            .cast_phase(i)
+            .map_or((-1, 0.), |(s, t, p)| (s as i64, (p - t).max(0.)));
+        st.set("cast", cast_left);
+        st.set("cast_slot", cast_slot);
         d.set("status", &st);
         d
     }
@@ -743,7 +783,22 @@ impl SimBridge {
         }
         a
     }
-    /// [[name, description, cost] x6]
+    /// Number of base items at the front of `shop()`; the rest are upgrades.
+    #[func]
+    fn base_items() -> i64 {
+        sim::BASE_ITEMS as i64
+    }
+    /// [[upgrade, component, component, recipe gold] x6], indices into `shop()`.
+    #[func]
+    fn recipes() -> VarArray {
+        let mut a = VarArray::new();
+        for (k, [c0, c1], gold) in sim::RECIPES {
+            a.push(&varray![k as i64, c0 as i64, c1 as i64, gold as i64].to_variant());
+        }
+        a
+    }
+    /// [[name, description, cost] x12]: six base items, then six upgrades
+    /// (an upgrade's cost is its full price, components included).
     #[func]
     fn shop() -> VarArray {
         let mut a = VarArray::new();

@@ -278,15 +278,127 @@ pub fn is_unit_target(hero: usize, slot: usize) -> bool {
     )
 }
 
+/// Cast point per hero and slot (Q W E R), in `HEROES` order: seconds between
+/// the cast order and the spell's effect. The hero stands and turns to its aim
+/// meanwhile; a stun, silence, knockback or (for movement spells) a root cancels
+/// the cast without spending mana or cooldown. Every cast point is at least one
+/// tick, so a hero starts at most one spell per tick.
+pub const CAST_POINT: [[f32; 4]; 10] = [
+    [0.3, 0.1, 0.1, 0.35],
+    [0.25, 0.1, 0.2, 0.4],
+    [0.3, 0.25, 0.15, 0.35],
+    [0.3, 0.1, 0.25, 0.35],
+    [0.15, 0.1, 0.1, 0.3],
+    [0.3, 0.3, 0.1, 0.4],
+    [0.3, 0.2, 0.3, 0.4],
+    [0.1, 0.1, 0.2, 0.1],
+    [0.3, 0.25, 0.3, 0.3],
+    [0.3, 0.3, 0.1, 0.5],
+];
+
 /// (name, short description, gold). `Unit::items[k]` counts copies of SHOP[k].
-pub const SHOP: [(&str, &str, usize); 6] = [
+/// The first `BASE_ITEMS` are bought outright; the rest are upgrades, each made
+/// from two items plus recipe gold (see `RECIPES`). An upgrade's price here is
+/// its full price: both components plus the recipe.
+pub const SHOP: [(&str, &str, usize); 12] = [
     ("Ember Blade", "+16 attack damage", 400),
     ("Bastion Plate", "+220 max health", 450),
     ("Focus Prism", "+120 mana, -10% cooldowns", 350),
     ("Swift Boots", "+40 move speed", 300),
     ("Thirst Fang", "+12% lifesteal on attacks", 500),
     ("Astral Orb", "+35 ability power", 450),
+    (
+        "Brightiron Cleaver",
+        "+50 attack damage  (2 Ember Blade + 550)",
+        1350,
+    ),
+    (
+        "Cairnstone Mantle",
+        "+650 max health  (2 Bastion Plate + 600)",
+        1500,
+    ),
+    (
+        "Duskglass Diadem",
+        "+250 mana, -20% cooldowns, +60 ability power  (Focus Prism + Astral Orb + 600)",
+        1400,
+    ),
+    (
+        "Galeborne Greaves",
+        "+70 move speed, +250 max health  (Swift Boots + Bastion Plate + 450)",
+        1200,
+    ),
+    (
+        "Gloamfang Saber",
+        "+30 attack damage, +22% lifesteal  (Thirst Fang + Ember Blade + 600)",
+        1500,
+    ),
+    (
+        "Starwell Orb",
+        "+110 ability power  (2 Astral Orb + 650)",
+        1550,
+    ),
 ];
+
+/// Items `SHOP[..BASE_ITEMS]` are bought outright; the rest are upgrades.
+pub const BASE_ITEMS: usize = 6;
+
+/// Upgrade recipes: (upgrade, its two components, recipe gold). Buying an upgrade
+/// uses components the hero holds and buys the missing ones as part of the price.
+pub const RECIPES: [(usize, [usize; 2], usize); 6] = [
+    (6, [0, 0], 550),
+    (7, [1, 1], 600),
+    (8, [2, 5], 600),
+    (9, [3, 1], 450),
+    (10, [4, 0], 600),
+    (11, [5, 5], 650),
+];
+
+/// What an item gives. Move speed is capped at +110 and cooldown cuts at 40%.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ItemStats {
+    pub damage: f32,
+    pub health: f32,
+    pub mana: f32,
+    /// Fraction cut from cooldowns.
+    pub cooldown: f32,
+    pub speed: f32,
+    /// Fraction of basic-attack damage healed.
+    pub lifesteal: f32,
+    pub power: f32,
+}
+
+const fn stats(damage: f32, health: f32, mana: f32, cooldown: f32, speed: f32, lifesteal: f32, power: f32) -> ItemStats {
+    ItemStats {
+        damage,
+        health,
+        mana,
+        cooldown,
+        speed,
+        lifesteal,
+        power,
+    }
+}
+
+/// `ItemStats` of each `SHOP` item.
+pub const ITEM_STATS: [ItemStats; 12] = [
+    stats(16., 0., 0., 0., 0., 0., 0.),
+    stats(0., 220., 0., 0., 0., 0., 0.),
+    stats(0., 0., 120., 0.1, 0., 0., 0.),
+    stats(0., 0., 0., 0., 40., 0., 0.),
+    stats(0., 0., 0., 0., 0., 0.12, 0.),
+    stats(0., 0., 0., 0., 0., 0., 35.),
+    stats(50., 0., 0., 0., 0., 0., 0.),
+    stats(0., 650., 0., 0., 0., 0., 0.),
+    stats(0., 0., 250., 0.2, 0., 0., 60.),
+    stats(0., 250., 0., 0., 70., 0., 0.),
+    stats(30., 0., 0., 0., 0., 0.22, 0.),
+    stats(0., 0., 0., 0., 0., 0., 110.),
+];
+
+/// Selling an item refunds this fraction of its full price.
+pub const SELL_FRACTION: f32 = 0.5;
+/// Seconds before a hero may buy back again.
+pub const BUYBACK_COOLDOWN: f32 = 240.;
 
 /// Level at which the ultimate's first rank can be learned.
 pub const R_LEVEL: usize = 6;
@@ -318,6 +430,8 @@ pub const TOWER_ALARM_PERIOD: f32 = 15.;
 const RANGE_BUFFER: f32 = 250.;
 /// After this many seconds creeps deal growing bonus damage to structures.
 const STALL_TIME: f32 = 840.;
+/// Respawn times start climbing steeply after this (see `hero_death`).
+const LATE_RESPAWN: f32 = 1500.;
 const STRUCT0: usize = 10; // towers/cores start index
 const FIRST_MINION: usize = 24;
 const LANE_OF_SLOT: [usize; 5] = [1, 0, 0, 2, 2];
@@ -342,6 +456,21 @@ pub struct Swing {
     pub tgt: (usize, usize),
     /// True once the attack point has passed (damage dealt or projectile launched).
     pub released: bool,
+}
+
+/// A spell in its cast point (see `CAST_POINT`): the effect fires once `t`
+/// reaches `point`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Casting {
+    pub slot: usize,
+    /// Aim point of the cast order.
+    pub p: Vec2,
+    /// (index, id) of the enemy a unit-target spell locked onto.
+    pub tgt: Option<(usize, usize)>,
+    /// Seconds since the cast began.
+    pub t: f32,
+    /// Length of this spell's cast point.
+    pub point: f32,
 }
 
 /// A ranged basic attack in flight. It homes on its target and deals `damage` on arrival.
@@ -435,6 +564,8 @@ pub struct Ex {
     pub ai_t: f32,
     /// Basic attack animation in progress.
     pub swing: Option<Swing>,
+    /// Spell in its cast point.
+    pub casting: Option<Casting>,
     /// Creeps: keep the current (hero) target until this sim time.
     pub taunt: f32,
     /// Heroes: learned rank of each ability slot (Q W E R).
@@ -448,6 +579,23 @@ pub struct Ex {
     pub last_kill: f32,
     /// Heroes: allied creeps and towers denied.
     pub denies: usize,
+    /// Heroes: sim time from which buyback is available again.
+    pub buyback_at: f32,
+    /// Bots: items of the opening shop plan bought so far.
+    pub shop_step: usize,
+    /// Bots: a team assignment (gank, defence, push) and the sim time it lapses.
+    pub task: Option<(Task, f32)>,
+}
+
+/// A bot's team assignment, set by the team planner (see `plan_team`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Task {
+    /// Leave the lane to catch enemy hero `.0` with the allies sent along.
+    Gank(usize),
+    /// Stand by allied structure `.0` against a push.
+    Defend(usize),
+    /// Siege enemy structure `.0` while the team has the numbers after a fight.
+    Push(usize),
 }
 
 /// A delayed area strike (meteor, avalanche, artillery shell). Lands after `t`.
@@ -541,6 +689,12 @@ pub enum Cue {
         src: usize,
         tgt: usize,
     },
+    /// Hero `src` began the cast point of ability `slot` (wind-up animation).
+    CastStart {
+        src: usize,
+        slot: usize,
+    },
+    /// Hero `src`'s ability `slot` went off (end of its cast point).
     Cast {
         src: usize,
         slot: usize,
@@ -646,6 +800,12 @@ pub struct State {
     pub zones: Vec<Zone>,
     /// Damage over time effects.
     pub dots: Vec<Dot>,
+    /// Items each hero sold and times each hero bought back.
+    pub sold: [usize; 10],
+    pub buybacks: [usize; 10],
+    /// Bot team planner: next defence check and next gank try, per team.
+    pub plan_t: [f32; 2],
+    pub gank_t: [f32; 2],
 }
 
 struct Base {
@@ -693,15 +853,15 @@ const fn base(
 /// attack period, damage-taken multiplier.
 const HERO_BASE: [Base; 10] = [
     base(540., 85., 50., 4.5, 550., 330., 300., 35., 0.8, 1.),
-    base(700., 105., 56., 4., 160., 335., 260., 25., 0.9, 0.92),
-    base(500., 80., 42., 3., 500., 325., 420., 45., 0.9, 1.),
-    base(730., 110., 60., 4., 150., 310., 280., 28., 1.05, 0.9),
+    base(660., 92., 50., 3.4, 160., 320., 260., 25., 0.9, 0.94),
+    base(470., 76., 40., 3., 500., 325., 420., 45., 0.9, 1.),
+    base(700., 96., 58., 3.8, 150., 310., 280., 28., 1.05, 0.93),
     base(660., 104., 64., 6.5, 150., 350., 260., 26., 0.68, 0.88),
-    base(480., 75., 41., 3., 575., 320., 440., 48., 0.95, 1.),
-    base(520., 82., 42., 3., 550., 320., 400., 42., 0.95, 1.),
-    base(760., 118., 64., 6.5, 155., 340., 230., 22., 0.85, 0.86),
-    base(500., 78., 43., 3.2, 550., 315., 420., 45., 0.95, 1.),
-    base(580., 90., 50., 4., 575., 300., 300., 32., 1.0, 1.),
+    base(540., 86., 43., 3.2, 575., 320., 440., 48., 0.95, 1.),
+    base(600., 94., 50., 3.6, 550., 320., 400., 42., 0.95, 0.94),
+    base(800., 125., 75., 7., 155., 340., 230., 22., 0.8, 0.85),
+    base(545., 85., 44., 3.3, 550., 315., 420., 45., 0.95, 1.),
+    base(620., 97., 52., 4.2, 575., 300., 300., 32., 1.0, 1.),
 ];
 
 fn hero_base(h: usize) -> &'static Base {
@@ -826,7 +986,7 @@ fn mk(id: usize, team: usize, kind: Kind, pos: Vec2) -> Unit {
         cs: 0,
         respawn: 0.,
         cd: [0.; 4],
-        items: [0; 6],
+        items: [0; 12],
     }
 }
 
@@ -879,6 +1039,10 @@ impl Game {
                 missiles: vec![],
                 zones: vec![],
                 dots: vec![],
+                sold: [0; 10],
+                buybacks: [0; 10],
+                plan_t: [0.; 2],
+                gank_t: [0.; 2],
             },
         };
         let picks = lineup(&mut g);
@@ -1001,9 +1165,10 @@ impl Game {
         let l = (u.level - 1) as f32;
         let old = u.max_hp;
         let oldm = u.max_mana;
-        u.max_hp = b.hp + b.hp_l * l + 220. * u.items[1] as f32;
-        u.damage = b.dmg + b.dmg_l * l + 16. * u.items[0] as f32;
-        u.max_mana = b.mana + b.mana_l * l + 120. * u.items[2] as f32;
+        let it = Self::item_stats(&u.items);
+        u.max_hp = b.hp + b.hp_l * l + it.health;
+        u.damage = b.dmg + b.dmg_l * l + it.damage;
+        u.max_mana = b.mana + b.mana_l * l + it.mana;
         u.range = b.range;
         if u.hp > 0. && old > 1. {
             u.hp = (u.hp + (u.max_hp - old).max(0.)).min(u.max_hp);
@@ -1015,7 +1180,7 @@ impl Game {
         let u = &self.units[i];
         let e = &self.inner.ex[i];
         let base = match u.kind {
-            Kind::Hero(h) => hero_base(h).speed + 40. * u.items[3].min(2) as f32,
+            Kind::Hero(h) => hero_base(h).speed + Self::item_stats(&u.items).speed.min(110.),
             Kind::Melee | Kind::Ranged => 300.,
             _ => 0.,
         };
@@ -1087,12 +1252,28 @@ impl Game {
         base_period(self.units[i].kind) * self.haste_factor(i)
     }
 
+    /// Summed `ItemStats` of an inventory.
+    pub fn item_stats(items: &[usize; 12]) -> ItemStats {
+        let mut t = ItemStats::default();
+        for (&n, s) in items.iter().zip(ITEM_STATS.iter()) {
+            let n = n as f32;
+            t.damage += n * s.damage;
+            t.health += n * s.health;
+            t.mana += n * s.mana;
+            t.cooldown += n * s.cooldown;
+            t.speed += n * s.speed;
+            t.lifesteal += n * s.lifesteal;
+            t.power += n * s.power;
+        }
+        t
+    }
+
     fn ap(&self, i: usize) -> f32 {
-        35. * self.units[i].items[5] as f32
+        Self::item_stats(&self.units[i].items).power
     }
 
     fn cdr(&self, i: usize) -> f32 {
-        1. - 0.1 * self.units[i].items[2].min(4) as f32
+        1. - Self::item_stats(&self.units[i].items).cooldown.min(0.4)
     }
 
     fn alive(&self, i: usize) -> bool {
@@ -1217,6 +1398,7 @@ impl Game {
         if !self.alive(0) {
             return;
         }
+        self.cancel_cast(0);
         self.break_channel(0);
         let hit = (0..self.units.len())
             .filter(|&j| {
@@ -1249,6 +1431,7 @@ impl Game {
     /// Player stop: drop the order and cancel an attack windup.
     pub fn stop(&mut self) {
         self.interrupt(0);
+        self.cancel_cast(0);
         self.break_channel(0);
         self.inner.ex[0].order = Order::Idle;
         self.inner.ex[0].target = None;
@@ -1257,36 +1440,197 @@ impl Game {
     /// Player: cast ability `slot` aimed at `p` (a ground point; unit-target
     /// spells take the enemy nearest to it). After a dash or blink the hero stops,
     /// except after Shadow Step, which keeps attacking its victim.
+    ///
+    /// The spell fires at the end of its cast point (`CAST_POINT`). A cast order
+    /// is an explicit new order: when it is valid it replaces a cast point in
+    /// progress and ends a channel; an invalid one (cooldown, mana, no target)
+    /// changes nothing.
     pub fn cast(&mut self, slot: usize, p: Vec2) -> bool {
-        let ok = self.cast_by(0, slot, p);
+        let Some(target) = self.cast_check(0, slot, p) else {
+            return false;
+        };
+        self.cancel_cast(0);
+        self.break_channel(0);
         let h = self.hero_kind(0).unwrap_or(0);
-        if ok && is_mobility(h, slot) && (h, slot) != (4, 0) {
-            self.stop();
+        if is_mobility(h, slot) && (h, slot) != (4, 0) {
+            self.inner.ex[0].order = Order::Idle;
+            self.inner.ex[0].target = None;
         }
-        ok
+        self.begin_cast(0, slot, p, target);
+        true
+    }
+
+    /// Player H: walk back to the fountain. Like any move order it cancels a
+    /// cast point and ends a channel.
+    pub fn walk_home(&mut self) {
+        if !self.alive(0) {
+            return;
+        }
+        self.cancel_cast(0);
+        self.break_channel(0);
+        self.inner.ex[0].order = Order::Move(fountain(self.units[0].team));
+        self.inner.ex[0].target = None;
+    }
+
+    /// Hero `i`'s spell in its cast point: (slot, seconds elapsed, cast point length).
+    pub fn cast_phase(&self, i: usize) -> Option<(usize, f32, f32)> {
+        self.inner
+            .ex
+            .get(i)
+            .and_then(|e| e.casting)
+            .map(|c| (c.slot, c.t, c.point))
     }
 
     pub fn can_shop(&self, i: usize) -> bool {
         !self.alive(i) || self.units[i].pos.distance(fountain(self.units[i].team)) <= SHOP_RADIUS
     }
 
+    /// Player: buy `SHOP[slot]` (an upgrade combines held components).
     pub fn buy(&mut self, slot: usize) -> bool {
         self.buy_by(0, slot)
     }
 
-    fn buy_by(&mut self, i: usize, slot: usize) -> bool {
-        if slot >= SHOP.len() || !self.can_shop(i) {
+    /// Player: sell one `SHOP[slot]` for `SELL_FRACTION` of its price.
+    pub fn sell(&mut self, slot: usize) -> bool {
+        self.sell_by(0, slot)
+    }
+
+    /// Player: pay `buyback_cost` to come back at the fountain now.
+    pub fn buyback(&mut self) -> bool {
+        self.buyback_by(0)
+    }
+
+    /// Items hero `i` holds (each takes one of the `MAX_ITEMS` slots).
+    pub fn held(&self, i: usize) -> usize {
+        self.units[i].items.iter().sum()
+    }
+
+    /// Recipe of upgrade `k`: (components, recipe gold); None for base items.
+    pub fn recipe(k: usize) -> Option<([usize; 2], usize)> {
+        RECIPES
+            .iter()
+            .find(|r| r.0 == k)
+            .map(|&(_, parts, gold)| (parts, gold))
+    }
+
+    /// What `SHOP[k]` costs hero `i` now and how many held items it uses up:
+    /// an upgrade takes components from the inventory and adds the price of the
+    /// missing ones to its recipe gold.
+    pub fn price(&self, i: usize, k: usize) -> (usize, usize) {
+        let Some((parts, mut cost)) = Self::recipe(k) else {
+            return (SHOP[k].2, 0);
+        };
+        let mut owned = self.units[i].items;
+        let mut used = 0;
+        for c in parts {
+            if owned[c] > 0 {
+                owned[c] -= 1;
+                used += 1;
+            } else {
+                cost += SHOP[c].2;
+            }
+        }
+        (cost, used)
+    }
+
+    /// Hero `i` could buy `SHOP[k]` right now (in reach of the shop, gold, a slot).
+    pub fn can_buy(&self, i: usize, k: usize) -> bool {
+        if k >= SHOP.len() || !self.can_shop(i) || self.winner.is_some() {
             return false;
         }
-        let cost = SHOP[slot].2;
-        let u = &self.units[i];
-        if u.gold < cost || u.items.iter().sum::<usize>() >= MAX_ITEMS {
+        let (cost, used) = self.price(i, k);
+        self.units[i].gold >= cost && self.held(i) + 1 - used <= MAX_ITEMS
+    }
+
+    fn buy_by(&mut self, i: usize, k: usize) -> bool {
+        if !self.can_buy(i, k) {
             return false;
         }
-        self.units[i].gold -= cost;
-        self.units[i].items[slot] += 1;
+        let (cost, _) = self.price(i, k);
+        let u = &mut self.units[i];
+        if let Some((parts, _)) = Self::recipe(k) {
+            for c in parts {
+                if u.items[c] > 0 {
+                    u.items[c] -= 1;
+                }
+            }
+        }
+        u.gold -= cost;
+        u.items[k] += 1;
         self.recompute(i);
         true
+    }
+
+    /// Gold back for selling one `SHOP[k]`.
+    pub fn sell_value(k: usize) -> usize {
+        (SHOP[k].2 as f32 * SELL_FRACTION) as usize
+    }
+
+    fn sell_by(&mut self, i: usize, k: usize) -> bool {
+        if k >= SHOP.len() || !self.can_shop(i) || self.units[i].items[k] == 0 {
+            return false;
+        }
+        self.units[i].items[k] -= 1;
+        self.units[i].gold += Self::sell_value(k);
+        if i < 10 {
+            self.inner.sold[i] += 1;
+        }
+        self.recompute(i);
+        true
+    }
+
+    /// Gold hero `i` pays to buy back: grows with level and game time.
+    pub fn buyback_cost(&self, i: usize) -> usize {
+        let l = self.units[i].level;
+        150 + 8 * l * l + (15. * self.time / 60.) as usize
+    }
+
+    /// Seconds until hero `i` may buy back again (0 = ready).
+    pub fn buyback_cooldown(&self, i: usize) -> f32 {
+        (self.inner.ex[i].buyback_at - self.time).max(0.)
+    }
+
+    /// Dead hero `i` can buy back now: gold, cooldown, and the match still on.
+    pub fn can_buyback(&self, i: usize) -> bool {
+        i < 10
+            && !self.alive(i)
+            && self.units[i].respawn > 0.
+            && self.winner.is_none()
+            && self.buyback_cooldown(i) <= 0.
+            && self.units[i].gold >= self.buyback_cost(i)
+    }
+
+    fn buyback_by(&mut self, i: usize) -> bool {
+        if !self.can_buyback(i) {
+            return false;
+        }
+        let cost = self.buyback_cost(i);
+        self.units[i].gold -= cost;
+        self.inner.ex[i].buyback_at = self.time + BUYBACK_COOLDOWN;
+        self.inner.buybacks[i] += 1;
+        let name = HEROES[self.hero_kind(i).unwrap_or(0)];
+        let side = ["Dawn", "Dusk"][self.units[i].team];
+        self.log(format!("{name} ({side}) bought back"));
+        self.revive(i);
+        true
+    }
+
+    /// Hero `i` comes back at its fountain with full health and mana.
+    fn revive(&mut self, i: usize) {
+        let u = &mut self.units[i];
+        u.respawn = 0.;
+        u.pos = fountain(u.team);
+        u.hp = u.max_hp;
+        u.mana = u.max_mana;
+        let at = u.pos;
+        if i == 0 {
+            self.inner.hits.clear();
+        }
+        let e = &mut self.inner.ex[i];
+        e.order = Order::Idle;
+        e.target = None;
+        e.swing = None;
+        self.cue(at, Cue::Respawn { unit: i });
     }
 
     pub fn xp(&self, i: usize) -> f32 {
@@ -1395,22 +1739,120 @@ impl Game {
         self.spell_target(i, p, range, heroes)
     }
 
+    /// Bot (and autopilot) cast: begin ability `slot`'s cast point aimed at `p`.
+    /// Refused while a cast point or a channel is under way, so a bot never
+    /// starts two spells at once or breaks its own channel.
     pub fn cast_by(&mut self, i: usize, slot: usize, p: Vec2) -> bool {
-        let Some(h) = self.hero_kind(i) else {
+        let e = &self.inner.ex[i];
+        if e.casting.is_some() || e.channel > 0. {
+            return false;
+        }
+        let Some(target) = self.cast_check(i, slot, p) else {
             return false;
         };
+        self.begin_cast(i, slot, p, target);
+        true
+    }
+
+    /// Hero `i` may cast `slot` at `p` now (learned, ready, enough mana, not
+    /// stunned, silenced, knocked back or rooted for movement spells). Returns the
+    /// enemy a unit-target spell would lock onto (None for point spells).
+    fn cast_check(&self, i: usize, slot: usize, p: Vec2) -> Option<Option<usize>> {
+        let h = self.hero_kind(i)?;
         if slot > 3 || !self.alive(i) || self.winner.is_some() {
-            return false;
+            return None;
         }
         let e = &self.inner.ex[i];
         if e.stun > 0. || e.silence > 0. || e.knock_t > 0. || (e.root > 0. && is_mobility(h, slot))
         {
-            return false;
+            return None;
         }
+        let u = &self.units[i];
+        if e.ranks[slot] == 0 || u.cd[slot] > 0. || u.mana < SPELLS[h][slot].2 {
+            return None;
+        }
+        if is_unit_target(h, slot) {
+            let (range, heroes) = Self::target_rule(h, slot);
+            return self.spell_target(i, p, range, heroes).map(Some);
+        }
+        Some(None)
+    }
+
+    /// Start the cast point: drop an attack windup and turn to the aim.
+    fn begin_cast(&mut self, i: usize, slot: usize, p: Vec2, target: Option<usize>) {
+        let h = self.hero_kind(i).unwrap_or(0);
+        self.interrupt(i);
+        let pos = self.units[i].pos;
+        let aim = target.map_or(p, |t| self.units[t].pos);
+        if let Some(f) = (aim - pos).try_normalize() {
+            self.units[i].facing = f;
+        }
+        self.inner.ex[i].casting = Some(Casting {
+            slot,
+            p,
+            tgt: target.map(|t| self.tag(t)),
+            t: 0.,
+            point: CAST_POINT[h % CAST_POINT.len()][slot].max(1. / 30.),
+        });
+        self.cue(pos, Cue::CastStart { src: i, slot });
+    }
+
+    /// Drop hero `i`'s cast point, if any; nothing is spent.
+    fn cancel_cast(&mut self, i: usize) {
+        self.inner.ex[i].casting = None;
+    }
+
+    /// Advance hero `i`'s cast point and fire the spell at its end.
+    fn tick_cast(&mut self, i: usize, dt: f32) {
+        let Some(mut c) = self.inner.ex[i].casting else {
+            return;
+        };
+        let h = self.hero_kind(i).unwrap_or(0);
+        let e = &self.inner.ex[i];
+        let blocked = !self.alive(i)
+            || e.stun > 0.
+            || e.silence > 0.
+            || e.knock_t > 0.
+            || (e.root > 0. && is_mobility(h, c.slot));
+        // a unit-target spell needs its victim visible and roughly in reach
+        let lost = c.tgt.is_some_and(|t| {
+            let (range, _) = Self::target_rule(h, c.slot);
+            !self.valid(t)
+                || self.hidden(t.0, self.units[i].team)
+                || !self.targetable(t.0, self.units[i].team)
+                || self.units[i].pos.distance(self.units[t.0].pos) > range + 300.
+        });
+        if blocked || lost {
+            self.cancel_cast(i);
+            return;
+        }
+        if let Some(t) = c.tgt {
+            if let Some(f) = (self.units[t.0].pos - self.units[i].pos).try_normalize() {
+                self.units[i].facing = f;
+            }
+        }
+        c.t += dt;
+        if c.t + 1e-4 < c.point {
+            self.inner.ex[i].casting = Some(c);
+            return;
+        }
+        self.inner.ex[i].casting = None;
+        if self.fire(i, c.slot, c.p, c.tgt.map(|t| t.0)) && (i != 0 || self.inner.autopilot) {
+            // a bot picks its next move on the following tick
+            self.inner.ex[i].ai_t = 0.;
+        }
+    }
+
+    /// The cast point is over: the spell takes effect and its mana and cooldown are spent.
+    fn fire(&mut self, i: usize, slot: usize, p: Vec2, target: Option<usize>) -> bool {
+        let Some(h) = self.hero_kind(i) else {
+            return false;
+        };
+        let e = &self.inner.ex[i];
         let rank = e.ranks[slot];
         let (_, _, cost, cool) = SPELLS[h][slot];
         let u = &self.units[i];
-        if rank == 0 || u.cd[slot] > 0. || u.mana < cost {
+        if rank == 0 || u.cd[slot] > 0. || u.mana < cost || self.winner.is_some() {
             return false;
         }
         let pos = u.pos;
@@ -1418,16 +1860,6 @@ impl Game {
         let dir = (p - pos).try_normalize().unwrap_or(u.facing);
         let ap = self.ap(i);
         let atk = self.attack_damage(i);
-        // unit-target spells need a victim in reach
-        let target = if is_unit_target(h, slot) {
-            let (range, heroes) = Self::target_rule(h, slot);
-            match self.spell_target(i, p, range, heroes) {
-                Some(t) => Some(t),
-                None => return false,
-            }
-        } else {
-            None
-        };
         let tgt = target.unwrap_or(i);
         let tp = target.map_or(p, |t| self.units[t].pos);
         let mut face = (tp - pos).try_normalize().unwrap_or(dir);
@@ -1436,8 +1868,8 @@ impl Game {
         let reach = |r: f32| {
             (pos + (p - pos).clamp_length_max(r)).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.))
         };
-        // casting ends a channel, an attack windup and invisibility
-        self.break_channel(i);
+        // the spell going off ends an attack windup and invisibility (a cast
+        // only begins once any channel is over: see `cast` and `cast_by`)
         self.interrupt(i);
         self.reveal(i);
         match (h, slot) {
@@ -1484,12 +1916,12 @@ impl Game {
                 for j in self.aoe_targets(team, pos, 270.) {
                     tot += self.damage(i, j, d, true);
                 }
-                self.heal(i, 0.15 * tot);
+                self.heal(i, 0.1 * tot);
                 self.fx(pos, pos, 270., team, 0.35, 1);
             }
             (1, 1) => {
                 let e = &mut self.inner.ex[i];
-                e.shield = rv([150., 230., 310., 390.]) + 1.2 * ap;
+                e.shield = rv([120., 190., 260., 330.]) + 1.2 * ap;
                 e.shield_t = 4.;
                 self.fx(pos, pos, 50., team, 4., 2);
             }
@@ -1497,7 +1929,7 @@ impl Game {
                 let to = reach(450.);
                 self.units[i].pos = to;
                 let d = rv([80., 130., 180., 230.]) + 0.6 * ap;
-                let stun = rv([0.8, 1.0, 1.2, 1.4]);
+                let stun = rv([0.6, 0.8, 1.0, 1.2]);
                 for j in self.aoe_targets(team, to, 170.) {
                     self.damage(i, j, d, true);
                     self.stun(j, stun);
@@ -1505,8 +1937,8 @@ impl Game {
                 self.fx(pos, to, 170., team, 0.4, 3);
             }
             (1, 3) => {
-                let d = rv([300., 450., 600., 600.]) + 1.4 * ap;
-                let stun = rv([1.25, 1.5, 1.75, 1.75]);
+                let d = rv([260., 390., 520., 520.]) + 1.4 * ap;
+                let stun = rv([1.0, 1.25, 1.5, 1.5]);
                 for j in self.aoe_targets(team, pos, 380.) {
                     self.damage(i, j, d, true);
                     self.stun(j, stun);
@@ -1516,15 +1948,15 @@ impl Game {
             // ---- Aethra
             (2, 0) => {
                 let c = reach(800.);
-                let d = rv([120., 180., 240., 300.]) + 1.1 * ap;
+                let d = rv([95., 155., 215., 275.]) + 1.1 * ap;
                 for j in self.aoe_targets(team, c, 150.) {
                     self.damage(i, j, d, true);
-                    self.slow(j, 2., 0.35);
+                    self.slow(j, 1.5, 0.25);
                 }
                 self.fx(pos, c, 150., team, 0.4, 1);
             }
             (2, 1) => {
-                let heal = rv([100., 155., 210., 265.]) + ap;
+                let heal = rv([65., 105., 145., 185.]) + ap;
                 for j in 0..10 {
                     let u = &self.units[j];
                     if u.team == team && u.hp > 0. && u.pos.distance(pos) <= 500. {
@@ -1537,7 +1969,7 @@ impl Game {
             }
             (2, 3) => {
                 let c = reach(900.);
-                let d = rv([420., 630., 840., 840.]) + 2. * ap;
+                let d = rv([280., 420., 560., 560.]) + 2. * ap;
                 self.pending(i, 3, c, 320., d, 0., 0.8, 4);
                 self.fx(pos, c, 320., team, 0.8, 4);
             }
@@ -1560,7 +1992,7 @@ impl Game {
             }
             (3, 3) => {
                 let c = reach(800.);
-                let d = rv([300., 425., 550., 550.]) + 1.2 * ap;
+                let d = rv([260., 370., 480., 480.]) + 1.2 * ap;
                 self.pending(i, 3, c, 400., d, rv([1.5, 1.75, 2., 2.]), 0.6, 18);
                 self.fx(pos, c, 400., team, 0.6, 16);
             }
@@ -1621,7 +2053,7 @@ impl Game {
                 self.fx(pos, to, 40., team, 0.3, 21);
             }
             (5, 3) => {
-                let d = rv([280., 420., 560., 560.]) + 1.5 * ap;
+                let d = rv([320., 470., 620., 620.]) + 1.5 * ap;
                 for j in self.aoe_targets(team, pos, 450.) {
                     self.damage(i, j, d, true);
                     self.slow(j, 2.5, 0.3);
@@ -1632,7 +2064,7 @@ impl Game {
             (6, 0) => {
                 let t = rv([1.2, 1.6, 2., 2.4]);
                 self.root(tgt, t);
-                self.add_dot(i, tgt, rv([20., 30., 40., 50.]) + 0.2 * ap, t, 8);
+                self.add_dot(i, tgt, rv([30., 42., 54., 66.]) + 0.2 * ap, t, 8);
                 self.fx(pos, tp, 40., team, 0.5, 8);
             }
             (6, 1) => {
@@ -1654,8 +2086,8 @@ impl Game {
                 self.fx(c, c, 60., team, 0.6, 12);
             }
             (6, 3) => {
-                let t = rv([1.5, 2., 2.5, 2.5]);
-                let d = rv([200., 300., 400., 400.]) + 1.2 * ap;
+                let t = rv([1.75, 2.25, 2.75, 2.75]);
+                let d = rv([240., 350., 460., 460.]) + 1.2 * ap;
                 for j in self.aoe_targets(team, pos, 600.) {
                     self.damage(i, j, d, true);
                     if self.alive(j) && !is_struct(self.units[j].kind) {
@@ -1670,7 +2102,7 @@ impl Game {
             (7, 0) => {
                 self.inner.ex[i].spin = 2.;
                 let z = self.add_zone(i, pos, 250., 2., 0.25, 22);
-                z.dmg = rv([18., 28., 38., 48.]) + 0.1 * ap;
+                z.dmg = rv([22., 33., 44., 55.]) + 0.1 * ap;
                 z.follow = Some(i);
             }
             (7, 1) => {
@@ -2057,6 +2489,7 @@ impl Game {
         e.rage = 0.;
         e.spin = 0.;
         e.channel = 0.;
+        e.casting = None;
         e.mark = 0.;
         e.mark_dmg = 0.;
         e.knock_t = 0.;
@@ -2473,7 +2906,8 @@ impl Game {
         let streak = self.inner.ex[v].streak;
         let u = &mut self.units[v];
         u.deaths += 1;
-        u.respawn = 5. + 1.6 * lvl as f32 + now / 90.;
+        // past 25 minutes a lost fight costs much longer, so late games close out
+        u.respawn = 5. + 1.6 * lvl as f32 + now / 90. + ((now - LATE_RESPAWN) / 5.).max(0.);
         // dying costs unreliable gold
         u.gold = u.gold.saturating_sub(30 * lvl);
         let e = &mut self.inner.ex[v];
@@ -2734,8 +3168,8 @@ impl Game {
         }
         let dealt = self.damage(src, tgt, dmg, false);
         let e = &self.inner.ex[src];
-        let ls =
-            0.12 * self.units[src].items[4] as f32 + if e.frenzy > 0. { e.lifesteal } else { 0. };
+        let ls = Self::item_stats(&self.units[src].items).lifesteal
+            + if e.frenzy > 0. { e.lifesteal } else { 0. };
         if ls > 0. {
             self.heal(src, dealt * ls);
         }
@@ -2909,13 +3343,25 @@ impl Game {
         // A fixed iteration order gives Dawn first strike on simultaneous attacks.
         // Use the match RNG to settle ties reproducibly on each simulation tick.
         let reverse = self.rand() < 0.5;
+        for team in 0..2 {
+            if self.time >= self.inner.plan_t[team] {
+                self.inner.plan_t[team] = self.time + 1.;
+                self.plan_team(team);
+            }
+        }
         for j in 0..10 {
             let i = if reverse { (j + 5) % 10 } else { j };
-            if self.alive(i) && (i != 0 || self.inner.autopilot) {
-                self.inner.ex[i].ai_t -= dt;
-                if self.inner.ex[i].ai_t <= 0. {
+            if i == 0 && !self.inner.autopilot {
+                continue;
+            }
+            self.inner.ex[i].ai_t -= dt;
+            if self.inner.ex[i].ai_t <= 0. {
+                if self.alive(i) {
                     self.inner.ex[i].ai_t = 0.25;
                     self.ai(i);
+                } else {
+                    self.inner.ex[i].ai_t = 1.;
+                    self.bot_dead(i);
                 }
             }
         }
@@ -2934,7 +3380,12 @@ impl Game {
                 continue;
             }
             match self.units[i].kind {
-                Kind::Hero(_) => self.act_hero(i, dt),
+                Kind::Hero(_) => {
+                    self.tick_cast(i, dt);
+                    if self.alive(i) && self.winner.is_none() {
+                        self.act_hero(i, dt);
+                    }
+                }
                 Kind::Melee | Kind::Ranged => self.act_minion(i, dt),
                 _ => self.act_struct(i, dt),
             }
@@ -3037,19 +3488,7 @@ impl Game {
             if u.hp <= 0. {
                 u.respawn -= dt;
                 if u.respawn <= 0. {
-                    u.respawn = 0.;
-                    u.pos = fountain(u.team);
-                    u.hp = u.max_hp;
-                    u.mana = u.max_mana;
-                    let at = u.pos;
-                    if i == 0 {
-                        self.inner.hits.clear();
-                    }
-                    let e = &mut self.inner.ex[i];
-                    e.order = Order::Idle;
-                    e.target = None;
-                    e.swing = None;
-                    self.cue(at, Cue::Respawn { unit: i });
+                    self.revive(i);
                 }
                 continue;
             }
@@ -3100,7 +3539,7 @@ impl Game {
     fn act_hero(&mut self, i: usize, dt: f32) {
         let team = self.units[i].team;
         let e = &self.inner.ex[i];
-        if e.channel > 0. {
+        if e.channel > 0. || e.casting.is_some() {
             return;
         }
         // invisible heroes never auto-acquire: that would give them away
@@ -3340,11 +3779,20 @@ impl Game {
 }
 
 include!("laning.rs");
+include!("selfplay.rs");
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    /// `cast_now(&mut g, slot, p)` with `p` evaluated first (it may read `g`).
+    macro_rules! cast_now {
+        ($g:ident, $slot:expr, $p:expr) => {{
+            let p = $p;
+            cast_now(&mut $g, $slot, p)
+        }};
+    }
 
     /// Variant name of a cue ("AttackStart", "Bounty", ...).
     fn cue_name(c: &Cue) -> String {
@@ -3535,9 +3983,13 @@ mod tests {
             .lengths
             .iter()
             .fold((f32::MAX, 0f32), |(a, b), &t| (a.min(t), b.max(t)));
+        let mut sorted = r.lengths.clone();
+        sorted.sort_by(|a, b| a.total_cmp(b));
+        let pct = |p: f32| sorted[((sorted.len() - 1) as f32 * p) as usize];
         println!(
-            "{} matches, {} decided; Dawn {} / Dusk {}; length avg {:.0}s min {:.0}s max {:.0}s",
-            r.games, r.decided, r.side_wins[0], r.side_wins[1], avg, lo, hi
+            "{} matches, {} decided; Dawn {} / Dusk {}; length avg {:.0}s min {:.0}s max {:.0}s (p10 {:.0}s p50 {:.0}s p90 {:.0}s p99 {:.0}s)",
+            r.games, r.decided, r.side_wins[0], r.side_wins[1], avg, lo, hi,
+            pct(0.1), pct(0.5), pct(0.9), pct(0.99)
         );
         println!(
             "| Hero | Win % | Damage / match | Kills / match | Deaths / match | Casts / match |"
@@ -3567,9 +4019,12 @@ mod tests {
         assert_eq!(r.never_cast, 0, "a hero never cast a spell");
     }
 
-    /// Every hero against every other over 200 seeded matches: each hero wins
+    /// Every hero against every other over 400 seeded matches: each hero wins
     /// 35–65% of its games, sides stay near even and matches last 12–25 minutes.
-    /// Release builds only (it plays 200 full matches).
+    /// 400 rather than 200 puts the 43–57% side band's edges near three
+    /// standard errors out: with 200, an even matchup misses it about one run
+    /// in twenty.
+    /// Release builds only (it plays 400 full matches).
     #[test]
     #[cfg_attr(debug_assertions, ignore)]
     fn balance_roster() {
@@ -3577,7 +4032,7 @@ mod tests {
         let n = std::env::var("ECLIPSE_ROSTER")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(200);
+            .unwrap_or(400);
         let r = roster(n, 0xB417);
         print_roster(&r);
         let n = r.games as f32;
@@ -3609,7 +4064,7 @@ mod tests {
         assert!(matches!(g.inner.ex[0].order, Order::Move(_)));
         g.order(p, false);
         assert!(matches!(g.inner.ex[0].order, Order::Attack(..)));
-        assert!(g.cast(2, BASES[0]));
+        assert!(cast_now!(g, 2, BASES[0]));
         assert_eq!(g.inner.ex[0].order, Order::Idle);
     }
 
@@ -3685,6 +4140,21 @@ mod tests {
         for _ in 0..(seconds * 30.).round() as usize {
             g.step(1. / 30.);
         }
+    }
+
+    /// Player cast that also plays out the cast point, so the spell has fired
+    /// when it returns true.
+    fn cast_now(g: &mut Game, slot: usize, p: Vec2) -> bool {
+        if !g.cast(slot, p) {
+            return false;
+        }
+        for _ in 0..30 {
+            if g.inner.ex[0].casting.is_none() {
+                break;
+            }
+            g.step(1. / 30.);
+        }
+        g.inner.ex[0].casting.is_none()
     }
 
     #[test]
@@ -3950,7 +4420,7 @@ mod tests {
         let mut g = quiet(2);
         assert_eq!((g.skill_points(0), g.rank(0, 0)), (1, 0));
         g.units[0].mana = 1000.;
-        assert!(!g.cast(0, vec2(1800., 1600.)), "rank 0 cannot be cast");
+        assert!(!cast_now!(g, 0, vec2(1800., 1600.)), "rank 0 cannot be cast");
         assert!(!g.learn(3), "ultimate needs level 6");
         assert!(g.learn(0));
         assert!(!g.learn(0), "no points left");
@@ -3985,7 +4455,7 @@ mod tests {
             g.inner.ex[e].stun = 1e6;
             g.inner.ex[0].ranks[0] = rank;
             let hp = g.units[e].hp;
-            assert!(g.cast(0, g.units[e].pos));
+            assert!(cast_now!(g, 0, g.units[e].pos));
             hp - g.units[e].hp
         };
         assert!(
@@ -4114,15 +4584,17 @@ mod tests {
         for hero in 0..10 {
             for slot in 0..4 {
                 let (mut g, e) = duel(hero);
+                // the bot stays put (no AI) so delayed strikes find it
+                g.inner.ex[e].ai_t = 1e6;
                 let ehp = g.units[e].hp;
                 let mana = g.units[0].mana;
                 let p0 = g.units[0].pos;
                 g.units[0].hp -= 300.;
                 let hp0 = g.units[0].hp;
                 let tp = g.units[e].pos;
-                assert!(g.cast(slot, tp), "hero {hero} slot {slot} failed");
+                assert!(cast_now!(g, slot, tp), "hero {hero} slot {slot} failed");
                 assert!(g.units[0].mana < mana && g.units[0].cd[slot] > 0.);
-                assert!(!g.cast(slot, tp), "cooldown not enforced");
+                assert!(!cast_now!(g, slot, tp), "cooldown not enforced");
                 assert!(cues(&g).contains(&Cue::Cast { src: 0, slot }));
                 for _ in 0..12 {
                     g.step(0.1);
@@ -4151,7 +4623,7 @@ mod tests {
             let mut g = Game::with_seed(hero, 1);
             g.units[0].mana = 1000.;
             assert!(!g.learn(3));
-            assert!(!g.cast(3, vec2(500., 500.)));
+            assert!(!cast_now!(g, 3, vec2(500., 500.)));
         }
     }
 
@@ -4180,6 +4652,143 @@ mod tests {
             g.step(0.1);
         }
         assert!(g.units.len() > FIRST_MINION);
+    }
+
+    #[test]
+    fn upgrades_combine_two_items_and_gold() {
+        // every upgrade's shop price is its components plus the recipe
+        for (k, parts, gold) in RECIPES {
+            assert!(k >= BASE_ITEMS && parts.iter().all(|&c| c < BASE_ITEMS));
+            assert_eq!(SHOP[k].2, SHOP[parts[0]].2 + SHOP[parts[1]].2 + gold);
+            let (base, up) = (ITEM_STATS[parts[0]], ITEM_STATS[k]);
+            assert!(up.damage + up.health + up.power + up.speed > base.damage + base.health + base.power + base.speed);
+        }
+        let mut g = Game::new(0);
+        g.units[0].gold = 10_000;
+        let dmg = g.units[0].damage;
+        assert!(g.buy(0) && g.buy(0));
+        let gold = g.units[0].gold;
+        assert_eq!(g.price(0, 6), (550, 2));
+        assert!(g.buy(6));
+        assert_eq!(g.units[0].gold, gold - 550, "only the recipe is paid");
+        assert_eq!((g.units[0].items[0], g.units[0].items[6]), (0, 1));
+        assert_eq!(g.units[0].damage, dmg + 50.);
+        // a missing component is bought as part of the price
+        assert!(g.buy(4));
+        assert_eq!(g.price(0, 10), (600 + 400, 1));
+        assert!(g.buy(10));
+        assert_eq!(g.held(0), 2);
+        // with every slot full, an upgrade that uses a held item still fits
+        let mut g = Game::new(0);
+        g.units[0].gold = 10_000;
+        for k in [0, 0, 1, 2, 3, 4] {
+            assert!(g.buy(k));
+        }
+        assert!(!g.buy(5), "a seventh item");
+        assert!(!g.buy(11), "no Astral Orb held and no slot");
+        assert!(g.can_buy(0, 7), "one held Bastion Plate makes room for the mantle");
+        assert!(g.buy(6) && g.held(0) == 5);
+        assert!(g.buy(9), "Swift Boots and Bastion Plate make Galeborne Greaves");
+        assert_eq!(g.speed(0), hero_base(0).speed + 70.);
+        g.units[0].pos = vec2(1600., 1600.);
+        assert!(!g.buy(11), "bought an upgrade away from the shop");
+    }
+
+    #[test]
+    fn selling_refunds_half_and_frees_a_slot() {
+        let mut g = Game::new(0);
+        g.units[0].gold = 2000;
+        assert!(g.buy(1));
+        let (hp, gold) = (g.units[0].max_hp, g.units[0].gold);
+        assert!(g.sell(1));
+        assert_eq!(g.units[0].gold, gold + 225);
+        assert_eq!(g.units[0].max_hp, hp - 220.);
+        assert!(g.units[0].hp <= g.units[0].max_hp);
+        assert!(!g.sell(1), "sold an item it does not hold");
+        assert!(g.buy(0));
+        g.units[0].pos = vec2(1600., 1600.);
+        assert!(!g.sell(0), "sold away from the shop");
+    }
+
+    #[test]
+    fn buyback_costs_gold_and_has_a_cooldown() {
+        let mut g = quiet(0);
+        g.units[0].level = 10;
+        g.recompute(0);
+        g.units[0].gold = 5000;
+        assert!(!g.buyback(), "bought back alive");
+        g.damage(5, 0, 1e6, true);
+        assert!(!g.alive(0) && g.units[0].respawn > 20.);
+        let cost = g.buyback_cost(0);
+        let gold = g.units[0].gold;
+        assert!(cost > 900 && cost < 2000, "cost {cost}");
+        assert!(g.buyback());
+        assert!(g.alive(0) && g.units[0].pos == fountain(0));
+        assert_eq!(g.units[0].gold, gold - cost);
+        assert!(cues(&g).contains(&Cue::Respawn { unit: 0 }));
+        // the cooldown blocks a second buyback
+        g.damage(5, 0, 1e6, true);
+        assert!(!g.buyback() && g.buyback_cooldown(0) > 200.);
+        // cost grows with level and time
+        let mut h = quiet(0);
+        h.units[0].level = 15;
+        h.time = 1500.;
+        assert!(h.buyback_cost(0) > cost + 800);
+        // gold short: no buyback
+        let mut g = quiet(0);
+        g.damage(5, 0, 1e6, true);
+        g.units[0].gold = 10;
+        assert!(!g.buyback());
+    }
+
+    #[test]
+    fn bots_upgrade_sell_and_buy_back() {
+        // a bot whose opening plan is done combines its items into upgrades
+        let mut g = Game::with_seed(0, 3);
+        let bot = 1;
+        let h = g.hero_of(bot).unwrap();
+        for &k in &PLAN[h] {
+            g.units[bot].gold += SHOP[k].2;
+            g.bot_shop(bot);
+        }
+        assert_eq!(g.held(bot), MAX_ITEMS);
+        assert_eq!(g.inner.ex[bot].shop_step, PLAN[h].len());
+        g.units[bot].gold = 1200;
+        g.bot_shop(bot);
+        assert!(g.units[bot].items[BASE_ITEMS..].iter().sum::<usize>() >= 1, "no upgrade");
+        assert!(g.held(bot) < MAX_ITEMS, "combining frees slots");
+        // full of finished items plus a spare one: sell it for the next upgrade
+        let mut g = Game::with_seed(0, 3);
+        let aethra = (1..10).find(|&i| g.hero_of(i) == Some(2)).unwrap();
+        g.inner.ex[aethra].shop_step = PLAN[2].len();
+        g.units[aethra].items = [0; 12];
+        // Swift Boots are no part of Aethra's upgrades
+        for k in [3, 11, 8, 7, 11, 8] {
+            g.units[aethra].items[k] += 1;
+        }
+        g.units[aethra].gold = 1500;
+        g.bot_shop(aethra);
+        assert_eq!(g.units[aethra].items[3], 0, "the boots were kept");
+        assert_eq!(g.units[aethra].items[7], 2, "no second mantle");
+        assert_eq!(g.inner.sold[aethra], 1);
+        // a dead bot buys back when enemies raid its base
+        let mut g = quiet(0);
+        g.time = 1300.;
+        let bot = 2;
+        g.units[bot].level = 12;
+        g.units[bot].gold = 6000;
+        g.damage(5, bot, 1e6, true);
+        assert!(g.units[bot].respawn > 20.);
+        g.units[6].pos = g.units[core_index(0)].pos + vec2(300., -300.);
+        g.bot_dead(bot);
+        assert!(g.alive(bot), "no buyback with the core under attack");
+        assert!(g.inner.buybacks[bot] == 1);
+        // ...but not to sit at home when nothing is going on early
+        let mut g = quiet(0);
+        g.units[bot].gold = 6000;
+        g.damage(5, bot, 1e6, true);
+        g.bot_dead(bot);
+        assert!(!g.alive(bot));
     }
 
     #[test]
@@ -4257,7 +4866,7 @@ mod tests {
         let hp = g.units[e].hp;
         g.order(g.units[e].pos, false);
         g.stun(0, 1.5);
-        assert!(!g.cast(0, g.units[e].pos), "cast while stunned");
+        assert!(!cast_now!(g, 0, g.units[e].pos), "cast while stunned");
         steps(&mut g, 1.2);
         assert!(g.units[e].hp >= hp, "attacked while stunned");
         assert_eq!(g.units[0].pos, p0, "moved while stunned");
@@ -4269,22 +4878,22 @@ mod tests {
             g.units[0].pos.distance(p0) > 50.,
             "still frozen after the stun"
         );
-        assert!(g.cast(0, g.units[e].pos));
+        assert!(cast_now!(g, 0, g.units[e].pos));
     }
 
     #[test]
     fn silence_blocks_casts_but_not_attacks() {
         let (mut g, e) = lab(0);
         g.silence(0, 1.);
-        assert!(!g.cast(0, g.units[e].pos), "cast while silenced");
+        assert!(!cast_now!(g, 0, g.units[e].pos), "cast while silenced");
         let hp = g.units[e].hp;
         g.order(g.units[e].pos, false);
         steps(&mut g, 1.1);
         assert!(g.units[e].hp < hp, "silence must not stop attacks");
-        assert!(g.cast(0, g.units[e].pos), "silence never wore off");
+        assert!(cast_now!(g, 0, g.units[e].pos), "silence never wore off");
         // Morwen's Hex silences its target
         let (mut g, e) = lab(8);
-        assert!(g.cast(1, g.units[e].pos));
+        assert!(cast_now!(g, 1, g.units[e].pos));
         assert!(g.inner.ex[e].silence > 1. && g.inner.ex[e].slow > 1.);
     }
 
@@ -4296,19 +4905,19 @@ mod tests {
         g.order(p0 + vec2(0., 400.), false);
         steps(&mut g, 0.5);
         assert_eq!(g.units[0].pos, p0, "walked while rooted");
-        assert!(!g.cast(2, p0 + vec2(0., 400.)), "Vault while rooted");
-        assert!(g.cast(0, g.units[e].pos), "a root is not a silence");
+        assert!(!cast_now!(g, 2, p0 + vec2(0., 400.)), "Vault while rooted");
+        assert!(cast_now!(g, 0, g.units[e].pos), "a root is not a silence");
         g.order(p0 + vec2(0., 400.), false);
         steps(&mut g, 0.8);
         assert!(g.units[0].pos.distance(p0) > 50., "still rooted");
         // Rampage shrugs roots off
         let (mut g, _) = lab(7);
-        assert!(g.cast(3, g.units[0].pos));
+        assert!(cast_now!(g, 3, g.units[0].pos));
         g.root(0, 2.);
         assert_eq!(g.inner.ex[0].root, 0.);
         // Entangle roots its target and hurts over time
         let (mut g, e) = lab(6);
-        assert!(g.cast(0, g.units[e].pos));
+        assert!(cast_now!(g, 0, g.units[e].pos));
         assert!(g.inner.ex[e].root > 1.);
         assert!(g.inner.dots.iter().any(|d| d.tgt == e && d.kind == 8));
     }
@@ -4317,7 +4926,7 @@ mod tests {
     fn scatter_shot_knocks_enemies_back() {
         let (mut g, e) = lab(9);
         let p = g.units[e].pos;
-        assert!(g.cast(0, p));
+        assert!(cast_now!(g, 0, p));
         assert!(g.inner.ex[e].knock_t > 0.);
         steps(&mut g, 0.5);
         let pushed = g.units[e].pos - p;
@@ -4328,8 +4937,10 @@ mod tests {
     fn boulder_toss_flies_then_stuns() {
         let (mut g, e) = lab(3);
         g.inner.ex[e].stun = 0.;
+        // keep the bot's brain off so it stands where the boulder lands
+        g.inner.ex[e].ai_t = 1e6;
         let seen = g.inner.cue_seq;
-        assert!(g.cast(0, g.units[e].pos));
+        assert!(cast_now!(g, 0, g.units[e].pos));
         assert_eq!(g.inner.missiles.len(), 1);
         assert_eq!(g.inner.ex[e].stun, 0., "stunned before the boulder landed");
         steps(&mut g, 0.4);
@@ -4349,7 +4960,7 @@ mod tests {
             let c = creep(&mut g, 1, Kind::Ranged, p + vec2(200., 0.));
             g.inner.ex[c].stun = 0.;
             if vanish {
-                assert!(g.cast(1, p));
+                assert!(cast_now!(g, 1, p));
                 assert!(g.hidden(0, 1) && !g.hidden(0, 0));
             }
             let hp = g.units[0].hp;
@@ -4387,7 +4998,7 @@ mod tests {
     fn grove_sentinel_fights_for_its_owner_then_expires() {
         let (mut g, _) = lab(6);
         let at = g.units[0].pos + vec2(0., -200.);
-        assert!(g.cast(2, at));
+        assert!(cast_now!(g, 2, at));
         let s = (FIRST_MINION..g.units.len())
             .find(|&j| g.summon_owner(j) == Some(0))
             .expect("no sentinel");
@@ -4401,9 +5012,9 @@ mod tests {
             .any(|c| c.cue == Cue::Death { unit: s, killer: s }));
         // recasting replaces the old sentinel
         let (mut g, _) = lab(6);
-        assert!(g.cast(2, at));
+        assert!(cast_now!(g, 2, at));
         g.units[0].cd[2] = 0.;
-        assert!(g.cast(2, at));
+        assert!(cast_now!(g, 2, at));
         let alive = (FIRST_MINION..g.units.len())
             .filter(|&j| g.summon_owner(j) == Some(0) && g.alive(j))
             .count();
@@ -4429,7 +5040,7 @@ mod tests {
         let at = g.units[0].pos + vec2(0., 120.);
         let c = creep(&mut g, 1, Kind::Melee, at);
         g.inner.ex[c].stun = 1e6;
-        assert!(g.cast(2, g.units[0].pos));
+        assert!(cast_now!(g, 2, g.units[0].pos));
         g.order(g.units[c].pos, false);
         steps(&mut g, 1.);
         assert!(g.inner.dots.iter().any(|d| d.tgt == c && d.kind == 17));
@@ -4439,7 +5050,7 @@ mod tests {
     fn channels_break_on_orders_and_stuns() {
         let (mut g, e) = lab(0);
         let tp = g.units[e].pos;
-        assert!(g.cast(3, tp));
+        assert!(cast_now!(g, 3, tp));
         assert!(g.inner.ex[0].channel > 0. && g.inner.zones.iter().any(|z| z.channel));
         let hp = g.units[e].hp;
         steps(&mut g, 1.);
@@ -4450,7 +5061,7 @@ mod tests {
         assert!(g.inner.zones.is_empty(), "the barrage outlived its channel");
         // a stun breaks it too, and a channelling hero stands still
         let (mut g, e) = lab(0);
-        assert!(g.cast(3, g.units[e].pos));
+        assert!(cast_now!(g, 3, g.units[e].pos));
         let p0 = g.units[0].pos;
         steps(&mut g, 0.5);
         assert_eq!(g.units[0].pos, p0);
@@ -4461,12 +5072,130 @@ mod tests {
     }
 
     #[test]
+    fn spells_fire_at_the_end_of_their_cast_point() {
+        let (mut g, e) = lab(2); // Aethra: Frost Lance, 0.3 s cast point
+        g.inner.ex[e].ai_t = 1e6;
+        let (mana, hp) = (g.units[0].mana, g.units[e].hp);
+        let seen = g.inner.cue_seq;
+        assert!(g.cast(0, g.units[e].pos));
+        // the order is taken, nothing is spent or hit yet
+        assert_eq!(g.cast_phase(0).map(|c| c.0), Some(0));
+        assert_eq!(g.units[0].mana, mana);
+        assert_eq!(g.units[0].cd[0], 0.);
+        assert!(g.cues_since(seen).any(|c| c.cue == Cue::CastStart { src: 0, slot: 0 }));
+        assert!(!g.cues_since(seen).any(|c| matches!(c.cue, Cue::Cast { .. })));
+        steps(&mut g, CAST_POINT[2][0] - 0.05);
+        assert_eq!(g.units[e].hp, hp, "the lance hit before its cast point");
+        assert!(g.cast_phase(0).is_some());
+        steps(&mut g, 0.1);
+        assert!(g.cast_phase(0).is_none());
+        assert!(g.units[e].hp < hp && g.units[0].mana < mana && g.units[0].cd[0] > 0.);
+        assert!(g.cues_since(seen).any(|c| c.cue == Cue::Cast { src: 0, slot: 0 }));
+        // every spell of every hero takes at least one tick
+        assert!(CAST_POINT.iter().flatten().all(|&t| t >= 1. / 30.));
+    }
+
+    #[test]
+    fn a_hero_casts_one_spell_at_a_time() {
+        let (mut g, e) = lab(1); // Mordren
+        g.inner.autopilot = true;
+        let tp = g.units[e].pos;
+        assert!(g.cast_by(0, 0, tp));
+        for slot in 1..4 {
+            assert!(!g.cast_by(0, slot, tp), "slot {slot} began during a cast point");
+        }
+        // a player cast order replaces the spell being wound up
+        assert!(g.cast(1, tp));
+        assert_eq!(g.cast_phase(0).map(|c| c.0), Some(1));
+        let mut seen = g.inner.cue_seq;
+        let mut fired = 0;
+        for _ in 0..60 {
+            g.step(1. / 30.);
+            let n = g
+                .cues_since(seen)
+                .filter(|c| matches!(c.cue, Cue::Cast { src: 0, .. }))
+                .count();
+            assert!(n <= 1, "{n} spells went off on one tick");
+            fired += n;
+            seen = g.inner.cue_seq;
+            let _ = g.cast_by(0, 0, tp) || g.cast_by(0, 2, tp) || g.cast_by(0, 3, tp);
+        }
+        assert!(fired >= 3, "only {fired} spells fired");
+        assert!(g.units[0].cd[1] > 0., "the replacing cast never fired");
+    }
+
+    #[test]
+    fn orders_and_stuns_cancel_a_cast_point_for_free() {
+        let (mut g, e) = lab(5); // Pyra: Fireball, 0.3 s
+        g.units[0].max_mana = g.units[0].mana;
+        let mana = g.units[0].mana;
+        assert!(g.cast(0, g.units[e].pos));
+        g.order(g.units[0].pos + vec2(0., 200.), false);
+        assert!(g.cast_phase(0).is_none());
+        steps(&mut g, 0.5);
+        assert_eq!(g.units[0].mana, mana);
+        assert_eq!(g.units[0].cd[0], 0.);
+        assert!(g.inner.missiles.is_empty());
+        assert!(g.cast(0, g.units[e].pos));
+        g.stun(0, 0.2);
+        steps(&mut g, 0.5);
+        assert!(g.cast_phase(0).is_none() && g.units[0].cd[0] == 0.);
+        assert!(g.inner.missiles.is_empty(), "a stunned cast still fired");
+        // standing still while casting
+        assert!(g.cast(0, g.units[e].pos));
+        let p0 = g.units[0].pos;
+        g.inner.ex[0].order = Order::Move(p0 + vec2(400., 0.));
+        steps(&mut g, 0.2);
+        assert_eq!(g.units[0].pos, p0, "walked during the cast point");
+    }
+
+    #[test]
+    fn bots_never_break_their_own_channel() {
+        let (mut g, e) = lab(0); // Veyra: Sky Barrage
+        g.inner.autopilot = true;
+        g.inner.ex[e].ai_t = 1e6;
+        assert!(g.cast_by(0, 3, g.units[e].pos));
+        steps(&mut g, 0.5);
+        assert!(g.inner.ex[0].channel > 2., "the barrage did not start");
+        let tp = g.units[e].pos;
+        for slot in 0..3 {
+            assert!(!g.cast_by(0, slot, tp), "slot {slot} cut the channel");
+        }
+        // even badly hurt, the bot holds the channel to the end
+        g.units[0].hp = 0.1 * g.units[0].max_hp;
+        let left = g.inner.ex[0].channel;
+        g.ai(0);
+        steps(&mut g, 1.);
+        assert!(g.inner.ex[0].channel > left - 1.2 && g.inner.ex[0].channel > 0.);
+    }
+
+    #[test]
+    fn players_break_a_channel_only_with_a_new_order() {
+        let (mut g, e) = lab(0);
+        g.inner.ex[e].ai_t = 1e6;
+        assert!(cast_now!(g, 3, g.units[e].pos));
+        assert!(g.inner.ex[0].channel > 2.);
+        // a new cast order ends it
+        assert!(cast_now!(g, 0, g.units[e].pos));
+        assert_eq!(g.inner.ex[0].channel, 0., "a new cast order ends the channel");
+        // a refused order leaves it running; walking home is an order too
+        let (mut g, e) = lab(0);
+        assert!(cast_now!(g, 3, g.units[e].pos));
+        g.units[0].cd[0] = 5.;
+        assert!(!g.cast(0, g.units[e].pos));
+        assert!(g.inner.ex[0].channel > 2., "a refused cast broke the channel");
+        g.walk_home();
+        assert_eq!(g.inner.ex[0].channel, 0.);
+        assert!(matches!(g.inner.ex[0].order, Order::Move(_)));
+    }
+
+    #[test]
     fn death_mark_detonates_with_the_damage_taken() {
         let (mut g, e) = lab(4);
         g.units[e].max_hp = 5000.;
         g.units[e].hp = 5000.;
         let seen = g.inner.cue_seq;
-        assert!(g.cast(3, g.units[e].pos));
+        assert!(cast_now!(g, 3, g.units[e].pos));
         assert!(g.inner.ex[e].mark > 0.);
         let base = g.inner.ex[e].mark_base;
         g.damage(0, e, 500., true);
@@ -4489,7 +5218,7 @@ mod tests {
         let plain = g.damage(e, 0, 100., false);
         let (mut g, e) = lab(3);
         let p = g.units[0].pos;
-        assert!(g.cast(1, p));
+        assert!(cast_now!(g, 1, p));
         let attack = g.damage(e, 0, 100., false);
         let spell = g.damage(e, 0, 100., true);
         let k = hero_base(3).taken / hero_base(0).taken;
@@ -4507,7 +5236,7 @@ mod tests {
             g.units[ally].hp = 200.;
             if grove {
                 let p = g.units[0].pos;
-                assert!(g.cast(1, p));
+                assert!(cast_now!(g, 1, p));
             }
             steps(&mut g, 3.);
             g.units[ally].hp

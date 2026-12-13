@@ -285,7 +285,12 @@ func _unhandled_input(e: InputEvent) -> void:
 		return
 	var buy_slot := SHOP_KEYS.find(k.physical_keycode)
 	if buy_slot >= 0 and shop_open:
-		buy(buy_slot)
+		# 1-6 base items, Shift for their upgrades (7-12); Alt sells instead
+		var item := buy_slot + (SimBridge.base_items() if k.shift_pressed else 0)
+		if k.alt_pressed:
+			sell(item)
+		else:
+			buy(item)
 		return
 	match k.physical_keycode:
 		KEY_A:
@@ -302,6 +307,12 @@ func _unhandled_input(e: InputEvent) -> void:
 				hud.toast("Returning to base")
 		KEY_B:
 			toggle_shop()
+		KEY_Y:
+			if not me_alive():
+				if bridge.buyback():
+					hud.toast("Bought back")
+				else:
+					hud.toast("Buyback needs %d gold" % int(stats["buyback_cost"]) if float(stats["buyback_cd"]) <= 0.0 else "Buyback ready in %ds" % ceili(float(stats["buyback_cd"])))
 		KEY_TAB:
 			scoreboard = true
 		KEY_ESCAPE:
@@ -426,10 +437,20 @@ func buy(slot: int) -> void:
 		held += n
 	if not bridge.can_shop():
 		hud.toast("Return to base to shop    •    Press H to walk home")
-	elif held >= SimBridge.max_items():
-		hud.toast("All six slots are full")
+	elif held >= SimBridge.max_items() and int(stats["gold"]) >= bridge.price(slot):
+		hud.toast("All six slots are full    •    Alt + key sells")
 	else:
-		hud.toast("Not enough gold")
+		hud.toast("Not enough gold    •    %d needed" % bridge.price(slot))
+
+func sell(slot: int) -> void:
+	if bridge.sell(slot):
+		if audio:
+			audio.ui("buy")
+		hud.toast("Sold %s for %d gold" % [shop_items[slot][0], int(shop_items[slot][2]) / 2])
+	else:
+		if audio:
+			audio.ui("error")
+		hud.toast("Nothing to sell" if bridge.can_shop() else "Return to base to sell")
 
 func minimap_click(p: Vector2, button: int) -> void:
 	if button == MOUSE_BUTTON_RIGHT:
@@ -488,7 +509,8 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 					sync_err_max = maxf(sync_err_max, err)
 			Defs.Cue.ATTACK_HIT:
 				_hit(a, x, pos)
-			Defs.Cue.CAST:
+			Defs.Cue.CAST_START:
+				# the wind-up plays through the spell's cast point; CAST marks it going off
 				var v := units.view(a)
 				if v:
 					v.cast_now()
