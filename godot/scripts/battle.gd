@@ -9,6 +9,8 @@ signal leave(restart: bool)
 const TICK := Defs.TICK
 const SLOT_KEYS := [KEY_Q, KEY_W, KEY_E, KEY_R]
 const SHOP_KEYS := [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6]
+## Kill-streak banners for 3..9+ kills, the announcer's words.
+const STREAK_NAMES := ["Bloodlust", "Relentless", "Untamed", "Merciless", "Ascendant", "Mythic", "Total Eclipse"]
 
 var bridge := SimBridge.new()
 var world: World
@@ -101,6 +103,8 @@ func _load() -> void:
 	card.add_child(c)
 	await get_tree().process_frame
 	var t0 := Time.get_ticks_msec()
+	if audio:
+		audio.preload_all()
 	units.prewarm()
 	# the opening board (heroes, towers, cores) gets its views now, not on the first frame
 	units.update(prev, cur, 1.0, 0.0)
@@ -610,12 +614,9 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 				var names := ["", "", "Double Kill", "Triple Kill", "Massacre", "Annihilation"]
 				hud.banner(names[clampi(x, 2, 5)], _hero_name(a), _team_of(a))
 			Defs.Cue.STREAK:
-				if x == 3:
-					hud.banner("Bloodlust", "%s · 3 kills in a row" % _hero_name(a), _team_of(a))
-				elif x >= 9:
-					hud.banner("Total Eclipse", "%s · %d kills in a row" % [_hero_name(a), x], _team_of(a))
-				elif x > 3:
-					hud.banner("%d Kill Streak" % x, _hero_name(a), _team_of(a))
+				# the banner names match the announcer's lines (vo_streak3 .. vo_streak9)
+				if x >= 3:
+					hud.banner(STREAK_NAMES[mini(x, 9) - 3], "%s · %d kills in a row" % [_hero_name(a), x], _team_of(a))
 			Defs.Cue.TOWER_FALL:
 				hud.banner("Tower Destroyed", "%s lost a tower" % Defs.TEAM_NAME[a], 1 - a)
 			Defs.Cue.TOWER_UNDER_ATTACK:

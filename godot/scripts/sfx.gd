@@ -3,26 +3,42 @@ extends Node
 ## Port of src/sound.rs: the same ElevenLabs clips, cue mapping, distance falloff, rate
 ## limits, one-at-a-time announcer queue and looped scene layers. Sounds are placed in
 ## stereo by their screen-space offset from the camera focus.
+##
+## Clip names may carry a playback rate after "@" ("roots@0.7"): kits that share a clip
+## get a deeper or brighter take of it. Spells that travel or land later play a soft
+## launch on CAST and their heavy sound on SPELL_IMPACT. The announcer has its own
+## player, so combat sounds never cut a line off.
 
 const DIR := "res://assets/game/sfx/"
 
+## Cast sounds (Cue.CAST) by hero and slot. For spells in LANDING_SFX this is the launch,
+## played softly; the landing carries the weight.
 const SPELL_SFX := [
-	["bow_shot", "dash", "dash", "arrow_rain"],
+	["bow_shot", "dash@1.2", "dash", "arrow_rain"],
 	["sword_hit_b", "shield", "dash", "quake"],
-	["frost", "heal", "blink", "meteor"],
-	["boulder", "shield", "quake", "quake"],
+	["frost", "heal", "blink", "magic_cast@0.8"],
+	["dash@0.8", "shield", "quake", "roar@0.75"],
 	["shadow_strike", "blink", "poison", "hex"],
-	["fire_explode", "inferno", "dash", "inferno"],
-	["roots", "heal", "roots", "roots"],
-	["whirlwind", "roar", "quake", "roar"],
+	["fire_mote", "inferno@1.4", "dash", "inferno"],
+	["roots", "heal", "roots@0.7", "whirlwind@0.75"],
+	["whirlwind", "roar", "quake@1.2", "roar@0.8"],
 	["magic_cast", "hex", "frost", "wraiths"],
-	["cannon_shot", "grenade", "dash", "artillery"],
+	["cannon_shot", "cannon_shot@1.4", "fire_mote@0.7", "cannon_shot@0.7"],
 ]
 ## Landing sounds of travelling and delayed spells (Cue.SPELL_IMPACT), by "hero:slot".
-const LANDING_SFX := {"2:3": "meteor", "3:0": "boulder", "3:3": "quake", "4:3": "shadow_strike",
+const LANDING_SFX := {"2:3": "meteor", "3:0": "boulder", "3:3": "tower_fall@1.15", "4:3": "shadow_strike",
 	"5:0": "fire_explode", "8:0": "magic_hit", "9:1": "grenade", "9:3": "artillery"}
+## Basic attacks: the release (ranged heroes) and the hit, by hero.
 const LAUNCH_SFX := ["bow_shot", "", "magic_cast", "", "", "fire_mote", "bow_shot", "", "magic_cast", "cannon_shot"]
-const IMPACT_SFX := ["arrow_hit", "sword_hit_a", "magic_hit", "boulder", "sword_hit_b", "magic_hit", "arrow_hit", "sword_hit_a", "magic_hit", "magic_hit"]
+const IMPACT_SFX := ["arrow_hit", "sword_hit_a", "magic_hit", "boulder", "sword_hit_b", "magic_hit", "arrow_hit", "sword_hit_a", "magic_hit@0.8", "arrow_hit@0.8"]
+## Every other clip the match can play, for preload_all().
+const OTHER_SFX := ["tower_shot", "sword_hit_a", "sword_hit_b", "claw_hit_a", "claw_hit_b", "arrow_hit",
+	"magic_hit", "hero_death", "tower_fall", "creep_death_a", "creep_death_b", "coins", "deny", "level_up",
+	"alarm", "horn", "buy", "error", "ui_click", "vo_welcome", "vo_you_fell", "vo_enemy_slain",
+	"vo_first_blood", "vo_double", "vo_triple", "vo_quad", "vo_penta", "vo_streak3", "vo_streak4",
+	"vo_streak5", "vo_streak6", "vo_streak7", "vo_streak8", "vo_streak9", "vo_streak_broken",
+	"vo_tower_lost", "vo_tower_won", "vo_tower_attack", "vo_victory", "vo_defeat", "vo_battle",
+	"music_battle", "forest_ambience"]
 const SCENES := {
 	"silent": [],
 	"menu": [["music_menu", 0.42]],
@@ -41,12 +57,19 @@ var _pool: Array[AudioStreamPlayer] = []
 var _next := 0
 var _wave_seen := 0
 var _bus_pan := {}
+var _announcer: AudioStreamPlayer
+var _flips := {}             # a/b variant families -> which one played last
+var _rates := {}             # "clip@rate" -> [clip, rate]
+## The sim's streak-broken cue, if this build has one (-1 otherwise).
+var _cue_streak_broken: int = Defs.Cue.get("STREAK_BROKEN", -1)
 
 func _ready() -> void:
 	for i in 28:
 		var p := AudioStreamPlayer.new()
 		add_child(p)
 		_pool.append(p)
+	_announcer = AudioStreamPlayer.new()
+	add_child(_announcer)
 	# three stereo buses (left / centre / right) give cheap positional panning
 	for side in ["L", "R"]:
 		var idx := AudioServer.bus_count
@@ -72,6 +95,33 @@ func _stream(name: String) -> AudioStream:
 	_clips[name] = s
 	return s
 
+## "clip@rate" -> [clip, rate]; a bare name plays at rate 1.
+func _split(name: String) -> Array:
+	var r: Array = _rates.get(name, [])
+	if r.is_empty():
+		var at := name.find("@")
+		r = [name, 1.0] if at < 0 else [name.left(at), name.substr(at + 1).to_float()]
+		_rates[name] = r
+	return r
+
+## Load every clip a match can play now (behind the loading card), not on first use.
+func preload_all() -> void:
+	var names: Array = OTHER_SFX.duplicate()
+	for row in SPELL_SFX:
+		names.append_array(row)
+	names.append_array(LANDING_SFX.values())
+	names.append_array(LAUNCH_SFX)
+	names.append_array(IMPACT_SFX)
+	for n in names:
+		if n != "":
+			_stream(_split(n)[0])
+
+## Alternates between true and false per `family`, every call (a/b clip variants).
+func _flip(family: String) -> bool:
+	var f: bool = not _flips.get(family, false)
+	_flips[family] = f
+	return f
+
 ## Play `name` at linear `volume` unless it played within `gap` seconds; `pan` -1..1.
 func play(name: String, volume: float, gap: float, pan := 0.0) -> void:
 	if muted or volume < 0.02 or name == "":
@@ -79,13 +129,15 @@ func play(name: String, volume: float, gap: float, pan := 0.0) -> void:
 	var now := _now()
 	if _last.has(name) and now - _last[name] < gap:
 		return
-	var s := _stream(name)
+	var clip: Array = _split(name)
+	var s := _stream(clip[0])
 	if s == null:
 		return
 	var p := _pool[_next]
 	_next = (_next + 1) % _pool.size()
 	p.stream = s
 	p.volume_db = linear_to_db(minf(volume, 1.0))
+	p.pitch_scale = clip[1]
 	p.bus = "PanL" if pan < -0.35 else ("PanR" if pan > 0.35 else "Master")
 	p.play()
 	_last[name] = now
@@ -117,6 +169,7 @@ func toggle_mute() -> void:
 	muted = not muted
 	if muted:
 		_voice.clear()
+		_announcer.stop()
 	_sync_loops()
 
 func _sync_loops() -> void:
@@ -184,8 +237,9 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 					Defs.K_HERO:
 						play(IMPACT_SFX[hero_of.call(a)], 0.42 * v * boost, 0.04, pan)
 					Defs.K_MELEE:
-						var even := int(time) % 2 == 0
-						var name := ("sword_hit_a" if even else "sword_hit_b") if team_of.call(a) == 0 else ("claw_hit_a" if even else "claw_hit_b")
+						var team: int = team_of.call(a)
+						var even := _flip("melee%d" % team)
+						var name := ("sword_hit_a" if even else "sword_hit_b") if team == 0 else ("claw_hit_a" if even else "claw_hit_b")
 						play(name, 0.13 * v * boost, 0.09, pan)
 					Defs.K_TOWER, Defs.K_CORE:
 						play("magic_hit", 0.35 * v * boost, 0.1, pan)
@@ -193,7 +247,11 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 						play("arrow_hit", 0.1 * v * boost, 0.1, pan)
 			Defs.Cue.CAST:
 				if kind_of.call(a) == Defs.K_HERO:
-					play(SPELL_SFX[hero_of.call(a)][mini(x, 3)], 0.55 * v * (1.2 if a == 0 else 1.0), 0.05, pan)
+					var h: int = hero_of.call(a)
+					var slot := clampi(x, 0, 3)
+					# a spell that lands later only launches here: softly
+					var vol := 0.3 if LANDING_SFX.has("%d:%d" % [h, slot]) else 0.55
+					play(SPELL_SFX[h][slot], vol * v * (1.2 if a == 0 else 1.0), 0.05, pan)
 			Defs.Cue.SPELL_IMPACT:
 				var key := "%d:%d" % [hero_of.call(a), x]
 				if LANDING_SFX.has(key):
@@ -209,7 +267,7 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 					Defs.K_TOWER, Defs.K_CORE:
 						play("tower_fall", 0.8 * maxf(v, 0.4), 0.3, pan)
 					_:
-						play("creep_death_a" if int(time) % 2 == 0 else "creep_death_b", 0.14 * v, 0.15, pan)
+						play("creep_death_a" if _flip("creep_death") else "creep_death_b", 0.14 * v, 0.15, pan)
 			Defs.Cue.BOUNTY:
 				if a == 0:
 					play("coins", 0.45, 0.05)
@@ -235,17 +293,24 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 				set_scene("silent")
 				_voice.clear()
 				announce("vo_victory" if a == my_team else "vo_defeat")
+			_:
+				if t == _cue_streak_broken:
+					announce("vo_streak_broken")
 
 func wave_started() -> void:
 	play("horn", 0.5, 1.0)
 	announce("vo_battle")
 
+## The announcer: one line at a time on its own player, with a short breath between.
 func _process(_dt: float) -> void:
 	var now := _now()
-	if now < _voice_until or muted or _voice.is_empty():
+	if muted or _voice.is_empty() or _announcer.playing or now < _voice_until:
 		return
 	var line: String = _voice.pop_front()
 	var s := _stream(line)
-	var len := s.get_length() if s else 1.0
-	_voice_until = now + len + 0.15
-	play(line, 0.85, 0.0)
+	if s == null:
+		return
+	_announcer.stream = s
+	_announcer.volume_db = linear_to_db(0.85)
+	_announcer.play()
+	_voice_until = now + s.get_length() + 0.15
