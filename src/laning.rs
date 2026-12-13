@@ -2543,6 +2543,282 @@ mod laning_tests {
         (g, tower_hits)
     }
 
+    /// A lane creep with wave-one stats that walks the middle lane.
+    fn lab_creep(g: &mut Game, team: usize, kind: Kind, pos: Vec2) -> usize {
+        let i = g.push(team, kind, pos);
+        let (hp, dmg, range) = if kind == Kind::Melee {
+            (420., 17., 70.)
+        } else {
+            (290., 25., 420.)
+        };
+        let u = &mut g.units[i];
+        (u.max_hp, u.hp, u.damage, u.range) = (hp, hp, dmg, range);
+        g.inner.ex[i].lane = 1;
+        g.inner.ex[i].wp = 1;
+        i
+    }
+
+    /// Bot `b` alone halfway down its lane beside a creep fight: a frozen
+    /// melee creep of `victim_team` at 190 health, beaten on by two melee
+    /// creeps of the other side; the bot stands back on its own side. Every
+    /// other hero is frozen and no waves come.
+    fn creep_duel(
+        lineup: [usize; 10],
+        b: usize,
+        victim_team: usize,
+        d: Difficulty,
+        seed: u64,
+    ) -> (Game, usize) {
+        let mut g = Game::with_lineup(lineup, seed);
+        g.inner.autopilot = true;
+        g.deal_roles();
+        g.inner.next_wave = f32::INFINITY;
+        let team = g.units[b].team;
+        g.set_difficulty(team, d);
+        for k in (0..10).filter(|&k| k != b) {
+            g.inner.ex[k].stun = 1e6;
+        }
+        let lane = g.inner.ex[b].lane;
+        let len: f32 = (0..4)
+            .map(|k| lane_pt(team, lane, k).distance(lane_pt(team, lane, k + 1)))
+            .sum();
+        let at = g.lane_point_at(team, lane, 0.5 * len);
+        let back = g.lane_point_at(team, lane, 0.5 * len - 380.);
+        assert!(
+            g.under_enemy_tower(team, at).is_none() && g.under_enemy_tower(1 - team, at).is_none()
+        );
+        let dir = (at - back).normalize();
+        let side = vec2(-dir.y, dir.x);
+        let victim = lab_creep(&mut g, victim_team, Kind::Melee, at);
+        g.inner.ex[victim].stun = 1e6;
+        g.units[victim].hp = 190.;
+        // the hitters stand on their own side of the victim
+        let toward = if victim_team == team { 1. } else { -1. };
+        for k in [-1., 1.] {
+            lab_creep(
+                &mut g,
+                1 - victim_team,
+                Kind::Melee,
+                at + dir * 70. * toward + side * 45. * k,
+            );
+        }
+        // the creeps belong to the bot's lane, so its post is beside them
+        for c in FIRST_MINION..g.units.len() {
+            g.inner.ex[c].lane = lane;
+        }
+        g.units[b].pos = back + side * 60.;
+        g.inner.ex[b].order = Order::Hold;
+        (g, victim)
+    }
+
+    /// Play a creep duel out: whether `b` took the kill (a last hit or a deny),
+    /// and how many attacks it threw at the creep.
+    fn play_duel(mut g: Game, b: usize, victim: usize) -> (bool, usize) {
+        let tag = g.tag(victim);
+        let (cs, dn) = (g.units[b].cs, g.inner.ex[b].denies);
+        let seen = g.inner.cue_seq;
+        for _ in 0..30 * 25 {
+            g.step(1. / 30.);
+            if !g.valid(tag) || g.units[victim].hp <= 0. {
+                break;
+            }
+        }
+        let hits = g
+            .cues_since(seen)
+            .filter(|c| {
+                c.cue
+                    == Cue::AttackRelease {
+                        src: b,
+                        tgt: victim,
+                    }
+            })
+            .count();
+        (g.units[b].cs > cs || g.inner.ex[b].denies > dn, hits)
+    }
+
+    #[test]
+    fn bots_time_last_hits_and_denies_with_one_attack() {
+        let lineup = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+        let mut easy = 0;
+        for seed in [1u64, 2, 3] {
+            for b in 0..10 {
+                let team = b / 5;
+                for deny in [false, true] {
+                    let victim_team = if deny { team } else { 1 - team };
+                    let what = if deny { "deny" } else { "last hit" };
+                    // projectile flight and attack point timed to the tick: one
+                    // attack, thrown only once it is sure to kill
+                    for d in [Difficulty::Normal, Difficulty::Hard] {
+                        let (g, v) = creep_duel(lineup, b, victim_team, d, seed);
+                        let (got, hits) = play_duel(g, b, v);
+                        assert!(
+                            got && hits == 1,
+                            "{} ({d:?}, seed {seed}): {what} {got} after {hits} attacks",
+                            HEROES[b]
+                        );
+                    }
+                    let (g, v) = creep_duel(lineup, b, victim_team, Difficulty::Easy, seed);
+                    easy += play_duel(g, b, v).0 as usize;
+                }
+            }
+        }
+        // easy bots misjudge their own hit now and then
+        assert!((40..60).contains(&easy), "easy bots took {easy} of 60");
+    }
+
+    #[test]
+    fn hurt_laners_fall_back_to_their_tower_and_retreat_when_low() {
+        let (mut g, _) = bots(31, 75.);
+        let i = (0..5).find(|&i| g.inner.ex[i].lane != 1).unwrap();
+        let lane = g.inner.ex[i].lane;
+        let tower = g.units[tower_index(0, lane, 0)].pos;
+        let post = g.lane_anchor(i, lane);
+        // the enemy laners stand frozen up the lane, in sight
+        let foes: Vec<usize> = (5..10).filter(|&j| g.inner.ex[j].lane == lane).collect();
+        let s = Game::lane_project(0, lane, post).0;
+        for (k, &j) in foes.iter().enumerate() {
+            g.units[j].hp = g.units[j].max_hp;
+            g.units[j].pos = g.lane_point_at(0, lane, s + 350. + 80. * k as f32);
+            g.inner.ex[j].stun = 1e6;
+        }
+        g.update_sight();
+        assert!(foes.iter().all(|&j| !g.hidden(j, 0)));
+        // under half health with enemy heroes in sight: the post moves back under
+        // our outer tower
+        g.units[i].hp = 0.45 * g.units[i].max_hp;
+        let back = g.lane_anchor(i, lane);
+        assert!(
+            back.distance(tower) < 260. && back.distance(tower) < post.distance(tower),
+            "hurt post {:.0} from the tower (healthy post {:.0})",
+            back.distance(tower),
+            post.distance(tower)
+        );
+        // lower still: it turns for home and keeps going
+        g.units[i].hp = 0.25 * g.units[i].max_hp;
+        g.inner.ex[i].retreat = false;
+        g.inner.ex[i].task = None;
+        let home = fountain(0);
+        let from = g.units[i].pos.distance(home);
+        g.ai(i);
+        assert!(g.inner.ex[i].retreat, "a laner at a quarter health stayed");
+        assert!(matches!(g.inner.ex[i].order, Order::Move(_)));
+        for _ in 0..90 {
+            g.step(1. / 30.);
+        }
+        let to = g.units[i].pos.distance(home);
+        assert!(
+            g.alive(i) && to < from - 500.,
+            "retreated only {:.0}",
+            from - to
+        );
+    }
+
+    #[test]
+    fn bots_keep_busy_and_think_within_budget() {
+        // two full all-bot matches, each played twice: the same seed plays the
+        // same match, no bot idles long, and no tick holds more decisions than
+        // the budget
+        for (hero, seed) in [(3, 99u64), (8, 2016)] {
+            let a = bot_report::play(Game::with_seed(hero, seed), seed);
+            let b = bot_report::play(Game::with_seed(hero, seed), seed);
+            assert_eq!(
+                (a.time, a.winner, a.score, a.lh, a.dn),
+                (b.time, b.winner, b.score, b.lh, b.dn),
+                "seed {seed} played two different matches"
+            );
+            let idle = a.idle.iter().sum::<u32>() as f32 / a.alive.iter().sum::<u32>() as f32;
+            let run = a.idle_run.iter().cloned().fold(0., f32::max);
+            assert!(
+                idle < 0.03,
+                "seed {seed}: bots idle {:.1}% of the time",
+                100. * idle
+            );
+            assert!(run < 40., "seed {seed}: a bot stood idle {run:.0} s");
+            assert!(a.calls_max as usize <= THINK_BUDGET);
+            // the budget is tens of µs: this only catches a blow-up
+            let worst = a.think_us.iter().cloned().fold(0., f32::max);
+            assert!(worst < 2000., "bot thinking took {worst:.0} µs in one tick");
+        }
+    }
+
+    #[test]
+    fn roles_fit_the_heroes_and_face_across_the_map() {
+        use Role::*;
+        // Veyra carries, Mordren offlanes, Aethra supports, Grothak roams, Sable mids
+        assert_eq!(
+            assign_roles([0, 1, 2, 3, 4], false),
+            [Carry, Offlane, Support, Roamer, Mid]
+        );
+        // a player who must go mid keeps it, and Sable carries instead
+        assert_eq!(
+            assign_roles([0, 1, 2, 3, 4], true),
+            [Mid, Offlane, Support, Roamer, Carry]
+        );
+        assert_eq!(
+            assign_roles([5, 6, 7, 8, 9], false),
+            [Mid, Support, Carry, Roamer, Offlane]
+        );
+        // any lineup gets every role once, and each carry meets the other offlane
+        for seed in 0..40u64 {
+            let mut g = Game::with_seed(seed as usize % 10, seed);
+            g.inner.autopilot = true;
+            g.deal_roles();
+            for team in 0..2 {
+                let mut roles: Vec<usize> = (team * 5..team * 5 + 5)
+                    .map(|i| g.inner.ex[i].role as usize)
+                    .collect();
+                roles.sort();
+                assert_eq!(roles, [0, 1, 2, 3, 4], "seed {seed}");
+                for i in team * 5..team * 5 + 5 {
+                    assert_eq!(g.inner.ex[i].lane, g.inner.ex[i].role.lane(team));
+                }
+            }
+        }
+        for team in 0..2 {
+            assert_eq!(Carry.lane(team), Offlane.lane(1 - team));
+            assert_eq!(Support.lane(team), Roamer.lane(1 - team));
+            assert_eq!(Mid.lane(team), 1);
+        }
+    }
+
+    #[test]
+    fn difficulty_changes_judgement_not_stats() {
+        let stats = |g: &Game| -> Vec<(f32, f32, f32, f32, f32)> {
+            (0..10)
+                .map(|i| {
+                    let u = &g.units[i];
+                    (u.max_hp, u.max_mana, u.damage, u.range, g.speed(i))
+                })
+                .collect()
+        };
+        let mut g = Game::with_seed(4, 12);
+        let before = stats(&g);
+        g.set_difficulty(0, Difficulty::Hard);
+        g.set_difficulty(1, Difficulty::Easy);
+        assert_eq!(stats(&g), before);
+        // harder bots react sooner, watch last hits more closely, misjudge them
+        // less and gank more
+        let [e, n, h] = [Difficulty::Easy, Difficulty::Normal, Difficulty::Hard];
+        assert!(e.think_period() > n.think_period() && n.think_period() > h.think_period());
+        assert!(e.last_hit_error() > n.last_hit_error() && n.last_hit_error() > h.last_hit_error());
+        assert!(e.gank_chance() < n.gank_chance() && n.gank_chance() < h.gank_chance());
+        assert!(!e.teamwork() && n.teamwork() && h.teamwork());
+        // and play a sharper match: hard beats easy from either side
+        let mut hard_wins = 0;
+        for (k, seed) in [41u64, 42, 43, 44].into_iter().enumerate() {
+            let hard = k % 2;
+            let mut g = Game::with_seed(k, seed);
+            g.set_difficulty(hard, Difficulty::Hard);
+            g.set_difficulty(1 - hard, Difficulty::Easy);
+            let m = bot_report::play(g, seed);
+            hard_wins += (m.winner == Some(hard)) as usize;
+        }
+        assert!(
+            hard_wins >= 3,
+            "hard bots won {hard_wins} of 4 against easy ones"
+        );
+    }
+
     #[test]
     fn routes_follow_side_lane_waypoints() {
         let g = Game::with_seed(0, 5);
