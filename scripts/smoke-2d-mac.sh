@@ -2,6 +2,11 @@
 # Run the real renderer in an invisible, non-activating Cocoa window. Miniquad
 # 0.4.11 unconditionally activates its app, even when launched with open -g.
 # Isolate the backend change from normal builds, Cargo.lock and Cargo's cache.
+#
+#   sh scripts/smoke-2d-mac.sh               build, then capture $TMPDIR/vale-*.png
+#   sh scripts/smoke-2d-mac.sh --build-only  build and print the binary's path
+#
+# ECLIPSE_SMOKE_HERO (0-9) and ECLIPSE_SMOKE_STEPS pass through to the game.
 set -eu
 cd "$(dirname "$0")/.."
 [ "$(uname)" = Darwin ] || { echo "macOS only" >&2; exit 1; }
@@ -33,4 +38,9 @@ PY
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}/smoke-2d"
 cargo build --release --offline --manifest-path "$work/Cargo.toml" \
     --config "patch.crates-io.miniquad.path='$work/miniquad'"
-ECLIPSE_SMOKE=1 "$CARGO_TARGET_DIR/release/eclipse-lanes"
+bin="$CARGO_TARGET_DIR/release/eclipse-lanes"
+if [ "${1:-}" = --build-only ]; then
+    echo "$bin"
+    exit 0
+fi
+ECLIPSE_SMOKE=1 "$bin"
