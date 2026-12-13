@@ -3999,6 +3999,19 @@ impl Game {
         if !ability && self.inner.ex[tgt].armor_t > 0. && armor > 0. {
             a *= 1. - 0.06 * armor / (1. + 0.06 * armor);
         }
+        // A shot from outside the pit cannot start or sustain a fight by itself.
+        // Recheck the tank at impact, including death, invisibility and retreat.
+        if tk == Kind::Boss && !self.neutral_can_hit(tgt, self.tag(src))
+            && self.neutral_target(tgt).is_none()
+        {
+            const BLOCKED: &str = "Tharvok blocks the hit. Move closer to the pit.";
+            if src == 0 && !self.inner.events.iter().rev()
+                .take_while(|(at, _)| self.time - at < 5.).any(|(_, line)| line == BLOCKED)
+            {
+                self.log(BLOCKED.into());
+            }
+            return 0.;
+        }
         // Tharvok's hide: thick armour that grows with the clock, and spells blunted
         if tk == Kind::Boss {
             if ability {
@@ -5518,11 +5531,13 @@ impl Game {
     /// Neutral `i` may go on fighting `t`: alive, an enemy, not invisible, not a
     /// building (the jungle never fights towers).
     fn neutral_can_hit(&self, i: usize, t: (usize, usize)) -> bool {
-        let _ = i;
         self.valid(t)
             && self.targetable(t.0, NEUTRAL)
             && !self.hidden(t.0, NEUTRAL)
             && !is_struct(self.units[t.0].kind)
+            && (self.units[i].kind != Kind::Boss
+                || self.units[t.0].pos.distance(self.inner.ex[i].home)
+                    <= BOSS_LEASH + self.attack_reach(i, t.0))
     }
 
     /// Who neutral `i` fights: its target while that keeps striking it; else the
@@ -5534,13 +5549,7 @@ impl Game {
         let now = self.time;
         let pos = self.units[i].pos;
         let e = &self.inner.ex[i];
-        let boss = self.units[i].kind == Kind::Boss;
-        let reachable = |t: (usize, usize)| {
-            !boss
-                || self.units[t.0].pos.distance(e.home)
-                    <= BOSS_LEASH + self.attack_reach(i, t.0) + 20.
-        };
-        let ok = |t: (usize, usize)| self.neutral_can_hit(i, t) && reachable(t);
+        let ok = |t| self.neutral_can_hit(i, t);
         let fresh = |t: &((usize, usize), f32)| now - t.1 < 2.5 && ok(t.0);
         let dist = |t: (usize, usize)| self.units[t.0].pos.distance(pos);
         let in_reach = |t: (usize, usize)| dist(t) <= self.attack_reach(i, t.0) + 10.;
@@ -5641,7 +5650,7 @@ impl Game {
             if !self.attack(i, t.0) {
                 let tp = self.units[t.0].pos;
                 let goal = home + (tp - home).clamp_length_max(BOSS_LEASH);
-                if pos.distance(goal) > 8. {
+                if pos.distance(goal) > 0.01 {
                     self.move_to(i, goal, dt);
                 }
             }
@@ -9233,6 +9242,56 @@ mod tests {
     }
 
     #[test]
+    fn tharvok_requires_a_reachable_attacker_even_for_spells_and_summons() {
+        let at = |d| BOSS_PIT - Vec2::splat(d / 2f32.sqrt());
+        for d in [500., 580., 610., 720.] {
+            let mut g = quiet(0);
+            let b = g.boss_unit().unwrap();
+            g.units[0].pos = at(d);
+            g.update_sight();
+            let hp = g.units[b].hp;
+            let hurt = g.inner.ex[b].hurt_at;
+            for spell in [false, true] {
+                assert_eq!(g.damage(0, b, 100., spell) > 0., d == 500., "{d}");
+            }
+            if d == 500. {
+                advance(&mut g, 3.);
+                assert!(g.units[0].hp < g.units[0].max_hp);
+            } else {
+                assert_eq!(g.units[b].hp, hp);
+                assert_eq!(g.inner.ex[b].hurt_at, hurt);
+                assert_eq!(g.inner.events.len(), 1);
+                assert!(g.neutral_target(b).is_none());
+            }
+        }
+        let mut g = quiet(0);
+        let b = g.boss_unit().unwrap();
+        g.units[0].pos = at(610.);
+        let pet = g.summon(0, at(720.), 500., 20., 10.);
+        assert_eq!(g.damage(pet, b, 100., false), 0.);
+        g.units[pet].pos = at(150.);
+        assert!(g.damage(pet, b, 100., false) > 0.);
+        assert!(g.damage(0, b, 100., true) > 0.);
+        g.units[pet].hp = 0.;
+        assert_eq!(g.damage(0, b, 1e7, false), 0.);
+        g.units[1].pos = at(200.);
+        g.damage(1, b, 100., false);
+        assert!(g.damage(0, b, 100., false) > 0.);
+        g.units[1].pos = at(720.);
+        let hp = g.units[b].hp;
+        for _ in 0..10 {
+            assert_eq!(g.damage(0, b, 1e7, true), 0.);
+            advance(&mut g, 1.);
+        }
+        assert!(g.units[b].hp > hp);
+        g.units[1].pos = at(200.);
+        g.damage(1, b, 100., false);
+        g.units[5].pos = at(720.);
+        slay(&mut g, 5, b);
+        assert_eq!(g.inner.boss.slain[0].1, 1);
+    }
+
+    #[test]
     fn tharvok_grows_with_the_clock_and_leashes_to_his_pit() {
         let mut g = quiet(1);
         let b = g.boss_unit().expect("Tharvok stands from the start");
@@ -9265,7 +9324,8 @@ mod tests {
         advance(&mut g, 20.);
         assert!(g.units[b].pos.distance(BOSS_PIT) < 20.);
         assert!(g.units[b].hp > 0.99 * g.units[b].max_hp, "never healed");
-        // spells bite less on his hide
+        // spells bite less on his hide when cast inside the pit
+        g.units[0].pos = BOSS_PIT;
         let hp = g.units[b].hp;
         g.damage(0, b, 100., true);
         assert!((hp - g.units[b].hp - 100. * BOSS_SPELL_TAKEN).abs() < 1.);
@@ -9313,6 +9373,7 @@ mod tests {
         assert!(g.time >= 900. + BOSS_RESPAWN.0);
         assert!(g.units[b2].max_hp > BOSS_HP.0 + 20. * BOSS_HP.1);
         // the second kill also drops a Deep Pearl
+        g.units[5].pos = BOSS_PIT;
         slay(&mut g, 5, b2);
         let items: Vec<usize> = g.inner.drops.iter().map(|d| d.item).collect();
         assert_eq!(items, vec![TIDE_EMBER, DEEP_PEARL]);
@@ -9321,6 +9382,7 @@ mod tests {
             .map(|s| {
                 let mut g = Game::with_seed(0, 100 + s);
                 let b = g.boss_unit().unwrap();
+                g.units[0].pos = BOSS_PIT;
                 slay(&mut g, 0, b);
                 g.inner.boss.next - g.time
             })

@@ -277,6 +277,7 @@ fn neutral_camp_kill_pays_its_listed_bounty() {
 fn tharvok_drops_the_tide_ember_when_killed() {
     let mut g = Game::with_seed(0, 5);
     let boss = g.boss_unit().expect("Tharvok did not spawn");
+    g.units[0].pos = BOSS_PIT;
     g.damage(0, boss, 1e7, false);
 
     assert!(g.boss_unit().is_none());
