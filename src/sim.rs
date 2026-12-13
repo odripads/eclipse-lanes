@@ -4780,7 +4780,12 @@ mod tests {
                 }
             }
             r.actives_held += (0..10)
-                .map(|i| ACTIVE_ITEMS.iter().map(|&k| g.units[i].items[k]).sum::<usize>())
+                .map(|i| {
+                    ACTIVE_ITEMS
+                        .iter()
+                        .map(|&k| g.units[i].items[k])
+                        .sum::<usize>()
+                })
                 .sum::<usize>();
             if let Some(w) = g.winner {
                 r.decided += 1;
@@ -5883,23 +5888,28 @@ mod tests {
         }
         assert_eq!(g.held(bot), MAX_ITEMS);
         assert_eq!(g.inner.ex[bot].shop_step, PLAN[h].len());
-        g.units[bot].gold = 1200;
+        // (plus the price of the active item this lineup calls for, which comes first)
+        let active = g.bot_active_pick(bot).map_or(0, |k| SHOP[k].2);
+        g.units[bot].gold = 1200 + active;
         g.bot_shop(bot);
-        assert!(g.units[bot].items[BASE_ITEMS..].iter().sum::<usize>() >= 1, "no upgrade");
+        let upgrades: usize = g.units[bot].items[BASE_ITEMS..ACTIVE_ITEMS[0]].iter().sum();
+        assert!(upgrades >= 1, "no upgrade: {:?}", g.units[bot].items);
         assert!(g.held(bot) < MAX_ITEMS, "combining frees slots");
-        // full of finished items plus a spare one: sell it for the next upgrade
+        // full of finished items, her active item and a spare one: sell the spare
+        // for the next upgrade (a Duskglass Diadem), never the active item
         let mut g = Game::with_seed(0, 3);
         let aethra = (1..10).find(|&i| g.hero_of(i) == Some(2)).unwrap();
         g.inner.ex[aethra].shop_step = PLAN[2].len();
         g.units[aethra].items = [0; ITEM_KINDS];
         // Swift Boots are no part of Aethra's upgrades
-        for k in [3, 11, 8, 7, 11, 8] {
+        for k in [3, 11, 8, 7, 11, HEARTHWARD] {
             g.units[aethra].items[k] += 1;
         }
         g.units[aethra].gold = 1500;
         g.bot_shop(aethra);
         assert_eq!(g.units[aethra].items[3], 0, "the boots were kept");
-        assert_eq!(g.units[aethra].items[7], 2, "no second mantle");
+        assert_eq!(g.units[aethra].items[8], 2, "no second diadem");
+        assert_eq!(g.units[aethra].items[HEARTHWARD], 1, "sold the active item");
         assert_eq!(g.inner.sold[aethra], 1);
         // a dead bot buys back when enemies raid its base
         let mut g = quiet(0);
@@ -6792,6 +6802,257 @@ mod tests {
         assert!(
             fogged[0] > 0 && fogged[2] > 0,
             "the match never tested the fog: {fogged:?}"
+        );
+    }
+
+    // ------------------------------------------------------- active items and the Gloamwell
+
+    /// Run `g` for `seconds` of sim time.
+    fn advance(g: &mut Game, seconds: f32) {
+        for _ in 0..(seconds * 30.).round() as usize {
+            g.step(1. / 30.);
+        }
+    }
+
+    /// `quiet(hero)` with the player holding active item `SHOP[k]`.
+    fn holding(hero: usize, k: usize) -> Game {
+        let mut g = quiet(hero);
+        g.units[0].items[k] = 1;
+        g.recompute(0);
+        g
+    }
+
+    #[test]
+    fn active_items_are_bought_once_each() {
+        let mut g = quiet(0);
+        g.units[0].pos = fountain(0);
+        g.units[0].gold = 5000;
+        assert!(g.buy(CLEARWATER));
+        assert!(!g.can_buy(0, CLEARWATER), "a second Charm");
+        assert!(g.buy(WAYGLASS) && g.buy(HEARTHWARD));
+        for (slot, &k) in ACTIVE_ITEMS.iter().enumerate() {
+            assert_eq!(active_slot(k), Some(slot));
+            assert!(g.item_ready(0, slot), "slot {slot} not ready after buying");
+        }
+        assert_eq!(active_slot(0), None);
+        // a stun stops every item; a hero without the item has nothing to use
+        g.inner.ex[0].stun = 1.;
+        assert!((0..3).all(|s| !g.item_ready(0, s)));
+        assert!(!quiet(0).use_item(0, ARENA));
+    }
+
+    #[test]
+    fn clearwater_charm_washes_off_disables_then_waits_out_its_cooldown() {
+        let mut g = holding(0, CLEARWATER);
+        let p = g.units[0].pos;
+        let id = g.units[0].id;
+        let e = &mut g.inner.ex[0];
+        (e.root, e.silence, e.slow, e.slow_pct, e.dot) = (3., 3., 3., 0.4, 3.);
+        g.inner.dots.push(Dot {
+            src: 5,
+            tgt: 0,
+            tgt_id: id,
+            dps: 30.,
+            left: 3.,
+            tick: 0.,
+            kind: 17,
+        });
+        let slowed = g.speed(0);
+        // a silence does not stop an item
+        assert!(g.use_item(0, p));
+        let e = &g.inner.ex[0];
+        assert_eq!((e.root, e.silence, e.slow, e.dot), (0., 0., 0., 0.));
+        assert!(
+            !g.inner.dots.iter().any(|d| d.tgt == 0),
+            "the poison stayed"
+        );
+        assert!(g.speed(0) > slowed);
+        assert!(cues(&g).contains(&Cue::ItemUse { src: 0, slot: 0 }));
+        assert_eq!(g.item_cooldown(0, 0), ITEM_COOLDOWN[0]);
+        assert!(!g.use_item(0, p), "used twice");
+        advance(&mut g, ITEM_COOLDOWN[0] - 1.);
+        assert!(!g.item_ready(0, 0), "ready early");
+        advance(&mut g, 1.2);
+        assert!(g.item_ready(0, 0), "cooldown never ran out");
+    }
+
+    #[test]
+    fn wayglass_shard_steps_at_most_its_range_and_a_root_holds_it() {
+        let mut g = holding(0, WAYGLASS);
+        let p = g.units[0].pos;
+        let far = p + vec2(2000., 0.);
+        g.inner.ex[0].root = 2.;
+        assert!(!g.use_item(1, far), "stepped while rooted");
+        g.inner.ex[0].root = 0.;
+        g.inner.ex[0].silence = 2.;
+        assert!(g.use_item(1, far), "a silence stopped the Shard");
+        let q = g.units[0].pos;
+        assert!(
+            q.distance(p) <= WAYGLASS_RANGE + 40.,
+            "stepped {:.0}",
+            q.distance(p)
+        );
+        assert!(
+            q.x - p.x > 0.6 * WAYGLASS_RANGE,
+            "stepped the wrong way: {q:?}"
+        );
+        assert_eq!(nav::grid().nearest_open(q), q, "landed off open ground");
+        // a short aim steps short
+        advance(&mut g, ITEM_COOLDOWN[1] + 0.5);
+        let p = g.units[0].pos;
+        assert!(g.use_item(1, p + vec2(0., 150.)));
+        assert!(g.units[0].pos.distance(p) < 200.);
+    }
+
+    #[test]
+    fn hearthward_lantern_shields_allied_heroes_in_reach_only() {
+        let mut g = holding(0, HEARTHWARD);
+        let p = g.units[0].pos;
+        let (r, base, per, t) = HEARTHWARD_SHIELD;
+        let (near, far, foe) = (1, 2, 5);
+        assert_eq!(
+            [g.units[near].team, g.units[far].team, g.units[foe].team],
+            [0, 0, 1]
+        );
+        g.units[near].pos = p + vec2(r - 100., 0.);
+        g.units[far].pos = p + vec2(r + 200., 0.);
+        g.units[foe].pos = p + vec2(0., 200.);
+        assert!(g.use_item(2, p));
+        let want = base + per * g.units[0].level as f32;
+        for (j, shielded) in [(0, true), (near, true), (far, false), (foe, false)] {
+            let e = &g.inner.ex[j];
+            assert_eq!(e.shield > 0., shielded, "hero {j}");
+            if shielded {
+                assert!((e.shield - want).abs() < 0.01 && (e.shield_t - t).abs() < 0.01);
+            }
+        }
+        // the shield soaks a hit
+        let hp = g.units[near].hp;
+        g.damage(foe, near, 50., true);
+        assert_eq!(g.units[near].hp, hp);
+        assert!(g.inner.ex[near].shield < want);
+    }
+
+    #[test]
+    fn the_gloamwell_rises_on_schedule_and_favors_whoever_claims_it() {
+        let mut g = quiet(0);
+        let base_speed = g.speed(0);
+        advance(&mut g, SHRINE_FIRST - 0.5);
+        assert!(!g.inner.shrine.active, "rose early");
+        advance(&mut g, 1.);
+        let sh = g.inner.shrine;
+        assert!(sh.active && sh.spot == 0 && sh.risen == 1);
+        assert!(cues(&g).contains(&Cue::ShrineRise { spot: 0 }));
+        // nobody stands in it: it waits
+        advance(&mut g, 2. * SHRINE_CLAIM);
+        assert!(g.inner.shrine.active);
+        g.units[0].pos = g.inner.shrine.pos();
+        advance(&mut g, SHRINE_CLAIM - 0.5);
+        assert!(g.inner.shrine.active, "claimed too soon");
+        advance(&mut g, 1.);
+        let sh = g.inner.shrine;
+        assert!(!sh.active, "never claimed");
+        assert_eq!((sh.claims, sh.contested), ([1, 0], 0));
+        assert!(sh.favor[0] > FAVOR_TIME - 1. && sh.favor[1] == 0.);
+        assert!(cues(&g).contains(&Cue::ShrineClaim { team: 0 }));
+        assert!((g.speed(0) - base_speed - FAVOR_SPEED).abs() < 0.01);
+        // the next rising: the next whole period, at the other spot
+        assert_eq!(sh.next, 2. * SHRINE_PERIOD);
+        advance(&mut g, FAVOR_TIME);
+        assert_eq!(g.inner.shrine.favor[0], 0.);
+        assert!(
+            (g.speed(0) - base_speed).abs() < 0.01,
+            "the Favor never ran out"
+        );
+        while g.time < 2. * SHRINE_PERIOD + 0.5 {
+            g.step(1. / 30.);
+        }
+        let sh = g.inner.shrine;
+        assert!(sh.active && sh.spot == 1 && sh.risen == 2);
+        assert_eq!(sh.claims, [1, 0], "claimed from the other spot");
+    }
+
+    #[test]
+    fn a_contested_gloamwell_waits_for_one_side_to_leave() {
+        let mut g = quiet(0);
+        g.inner.shrine.next = 0.;
+        g.step(1. / 30.);
+        assert!(g.inner.shrine.active);
+        let p = g.inner.shrine.pos();
+        let foe = 5;
+        // both heroes stunned in the ring, so neither fights
+        g.inner.ex[0].stun = 1e6;
+        g.units[0].pos = p;
+        g.units[foe].pos = p + vec2(120., 0.);
+        advance(&mut g, 3. * SHRINE_CLAIM);
+        let sh = g.inner.shrine;
+        assert!(sh.active && sh.fought && sh.claims == [0, 0]);
+        // Dawn alone builds a claim that drains when it leaves
+        g.units[foe].pos = fountain(1);
+        advance(&mut g, 2.);
+        let built = g.inner.shrine.claim[0];
+        assert!(built > 1.8, "claim {built}");
+        g.units[0].pos = ARENA;
+        advance(&mut g, 2.);
+        let left = g.inner.shrine.claim[0];
+        assert!(left < built - 0.8 && left > 0., "claim {built} -> {left}");
+        // back in: claimed, and counted as fought over
+        g.units[0].pos = p;
+        advance(&mut g, SHRINE_CLAIM);
+        let sh = g.inner.shrine;
+        assert_eq!((sh.claims, sh.contested), ([1, 0], 1));
+    }
+
+    #[test]
+    fn favor_sharpens_spells_not_attacks() {
+        let (mut g, e) = lab(0);
+        let spell = g.damage(0, e, 100., true);
+        let attack = g.damage(0, e, 100., false);
+        g.inner.shrine.favor[0] = 10.;
+        let favored = g.damage(0, e, 100., true);
+        assert!(
+            (favored - spell * (1. + FAVOR_DAMAGE)).abs() < 0.01,
+            "{favored} vs {spell}"
+        );
+        assert!((g.damage(0, e, 100., false) - attack).abs() < 0.01);
+        // the other team's Favor does nothing for us
+        g.inner.shrine.favor = [0., 10.];
+        assert!((g.damage(0, e, 100., true) - spell).abs() < 0.01);
+    }
+
+    #[test]
+    fn shrine_news_is_public_and_unseen_item_use_is_not() {
+        let mut g = quiet(0);
+        g.update_sight();
+        let enemy = 5;
+        let dark = fountain(1);
+        assert!(!g.sees(0, dark));
+        g.units[enemy].pos = dark;
+        g.units[enemy].items[CLEARWATER] = 1;
+        g.inner.ex[enemy].stun = 0.;
+        assert!(g.use_item_by(enemy, 0, dark));
+        let last = |g: &Game| *g.cues_since(g.inner.cue_seq - 1).last().unwrap();
+        let used = last(&g);
+        assert_eq!(
+            used.cue,
+            Cue::ItemUse {
+                src: enemy,
+                slot: 0
+            }
+        );
+        assert_eq!(used.heard_by(0), Heard::Hidden);
+        assert_eq!(used.heard_by(1), Heard::Seen);
+        // the Gloamwell's rising and its claim reach both teams wherever they are
+        g.inner.shrine.next = 0.;
+        g.step(1. / 30.);
+        let rise = g
+            .cues_since(0)
+            .find(|c| matches!(c.cue, Cue::ShrineRise { .. }))
+            .copied()
+            .unwrap();
+        assert_eq!(
+            (rise.heard_by(0), rise.heard_by(1)),
+            (Heard::Seen, Heard::Seen)
         );
     }
 }

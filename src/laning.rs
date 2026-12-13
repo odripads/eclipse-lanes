@@ -541,8 +541,18 @@ impl Game {
             self.inner.ex[i].task = None;
         }
         // To the Gloamwell: walk into its ring and hold it, fighting whoever comes.
+        // While laning it is worth no death: outnumbered there, or facing burst
+        // near our health, a bot gives it up and goes back to its lane.
         if task == Some(Task::Shrine) {
             let sp = anchor;
+            if early
+                && (danger > 0.7 * hp
+                    || self.heroes_near(team, sp, 900.) > self.allies_near(team, sp, 900.))
+            {
+                self.inner.ex[i].task = None;
+                self.inner.ex[i].order = Order::Move(self.route(i, self.lane_anchor(i, lane)));
+                return;
+            }
             self.inner.ex[i].order = if pos.distance(sp) > 0.5 * SHRINE_RADIUS {
                 Order::Move(self.route(i, sp))
             } else {
@@ -892,8 +902,9 @@ impl Game {
     }
 
     /// Send bots to the Gloamwell from a few seconds before it rises until it is
-    /// claimed: while laning the one healthy bot nearest it (if close), later two,
-    /// and one more for each enemy hero seen there (up to four).
+    /// claimed: while laning the one healthy bot nearest it (if close) and only
+    /// while no enemy hero is seen there; later two, and one more for each enemy
+    /// hero seen there (up to four).
     fn plan_shrine(&mut self, team: usize) {
         if !self.shrine_live() {
             return;
@@ -902,7 +913,11 @@ impl Game {
         let spot = self.shrine_target();
         let laning = self.laning();
         let seen = self.heroes_near(team, spot, 900.);
-        let want = (if laning { 1 } else { 2 } + seen).min(if laning { 2 } else { 4 });
+        let want = if laning {
+            usize::from(seen == 0)
+        } else {
+            (2 + seen).min(4)
+        };
         let have = (0..10)
             .filter(|&j| {
                 self.units[j].team == team
@@ -1849,6 +1864,8 @@ mod laning_tests {
         let (mut g, _) = bots(11, 70.);
         g.inner.autopilot = false;
         g.time = 700.;
+        // the Gloamwell stays down, so only the towers drive the plan
+        g.inner.shrine.next = f32::INFINITY;
         let tower = tower_index(0, 0, 0);
         let tp = g.units[tower].pos;
         for i in 0..10 {
@@ -1926,4 +1943,3 @@ mod laning_tests {
         assert!(g.alive(me), "player could not withdraw");
     }
 }
-
