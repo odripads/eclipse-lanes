@@ -14,7 +14,7 @@ use std::sync::OnceLock;
 pub const SCALE: f32 = 0.02;
 /// Terrain margin outside the playable square, in sim units. The camera can see the
 /// forested hills well beyond the playable edge, but never the end of this skirt.
-pub const EXT: f32 = 1800.;
+pub const EXT: f32 = 3000.;
 /// Water surface height in metres.
 pub const WATER: f32 = -0.34;
 
@@ -341,8 +341,8 @@ impl MapGen {
         }
         // The shared layout forests the first 900 units beyond the map. Continue that
         // visual forest over the wider Godot-only skirt; these trees never affect nav.
-        let step = 150.;
-        let cells = (s / step) as i32;
+        let step = 190.;
+        let cells = (s / step).ceil() as i32;
         for gy in 0..cells {
             for gx in 0..cells {
                 let jit = vec2(hash(gx, gy, 81), hash(gx, gy, 82)) - Vec2::splat(0.5);

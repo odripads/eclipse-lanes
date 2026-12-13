@@ -472,19 +472,17 @@ func _boundary() -> void:
 		for z in [CameraRig.ZMIN, CameraRig.ZMAX]:
 			var ok := true
 			var detail := ""
-			for corner in [Vector2(-10000, -10000), Vector2(10000, -10000),
-					Vector2(10000, 10000), Vector2(-10000, 10000)]:
+			for corner in [Vector2.ZERO, Vector2(Defs.SIZE, 0), Vector2(Defs.SIZE, Defs.SIZE), Vector2(0, Defs.SIZE)]:
 				var focus := CameraRig.clamp_focus(corner, z, aspect)
+				var centred := focus.distance_to(corner) < 0.1
 				var f := CameraRig.footprint(z, aspect)
 				var lo := focus + f.position
 				var hi := focus + f.end
-				var inside := lo.x >= -CameraRig.CAMERA_MARGIN - 0.1 and lo.y >= -CameraRig.CAMERA_MARGIN - 0.1 \
-					and hi.x <= Defs.SIZE + CameraRig.CAMERA_MARGIN + 0.1 and hi.y <= Defs.SIZE + CameraRig.CAMERA_MARGIN + 0.1
 				var covered := lo.x >= MapGen.extent_origin() and lo.y >= MapGen.extent_origin() \
 					and hi.x <= MapGen.extent_origin() + MapGen.extent_size() and hi.y <= MapGen.extent_origin() + MapGen.extent_size()
-				ok = ok and inside and covered
-				detail += " [%.0f,%.0f .. %.0f,%.0f]" % [lo.x, lo.y, hi.x, hi.y]
-			_check("boundary", ok, "aspect %.2f zoom %.2f: four corner footprints stay on forested terrain:%s" % [aspect, z, detail])
+				ok = ok and centred and covered
+				detail += " [focus %.0f,%.0f; view %.0f,%.0f .. %.0f,%.0f]" % [focus.x, focus.y, lo.x, lo.y, hi.x, hi.y]
+			_check("boundary", ok, "aspect %.2f zoom %.2f: corner focuses stay centred and their footprints fit the extended terrain:%s" % [aspect, z, detail])
 
 # ------------------------------------------------------------------ round 2: canopy fade
 

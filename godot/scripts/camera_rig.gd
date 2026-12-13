@@ -165,13 +165,8 @@ static func footprint(z: float, aspect: float) -> Rect2:
 		hi = hi.max(p)
 	return Rect2(lo, hi - lo)
 
-static func clamp_focus(p: Vector2, z: float, aspect: float) -> Vector2:
-	var f := footprint(z, aspect)
-	var lo := Vector2.ONE * -CAMERA_MARGIN - f.position
-	var hi := Vector2.ONE * (Defs.SIZE + CAMERA_MARGIN) - f.end
-	return Vector2(
-		clampf(p.x, lo.x, hi.x) if lo.x <= hi.x else Defs.SIZE * 0.5,
-		clampf(p.y, lo.y, hi.y) if lo.y <= hi.y else Defs.SIZE * 0.5)
+static func clamp_focus(p: Vector2, _z: float, _aspect: float) -> Vector2:
+	return p.clamp(Vector2.ONE * -CAMERA_MARGIN, Vector2.ONE * (Defs.SIZE + CAMERA_MARGIN))
 
 func _clamp() -> void:
 	var size := get_viewport().get_visible_rect().size

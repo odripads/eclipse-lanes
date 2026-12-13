@@ -52,7 +52,6 @@ var _spin := 0.0
 static var _ring_tex: Texture2D
 static var _sel_tex: Texture2D
 static var _hover_tex: Texture2D
-static var _hero_rims: Array = []
 
 static func ring_texture() -> Texture2D:
 	if _ring_tex == null:
@@ -166,19 +165,23 @@ func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -
 		yaw = PI * 0.25 if team == 0 else -PI * 0.75
 	model.rotation.y = yaw
 
-## A shared expanded back-face shell leaves a fine team-coloured rim around each hero.
-## It is especially useful for green heroes against leaves, and costs no per-frame script work.
+## Strengthen the dressed material's Fresnel rim and lift it slightly toward the team hue.
+## Models.dress caches by hero and team, so this stays shared and the guard makes restarts idempotent.
 func _apply_hero_rim() -> void:
-	while _hero_rims.size() <= team:
-		_hero_rims.append(null)
-	if _hero_rims[team] == null:
-		var mat := ShaderMaterial.new()
-		mat.shader = load("res://shaders/hero_rim.gdshader")
-		mat.set_shader_parameter("rim_color", Color(Defs.TEAM[team].lightened(0.45), 0.78))
-		mat.set_shader_parameter("width", 0.045)
-		_hero_rims[team] = mat
-	for mi in model.find_children("*", "GeometryInstance3D", true, false):
-		(mi as GeometryInstance3D).material_overlay = _hero_rims[team]
+	for mi in model.find_children("*", "MeshInstance3D", true, false):
+		var mesh := mi as MeshInstance3D
+		for si in mesh.get_surface_override_material_count():
+			var mat := mesh.get_surface_override_material(si) as StandardMaterial3D
+			if mat == null or mat.get_meta("hero_separated", false):
+				continue
+			mat.set_meta("hero_separated", true)
+			mat.rim_enabled = true
+			mat.rim = 0.72
+			mat.rim_tint = 0.6
+			mat.albedo_color = mat.albedo_color.lightened(0.06)
+			mat.emission_enabled = true
+			mat.emission = Defs.TEAM[team].darkened(0.35)
+			mat.emission_energy_multiplier = 0.14
 
 ## Height of the floating focus crystal above a tower or core (projectiles start here).
 func crystal_height() -> float:

@@ -16,8 +16,8 @@ uniform float leafy = 1.0;
 uniform float hue_amount = 1.0;
 uniform float saturation = 1.0;
 uniform float lane_quiet = 0.0;
-uniform vec2 lane_map_origin = vec2(-900.0);
-uniform float lane_map_size = 6600.0;
+uniform vec2 lane_map_origin = vec2(-3000.0);
+uniform float lane_map_size = 10800.0;
 uniform sampler2D lane_distance_map : filter_linear, repeat_disable;
 uniform vec3 backlight_tint = vec3(0.25, 0.32, 0.1);
 
