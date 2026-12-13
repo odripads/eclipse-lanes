@@ -4166,6 +4166,8 @@ impl Game {
         // A fixed iteration order gives Dawn first strike on simultaneous attacks.
         // Use the match RNG to settle ties reproducibly on each simulation tick.
         let reverse = self.rand() < 0.5;
+        #[cfg(test)]
+        let think0 = think_clock::now();
         for team in 0..2 {
             if self.time >= self.inner.plan_t[team] {
                 self.inner.plan_t[team] = self.time + 1.;
@@ -4179,6 +4181,8 @@ impl Game {
             }
             self.inner.ex[i].ai_t -= dt;
             if self.inner.ex[i].ai_t <= 0. {
+                #[cfg(test)]
+                think_clock::CALLS.with(|c| c.set(c.get() + 1));
                 if self.alive(i) {
                     self.inner.ex[i].ai_t = 0.25;
                     self.ai(i);
@@ -4188,6 +4192,8 @@ impl Game {
                 }
             }
         }
+        #[cfg(test)]
+        think_clock::NS.with(|c| c.set(c.get() + think_clock::now().saturating_sub(think0)));
         for j in 0..self.units.len() {
             // Preserve class priority and rotate which side acts first within each class.
             let i = if !reverse {
@@ -4672,6 +4678,52 @@ impl Game {
     }
 
     // ---------------------------------------------------------------- bot AI
+}
+
+/// Test-only profiling of the bots' brains: CPU nanoseconds this thread spent in
+/// the team planners and bot decisions, and how many bot decisions ran. The
+/// self-play report takes both after every tick to budget think time. Nothing in
+/// the simulation reads them.
+#[cfg(test)]
+pub(crate) mod think_clock {
+    use std::cell::Cell;
+    thread_local! {
+        pub static NS: Cell<u64> = const { Cell::new(0) };
+        pub static CALLS: Cell<u32> = const { Cell::new(0) };
+    }
+    /// CPU time this thread has used (ns), so other processes on a busy machine
+    /// do not count; wall time where that clock is missing.
+    pub fn now() -> u64 {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            #[repr(C)]
+            struct Timespec {
+                sec: i64,
+                nsec: i64,
+            }
+            extern "C" {
+                fn clock_gettime(clock: i32, tp: *mut Timespec) -> i32;
+            }
+            #[cfg(target_os = "macos")]
+            const THREAD_CPU: i32 = 16; // CLOCK_THREAD_CPUTIME_ID
+            #[cfg(target_os = "linux")]
+            const THREAD_CPU: i32 = 3;
+            let mut t = Timespec { sec: 0, nsec: 0 };
+            // SAFETY: clock_gettime only writes the timespec we pass.
+            if unsafe { clock_gettime(THREAD_CPU, &mut t) } == 0 {
+                return t.sec as u64 * 1_000_000_000 + t.nsec as u64;
+            }
+        }
+        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        START
+            .get_or_init(std::time::Instant::now)
+            .elapsed()
+            .as_nanos() as u64
+    }
+    /// (nanoseconds, decisions) since the last call.
+    pub fn take() -> (u64, u32) {
+        (NS.with(|c| c.replace(0)), CALLS.with(|c| c.replace(0)))
+    }
 }
 
 include!("laning.rs");

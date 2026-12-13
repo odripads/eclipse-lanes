@@ -142,7 +142,102 @@ const WANT: [[usize; 6]; 10] = [
     [11, 6, 9, 7, 11, 6],
 ];
 
+/// A hero's lane role, dealt per team from its five heroes (`assign_roles`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Role {
+    /// Farms the safe lane beside the support and takes its last hits.
+    Carry,
+    /// Holds the middle lane alone, then rotates to gank.
+    #[default]
+    Mid,
+    /// Holds the long lane against the enemy carry.
+    Offlane,
+    /// Soft support: lanes with the offlaner, rotates and ganks.
+    Roamer,
+    /// Hard support: lanes with the carry, leaves it the creeps and denies.
+    Support,
+}
+
+/// Report names of the roles, in `Role` order.
+pub const ROLE_NAMES: [&str; 5] = ["carry", "mid", "offlane", "roamer", "support"];
+
+/// How well each hero fits each role, in `HEROES` and `Role` order (carry,
+/// mid, offlane, roamer, support).
+const ROLE_FIT: [[u8; 5]; 10] = [
+    [10, 7, 2, 1, 0], // Veyra: ranged carry
+    [2, 2, 9, 5, 3],  // Mordren: tank, stuns
+    [0, 5, 1, 6, 10], // Aethra: heals, slows
+    [1, 2, 8, 9, 5],  // Grothak: initiator
+    [8, 8, 4, 6, 1],  // Sable: assassin
+    [2, 10, 3, 5, 4], // Pyra: nuker
+    [0, 2, 3, 6, 10], // Thorne: roots, heals
+    [10, 4, 6, 1, 0], // Grimjaw: melee carry
+    [1, 7, 3, 7, 8],  // Morwen: disabler
+    [6, 7, 5, 4, 3],  // Brannoc: artillery
+];
+
+impl Role {
+    /// The lane this role starts in for `team`. The safe lanes face the enemy
+    /// offlane: Dawn's is the bottom lane, Dusk's the top, so each carry meets
+    /// the other side's offlaner (the map turned half round maps one onto the
+    /// other).
+    pub fn lane(self, team: usize) -> usize {
+        let safe = if team == 0 { 2 } else { 0 };
+        match self {
+            Role::Carry | Role::Support => safe,
+            Role::Mid => 1,
+            Role::Offlane | Role::Roamer => 2 - safe,
+        }
+    }
+
+    pub fn is_support(self) -> bool {
+        matches!(self, Role::Roamer | Role::Support)
+    }
+}
+
+/// Roles for one team's five heroes (in unit order) with the best total fit;
+/// `player_mid` keeps the first, a human player, in the middle lane as the
+/// tutorial tells them. Ties go to the first order tried, so a lineup always
+/// gets the same roles.
+pub fn assign_roles(heroes: [usize; 5], player_mid: bool) -> [Role; 5] {
+    const ALL: [Role; 5] = [
+        Role::Carry,
+        Role::Mid,
+        Role::Offlane,
+        Role::Roamer,
+        Role::Support,
+    ];
+    let mut best: Option<(u32, [usize; 5])> = None;
+    for code in 0..3125u32 {
+        let mut r = [0usize; 5];
+        let mut c = code;
+        for k in &mut r {
+            *k = (c % 5) as usize;
+            c /= 5;
+        }
+        if (0..5).any(|a| (a + 1..5).any(|b| r[a] == r[b])) || (player_mid && r[0] != 1) {
+            continue;
+        }
+        let fit = (0..5)
+            .map(|k| ROLE_FIT[heroes[k] % 10][r[k]] as u32)
+            .sum::<u32>();
+        if best.map_or(true, |b| fit > b.0) {
+            best = Some((fit, r));
+        }
+    }
+    best.map_or([Role::Mid; 5], |b| b.1.map(|k| ALL[k]))
+}
+
 impl Game {
+    /// Role of hero `i` by `assign_roles` over its team (the player's team keeps
+    /// unit 0 mid unless the autopilot drives it).
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn dealt_role(&self, i: usize) -> Role {
+        let team = self.units[i].team;
+        let heroes = [0, 1, 2, 3, 4].map(|k| self.hero_kind(team * 5 + k).unwrap_or(0));
+        assign_roles(heroes, team == 0 && !self.inner.autopilot)[i % 5]
+    }
+
     fn push_lane(&self, team: usize) -> usize {
         let et = 1 - team;
         let alive = |l: usize| {
