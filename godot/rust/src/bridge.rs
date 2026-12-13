@@ -1097,8 +1097,38 @@ impl SimBridge {
         }
         a
     }
+    /// The process's voluntary and involuntary context switches so far (getrusage), or
+    /// [-1, -1] where unsupported. The hitch recorder logs their change over a slow frame:
+    /// a hint at scheduling, never proof (they count every thread of the process).
+    #[func]
+    fn context_switches() -> PackedInt64Array {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            // struct rusage: two timevals, then 14 longs ending in nvcsw, nivcsw
+            #[repr(C)]
+            struct Rusage {
+                times: [i64; 4],
+                longs: [i64; 14],
+            }
+            extern "C" {
+                fn getrusage(who: i32, usage: *mut Rusage) -> i32;
+            }
+            let mut r = Rusage {
+                times: [0; 4],
+                longs: [0; 14],
+            };
+            // SAFETY: getrusage(RUSAGE_SELF) only writes the struct we pass, whose layout
+            // matches the 64-bit macOS and Linux struct rusage.
+            if unsafe { getrusage(0, &mut r) } == 0 {
+                return PackedInt64Array::from(&[r.longs[12], r.longs[13]]);
+            }
+        }
+        PackedInt64Array::from(&[-1, -1])
+    }
+
     /// CPU time the calling thread has used, in microseconds (-1 where unsupported). The
-    /// hitch recorder compares it with wall time to tell script work from OS preemption.
+    /// hitch recorder compares it with wall time: a slow frame the main thread mostly
+    /// spent off its CPU was waiting or descheduled (which, it can't tell).
     #[func]
     fn thread_cpu_usec() -> i64 {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
