@@ -16,6 +16,10 @@ var battle: Battle
 var args := {}
 
 func _ready() -> void:
+	# Build after the first frame: a shader created while the engine is still starting
+	# the main scene is never freed, and the headless run ended with "1 RID allocations
+	# of type ...DummyShader were leaked at exit".
+	await get_tree().process_frame
 	args = _parse(OS.get_cmdline_user_args())
 	if _harness() and DisplayServer.get_name() != "headless":
 		var w := get_window()
@@ -90,6 +94,10 @@ func _exit_tree() -> void:
 	Fx._spark_mats.clear()
 	Fx._tex_cache.clear()
 	Fx._spark_tex = null
+	Fx._res.clear()
+	Fx._quads.clear()
+	Fx._ramp_tex = null
+	Cursors._tex.clear()
 	Ui._boxes.clear()
 	UnitView._ring_tex = null
 	UnitView._sel_tex = null
