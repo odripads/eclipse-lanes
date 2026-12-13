@@ -34,6 +34,8 @@ extends SceneTree
 ##           cooldown items: its numbers are the sim's (SimBridge.ability data with the
 ##           hero's AP and attack damage now) and its cooldown is the one a cast leaves;
 ##           the console's DMG is the damage a basic attack deals now (buffs included)
+##   audio   (round 3) a line announced while muted is dropped (unmuting plays nothing),
+##           and a scene change (to the menu, or a new match) drops the queued lines
 ##   overlay (round 3) with the real HUD drawn, a click inside the death recap or the
 ##           scoreboard never reaches a shop row under it (no gold spent); the recap moves
 ##           clear of the shop panels while the shop is open
@@ -69,6 +71,7 @@ func _run() -> void:
 	_deny_picks()
 	_core_rule()
 	_numbers()
+	await _audio()
 	await _overlay_priority()
 	_freeze()
 	print("PROBE done: %d failed" % fails)
@@ -1297,3 +1300,40 @@ func _numbers() -> void:
 			and c1[2] == Hud.BUFFED,
 		"console DMG: %s before Red Tempest, %s during it (base %d + %d bonus, shown green %s)" % [
 			c0[1], c1[1], roundi(float(after["damage_base"])), roundi(bonus), c1[2] == Hud.BUFFED])
+
+# ------------------------------------------------------------------ round 3: announcer
+
+func _audio() -> void:
+	var sfx := Sfx.new()
+	root.add_child(sfx)
+	sfx.process_mode = Node.PROCESS_MODE_DISABLED
+	# the critic's case: muted, a line is announced, then the sound comes back
+	if not sfx.muted:
+		sfx.toggle_mute()
+	sfx.announce("vo_battle")
+	var queued_muted := sfx._voice.duplicate()
+	sfx.toggle_mute()
+	sfx._process(0.01)
+	var played := sfx._announcer.stream.resource_path if sfx._announcer.stream else "nothing"
+	_check("audio", queued_muted.is_empty() and played == "nothing",
+		"a line announced while muted: queue %s, after unmuting the announcer plays %s" % [queued_muted, played])
+	# lines queued in a match don't follow the player to the menu, and a new match
+	# starts with its own welcome only
+	sfx.match_start()
+	sfx.announce("vo_tower_lost")
+	sfx.announce("vo_streak3")
+	var in_match := sfx._voice.duplicate()
+	sfx.set_scene("menu")
+	var at_menu := sfx._voice.duplicate()
+	sfx.announce("vo_double")
+	sfx.match_start()
+	_check("audio", in_match.size() == 3 and at_menu.is_empty() and not sfx._announcer.playing and sfx._voice == ["vo_welcome"],
+		"scene changes: in the match %s, at the menu %s (announcer playing %s), a new match %s" % [
+			in_match, at_menu, sfx._announcer.playing, sfx._voice])
+	# stop the music match_start began before freeing the node (a player freed while
+	# playing leaves its stream to the audio server at exit)
+	for p in sfx._loops.values():
+		(p as AudioStreamPlayer).stop()
+	sfx._announcer.stop()
+	await process_frame
+	sfx.free()

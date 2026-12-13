@@ -151,26 +151,37 @@ func ui(name: String) -> void:
 		v = 0.3
 	play(name, v, 0.05)
 
+## Queue an announcer line. Muted, it is dropped (not saved up for the unmute).
 func announce(line: String) -> void:
+	if muted:
+		return
 	if not _voice.has(line) and _voice.size() < 3:
 		_voice.append(line)
 
 func match_start() -> void:
 	_wave_seen = 0
-	_voice.clear()
-	_voice_until = 0.0
-	announce("vo_welcome")
 	set_scene("battle")
+	_quiet_announcer()
+	announce("vo_welcome")
 
+## A new scene (menu, battle, the silence after a match) drops the lines still queued
+## or playing from the one before.
 func set_scene(scene: String) -> void:
+	if scene != _scene:
+		_quiet_announcer()
 	_scene = scene
 	_sync_loops()
+
+func _quiet_announcer() -> void:
+	_voice.clear()
+	_voice_until = 0.0
+	if _announcer:
+		_announcer.stop()
 
 func toggle_mute() -> void:
 	muted = not muted
 	if muted:
-		_voice.clear()
-		_announcer.stop()
+		_quiet_announcer()
 	_sync_loops()
 
 func _sync_loops() -> void:
@@ -178,7 +189,9 @@ func _sync_loops() -> void:
 	var names := want.map(func(l): return l[0])
 	for name in _loops.keys():
 		if not names.has(name):
-			(_loops[name] as AudioStreamPlayer).queue_free()
+			var old := _loops[name] as AudioStreamPlayer
+			old.stop()
+			old.queue_free()
 			_loops.erase(name)
 	for l in want:
 		if _loops.has(l[0]):
