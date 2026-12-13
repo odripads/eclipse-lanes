@@ -421,6 +421,7 @@ func _ablate(b: Battle) -> void:
 	for c: MultiMeshInstance3D in w.tree_nodes + w.shrub_nodes:
 		if with_buried.has(mesh_key.call(c.multimesh.mesh)):
 			canopies.append([c.multimesh, c.multimesh.mesh, with_buried[mesh_key.call(c.multimesh.mesh)]])
+	var whole := _whole_terrain(w)
 	var split_mode := w.sun.directional_shadow_mode
 	var ssaa := get_viewport().screen_space_aa
 	var scaling := get_viewport().scaling_3d_mode
@@ -455,13 +456,16 @@ func _ablate(b: Battle) -> void:
 		["water", func(on): w.water.visible = on],
 		["water's material (refracting one)", func(on): w.water.material_override = w.water_mats[0] if on else w.water_mats[1]],
 		["terrain", func(on): w.terrain.visible = on],
-		["terrain shadow casting", func(on): w.terrain.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if on else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF],
-		["terrain shader (plain mat)", func(on): w.terrain.material_override = w.terrain_mat if on else StandardMaterial3D.new()],
-		["terrain normal map", func(on): w.terrain.material_override = w.terrain_mat if on else t_nonormal],
-		["terrain dirt/sand/plaza/cliff layers", func(on): w.terrain.material_override = w.terrain_mat if on else t_nolayers],
-		["terrain grass albedo+normal fetch", func(on): w.terrain.material_override = w.terrain_mat if on else t_flat],
-		["terrain textures' missing mipmaps", func(on): w.terrain.material_override = w.terrain_mat if on else t_mips],
-		["terrain texture compression (BC1/BC5)", func(on): w.terrain.material_override = w.terrain_mat if on else t_raw],
+		["terrain shadow casting", func(on): casting.call(w.terrain_chunks, on)],
+		["terrain in %d chunks (one mesh)" % w.terrain_chunks.size(), func(on):
+			w.terrain.visible = on
+			whole.visible = not on],
+		["terrain shader (plain mat)", func(on): w.set_terrain_material(w.terrain_mat if on else StandardMaterial3D.new())],
+		["terrain normal map", func(on): w.set_terrain_material(w.terrain_mat if on else t_nonormal)],
+		["terrain dirt/sand/plaza/cliff layers", func(on): w.set_terrain_material(w.terrain_mat if on else t_nolayers)],
+		["terrain grass albedo+normal fetch", func(on): w.set_terrain_material(w.terrain_mat if on else t_flat)],
+		["terrain textures' missing mipmaps", func(on): w.set_terrain_material(w.terrain_mat if on else t_mips)],
+		["terrain texture compression (BC1/BC5)", func(on): w.set_terrain_material(w.terrain_mat if on else t_raw)],
 		["units", func(on): b.units.visible = on],
 		["buried canopy faces culled (%d chunks)" % canopies.size(), func(on):
 			for cm: Array in canopies:
@@ -504,6 +508,23 @@ func _ablate(b: Battle) -> void:
 		print("ABLATE without %-34s gpu %.2f ms  (with %.2f, saves %+.2f)%s" % [st[0], t_sum / reps, with_sum / reps,
 			saves[reps / 2], spread])
 
+## The terrain as the single mesh it was before chunking (hidden): the chunks' reference.
+func _whole_terrain(w: World) -> MeshInstance3D:
+	var whole := MeshInstance3D.new()
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = w.mg.vertices()
+	arr[Mesh.ARRAY_NORMAL] = w.mg.normals()
+	arr[Mesh.ARRAY_TEX_UV] = w.mg.uvs()
+	arr[Mesh.ARRAY_INDEX] = w.mg.indices()
+	whole.mesh = ArrayMesh.new()
+	(whole.mesh as ArrayMesh).add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	whole.material_override = w.terrain_mat
+	whole.layers = w.terrain_chunks[0].layers
+	whole.visible = false
+	w.add_child(whole)
+	return whole
+
 ## The terrain material with its textures rebuilt: with or without mipmaps, block-compressed
 ## as imported (BC1 albedo, BC5 normals) or raw RGBA8.
 func _terrain_variant(w: World, mipmaps: bool, compressed: bool) -> ShaderMaterial:
@@ -530,7 +551,8 @@ func _variants() -> void:
 	var w: World = main.world
 	var mips := _terrain_variant(w, true, true)
 	var raw := _terrain_variant(w, false, false)
-	var terrain := func(m: Material, on: bool) -> void: w.terrain.material_override = m if on else w.terrain_mat
+	var terrain := func(m: Material, on: bool) -> void: w.set_terrain_material(m if on else w.terrain_mat)
+	var whole := _whole_terrain(w)
 	# [name, func(on)]: on applies the variant, off restores the shipped setting
 	var variants := [
 		["asis", func(_on): pass],
@@ -538,6 +560,9 @@ func _variants() -> void:
 		["raw", func(on): terrain.call(raw, on)],
 		["glow_bicubic", func(on): RenderingServer.environment_glow_set_use_bicubic_upscale(on or w.quality == "high")],
 		["no_split_blend", func(on): w.sun.directional_shadow_blend_splits = not on],
+		["terrain_whole", func(on):
+			w.terrain.visible = not on
+			whole.visible = on],
 		["asis2", func(_on): pass],
 	]
 	var only: PackedStringArray = String(args.get("only", "")).split(",", false)

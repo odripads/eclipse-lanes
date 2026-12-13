@@ -15,7 +15,9 @@ const CROSSING_TREE_CLEARANCE := 245.0
 const NEAR_LANE_CANOPY := 0.84
 
 var mg: MapGen
-var terrain: MeshInstance3D
+## The ground: TERRAIN_CHUNKS x TERRAIN_CHUNKS meshes under one node, all drawn with terrain_mat.
+var terrain: Node3D
+var terrain_chunks: Array[MeshInstance3D] = []
 var terrain_mat: ShaderMaterial
 var water: MeshInstance3D
 ## The river's materials: [balanced (alpha-blended, no screen copy), high (refracting)].
@@ -297,15 +299,44 @@ func _build_env() -> void:
 
 # ------------------------------------------------------------------ terrain & water
 
+## The ground grid is cut into this many pieces a side (the same vertices and triangles as
+## one mesh, borders shared) so the camera and each shadow cascade draw only what they reach:
+## one mesh meant all 205k triangles three times a frame.
+const TERRAIN_CHUNKS := 8
+
 func _build_terrain() -> void:
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = mg.vertices()
-	arrays[Mesh.ARRAY_NORMAL] = mg.normals()
-	arrays[Mesh.ARRAY_TEX_UV] = mg.uvs()
-	arrays[Mesh.ARRAY_INDEX] = mg.indices()
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var verts := mg.vertices()
+	var nrms := mg.normals()
+	var uvs := mg.uvs()
+	var side := int(round(sqrt(float(verts.size()))))  # vertices per grid row
+	var cells := side - 1
+	terrain = Node3D.new()
+	terrain.name = "Terrain"
+	add_child(terrain)
+	var meshes: Array[ArrayMesh] = []
+	for cj in TERRAIN_CHUNKS:
+		var j0 := cj * cells / TERRAIN_CHUNKS
+		var j1 := (cj + 1) * cells / TERRAIN_CHUNKS
+		for ci in TERRAIN_CHUNKS:
+			var i0 := ci * cells / TERRAIN_CHUNKS
+			var i1 := (ci + 1) * cells / TERRAIN_CHUNKS
+			var v := PackedVector3Array()
+			var nn := PackedVector3Array()
+			var uu := PackedVector2Array()
+			for j in range(j0, j1 + 1):
+				var a := j * side + i0
+				v.append_array(verts.slice(a, a + i1 - i0 + 1))
+				nn.append_array(nrms.slice(a, a + i1 - i0 + 1))
+				uu.append_array(uvs.slice(a, a + i1 - i0 + 1))
+			var arrays := []
+			arrays.resize(Mesh.ARRAY_MAX)
+			arrays[Mesh.ARRAY_VERTEX] = v
+			arrays[Mesh.ARRAY_NORMAL] = nn
+			arrays[Mesh.ARRAY_TEX_UV] = uu
+			arrays[Mesh.ARRAY_INDEX] = _grid_indices(i1 - i0, j1 - j0)
+			var mesh := ArrayMesh.new()
+			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+			meshes.append(mesh)
 	var n := mg.splat_size()
 	var splat := ImageTexture.create_from_image(Image.create_from_data(n, n, false, Image.FORMAT_RGBA8, mg.splat_bytes()))
 	var aux := ImageTexture.create_from_image(Image.create_from_data(n, n, false, Image.FORMAT_RGBA8, mg.aux_bytes()))
@@ -319,13 +350,39 @@ func _build_terrain() -> void:
 		mat.set_shader_parameter(k + "_tex", _tex("res://assets/textures/%s_albedo.jpg" % file))
 		mat.set_shader_parameter(k + "_nrm", _tex("res://assets/textures/%s_normal.jpg" % file))
 	mat.set_shader_parameter("water_level", MapGen.water_level())
-	terrain = MeshInstance3D.new()
-	terrain.mesh = mesh
-	terrain.material_override = mat
 	terrain_mat = mat
-	terrain.layers = 1 | DECAL_LAYER
-	terrain.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	add_child(terrain)
+	for mesh in meshes:
+		var chunk := MeshInstance3D.new()
+		chunk.mesh = mesh
+		chunk.material_override = mat
+		chunk.layers = 1 | DECAL_LAYER
+		chunk.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		terrain.add_child(chunk)
+		terrain_chunks.append(chunk)
+
+## Draw every terrain chunk with `m` (terrain_mat is the shipped one).
+func set_terrain_material(m: Material) -> void:
+	for c in terrain_chunks:
+		c.material_override = m
+
+## Triangles of a w x h cell grid with (w + 1) vertices a row, split as MapGen splits them
+## (a-b-d, a-d-c: clockwise front faces for Godot).
+static func _grid_indices(w: int, h: int) -> PackedInt32Array:
+	var idx := PackedInt32Array()
+	idx.resize(w * h * 6)
+	var k := 0
+	for j in h:
+		for i in w:
+			var a := j * (w + 1) + i
+			var c := a + w + 1
+			idx[k] = a
+			idx[k + 1] = a + 1
+			idx[k + 2] = c + 1
+			idx[k + 3] = a
+			idx[k + 4] = c + 1
+			idx[k + 5] = c
+			k += 6
+	return idx
 
 func _build_water() -> void:
 	var plane := PlaneMesh.new()
