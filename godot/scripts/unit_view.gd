@@ -526,16 +526,45 @@ func _drive_forge_structure(cur: PackedFloat32Array, b: int, dt: float) -> void:
 
 ## Status looks beyond the basic four (created on first use): root, silence, channel,
 ## death mark, poison, rage, frenzy, stone skin, venom; invisibility, spin and rage size.
+## Status looks, most urgent first. At most `STATUS_MAX` show at once, so a hero under
+## many effects keeps a readable silhouette instead of a pile of overlapping glows
+## (the frame's tag pill and strips still say everything).
+const STATUS_PRIORITY := ["stun", "root", "silence", "mark", "channel", "slow", "poison",
+	"venom", "rage", "frenzy", "armor", "shield", "haste"]
+const STATUS_MAX := 3
+
+func _status_wanted(key: String) -> bool:
+	match key:
+		"stun": return flags & Defs.F_STUN != 0
+		"root": return flags & Defs.F_ROOT != 0
+		"silence": return flags & Defs.F_SILENCE != 0
+		"mark": return flags & Defs.F_MARK != 0
+		"channel": return flags & Defs.F_CHANNEL != 0
+		"slow": return flags & Defs.F_SLOW != 0
+		"poison": return flags & Defs.F_DOT != 0 and flags & Defs.F_ROOT == 0
+		"venom": return flags & Defs.F_VENOM != 0
+		"rage": return flags & Defs.F_RAGE != 0
+		"frenzy": return flags & Defs.F_FRENZY != 0 and flags & Defs.F_RAGE == 0
+		"armor": return flags & Defs.F_ARMOR != 0
+		"shield": return flags & Defs.F_SHIELD != 0
+		"haste": return flags & Defs.F_HASTE != 0
+	return false
+
+## How many status looks are showing now (the probe checks the cap).
+func status_shown() -> int:
+	var k := 0
+	for key in status:
+		if (status[key] as Node3D).visible:
+			k += 1
+	return k
+
 func _status_more(dt: float) -> void:
-	_status("root", flags & Defs.F_ROOT != 0)
-	_status("silence", flags & Defs.F_SILENCE != 0)
-	_status("channel", flags & Defs.F_CHANNEL != 0)
-	_status("mark", flags & Defs.F_MARK != 0)
-	_status("poison", flags & Defs.F_DOT != 0 and flags & Defs.F_ROOT == 0)
-	_status("rage", flags & Defs.F_RAGE != 0)
-	_status("frenzy", flags & Defs.F_FRENZY != 0 and flags & Defs.F_RAGE == 0)
-	_status("armor", flags & Defs.F_ARMOR != 0)
-	_status("venom", flags & Defs.F_VENOM != 0)
+	var shown := 0
+	for key in STATUS_PRIORITY:
+		var on := shown < STATUS_MAX and _status_wanted(key)
+		if on:
+			shown += 1
+		_status(key, on)
 	if status.has("armor") and status["armor"].visible:
 		status["armor"].rotation.y += dt * 1.6
 	if status.has("silence") and status["silence"].visible:
@@ -562,13 +591,9 @@ func _status_more(dt: float) -> void:
 		model.rotation.z = sin(_time * 7.0) * (0.07 if moving else 0.02)
 		model.rotation.x = 0.25 * maxf(0.0, sin(last_phase * PI)) if last_phase >= 0.0 else 0.0
 
-## Shield bubble, stun stars, haste wisps, slow frost, then the rest (created on first use).
+## Status looks (created on first use, capped by priority in `_status_more`).
 func _status_visuals(dt: float) -> void:
-	_status("shield", flags & Defs.F_SHIELD != 0)
 	_status_more(dt)
-	_status("stun", flags & Defs.F_STUN != 0)
-	_status("haste", flags & Defs.F_HASTE != 0)
-	_status("slow", flags & Defs.F_SLOW != 0)
 	if status.has("stun") and status["stun"].visible:
 		status["stun"].rotation.y += dt * 4.0
 	if select_ring:

@@ -76,6 +76,22 @@ const VARIANTS := {"bounty": 3, "camp_respawn": 2, "charm": 2, "crit": 3, "drake
 	"warden_attack": 3, "warden_death": 3, "wayglass": 2}
 ## Single-take effects and ambience loops of the second batch (assets/sfx/<name>.ogg).
 const SINGLES := ["match_countdown", "tharvok_roar", "river_amb", "highground_amb", "tharvok_pit_amb"]
+## Ducking (round 4): incidental sounds (attacks, tower shots, creep deaths, creature
+## attacks) drop to DUCK_GAIN for DUCK_TIME after a big event (a hero or structure falling,
+## an ultimate going off or landing, a pin, a bind breaking, the Gloamwell claimed, the
+## river boss falling), easing back over the last half.
+const DUCK_GAIN := 0.45
+const DUCK_TIME := 0.7
+## Counterplay by ear (`counterplay`): a bind that ends with more than this left broke.
+const BIND_SNAP := 0.2
+## The Gloamwell claimed: ours its chime and the Favor swell, theirs a dark low hit.
+const CLAIM_OURS := ["gloamwell_claim", "favor"]
+const CLAIM_THEIRS := ["hex@0.6", "quake@1.5"]
+## Stoneweight's count passing its first and second third, and the pin (a low layer under
+## the stoneweight_crack the pin's SPELL_IMPACT plays); a Nightbound bind breaking early.
+const PIN_STEP_SFX := ["", "boulder@0.55", "boulder@0.7"]
+const PIN_SFX := "quake@1.35"
+const BIND_BREAK_SFX := ["nightbound_break"]
 ## Jungle creatures by the sim's NEUTRALS order (the sound family of each).
 const CREATURES := ["imp", "lynx", "shaman", "warden", "sprite", "drake"]
 
@@ -200,7 +216,10 @@ var _area_t := 0.0
 var _in_jungle := false
 var _siege := false
 var _hg_since := -1.0
-var _marked := 0             # heroes bound by Nightbound last frame (bitmask)
+var _duck_until := 0.0
+var _pin_step := PackedInt32Array()      # per hero: its pin count's third last frame
+var _bind_left := PackedFloat32Array()   # per hero: bind seconds left last frame
+var _row_seen := PackedByteArray()       # per hero: its counterplay row was known
 var _kills := [0, 0]
 var _brawl := [0, 0]
 var _brawl_before := [0, 0]
@@ -335,6 +354,8 @@ static func all_clips() -> Array[String]:
 		add.call(n)
 	for n in VARIANTS:
 		add.call(n)
+	for n in PIN_STEP_SFX + [PIN_SFX] + BIND_BREAK_SFX + CLAIM_OURS + CLAIM_THEIRS:
+		add.call(n)
 	for n in SINGLES:
 		add.call(n)
 	for t in MUSIC:
@@ -381,8 +402,23 @@ func _effect_player() -> AudioStreamPlayer:
 	_next = (_next + 1) % n
 	return p
 
+## Duck incidental sounds for DUCK_TIME from now.
+func duck() -> void:
+	_duck_until = _now() + DUCK_TIME
+
+## The gain incidental sounds get now: DUCK_GAIN just after a big event, back to 1 by
+## the end of DUCK_TIME.
+func duck_gain() -> float:
+	var left := _duck_until - _now()
+	if left <= 0.0:
+		return 1.0
+	return lerpf(1.0, DUCK_GAIN, clampf(left / (DUCK_TIME * 0.5), 0.0, 1.0))
+
 ## Play `name` at linear `volume` unless it played within `gap` seconds; `pan` -1..1.
-func play(name: String, volume: float, gap: float, pan := 0.0) -> void:
+## An `incidental` sound is ducked under big events (`duck`).
+func play(name: String, volume: float, gap: float, pan := 0.0, incidental := false) -> void:
+	if incidental:
+		volume *= duck_gain()
 	if muted or volume < 0.02 or name == "":
 		return
 	var now := _now()
@@ -401,8 +437,8 @@ func play(name: String, volume: float, gap: float, pan := 0.0) -> void:
 	_last[name] = now
 
 ## An effect at sim point `pos` (distance falloff and panning from the camera focus).
-func play_at(name: String, pos: Vector2, volume: float, gap := 0.08) -> void:
-	play(name, volume * _near(pos), gap, _pan(pos))
+func play_at(name: String, pos: Vector2, volume: float, gap := 0.08, incidental := false) -> void:
+	play(name, volume * _near(pos), gap, _pan(pos), incidental)
 
 func ui(name: String) -> void:
 	var v := 0.55
@@ -445,7 +481,10 @@ func match_start() -> void:
 	_fight_until = -1.0
 	_boss_until = -1.0
 	_lowhp_armed = true
-	_marked = 0
+	_pin_step.fill(0)
+	_bind_left.fill(0.0)
+	_row_seen.fill(0)
+	_duck_until = 0.0
 	_hero_cd.clear()
 	_ann_cd.clear()
 	set_scene("battle")
@@ -474,11 +513,20 @@ func set_scene(scene: String) -> void:
 		_fade_all_music()
 	_sync_loops()
 
-## The hero select appears (at start-up and back from a match): its music, and the
-## announcer asks for a hero.
+## The front end appears (at start-up, and back from a match): the menu's music. Which
+## track follows the screen shown (`menu_screen`).
 func enter_menu() -> void:
 	set_scene("menu")
-	announce("vo_choose_hero")
+
+## The front end's screen: "title" (its theme) or "select" (the hero select's theme, and
+## the announcer asks for a hero).
+func menu_screen(screen: String) -> void:
+	if screen == "title":
+		menu_music("menu_theme")
+	else:
+		menu_music("hero_select")
+		if _scene == "menu":
+			announce("vo_choose_hero")
 
 ## Stop every player this node started (before freeing it outside the tree's exit).
 func stop_all() -> void:
@@ -884,7 +932,7 @@ func on_neutral_event(kind: String, creature: String, pos: Vector2) -> void:
 		return
 	match kind:
 		"attack":
-			play_at(creature + "_attack", pos, 0.32, 0.12)
+			play_at(creature + "_attack", pos, 0.32, 0.12, true)
 		"cast":
 			play_at("shaman_cast" if creature == "shaman" else creature + "_attack@0.8", pos, 0.4, 0.3)
 			if creature == "warden":
@@ -974,6 +1022,19 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 	var me := Vector2(cur[Defs.U_X], cur[Defs.U_Y]) if units > 0 else listener
 	var n := c.size() / Defs.C_STRIDE
 	_hero_want = []
+	# big events this frame duck the frame's incidental hits too
+	for k in n:
+		var b := k * Defs.C_STRIDE
+		var t := int(c[b])
+		var a := int(c[b + 4])
+		var x := int(c[b + 5])
+		var big: bool = t == Defs.Cue.SHRINE_CLAIM or t == Defs.Cue.TOWER_FALL \
+			or (t == Defs.Cue.DEATH and kind_of.call(a) in [Defs.K_HERO, Defs.K_TOWER, Defs.K_CORE] and c[b + Defs.C_NEWS] == 0.0) \
+			or (t == Defs.Cue.DEATH and _k_boss >= 0 and kind_of.call(a) == _k_boss) \
+			or ((t == Defs.Cue.CAST or t == Defs.Cue.SPELL_IMPACT) and x == 3 and kind_of.call(a) == Defs.K_HERO)
+		if big:
+			duck()
+			break
 	for k in n:
 		var b := k * Defs.C_STRIDE
 		var t := int(c[b])
@@ -987,11 +1048,11 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 				match kind_of.call(a):
 					Defs.K_HERO:
 						var name: String = LAUNCH_SFX[hero_of.call(a)]
-						play(name, 0.38 * v * (1.25 if a == 0 else 1.0), 0.05, pan)
+						play(name, 0.38 * v * (1.25 if a == 0 else 1.0), 0.05, pan, true)
 					Defs.K_TOWER, Defs.K_CORE:
-						play("tower_shot", 0.5 * v, 0.1, pan)
+						play("tower_shot", 0.5 * v, 0.1, pan, true)
 					Defs.K_RANGED:
-						play("magic_cast" if team_of.call(a) == 0 else "bow_shot", 0.12 * v, 0.12, pan)
+						play("magic_cast" if team_of.call(a) == 0 else "bow_shot", 0.12 * v, 0.12, pan, true)
 			Defs.Cue.ATTACK_HIT:
 				var boost := 1.3 if (a == 0 or x == 0) else 1.0
 				var sk: int = kind_of.call(a)
@@ -999,30 +1060,30 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 				var on_structure := tk == Defs.K_TOWER or tk == Defs.K_CORE
 				match sk:
 					Defs.K_HERO:
-						play(IMPACT_SFX[hero_of.call(a)], 0.42 * v * boost, 0.04, pan)
+						play(IMPACT_SFX[hero_of.call(a)], 0.42 * v * boost, 0.04, pan, true)
 						if on_structure:
-							play("tower_hit", 0.3 * v * boost, 0.15, pan)
+							play("tower_hit", 0.3 * v * boost, 0.15, pan, true)
 						elif tk == Defs.K_HERO and team_of.call(x) != team_of.call(a) and pos.distance_to(listener) < FIGHT_R:
 							_fight_heat += 1.0
 					Defs.K_MELEE:
 						if on_structure:
-							play("tower_hit", 0.16 * v * boost, 0.2, pan)
+							play("tower_hit", 0.16 * v * boost, 0.2, pan, true)
 						else:
 							var team: int = team_of.call(a)
 							var even := _flip("melee%d" % team)
 							var name := ("sword_hit_a" if even else "sword_hit_b") if team == 0 else ("claw_hit_a" if even else "claw_hit_b")
-							play(name, 0.13 * v * boost, 0.09, pan)
+							play(name, 0.13 * v * boost, 0.09, pan, true)
 					Defs.K_TOWER, Defs.K_CORE:
-						play("magic_hit", 0.35 * v * boost, 0.1, pan)
+						play("magic_hit", 0.35 * v * boost, 0.1, pan, true)
 					_:
 						if sk >= 0 and sk == _k_boss:
 							on_boss_event("attack", pos)
 						elif sk >= 0 and sk == _k_neutral:
 							on_neutral_event("attack", creature_of.call(a), pos)
 						elif on_structure:
-							play("tower_hit", 0.16 * v * boost, 0.2, pan)
+							play("tower_hit", 0.16 * v * boost, 0.2, pan, true)
 						else:
-							play("arrow_hit", 0.1 * v * boost, 0.1, pan)
+							play("arrow_hit", 0.1 * v * boost, 0.1, pan, true)
 				if tk >= 0 and tk == _k_boss and pos.distance_to(listener) < BOSS_R:
 					on_boss_event("engaged", pos)
 			Defs.Cue.CAST:
@@ -1080,7 +1141,7 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 						elif dk >= 0 and dk == _k_ward:
 							on_ward_event("destroy", pos)
 						else:
-							play("creep_death_a" if _flip("creep_death") else "creep_death_b", 0.14 * v, 0.15, pan)
+							play("creep_death_a" if _flip("creep_death") else "creep_death_b", 0.14 * v, 0.15, pan, true)
 			Defs.Cue.BOUNTY:
 				if a == 0:
 					# hero-kill (and assist) gold rings out; last-hit gold clinks
@@ -1127,9 +1188,9 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 				play("gloamwell_rise", 0.45, 1.0)
 				announce("vo_gloamwell_rises")
 			Defs.Cue.SHRINE_CLAIM:
-				play("gloamwell_claim", 0.5, 1.0)
-				if x == my_team:
-					play("favor", 0.45, 1.0)
+				# ours its chime and the Favor swell, theirs a dark low hit (public news)
+				for clip in (CLAIM_OURS if x == my_team else CLAIM_THEIRS):
+					play(clip, 0.5, 1.0)
 				announce("vo_gloamwell_dawn" if x == 0 else "vo_gloamwell_dusk")
 			Defs.Cue.VICTORY:
 				set_scene("silent")
@@ -1142,7 +1203,6 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 			_:
 				_other_cue(t, a, x, pos, kind_of, creature_of, team_of)
 	_watch_player(cur)
-	_watch_binds(cur)
 	_watch_brawl()
 	if not _hero_want.is_empty():
 		hero_say(_hero_want[0])
@@ -1215,17 +1275,42 @@ func _watch_player(cur: PackedFloat32Array) -> void:
 		_lowhp_armed = false
 		_want_line("lowhp")
 
-## Nightbound: a hero whose bind ends (it snapped, ran its course or Sable fell).
-func _watch_binds(cur: PackedFloat32Array) -> void:
-	var now_marked := 0
-	for i in mini(10, cur.size() / Defs.U_STRIDE):
+## Stoneweight and Nightbound by ear (round 4), from `SimBridge.counterplay` (what Dawn may
+## know, so a hidden hero makes no sound): a stone grind, deeper at each third of a hero's
+## pin count, a low hit under the pin's crack, and Nightbound's break when a bind breaks
+## early (the bound hero got away, or Sable fell). Call once a frame with the battle's
+## `counter`.
+func counterplay(counter: PackedFloat32Array, cur: PackedFloat32Array) -> void:
+	var st := SimBridge.COUNTER_STRIDE
+	var n := mini(10, counter.size() / st)
+	if _pin_step.size() < n:
+		_pin_step.resize(n)
+		_bind_left.resize(n)
+		_row_seen.resize(n)
+	var third := SimBridge.pin_time() / 3.0
+	for i in n:
+		var o := i * st
 		var b := i * Defs.U_STRIDE
-		var flags := int(cur[b + Defs.U_FLAGS])
-		if flags & Defs.F_MARK != 0:
-			now_marked |= 1 << i
-		elif _marked & (1 << i) != 0 and flags & Defs.F_HIDDEN == 0:
-			play_at("nightbound_break", Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y]), 0.55, 0.3)
-	_marked = now_marked
+		var seen := counter[o + 5] > 0.0
+		var pos := Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y]) if cur.size() > b + Defs.U_Y else listener
+		var v := maxf(_near(pos), 0.35 if i == 0 else 0.0)
+		var pan := _pan(pos)
+		var step := mini(int(counter[o] / third), 2) if seen else 0
+		var was := _pin_step[i]
+		if step > was:
+			play(PIN_STEP_SFX[step], 0.4 * v, 0.2, pan)
+		elif was == 2 and step == 0 and seen and cur.size() > b + Defs.U_FLAGS \
+				and int(cur[b + Defs.U_FLAGS]) & Defs.F_STUN != 0:
+			play(PIN_SFX, 0.55 * v, 0.3, pan)
+			duck()
+		_pin_step[i] = step
+		var bind := counter[o + 1] if seen else 0.0
+		if seen and _row_seen[i] == 1 and _bind_left[i] > BIND_SNAP and bind <= 0.0:
+			for clip in BIND_BREAK_SFX:
+				play(clip, 0.55 * v, 0.3, pan)
+			duck()
+		_bind_left[i] = bind
+		_row_seen[i] = 1 if seen else 0
 
 ## Hero kills by team, for the comeback line.
 func _count_kill(team: int) -> void:

@@ -51,6 +51,9 @@ var aim_plan := {}
 var shop_items: Array = []
 ## SimBridge.shrine() this frame (the HUD's minimap and Favor chip read it).
 var shrine := {}
+## SimBridge.counterplay() this frame: Stoneweight pin counts and Nightbound binds, as
+## Dawn may know them (fx draws the leash, the overlay the pin and step strips).
+var counter := PackedFloat32Array()
 var _shrine_mark: Node3D
 var _shrine_mat: StandardMaterial3D
 var last_lock := -1
@@ -71,9 +74,13 @@ const FINALE := 2.2
 ## through unit_info): set once, when the tower fall that exposed it is announced.
 var core_open := [false, false]
 var _was_alive := true
-## True while the match loads (pools, warm-up); the sim waits.
+## True while the match loads (pools, warm-up); the sim waits and input is ignored.
 var loading := false
 signal loaded
+## Shortest time the loading screen stays up once loaded (main.gd: about 2.5 s in play,
+## 0 in harness and smoke runs), so the art and a tip register.
+var loading_hold := 0.0
+var _loading_screen: LoadingScreen
 var _wave_seen := 0
 ## The player's team's sight grid, read at most once per sim time (see `_sees`).
 var _vision := PackedByteArray()
@@ -124,28 +131,25 @@ func start(w: World, a: Sfx, h: int, practice: bool, seed := -1) -> void:
 	loading = true
 	_load.call_deferred()
 
-## Loading card while the match prepares: creep views are pooled up front, and every unit
-## model, effect and HUD panel is drawn once behind the card so models never instantiate,
-## and pipelines never compile, in the middle of a fight.
+## Loading screen (loading.gd) while the match prepares: creep views are pooled up front,
+## and every unit model, effect and HUD panel is drawn once behind the screen so models
+## never instantiate, and pipelines never compile, in the middle of a fight.
 func _load() -> void:
-	var card := CanvasLayer.new()
-	card.layer = 50
+	var card := LoadingScreen.new()
+	_loading_screen = card
 	add_child(card)
-	var c := Control.new()
-	c.set_anchors_preset(Control.PRESET_FULL_RECT)
-	c.draw.connect(func() -> void:
-		var vp := c.get_viewport_rect().size
-		c.draw_rect(Rect2(Vector2.ZERO, vp), Color(0.02, 0.035, 0.05))
-		Ui.mid(c, Defs.HEROES[hero], vp.x * 0.5, vp.y * 0.5 - 10, 54, Defs.GOLD, Ui.display(), 3)
-		Ui.mid(c, "Preparing the Vale…", vp.x * 0.5, vp.y * 0.5 + 40, 22, Defs.SOFT))
-	card.add_child(c)
+	card.setup(hero, bridge.practice(), loading_hold)
+	# the results screen's backdrop, on a worker thread (already cached after the menu)
+	Art.request(Art.MENU)
 	if audio:
 		audio.loading_music()
 	await get_tree().process_frame
 	var t0 := Time.get_ticks_msec()
 	if audio:
 		audio.preload_all()
+	card.progress = 0.15
 	units.prewarm()
+	card.progress = 0.35
 	# the opening board (heroes, towers, cores) gets its views now, not on the first frame
 	units.update(prev, cur, 1.0, 0.0)
 	# every model that can appear, both tints, in a grid in front of the camera
@@ -169,6 +173,7 @@ func _load() -> void:
 		var ap := m.find_child("AnimationPlayer", true, false) as AnimationPlayer
 		if ap and ap.get_animation_list().size() > 0:
 			ap.play(ap.get_animation_list()[0])
+	card.progress = 0.55
 	var made := fx.warm_up(at)
 	# the Gloamwell's marker, in view once so its material compiles behind the card
 	_shrine_mark.visible = true
@@ -177,8 +182,10 @@ func _load() -> void:
 	shop_open = true
 	scoreboard = true
 	hud.warm_text()
+	card.progress = 0.65
 	for k in 4:
 		await get_tree().process_frame
+		card.progress = 0.7 + 0.05 * k
 	_keep_heads(heads)
 	shop_open = false
 	scoreboard = false
@@ -188,9 +195,14 @@ func _load() -> void:
 		if is_instance_valid(n):
 			n.queue_free()
 	stage.queue_free()
+	card.progress = 0.95
 	await get_tree().process_frame
 	print("LOAD %d ms (pools + warm-up)" % (Time.get_ticks_msec() - t0))
+	card.progress = 1.0
+	while not card.finished():
+		await get_tree().process_frame
 	card.queue_free()
+	_loading_screen = null
 	loading = false
 	if audio:
 		audio.match_start()
@@ -275,6 +287,7 @@ func _frame(dt: float) -> void:
 	var alpha := clampf(acc / TICK, 0.0, 1.0)
 	stats = bridge.hero_state(0)
 	_update_shrine()
+	counter = bridge.counterplay()
 	var tc := Perf.start()
 	_handle_cues(bridge.take_cues())
 	_handle_spawned(bridge.take_spawned())
@@ -306,7 +319,7 @@ func _frame(dt: float) -> void:
 	last_lock = lock
 	var show_range := Input.is_key_pressed(KEY_ALT) and input_enabled
 	var tf := Perf.start()
-	fx.update(udt, proj, alpha, cur, bridge, show_range)
+	fx.update(udt, proj, alpha, cur, bridge, show_range, counter)
 	Perf.add_since("fx", tf)
 	_update_aim()
 	_update_cursor()
@@ -378,7 +391,7 @@ func _hover_index() -> int:
 # ------------------------------------------------------------------ input
 
 func _unhandled_input(e: InputEvent) -> void:
-	if not input_enabled:
+	if not input_enabled or loading:
 		return
 	if e is InputEventMouseButton:
 		var mb := e as InputEventMouseButton
@@ -864,6 +877,7 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 	if audio:
 		var ta := Perf.start()
 		audio.react(c, cur)
+		audio.counterplay(counter, cur)
 		Perf.add_since("cues/audio", ta)
 		var wave := bridge.wave()
 		if _wave_seen == 0 and wave > 0:

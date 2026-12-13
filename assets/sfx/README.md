@@ -62,3 +62,22 @@ The 3D client plays every take and track. The 2D client decodes each clip to raw
 start-up, so it bundles a lean set: the first two takes of each effect, no area ambience, the
 `hero_select`, `laning` and `battle_mid` tracks plus both stingers, and only the player's hero
 voice (decoded when the match starts).
+
+### Counterplay cues and ducking
+
+Both clients play three counterplay cues:
+
+- Stoneweight pin build-up: a stone grind as a hero's pin count passes each third (Godot
+  `boulder` at rate 0.55 then 0.7; 2D a growing `quake` rumble). When it pins, the pin's own
+  cue plays `stoneweight_crack` over a low `quake` (rate 1.35 in Godot).
+- Nightbound bind breaking early (the bound hero got away, or Sable fell): `nightbound_break`.
+- Gloamwell claimed: ours `gloamwell_claim` with the `favor` swell, theirs a dark `hex` (0.6)
+  over `quake` (1.5). The 2D client has no playback rate, so it layers those clips unshifted.
+
+The pin build-up and the bind break follow `Game::counterplay`, so a hero your side can't see
+makes no sound. Incidental sounds (attacks, tower shots, creep deaths, creature attacks) duck
+to 45% for 0.7 s after a big event (a hero, structure or the river boss falling, an ultimate,
+a pin, a broken bind, a claim), easing back over the last half.
+
+A rising stone grind for the pin build-up (about 1.5 s) would still serve better than the
+pitched `boulder` and `quake`.

@@ -11,7 +11,7 @@
 //! `on_pearl_use`, `on_ward_event`, `on_camp_spawn`, `on_miss`, `on_crit`, `on_bash`.
 //! Call them from `react`'s match on the new `Cue` variants once those land.
 use eclipse_lanes::contract::{Game, Kind, BASES};
-use eclipse_lanes::sim::{Cue, Heard};
+use eclipse_lanes::sim::{Cue, Heard, PIN_TIME};
 use macroquad::audio::{
     load_sound_from_bytes, play_sound, set_sound_volume, stop_sound, PlaySoundParams, Sound,
 };
@@ -350,6 +350,25 @@ impl Line {
     }
 }
 
+/// Ducking (round 4): incidental sounds (attacks, tower shots, creep deaths, creature
+/// attacks) drop to `DUCK_GAIN` for `DUCK_TIME` s after a big event (a hero or structure
+/// falling, an ultimate going off or landing, a pin, a bind breaking, the Gloamwell
+/// claimed), easing back over the last half. Same numbers as the Godot client's sfx.gd.
+const DUCK_GAIN: f32 = 0.45;
+const DUCK_TIME: f64 = 0.7;
+/// A bind that ends with more than this many seconds left broke (`counterplay`).
+const BIND_SNAP: f32 = 0.2;
+/// The Gloamwell claimed: ours its chime and the Favor swell, theirs a dark low hit
+/// (layered clips; this client has no playback rate, so it layers where Godot also
+/// shifts pitch).
+const CLAIM_OURS: [&str; 2] = ["gloamwell_claim", "favor"];
+const CLAIM_THEIRS: [&str; 2] = ["hex", "quake"];
+/// Stoneweight's count passing its first and second third (a rumble growing), a low layer
+/// under the pin's `stoneweight_crack`, and a Nightbound bind breaking early.
+const PIN_STEP_SFX: [(&str, f32); 3] = [("", 0.), ("quake", 0.22), ("quake", 0.4)];
+const PIN_SFX: [&str; 1] = ["quake"];
+const BIND_BREAK_SFX: [&str; 1] = ["nightbound_break"];
+
 /// A kill brings a laugh or taunt instead of the kill line this often.
 const KILL_LAUGH: f32 = 0.18;
 const HERO_VOLUME: f32 = 0.8;
@@ -488,7 +507,12 @@ struct Mix {
     brawl: [u32; 2],
     brawl_before: [u32; 2],
     brawl_end: f32,
-    marked: u16,
+    duck_until: f64,
+    /// Per hero, last frame: the pin count's third (0-2), bind seconds left, and
+    /// whether its counterplay row was known at all.
+    pin_step: [u8; 10],
+    bind_left: [f32; 10],
+    row_seen: [bool; 10],
     hg_since: f64,
 }
 
@@ -593,7 +617,10 @@ impl Audio {
                 brawl: [0; 2],
                 brawl_before: [0; 2],
                 brawl_end: -1.,
-                marked: 0,
+                duck_until: 0.,
+                pin_step: [0; 10],
+                bind_left: [0.; 10],
+                row_seen: [false; 10],
                 hg_since: -1.,
             }),
         }
@@ -617,6 +644,28 @@ impl Audio {
         }
         st.last_take.insert(name, k);
         takes[k]
+    }
+
+    /// Duck incidental sounds for `DUCK_TIME` from now.
+    fn duck(&self) {
+        self.st.borrow_mut().duck_until = get_time() + DUCK_TIME;
+    }
+
+    /// The gain incidental sounds get now: `DUCK_GAIN` just after a big event, back to 1
+    /// by the end of `DUCK_TIME`.
+    pub fn duck_gain(&self) -> f32 {
+        let left = self.st.borrow().duck_until - get_time();
+        if left <= 0. {
+            1.
+        } else {
+            let t = (left / (DUCK_TIME * 0.5)).clamp(0., 1.) as f32;
+            1. + (DUCK_GAIN - 1.) * t
+        }
+    }
+
+    /// An incidental sound: `play`, ducked under a recent big event.
+    fn play_minor(&self, name: &'static str, volume: f32, gap: f64) {
+        self.play(name, volume * self.duck_gain(), gap);
     }
 
     /// Play a clip now at `volume` unless it played within `gap` seconds.
@@ -717,7 +766,10 @@ impl Audio {
             st.brawl_end = -1.;
             st.fight_heat = 0.;
             st.fight_until = -1.;
-            st.marked = 0;
+            st.duck_until = 0.;
+            st.pin_step = [0; 10];
+            st.bind_left = [0.; 10];
+            st.row_seen = [false; 10];
             st.in_match = true;
             st.mstate = "";
             st.hero_pending = Some((Line::Spawn, get_time() + 6.));
@@ -1077,7 +1129,7 @@ impl Audio {
                 .unwrap_or("")
         };
         match e {
-            NeutralEvent::Attack => self.play_at(fam("attack"), pos, 0.32, 0.12),
+            NeutralEvent::Attack => self.play_at(fam("attack"), pos, 0.32 * self.duck_gain(), 0.12),
             NeutralEvent::Cast => {
                 if c == "shaman" {
                     self.play_at("shaman_cast", pos, 0.4, 0.3);
@@ -1186,6 +1238,19 @@ impl Audio {
         let team = |i: usize| g.units.get(i).map_or(0, |u| u.team);
         let mine_pos = g.units[me].pos;
         let mut heat = 0.;
+        // big events this frame duck the frame's incidental hits too
+        let big = fresh.iter().any(|c| {
+            c.heard_by(my_team) == Heard::Seen
+                && match c.cue {
+                    Cue::ShrineClaim { .. } | Cue::TowerFall { .. } => true,
+                    Cue::Death { unit, .. } => !matches!(kind(unit), Some(Kind::Melee | Kind::Ranged) | None),
+                    Cue::Cast { src, slot } | Cue::SpellImpact { src, slot } => slot == 3 && hero(src).is_some(),
+                    _ => false,
+                }
+        });
+        if big {
+            self.duck();
+        }
         for c in fresh {
             // fog of war: only what our team saw happen; an enemy hero falling in
             // the fog is announced without a sound from where it fell
@@ -1201,13 +1266,13 @@ impl Audio {
                     Some(Kind::Hero(_)) => {
                         if let Some(name) = hero(src).and_then(|h| LAUNCH_SFX[h]) {
                             let mine = if src == me { 1.25 } else { 1. };
-                            self.play(name, 0.38 * v * mine, 0.05);
+                            self.play_minor(name, 0.38 * v * mine, 0.05);
                         }
                     }
-                    Some(Kind::Tower) | Some(Kind::Core) => self.play("tower_shot", 0.5 * v, 0.1),
+                    Some(Kind::Tower) | Some(Kind::Core) => self.play_minor("tower_shot", 0.5 * v, 0.1),
                     Some(Kind::Ranged) => {
                         let name = if team(src) == 0 { "magic_cast" } else { "bow_shot" };
-                        self.play(name, 0.12 * v, 0.12);
+                        self.play_minor(name, 0.12 * v, 0.12);
                     }
                     _ => {}
                 },
@@ -1218,9 +1283,9 @@ impl Audio {
                     match kind(src) {
                         Some(Kind::Hero(_)) => {
                             let name = IMPACT_SFX[hero(src).unwrap_or(0)];
-                            self.play(name, 0.42 * v * boost, 0.04);
+                            self.play_minor(name, 0.42 * v * boost, 0.04);
                             if structure {
-                                self.play("tower_hit", 0.3 * v * boost, 0.15);
+                                self.play_minor("tower_hit", 0.3 * v * boost, 0.15);
                             } else if matches!(kind(tgt), Some(Kind::Hero(_)))
                                 && team(tgt) != team(src)
                                 && close
@@ -1228,7 +1293,7 @@ impl Audio {
                                 heat += 1.;
                             }
                         }
-                        Some(Kind::Melee) if structure => self.play("tower_hit", 0.16 * v * boost, 0.2),
+                        Some(Kind::Melee) if structure => self.play_minor("tower_hit", 0.16 * v * boost, 0.2),
                         Some(Kind::Melee) => {
                             let name = match (team(src), c.time as i32 % 2) {
                                 (0, 0) => "sword_hit_a",
@@ -1236,13 +1301,13 @@ impl Audio {
                                 (_, 0) => "claw_hit_a",
                                 _ => "claw_hit_b",
                             };
-                            self.play(name, 0.13 * v * boost, 0.09);
+                            self.play_minor(name, 0.13 * v * boost, 0.09);
                         }
                         Some(Kind::Tower) | Some(Kind::Core) => {
-                            self.play("magic_hit", 0.35 * v * boost, 0.1)
+                            self.play_minor("magic_hit", 0.35 * v * boost, 0.1)
                         }
-                        _ if structure => self.play("tower_hit", 0.16 * v * boost, 0.2),
-                        _ => self.play("arrow_hit", 0.1 * v * boost, 0.1),
+                        _ if structure => self.play_minor("tower_hit", 0.16 * v * boost, 0.2),
+                        _ => self.play_minor("arrow_hit", 0.1 * v * boost, 0.1),
                     }
                 }
                 Cue::Cast { src, slot } => {
@@ -1319,7 +1384,7 @@ impl Audio {
                         } else {
                             "creep_death_b"
                         };
-                        self.play(name, 0.14 * v, 0.15);
+                        self.play_minor(name, 0.14 * v, 0.15);
                     }
                 },
                 // hero-kill (and assist) gold rings out; last-hit gold clinks
@@ -1354,9 +1419,9 @@ impl Audio {
                     self.announce("vo_gloamwell_rises");
                 }
                 Cue::ShrineClaim { team: t } => {
-                    self.play("gloamwell_claim", 0.5, 1.);
-                    if t == my_team {
-                        self.play("favor", 0.45, 1.);
+                    // ours its chime and the Favor swell, theirs a dark low hit
+                    for clip in if t == my_team { CLAIM_OURS } else { CLAIM_THEIRS } {
+                        self.play(clip, 0.5, 1.);
                     }
                     self.announce(if t == 0 { "vo_gloamwell_dawn" } else { "vo_gloamwell_dusk" });
                 }
@@ -1417,12 +1482,49 @@ impl Audio {
                 _ => {}
             }
         }
+        self.counterplay(g, listener, my_team);
         self.watch(g, me, heat);
         let want = self.st.borrow_mut().hero_want.take();
         if let Some(line) = want {
             self.hero_say(line, false);
         }
         self.pump_voice();
+    }
+
+    /// Stoneweight and Nightbound by ear (round 4), from `Game::counterplay` (what our side
+    /// may know, so a hidden hero makes no sound): a rumble growing at each third of a
+    /// hero's pin count, a low layer under the pin's crack, Nightbound's break when a bind
+    /// breaks early (the bound hero got away, or Sable fell).
+    fn counterplay(&self, g: &Game, listener: Vec2, team: usize) {
+        for i in 0..10.min(g.units.len()) {
+            let row = g.counterplay(i, team);
+            let v = near(g.units[i].pos, listener).max(if i == 0 { 0.35 } else { 0. });
+            let step = row.map_or(0, |r| ((r.pin / (PIN_TIME / 3.)) as u8).min(2));
+            let bind = row.map_or(0., |r| r.bind);
+            let (was, left, seen) = {
+                let st = self.st.borrow();
+                (st.pin_step[i], st.bind_left[i], st.row_seen[i])
+            };
+            if step > was {
+                let (clip, vol) = PIN_STEP_SFX[step as usize];
+                self.play(clip, vol * v, 0.2);
+            } else if was == 2 && step == 0 && row.is_some() && g.inner.ex[i].stun > 0. {
+                for clip in PIN_SFX {
+                    self.play(clip, 0.5 * v, 0.3);
+                }
+                self.duck();
+            }
+            if row.is_some() && seen && left > BIND_SNAP && bind <= 0. {
+                for clip in BIND_BREAK_SFX {
+                    self.play(clip, 0.55 * v, 0.3);
+                }
+                self.duck();
+            }
+            let mut st = self.st.borrow_mut();
+            st.pin_step[i] = step;
+            st.bind_left[i] = bind;
+            st.row_seen[i] = row.is_some();
+        }
     }
 
     /// The first wave's countdown: "thirty seconds" only when the match began with more
@@ -1470,21 +1572,6 @@ impl Audio {
                 drop(st);
                 self.want_line(Line::LowHp);
             }
-        }
-        // a Nightbound bind ends (snapped, ran its course, or Sable fell)
-        let mut marked = 0u16;
-        let mut broke = Vec::new();
-        let before = self.st.borrow().marked;
-        for j in 0..10.min(g.units.len()) {
-            if g.inner.ex[j].mark > 0. {
-                marked |= 1 << j;
-            } else if before & (1 << j) != 0 && !g.hidden(j, my_team) {
-                broke.push(g.units[j].pos);
-            }
-        }
-        self.st.borrow_mut().marked = marked;
-        for p in broke {
-            self.play_at("nightbound_break", p, 0.55, 0.3);
         }
         // a fight that ended in a comeback
         let comeback = {
