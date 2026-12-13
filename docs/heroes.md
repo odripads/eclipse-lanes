@@ -234,36 +234,36 @@ Each hero has a usage table in `src/laning.rs` (`BOT_USE`): stuns and roots go o
 diving heroes, area spells on clumps of two or more, heals on allies under 55%, channels and
 ultimates in fights (two heroes clustered, or a target under 55%), escapes when chased while low,
 Smoke Veil to close a gap, Grove Sentinel when sieging, Big Bertha across the map. Skill builds
-(`BUILD`) and item plans (`PLAN`) are per hero.
+(`BUILD`) are per hero; so are item builds (`items::BUILDS`, listed in [items.md](items.md)).
 
 ## Balance
 
 Seeded bot-vs-bot matches (`cargo test --release balance_roster -- --nocapture`; set
-`ECLIPSE_ROSTER=800` for more). 800 matches: all decided, Dawn 397 / Dusk 403, length 623–1740 s
-(average 998 s, about 17 minutes; p10 811 s, p90 1208 s). Towers have 3600 / 4600 HP (outer /
-inner) and cores 8000. The Gloamwell rises 7.9 times a match; each side claims it 3.8 times, 2.7
-claims a match are fought over, and both sides claim it in 94% of matches. Bots use the Charm
-12.2, the Shard 7.4 and the Lantern 5.5 times a match.
+`ECLIPSE_ROSTER=800` for more). 400 matches with the item economy ([items.md](items.md)): all
+decided, Dawn 210 / Dusk 190, length 632–1359 s (average 931 s, about 15.5 minutes; p10 757 s,
+p90 1114 s). Towers have 3600 / 4600 HP (outer / inner) and cores 8000. The Gloamwell rises 7.3
+times a match. Dawn claims it 3.7 times and Dusk 3.4, 2.6 claims a match are fought over, and
+both sides claim it in 92% of matches. Item use per match is in [items.md](items.md#balance).
 
-| Hero | Win % | Damage / match | Kills / match | Deaths / match | Casts / match | Charm / Shard / Lantern held % |
+| Hero | Win % | Damage / match | Kills / match | Deaths / match | Casts / match | First completed item (median) |
 | --- | --- | --- | --- | --- | --- | --- |
-| Veyra | 51.9 | 86020 | 5.0 | 4.6 | 85 | 45 / 0 / 12 |
-| Mordren | 55.6 | 50335 | 5.9 | 4.5 | 72 | 25 / 0 / 15 |
-| Aethra | 44.8 | 72440 | 4.1 | 5.7 | 106 | 58 / 0 / 23 |
-| Grothak | 50.0 | 35388 | 3.4 | 5.9 | 68 | 20 / 26 / 0 |
-| Sable | 56.5 | 41712 | 9.2 | 3.4 | 51 | 54 / 27 / 0 |
-| Pyra | 46.4 | 93307 | 4.4 | 5.6 | 101 | 64 / 1 / 11 |
-| Thorne | 46.4 | 26600 | 3.3 | 5.3 | 62 | 19 / 0 / 18 |
-| Grimjaw | 52.4 | 58514 | 6.1 | 3.6 | 56 | 48 / 26 / 0 |
-| Morwen | 47.6 | 49693 | 4.0 | 5.7 | 86 | 36 / 0 / 21 |
-| Brannoc | 48.5 | 58392 | 3.5 | 4.8 | 73 | 29 / 0 / 16 |
+| Veyra | 51.0 | 76154 | 4.5 | 4.0 | 79 | 7.8 min |
+| Mordren | 63.5 | 47802 | 5.1 | 3.4 | 68 | 8.5 min |
+| Aethra | 42.2 | 62495 | 3.3 | 5.3 | 96 | 7.8 min |
+| Grothak | 51.2 | 30898 | 2.9 | 4.8 | 61 | 10.0 min |
+| Sable | 58.8 | 39018 | 8.4 | 3.2 | 46 | 7.5 min |
+| Pyra | 40.0 | 79300 | 3.5 | 5.1 | 92 | 7.5 min |
+| Thorne | 47.8 | 23938 | 2.8 | 4.3 | 51 | 8.2 min |
+| Grimjaw | 57.8 | 56661 | 5.2 | 3.1 | 53 | 8.2 min |
+| Morwen | 45.5 | 41361 | 3.4 | 5.0 | 79 | 7.7 min |
+| Brannoc | 42.2 | 49483 | 2.6 | 3.7 | 70 | 9.0 min |
 
-Over 800 matches the spread is 44.8 (Aethra) to 56.5% (Sable), measured after the active items,
-the Gloamwell and the Stoneweight / Nightbound rework. The previous table (400 matches, before
-them) had Grothak at 57.2 and Sable at 56.2.
-Damage counts everything (creeps and structures too), so casters with area farming spells lead
-it. At 400 matches one hero's win rate carries about ±2.5% noise; the test fails if any hero
-leaves 35–65% or a side leaves 43–57%.
+Over these 400 matches the spread is 40.0% (Pyra) to 63.5% (Mordren). Before the item economy it
+was 44.8% (Aethra) to 56.5% (Sable), over 800 matches measured after the active items, the
+Gloamwell and the Stoneweight / Nightbound rework. Lifesteal and health items favour the melee
+heroes. Damage counts everything (creeps and structures too), so casters with area farming
+spells lead it. At 400 matches one hero's win rate carries about ±2.5% noise; the test fails if
+any hero leaves 35–65% or a side leaves 43–57%.
 
 ---
 

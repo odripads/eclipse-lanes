@@ -25,7 +25,7 @@ Break both towers in one lane to expose the enemy core. Gold diamonds mark prote
 | 9 | Morwen · hexer | Soul Drain | Hex | Grave Chill | Wraith Swarm |
 | 0 | Brannoc · artillery | Scatter Shot (knockback) | Clockwork Grenade | Rocket Boots | Big Bertha |
 
-The kits use stuns, roots, silences, slows, knockback, invisibility, a summon, damage over time, lifesteal, channels, auras, delayed strikes and map-wide artillery. Your active effects show as chips above your portrait, and rings and icons mark them on every unit. [docs/heroes.md](docs/heroes.md) lists every number. Hover a spell to see its effect, mana cost and cooldown. Earn gold from last hits, kills, assists, towers and passive income. You share experience with nearby allies. Buy up to six upgrades at home or while waiting to respawn.
+The kits use stuns, roots, silences, slows, knockback, invisibility, a summon, damage over time, lifesteal, channels, auras, delayed strikes and map-wide artillery. Your active effects show as chips above your portrait, and rings and icons mark them on every unit. [docs/heroes.md](docs/heroes.md) lists every number. Hover a spell to see its effect, mana cost and cooldown. Earn gold from last hits, kills, assists, towers and passive income. You share experience with nearby allies. Shop at your fountain, at the two side shops on the river or at the hidden shops deep in the jungle. Basic parts combine into 20 completed items, twelve of them with an active. Purchases made away from a shop wait in your stash until the team courier brings them out. [docs/items.md](docs/items.md) lists every item, recipe and price.
 
 ## Controls
 
@@ -36,7 +36,11 @@ The kits use stuns, roots, silences, slows, knockback, invisibility, a summon, d
 | Q W E R | Quick-cast at cursor or activate a self ability; out of range, the hero walks into range first |
 | Ctrl + Q W E R or click + | Learn a skill rank |
 | H | Walk back to your fountain to heal |
-| B then 1–6 | Open the shop and buy an upgrade |
+| B | Open the shop: click an item to buy it, right-click a completed item to make it your quick-buy goal |
+| T | Buy the next part of your quick-buy goal |
+| 1–6 | Use the item in that slot (aimed at the cursor) |
+| Right click an inventory item at a shop | Sell it for half its price |
+| C / Shift + C | Send the courier with your stash / call it home |
 | Minimap | Left click to look, right click to order |
 | Screen edges or arrows | Pan freely |
 | Shift + left drag or middle drag | Grab the map and move it |
@@ -61,7 +65,7 @@ On macOS, `sh scripts/package-mac.sh` creates a locally signed app and ZIP under
 
 ## Scope
 
-Version 0.1 has three lanes, ten hero kits, six stackable items, fog of war (each team sees only what its heroes, creeps and buildings see, and groves block sight) and rule-based bots that play every kit with only their own team's vision. Each match deals all ten heroes, so no hero appears twice. Veyra, Mordren and Aethra have their own sprites and portraits. The other seven use a tinted stand-in body and an emblem portrait until their art is ready. Groves, cliffs and deep water block movement: units path round them. Online play and jungle camps are future work.
+Version 0.1 has three lanes, ten hero kits, 39 items (parts, recipes, actives and consumables) with side and hidden shops, a stash and team couriers, fog of war (each team sees only what its heroes, creeps and buildings see, and groves block sight) and rule-based bots that play every kit with only their own team's vision. Each match deals all ten heroes, so no hero appears twice. Veyra, Mordren and Aethra have their own sprites and portraits. The other seven use a tinted stand-in body and an emblem portrait until their art is ready. Groves, cliffs and deep water block movement: units path round them. Online play and jungle camps are future work.
 
 The simulation runs at 30 ticks per second independently of the renderer. Units are pre-rendered 3D sprites. Sound effects, the announcer and the music were generated for the game with ElevenLabs (see [assets/sfx](assets/sfx/README.md)). See [Contributing](CONTRIBUTING.md) for the code guide and test commands.
 
