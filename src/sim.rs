@@ -7,7 +7,7 @@ use macroquad::prelude::*;
 /// (name, short description, mana, cooldown) per hero and slot (Q W E R), in
 /// `HEROES` order. Effects scale with the ability's rank (see `Game::learn`);
 /// docs/heroes.md lists every number.
-pub const SPELLS: [[(&str, &str, f32, f32); 4]; 10] = [
+pub const SPELLS: [[(&str, &str, f32, f32); 4]; 14] = [
     [
         (
             "Piercing Arrow",
@@ -248,10 +248,114 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 10] = [
             70.,
         ),
     ],
+    [
+        (
+            "Razor Feathers",
+            "Feathers down a line: damage and a 25% slow for 2s",
+            60.,
+            8.,
+        ),
+        (
+            "Talon Dive",
+            "Leap 450 to 600 toward the cursor; damage where she lands",
+            70.,
+            12.,
+        ),
+        (
+            "Shrike Cry",
+            "Silence enemies within 325 for 1.25 to 2s",
+            80.,
+            16.,
+        ),
+        (
+            "Skyfall",
+            "Glide up to 1600 out of reach, then land: damage and a stun",
+            130.,
+            65.,
+        ),
+    ],
+    [
+        (
+            "Reaping Arc",
+            "Sweep a 60-degree arc: damage that grows with his attack",
+            45.,
+            7.,
+        ),
+        (
+            "Sidestep",
+            "Dash 300 to 450 toward the cursor, shedding slows",
+            50.,
+            13.,
+        ),
+        (
+            "Whetted Edge",
+            "Passive: each kill whets the glaive for lasting attack damage",
+            0.,
+            0.,
+        ),
+        (
+            "Unbound Edge",
+            "8s: +30% attack speed, and attacks cleave nearby enemies",
+            100.,
+            60.,
+        ),
+    ],
+    [
+        (
+            "Shardburst",
+            "After 0.5s glass erupts at a point: damage and a root",
+            85.,
+            10.,
+        ),
+        (
+            "Glass Wall",
+            "Raise a 600-long wall her enemies cannot walk through",
+            90.,
+            16.,
+        ),
+        (
+            "Refraction",
+            "Field: enemies inside are slowed and take more damage",
+            80.,
+            12.,
+        ),
+        (
+            "Glass Cage",
+            "A ring of glass enemies cannot cross; hurts those inside",
+            150.,
+            80.,
+        ),
+    ],
+    [
+        (
+            "Peal",
+            "Ringing wave down a line: damage and a shove away from her",
+            70.,
+            9.,
+        ),
+        (
+            "Ward Chime",
+            "Shield an allied hero (or herself) for 4s",
+            75.,
+            10.,
+        ),
+        (
+            "Beckon",
+            "After 0.5s an allied hero is lifted to her side",
+            90.,
+            18.,
+        ),
+        (
+            "Choir of Bells",
+            "Shield and cleanse herself and allies within 700",
+            150.,
+            75.,
+        ),
+    ],
 ];
 
 /// One-word role per hero, in `HEROES` order.
-pub const ROLES: [&str; 10] = [
+pub const ROLES: [&str; 14] = [
     "Marksman",
     "Vanguard",
     "Arcanist",
@@ -262,14 +366,52 @@ pub const ROLES: [&str; 10] = [
     "Berserker",
     "Hexer",
     "Artillery",
+    "Hunter",
+    "Duelist",
+    "Controller",
+    "Protector",
 ];
 
 /// True for abilities that move the caster (dashes, blinks, leaps). Roots block them.
 pub fn is_mobility(hero: usize, slot: usize) -> bool {
     matches!(
         (hero, slot),
-        (0, 2) | (1, 2) | (2, 2) | (4, 0) | (4, 3) | (5, 2) | (7, 2) | (9, 2)
+        (0, 2)
+            | (1, 2)
+            | (2, 2)
+            | (4, 0)
+            | (4, 3)
+            | (5, 2)
+            | (7, 2)
+            | (9, 2)
+            | (10, 1)
+            | (10, 3)
+            | (11, 1)
     )
+}
+
+/// True for passive abilities: learned like the others, never cast.
+pub fn is_passive(hero: usize, slot: usize) -> bool {
+    matches!((hero, slot), (11, 2))
+}
+
+/// True for abilities cast on an allied hero (the one nearest the aim point;
+/// Ward Chime falls back on the caster when no ally is near it).
+pub fn is_ally_target(hero: usize, slot: usize) -> bool {
+    matches!((hero, slot), (13, 1) | (13, 2))
+}
+
+/// Ally-target abilities that fall back on the caster (Ward Chime).
+pub fn ally_self_ok(hero: usize, slot: usize) -> bool {
+    matches!((hero, slot), (13, 1))
+}
+
+/// Cast range of an ally-target ability (see `is_ally_target`).
+pub fn ally_range(hero: usize, slot: usize) -> f32 {
+    match (hero, slot) {
+        (13, 2) => 1100.,
+        _ => 750.,
+    }
 }
 
 /// Nightbound: how far the bound hero may get from Sable before she steps
@@ -281,6 +423,27 @@ pub const BIND_BREAK: f32 = 1000.;
 /// and the slow it starts and ends at.
 pub const PIN_TIME: f32 = 1.5;
 pub const PIN_SLOW: (f32, f32) = (0.2, 0.5);
+/// Skyfall: seconds Kessa glides before she lands, and its longest reach.
+pub const SKYFALL_TIME: f32 = 1.;
+pub const SKYFALL_RANGE: f32 = 1600.;
+pub const SKYFALL_RADIUS: f32 = 260.;
+/// Whetted Edge: notches per creep and per hero takedown, attack damage per
+/// notch at each rank, and the share of the notches a death keeps.
+pub const EDGE_CREEP: f32 = 1.;
+pub const EDGE_HERO: f32 = 4.;
+pub const EDGE_PER_NOTCH: [f32; 4] = [0.3, 0.4, 0.5, 0.6];
+pub const EDGE_KEPT: f32 = 2. / 3.;
+/// Unbound Edge: how far around the target an attack cleaves.
+pub const CLEAVE_RADIUS: f32 = 225.;
+/// Glass walls: length of Glass Wall, half thickness of every wall, and the
+/// radius and number of sides of Glass Cage.
+pub const GLASS_WALL: f32 = 600.;
+pub const GLASS_THICK: f32 = 20.;
+pub const GLASS_CAGE: f32 = 330.;
+pub const GLASS_SIDES: usize = 12;
+/// Beckon: seconds before the ally is lifted, and how far beside her it lands.
+pub const BECKON_TIME: f32 = 0.5;
+pub const BECKON_GAP: f32 = 90.;
 
 /// Cast range of an ability that has one: unit-target spells and spells that
 /// land on a chosen point. A player's cast beyond it walks into range first
@@ -290,14 +453,18 @@ pub fn cast_range(hero: usize, slot: usize) -> Option<f32> {
     if is_unit_target(hero, slot) {
         return Some(Game::target_rule(hero, slot).0);
     }
+    if is_ally_target(hero, slot) {
+        return Some(ally_range(hero, slot));
+    }
     match (hero, slot) {
         (0, 3) => Some(1000.),
-        (2, 0) | (3, 3) => Some(800.),
+        (2, 0) | (3, 3) | (12, 0) | (12, 1) | (12, 3) => Some(800.),
         (2, 3) | (5, 0) => Some(900.),
         (5, 1) => Some(700.),
         (6, 2) => Some(400.),
-        (8, 2) | (9, 1) => Some(750.),
+        (8, 2) | (9, 1) | (12, 2) => Some(750.),
         (9, 3) => Some(2500.),
+        (10, 3) => Some(SKYFALL_RANGE),
         _ => None,
     }
 }
@@ -315,7 +482,7 @@ pub fn is_unit_target(hero: usize, slot: usize) -> bool {
 /// meanwhile; a stun, silence, knockback or (for movement spells) a root cancels
 /// the cast without spending mana or cooldown. Every cast point is at least one
 /// tick, so a hero starts at most one spell per tick.
-pub const CAST_POINT: [[f32; 4]; 10] = [
+pub const CAST_POINT: [[f32; 4]; 14] = [
     [0.3, 0.1, 0.1, 0.35],
     [0.25, 0.1, 0.2, 0.4],
     [0.3, 0.25, 0.15, 0.35],
@@ -326,6 +493,10 @@ pub const CAST_POINT: [[f32; 4]; 10] = [
     [0.1, 0.1, 0.2, 0.1],
     [0.3, 0.25, 0.3, 0.3],
     [0.3, 0.3, 0.1, 0.5],
+    [0.2, 0.15, 0.1, 0.3],
+    [0.2, 0.1, 0.1, 0.1],
+    [0.3, 0.25, 0.25, 0.35],
+    [0.3, 0.15, 0.25, 0.3],
 ];
 
 /// (name, short description, gold). `Unit::items[k]` counts copies of SHOP[k].
@@ -702,6 +873,22 @@ pub struct Ex {
     pub knock_t: f32,
     /// Longest damage-over-time effect on this unit (see `State::dots`).
     pub dot: f32,
+    /// Skyfall: seconds of flight left toward `aloft_to`. Meanwhile nothing can
+    /// touch the hero and it cannot act; landing deals `aloft_dmg` and stuns
+    /// for `aloft_stun` around `aloft_to`.
+    pub aloft: f32,
+    pub aloft_to: Vec2,
+    pub aloft_dmg: f32,
+    pub aloft_stun: f32,
+    /// Refraction: takes `frail_amp` more damage from everything while `frail` lasts.
+    pub frail: f32,
+    pub frail_amp: f32,
+    /// Unbound Edge: basic attacks cleave `cleave_pct` of their damage onto the
+    /// other enemies near the target while `cleave` lasts.
+    pub cleave: f32,
+    pub cleave_pct: f32,
+    /// Whetted Edge: notches on Haldor's glaive (see `EDGE_PER_NOTCH`).
+    pub edge: f32,
     /// Summons: the hero that owns this unit, and the sim time it expires.
     pub owner: Option<usize>,
     pub expire: f32,
@@ -777,6 +964,11 @@ pub struct Pending {
     pub dmg: f32,
     /// Stun applied to every enemy hit (0 = none).
     pub stun: f32,
+    /// Root applied to every enemy hit (0 = none).
+    pub root: f32,
+    /// Beckon: the allied unit (index, id) lifted to `src`'s side on landing
+    /// (no area strike then).
+    pub carry: Option<(usize, usize)>,
     /// Ability slot that created it.
     pub slot: usize,
     /// Fx kind of the landing burst.
@@ -827,6 +1019,10 @@ pub struct Zone {
     /// `pin_stun` and takes `pin_dmg` (both 0 for other zones).
     pub pin_dmg: f32,
     pub pin_stun: f32,
+    /// Refraction: enemies inside take this much more damage (see `Ex::frail`).
+    pub amp: f32,
+    /// A glass wall: the capsule blocks the caster's enemies (see `wall_block`).
+    pub wall: bool,
     /// Fx kind to draw it with (see `Fx`).
     pub kind: usize,
 }
@@ -1082,7 +1278,7 @@ const fn base(
 /// Base stats per hero, in `HEROES` order:
 /// hp (+/level), attack damage (+/level), range, move speed, mana (+/level),
 /// attack period, damage-taken multiplier.
-const HERO_BASE: [Base; 10] = [
+const HERO_BASE: [Base; 14] = [
     base(540., 85., 50., 4.5, 550., 330., 300., 35., 0.8, 1.),
     base(640., 86., 49., 3.3, 160., 320., 260., 25., 0.9, 1.),
     base(470., 76., 40., 3., 500., 325., 420., 45., 0.9, 1.),
@@ -1093,6 +1289,10 @@ const HERO_BASE: [Base; 10] = [
     base(780., 120., 72., 6.6, 155., 340., 230., 22., 0.8, 0.89),
     base(555., 87., 44., 3.3, 550., 315., 420., 45., 0.95, 0.94),
     base(620., 97., 52., 4.2, 575., 300., 300., 32., 1.0, 1.),
+    base(600., 92., 56., 5.2, 150., 345., 280., 28., 0.72, 0.92),
+    base(610., 96., 46., 4.6, 175., 320., 250., 24., 0.85, 0.92),
+    base(500., 80., 42., 3.1, 525., 315., 430., 46., 0.95, 1.),
+    base(560., 88., 44., 3.2, 500., 315., 400., 42., 0.95, 0.97),
 ];
 
 fn hero_base(h: usize) -> &'static Base {
@@ -1100,7 +1300,7 @@ fn hero_base(h: usize) -> &'static Base {
 }
 
 /// Basic attack timing per hero: (attack point, backswing, projectile speed).
-const HERO_ATTACK: [(f32, f32, f32); 10] = [
+const HERO_ATTACK: [(f32, f32, f32); 14] = [
     (0.3, 0.4, 1200.),
     (0.35, 0.35, 0.),
     (0.45, 0.35, 900.),
@@ -1111,6 +1311,10 @@ const HERO_ATTACK: [(f32, f32, f32); 10] = [
     (0.35, 0.35, 0.),
     (0.45, 0.4, 900.),
     (0.45, 0.45, 850.),
+    (0.3, 0.3, 0.),
+    (0.35, 0.4, 0.),
+    (0.45, 0.4, 950.),
+    (0.4, 0.45, 900.),
 ];
 
 /// Basic attack timing at normal attack speed: (attack point, backswing, projectile speed).
@@ -1223,9 +1427,14 @@ fn mk(id: usize, team: usize, kind: Kind, pos: Vec2) -> Unit {
 }
 
 fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f32 {
+    p.distance(seg_closest(p, a, b))
+}
+
+/// The point of segment `a`→`b` nearest `p`.
+fn seg_closest(p: Vec2, a: Vec2, b: Vec2) -> Vec2 {
     let ab = b - a;
     let t = ((p - a).dot(ab) / ab.length_squared().max(1e-3)).clamp(0., 1.);
-    p.distance(a + ab * t)
+    a + ab * t
 }
 
 impl Game {
@@ -1238,7 +1447,7 @@ impl Game {
     }
 
     /// A match with a fixed lineup: `picks[0..5]` play Dawn (unit 0 is the
-    /// player), `picks[5..10]` Dusk. Every hero id must appear once.
+    /// player), `picks[5..10]` Dusk. No hero id may appear twice.
     pub fn with_lineup(picks: [usize; 10], seed: u64) -> Self {
         Self::build(seed, |_| picks)
     }
@@ -1335,10 +1544,10 @@ impl Game {
         g
     }
 
-    /// Every hero plays in every match: the player's pick on unit 0 and the
-    /// other nine dealt to the bots in a seeded random order (units 1..5 join
-    /// the player on Dawn, 5..10 are Dusk).
-    /// `hero` for the player plus the other nine shuffled by `seed`.
+    /// Ten of the heroes play in a match: the player's pick on unit 0 and nine
+    /// of the others dealt to the bots in a seeded random order (units 1..5 join
+    /// the player on Dawn, 5..10 are Dusk). No hero appears twice.
+    /// `hero` for the player plus the others shuffled by `seed`, first nine kept.
     fn deal_heroes(seed: u64, hero: usize) -> [usize; 10] {
         let n = HEROES.len();
         let hero = hero % n;
@@ -1357,7 +1566,7 @@ impl Game {
             rest.swap(k, j);
         }
         let mut picks = [hero; 10];
-        picks[1..].copy_from_slice(&rest);
+        picks[1..].copy_from_slice(&rest[..9]);
         picks
     }
 
@@ -1482,10 +1691,31 @@ impl Game {
         }
     }
 
-    /// Basic attack damage of unit `i`, including temporary bonuses.
+    /// Basic attack damage of unit `i`, including temporary bonuses and the
+    /// notches of a whetted edge.
     pub fn attack_damage(&self, i: usize) -> f32 {
         let e = &self.inner.ex[i];
-        self.units[i].damage + if e.rage > 0. { e.rage_dmg } else { 0. }
+        self.units[i].damage + if e.rage > 0. { e.rage_dmg } else { 0. } + self.edge_damage(i)
+    }
+
+    /// Whetted Edge: the attack damage hero `i`'s notches add (0 without the passive).
+    pub fn edge_damage(&self, i: usize) -> f32 {
+        let Some(h) = self.inner.ex.get(i).and(self.hero_kind(i)) else {
+            return 0.;
+        };
+        let e = &self.inner.ex[i];
+        let rank = e.ranks[2];
+        if !is_passive(h, 2) || rank == 0 {
+            return 0.;
+        }
+        e.edge * EDGE_PER_NOTCH[(rank - 1).min(3)]
+    }
+
+    /// Whetted Edge: hero `i` whets its glaive by `n` notches (if it has learned it).
+    fn whet(&mut self, i: usize, n: f32) {
+        if i < 10 && self.hero_kind(i).is_some_and(|h| is_passive(h, 2)) && self.inner.ex[i].ranks[2] > 0 {
+            self.inner.ex[i].edge += n;
+        }
     }
 
     /// Unit `j` is hidden from `team`: an enemy that is invisible, or a hero,
@@ -1578,7 +1808,7 @@ impl Game {
 
     fn targetable(&self, j: usize, by_team: usize) -> bool {
         let u = &self.units[j];
-        u.hp > 0. && u.team != by_team && !self.invulnerable(j)
+        u.hp > 0. && u.team != by_team && !self.invulnerable(j) && self.inner.ex[j].aloft <= 0.
     }
 
     /// Hero `i` may deny allied creep or tower `j`: it is below `DENY_FRACTION` health.
@@ -1846,6 +2076,11 @@ impl Game {
                 return false;
             };
             Some(t)
+        } else if is_ally_target(h, slot) {
+            let Some(t) = self.ally_target(0, p, f32::INFINITY, ally_self_ok(h, slot)) else {
+                return false;
+            };
+            Some(t)
         } else {
             None
         };
@@ -1942,6 +2177,7 @@ impl Game {
         e.item_cd[slot] <= 0.
             && e.stun <= 0.
             && e.knock_t <= 0.
+            && e.aloft <= 0.
             && !(slot == 1 && e.root > 0. && e.rage <= 0.)
     }
 
@@ -2298,11 +2534,40 @@ impl Game {
     /// targets a point or nothing fits).
     pub fn preview_target(&self, i: usize, slot: usize, p: Vec2) -> Option<usize> {
         let h = self.hero_kind(i)?;
+        if slot <= 3 && is_ally_target(h, slot) {
+            return self.ally_target(i, p, f32::INFINITY, ally_self_ok(h, slot));
+        }
         if slot > 3 || !is_unit_target(h, slot) {
             return None;
         }
         let (_, heroes) = Self::target_rule(h, slot);
         self.spell_target(i, p, f32::INFINITY, heroes)
+    }
+
+    /// The allied hero that hero `i`'s ally-target ability aimed at `p` takes: the
+    /// one nearest `p` (within 260 of it) and within `range` of `i`, the caster
+    /// included when `self_ok`; failing that the caster itself when `self_ok`.
+    /// Heroes in flight (Skyfall) can't be chosen.
+    fn ally_target(&self, i: usize, p: Vec2, range: f32, self_ok: bool) -> Option<usize> {
+        let team = self.units[i].team;
+        let pos = self.units[i].pos;
+        (0..10)
+            .filter(|&j| {
+                let u = &self.units[j];
+                (j != i || self_ok)
+                    && u.team == team
+                    && u.hp > 0.
+                    && self.inner.ex[j].aloft <= 0.
+                    && pos.distance(u.pos) <= range + radius(u.kind) + 30.
+                    && u.pos.distance(p) <= 260.
+            })
+            .min_by(|&a, &b| {
+                self.units[a]
+                    .pos
+                    .distance(p)
+                    .total_cmp(&self.units[b].pos.distance(p))
+            })
+            .or(self_ok.then_some(i))
     }
 
     /// Bot (and autopilot) cast: begin ability `slot`'s cast point aimed at `p`.
@@ -2329,6 +2594,10 @@ impl Game {
             let (range, heroes) = Self::target_rule(h, slot);
             return self.spell_target(i, p, range, heroes).map(Some);
         }
+        if is_ally_target(h, slot) {
+            let range = ally_range(h, slot);
+            return self.ally_target(i, p, range, ally_self_ok(h, slot)).map(Some);
+        }
         Some(None)
     }
 
@@ -2340,7 +2609,12 @@ impl Game {
             return None;
         }
         let e = &self.inner.ex[i];
-        if e.stun > 0. || e.silence > 0. || e.knock_t > 0. || (e.root > 0. && is_mobility(h, slot))
+        if e.stun > 0.
+            || e.silence > 0.
+            || e.knock_t > 0.
+            || e.aloft > 0.
+            || is_passive(h, slot)
+            || (e.root > 0. && is_mobility(h, slot))
         {
             return None;
         }
@@ -2404,6 +2678,12 @@ impl Game {
             || (e.root > 0. && is_mobility(h, c.slot));
         // a unit-target spell needs its victim visible and roughly in reach
         let lost = c.tgt.is_some_and(|t| {
+            if is_ally_target(h, c.slot) {
+                return !self.valid(t)
+                    || self.inner.ex[t.0].aloft > 0.
+                    || self.units[i].pos.distance(self.units[t.0].pos)
+                        > ally_range(h, c.slot) + 300.;
+            }
             let (range, _) = Self::target_rule(h, c.slot);
             !self.valid(t)
                 || self.hidden(t.0, self.units[i].team)
@@ -2777,6 +3057,176 @@ impl Game {
                 self.pending(i, 3, c, 300., d, 0., 1.5, 10);
                 self.fx(c, c, 300., team, 1.5, 16);
             }
+            // ---- Kessa
+            (10, 0) => {
+                let end = pos + dir * 800.;
+                let d = rv([80., 125., 170., 215.]) + 0.7 * ap;
+                for j in self.enemies_where(team, |g, j| {
+                    seg_dist(g.units[j].pos, pos, end) <= 55. + radius(g.units[j].kind)
+                }) {
+                    self.damage(i, j, d, true);
+                    if self.alive(j) {
+                        self.slow(j, 2., 0.25);
+                    }
+                }
+                self.fx(pos, end, 55., team, 0.35, 1);
+            }
+            (10, 1) => {
+                let to = nav::grid().nearest_open(reach(rv([450., 500., 550., 600.])));
+                self.units[i].pos = to;
+                let d = rv([70., 110., 150., 190.]) + 0.5 * ap + 0.5 * atk;
+                for j in self.aoe_targets(team, to, 175.) {
+                    self.damage(i, j, d, true);
+                }
+                self.fx(pos, to, 30., team, 0.3, 21);
+                self.fx(to, to, 175., team, 0.35, 2);
+            }
+            (10, 2) => {
+                let t = rv([1.25, 1.5, 1.75, 2.]);
+                for j in self.aoe_targets(team, pos, 325.) {
+                    if !is_struct(self.units[j].kind) {
+                        self.assist_tag(i, j);
+                        self.silence(j, t);
+                        let at = self.units[j].pos;
+                        self.fx(at, at, 40., team, 0.6, 9);
+                    }
+                }
+                self.fx(pos, pos, 325., team, 0.5, 3);
+            }
+            (10, 3) => {
+                let c = nav::grid().nearest_open(reach(SKYFALL_RANGE));
+                let e = &mut self.inner.ex[i];
+                e.aloft = SKYFALL_TIME;
+                e.aloft_to = c;
+                e.aloft_dmg = rv([200., 300., 400., 400.]) + ap;
+                e.aloft_stun = rv([1., 1.25, 1.5, 1.5]);
+                e.plan = Plan::default();
+                self.fx(c, c, SKYFALL_RADIUS, team, SKYFALL_TIME, 16);
+                self.fx(pos, pos, 60., team, 0.4, 4);
+            }
+            // ---- Haldor
+            (11, 0) => {
+                let d = rv([50., 80., 110., 140.]) + 0.4 * ap + 0.7 * atk;
+                let cos = 30f32.to_radians().cos();
+                let hits = self.enemies_where(team, |g, j| {
+                    let v = g.units[j].pos - pos;
+                    let l = v.length();
+                    l <= 325. + radius(g.units[j].kind) && (l < 1. || v.dot(dir) / l >= cos)
+                });
+                for j in hits {
+                    self.damage(i, j, d, true);
+                }
+                self.fx(pos, pos + dir * 325., 325., team, 0.3, 13);
+            }
+            (11, 1) => {
+                let to = nav::grid().nearest_open(reach(rv([300., 350., 400., 450.])));
+                self.units[i].pos = to;
+                let e = &mut self.inner.ex[i];
+                e.slow = 0.;
+                e.slow_pct = 0.;
+                self.fx(pos, to, 40., team, 0.3, 21);
+            }
+            (11, 3) => {
+                self.haste(i, 8., 0., 0.3);
+                let e = &mut self.inner.ex[i];
+                e.cleave = 8.;
+                e.cleave_pct = rv([0.4, 0.55, 0.7, 0.7]);
+                self.fx(pos, pos, 80., team, 0.6, 4);
+            }
+            // ---- Yselle
+            (12, 0) => {
+                let c = reach(800.);
+                let d = rv([80., 125., 170., 215.]) + 0.8 * ap;
+                self.pending(i, 0, c, 175., d, 0., 0.5, 24);
+                if let Some(p) = self.inner.pending.last_mut() {
+                    p.root = rv([1., 1.2, 1.4, 1.6]);
+                }
+                self.fx(c, c, 175., team, 0.5, 16);
+            }
+            (12, 1) => {
+                let c = reach(800.);
+                let across = dir.perp() * (0.5 * GLASS_WALL);
+                let (a, b) = (c - across, c + across);
+                let z = self.add_zone(i, a, GLASS_THICK, rv([3., 3.5, 4., 4.5]), 1., 24);
+                z.to = b;
+                z.wall = true;
+                self.fx(a, b, GLASS_THICK, team, 0.4, 24);
+            }
+            (12, 2) => {
+                let c = reach(750.);
+                let z = self.add_zone(i, c, 275., 4., 0.25, 20);
+                z.slow = 0.25;
+                z.amp = rv([0.1, 0.14, 0.18, 0.22]);
+                self.fx(c, c, 275., team, 0.5, 24);
+            }
+            (12, 3) => {
+                let c = reach(800.);
+                let t = rv([2.5, 3., 3.5, 3.5]);
+                let d = rv([150., 250., 350., 350.]) + ap;
+                for j in self.aoe_targets(team, c, GLASS_CAGE) {
+                    self.damage(i, j, d, true);
+                }
+                let corner = |k: usize| {
+                    c + Vec2::from_angle(k as f32 / GLASS_SIDES as f32 * std::f32::consts::TAU)
+                        * GLASS_CAGE
+                };
+                for k in 0..GLASS_SIDES {
+                    let z = self.add_zone(i, corner(k), GLASS_THICK, t, 1., 24);
+                    z.to = corner(k + 1);
+                    z.wall = true;
+                }
+                self.fx(c, c, GLASS_CAGE, team, 0.6, 24);
+            }
+            // ---- Wenna
+            (13, 0) => {
+                let end = pos + dir * 700.;
+                let d = rv([70., 110., 150., 190.]) + 0.7 * ap;
+                for j in self.enemies_where(team, |g, j| {
+                    seg_dist(g.units[j].pos, pos, end) <= 70. + radius(g.units[j].kind)
+                }) {
+                    self.damage(i, j, d, true);
+                    if self.alive(j) {
+                        self.knock(j, dir, 140.);
+                    }
+                }
+                self.fx(pos, end, 70., team, 0.35, 1);
+            }
+            (13, 1) => {
+                let amount = rv([90., 140., 190., 240.]) + ap;
+                let e = &mut self.inner.ex[tgt];
+                e.shield = e.shield.max(amount);
+                e.shield_t = e.shield_t.max(4.);
+                self.fx(pos, tp, 40., team, 0.5, 2);
+                self.fx(tp, tp, 40., team, 0.6, 5);
+            }
+            (13, 2) => {
+                let Some(t) = target else {
+                    return false;
+                };
+                let tag = self.tag(t);
+                self.pending(i, 2, tp, 0., 0., 0., BECKON_TIME, 5);
+                if let Some(p) = self.inner.pending.last_mut() {
+                    p.carry = Some(tag);
+                }
+                self.fx(tp, tp, 60., team, BECKON_TIME, 16);
+            }
+            (13, 3) => {
+                let amount = rv([180., 280., 380., 380.]) + 1.5 * ap;
+                for j in 0..10 {
+                    let q = self.units[j].pos;
+                    if self.units[j].team == team && self.alive(j) && q.distance(pos) <= 700. {
+                        let e = &mut self.inner.ex[j];
+                        e.shield = e.shield.max(amount);
+                        e.shield_t = e.shield_t.max(5.);
+                        e.slow = 0.;
+                        e.slow_pct = 0.;
+                        e.root = 0.;
+                        e.silence = 0.;
+                        self.fx(q, q, 40., team, 0.6, 5);
+                    }
+                }
+                self.fx(pos, pos, 700., team, 0.7, 4);
+            }
             _ => return false,
         }
         let cdr = self.cdr(i);
@@ -2859,7 +3309,7 @@ impl Game {
     }
 
     fn stun(&mut self, j: usize, t: f32) {
-        if is_struct(self.units[j].kind) || !self.alive(j) {
+        if is_struct(self.units[j].kind) || !self.alive(j) || self.inner.ex[j].aloft > 0. {
             return;
         }
         self.inner.ex[j].stun = self.inner.ex[j].stun.max(t);
@@ -2869,14 +3319,14 @@ impl Game {
 
     fn root(&mut self, j: usize, t: f32) {
         let e = &mut self.inner.ex[j];
-        if is_struct(self.units[j].kind) || e.rage > 0. {
+        if is_struct(self.units[j].kind) || e.rage > 0. || e.aloft > 0. {
             return;
         }
         e.root = e.root.max(t);
     }
 
     fn silence(&mut self, j: usize, t: f32) {
-        if is_struct(self.units[j].kind) {
+        if is_struct(self.units[j].kind) || self.inner.ex[j].aloft > 0. {
             return;
         }
         self.inner.ex[j].silence = self.inner.ex[j].silence.max(t);
@@ -2885,7 +3335,7 @@ impl Game {
 
     fn slow(&mut self, j: usize, t: f32, pct: f32) {
         let e = &mut self.inner.ex[j];
-        if is_struct(self.units[j].kind) || e.rage > 0. {
+        if is_struct(self.units[j].kind) || e.rage > 0. || e.aloft > 0. {
             return;
         }
         e.slow_pct = if e.slow > 0. {
@@ -2905,7 +3355,7 @@ impl Game {
 
     /// Shove unit `j` `dist` units along `dir` over 0.25 s; it cannot act meanwhile.
     fn knock(&mut self, j: usize, dir: Vec2, dist: f32) {
-        if is_struct(self.units[j].kind) || !self.alive(j) {
+        if is_struct(self.units[j].kind) || !self.alive(j) || self.inner.ex[j].aloft > 0. {
             return;
         }
         const T: f32 = 0.25;
@@ -2932,7 +3382,7 @@ impl Game {
 
     /// Damage over time from `src` on `tgt`; refreshes the same kind from the same source.
     fn add_dot(&mut self, src: usize, tgt: usize, dps: f32, t: f32, kind: usize) {
-        if !self.alive(tgt) || is_struct(self.units[tgt].kind) {
+        if !self.alive(tgt) || is_struct(self.units[tgt].kind) || self.inner.ex[tgt].aloft > 0. {
             return;
         }
         let id = self.units[tgt].id;
@@ -2986,6 +3436,8 @@ impl Game {
             single: false,
             pin_dmg: 0.,
             pin_stun: 0.,
+            amp: 0.,
+            wall: false,
             kind,
         });
         self.inner.zones.last_mut().unwrap()
@@ -3010,6 +3462,8 @@ impl Game {
             r,
             dmg,
             stun,
+            root: 0.,
+            carry: None,
             slot,
             kind,
         });
@@ -3096,6 +3550,10 @@ impl Game {
         e.weight = 0.;
         e.knock_t = 0.;
         e.dot = 0.;
+        e.aloft = 0.;
+        e.frail = 0.;
+        e.frail_amp = 0.;
+        e.cleave = 0.;
     }
 
     fn enemies_where(&self, team: usize, f: impl Fn(&Game, usize) -> bool) -> Vec<usize> {
@@ -3236,13 +3694,21 @@ impl Game {
             }
             return;
         }
-        if z.dmg > 0. || z.slow > 0. {
+        if z.dmg > 0. || z.slow > 0. || z.amp > 0. {
             for j in self.enemies_where(team, |g, j| !is_struct(g.units[j].kind) && inside(g, j)) {
                 if z.dmg > 0. {
                     self.damage(z.src, j, z.dmg, true);
                 }
                 if z.slow > 0. && self.alive(j) {
                     self.slow(j, z.period + 0.3, z.slow);
+                }
+                if z.amp > 0. && self.alive(j) {
+                    let e = &mut self.inner.ex[j];
+                    if e.frail <= 0. {
+                        e.frail_amp = 0.;
+                    }
+                    e.frail_amp = e.frail_amp.max(z.amp);
+                    e.frail = e.frail.max(z.period + 0.3);
                 }
             }
         }
@@ -3280,22 +3746,40 @@ impl Game {
         self.inner.dots = dots;
     }
 
-    /// Knockback displacement, Nightbound steps and summon expiry.
+    /// Skyfall flights, knockback displacement, Nightbound steps and summon expiry.
     fn tick_effects(&mut self, dt: f32) {
         let mut bound = vec![];
+        let mut landed = vec![];
         for i in 0..self.units.len() {
             if !self.alive(i) {
                 continue;
             }
             let e = &mut self.inner.ex[i];
+            if e.aloft > 0. {
+                // gliding: straight at the landing, arriving as the flight ends
+                let left = e.aloft;
+                e.aloft = (left - dt).max(0.);
+                let to = e.aloft_to;
+                let u = &mut self.units[i];
+                if let Some(f) = (to - u.pos).try_normalize() {
+                    u.facing = f;
+                }
+                u.pos += (to - u.pos) * (dt / left).min(1.);
+                if e.aloft <= 0. {
+                    landed.push(i);
+                }
+                continue;
+            }
             if e.knock_t > 0. {
                 let step = dt.min(e.knock_t);
                 e.knock_t -= dt;
                 let v = e.knock * step;
-                let u = &mut self.units[i];
-                let to = (u.pos + v).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
-                u.pos = nav::grid().slide(u.pos, to);
+                let from = self.units[i].pos;
+                let to = (from + v).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
+                let to = self.wall_block(i, from, to);
+                self.units[i].pos = nav::grid().slide(from, to);
             }
+            let e = &mut self.inner.ex[i];
             if e.mark > 0. {
                 e.mark -= dt;
                 e.mark_cd -= dt;
@@ -3309,12 +3793,69 @@ impl Game {
                 self.unsummon(i);
             }
         }
+        for i in landed {
+            self.skyfall_land(i);
+            if self.winner.is_some() {
+                return;
+            }
+        }
         for j in bound {
             self.bind_step(j);
             if self.winner.is_some() {
                 return;
             }
         }
+    }
+
+    /// Skyfall ends: Kessa comes down at `aloft_to`, hurting and stunning the
+    /// enemies around it.
+    fn skyfall_land(&mut self, i: usize) {
+        let e = &self.inner.ex[i];
+        let (to, dmg, stun) = (e.aloft_to, e.aloft_dmg, e.aloft_stun);
+        let from = self.units[i].pos;
+        let at = nav::grid().nearest_open(to);
+        self.units[i].pos = at;
+        self.inner.ex[i].plan = Plan::default();
+        let team = self.units[i].team;
+        for j in self.aoe_targets(team, at, SKYFALL_RADIUS) {
+            self.damage(i, j, dmg, true);
+            if self.alive(j) {
+                self.stun(j, stun);
+            }
+        }
+        self.fx(from, at, 30., team, 0.2, 21);
+        self.fx(at, at, SKYFALL_RADIUS, team, 0.5, 18);
+        self.cue(at, Cue::SpellImpact { src: i, slot: 3 });
+    }
+
+    /// Beckon lands: allied unit `c` is lifted to `src`'s side (if both still
+    /// stand), its slows washed off and whatever it was doing dropped.
+    fn beckon_land(&mut self, src: usize, c: (usize, usize)) {
+        if !self.valid(c) || !self.alive(src) || self.inner.ex[c.0].aloft > 0. {
+            return;
+        }
+        let j = c.0;
+        let team = self.units[src].team;
+        let me = self.units[src].pos;
+        let from = self.units[j].pos;
+        let away = (from - me).try_normalize().unwrap_or(self.units[src].facing);
+        let to = (me + away * BECKON_GAP).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
+        let to = nav::grid().nearest_open(to);
+        self.interrupt(j);
+        self.cancel_cast(j);
+        self.break_channel(j);
+        self.units[j].pos = to;
+        let rest = self.rest_order(j);
+        let e = &mut self.inner.ex[j];
+        e.plan = Plan::default();
+        e.slow = 0.;
+        e.slow_pct = 0.;
+        if matches!(e.order, Order::Move(_) | Order::Cast { .. }) {
+            e.order = rest;
+        }
+        self.fx(from, to, 40., team, 0.4, 21);
+        self.fx(to, to, 60., team, 0.6, 5);
+        self.cue(to, Cue::SpellImpact { src, slot: 2 });
     }
 
     /// Nightbound: when the bound hero strays past the leash, Sable steps behind
@@ -3329,8 +3870,13 @@ impl Game {
             return;
         }
         let (e, x) = (&self.inner.ex[j], &self.inner.ex[s]);
-        let held =
-            x.stun > 0. || x.root > 0. || x.knock_t > 0. || x.channel > 0. || x.casting.is_some();
+        let held = x.stun > 0.
+            || x.root > 0.
+            || x.knock_t > 0.
+            || x.channel > 0.
+            || x.casting.is_some()
+            || x.aloft > 0.
+            || e.aloft > 0.;
         if d <= BIND_LEASH || e.mark_steps == 0 || e.mark_cd > 0. || held {
             return;
         }
@@ -3441,6 +3987,10 @@ impl Game {
         let e = &self.inner.ex[tgt];
         if !ability && e.mark > 0. && e.mark_src == src {
             a *= 1. + e.mark_amp;
+        }
+        // Refraction: everything hurts more inside the prism field
+        if e.frail > 0. {
+            a *= 1. + e.frail_amp;
         }
         if tgt == 0 && self.inner.practice {
             a *= 0.60;
@@ -3574,6 +4124,7 @@ impl Game {
                     };
                     self.bounty(killer, gold);
                     self.units[killer].cs += 1;
+                    self.whet(killer, EDGE_CREEP);
                 }
                 // a denied creep gives the enemy half experience and no gold
                 self.share_xp(et, vp, 1000., if denied { 31. } else { 62. });
@@ -3610,6 +4161,8 @@ impl Game {
         let now = self.time;
         let lvl = self.units[v].level;
         let streak = self.inner.ex[v].streak;
+        // Whetted Edge: a death dulls the glaive
+        self.inner.ex[v].edge = (self.inner.ex[v].edge * EDGE_KEPT).floor();
         let u = &mut self.units[v];
         u.deaths += 1;
         // past 25 minutes a lost fight costs much longer, so late games close out
@@ -3703,7 +4256,11 @@ impl Game {
             let t = self.inner.ex[v].assist_by[j];
             if Some(j) != credit && self.units[j].team == et && t > 0. && now - t < ASSIST_WINDOW {
                 self.inner.ex[j].assists += 1;
+                self.whet(j, EDGE_HERO);
             }
+        }
+        if let Some(k) = credit {
+            self.whet(k, EDGE_HERO);
         }
         self.share_xp(et, vp, 1200., 140. + 45. * lvl as f32);
         self.inner.ex[v].dmg_by = [0.; 10];
@@ -3725,9 +4282,64 @@ impl Game {
         }
         let n = self.steer(i, pos, p, d / len);
         let to = (pos + n * len.min(s)).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
+        let to = self.wall_block(i, pos, to);
         let u = &mut self.units[i];
         u.pos = nav::grid().slide(pos, to);
         u.facing = n;
+    }
+
+    /// Where unit `i` stepping from `from` toward `to` may go with glass walls in
+    /// the way. A wall (`Zone::wall`) of the other team is a capsule unit `i`'s
+    /// body can't enter: a step into it stops at its face on the side `from` is
+    /// on (a step along it slides), round its ends it is pushed straight out.
+    /// Steps are a few units a tick, far less than a wall is thick, so nothing
+    /// tunnels through.
+    fn wall_block(&self, i: usize, from: Vec2, to: Vec2) -> Vec2 {
+        let team = self.units[i].team;
+        if is_struct(self.units[i].kind) || !self.inner.zones.iter().any(|z| z.wall && z.team != team) {
+            return to;
+        }
+        let ru = body(self.units[i].kind).0;
+        let mut to = to;
+        // twice: stepping out of one side of the cage may step into its neighbour
+        for _ in 0..2 {
+            for z in self.inner.zones.iter().filter(|z| z.wall && z.team != team) {
+                let reach = z.r + ru;
+                let c = seg_closest(to, z.pos, z.to);
+                if to.distance(c) >= reach {
+                    continue;
+                }
+                let along = z.to - z.pos;
+                let n = along.perp().try_normalize().unwrap_or(Vec2::X);
+                let side = if (from - z.pos).dot(n) >= 0. { 1. } else { -1. };
+                let end = c.distance(z.pos) < 0.5 || c.distance(z.to) < 0.5;
+                to = if end {
+                    c + (to - c).try_normalize().unwrap_or(n * side) * reach
+                } else {
+                    c + n * side * reach
+                };
+            }
+        }
+        to.clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.))
+    }
+
+    /// Glass walls: anyone of the other team left inside one (it rose under
+    /// them, or a blink or leap ended there) steps out to the nearer side.
+    fn wall_eject(&mut self) {
+        if !self.inner.zones.iter().any(|z| z.wall) {
+            return;
+        }
+        let grid = nav::grid();
+        for i in 0..self.units.len() {
+            if !self.alive(i) || is_struct(self.units[i].kind) || self.inner.ex[i].aloft > 0. {
+                continue;
+            }
+            let p = self.units[i].pos;
+            let to = self.wall_block(i, p, p);
+            if to != p {
+                self.units[i].pos = grid.nearest_open(to);
+            }
+        }
     }
 
     /// The point unit `i` should head for on its way to `p`: `p` itself (or the
@@ -3978,6 +4590,16 @@ impl Game {
         if ls > 0. {
             self.heal(src, dealt * ls);
         }
+        // Unbound Edge: the swing carries on into the enemies beside the target
+        let e = &self.inner.ex[src];
+        if e.cleave > 0. && !is_struct(self.units[tgt].kind) {
+            let share = dmg * e.cleave_pct;
+            for j in self.aoe_targets(team, at, CLEAVE_RADIUS) {
+                if j != tgt && !is_struct(self.units[j].kind) {
+                    self.damage(src, j, share, false);
+                }
+            }
+        }
         // poisoned blades
         let e = &self.inner.ex[src];
         if e.venom > 0. && self.alive(tgt) && !is_struct(self.units[tgt].kind) {
@@ -4036,7 +4658,8 @@ impl Game {
     /// Soft collision: push overlapping heroes and creeps apart (structures stay put).
     fn separate(&mut self) {
         let n = self.units.len();
-        let mut order: Vec<usize> = (0..n).filter(|&i| self.alive(i)).collect();
+        let mut order: Vec<usize> =
+            (0..n).filter(|&i| self.alive(i) && self.inner.ex[i].aloft <= 0.).collect();
         order.sort_unstable_by(|&a, &b| {
             self.units[a]
                 .pos
@@ -4078,9 +4701,10 @@ impl Game {
         let grid = nav::grid();
         for (i, p) in push.into_iter().enumerate() {
             if p != Vec2::ZERO {
-                let u = &mut self.units[i];
-                let to = (u.pos + p).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
-                u.pos = grid.slide(u.pos, to);
+                let from = self.units[i].pos;
+                let to = (from + p).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
+                let to = self.wall_block(i, from, to);
+                self.units[i].pos = grid.slide(from, to);
             }
         }
     }
@@ -4133,10 +4757,17 @@ impl Game {
             if self.inner.pending[k].t <= 0. {
                 let p = self.inner.pending.swap_remove(k);
                 let team = self.units[p.src].team;
+                if let Some(c) = p.carry {
+                    self.beckon_land(p.src, c);
+                    continue;
+                }
                 for j in self.aoe_targets(team, p.pos, p.r) {
                     self.damage(p.src, j, p.dmg, true);
                     if p.stun > 0. {
                         self.stun(j, p.stun);
+                    }
+                    if p.root > 0. && self.alive(j) {
+                        self.root(j, p.root);
                     }
                 }
                 self.fx(p.pos, p.pos, p.r, team, 0.5, p.kind);
@@ -4224,6 +4855,7 @@ impl Game {
         }
         if self.winner.is_none() {
             self.separate();
+            self.wall_eject();
             self.unstick();
         }
     }
@@ -4285,6 +4917,11 @@ impl Game {
             tick(&mut e.spin);
             tick(&mut e.channel);
             tick(&mut e.dot);
+            tick(&mut e.frail);
+            if e.frail <= 0. {
+                e.frail_amp = 0.;
+            }
+            tick(&mut e.cleave);
             tick(&mut e.invis);
             if e.invis <= 0. {
                 e.ambush = 0.;
@@ -4366,7 +5003,7 @@ impl Game {
     fn act_hero(&mut self, i: usize, dt: f32) {
         let team = self.units[i].team;
         let e = &self.inner.ex[i];
-        if e.channel > 0. || e.casting.is_some() {
+        if e.channel > 0. || e.casting.is_some() || e.aloft > 0. {
             return;
         }
         // invisible heroes never auto-acquire: that would give them away
@@ -4482,8 +5119,14 @@ impl Game {
             Order::Hold => self.interrupt(i),
             Order::Cast { slot, p, tgt } => {
                 self.interrupt(i);
+                let ally = self.hero_kind(i).is_some_and(|h| is_ally_target(h, slot));
                 let target = match tgt {
-                    Some(t) if sees(self, t) && self.targetable(t.0, team) => Some(Some(t.0)),
+                    Some(t) if ally && self.valid(t) && self.inner.ex[t.0].aloft <= 0. => {
+                        Some(Some(t.0))
+                    }
+                    Some(t) if !ally && sees(self, t) && self.targetable(t.0, team) => {
+                        Some(Some(t.0))
+                    }
                     Some(_) => None,
                     None => Some(None),
                 };
@@ -4822,11 +5465,13 @@ mod tests {
         decided: usize,
         side_wins: [usize; 2],
         lengths: Vec<f32>,
-        wins: [usize; 10],
-        dealt: [f32; 10],
-        kills: [usize; 10],
-        deaths: [usize; 10],
-        casts: [usize; 10],
+        /// Per hero id: matches played, won, and totals over them.
+        played: [usize; HEROES.len()],
+        wins: [usize; HEROES.len()],
+        dealt: [f32; HEROES.len()],
+        kills: [usize; HEROES.len()],
+        deaths: [usize; HEROES.len()],
+        casts: [usize; HEROES.len()],
         never_cast: usize,
         /// The Gloamwell: risings, claims per side, risings fought over (both
         /// teams in the ring at once), matches with a fight over it, matches where
@@ -4839,10 +5484,11 @@ mod tests {
         item_uses: [usize; 3],
         actives_held: usize,
         /// Active items held at the end, per hero and item.
-        active_by_hero: [[usize; 3]; 10],
+        active_by_hero: [[usize; 3]; HEROES.len()],
     }
 
-    /// Play `n` matches (player hero `k % 10`) on all cores.
+    /// Play `n` matches (player hero `k % HEROES.len()`, the bots dealt at
+    /// random) on all cores.
     fn roster(n: usize, salt: u64) -> Roster {
         let threads = std::thread::available_parallelism().map_or(4, |c| c.get());
         let games: Vec<Game> = std::thread::scope(|s| {
@@ -4852,11 +5498,12 @@ mod tests {
                         (t..n)
                             .step_by(threads)
                             .map(|k| {
-                                let g = run(k % 10, k as u64 * 7919 + salt, MATCH_LIMIT);
+                                let hero = k % HEROES.len();
+                                let g = run(hero, k as u64 * 7919 + salt, MATCH_LIMIT);
                                 if g.winner.is_none() {
                                     println!(
                                         "undecided: hero {} seed {}",
-                                        k % 10,
+                                        hero,
                                         k as u64 * 7919 + salt
                                     );
                                 }
@@ -4902,6 +5549,7 @@ mod tests {
             }
             for i in 0..10 {
                 let h = g.hero_of(i).unwrap();
+                r.played[h] += 1;
                 if g.winner == Some(g.units[i].team) {
                     r.wins[h] += 1;
                 }
@@ -4949,19 +5597,22 @@ mod tests {
             r.item_uses[2] as f32 / n,
         );
         println!(
-            "| Hero | Win % | Damage / match | Kills / match | Deaths / match | Casts / match | Charm / Shard / Lantern held % |"
+            "| Hero | Matches | Win % | Damage / match | Kills / match | Deaths / match | Casts / match | Charm / Shard / Lantern held % |"
         );
-        println!("| --- | --- | --- | --- | --- | --- | --- |");
-        for h in 0..10 {
-            let held = r.active_by_hero[h].map(|c| 100. * c as f32 / n);
+        println!("| --- | --- | --- | --- | --- | --- | --- | --- |");
+        for h in 0..HEROES.len() {
+            // per match the hero played
+            let m = r.played[h].max(1) as f32;
+            let held = r.active_by_hero[h].map(|c| 100. * c as f32 / m);
             println!(
-                "| {} | {:.1} | {:.0} | {:.1} | {:.1} | {:.0} | {:.0} / {:.0} / {:.0} |",
+                "| {} | {} | {:.1} | {:.0} | {:.1} | {:.1} | {:.0} | {:.0} / {:.0} / {:.0} |",
                 HEROES[h],
-                100. * r.wins[h] as f32 / n,
-                r.dealt[h] / n,
-                r.kills[h] as f32 / n,
-                r.deaths[h] as f32 / n,
-                r.casts[h] as f32 / n,
+                r.played[h],
+                100. * r.wins[h] as f32 / m,
+                r.dealt[h] / m,
+                r.kills[h] as f32 / m,
+                r.deaths[h] as f32 / m,
+                r.casts[h] as f32 / m,
                 held[0],
                 held[1],
                 held[2],
@@ -4981,7 +5632,8 @@ mod tests {
     }
 
     /// Every hero against every other over 400 seeded matches: each hero wins
-    /// 35–65% of its games, sides stay near even and matches last 12–25 minutes.
+    /// 35–65% of the matches it plays (ten of the fourteen play each match),
+    /// sides stay near even and matches last 12–25 minutes.
     /// 400 rather than 200 puts the 43–57% side band's edges near three
     /// standard errors out: with 200, an even matchup misses it about one run
     /// in twenty.
@@ -5005,13 +5657,14 @@ mod tests {
         );
         let avg = r.lengths.iter().sum::<f32>() / n;
         assert!((720. ..=1500.).contains(&avg), "avg length {avg:.0}");
-        for h in 0..10 {
-            let rate = r.wins[h] as f32 / n;
+        for h in 0..HEROES.len() {
+            let rate = r.wins[h] as f32 / r.played[h].max(1) as f32;
             assert!(
                 (0.35..=0.65).contains(&rate),
-                "{} wins {:.0}% of matches",
+                "{} wins {:.0}% of its {} matches",
                 HEROES[h],
-                rate * 100.
+                rate * 100.,
+                r.played[h]
             );
         }
         assert_eq!(r.never_cast, 0, "a hero never cast a spell");
@@ -5845,7 +6498,7 @@ mod tests {
 
     #[test]
     fn all_abilities_work() {
-        for hero in 0..10 {
+        for hero in 0..HEROES.len() {
             for slot in 0..4 {
                 let (mut g, e) = duel(hero);
                 // the bot stays put (no AI) so delayed strikes find it
@@ -5855,7 +6508,16 @@ mod tests {
                 let p0 = g.units[0].pos;
                 g.units[0].hp -= 300.;
                 let hp0 = g.units[0].hp;
-                let tp = g.units[e].pos;
+                // an ally to cast ally-target spells on, standing still a little away
+                let ally = 1;
+                g.inner.ex[ally].ai_t = 1e6;
+                g.units[ally].pos = p0 + vec2(0., 400.);
+                let ally0 = g.units[ally].pos;
+                let tp = if is_ally_target(hero, slot) { ally0 } else { g.units[e].pos };
+                if is_passive(hero, slot) {
+                    assert!(!cast_now!(g, slot, tp), "hero {hero} cast its passive");
+                    continue;
+                }
                 assert!(cast_now!(g, slot, tp), "hero {hero} slot {slot} failed");
                 assert!(g.units[0].mana < mana && g.units[0].cd[slot] > 0.);
                 assert!(!cast_now!(g, slot, tp), "cooldown not enforced");
@@ -5864,12 +6526,14 @@ mod tests {
                     g.step(0.1);
                 }
                 let moved = g.units[0].pos.distance(p0) > 100.;
+                let lifted = g.units[ally].pos.distance(ally0) > 100.;
+                let walled = g.inner.zones.iter().any(|z| z.src == 0 && z.wall);
                 let (me, foe) = (&g.inner.ex[0], &g.inner.ex[e]);
                 let buffed = [me.haste, me.shield, me.armor_t, me.invis, me.venom]
                     .into_iter()
-                    .chain([me.frenzy, me.rage, me.spin, me.channel])
+                    .chain([me.frenzy, me.rage, me.spin, me.channel, me.cleave])
                     .any(|t| t > 0.);
-                let afflicted = [foe.stun, foe.root, foe.silence, foe.slow, foe.mark]
+                let afflicted = [foe.stun, foe.root, foe.silence, foe.slow, foe.mark, foe.frail]
                     .into_iter()
                     .any(|t| t > 0.);
                 let summoned = (FIRST_MINION..g.units.len())
@@ -5880,7 +6544,9 @@ mod tests {
                     || summoned
                     || !g.inner.pending.is_empty()
                     || g.units[0].hp > hp0 + 50.
-                    || moved;
+                    || moved
+                    || lifted
+                    || walled;
                 assert!(effect, "hero {hero} slot {slot} had no effect");
             }
             // R is locked before level 6
@@ -5889,6 +6555,432 @@ mod tests {
             assert!(!g.learn(3));
             assert!(!cast_now!(g, 3, vec2(500., 500.)));
         }
+    }
+
+    // ---------------------------------------------------------------- Kessa
+
+    #[test]
+    fn razor_feathers_hit_the_line_and_slow() {
+        let (mut g, e) = lab(10);
+        let p0 = g.units[0].pos;
+        let behind = creep(&mut g, 1, Kind::Melee, p0 - vec2(150., 0.));
+        let far = creep(&mut g, 1, Kind::Melee, p0 + vec2(700., 0.));
+        for c in [behind, far] {
+            g.inner.ex[c].stun = 1e6;
+        }
+        let hp = [g.units[e].hp, g.units[behind].hp, g.units[far].hp];
+        assert!(cast_now!(g, 0, g.units[e].pos));
+        assert!(g.units[e].hp < hp[0] && g.units[far].hp < hp[2], "the line missed");
+        assert_eq!(g.units[behind].hp, hp[1], "hit behind her");
+        let x = &g.inner.ex[e];
+        assert!((x.slow_pct - 0.25).abs() < 1e-6 && x.slow > 1.9, "slow {x:?}");
+        // a raging berserker shrugs the slow off
+        let (mut g, e) = lab(10);
+        g.inner.ex[e].rage = 5.;
+        assert!(cast_now!(g, 0, g.units[e].pos));
+        assert_eq!(g.inner.ex[e].slow, 0.);
+    }
+
+    #[test]
+    fn talon_dive_leaps_and_strikes_where_she_lands() {
+        let (mut g, e) = lab(10);
+        let p0 = g.units[0].pos;
+        g.units[e].pos = p0 + vec2(400., 0.);
+        let hp = g.units[e].hp;
+        g.root(0, 1.);
+        assert!(!cast_now!(g, 1, g.units[e].pos), "dived while rooted");
+        g.inner.ex[0].root = 0.;
+        assert!(cast_now!(g, 1, g.units[e].pos));
+        assert!(g.units[0].pos.distance(p0) > 350., "dived {:?}", g.units[0].pos);
+        assert!(g.units[e].hp < hp);
+    }
+
+    #[test]
+    fn shrike_cry_silences_around_her_and_breaks_channels() {
+        let (mut g, e) = lab(10);
+        g.inner.ex[e].channel = 2.;
+        let back = g.units[0].pos - vec2(450., 0.);
+        let far = creep(&mut g, 1, Kind::Ranged, back);
+        assert!(cast_now!(g, 2, g.units[0].pos));
+        assert!(g.inner.ex[e].silence > 1.2);
+        assert_eq!(g.inner.ex[e].channel, 0., "the channel survived the cry");
+        assert_eq!(g.inner.ex[far].silence, 0., "silenced beyond 325");
+        // a silenced hero can't cast
+        let (mut g, _) = lab(10);
+        g.silence(0, 1.);
+        assert!(!cast_now!(g, 0, g.units[0].pos + vec2(300., 0.)));
+    }
+
+    #[test]
+    fn skyfall_glides_out_of_reach_then_lands_and_stuns() {
+        let (mut g, e) = lab(10);
+        let p0 = g.units[0].pos;
+        let spot = p0 + vec2(550., 0.);
+        g.units[e].pos = spot;
+        g.inner.ex[e].stun = 0.;
+        g.inner.ex[e].ai_t = 1e6;
+        let ehp = g.units[e].hp;
+        g.root(0, 1.);
+        assert!(!cast_now!(g, 3, spot), "Skyfall while rooted");
+        g.inner.ex[0].root = 0.;
+        assert!(cast_now!(g, 3, spot));
+        assert!(g.inner.ex[0].aloft > 0.9);
+        // in flight: no damage, no statuses, no spells, no items
+        let hp = g.units[0].hp;
+        assert!(!g.targetable(0, 1));
+        assert_eq!(g.damage(e, 0, 500., true), 0.);
+        assert_eq!(g.damage(e, 0, 500., false), 0.);
+        g.stun(0, 2.);
+        g.root(0, 2.);
+        g.silence(0, 2.);
+        g.slow(0, 2., 0.5);
+        g.knock(0, vec2(0., 1.), 200.);
+        g.add_dot(e, 0, 100., 3., 17);
+        assert_eq!(g.units[0].hp, hp);
+        let x = &g.inner.ex[0];
+        assert!(x.stun + x.root + x.silence + x.slow + x.knock_t + x.dot == 0., "{x:?}");
+        assert!(!cast_now!(g, 1, spot), "cast in flight");
+        // a missile already flying at her lands on nothing
+        steps(&mut g, 0.5);
+        let mid = g.units[0].pos;
+        assert!(mid.distance(p0) > 200. && mid.distance(spot) > 200., "halfway at {mid:?}");
+        assert_eq!(g.units[e].hp, ehp, "landed early");
+        steps(&mut g, 0.6);
+        assert_eq!(g.inner.ex[0].aloft, 0.);
+        assert!(g.units[0].pos.distance(spot) < 60., "landed at {:?}", g.units[0].pos);
+        assert!(g.units[e].hp < ehp && g.inner.ex[e].stun > 0.5);
+        assert!(g.targetable(0, 1));
+    }
+
+    // ---------------------------------------------------------------- Haldor
+
+    #[test]
+    fn reaping_arc_cuts_in_front_and_grows_with_his_attack() {
+        let cut = |notches: f32| {
+            let (mut g, e) = lab(11);
+            g.inner.ex[0].ranks[2] = 1;
+            g.inner.ex[0].edge = notches;
+            let back = g.units[0].pos - vec2(150., 0.);
+            let behind = creep(&mut g, 1, Kind::Melee, back);
+            g.inner.ex[behind].stun = 1e6;
+            let (ehp, bhp) = (g.units[e].hp, g.units[behind].hp);
+            assert!(cast_now!(g, 0, g.units[e].pos));
+            assert_eq!(g.units[behind].hp, bhp, "cut behind him");
+            let taken = hero_base(g.hero_of(e).unwrap()).taken;
+            (ehp - g.units[e].hp) / taken
+        };
+        let plain = cut(0.);
+        assert!(plain > 0.);
+        let whetted = cut(40.);
+        let want = 0.7 * 40. * EDGE_PER_NOTCH[0];
+        assert!((whetted - plain - want).abs() < 0.05, "{whetted} vs {plain} + {want}");
+    }
+
+    #[test]
+    fn sidestep_dashes_and_sheds_slows() {
+        let (mut g, _) = lab(11);
+        let p0 = g.units[0].pos;
+        g.slow(0, 3., 0.5);
+        assert!(cast_now!(g, 1, p0 - vec2(400., 0.)));
+        assert!(g.units[0].pos.distance(p0) > 250.);
+        assert_eq!((g.inner.ex[0].slow, g.inner.ex[0].slow_pct), (0., 0.));
+        let (mut g, _) = lab(11);
+        g.root(0, 1.);
+        assert!(!cast_now!(g, 1, g.units[0].pos - vec2(400., 0.)), "dashed while rooted");
+    }
+
+    #[test]
+    fn whetted_edge_grows_with_kills_and_dulls_on_death() {
+        let (mut g, e) = lab(11);
+        g.inner.ex[0].ranks[2] = 0;
+        let dmg0 = g.attack_damage(0);
+        let p0 = g.units[0].pos;
+        let kill_creep = |g: &mut Game, k: usize| {
+            let c = creep(g, 1, Kind::Melee, p0 + vec2(100., 30. * k as f32));
+            g.units[c].hp = 1.;
+            g.damage(0, c, 50., false);
+        };
+        // nothing counts before it is learned
+        kill_creep(&mut g, 0);
+        assert_eq!(g.inner.ex[0].edge, 0.);
+        assert!(!g.cast(2, p0), "cast a passive");
+        g.inner.ex[0].ranks[2] = 2;
+        assert!(!g.cast(2, p0), "cast a passive");
+        for k in 1..4 {
+            kill_creep(&mut g, k);
+        }
+        assert_eq!(g.inner.ex[0].edge, 3. * EDGE_CREEP);
+        // a hero kill, then an assist
+        g.units[e].hp = 1.;
+        g.damage(0, e, 50., false);
+        assert_eq!(g.inner.ex[0].edge, 3. * EDGE_CREEP + EDGE_HERO);
+        // (an assist tagged at time zero doesn't count)
+        steps(&mut g, 0.2);
+        let other = 7;
+        g.damage(0, other, 10., true);
+        g.units[other].hp = 1.;
+        g.damage(1, other, 50., true);
+        let notches = 3. * EDGE_CREEP + 2. * EDGE_HERO;
+        assert_eq!(g.inner.ex[0].edge, notches);
+        let got = g.attack_damage(0) - dmg0;
+        assert!((got - notches * EDGE_PER_NOTCH[1]).abs() < 1e-3, "edge adds {got}");
+        // a death dulls a third of the notches
+        g.inner.ex[0].edge = 30.;
+        g.units[0].hp = 1.;
+        g.damage(6, 0, 100., false);
+        assert_eq!(g.inner.ex[0].edge, 20.);
+    }
+
+    #[test]
+    fn unbound_edge_cleaves_onto_enemies_near_the_target() {
+        let (mut g, e) = lab(11);
+        g.units[0].damage = 100.;
+        assert!(cast_now!(g, 3, g.units[0].pos));
+        let x = &g.inner.ex[0];
+        assert!(x.cleave > 7.9 && (x.cleave_pct - 0.4).abs() < 1e-6 && x.haste_as > 0.29);
+        let tp = g.units[e].pos;
+        let near = creep(&mut g, 1, Kind::Melee, tp + vec2(100., 0.));
+        let far = creep(&mut g, 1, Kind::Melee, tp + vec2(400., 0.));
+        let ally = creep(&mut g, 0, Kind::Melee, tp - vec2(80., 0.));
+        for c in [near, far, ally] {
+            g.inner.ex[c].stun = 1e6;
+        }
+        let (nh, fh, ah) = (g.units[near].hp, g.units[far].hp, g.units[ally].hp);
+        let tower = tower_index(1, 0, 0);
+        let th = g.units[tower].hp;
+        let id = g.units[0].id;
+        g.land(0, id, e, 100.);
+        assert!((nh - g.units[near].hp - 40.).abs() < 0.01, "cleaved {}", nh - g.units[near].hp);
+        assert_eq!(g.units[far].hp, fh, "cleaved beyond 225");
+        assert_eq!(g.units[ally].hp, ah, "cleaved an ally");
+        assert_eq!(g.units[tower].hp, th, "cleaved a tower");
+        // it runs out
+        g.inner.ex[0].cleave = 0.01;
+        steps(&mut g, 0.1);
+        let nh = g.units[near].hp;
+        g.land(0, id, e, 100.);
+        assert_eq!(g.units[near].hp, nh, "cleaved after it ended");
+    }
+
+    // ---------------------------------------------------------------- Yselle
+
+    #[test]
+    fn shardburst_erupts_after_a_delay_and_roots() {
+        let (mut g, e) = lab(12);
+        let hp = g.units[e].hp;
+        assert!(cast_now!(g, 0, g.units[e].pos));
+        assert_eq!(g.units[e].hp, hp, "erupted at once");
+        assert_eq!(g.inner.ex[e].root, 0.);
+        steps(&mut g, 0.6);
+        assert!(g.units[e].hp < hp && g.inner.ex[e].root > 0.5);
+        // Red Tempest shrugs the root off, not the damage
+        let (mut g, e) = lab(12);
+        g.inner.ex[e].rage = 5.;
+        let hp = g.units[e].hp;
+        assert!(cast_now!(g, 0, g.units[e].pos));
+        steps(&mut g, 0.6);
+        assert!(g.units[e].hp < hp);
+        assert_eq!(g.inner.ex[e].root, 0.);
+    }
+
+    /// Dusk's wall (unit 5 made a Yselle) 150 east of Veyra, running north-south.
+    fn dusk_wall(g: &mut Game, e: usize) -> Vec2 {
+        g.units[e].kind = Kind::Hero(12);
+        g.inner.ex[e].ranks = [1; 4];
+        g.units[e].mana = 1000.;
+        let c = g.units[0].pos + vec2(150., 0.);
+        g.units[e].pos = g.units[0].pos + vec2(500., 0.);
+        assert!(g.fire(e, 1, c, None));
+        c
+    }
+
+    #[test]
+    fn glass_wall_blocks_her_enemies_only() {
+        let (mut g, e) = lab(0);
+        let p0 = g.units[0].pos;
+        // a Dawn creep where it rises steps out to the nearer (west) side
+        let caught = creep(&mut g, 0, Kind::Melee, p0 + vec2(146., 40.));
+        g.inner.ex[caught].stun = 1e6;
+        let c = dusk_wall(&mut g, e);
+        let face = c.x - GLASS_THICK;
+        steps(&mut g, 0.1);
+        assert!(g.units[caught].pos.x < face - 10., "caught at {:?}", g.units[caught].pos);
+        // walking into it stops at its face
+        g.order(p0 + vec2(400., 0.), false);
+        steps(&mut g, 1.5);
+        assert!(g.units[0].pos.x < face - 20., "walked through to {:?}", g.units[0].pos);
+        // a shove stops there too
+        g.knock(0, vec2(1., 0.), 300.);
+        steps(&mut g, 0.4);
+        assert!(g.units[0].pos.x < face - 20., "shoved through to {:?}", g.units[0].pos);
+        // her allies walk through it
+        let friend = 6;
+        g.inner.ex[friend].stun = 0.;
+        g.inner.ex[friend].ai_t = 1e6;
+        g.units[friend].pos = c + vec2(100., 60.);
+        g.inner.ex[friend].order = Order::Move(c + vec2(-200., 60.));
+        // a dash crosses it
+        g.inner.ex[0].ranks[2] = 4;
+        assert!(cast_now!(g, 2, g.units[0].pos + vec2(600., 0.)));
+        assert!(g.units[0].pos.x > c.x + GLASS_THICK, "the dash stopped at {:?}", g.units[0].pos);
+        steps(&mut g, 1.5);
+        assert!(g.units[friend].pos.x < c.x - GLASS_THICK, "her ally was blocked");
+        // and it falls after its time
+        steps(&mut g, 1.5);
+        assert!(!g.inner.zones.iter().any(|z| z.wall), "the wall outlived its time");
+    }
+
+    #[test]
+    fn refraction_makes_enemies_take_more_damage() {
+        let (mut g, e) = lab(12);
+        g.inner.ex[0].ranks[2] = 4;
+        let hp = g.units[e].hp;
+        g.damage(0, e, 100., true);
+        let plain = hp - g.units[e].hp;
+        assert!(cast_now!(g, 2, g.units[e].pos));
+        steps(&mut g, 0.3);
+        let x = &g.inner.ex[e];
+        assert!(x.frail > 0. && (x.frail_amp - 0.22).abs() < 1e-6 && x.slow > 0.);
+        let hp = g.units[e].hp;
+        g.damage(0, e, 100., true);
+        let amped = hp - g.units[e].hp;
+        assert!((amped / plain - 1.22).abs() < 1e-3, "{amped} vs {plain}");
+        // basic attacks from anyone, too
+        let hp = g.units[e].hp;
+        g.damage(1, e, 50., false);
+        assert!(hp - g.units[e].hp > 50. * hero_base(g.hero_of(e).unwrap()).taken * 1.2);
+        // out of the field it fades
+        g.units[e].pos = g.units[0].pos - vec2(400., 0.);
+        steps(&mut g, 0.7);
+        assert_eq!((g.inner.ex[e].frail, g.inner.ex[e].frail_amp), (0., 0.));
+    }
+
+    #[test]
+    fn glass_cage_holds_enemies_in_and_out() {
+        let (mut g, e) = lab(12);
+        g.units[0].damage = 0.;
+        g.inner.ex[e].stun = 0.;
+        g.inner.ex[e].ai_t = 1e6;
+        let c = g.units[e].pos;
+        let outside = 6;
+        g.inner.ex[outside].stun = 0.;
+        g.inner.ex[outside].ai_t = 1e6;
+        g.units[outside].pos = c + vec2(500., 0.);
+        let hp = g.units[e].hp;
+        let ohp = g.units[outside].hp;
+        assert!(cast_now!(g, 3, c));
+        assert!(g.units[e].hp < hp, "no damage inside");
+        assert_eq!(g.units[outside].hp, ohp, "hurt outside the cage");
+        assert_eq!(g.inner.zones.iter().filter(|z| z.wall).count(), GLASS_SIDES);
+        let hit = g.units[e].hp;
+        g.inner.ex[e].order = Order::Move(c + vec2(700., 0.));
+        g.inner.ex[outside].order = Order::Move(c);
+        // her ally walks in
+        let ally = 1;
+        g.inner.ex[ally].stun = 0.;
+        g.inner.ex[ally].ai_t = 1e6;
+        g.units[ally].pos = c - vec2(550., 0.);
+        g.inner.ex[ally].order = Order::Move(c);
+        steps(&mut g, 2.);
+        assert!(g.units[e].pos.distance(c) < GLASS_CAGE, "walked out to {:?}", g.units[e].pos);
+        assert!(g.units[outside].pos.distance(c) > GLASS_CAGE, "walked in to {:?}", g.units[outside].pos);
+        assert!(g.units[ally].pos.distance(c) < GLASS_CAGE - 50., "her ally was kept out");
+        assert!(g.units[e].hp >= hit, "the cage hurt more than once");
+        steps(&mut g, 1.);
+        assert!(!g.inner.zones.iter().any(|z| z.wall), "the cage outlived its time");
+    }
+
+    // ---------------------------------------------------------------- Wenna
+
+    #[test]
+    fn peal_hurts_and_shoves_down_the_line() {
+        let (mut g, e) = lab(13);
+        let p = g.units[e].pos;
+        let hp = g.units[e].hp;
+        assert!(cast_now!(g, 0, p));
+        assert!(g.units[e].hp < hp && g.inner.ex[e].knock_t > 0.);
+        steps(&mut g, 0.5);
+        let pushed = g.units[e].pos - p;
+        assert!(pushed.x > 120. && pushed.y.abs() < 30., "pushed {pushed:?}");
+    }
+
+    #[test]
+    fn ward_chime_shields_the_ally_nearest_the_aim_or_herself() {
+        let (mut g, e) = lab(13);
+        let ally = 1;
+        g.units[ally].pos = g.units[0].pos - vec2(300., 0.);
+        assert!(cast_now!(g, 1, g.units[ally].pos));
+        assert!(g.inner.ex[ally].shield >= 90. && g.inner.ex[0].shield == 0.);
+        assert!(g.inner.ex[ally].shield_t > 3.9);
+        // nobody near the aim (an enemy doesn't count): her own shield
+        let (mut g, e2) = lab(13);
+        assert_eq!(e, e2);
+        assert!(cast_now!(g, 1, g.units[e2].pos));
+        assert!(g.inner.ex[0].shield >= 90. && g.inner.ex[e2].shield == 0.);
+        // a bigger shield already up stays; the time is topped up
+        let (mut g, _) = lab(13);
+        g.inner.ex[0].shield = 500.;
+        g.inner.ex[0].shield_t = 2.;
+        assert!(cast_now!(g, 1, g.units[0].pos));
+        assert_eq!(g.inner.ex[0].shield, 500.);
+        assert!(g.inner.ex[0].shield_t > 3.9);
+    }
+
+    #[test]
+    fn beckon_lifts_an_ally_to_her_side() {
+        let (mut g, e) = lab(13);
+        let ally = 1;
+        let far = g.units[0].pos + vec2(550., 0.);
+        g.units[ally].pos = far;
+        g.slow(ally, 5., 0.5);
+        assert!(!cast_now!(g, 2, g.units[e].pos), "beckoned an enemy");
+        assert!(cast_now!(g, 2, far));
+        steps(&mut g, 0.3);
+        assert!(g.units[ally].pos.distance(far) < 5., "lifted early");
+        steps(&mut g, 0.3);
+        let gap = g.units[ally].pos.distance(g.units[0].pos);
+        assert!(gap < BECKON_GAP + 40., "landed {gap} away");
+        assert_eq!(g.inner.ex[ally].slow, 0.);
+        // stunned allies come too (the stun stays); out of range she walks first
+        assert!(g.inner.ex[ally].stun > 1.);
+        let (mut g, _) = lab(13);
+        let farther = g.ground(g.units[0].pos + vec2(1300., 0.));
+        g.units[ally].pos = farther;
+        assert!(farther.distance(g.units[0].pos) > 1200.);
+        assert!(g.cast(2, farther));
+        assert!(matches!(g.inner.ex[0].order, Order::Cast { slot: 2, tgt: Some(_), .. }));
+        // she falls before it lands: the ally stays where it was
+        let (mut g, _) = lab(13);
+        g.units[ally].pos = far;
+        assert!(cast_now!(g, 2, far));
+        g.units[0].hp = 1.;
+        g.damage(6, 0, 100., false);
+        steps(&mut g, 0.7);
+        assert!(g.units[ally].pos.distance(far) < 5., "lifted by a dead bellkeeper");
+    }
+
+    #[test]
+    fn choir_of_bells_shields_and_cleanses_allies_near_her() {
+        let (mut g, _) = lab(13);
+        let (near, far) = (1, 2);
+        g.units[near].pos = g.units[0].pos - vec2(300., 0.);
+        g.units[far].pos = g.units[0].pos - vec2(900., 0.);
+        for j in [0, near] {
+            g.root(j, 3.);
+            g.slow(j, 3., 0.4);
+        }
+        g.silence(near, 3.);
+        assert!(cast_now!(g, 3, g.units[0].pos));
+        for j in [0, near] {
+            let x = &g.inner.ex[j];
+            assert!(x.shield >= 180. && x.shield_t > 4.9, "{j}: {x:?}");
+            assert!(x.root + x.slow + x.silence == 0., "{j} not cleansed: {x:?}");
+        }
+        assert_eq!(g.inner.ex[far].shield, 0., "shielded beyond 700");
+        // a stun is not washed off
+        let (mut g, _) = lab(13);
+        g.stun(near, 3.);
+        assert!(g.inner.ex[near].stun > 2.9);
     }
 
     #[test]
@@ -6264,15 +7356,21 @@ mod tests {
     }
 
     #[test]
-    fn every_match_fields_all_ten_heroes_once() {
+    fn every_match_fields_ten_different_heroes() {
+        let mut fielded = [0usize; HEROES.len()];
         for seed in 0..40u64 {
-            for pick in 0..10 {
+            for pick in 0..HEROES.len() {
                 let g = Game::with_seed(pick, seed);
                 let mut heroes: Vec<usize> = (0..10).map(|i| g.hero_of(i).unwrap()).collect();
                 assert_eq!(heroes[0], pick, "the player keeps the picked hero");
                 assert!((0..10).all(|i| g.units[i].team == usize::from(i >= 5)));
+                for &h in &heroes[1..] {
+                    fielded[h] += 1;
+                }
                 heroes.sort();
-                assert_eq!(heroes, (0..10).collect::<Vec<_>>(), "seed {seed}");
+                heroes.dedup();
+                assert_eq!(heroes.len(), 10, "seed {seed}: a hero dealt twice");
+                assert!(heroes.iter().all(|&h| h < HEROES.len()));
                 let again = Game::with_seed(pick, seed);
                 assert!(
                     (0..10).all(|i| again.hero_of(i) == g.hero_of(i)),
@@ -6288,6 +7386,9 @@ mod tests {
             })
             .collect();
         assert!(lineups.len() > 10);
+        // every hero gets dealt to the bots, about as often as the others
+        let (lo, hi) = (fielded.iter().min().unwrap(), fielded.iter().max().unwrap());
+        assert!(*lo > 0 && *hi < 2 * *lo, "uneven deal: {fielded:?}");
         let fixed = Game::with_lineup([9, 8, 7, 6, 5, 4, 3, 2, 1, 0], 3);
         assert_eq!(fixed.hero_of(0), Some(9));
         assert_eq!(fixed.hero_of(9), Some(0));
@@ -6941,6 +8042,8 @@ mod tests {
             single: false,
             pin_dmg: 0.,
             pin_stun: 0.,
+            amp: 0.,
+            wall: false,
             kind: 10,
         };
         assert!(!g.shows_zone(0, &z));

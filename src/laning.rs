@@ -46,13 +46,28 @@ enum Ai {
     Channel(f32, f32),
     /// Strike an area of radius (.1) anywhere within (.0).
     Artillery(f32, f32),
-    /// Cone of this length in front of the caster (knocks back).
+    /// Cone (or line) of this length in front of the caster; may knock back.
     Cone(f32),
+    /// Silence around the caster of this radius: fights and escapes, never creeps.
+    Hush(f32),
+    /// Skyfall: glide within range (.0) onto a fight and stun an area of radius
+    /// (.1); a long escape when hunted.
+    Skyfall(f32, f32),
+    /// Glass Wall within range: behind a fleeing hero, or between us and a chaser.
+    Wall(f32),
+    /// Shield an allied hero within range (or ourselves) in danger.
+    Ward(f32),
+    /// Lift a caught ally within range out to us.
+    Beckon(f32),
+    /// Shield and cleanse every allied hero within this radius.
+    Choir(f32),
+    /// A passive: nothing to cast.
+    Passive,
 }
 use Ai::*;
 
 /// Bot usage of each hero's Q W E R, in `HEROES` order.
-const BOT_USE: [[Ai; 4]; 10] = [
+const BOT_USE: [[Ai; 4]; 14] = [
     [Line(850.), Haste, Dash(400.), Channel(1000., 300.)],
     [Around(270.), Guard, Leap(450.), Around(380.)],
     [Area(800., 150.), Heal(500.), Dash(500.), Area(900., 320.)],
@@ -68,11 +83,15 @@ const BOT_USE: [[Ai; 4]; 10] = [
         Dash(500.),
         Artillery(2500., 300.),
     ],
+    [Line(800.), Leap(550.), Hush(325.), Skyfall(SKYFALL_RANGE, SKYFALL_RADIUS)],
+    [Cone(325.), Dash(400.), Passive, Buff(400.)],
+    [Area(800., 175.), Wall(800.), Disable(750.), Area(800., GLASS_CAGE)],
+    [Cone(700.), Ward(750.), Beckon(1100.), Choir(700.)],
 ];
 
 /// AI estimate of the damage each hero's Q W E R deals one enemy hero:
 /// (rank 1, added per rank). Zero for spells that do not hurt.
-const SPELL_HIT: [[(f32, f32); 4]; 10] = [
+const SPELL_HIT: [[(f32, f32); 4]; 14] = [
     [(110., 60.), (0., 0.), (0., 0.), (200., 100.)],
     [(100., 55.), (0., 0.), (80., 50.), (260., 130.)],
     [(95., 60.), (0., 0.), (0., 0.), (280., 140.)],
@@ -83,10 +102,14 @@ const SPELL_HIT: [[(f32, f32); 4]; 10] = [
     [(100., 60.), (0., 0.), (100., 50.), (150., 75.)],
     [(90., 55.), (0., 0.), (60., 35.), (200., 80.)],
     [(70., 45.), (60., 40.), (0., 0.), (175., 90.)],
+    [(80., 45.), (70., 40.), (0., 0.), (200., 100.)],
+    [(50., 30.), (0., 0.), (0., 0.), (0., 0.)],
+    [(80., 45.), (0., 0.), (0., 0.), (150., 100.)],
+    [(70., 40.), (0., 0.), (0., 0.), (0., 0.)],
 ];
 
 /// Spells that stun, root or silence (hero, slot): a prey hit by one cannot run.
-const DISABLES: [(usize, usize); 8] = [
+const DISABLES: [(usize, usize); 12] = [
     (1, 2),
     (1, 3),
     (3, 0),
@@ -95,11 +118,15 @@ const DISABLES: [(usize, usize); 8] = [
     (6, 3),
     (8, 1),
     (9, 1),
+    (10, 2),
+    (10, 3),
+    (12, 0),
+    (12, 3),
 ];
 
 /// Skill build per hero: the slot to raise with each point (ultimates are
 /// always taken first when available).
-const BUILD: [[usize; 15]; 10] = [
+const BUILD: [[usize; 15]; 14] = [
     [0, 2, 0, 1, 0, 3, 0, 1, 1, 1, 3, 2, 2, 2, 3],
     [0, 2, 0, 1, 0, 3, 0, 2, 2, 2, 3, 1, 1, 1, 3],
     [0, 1, 0, 2, 0, 3, 0, 1, 1, 1, 3, 2, 2, 2, 3],
@@ -110,10 +137,15 @@ const BUILD: [[usize; 15]; 10] = [
     [0, 1, 0, 2, 0, 3, 0, 1, 1, 1, 3, 2, 2, 2, 3],
     [0, 1, 0, 2, 0, 3, 0, 2, 2, 2, 3, 1, 1, 1, 3],
     [0, 1, 0, 1, 0, 3, 0, 1, 1, 2, 3, 2, 2, 2, 3],
+    [0, 1, 0, 2, 0, 3, 0, 1, 1, 1, 3, 2, 2, 2, 3],
+    // Haldor whets his edge from the first creep he kills
+    [2, 0, 2, 1, 2, 3, 2, 0, 0, 0, 3, 1, 1, 1, 3],
+    [0, 1, 0, 2, 0, 3, 0, 2, 2, 2, 3, 1, 1, 1, 3],
+    [0, 1, 0, 2, 1, 3, 1, 1, 0, 0, 3, 2, 2, 2, 3],
 ];
 
 /// Shop plan per hero (indices into `SHOP`, bought in order).
-const PLAN: [[usize; 6]; 10] = [
+const PLAN: [[usize; 6]; 14] = [
     [0, 3, 4, 0, 1, 0],
     [1, 3, 0, 1, 4, 0],
     [5, 3, 2, 5, 1, 5],
@@ -124,12 +156,16 @@ const PLAN: [[usize; 6]; 10] = [
     [0, 3, 4, 0, 0, 1],
     [5, 3, 2, 1, 5, 5],
     [0, 3, 5, 0, 1, 5],
+    [0, 3, 0, 4, 1, 0],
+    [0, 3, 4, 0, 0, 1],
+    [5, 3, 2, 5, 1, 5],
+    [2, 3, 5, 1, 2, 5],
 ];
 
 /// Upgrades each hero works towards once its opening plan is bought, in order
 /// (indices into `SHOP`). Opening items that no upgrade here needs are the first
 /// to be sold when the slots run out.
-const WANT: [[usize; 6]; 10] = [
+const WANT: [[usize; 6]; 14] = [
     [10, 6, 9, 6, 10, 7],
     [9, 7, 10, 6, 7, 10],
     [11, 8, 7, 11, 8, 7],
@@ -140,6 +176,10 @@ const WANT: [[usize; 6]; 10] = [
     [10, 6, 9, 7, 6, 10],
     [11, 8, 7, 11, 8, 7],
     [11, 6, 9, 7, 11, 6],
+    [10, 6, 9, 6, 7, 10],
+    [10, 6, 9, 6, 10, 7],
+    [11, 8, 7, 11, 8, 7],
+    [8, 9, 8, 7, 11, 11],
 ];
 
 impl Game {
@@ -1028,8 +1068,8 @@ impl Game {
         let behind = self.score[et] >= self.score[team] + 5;
         let me = &self.units[i];
         let caught = me.deaths >= me.kills + 3;
-        let support = matches!(h, 2 | 6);
-        let diver = matches!(h, 3 | 4 | 7);
+        let support = matches!(h, 2 | 6 | 13);
+        let diver = matches!(h, 3 | 4 | 7 | 10);
         if fed_disabler || disablers >= 3 {
             Some(CLEARWATER)
         } else if support {
@@ -1322,7 +1362,32 @@ impl Game {
                     .then_some(tp),
                 Artillery(r, _) => (d < r && worth).then_some(tp),
                 Cone(len) => (d < 0.9 * len).then_some(tp),
-                Heal(_) => None,
+                Hush(rad) => (d < 0.85 * rad).then_some(pos),
+                // glide in on a weakened hero or a clump with help on hand
+                Skyfall(r, rad) => {
+                    let help = self.allies_near(team, tp, 900.) >= 2;
+                    (d < r
+                        && d > 300.
+                        && hpf > 0.4
+                        && (tf < 0.4 || (help && (tf < 0.6 || clustered >= 2)))
+                        && self.heroes_near(team, tp, rad + 400.) <= 2 + usize::from(help))
+                        .then_some(tp)
+                }
+                // behind a hero on the run, so it can't get away
+                Wall(r) => (tf < 0.5 && d > 250. && d < r - 150.)
+                    .then(|| tp + (tp - pos).normalize_or_zero() * 120.),
+                Choir(rad) => {
+                    let allies = self.allies_near(team, pos, rad);
+                    let hurt = (0..10).any(|j| {
+                        let u = &self.units[j];
+                        u.team == team
+                            && u.hp > 0.
+                            && u.pos.distance(pos) <= rad
+                            && u.hp < 0.5 * u.max_hp
+                    });
+                    (allies >= 2 && (hurt || around >= 2)).then_some(pos)
+                }
+                Heal(_) | Ward(_) | Beckon(_) | Passive => None,
             };
             if let Some(p) = aim {
                 self.cast_by(i, slot, p);
@@ -1348,13 +1413,19 @@ impl Game {
             if !self.ready(i, slot) {
                 continue;
             }
+            let hpf = self.units[i].hp / self.units[i].max_hp;
             let aim = match self.bot_use(i, slot) {
                 Dash(len) | Leap(len) => Some(home(len)),
                 Vanish | Guard | Haste => Some(pos),
                 Disable(r) => (d < r).then_some(cp),
                 Cone(len) => (d < 0.8 * len).then_some(cp),
                 Area(r, _) if slot < 3 => (d < r).then_some(cp),
-                Around(rad) => (d < 0.8 * rad).then_some(pos),
+                Around(rad) | Hush(rad) => (d < 0.8 * rad).then_some(pos),
+                Skyfall(r, _) => (hpf < 0.35).then(|| home(r)),
+                // between us and the chaser
+                Wall(r) => (d < 600. && d > 120. && 0.5 * d < r).then(|| pos + (cp - pos) * 0.5),
+                // our own shield (Ward Chime takes the caster when aimed at it)
+                Ward(_) | Choir(_) => (hpf < 0.6).then_some(pos),
                 _ => None,
             };
             if let Some(p) = aim {
@@ -1409,9 +1480,77 @@ impl Game {
                         self.cast_by(i, slot, p);
                     }
                 }
+                Ward(r) => {
+                    if let Some(j) = self.ally_in_danger(i, r, 0.6, 700.) {
+                        let p = self.units[j].pos;
+                        self.cast_by(i, slot, p);
+                    }
+                }
+                Beckon(r) => {
+                    // a caught ally far from us, while no enemy hero is near us
+                    let safe = self.heroes_near(team, pos, 650.) == 0;
+                    let caught = self.ally_in_danger(i, r, 0.4, 500.).filter(|&j| {
+                        j != i && self.units[j].pos.distance(pos) > 450.
+                    });
+                    if let (true, Some(j)) = (safe, caught) {
+                        let p = self.units[j].pos;
+                        self.cast_by(i, slot, p);
+                    }
+                }
+                Choir(r) => {
+                    if self.ally_in_danger(i, r, 0.3, 600.).is_some() {
+                        self.cast_by(i, slot, pos);
+                    }
+                }
+                Skyfall(range, rad) => {
+                    // a gank: a weakened hero with an ally of ours already on it
+                    let hpf = self.units[i].hp / self.units[i].max_hp;
+                    let prey = (0..10).find(|&j| {
+                        let u = &self.units[j];
+                        u.team != team
+                            && u.hp > 0.
+                            && !self.hidden(j, team)
+                            && u.hp < 0.35 * u.max_hp
+                            && u.pos.distance(pos) <= range
+                            && u.pos.distance(pos) > 300.
+                            && u.pos.distance(fountain(u.team)) > 2. * FOUNTAIN_RADIUS
+                            && self.heroes_near(team, u.pos, rad + 400.) <= 2
+                            && (0..10).any(|a| {
+                                a != i
+                                    && self.units[a].team == team
+                                    && self.alive(a)
+                                    && self.units[a].pos.distance(u.pos) < 600.
+                            })
+                    });
+                    if let (true, Some(j)) = (hpf > 0.5, prey) {
+                        let p = self.units[j].pos;
+                        self.cast_by(i, slot, p);
+                    }
+                }
                 _ => {}
             }
         }
+    }
+
+    /// The allied hero (`i` included) within `r` of `i` most in need: below
+    /// `below` of its health with an enemy hero within `near` of it, the lowest first.
+    fn ally_in_danger(&self, i: usize, r: f32, below: f32, near: f32) -> Option<usize> {
+        let team = self.units[i].team;
+        let pos = self.units[i].pos;
+        (0..10)
+            .filter(|&j| {
+                let u = &self.units[j];
+                u.team == team
+                    && u.hp > 0.
+                    && self.inner.ex[j].aloft <= 0.
+                    && u.pos.distance(pos) <= r
+                    && u.hp < below * u.max_hp
+                    && self.heroes_near(team, u.pos, near) > 0
+            })
+            .min_by(|&a, &b| {
+                let f = |j: usize| self.units[j].hp / self.units[j].max_hp;
+                f(a).total_cmp(&f(b))
+            })
     }
 
     /// Clear a creep clump at `mp` with an area spell (or send a guardian in).
@@ -1638,16 +1777,18 @@ impl Game {
         // next upgrade (selling a spare item for the slot if need be)
         if let Some(k) = self.bot_active_pick(i) {
             let cost = SHOP[k].2;
+            let (_, spare) = self.next_upgrade(i);
+            let room = self.held(i) < MAX_ITEMS || !spare.is_empty();
             if cost <= gold {
                 if self.held(i) < MAX_ITEMS {
                     return self.buy_by(i, k);
                 }
-                let (_, spare) = self.next_upgrade(i);
                 if let Some(&w) = spare.iter().min_by_key(|&&w| SHOP[w].2) {
                     return self.sell_by(i, w) && self.buy_by(i, k);
                 }
             }
-            if self.time < 900. {
+            // save up for it, unless only combining an upgrade can make it a slot
+            if self.time < 900. && room {
                 return false;
             }
         }

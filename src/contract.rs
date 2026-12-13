@@ -35,9 +35,9 @@ pub const LANES: [[Vec2; 5]; 3] = [
     ],
 ];
 /// Hero names in id order (`Kind::Hero(id)`); docs/heroes.md describes each kit.
-pub const HEROES: [&str; 10] = [
+pub const HEROES: [&str; 14] = [
     "Veyra", "Mordren", "Aethra", "Grothak", "Sable", "Pyra", "Thorne", "Grimjaw", "Morwen",
-    "Brannoc",
+    "Brannoc", "Kessa", "Haldor", "Yselle", "Wenna",
 ];
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
@@ -96,10 +96,12 @@ pub struct Unit {
 /// | 21 | dash or leap trail `from`→`to` |
 /// | 22 | whirling blades around a unit (`radius`) |
 /// | 23 | arrow rain falling on `to` (`radius`) |
+/// | 24 | glass: shards burst at `to` (`radius`); as a zone, a glass wall `from`→`to` |
 ///
 /// The same numbers name the look of the lasting spell objects in
 /// `Game.inner`: `zones[..].kind` (10 burning ground, 11 healing grove,
-/// 19 wraith swarm, 20 chill field, 22 whirlwind, 23 arrow rain),
+/// 19 wraith swarm, 20 chill field, 22 whirlwind, 23 arrow rain, 24 glass
+/// wall),
 /// `missiles[..].kind` (10 fireball / grenade, 18 boulder, 19 soul bolt) and
 /// `dots[..].kind` (8 entangling thorns, 17 venom).
 pub struct Fx {
