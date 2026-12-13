@@ -374,6 +374,7 @@ func _select() -> void:
 	var rig := CameraRig.new()
 	rig.cam = cam
 	b.rig = rig
+	b.add_child(rig)
 	var units := UnitLayer.new()
 	view.add_child(units)
 	b.units = units
@@ -848,6 +849,7 @@ func _aim_battle(world: World, fx: Fx, layer: UnitLayer) -> void:
 	rig.cam = cam
 	rig.world = world
 	b.rig = rig
+	b.add_child(rig)
 	b.units = layer
 	b.fx = fx
 	b.world = world
