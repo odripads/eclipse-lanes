@@ -188,7 +188,42 @@ func _camp_fight(b: Battle) -> int:
 		best = i
 	return best
 
-## Tharvok while Dawn sees him fighting one of Dawn's heroes, or -1.
+var _boss_shot := false
+
+## _until, except that a fight at Tharvok's pit Dawn sees on the way is shot first (once)
+## and the search then goes on: his fights come at no fixed point of a match.
+func _until_shooting_boss(b: Battle, cond: Callable, max_t: float, step := 10) -> bool:
+	while true:
+		# (with the player's hero alive: the death recap would cover the pit)
+		var hit := _until(b, func(bb): return cond.call(bb) or (not _boss_shot and bb.me_alive() and _boss_fight(bb) >= 0), max_t, step)
+		if hit and not _boss_shot and b.me_alive() and _boss_fight(b) >= 0:
+			await _shoot_boss(b)
+			if cond.call(b):
+				return true
+			continue
+		return hit
+	return false
+
+func _shoot_boss(b: Battle) -> void:
+	_boss_shot = true
+	var bi := _boss_fight(b)
+	var follow := b.rig.follow
+	b.rig.follow = false
+	_look(b, _pos(b, bi).lerp(SimBridge.fountain(0), 0.05), 1.0)
+	b.select(bi)
+	await _wait(1.2)
+	await _snap("13_tharvok")
+	var dawn := 0
+	for h in 10:
+		if int(b.cur[h * Defs.U_STRIDE + Defs.U_TEAM]) == 0 and b.cur[h * Defs.U_STRIDE + Defs.U_HP] > 0.0 \
+				and _pos(b, h).distance_to(_pos(b, bi)) < 900.0:
+			dawn += 1
+	print("shoot Tharvok: fought at %s, %d Dawn heroes near, his hp %d / %d" % [Defs.clock(b.bridge.time()), dawn,
+		int(b.cur[bi * Defs.U_STRIDE + Defs.U_HP]), int(b.cur[bi * Defs.U_STRIDE + Defs.U_MHP])])
+	b.select(-1)
+	b.rig.follow = follow
+
+## Tharvok while Dawn sees him fighting a hero (either side's), or -1.
 func _boss_fight(b: Battle) -> int:
 	var st := Defs.U_STRIDE
 	for i in range(10, b.cur.size() / st):
@@ -198,9 +233,9 @@ func _boss_fight(b: Battle) -> int:
 		if int(b.cur[o + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0:
 			return -1
 		var t := int(b.cur[o + Defs.U_TGT])
-		if t >= 0 and t < 10 and int(b.cur[t * st + Defs.U_TEAM]) == 0:
+		if t >= 0 and t < 10:
 			return i
-		for h in 5:
+		for h in 10:
 			if int(b.cur[h * st + Defs.U_TGT]) == i:
 				return i
 	return -1
@@ -306,12 +341,12 @@ func _shoot() -> void:
 		await _wait(1.2)
 		if _camp_fight(b) >= 0:
 			b.select(_camp_fight(b))
-		await _snap("11_camp_fight")
+		await _snap("12_camp_fight")
 		print("shoot camp: %s on %s at %s" % [Defs.NEUTRAL_NAMES[clampi(int(b.cur[cf * Defs.U_STRIDE + Defs.U_HERO]), 0, 5)],
 			_hero_name_of(b, hero_i), Defs.clock(b.bridge.time())])
 		b.select(-1)
 	# tower dive
-	if _until(b, func(bb): return _tower_on_hero(bb) >= 0, 900.0, 6):
+	if await _until_shooting_boss(b, func(bb): return _tower_on_hero(bb) >= 0, 900.0, 6):
 		var t := _tower_on_hero(b)
 		var tgt := int(b.cur[t * Defs.U_STRIDE + Defs.U_TGT])
 		_look(b, _pos(b, t).lerp(_pos(b, tgt), 0.5), 0.95)
@@ -324,10 +359,10 @@ func _shoot() -> void:
 	# stand where the HUD leaves the screen clear. Hold out for six heroes, settle for
 	# four; with no clash around the player by 25:00, frame any clash instead.
 	fight_size = 6
-	var found := _until(b, func(bb): return not _heroes_fighting(bb, 0).is_empty(), 1100.0, 10)
+	var found: bool = await _until_shooting_boss(b, func(bb): return not _heroes_fighting(bb, 0).is_empty(), 1100.0, 10)
 	if not found:
 		fight_size = 4
-		found = _until(b, func(bb): return not _heroes_fighting(bb, 0).is_empty(), 1500.0, 10)
+		found = await _until_shooting_boss(b, func(bb): return not _heroes_fighting(bb, 0).is_empty(), 1500.0, 10)
 	if found:
 		b.rig.zoom = 1.1
 		b.rig.zoom_goal = 1.1
@@ -381,21 +416,6 @@ func _shoot() -> void:
 		print("shoot teamfight: no clash around the player; framed %d of %d visible clash heroes" % [
 			_framed(b, _heroes_fighting(b)).size(), _heroes_fighting(b).size()])
 		b.select(-1)
-	# Tharvok in his pit, fought by Dawn if that happens by 25:00, else as Dawn last saw him
-	if _until(b, func(bb): return _boss_fight(bb) >= 0, 1500.0, 10):
-		var bi := _boss_fight(b)
-		_look(b, _pos(b, bi).lerp(SimBridge.fountain(0), 0.06), 1.0)
-		b.select(bi)
-		await _wait(1.2)
-		await _snap("12_tharvok")
-		print("shoot Tharvok: fought by Dawn at %s" % Defs.clock(b.bridge.time()))
-		b.select(-1)
-	else:
-		var pit: Vector2 = b.bridge.jungle()["pit"]
-		_look(b, pit, 1.0)
-		await _wait(1.0)
-		await _snap("12_tharvok")
-		print("shoot Tharvok: no Dawn fight by %s, the pit as Dawn knows it" % Defs.clock(b.bridge.time()))
 	# assault on a base: a core under attack
 	var core_hit := func(bb: Battle) -> bool:
 		var n := bb.cur.size() / Defs.U_STRIDE
@@ -404,7 +424,7 @@ func _shoot() -> void:
 			if int(bb.cur[o + Defs.U_KIND]) == Defs.K_CORE and bb.cur[o + Defs.U_HP] < bb.cur[o + Defs.U_MHP] * 0.9 and bb.cur[o + Defs.U_HP] > 0.0:
 				return true
 		return false
-	if _until(b, core_hit, 3000.0, 30):
+	if await _until_shooting_boss(b, core_hit, 3000.0, 30):
 		var n := b.cur.size() / Defs.U_STRIDE
 		for i in range(10, n):
 			var o := i * Defs.U_STRIDE
@@ -413,7 +433,9 @@ func _shoot() -> void:
 				break
 		await _wait(1.5)
 		await _snap("08_base_assault")
-	_until(b, func(bb): return bb.bridge.winner() >= 0, 4000.0, 60)
+	await _until_shooting_boss(b, func(bb): return bb.bridge.winner() >= 0, 4000.0, 60)
+	if not _boss_shot:
+		print("shoot Tharvok: Dawn never saw him fought this match")
 	b.cur = b.bridge.units()
 	# the ending: the camera on the fallen core as it collapses, then the results
 	while b.finale_t < 1.4:

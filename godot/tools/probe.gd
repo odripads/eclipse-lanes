@@ -1602,7 +1602,7 @@ func _jungle() -> void:
 	var t_b: Array = hud._unit_title(info_b, Defs.K_BOSS, Defs.NEUTRAL, false)
 	var s_c: Array = hud._unit_state(info_c, Defs.K_NEUTRAL, float(info_c.get("hp", 1.0))) if not info_c.is_empty() else ["", Color()]
 	_check("jungle", t_c[0] == "Stone Warden" and String(t_c[1]).begins_with("Large camp") and int(info_c.get("bounty", 0)) > 0
-		and t_b[0] == "Tharvok" and String(info_b.get("skill", "")) != "" and String(s_c[0]).begins_with("Slams"),
+		and t_b[0] == "Tharvok" and String(t_b[1]).begins_with("The Undertide") and String(info_b.get("skill", "")) != "" and String(s_c[0]).begins_with("Slams"),
 		"inspect: %s / %s / %s; %s / %s" % [t_c[0], t_c[1], s_c[0], t_b[0], t_b[1]])
 	hud.free()
 	# a right click near a seen ground item picks it (id), and nothing far from one

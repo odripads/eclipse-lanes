@@ -12,17 +12,26 @@ const FORGE_DIR := "res://assets/game/models/"
 const FORGE_TEAM: Array[Color] = [Color(0.12, 0.72, 0.68), Color(0.85, 0.16, 0.14), Color(0.78, 0.52, 0.2)]
 
 ## Jungle creatures and the river boss until the forge delivers their own models
-## (`assets/models/neutral_*.glb`, `boss_tharvok.glb`): a lane creep's body, scaled to the
-## creature's size, its paint washed in the creature's colour ("tint") and its team parts
-## in "team" (ochre for the jungle, deep teal for the boss).
+## (`assets/models/neutral_*.glb`, `boss_tharvok.glb`): a Dusk creep's body (the hunched
+## ghoul or the bone archer, never Dawn's soldiers), scaled and reshaped ("shape": squat
+## beasts, tall sprites, broad wardens), its paint washed in the creature's colour
+## ("tint", lifted by "glow" so the dark paint still shows it) and its team parts in
+## "team" (ochre for the jungle, deep teal for the boss).
 const WILD_LOOKS := {
-	"neutral_imp": {"base": "creep_dusk_melee", "scale": 0.72, "tint": Color(0.92, 0.78, 0.52), "team": Color(0.62, 0.44, 0.2)},
-	"neutral_lynx": {"base": "creep_dawn_melee", "scale": 0.92, "tint": Color(1.0, 0.8, 0.52), "team": Color(0.82, 0.55, 0.22)},
-	"neutral_shaman": {"base": "creep_dusk_ranged", "scale": 0.92, "tint": Color(0.86, 0.95, 0.62), "team": Color(0.55, 0.62, 0.22)},
-	"neutral_warden": {"base": "creep_dusk_melee", "scale": 1.5, "tint": Color(0.8, 0.76, 0.66), "team": Color(0.55, 0.5, 0.42)},
-	"neutral_sprite": {"base": "creep_dawn_ranged", "scale": 0.78, "tint": Color(0.78, 0.92, 1.05), "team": Color(0.45, 0.72, 0.85)},
-	"neutral_drake": {"base": "creep_dusk_ranged", "scale": 1.55, "tint": Color(1.05, 0.62, 0.42), "team": Color(0.85, 0.32, 0.12)},
-	"boss_tharvok": {"base": "creep_dusk_melee", "scale": 3.2, "tint": Color(0.5, 0.78, 0.8), "team": Color(0.08, 0.42, 0.46)},
+	"neutral_imp": {"base": "creep_dusk_melee", "scale": 0.72, "shape": Vector3(1.1, 0.85, 1.1), "glow": 0.12,
+		"tint": Color(0.95, 1.1, 0.6), "team": Color(0.62, 0.44, 0.2)},
+	"neutral_lynx": {"base": "creep_dusk_melee", "scale": 0.95, "shape": Vector3(1.15, 0.8, 1.25), "glow": 0.15,
+		"tint": Color(1.4, 0.95, 0.5), "team": Color(0.85, 0.55, 0.2)},
+	"neutral_shaman": {"base": "creep_dusk_ranged", "scale": 0.92, "shape": Vector3(0.95, 1.05, 0.95), "glow": 0.18,
+		"tint": Color(0.85, 1.3, 0.7), "team": Color(0.55, 0.62, 0.22)},
+	"neutral_warden": {"base": "creep_dusk_melee", "scale": 1.5, "shape": Vector3(1.3, 1.0, 1.3), "glow": 0.12,
+		"tint": Color(1.55, 1.4, 1.15), "team": Color(0.55, 0.5, 0.42)},
+	"neutral_sprite": {"base": "creep_dusk_ranged", "scale": 0.8, "shape": Vector3(0.8, 1.15, 0.8), "glow": 0.3,
+		"tint": Color(1.15, 0.8, 1.6), "team": Color(0.6, 0.4, 0.9)},
+	"neutral_drake": {"base": "creep_dusk_ranged", "scale": 1.55, "shape": Vector3(1.2, 0.9, 1.35), "glow": 0.25,
+		"tint": Color(1.5, 0.75, 0.45), "team": Color(0.85, 0.32, 0.12)},
+	"boss_tharvok": {"base": "creep_dusk_melee", "scale": 3.2, "shape": Vector3(1.25, 1.0, 1.25), "glow": 0.2,
+		"tint": Color(0.75, 1.3, 1.35), "team": Color(0.08, 0.42, 0.46)},
 }
 const P := "res://assets/models/placeholder/"
 const HEX := "res://assets/models/placeholder/hex/"
@@ -123,11 +132,13 @@ static func spec(name: String) -> Dictionary:
 		# borrow a lane creep's body until the forge model lands
 		var look: Dictionary = WILD_LOOKS[name]
 		s = spec(look["base"]).duplicate(true)
-		s["scale"] = (s["scale"] as Vector3) * float(look["scale"])
+		var shape: Vector3 = look.get("shape", Vector3.ONE)
+		s["scale"] = (s["scale"] as Vector3) * float(look["scale"]) * shape
 		s["tint"] = look["tint"]
 		s["wild_team"] = look["team"]
+		s["wild_glow"] = float(look.get("glow", 0.0))
 		if s.has("height"):
-			s["height"] = float(s["height"]) * float(look["scale"])
+			s["height"] = float(s["height"]) * float(look["scale"]) * shape.y
 		_cache[name] = s
 		return s
 	if ResourceLoader.exists(forge):
@@ -295,6 +306,13 @@ static func dress(root: Node3D, name: String, team: int) -> void:
 						# little and rim them so they separate from the ground from above
 						if not is_team:
 							bm.albedo_color = Color(1.18, 1.18, 1.18) * tint
+							if float(s.get("wild_glow", 0.0)) > 0.0:
+								# a borrowed creep body: the creature's hue, lifted a little,
+								# so its dark paint still reads as that creature from above
+								var hue := tint / maxf(maxf(tint.r, tint.g), tint.b)
+								bm.emission_enabled = true
+								bm.emission = Color(hue.r, hue.g, hue.b)
+								bm.emission_energy_multiplier = float(s["wild_glow"])
 						# glTF metallicFactor 1 x the painted metal mask reads near-black
 						# with only the sky to reflect: keep a sheen, not a mirror
 						bm.metallic = minf(bm.metallic, 0.35)

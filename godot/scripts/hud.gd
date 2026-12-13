@@ -856,7 +856,7 @@ func _unit_title(u: Dictionary, kind: int, team: int, mine: bool) -> Array:
 			var camp: String = u.get("camp", "")
 			return [u.get("name", "Wild creature"), "%s    •    %d gold" % [camp if camp != "" else "Jungle", int(u.get("bounty", 0))]]
 		Defs.K_BOSS:
-			return ["Tharvok", "The Undertide    •    %d gold to each" % (int(u.get("bounty", 0)) / 5)]
+			return ["Tharvok", "The Undertide  •  %d g each" % (int(u.get("bounty", 0)) / 5)]
 	var owner := int(u["owner"])
 	if owner >= 0 and owner < 10:
 		var oh := posmod(int(battle.cur[owner * Defs.U_STRIDE + Defs.U_HERO]), 10)
