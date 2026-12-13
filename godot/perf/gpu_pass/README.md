@@ -90,6 +90,24 @@ was shared and the final verification was explicitly headless-only. Therefore a 
 delta, zero-hitches claim for the exact final revision, and after screenshots remain unmeasured.
 The six paired `before/{base,lane,midfight}_{asis,asis2}.png` screenshots are retained unchanged.
 
+### Integrated build, one windowed run (a8b0151)
+
+The merged playable build ran once in an off-screen, unfocused 1600x900 window
+(`--hitch FILE --seconds 45 --teamfight 15`). It rendered 1920x1080 on balanced, with
+vsync off as the recorder now sets it, so these frame times are not capped at 60 fps.
+The machine was busy: the 1-minute load average was 6.96 at the start and 5.33 at the end,
+and the 5-minute one 21 and 18.
+
+| Window | Frame time avg | p50 | p99 | max | Frames >=33 ms | >20 ms | GPU avg | Compiles |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 45 s match | 10.4 ms (96.5 fps) | 10.3 | 11.1 | 69.3 | 2 | 2 | 10.0 ms | 0 |
+| 15 s teamfight (2:03) | 10.5 ms (95.0 fps) | 10.5 | 11.1 | 12.0 | 0 | 0 | 10.1 ms | 0 |
+
+The two frames over 33 ms (69.3 and 34.0 ms) are the recording's 19th and 21st frames, at
+0:00. The main thread was on its CPU for only 13-15% of each, and they did no compile,
+model, view, sim or heavy script work, so the recorder leaves them unclassified. After them
+the match had no frame over 20 ms.
+
 ## Final headless verification
 
 - `cargo test --release`: 106 passed, 4 ignored; 6 client tests passed.
