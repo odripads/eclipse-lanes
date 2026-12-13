@@ -449,6 +449,7 @@ impl Audio {
                         Some(Kind::Tower) | Some(Kind::Core) => {
                             self.play_minor("magic_hit", 0.35 * v * boost, 0.1)
                         }
+                        Some(Kind::Boss) => self.play_minor("claw_hit_b", 0.24 * v * boost, 0.1),
                         _ => self.play_minor("arrow_hit", 0.1 * v * boost, 0.1),
                     }
                 }
@@ -492,6 +493,8 @@ impl Audio {
                     let name = ["heal", "blink", "shield"][slot.min(2)];
                     self.play(name, 0.5 * v * mine, 0.05)
                 }
+                // The heavy impact is reserved for a bash that actually stunned.
+                Cue::NeutralSkill { skill: 3, .. } => self.play("quake", 0.42 * v, 0.1),
                 // the Gloamwell: public news, heard wherever the camera is
                 Cue::ShrineRise { .. } => self.play("quake", 0.3, 1.),
                 Cue::ShrineClaim { team } => {

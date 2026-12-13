@@ -335,7 +335,7 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 						else:
 							play("magic_hit@1.2", 0.12 * v * boost, 0.1, pan, true)
 					Defs.K_BOSS:
-						play(_or("boss_bash"), 0.42 * v * boost, 0.1, pan, true)
+						play("claw_hit_b", 0.24 * v * boost, 0.1, pan, true)
 					_:
 						play("arrow_hit", 0.1 * v * boost, 0.1, pan, true)
 			Defs.Cue.CAST:
@@ -404,7 +404,7 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 					2:
 						play(_or("boss_shockwave"), 0.65 * v, 0.5, pan)
 					3:
-						play("quake@1.4", 0.4 * v, 0.3, pan)
+						play(_or("boss_bash"), 0.42 * v, 0.1, pan)
 			Defs.Cue.BOSS_SLAIN:
 				# public news: heard wherever the camera is
 				play(_or("boss_death"), 0.7 * maxf(v, 0.45), 1.0, pan)

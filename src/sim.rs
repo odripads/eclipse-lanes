@@ -10,7 +10,7 @@ use macroquad::prelude::*;
 pub const SPELLS: [[(&str, &str, f32, f32); 4]; 10] = [
     [
         (
-            "Piercing Arrow",
+            "Galeshaft",
             "Arrow in a line that pierces every enemy",
             50.,
             6.,
@@ -99,7 +99,7 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 10] = [
     ],
     [
         (
-            "Shadow Step",
+            "Duskcut",
             "Blink behind an enemy and strike it",
             70.,
             9.,
@@ -157,7 +157,7 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 10] = [
             11.,
         ),
         (
-            "Wild Growth",
+            "Briar Balm",
             "For 5s allied heroes near you regenerate health",
             90.,
             16.,
@@ -2393,7 +2393,7 @@ impl Game {
 
     /// Player: cast ability `slot` aimed at `p` (a ground point; unit-target
     /// spells take the enemy nearest to it). After a dash or blink the hero stops,
-    /// except after Shadow Step, which keeps attacking its victim.
+    /// except after Duskcut, which keeps attacking its victim.
     ///
     /// The spell fires at the end of its cast point (`CAST_POINT`). A cast order
     /// is an explicit new order: when it is valid it replaces a cast point in
@@ -5205,7 +5205,7 @@ impl Game {
                 let stuck = target.is_none() && self.units[i].pos.distance(self.ground(aim)) < 24.;
                 if self.in_cast_range(i, slot, p, target) || stuck {
                     self.inner.ex[i].order = match target {
-                        // Shadow Step and Nightbound keep attacking their victim
+                        // Duskcut and Nightbound keep attacking their victim
                         Some(t) if matches!((h, slot), (4, 0) | (4, 3)) => {
                             Order::Attack(t, self.units[t].id)
                         }
@@ -5819,10 +5819,12 @@ impl Game {
                 let (chance, stun, bonus) = BOSS_BASH;
                 if self.alive(tgt) && self.rand() < chance {
                     let at = self.units[tgt].pos;
-                    self.fx(at, at, 40., NEUTRAL, 0.6, 7);
-                    self.cue(at, Cue::NeutralSkill { src, skill: 3 });
                     self.damage(src, tgt, bonus, false);
-                    self.stun(tgt, stun);
+                    if self.alive(tgt) {
+                        self.stun(tgt, stun);
+                        self.fx(at, at, 40., NEUTRAL, 0.6, 7);
+                        self.cue(at, Cue::NeutralSkill { src, skill: 3 });
+                    }
                 }
             }
             _ => {}
@@ -8523,6 +8525,9 @@ mod tests {
     fn fog_leaks_nothing_over_a_whole_match() {
         let mut g = Game::with_seed(8, 7);
         g.inner.autopilot = true;
+        // Guarantee a hidden creep death even if every lane kill is in sight.
+        // The summon expires on the first tick, before the first wave reuses its slot.
+        g.summon(5, fountain(1), 100., 10., 1. / 30.);
         let mut seen = g.inner.cue_seq;
         let (mut fogged, mut leaked) = ([0usize; 4], [0usize; 4]);
         let mut fx_leaks = 0;
@@ -9386,6 +9391,29 @@ mod tests {
         assert!(g.cue_seen(0, CAMPS[5].0, &Cue::NeutralSkill { src: warden, skill: 0 }));
         // Tharvok's fall is news everywhere
         assert!(g.cue_seen(0, BOSS_PIT, &Cue::BossSlain { team: 1, killer: 5 }));
+    }
+
+    #[test]
+    fn tharvok_bash_cue_only_plays_when_the_victim_is_stunned() {
+        let mut g = quiet(0);
+        let b = g.boss_unit().unwrap();
+        let mut stuns = 0;
+        for _ in 0..100 {
+            let seq = g.inner.cue_seq;
+            g.units[0].hp = g.units[0].max_hp;
+            g.inner.ex[0].stun = 0.;
+            g.neutral_hit(b, 0, 70.);
+            let bash = g.cues_since(seq).any(|c| c.cue == Cue::NeutralSkill { src: b, skill: 3 });
+            assert_eq!(bash, g.inner.ex[0].stun > 0.);
+            stuns += bash as usize;
+        }
+        assert!((1..100).contains(&stuns));
+        g.units[0].hp = 1.;
+        g.inner.rng = 1; // the next roll procs the bonus damage
+        let seq = g.inner.cue_seq;
+        g.neutral_hit(b, 0, 70.);
+        assert!(!g.alive(0));
+        assert!(!g.cues_since(seq).any(|c| matches!(c.cue, Cue::NeutralSkill { skill: 3, .. })));
     }
 
     #[test]

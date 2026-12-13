@@ -982,7 +982,7 @@ func spell(kind: int, team: int, from: Vector2, to: Vector2, radius: float, dura
 		return
 	var key := "%d:%d" % [hero, slot]
 	match key:
-		"0:0":  # Piercing Arrow
+		"0:0":  # Galeshaft
 			var a1 := a + Vector3(0, 1.4, 0)
 			var b1 := b + Vector3(0, 1.4, 0)
 			_mover(a1, b1, col, duration, 1.0)

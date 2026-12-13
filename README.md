@@ -14,13 +14,13 @@ Break both towers in one lane to expose the enemy core. Gold diamonds mark prote
 
 | Key | Hero | Q | W | E | R |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Veyra · marksman | Piercing Arrow | Gale Step | Vault | Sky Barrage (channel) |
+| 1 | Veyra · marksman | Galeshaft | Gale Step | Vault | Sky Barrage (channel) |
 | 2 | Mordren · vanguard | Crescent Cleave | Bulwark | Charge | Ironquake |
 | 3 | Aethra · arcanist | Frost Lance | Mending Light | Blink | Cinder Comet |
 | 4 | Grothak · initiator | Boulder Toss | Granite Skin | Tremor | Stoneweight |
-| 5 | Sable · assassin | Shadow Step | Smoke Veil (invisibility) | Venom Edge | Nightbound |
+| 5 | Sable · assassin | Duskcut | Smoke Veil (invisibility) | Venom Edge | Nightbound |
 | 6 | Pyra · nuker | Fireball | Ignite | Flame Dash | Inferno |
-| 7 | Thorne · warden | Entangle | Wild Growth | Grove Sentinel (summon) | Wrath of the Grove |
+| 7 | Thorne · warden | Entangle | Briar Balm | Grove Sentinel (summon) | Wrath of the Grove |
 | 8 | Grimjaw · berserker | Whirlwind | Battle Fervor | Leap | Red Tempest |
 | 9 | Morwen · hexer | Soul Drain | Hex | Barrow Frost | Wraith Swarm |
 | 0 | Brannoc · artillery | Scatter Shot (knockback) | Clockwork Grenade | Rocket Boots | Big Bertha |

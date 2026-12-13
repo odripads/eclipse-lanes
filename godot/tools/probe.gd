@@ -1772,6 +1772,18 @@ func _audio() -> void:
 	_check("audio", claimed.has(Sfx.CLAIM_OURS[0]) and claimed.has(Sfx.CLAIM_OURS[1]) and not claimed.has("heal")
 			and claim_duck < 0.5,
 		"Gloamwell claimed by Dawn: %s (incidental gain %.2f)" % [claimed, claim_duck])
+	cur[foe * Defs.U_STRIDE + Defs.U_KIND] = Defs.K_BOSS
+	var swing := PackedFloat32Array([Defs.Cue.ATTACK_HIT, 0, 1000, 1000, foe, 0, 0, 0])
+	sfx._last.clear()
+	sfx.react(swing, cur)
+	var light: Array = heard.call()
+	sfx._last.clear()
+	swing[0] = Defs.Cue.NEUTRAL_SKILL
+	swing[5] = 3
+	sfx.react(swing, cur)
+	var bash: Array = heard.call()
+	_check("audio", light == ["claw_hit_b"] and bash == [sfx._or("boss_bash")],
+		"Tharvok hit %s, stun %s" % [light, bash])
 	# stop the music match_start began before freeing the node (a player freed while
 	# playing leaves its stream to the audio server at exit)
 	for p in sfx._loops.values():
