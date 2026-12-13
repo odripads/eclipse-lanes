@@ -1837,8 +1837,8 @@ func _danger_info() -> void:
 			dmg_row = k
 	var fav_ok: bool = float(n["favor"]) > 0.0 and dmg_row >= 0 and dmg_row + 1 < rows.size() \
 		and String(rows[dmg_row + 1][0]).strip_edges() == "with Favor" \
-		and rows[dmg_row][1] == "%d" % roundi(95.0 + 1.1 * float(n["ap"])) \
-		and rows[dmg_row + 1][1] == "%d" % roundi((95.0 + 1.1 * float(n["ap"])) * 1.15) \
+		and rows[dmg_row][1] == "%d" % roundi(105.0 + 1.1 * float(n["ap"])) \
+		and rows[dmg_row + 1][1] == "%d" % roundi((105.0 + 1.1 * float(n["ap"])) * 1.15) \
 		and (before["rows"] as Array).size() == rows.size() - 1
 	var shown := []
 	for r in rows:

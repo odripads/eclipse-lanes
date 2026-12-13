@@ -30,12 +30,12 @@ release frame marked), `cast` (spell gesture, release frame marked), `death` (fa
 | 1 | Mordren | Vanguard | 620 (+86) | 49 (+3.3) | 160 | 320 | 260 (+25) | 0.90 s | 0.35 / 0.35 | melee | 103% |
 | 2 | Aethra | Arcanist | 495 (+76) | 40 (+3) | 500 | 325 | 420 (+45) | 0.90 s | 0.45 / 0.35 | 900 | 95% |
 | 3 | Grothak | Initiator | 700 (+96) | 58 (+3.8) | 150 | 310 | 280 (+28) | 1.05 s | 0.50 / 0.45 | melee | 97% |
-| 4 | Sable | Assassin | 640 (+100) | 63 (+6.2) | 150 | 350 | 260 (+26) | 0.68 s | 0.25 / 0.30 | melee | 103% |
-| 5 | Pyra | Nuker | 575 (+90) | 43 (+3.2) | 575 | 320 | 440 (+48) | 0.95 s | 0.40 / 0.45 | 1000 | 100% |
+| 4 | Sable | Assassin | 640 (+100) | 63 (+5.6) | 150 | 350 | 260 (+26) | 0.70 s | 0.25 / 0.30 | melee | 103% |
+| 5 | Pyra | Nuker | 595 (+96) | 43 (+3.2) | 575 | 320 | 440 (+48) | 0.95 s | 0.40 / 0.45 | 1000 | 100% |
 | 6 | Thorne | Warden | 630 (+98) | 52 (+3.8) | 550 | 320 | 400 (+42) | 0.95 s | 0.40 / 0.40 | 950 | 90% |
 | 7 | Grimjaw | Berserker | 780 (+120) | 70 (+6.6) | 155 | 340 | 230 (+22) | 0.80 s | 0.35 / 0.35 | melee | 92% |
 | 8 | Morwen | Hexer | 580 (+87) | 46 (+3.3) | 550 | 315 | 420 (+45) | 0.95 s | 0.45 / 0.40 | 900 | 85% |
-| 9 | Brannoc | Artillery | 640 (+97) | 52 (+4.2) | 575 | 305 | 300 (+32) | 1.00 s | 0.45 / 0.45 | 850 | 90% |
+| 9 | Brannoc | Artillery | 640 (+97) | 52 (+4.2) | 575 | 305 | 330 (+32) | 1.00 s | 0.45 / 0.45 | 850 | 90% |
 <!-- /base-table -->
 
 "Damage taken" is a hidden sturdiness multiplier for the melee frames. Attack point and backswing
@@ -188,7 +188,7 @@ Lasting areas are `inner.zones`, travelling spells `inner.missiles`, delayed str
 - **Look:** slender assassin, dark purple wrapped leathers, long trailing scarf, half mask,
   a curved dagger in each hand, crouched stance. Palette: plum, charcoal, silver blades,
   violet glow on the blades.
-- **Attack:** quick double slash. Range 150. Fast (0.74 s, 0.25 s attack point).
+- **Attack:** quick double slash. Range 150. Fast (0.70 s, 0.25 s attack point).
 - **Q Shadow Step** (70 / 9 s) – blink behind an enemy within 700 and strike it for
   90/140/190/240 + 0.8 AP + 0.6 ATK, then keep attacking it.
 - **W Smoke Veil** (60 / 15 s) – shed slows and turn **invisible** for 3/3.5/4/4.5 s with +25% move
@@ -294,10 +294,10 @@ Smoke Veil to close a gap, Grove Sentinel when sieging, Big Bertha across the ma
 Self-play measurements and the tuning history are in [balance.md](balance.md): a seeded batch
 (`cargo test --release --lib balance_batch -- --ignored --nocapture`, `ECLIPSE_BALANCE_N`
 matches, every lineup played from both sides) reports per-hero win rates, K/D/A, GPM, XPM,
-damage, level timings and per-match pacing. After the 2015-pacing pass every hero wins 47–55% of
-2000 matches (on seeds the tuning used and on fresh ones), the median match lasts about 31
-minutes (p10 25, p90 40), level 6 comes at 6–8 minutes and the first tower falls around 9.
-Towers have 6000 / 10000 health (outer / inner) and cores 22000.
+damage, level timings and per-match pacing. After the post-merge m1 pass every hero wins
+48.0–51.8% of 2000 fresh-seed matches (48.1–51.5% on the tuning seeds), the median match lasts
+36:05 (p10 27:08, p90 44:05), level 6 comes at 6–8 minutes and the first tower falls at 9:13.
+Dawn wins 51.5% on fresh seeds. Towers have 6000 / 10000 health (outer / inner) and cores 22000.
 
 `cargo test --release balance_roster` (400 matches of its own; `ECLIPSE_ROSTER=n` for more) is
 the regression guard: it fails if a hero leaves 35–65%, a side leaves 43–57% or the average match
