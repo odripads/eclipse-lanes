@@ -437,7 +437,7 @@ pub const SHOP_RADIUS: f32 = 700.;
 pub const FOUNTAIN_RADIUS: f32 = 550.;
 /// The fountain burns enemy heroes this close to it. It stops short of the
 /// core's outward face, so a winning team can still take the core.
-pub const FOUNTAIN_BURN_RADIUS: f32 = 360.;
+pub const FOUNTAIN_BURN_RADIUS: f32 = 250.;
 /// Allied creeps and towers can be attacked (denied) below this fraction of their health.
 pub const DENY_FRACTION: f32 = 0.5;
 /// Enemy creeps this close to a hero who attacks one of their heroes switch to that hero...
@@ -970,8 +970,8 @@ pub fn radius(k: Kind) -> f32 {
         Kind::Hero(_) => 28.,
         Kind::Melee => 18.,
         Kind::Ranged => 16.,
-        Kind::Tower => 48.,
-        Kind::Core => 80.,
+        Kind::Tower => 76.,
+        Kind::Core => 160.,
     }
 }
 
@@ -982,16 +982,17 @@ fn body(k: Kind) -> (f32, f32) {
         Kind::Hero(_) => (24., 0.45),
         Kind::Melee => (17., 1.),
         Kind::Ranged => (15., 1.),
-        Kind::Tower => (44., 0.),
-        Kind::Core => (72., 0.),
+        // the forge models' plinths: a tower's octagon, the core's main tier
+        // (its front stairs are left open to walk up to)
+        Kind::Tower => (72., 0.),
+        Kind::Core => (150., 0.),
     }
 }
 /// Largest sum of two body radii.
-const BODY_REACH: f32 = 72. + 24.;
+const BODY_REACH: f32 = 150. + 24.;
 
 pub fn fountain(team: usize) -> Vec2 {
-    let c = vec2(SIZE / 2., SIZE / 2.);
-    BASES[team] - (c - BASES[team]).normalize() * 150.
+    crate::contract::fountain(team)
 }
 
 pub fn lane_pt(team: usize, lane: usize, k: usize) -> Vec2 {
@@ -4456,6 +4457,62 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Each fountain stands on flat, open ground of its own behind its core: a hero
+    /// respawning there is clear of the core's plinth, and the burn ward doesn't
+    /// reach the core's centre.
+    #[test]
+    fn fountains_stand_clear_of_their_cores() {
+        let grid = nav::grid();
+        for team in 0..2 {
+            let f = fountain(team);
+            let core = BASES[team];
+            let gap = f.distance(core) - body(Kind::Core).0 - body(Kind::Hero(0)).0;
+            assert!(gap >= 80., "team {team}: fountain only {gap:.0} clear of the core");
+            assert!(FOUNTAIN_BURN_RADIUS < f.distance(core) && FOUNTAIN_BURN_RADIUS < FOUNTAIN_RADIUS);
+            assert!(grid.walkable(f), "team {team}: fountain in closed ground");
+            let h = crate::layout::elevation_at(core);
+            for k in 0..8 {
+                let q = f + Vec2::from_angle(k as f32 * 0.785) * 100.;
+                let e = crate::layout::elevation_at(q);
+                assert!((e - h).abs() < 1. || e > h, "team {team}: terrace dips to {e:.1} at {q:?}");
+            }
+        }
+        // a hero coming back to life is not pushed out of the core
+        let mut g = quiet(0);
+        g.units[0].hp = 0.;
+        g.units[0].respawn = 0.01;
+        steps(&mut g, 0.2);
+        assert!(g.alive(0) && g.units[0].pos.distance(fountain(0)) < 1.);
+    }
+
+    /// Lane creeps and heroes never stand inside a tower's or core's plinth.
+    #[test]
+    fn nobody_stands_inside_a_plinth() {
+        let mut g = Game::with_seed(0, 7);
+        g.inner.autopilot = true;
+        let mut worst = f32::MAX;
+        for t in 0..30 * 300 {
+            g.step(1. / 30.);
+            if t % 10 != 0 {
+                continue;
+            }
+            for s in STRUCT0..FIRST_MINION {
+                if !g.alive(s) {
+                    continue;
+                }
+                for (i, u) in g.units.iter().enumerate() {
+                    if is_struct(u.kind) || u.hp <= 0. || g.inner.ex[i].owner.is_some() {
+                        continue;
+                    }
+                    let room = u.pos.distance(g.units[s].pos) - body(g.units[s].kind).0 - body(u.kind).0;
+                    worst = worst.min(room);
+                }
+            }
+        }
+        // soft collision lets a crowd press a few units in before it pushes back
+        assert!(worst > -16., "a unit stood {:.0} deep in a plinth", -worst);
     }
 
     #[test]

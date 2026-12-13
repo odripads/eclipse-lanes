@@ -381,13 +381,14 @@ static func shrine(lane: int, node: int, y: float) -> Array:
 
 # ------------------------------------------------------------------ fountain ward
 
-static var _ward_tex: Array = []
+static var _ward_tex := {}
 
 ## Decal textures of the fountain burn ring (albedo, and emission black where transparent):
-## a bright rim, a dashed inner line and rune ticks.
-static func ward_textures() -> Array:
-	if not _ward_tex.is_empty():
-		return _ward_tex
+## a bright rim, a dashed inner line and rune ticks. `cut` (centre and radius as fractions
+## of the ring's radius) clears a disc: the core's plinth, which the ring passes behind.
+static func ward_textures(cut := Vector3.ZERO) -> Array:
+	if _ward_tex.has(cut):
+		return _ward_tex[cut]
 	var n := 384
 	var img := Image.create(n, n, true, Image.FORMAT_RGBA8)
 	var glow := Image.create(n, n, true, Image.FORMAT_RGBA8)
@@ -405,17 +406,21 @@ static func ward_textures() -> Array:
 			a = maxf(a, (1.0 - smoothstep(0.55, 0.7, dd)) * 0.9)
 			# a faint wash inside the rim
 			a = maxf(a, smoothstep(0.7, 0.955, r) * float(r < 0.955) * 0.12)
+			if cut.z > 0.0:
+				a *= smoothstep(cut.z, cut.z + 0.06, d.distance_to(Vector2(cut.x, cut.y)))
 			img.set_pixel(x, y, Color(1, 1, 1, a))
 			glow.set_pixel(x, y, Color(a, a, a, a))
 	img.generate_mipmaps()
 	glow.generate_mipmaps()
-	_ward_tex = [ImageTexture.create_from_image(img), ImageTexture.create_from_image(glow)]
-	return _ward_tex
+	_ward_tex[cut] = [ImageTexture.create_from_image(img), ImageTexture.create_from_image(glow)]
+	return _ward_tex[cut]
 
-## The fountain's burn ring (radius in metres) as a glowing decal in the team colour.
-static func ward(radius: float, color: Color) -> Decal:
+## The fountain's burn ring (radius in metres) as a glowing decal in the team colour. The
+## ring is left out over the disc at `cut_at` (metres from the ring's centre, x and z)
+## with radius `cut_r`, where the core stands.
+static func ward(radius: float, color: Color, cut_at := Vector2.ZERO, cut_r := 0.0) -> Decal:
 	var d := Decal.new()
-	var tex := ward_textures()
+	var tex := ward_textures(Vector3(cut_at.x / radius, cut_at.y / radius, cut_r / radius))
 	d.texture_albedo = tex[0]
 	d.texture_emission = tex[1]
 	d.emission_energy = 1.2

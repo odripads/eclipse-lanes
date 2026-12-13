@@ -1,4 +1,4 @@
-use crate::contract::{BASES, LANES, SIZE};
+use crate::contract::{fountain as fountain_at, BASES, LANES, SIZE};
 use macroquad::prelude::*;
 use std::cell::RefCell;
 use std::time::Instant;
@@ -212,6 +212,10 @@ fn elevation(p: Vec2) -> f32 {
     let mut bases = 0.0f32;
     for base in BASES {
         bases = bases.max(46.0 * (1.0 - smoothstep(220.0, 305.0, p.distance(base))));
+    }
+    // each fountain stands on a terrace of its own behind the core
+    for team in 0..2 {
+        bases = bases.max(46.0 * (1.0 - smoothstep(130.0, 210.0, p.distance(fountain_at(team)))));
     }
     let lane_clear = smoothstep(92.0, 150.0, lane_distance(p));
     let river_clear = smoothstep(108.0, 158.0, path_distance(p, &RIVER));
@@ -522,6 +526,9 @@ enum PropKind {
     Shrub,
     Landmark(usize, usize),
 }
+/// No grove prop stands closer than this to a tower: a tower's plinth (body 72)
+/// plus a hero and a tree's reach still leave a lane-wide way round it.
+const TOWER_CLEARING: f32 = 200.0;
 #[derive(Clone, Copy)]
 pub struct Prop {
     pub y: f32,
@@ -554,6 +561,10 @@ impl PropRegistry {
                     || path_distance(p, &RIVER) < 116.0
                     || trail_distance(p) < 54.0
                     || BASES.iter().any(|base| base.distance(p) < 292.0)
+                    // every tower stands in a clearing wide enough to walk round its plinth
+                    || (0..12).any(|k| {
+                        crate::sim::tower_pos(k / 6, k / 2 % 3, k % 2).distance(p) < TOWER_CLEARING
+                    })
                     || (0..LANES.len()).any(|lane| {
                         [1, 3]
                             .iter()
@@ -1462,16 +1473,18 @@ fn fountain(pool: Vec2, team: usize, time: f32) {
 }
 fn base_ground(p: Vec2, team: usize, time: f32) {
     let accent = team_accent(team);
-    let pool = p - (vec2(SIZE * 0.5, SIZE * 0.5) - p).normalize() * 150.0;
+    let pool = fountain_at(team);
     let d = (pool - p).normalize();
+    // a paved walk from the core back to the fountain
+    let walk = pool.distance(p) + 55.0;
     quad(
         (p + pool) * 0.5 + vec2(7.0, 12.0),
         d,
-        205.0,
+        walk,
         132.0,
         rgba(16, 30, 27, 90),
     );
-    quad((p + pool) * 0.5, d, 205.0, 124.0, rgb(102, 108, 92));
+    quad((p + pool) * 0.5, d, walk, 124.0, rgb(102, 108, 92));
     for i in -3..=3 {
         quad(
             (p + pool) * 0.5 + d * (i as f32 * 25.0),

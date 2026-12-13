@@ -2,6 +2,7 @@ extends SceneTree
 ## Fog-of-war screenshots: a seeded autopilot match, snapped at a few moments with the
 ## camera on the player's hero and on the edge of Dawn's sight. Windowed only:
 ##   godot --path godot -s tools/fogshot.gd -- --dir OUT [--seed 7] [--hero 8]
+## or one still of a spot: ... -- --dir OUT --at X,Y [--zoom Z] [--name NAME]
 
 var dir := ""
 
@@ -35,6 +36,22 @@ func _run() -> void:
 	b.input_enabled = false
 	if b.loading:
 		await b.loaded
+	if args.has("at"):
+		# --at X,Y [--zoom Z]: one still of that spot (sim units) a few seconds in
+		var xy := String(args["at"]).split(",")
+		for k in 30 * 3:
+			b.bridge.tick()
+		b.cur = b.bridge.units()
+		b.prev = b.cur
+		b.rig.follow = false
+		var z := float(args.get("zoom", "0.8"))
+		b.rig.zoom = z
+		b.rig.zoom_goal = z
+		b.rig.jump(Vector2(float(xy[0]), float(xy[1])))
+		await _wait(1.5)
+		await _snap(String(args.get("name", "spot")))
+		quit()
+		return
 	for t in [150.0, 420.0]:
 		while b.bridge.time() < t and b.bridge.winner() < 0:
 			b.bridge.tick()

@@ -1,6 +1,14 @@
 use macroquad::prelude::*;
 pub const SIZE: f32 = 4800.;
 pub const BASES: [Vec2; 2] = [vec2(320., 4480.), vec2(4480., 320.)];
+/// How far behind its core, toward its corner, each team's fountain stands: clear
+/// of the core's plinth, on a terrace of its own (`terrain.rs`).
+pub const FOUNTAIN_BACK: f32 = 290.;
+/// Team `team`'s fountain (respawn, shop, healing and the burn ward).
+pub fn fountain(team: usize) -> Vec2 {
+    let c = vec2(SIZE / 2., SIZE / 2.);
+    BASES[team] - (c - BASES[team]).normalize() * FOUNTAIN_BACK
+}
 pub const LANES: [[Vec2; 5]; 3] = [
     [
         BASES[0],
