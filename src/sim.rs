@@ -7185,6 +7185,354 @@ mod tests {
         assert!(g.inner.ex[near].shield < want);
     }
 
+    /// `quiet(hero)` with the player holding `ITEMS[k]`, and its `ACTIVE_ITEMS` slot.
+    fn using(hero: usize, k: usize) -> (Game, usize) {
+        (holding(hero, k), active_slot(k).unwrap())
+    }
+
+    /// A creep of `team` at `pos` that soaks any number of hits (its health is
+    /// set back before each one by the tests).
+    fn dummy(g: &mut Game, team: usize, pos: Vec2) -> usize {
+        let c = creep(g, team, Kind::Melee, pos);
+        g.units[c].max_hp = 10_000.;
+        g.units[c].hp = 10_000.;
+        c
+    }
+
+    #[test]
+    fn every_item_active_waits_out_its_cooldown() {
+        for (slot, &k) in ACTIVE_ITEMS.iter().enumerate() {
+            let name = SHOP[k].0;
+            let mut g = holding(0, k);
+            if stacks(k) {
+                g.units[0].items[k] = 2;
+            }
+            // an enemy hero in reach, for the Scepter to silence
+            let p = g.units[0].pos;
+            g.units[5].pos = p + vec2(300., 0.);
+            assert!(g.use_item(slot, p + vec2(300., 0.)), "{name} refused");
+            assert!(cues(&g).contains(&Cue::ItemUse { src: 0, slot }), "{name}: no cue");
+            assert_eq!(g.item_cooldown(0, slot), ITEM_COOLDOWN[slot], "{name}");
+            let q = g.units[0].pos;
+            assert!(!g.use_item(slot, q), "{name} used twice");
+            advance(&mut g, ITEM_COOLDOWN[slot] - 0.5);
+            assert!(!g.item_ready(0, slot), "{name} ready early");
+            advance(&mut g, 0.7);
+            assert!(g.item_ready(0, slot), "{name} never came back");
+            if stacks(k) {
+                assert_eq!(g.units[0].items[k], 1, "{name}: one charge used");
+                assert_eq!(g.ledger(0).used_worth, SHOP[k].2, "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn dawnchime_censer_heals_allied_heroes_in_reach_only() {
+        let (mut g, slot) = using(0, DAWNCHIME_CENSER);
+        let p = g.units[0].pos;
+        let (r, base, per) = CENSER_HEAL;
+        let (near, far, foe) = (1, 2, 5);
+        g.units[near].pos = p + vec2(r - 100., 0.);
+        g.units[far].pos = p + vec2(r + 200., 0.);
+        g.units[foe].pos = p + vec2(0., 200.);
+        for j in [0, near, far, foe] {
+            g.units[j].hp = 100.;
+        }
+        assert!(g.use_item(slot, p));
+        let heal = base + per * g.units[0].level as f32;
+        for (j, healed) in [(0, true), (near, true), (far, false), (foe, false)] {
+            let want = if healed { 100. + heal } else { 100. };
+            assert!((g.units[j].hp - want).abs() < 0.01, "hero {j}: {}", g.units[j].hp);
+        }
+    }
+
+    #[test]
+    fn stoneshell_blocks_every_hit_and_twinlight_turns_spells_back() {
+        // Cairnstone Mantle: every enemy hit is 40 lower while it lasts
+        let (mut g, slot) = using(0, CAIRNSTONE_MANTLE);
+        let foe = 5;
+        let (block, t) = STONESHELL;
+        let hit = |g: &mut Game, ability: bool| {
+            let hp = g.units[0].hp;
+            g.damage(foe, 0, 120., ability);
+            hp - g.units[0].hp
+        };
+        let plain = hit(&mut g, false);
+        assert!(plain > block + 20.);
+        let p = g.units[0].pos;
+        assert!(g.use_item(slot, p));
+        assert!((hit(&mut g, false) - (plain - block)).abs() < 0.01);
+        advance(&mut g, t + 0.2);
+        assert!((hit(&mut g, false) - plain).abs() < 0.01, "the block outlasted {t} s");
+        // Twinlight Mirror: an enemy hero's spell hurts less and part of it rebounds
+        let (mut g, slot) = using(0, TWINLIGHT_MIRROR);
+        let (secs, cut, _) = TWINLIGHT;
+        let plain = hit(&mut g, true);
+        let p = g.units[0].pos;
+        assert!(g.use_item(slot, p));
+        let foe_hp = g.units[foe].hp;
+        let taken = hit(&mut g, true);
+        assert!((taken - plain * (1. - cut)).abs() < 0.01, "took {taken} of {plain}");
+        assert!(g.units[foe].hp < foe_hp, "nothing rebounded");
+        // a creep's hit is no spell: it doesn't rebound
+        let c = dummy(&mut g, 1, p + vec2(60., 0.));
+        let hp = g.units[c].hp;
+        g.damage(c, 0, 50., false);
+        assert_eq!(g.units[c].hp, hp);
+        advance(&mut g, secs + 0.2);
+        assert!((hit(&mut g, true) - plain).abs() < 0.01, "the mirror outlasted {secs} s");
+    }
+
+    #[test]
+    fn hushfall_silences_the_enemy_hero_nearest_the_aim_in_reach() {
+        let (mut g, slot) = using(0, HUSHFALL_SCEPTER);
+        let p = g.units[0].pos;
+        let (r, t) = HUSH;
+        // nobody in reach: nothing happens and the Scepter stays ready
+        g.units[5].pos = p + vec2(r + 150., 0.);
+        assert!(!g.use_item(slot, p + vec2(r + 150., 0.)));
+        assert!(g.item_ready(0, slot));
+        // two in reach: the one nearer the aim
+        g.units[5].pos = p + vec2(300., 0.);
+        g.units[6].pos = p + vec2(-300., 0.);
+        assert!(g.use_item(slot, p + vec2(-350., 0.)));
+        assert!((g.inner.ex[6].silence - t).abs() < 0.01);
+        assert_eq!(g.inner.ex[5].silence, 0.);
+    }
+
+    #[test]
+    fn frostveil_halo_hurts_and_slows_enemies_in_its_ring_only() {
+        let (mut g, slot) = using(0, FROSTVEIL_HALO);
+        let p = g.units[0].pos;
+        let (r, _, _, pct, t) = FROST_RING;
+        let (near, far, ally) = (5, 6, 1);
+        g.units[near].pos = p + vec2(r - 150., 0.);
+        g.units[far].pos = p + vec2(r + 150., 0.);
+        g.units[ally].pos = p + vec2(0., 200.);
+        let c = creep(&mut g, 1, Kind::Melee, p + vec2(0., 100. - r));
+        let tower = tower_index(1, 0, 0);
+        let hp: Vec<f32> = g.units.iter().map(|u| u.hp).collect();
+        assert!(g.use_item(slot, p));
+        for j in [near, c] {
+            assert!(g.units[j].hp < hp[j], "unit {j} unhurt");
+            let e = &g.inner.ex[j];
+            assert!((e.slow - t).abs() < 0.01 && (e.slow_pct - pct).abs() < 0.01, "unit {j} not slowed");
+        }
+        for j in [0, ally, far, tower] {
+            assert_eq!(g.units[j].hp, hp[j], "unit {j} hurt");
+            assert_eq!(g.inner.ex[j].slow, 0., "unit {j} slowed");
+        }
+    }
+
+    #[test]
+    fn bloodmoon_trades_health_for_damage_and_lifesteal_until_toggled_off() {
+        let (mut g, slot) = using(1, BLOODMOON_FANG);
+        let p = g.units[0].pos;
+        let c = dummy(&mut g, 1, p + vec2(80., 0.));
+        let id = g.units[0].id;
+        // lifesteal per point of damage dealt, with and without the Blood Moon
+        let steal = |g: &mut Game| {
+            g.units[0].hp = 200.;
+            g.units[c].hp = 10_000.;
+            g.land(0, id, c, 100.);
+            (g.units[0].hp - 200.) / (10_000. - g.units[c].hp)
+        };
+        let plain = steal(&mut g);
+        assert!((plain - ITEMS[BLOODMOON_FANG].stats.lifesteal).abs() < 0.01, "{plain}");
+        let dmg = g.attack_damage(0);
+        assert!(g.use_item(slot, p));
+        assert!(g.inner.ex[0].blood);
+        assert_eq!(g.attack_damage(0), dmg + BLOOD_MOON.0);
+        assert!((steal(&mut g) - plain - BLOOD_MOON.1).abs() < 0.01);
+        // it drains health, never below 1
+        g.units[0].hp = g.units[0].max_hp;
+        let hp = g.units[0].hp;
+        advance(&mut g, 2.);
+        assert!(g.units[0].hp < hp - 20., "no drain: {hp} -> {}", g.units[0].hp);
+        g.units[0].hp = 5.;
+        advance(&mut g, 2.);
+        assert!(g.units[0].hp >= 1., "{}", g.units[0].hp);
+        // toggled off: back to normal
+        assert!(g.use_item(slot, p));
+        assert!(!g.inner.ex[0].blood);
+        assert_eq!(g.attack_damage(0), dmg);
+    }
+
+    #[test]
+    fn flask_and_tea_restore_over_time_until_an_enemy_hero_or_tower_hits() {
+        // a twin without the item shows what regeneration alone gives
+        let (mut g, slot) = using(0, DAWNMILK_FLASK);
+        g.units[0].items[DAWNMILK_FLASK] = 2;
+        let mut twin = quiet(0);
+        g.units[0].hp = 200.;
+        twin.units[0].hp = 200.;
+        let p = g.units[0].pos;
+        assert!(g.use_item(slot, p));
+        assert_eq!(g.units[0].items[DAWNMILK_FLASK], 1, "a charge used");
+        advance(&mut g, 4.);
+        advance(&mut twin, 4.);
+        let (total, secs) = FLASK;
+        let gained = g.units[0].hp - twin.units[0].hp;
+        assert!((gained - total * 4. / secs).abs() < 2., "gained {gained}");
+        // a creep's hit leaves it running; an enemy hero's ends it
+        let c = dummy(&mut g, 1, p + vec2(60., 0.));
+        g.damage(c, 0, 20., false);
+        assert!(g.inner.ex[0].flask > 0., "a creep broke the flask");
+        g.damage(5, 0, 20., false);
+        assert_eq!(g.inner.ex[0].flask, 0.);
+        // Duskberry Tea: mana the same way; a tower's shot ends it
+        let (mut g, slot) = using(0, DUSKBERRY_TEA);
+        let mut twin = quiet(0);
+        g.units[0].mana = 0.;
+        twin.units[0].mana = 0.;
+        assert!(g.use_item(slot, p));
+        assert_eq!(g.units[0].items[DUSKBERRY_TEA], 0, "the last charge went");
+        advance(&mut g, 10.);
+        advance(&mut twin, 10.);
+        let (total, secs) = TEA;
+        let gained = g.units[0].mana - twin.units[0].mana;
+        assert!((gained - total * 10. / secs).abs() < 2., "gained {gained}");
+        g.damage(tower_index(1, 0, 0), 0, 20., false);
+        assert_eq!(g.inner.ex[0].tea, 0.);
+    }
+
+    #[test]
+    fn sunflare_powder_shows_and_slows_invisible_enemies_near() {
+        let (mut g, slot) = using(0, SUNFLARE_POWDER);
+        let p = g.units[0].pos;
+        let (r, t, pct) = POWDER;
+        let (near, far) = (5, 6);
+        g.units[near].pos = p + vec2(500., 0.);
+        g.units[far].pos = p + vec2(0., r + 200.);
+        for j in [near, far] {
+            g.inner.ex[j].invis = 30.;
+        }
+        g.update_sight();
+        assert!(g.hidden(near, 0));
+        assert!(g.use_item(slot, p));
+        g.update_sight();
+        assert!(!g.hidden(near, 0), "the dust showed nothing");
+        let e = &g.inner.ex[near];
+        assert!((e.dusted - t).abs() < 0.01 && (e.slow_pct - pct).abs() < 0.01);
+        assert_eq!(g.inner.ex[far].dusted, 0.);
+        assert_eq!(g.inner.ex[far].slow, 0.);
+        // the dust wears off; the invisibility doesn't (the player, stunned,
+        // doesn't shoot the shown hero down meanwhile)
+        g.inner.ex[0].stun = t + 1.;
+        advance(&mut g, t + 0.5);
+        g.update_sight();
+        assert!(g.hidden(near, 0));
+    }
+
+    #[test]
+    fn crits_and_bashes_land_at_their_rates_and_bashes_wait_their_lockout() {
+        let rate = |n: usize, of: usize| n as f32 / of as f32;
+        // Dawnsplitter: one attack in five lands for double
+        let mut g = holding(0, DAWNSPLITTER);
+        let p = g.units[0].pos;
+        let c = dummy(&mut g, 1, p + vec2(300., 0.));
+        let (chance, mult) = ITEMS[DAWNSPLITTER].passive.crit;
+        let mut crits = 0;
+        for _ in 0..2000 {
+            let (d, stun) = g.attack_passives(0, c, 100.);
+            assert_eq!(stun, 0.);
+            if d > 100. {
+                assert_eq!(d, 100. * mult);
+                crits += 1;
+            }
+        }
+        assert!((rate(crits, 2000) - chance).abs() < 0.04, "crit {crits} of 2000");
+        assert!(cues(&g).iter().any(|c| matches!(c, Cue::Crit { src: 0, .. })));
+        // Stonefall Maul: melee attacks bash one in five (ranged one in ten)
+        for (hero, melee) in [(1, true), (0, false)] {
+            let mut g = holding(hero, STONEFALL_MAUL);
+            assert_eq!(attack_profile(g.units[0].kind).2 <= 0., melee);
+            let p = g.units[0].pos;
+            let c = dummy(&mut g, 1, p + vec2(100., 0.));
+            let (m, r, secs, bonus) = ITEMS[STONEFALL_MAUL].passive.bash;
+            let mut bashes = 0;
+            for _ in 0..2000 {
+                g.inner.ex[0].bash_cd = 0.;
+                let (d, stun) = g.attack_passives(0, c, 100.);
+                if stun > 0. {
+                    assert_eq!((d, stun), (100. + bonus, secs));
+                    bashes += 1;
+                }
+            }
+            let want = if melee { m } else { r };
+            assert!((rate(bashes, 2000) - want).abs() < 0.04, "hero {hero}: {bashes} bashes");
+            // after a bash, none until the lockout runs out
+            g.inner.ex[0].bash_cd = 0.;
+            while g.attack_passives(0, c, 100.).1 == 0. {}
+            assert_eq!(g.inner.ex[0].bash_cd, BASH_LOCKOUT);
+            assert!((0..200).all(|_| g.attack_passives(0, c, 100.).1 == 0.));
+            // never a structure
+            g.inner.ex[0].bash_cd = 0.;
+            let tower = tower_index(1, 0, 0);
+            assert!((0..200).all(|_| g.attack_passives(0, tower, 100.).1 == 0.));
+        }
+        // a landed bash stuns
+        let mut g = holding(1, STONEFALL_MAUL);
+        let p = g.units[0].pos;
+        let c = dummy(&mut g, 1, p + vec2(80., 0.));
+        let id = g.units[0].id;
+        while g.inner.ex[c].stun <= 0. {
+            g.inner.ex[0].bash_cd = 0.;
+            g.units[c].hp = 10_000.;
+            g.land(0, id, c, 100.);
+        }
+        assert!(cues(&g).contains(&Cue::Bash { src: 0, tgt: c }));
+    }
+
+    #[test]
+    fn cleave_splashes_melee_attacks_onto_enemies_round_the_target() {
+        let (frac, r) = ITEMS[BRIGHTIRON_CLEAVER].passive.cleave;
+        for (hero, melee) in [(1, true), (0, false)] {
+            let mut g = holding(hero, BRIGHTIRON_CLEAVER);
+            let p = g.units[0].pos;
+            let tgt = dummy(&mut g, 1, p + vec2(100., 0.));
+            let tp = g.units[tgt].pos;
+            let near = [
+                dummy(&mut g, 1, tp + vec2(r - 60., 0.)),
+                dummy(&mut g, 1, tp + vec2(0., 60. - r)),
+            ];
+            let far = dummy(&mut g, 1, tp + vec2(r + 120., 0.));
+            let ally = dummy(&mut g, 0, tp + vec2(0., 80.));
+            let hp: Vec<f32> = g.units.iter().map(|u| u.hp).collect();
+            let id = g.units[0].id;
+            g.land(0, id, tgt, 100.);
+            let lost = |j: usize| hp[j] - g.units[j].hp;
+            let main = lost(tgt);
+            assert!(main > 0.);
+            for j in near {
+                let want = if melee { main * frac } else { 0. };
+                assert!((lost(j) - want).abs() < 0.01, "hero {hero}: unit {j} lost {}", lost(j));
+            }
+            assert_eq!((lost(far), lost(ally)), (0., 0.), "hero {hero}");
+        }
+    }
+
+    #[test]
+    fn evasion_dodges_its_share_and_a_true_strike_never_misses() {
+        let mut g = quiet(0);
+        let foe = 5;
+        g.units[foe].items[WRAITHSILK_CLOAK] = 1;
+        g.recompute(foe);
+        let ev = g.evasion(foe);
+        assert!((ev - ITEMS[WRAITHSILK_CLOAK].stats.evasion).abs() < 1e-6);
+        let misses = (0..4000).filter(|_| g.attack_misses(0, foe)).count();
+        assert!((misses as f32 / 4000. - ev).abs() < 0.03, "missed {misses} of 4000");
+        // a miss lands nothing and the clients see it
+        let (hp, id) = (g.units[foe].hp, g.units[0].id);
+        g.miss(0, id, foe);
+        assert_eq!(g.units[foe].hp, hp);
+        assert!(cues(&g).contains(&Cue::Miss { src: 0, tgt: foe }));
+        // the Horizon Glaive's true strike
+        g.units[0].items[HORIZON_GLAIVE] = 1;
+        g.recompute(0);
+        assert!((0..1000).all(|_| !g.attack_misses(0, foe)));
+    }
+
     // ------------------------------------------------------- shops, stash and courier
 
     #[test]
@@ -7302,6 +7650,155 @@ mod tests {
         assert_eq!(g.units[0].items[WRAITHSILK_CLOAK], 1, "never formed");
         assert_eq!(g.purse(0).recipes[WRAITHSILK_CLOAK], 0);
         assert_eq!(g.units[0].items[PENUMBRA_SILK] + g.units[0].items[GALEFEATHER_SASH], 0);
+    }
+
+    #[test]
+    fn buying_the_last_part_of_the_goal_completes_it_even_in_the_stash() {
+        let mut g = quiet(0);
+        g.units[0].gold = 10_000;
+        assert!(!g.set_goal(Some(EMBER_BLADE)), "a basic item is no goal");
+        assert!(g.set_goal(Some(BLOODMOON_FANG)));
+        // quick-buy walks the tree part by part, into the stash away from a shop
+        let mut bought = vec![];
+        while g.purse(0).goal.is_some() {
+            let next = g.quick_buy_next(0).unwrap();
+            assert!(g.quick_buy(), "quick-buy of {} refused", SHOP[next].0);
+            bought.push(next);
+            assert!(bought.len() < 6, "{bought:?}");
+        }
+        assert_eq!(bought, [THIRST_FANG, EMBER_BLADE, CAIRN_BELT]);
+        // the last part paid both recipes: the Saber formed, then the Fang
+        assert_eq!(g.purse(0).stash[BLOODMOON_FANG], 1);
+        assert_eq!(slots_used(&g.purse(0).stash), 1);
+        assert_eq!(g.purse(0).recipes, [0; ITEM_KINDS]);
+        assert_eq!(g.quick_buy_next(0), None);
+        assert!(!g.quick_buy(), "a second Fang started");
+        assert_eq!(g.ledger(0).spent, SHOP[BLOODMOON_FANG].2);
+        assert_eq!(g.units[0].gold, 10_000 - SHOP[BLOODMOON_FANG].2);
+        // a recipe paid by hand sells back for half
+        assert!(g.buy_recipe(GLOAMFANG_SABER));
+        let gold = g.units[0].gold;
+        assert!(g.sell_recipe(GLOAMFANG_SABER));
+        assert_eq!(g.units[0].gold, gold + ITEMS[GLOAMFANG_SABER].cost / 2);
+    }
+
+    #[test]
+    fn the_courier_brings_the_stash_out_and_a_trip_home_empties_it() {
+        let mut g = quiet(0);
+        g.units[0].gold = 3000;
+        assert!(!g.courier_deliver(), "nothing to send");
+        // away from every shop, purchases wait in the stash
+        assert!(g.buy(EMBER_BLADE) && g.buy(DAWNMILK_FLASK));
+        assert_eq!(g.held(0), 0);
+        assert_eq!(slots_used(&g.purse(0).stash), 2);
+        assert!(g.courier_deliver());
+        let c = g.courier(0).unit;
+        let start = g.time;
+        while g.units[0].items[EMBER_BLADE] == 0 && g.time - start < 90. {
+            g.step(1. / 30.);
+        }
+        assert_eq!(g.units[0].items[EMBER_BLADE], 1, "courier at {:?}: {:?}", g.units[c].pos, g.courier(0).errand);
+        assert_eq!(g.units[0].items[DAWNMILK_FLASK], 1);
+        assert!(g.units[c].pos.distance(g.units[0].pos) <= COURIER_REACH + 5.);
+        assert_eq!(slots_used(&g.purse(0).stash), 0);
+        assert!(cues(&g).contains(&Cue::Delivered { unit: 0 }));
+        assert_eq!(g.courier(0).deliveries, 1);
+        assert_eq!(g.courier(0).errand, Errand::Return);
+        // then it walks home and waits there
+        let start = g.time;
+        while g.courier(0).errand != Errand::Idle && g.time - start < 90. {
+            g.step(1. / 30.);
+        }
+        assert_eq!(g.courier(0).errand, Errand::Idle);
+        assert!(g.units[c].pos.distance(courier_home(0)) <= 40.);
+        // called home mid-way, it puts the load back in the stash
+        assert!(g.buy(BASTION_PLATE));
+        assert!(g.courier_deliver());
+        advance(&mut g, 4.);
+        assert_eq!(g.courier(0).errand, Errand::Deliver(0));
+        assert_eq!(g.courier(0).carry[BASTION_PLATE], 1);
+        assert_eq!(g.owned(0, BASTION_PLATE), 1, "carried items are still owned");
+        assert!(g.courier_return());
+        let start = g.time;
+        while g.courier(0).errand != Errand::Idle && g.time - start < 90. {
+            g.step(1. / 30.);
+        }
+        assert_eq!(g.purse(0).stash[BASTION_PLATE], 1);
+        // a trip home empties the stash into the inventory
+        g.units[0].pos = fountain(0);
+        g.step(1. / 30.);
+        assert_eq!(g.units[0].items[BASTION_PLATE], 1);
+        assert_eq!(slots_used(&g.purse(0).stash), 0);
+    }
+
+    #[test]
+    fn a_slain_courier_returns_its_load_pays_its_killer_and_comes_back() {
+        let mut g = quiet(0);
+        g.units[0].gold = 3000;
+        assert!(g.buy(EMBER_BLADE) && g.courier_deliver());
+        advance(&mut g, 4.);
+        let c = g.courier(0).unit;
+        assert_eq!(g.courier(0).carry[EMBER_BLADE], 1);
+        let worth = g.worth(0);
+        let killer = 5;
+        let gold = g.units[killer].gold;
+        g.damage(killer, c, 1e6, false);
+        assert!(!g.alive(c));
+        assert_eq!(g.purse(0).stash[EMBER_BLADE], 1, "the load went back to the stash");
+        assert_eq!(g.worth(0), worth);
+        assert_eq!(g.units[killer].gold, gold + COURIER_BOUNTY);
+        assert!(cues(&g).contains(&Cue::Bounty { src: killer, gold: COURIER_BOUNTY }));
+        assert_eq!(g.courier(0).deaths, 1);
+        // an order while it is dead waits for it to come back
+        assert!(g.courier_deliver());
+        advance(&mut g, COURIER_RESPAWN - 1.);
+        assert!(!g.alive(c), "back early");
+        advance(&mut g, 1.5);
+        assert!(g.alive(c));
+        assert_eq!(g.units[c].hp, COURIER_HP);
+        assert!(g.units[c].pos.distance(courier_home(0)) < 300.);
+        let start = g.time;
+        while g.units[0].items[EMBER_BLADE] == 0 && g.time - start < 90. {
+            g.step(1. / 30.);
+        }
+        assert_eq!(g.units[0].items[EMBER_BLADE], 1, "never delivered");
+    }
+
+    #[test]
+    fn every_heros_gold_and_items_balance_its_ledger_through_a_bot_match() {
+        /// Both balances of `Ledger` for every hero, and the slot limits.
+        fn books(g: &Game) {
+            for i in 0..10 {
+                let l = g.ledger(i);
+                let books = l.earned as i64 + l.refunded as i64 - l.spent as i64 - l.lost as i64 - l.buyback as i64;
+                assert_eq!(g.units[i].gold as i64, books, "hero {i} at {:.0} s: {l:?}", g.time);
+                let kept = l.spent as i64 - l.sold_worth as i64 - l.used_worth as i64;
+                assert_eq!(g.worth(i) as i64, kept, "hero {i} at {:.0} s: {l:?}", g.time);
+                assert!(g.held(i) <= MAX_ITEMS && slots_used(&g.purse(i).stash) <= STASH_SLOTS);
+            }
+            for team in 0..2 {
+                let c = g.courier(team);
+                assert!(c.owner.is_some() || slots_used(&c.carry) == 0);
+            }
+        }
+        let mut g = Game::with_seed(3, 17);
+        g.inner.autopilot = true;
+        let mut checks = 0;
+        while g.winner.is_none() && g.time < 1500. {
+            advance(&mut g, 20.);
+            books(&g);
+            checks += 1;
+        }
+        assert!(checks >= 20, "{checks} checks");
+        // a sale keeps the books too
+        let k = (0..ITEM_KINDS).find(|&k| g.units[0].items[k] > 0).unwrap();
+        g.units[0].pos = fountain(0);
+        assert!(g.sell_by(0, k));
+        books(&g);
+        // the books saw every kind of entry
+        let all = |f: fn(&Ledger) -> usize| (0..10).map(|i| f(&g.ledger(i))).sum::<usize>();
+        let seen = [all(|l| l.spent), all(|l| l.sold_worth), all(|l| l.used_worth), all(|l| l.lost)];
+        assert!(seen.iter().all(|&n| n > 0), "spent, sold, used, lost: {seen:?}");
     }
 
     #[test]

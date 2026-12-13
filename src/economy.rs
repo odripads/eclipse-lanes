@@ -411,14 +411,17 @@ impl Game {
         if d.gold > self.units[i].gold {
             return false;
         }
+        let goal = self.inner.purse[i].goal;
+        let had = goal.map_or(0, |g| self.owned(i, g));
         self.units[i].gold -= d.gold;
         self.units[i].items = d.inv;
         let p = &mut self.inner.purse[i];
         p.ledger.spent += d.gold;
         p.stash = d.stash;
         p.recipes = d.recipes;
-        if p.goal == Some(k) {
-            p.goal = None;
+        // the goal bought, or formed from the part just bought: reached
+        if goal.is_some_and(|g| self.owned(i, g) > had) {
+            self.inner.purse[i].goal = None;
         }
         self.after_change(i, true);
         true
@@ -446,6 +449,7 @@ impl Game {
     /// recipes are paid once its parts are together, and slots and stats follow.
     fn after_change(&mut self, i: usize, changed: bool) {
         let held = self.units[i].items;
+        let goal_had = self.inner.purse[i].goal.map_or(0, |g| self.owned(i, g));
         for _ in 0..4 {
             let together = self.shops_in_reach(i) & AT_BASE != 0;
             let p = &mut self.inner.purse[i];
@@ -466,12 +470,13 @@ impl Game {
                     }
                 }
             }
-            if let Some(g) = p.goal {
-                if inv[g] > self.units[i].items[g] {
-                    p.goal = None;
+            self.units[i].items = inv;
+            // the goal formed, in the inventory or the stash: reached
+            if let Some(g) = self.inner.purse[i].goal {
+                if self.owned(i, g) > goal_had {
+                    self.inner.purse[i].goal = None;
                 }
             }
-            self.units[i].items = inv;
             let after = inv.iter().zip(self.inner.purse[i].stash.iter()).map(|(a, b)| a + b).sum::<usize>();
             let paid = self.pay_goal_recipe(i);
             if !paid && after == before {
