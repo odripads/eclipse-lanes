@@ -292,6 +292,9 @@ func _aim_and_hidden_target() -> void:
 			var o := j * st
 			if u[o + Defs.U_HP] <= 0.0 or int(u[o + Defs.U_TEAM]) != 1 or int(u[o + Defs.U_KIND]) > Defs.K_RANGED:
 				continue
+			# a creep in the fog is no target at all (the sim takes only visible enemies)
+			if int(u[o + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0:
+				continue
 			var cp := Vector2(u[o + Defs.U_X], u[o + Defs.U_Y])
 			if me.distance_to(cp) > 690.0:
 				continue
