@@ -45,6 +45,12 @@ extends SceneTree
 ##   items   the active items' shop rows (shop 12-14) sit in the Armory clear of the console
 ##           and buy one copy each; Z/X/C use them with cooldowns in hero_state(); the
 ##           Gloamwell rises on schedule with public cues and the shrine() state the HUD reads
+##   art     the painted key art: all 12 textures load (at once and on worker threads) at
+##           1280x720, imported lossless; the menu keeps the 3D world off and frees the
+##           splashes when a match starts; the loading screen holds and skips as stated
+##           and has 15+ tips that fit on one line; every text drawn straight onto the art
+##           (title, hero select with each of the ten splashes, loading) clears a contrast
+##           floor against the painting and scrims under it
 
 var fails := 0
 
@@ -87,6 +93,7 @@ func _run() -> void:
 	_escapes()
 	_danger_info()
 	_counterplay()
+	await _art()
 	_freeze()
 	print("PROBE done: %d failed" % fails)
 	quit(1 if fails > 0 else 0)
@@ -1999,3 +2006,180 @@ func _counterplay() -> void:
 		"stunned, rooted, silenced and shielded: %d looks (cap %d), stun and root shown, shield bubble left to its strip: %s" % [
 			looks, UnitView.STATUS_MAX, top])
 	ov.free()
+# ------------------------------------------------------------------ art: key art screens
+
+func _art() -> void:
+	_freeze()
+	# every texture loads at once, at 1280x720, imported lossless (never VRAM-compressed)
+	var bad := PackedStringArray()
+	for n in Art.names():
+		var p := Art.path(n)
+		var t: Texture2D = load(p) as Texture2D if ResourceLoader.exists(p) else null
+		var cfg := ConfigFile.new()
+		var mode := -1
+		if cfg.load(p + ".import") == OK:
+			mode = int(cfg.get_value("params", "compress/mode", -1))
+		if t == null or t.get_size() != Vector2(1280, 720) or mode != 0:
+			bad.append("%s (%s, compress mode %d)" % [n, "missing" if t == null else str(t.get_size()), mode])
+	_check("art", bad.is_empty(), "12 textures load at 1280x720 with compress mode 0 (lossless): %s" % [
+		"all of %s" % ", ".join(Art.names()) if bad.is_empty() else ", ".join(bad)])
+	# and on ResourceLoader's worker threads, as the menu asks for them
+	Art.clear()
+	var t0 := Time.get_ticks_msec()
+	for n in Art.names():
+		Art.request(n)
+	var waiting: Array = Array(Art.names())
+	while not waiting.is_empty() and Time.get_ticks_msec() - t0 < 15000:
+		waiting = waiting.filter(func(n): return Art.peek(n) == null)
+		await process_frame
+	var sized := Array(Art.names()).filter(func(n): return Art.peek(n) != null and Art.peek(n).get_size() == Vector2(1280, 720))
+	_check("art", waiting.is_empty() and sized.size() == 12,
+		"threaded loads: %d of 12 ready at 1280x720 after %d ms (still loading: %s)" % [
+			sized.size(), Time.get_ticks_msec() - t0, waiting])
+	# the menu: 3D off behind the art, the splashes freed when a match starts, back after
+	Art.clear()
+	var menu := Menu.new()
+	root.add_child(menu)
+	menu.setup(null, null)
+	var splashes := range(10).map(func(h): return Art.splash(h))
+	var held_menu := Array(Art.held())
+	var off_3d := root.disable_3d
+	menu.activate(false)
+	var held_match := Array(Art.held())
+	var on_3d := not root.disable_3d
+	menu.activate(true)
+	var held_back := Array(Art.held())
+	var all_in := func(held: Array) -> bool: return splashes.all(func(s): return held.has(s))
+	_check("art", all_in.call(held_menu) and off_3d and on_3d and splashes.all(func(s): return not held_match.has(s))
+			and all_in.call(held_back) and menu.screen == Menu.Screen.SELECT and held_match.has(Art.MENU),
+		"menu: 3D off behind it %s, on for the match %s; splashes held in the menu %s, after a match starts %s (menu art kept %s), back at hero select %s" % [
+			off_3d, on_3d, all_in.call(held_menu), splashes.filter(func(s): return held_match.has(s)),
+			held_match.has(Art.MENU), all_in.call(held_back)])
+	# the loading screen: it waits for the load, holds `hold` seconds, and a key ends the hold
+	var ls := LoadingScreen.new()
+	root.add_child(ls)
+	ls.setup(3, true, 2.0)
+	ls.progress = 0.6
+	var steps := func(seconds: float) -> void:
+		for k in int(seconds * 10.0):
+			ls._process(0.1)
+	steps.call(1.0)
+	var mid_load := ls.finished()
+	ls.progress = 1.0
+	steps.call(0.6)
+	var held := ls.finished()
+	steps.call(1.0)
+	var after_hold := ls.finished()
+	var ls2 := LoadingScreen.new()
+	root.add_child(ls2)
+	ls2.setup(3, true, 30.0)
+	ls2.progress = 1.0
+	for k in 15:
+		ls2._process(0.1)
+	var before_key := ls2.finished()
+	var key := InputEventKey.new()
+	key.pressed = true
+	key.physical_keycode = KEY_SPACE
+	ls2._input(key)
+	var quick := LoadingScreen.new()
+	root.add_child(quick)
+	quick.setup(3, true, 0.0)
+	quick.progress = 1.0
+	_check("art", not mid_load and not held and after_hold and not before_key and ls2.finished() and quick.finished(),
+		"loading screen: done mid-load %s, 1.6 s in with a 2 s hold %s, at 2.6 s %s; a 30 s hold %s until a key, then %s; no hold (harness) %s at once" % [
+			mid_load, held, after_hold, before_key, ls2.finished(), quick.finished()])
+	# 15+ tips, each on one line in the band (23 px, between the TIP label and the margin)
+	var long := LoadingScreen.TIPS.filter(func(s): return Ui.width_of(s, 23) > 1920.0 - 240.0 - 64.0)
+	_check("art", LoadingScreen.TIPS.size() >= 15 and long.is_empty(),
+		"%d loading tips, %d too wide for one line %s" % [LoadingScreen.TIPS.size(), long.size(), long])
+	# contrast of every text drawn straight onto the art, against the painting and scrims:
+	# at 16:9 (1920x1080, the layout a 720p or a 1080p window shows) and at 1920x1248 (an
+	# M2 Air's fullscreen, where the canvas grows taller and the art crops differently)
+	var report := []
+	var failed := 0
+	var drawn := true
+	for size: Vector2i in [Vector2i(1920, 1080), Vector2i(1920, 1248)]:
+		var view := SubViewport.new()
+		view.size = size
+		root.add_child(view)
+		var m2 := Menu.new()
+		view.add_child(m2)
+		m2.setup(null, null)
+		var l2 := LoadingScreen.new()
+		view.add_child(l2)
+		l2.setup(3, true, 0.0)
+		var vp := Vector2(size)
+		await process_frame
+		await process_frame
+		var screens := [
+			["title", Art.MENU, m2.said.duplicate(), Menu.title_scrims(vp), [Vector2(0.2, 0.35), Vector2(0.8, 0.65)], [1.01, 1.03]],
+			["loading", Art.LOADING, l2.said.duplicate(), LoadingScreen.scrims(vp), [Vector2(0.5, 0.4)], [1.0, 1.02]]]
+		m2.show_select()
+		for h in 10:
+			m2._select(h)
+			await process_frame
+			await process_frame
+			screens.append(["select %s" % Art.splash(h), Art.splash(h), m2.said.duplicate(), Menu.select_scrims(vp),
+				[Menu.SPLASH_FOCUS], [1.01, 1.03]])
+		var lines := []
+		for sc in screens:
+			var img := Image.new()
+			img.load_jpg_from_buffer(FileAccess.get_file_as_bytes(Art.path(sc[1])))
+			var margin := 99.0
+			var low := ""
+			var below := []
+			for box in sc[2]:
+				var c := 99.0
+				for focus in sc[4]:
+					for zoom in sc[5]:
+						c = minf(c, _contrast(img, vp, zoom, focus, sc[3], box[0], box[1]))
+				var need := 3.0 if int(box[2]) >= 24 else 4.5
+				if c < need:
+					below.append("\"%s\" %.1f:1" % [String(box[4]).left(24), c])
+				if c / need < margin:
+					margin = c / need
+					low = "%.1f:1 (%d px \"%s\")" % [c, int(box[2]), String(box[4]).left(24)]
+			failed += below.size()
+			# title: the name, the tagline and the key hint (its buttons sit on panels)
+			drawn = drawn and (sc[2] as Array).size() >= 3
+			lines.append("%s %d texts, lowest %s%s" % [sc[0], (sc[2] as Array).size(), low,
+				"" if below.is_empty() else ", below the floor: " + ", ".join(below)])
+		report.append("%dx%d: %s" % [size.x, size.y, "; ".join(lines)])
+		m2.activate(false)
+		view.queue_free()
+		await process_frame
+	_check("art", failed == 0 and drawn,
+		"text contrast over the art (WCAG floor 4.5:1, 3:1 from 24 px; 90th-percentile background, outlines ignored): %s" % [
+			" | ".join(report)])
+	for n in [ls, ls2, quick]:
+		n.queue_free()
+	menu.activate(false)
+	menu.queue_free()
+	await process_frame
+	Art.clear()
+
+## Contrast of `col` text against the art under `box` (screen coordinates in a `vp`
+## screen): the painting as `Art.cover` draws it at `zoom` and `focus`, darkened by the
+## screen's `scrims`, its 90th-percentile luminance (the bright patches behind the text).
+func _contrast(img: Image, vp: Vector2, zoom: float, focus: Vector2, scrims: Array, box: Rect2, col: Color) -> float:
+	var src := Art.cover_region(Vector2(img.get_size()), Rect2(Vector2.ZERO, vp), zoom, focus)
+	var lums := PackedFloat32Array()
+	var step := 3.0
+	var y := box.position.y + 1.0
+	while y < box.end.y:
+		var x := box.position.x + 1.0
+		while x < box.end.x:
+			var tp := src.position + Vector2(x, y) / vp * src.size
+			var c := img.get_pixel(clampi(int(tp.x), 0, img.get_width() - 1), clampi(int(tp.y), 0, img.get_height() - 1))
+			for s in scrims:
+				var a := Art.band_alpha(x if int(s[0]) == 0 else y, s[1], s[2], s[4], s[5])
+				c = c.lerp(Color(s[3], 1.0), a)
+			lums.append(c.srgb_to_linear().get_luminance())
+			x += step
+		y += step
+	if lums.is_empty():
+		return 99.0
+	lums.sort()
+	var bg := lums[mini(lums.size() - 1, int(lums.size() * 0.9))]
+	var fg := Color(col, 1.0).srgb_to_linear().get_luminance()
+	return (maxf(bg, fg) + 0.05) / (minf(bg, fg) + 0.05)

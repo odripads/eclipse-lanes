@@ -8,6 +8,7 @@ mod terrain;
 mod art;
 mod fx;
 mod hud;
+mod keyart;
 mod smoke;
 mod sound;
 mod sprites;
@@ -586,14 +587,27 @@ impl Match {
 #[macroquad::main(config)]
 async fn main() {
     let mut ui = Ui::new();
-    // One presented frame with a loading card, then decode every unit atlas so no texture
-    // is created mid-match.
+    // One presented frame with a loading card, then decode every unit atlas and the key
+    // art so no texture is created mid-match.
     clear_background(Color::from_hex(0x0a1720));
     set_camera(&view_camera(Rect::new(0., 0., 1440., 900.)));
-    ui.mid("Entering the Vale…", 720., 450., 34., LIGHT);
+    if let Some(t) = keyart::loading() {
+        let screen = Rect::new(0., 0., 1440., 900.);
+        keyart::cover(&t, screen, vec2(0.5, 0.4), WHITE);
+        keyart::shade(
+            Rect::new(0., 610., 1440., 290.),
+            Color::new(0.01, 0.015, 0.025, 1.),
+            0.,
+            0.9,
+        );
+        ui.mid("Entering the Vale…", 720., 846., 34., LIGHT);
+    } else {
+        ui.mid("Entering the Vale…", 720., 450., 34., LIGHT);
+    }
     next_frame().await;
     sprites::preload();
     hud::preload();
+    ui.art = keyart::KeyArt::load();
     let a = sound::Audio::new().await;
     a.set_scene(sound::Scene::Menu);
     let mut hero = 0usize;

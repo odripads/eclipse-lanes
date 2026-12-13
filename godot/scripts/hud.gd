@@ -146,7 +146,7 @@ func blocks_edge_pan() -> bool:
 # ------------------------------------------------------------------ input
 
 func _input(e: InputEvent) -> void:
-	if battle == null or not battle.input_enabled:
+	if battle == null or not battle.input_enabled or battle.loading:
 		return
 	if e is InputEventMouseMotion and _drag_map:
 		if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
@@ -1549,6 +1549,7 @@ func _modal() -> void:
 	root.draw_rect(Rect2(Vector2.ZERO, _vp), Color(0, 0, 0, 0.58 * a))
 	var cx := _vp.x * 0.5
 	if _end != 0:
+		_results_backdrop(a)
 		var report := Rect2(cx - 520, _vp.y * 0.5 - 424, 1040, 848)
 		Ui.frame(root, report)
 		var title := "Victory" if _end == 1 else "Defeat"
@@ -1583,6 +1584,24 @@ func _modal() -> void:
 	_button(Rect2(cx - 300, r.end.y - 196, 600, 62), "Resume", "btn_resume", true)
 	_button(Rect2(cx - 300, r.end.y - 116, 290, 58), "Restart", "btn_rematch", false)
 	_button(Rect2(cx + 10, r.end.y - 116, 290, 58), "Choose hero", "btn_menu", false)
+
+## Behind the final report, fading in with it: the painted vale (Battle requested it on a
+## worker thread while loading; nothing waits if it isn't there), dimmed, and washed in
+## the winning side's colour from that side's edge (Dawn holds the west, Dusk the east).
+func _results_backdrop(a: float) -> void:
+	var full := Rect2(Vector2.ZERO, _vp)
+	var tex := Art.peek(Art.MENU)
+	if tex:
+		Art.cover(root, tex, full, 1.0, Vector2(0.5, 0.5), Color(0.42, 0.42, 0.46, a))
+	var win := battle.bridge.winner()
+	if win < 0:
+		return
+	var tint := Defs.TEAM[win]
+	if win == 0:
+		Art.band(root, full, 0, 0.0, _vp.x * 0.7, tint, 0.3 * a, 0.0)
+	else:
+		Art.band(root, full, 0, _vp.x * 0.3, _vp.x, tint, 0.0, 0.3 * a)
+	Art.vignette(root, full, 0.7 * a)
 
 func _button(r: Rect2, label: String, key: String, primary: bool, size := 22) -> void:
 	rects[key] = r
