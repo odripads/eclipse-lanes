@@ -96,6 +96,51 @@ pub fn river_distance(p: Vec2) -> f32 {
     path_dist(p, &lay().river)
 }
 
+/// Bends of the drawn river: how far (sim units) its deepest line swings to either side of
+/// the sim's centre line, and the length of one full bend along it.
+const MEANDER: f32 = 44.;
+const MEANDER_LEN: f32 = 980.;
+
+/// Distance from `p` to the drawn river's deepest line: the sim's centre line swung into
+/// gentle bends that die out at the bridges (their decks span a straight channel).
+/// Only the 3D client's ground uses it; the sim's river (open ground everywhere) is the
+/// straight `river_distance` corridor, and `height` keeps the water inside it.
+fn thalweg_distance(p: Vec2) -> f32 {
+    let path = &lay().river;
+    let (mut best, mut along, mut side) = (f32::MAX, 0., 0.);
+    let mut s0 = 0.;
+    for w in path.windows(2) {
+        let d = w[1] - w[0];
+        let len = d.length().max(1e-3);
+        let t = ((p - w[0]).dot(d) / (len * len)).clamp(0., 1.);
+        let dist = p.distance(w[0] + d * t);
+        if dist < best {
+            best = dist;
+            along = s0 + t * len;
+            side = dist * d.perp_dot(p - w[0]).signum();
+        }
+        s0 += len;
+    }
+    let calm = lay()
+        .bridges
+        .iter()
+        .map(|b| smoothstep(220., 560., p.distance(*b)))
+        .fold(1., f32::min);
+    let swing = MEANDER * (along * std::f32::consts::TAU / MEANDER_LEN + 0.7).sin() * calm;
+    (side - swing).abs()
+}
+
+/// How deep the channel is cut at `p`, 0 (banks and beyond) to 1 (the flat bed): the sim's
+/// straight channel, narrowed on the inside of each bend of the drawn river so sand bars
+/// show there; it never reaches past the straight channel, so the drawn water and banks
+/// stay inside the river corridor the sim keeps open.
+fn channel(p: Vec2) -> f32 {
+    let n = fbm(p * 0.005, 2, 21) * 12.;
+    let straight = smoothstep(122., 50., river_distance(p) + n);
+    let bent = smoothstep(122., 50., thalweg_distance(p) + n);
+    straight.min(bent)
+}
+
 fn edge_distance(p: Vec2) -> f32 {
     p.x.min(p.y).min(SIZE - p.x).min(SIZE - p.y)
 }
@@ -150,8 +195,7 @@ fn height(p: Vec2) -> f32 {
     h += bumps * (0.2 + 0.8 * open) * (1. - 0.9 * lane_w);
     h -= lane_w * 0.04;
     // the river channel
-    let channel = smoothstep(122., 50., river_d + fbm(p * 0.005, 2, 21) * 12.);
-    h + (BED - h) * channel
+    h + (BED - h) * channel(p)
 }
 
 /// Splat weights at `p`: lane and trail dirt, river sand, base stone.
@@ -466,10 +510,16 @@ impl MapGen {
                 self.splat[k + 3] = (plaza * 255.) as u8;
                 let meadow = 0.5 + 0.5 * fbm(p * 0.0025, 3, 61);
                 let wet = smoothstep(210., 120., river_distance(p));
+                // the river's deepest line, for the water's depth colour and the bed's shade
+                let deep = if wet > 0. {
+                    (1. - smoothstep(0., 90., thalweg_distance(p))) * channel(p)
+                } else {
+                    0.
+                };
                 self.aux[k] = (shade[j * n + i] * 255.) as u8;
                 self.aux[k + 1] = (meadow * 255.) as u8;
                 self.aux[k + 2] = (wet * 255.) as u8;
-                self.aux[k + 3] = 255;
+                self.aux[k + 3] = (deep * 255.) as u8;
             }
         }
     }
@@ -615,7 +665,7 @@ impl MapGen {
     fn splat_bytes(&self) -> PackedByteArray {
         PackedByteArray::from(self.splat.as_slice())
     }
-    /// RGBA8: forest shade, meadow tint, river wetness, 1.
+    /// RGBA8: forest shade, meadow tint, river wetness, nearness to the river's deepest line.
     #[func]
     fn aux_bytes(&self) -> PackedByteArray {
         PackedByteArray::from(self.aux.as_slice())

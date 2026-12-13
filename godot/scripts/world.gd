@@ -398,6 +398,9 @@ func _build_water() -> void:
 	mat.set_shader_parameter("ripple_a", _noise_texture(256, 0.03, 3, 7, true))
 	mat.set_shader_parameter("ripple_b", _noise_texture(256, 0.05, 2, 11, true))
 	mat.set_shader_parameter("foam_noise", _noise_texture(256, 0.04, 3, 13))
+	mat.set_shader_parameter("aux", terrain_mat.get_shader_parameter("aux"))
+	mat.set_shader_parameter("aux_origin", Vector2(origin_m, origin_m))
+	mat.set_shader_parameter("aux_size", size_m)
 	var clear := mat.duplicate() as ShaderMaterial
 	clear.shader = load("res://shaders/water_clear.gdshader")
 	water_mats = [clear, mat]
