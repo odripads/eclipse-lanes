@@ -2117,6 +2117,9 @@ impl Game {
 
     fn recompute(&mut self, i: usize) {
         let Some(h) = self.hero_kind(i) else { return };
+        if self.units[i].items[BLOODMOON_FANG] == 0 {
+            self.inner.ex[i].blood = false;
+        }
         let b = hero_base(h);
         let u = &mut self.units[i];
         let l = (u.level - 1) as f32;
@@ -3456,8 +3459,22 @@ impl Game {
         // only begins once any channel is over: see `cast` and `cast_by`)
         self.interrupt(i);
         self.reveal(i);
-        // cast down from high ground (at a unit or a point below): seen from below
-        self.reveal_downhill(i, tp, 1 - team);
+        // Cast down at the spell's actual destination, not the raw cursor. A
+        // self-buff has no downhill target to reveal the caster to.
+        let ability = crate::kit::ability(h, slot);
+        let reveal_at = match ability.aim {
+            crate::kit::Aim::SelfCast | crate::kit::Aim::Passive => None,
+            crate::kit::Aim::Dash => Some(landing(pos, p, ability.reach[(rank - 1).min(3)])),
+            crate::kit::Aim::Point if (h, slot) == (10, 3) => Some(landing(pos, p, SKYFALL_RANGE)),
+            crate::kit::Aim::Point => Some(reach(cast_range(h, slot).unwrap_or(ability.range))),
+            crate::kit::Aim::Line | crate::kit::Aim::Cone => Some(pos + dir * ability.range),
+            crate::kit::Aim::Unit | crate::kit::Aim::Ally => {
+                (target != Some(i) || !ally_self_ok(h, slot)).then_some(tp)
+            }
+        };
+        if let Some(at) = reveal_at {
+            self.reveal_downhill(i, at, 1 - team);
+        }
         match (h, slot) {
             // ---- Veyra
             (0, 0) => {
@@ -4589,15 +4606,10 @@ impl Game {
         self.interrupt(j);
         self.cancel_cast(j);
         self.break_channel(j);
-        self.units[j].pos = to;
-        let rest = self.rest_order(j);
+        self.relocate(j, to, true);
         let e = &mut self.inner.ex[j];
-        e.plan = Plan::default();
         e.slow = 0.;
         e.slow_pct = 0.;
-        if matches!(e.order, Order::Move(_) | Order::Cast { .. }) {
-            e.order = rest;
-        }
         self.fx(from, to, 40., team, 0.4, 21);
         self.fx(to, to, 60., team, 0.6, 5);
         self.cue(to, Cue::SpellImpact { src, slot: 2 });
@@ -5221,7 +5233,11 @@ impl Game {
         }
         let grid = nav::grid();
         for i in 0..self.units.len() {
-            if !self.alive(i) || is_struct(self.units[i].kind) || self.inner.ex[i].aloft > 0. {
+            if !self.alive(i)
+                || is_struct(self.units[i].kind)
+                || self.units[i].kind == Kind::Ward
+                || self.inner.ex[i].aloft > 0.
+            {
                 continue;
             }
             let p = self.units[i].pos;
@@ -8080,6 +8096,20 @@ mod tests {
     }
 
     #[test]
+    fn self_buffs_do_not_reveal_the_caster_downhill() {
+        let (mut g, _) = lab(11);
+        let (foot, top) = ledge_spots();
+        g.units[0].pos = top;
+        assert!(g.fire(0, 3, foot, None));
+        assert_eq!(g.inner.ex[0].revealed, [0.; 2]);
+
+        let (mut g, _) = lab(13);
+        g.units[0].pos = top;
+        assert!(g.fire(0, 1, foot, Some(0)));
+        assert_eq!(g.inner.ex[0].revealed, [0.; 2]);
+    }
+
+    #[test]
     fn attacking_down_from_high_ground_reveals_the_attacker_for_a_moment() {
         let mut g = quiet(0);
         let (foot, top) = ledge_spots();
@@ -9229,6 +9259,19 @@ mod tests {
     }
 
     #[test]
+    fn glass_wall_leaves_planted_watchlights_in_place() {
+        let (mut g, e) = lab(0);
+        let c = dusk_wall(&mut g, e);
+        let ward = g.push(0, Kind::Ward, c);
+        g.units[ward].max_hp = 100.;
+        g.units[ward].hp = 100.;
+
+        g.wall_eject();
+
+        assert_eq!(g.units[ward].pos, c);
+    }
+
+    #[test]
     fn refraction_makes_enemies_take_more_damage() {
         let (mut g, e) = lab(12);
         g.inner.ex[0].ranks[2] = 4;
@@ -9356,6 +9399,28 @@ mod tests {
         g.damage(6, 0, 100., false);
         steps(&mut g, 0.7);
         assert!(g.units[ally].pos.distance(far) < 5., "lifted by a dead bellkeeper");
+    }
+
+    #[test]
+    fn beckon_landing_drops_attack_and_attack_move_orders() {
+        for attack_move in [false, true] {
+            let (mut g, enemy) = lab(13);
+            let ally = 1;
+            let far = g.units[0].pos + vec2(550., 0.);
+            g.units[ally].pos = far;
+            g.inner.ex[ally].order = if attack_move {
+                Order::AttackMove(far)
+            } else {
+                Order::Attack(enemy, g.units[enemy].id)
+            };
+            g.inner.ex[ally].target = Some(g.tag(enemy));
+            let carried = g.tag(ally);
+
+            g.beckon_land(0, carried);
+
+            assert_eq!(g.inner.ex[ally].order, g.rest_order(ally));
+            assert_eq!(g.inner.ex[ally].target, None);
+        }
     }
 
     #[test]
@@ -10702,6 +10767,28 @@ mod tests {
     }
 
     #[test]
+    fn quick_buy_and_auto_combine_keep_active_items_unique() {
+        let mut g = holding(0, CLEARWATER);
+        g.units[0].gold = 5_000;
+        assert!(!g.set_goal(Some(CLEARWATER)), "a second Charm became the goal");
+        assert!(!g.buy_recipe(CLEARWATER), "a second Charm recipe was paid");
+
+        g.inner.purse[0].goal = Some(CLEARWATER);
+        g.inner.purse[0].stash[DEWLEAF_SPRIG] = 1;
+        g.inner.purse[0].stash[CAIRN_BELT] = 1;
+        let gold = g.units[0].gold;
+        assert!(!g.pay_goal_recipe(0), "goal auto-pay bypassed uniqueness");
+        assert_eq!(g.units[0].gold, gold);
+
+        g.inner.purse[0].recipes[CLEARWATER] = 1;
+        g.after_change(0, false);
+        assert_eq!(g.owned(0, CLEARWATER), 1);
+        assert_eq!(g.inner.purse[0].recipes[CLEARWATER], 1);
+        assert_eq!(g.inner.purse[0].stash[DEWLEAF_SPRIG], 1);
+        assert_eq!(g.inner.purse[0].stash[CAIRN_BELT], 1);
+    }
+
+    #[test]
     fn clearwater_charm_washes_off_disables_then_waits_out_its_cooldown() {
         let mut g = holding(0, CLEARWATER);
         let p = g.units[0].pos;
@@ -11161,6 +11248,17 @@ mod tests {
         assert!(g.use_item(slot, p));
         assert!(!g.inner.ex[0].blood);
         assert_eq!(g.attack_damage(0), dmg);
+
+        g.inner.ex[0].item_cd[slot] = 0.;
+        assert!(g.use_item(slot, p));
+        g.units[0].pos = fountain(0);
+        assert!(g.sell(BLOODMOON_FANG));
+        assert!(!g.inner.ex[0].blood, "the sold Fang kept its toggle");
+        assert_eq!(g.attack_damage(0), g.units[0].damage);
+        let hp = g.units[0].hp;
+        g.tick_item_effects(0, 2.);
+        assert_eq!(g.units[0].hp, hp, "the sold Fang kept draining health");
+        assert!(steal(&mut g).abs() < 0.001, "the sold Fang kept its toggle lifesteal");
     }
 
     #[test]
@@ -11490,6 +11588,56 @@ mod tests {
         let gold = g.units[0].gold;
         assert!(g.sell_recipe(GLOAMFANG_SABER));
         assert_eq!(g.units[0].gold, gold + ITEMS[GLOAMFANG_SABER].cost / 2);
+    }
+
+    #[test]
+    fn quick_buy_counts_courier_cargo_without_buying_it_twice() {
+        let mut g = quiet(0);
+        g.units[0].gold = 10_000;
+        assert!(g.set_goal(Some(GALEBORNE_GREAVES)));
+        assert!(g.buy(SWIFT_BOOTS));
+        assert!(g.courier_deliver());
+        advance(&mut g, 4.);
+        assert_eq!(g.courier(0).carry[SWIFT_BOOTS], 1);
+        assert!(g.buy(BASTION_PLATE));
+        assert_eq!(g.quick_buy_next(0), Some(GALEBORNE_GREAVES));
+        assert_eq!(g.price_now(0, GALEBORNE_GREAVES), Some(ITEMS[GALEBORNE_GREAVES].cost));
+
+        let gold = g.units[0].gold;
+        assert!(g.quick_buy());
+        assert_eq!(gold - g.units[0].gold, ITEMS[GALEBORNE_GREAVES].cost);
+        assert_eq!(g.courier(0).carry[SWIFT_BOOTS], 1);
+        assert_eq!(g.purse(0).stash[SWIFT_BOOTS], 0);
+        assert_eq!(g.owned(0, SWIFT_BOOTS), 1);
+        assert_eq!(g.purse(0).recipes[GALEBORNE_GREAVES], 1);
+    }
+
+    #[test]
+    fn courier_combines_a_prepaid_recipe_into_a_full_inventory() {
+        let mut g = quiet(0);
+        g.units[0].items[SWIFT_BOOTS] = 1;
+        g.units[0].items[EMBER_BLADE] = 5;
+        g.inner.purse[0].recipes[GALEBORNE_GREAVES] = 1;
+        {
+            let c = &mut g.inner.couriers[0];
+            c.owner = Some(0);
+            c.carry[BASTION_PLATE] = 1;
+        }
+        assert_eq!(g.held(0), MAX_ITEMS);
+
+        g.hand_over(0, 0);
+
+        assert_eq!(g.units[0].items[GALEBORNE_GREAVES], 1);
+        assert_eq!(g.units[0].items[SWIFT_BOOTS], 0);
+        assert_eq!(g.purse(0).recipes[GALEBORNE_GREAVES], 0);
+        assert_eq!(g.courier(0).carry[BASTION_PLATE], 0);
+        assert_eq!(g.held(0), MAX_ITEMS);
+
+        g.units[0].items = [0; ITEM_KINDS];
+        g.units[0].items[EMBER_BLADE] = MAX_ITEMS;
+        g.inner.purse[0].stash[BASTION_PLATE] = 1;
+        assert!(!g.courier_deliver(), "an undeliverable order was queued again");
+        assert!(g.courier(0).queue.is_empty());
     }
 
     #[test]

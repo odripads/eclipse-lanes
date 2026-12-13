@@ -176,11 +176,10 @@ impl SimBridge {
             let mut hero = -1.;
             let mut slot = -1.;
             let mut src = -1.;
-            if (1..=4).contains(&e.kind) {
-                if let Some(&(_, s, sl, _)) = casts
-                    .iter()
-                    .find(|(p, _, sl, cast)| *cast && *sl + 1 == e.kind && p.distance(e.from) < 1.)
-                {
+            if e.team < 2 && (1..=4).contains(&e.kind) {
+                if let Some(&(_, s, sl, _)) = casts.iter().find(|(p, s, sl, cast)| {
+                    *cast && *sl + 1 == e.kind && p.distance(e.from) < 1. && g.units[*s].team == e.team
+                }) {
                     hero = hero_of(s);
                     slot = sl as f32;
                     src = s as f32;
@@ -189,16 +188,22 @@ impl SimBridge {
                     slot = 3.;
                     hero = -2.;
                 }
-            } else if e.kind == 5 {
+            } else if e.team < 2 && e.kind == 5 {
                 // heal sparks are spawned by the same cast
-                if let Some(&(_, s, sl, _)) = casts.iter().find(|(_, _, sl, c)| *c && *sl == 1) {
+                if let Some(&(_, s, sl, _)) = casts
+                    .iter()
+                    .find(|(_, s, sl, c)| *c && *sl == 1 && g.units[*s].team == e.team)
+                {
                     hero = hero_of(s);
                     slot = sl as f32;
                     src = s as f32;
                 }
-            } else if e.kind >= 7 {
-                // the cast or landing nearest either end of the effect
-                let near = casts.iter().min_by(|a, b| {
+            } else if e.team < 2 && e.kind >= 7 {
+                // the same-side cast or landing nearest either end of the effect
+                let near = casts
+                    .iter()
+                    .filter(|(_, s, _, _)| g.units[*s].team == e.team)
+                    .min_by(|a, b| {
                     let da = a.0.distance(e.from).min(a.0.distance(e.to));
                     let db = b.0.distance(e.from).min(b.0.distance(e.to));
                     da.total_cmp(&db)
@@ -1355,7 +1360,9 @@ impl SimBridge {
         d.set("cdr", cdr);
         d.set(
             "lifesteal",
-            it.lifesteal + if e.frenzy > 0. { e.lifesteal } else { 0. },
+            it.lifesteal
+                + if e.frenzy > 0. { e.lifesteal } else { 0. }
+                + if e.blood { sim::BLOOD_MOON.1 } else { 0. },
         );
         d.set("attack_speed", Self::attack_speed(g, i));
         d.set("armor", it.armor + if e.armor_t > 0. { e.armor } else { 0. });
