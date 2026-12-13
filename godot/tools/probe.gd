@@ -616,6 +616,27 @@ func _select() -> void:
 # ------------------------------------------------------------------ 5: camera framing
 
 func _camera() -> void:
+	var chest := Vector3(0, 1, 0)
+	var eye := Vector3(0, 26, 18)
+	_check("camera", UnitView.tower_occludes(Vector3(0, 0, 2), 7, chest, eye)
+		and not UnitView.tower_occludes(Vector3(4, 0, 2), 7, chest, eye)
+		and not UnitView.tower_occludes(Vector3(0, 0, -2), 7, chest, eye),
+		"only a tower between the camera and the local hero fades")
+	var battle := Battle.new()
+	battle.bridge.new_match(9, false, 7)
+	battle.cur = battle.bridge.units()
+	var bars := Overlay.new()
+	bars.setup(battle)
+	bars._boss_box = Rect2(885, 400, 150, 30)
+	bars._hero_i.append(0)
+	bars._hero_anchor.append(Vector2(960, 435))
+	bars._hero_tag.append(-1)
+	bars._hero_chan.append(0)
+	bars._layout_heroes(1.0, Vector2(1920, 1080))
+	_check("camera", bars._hero_box[0].end.y < bars._boss_box.position.y,
+		"Brannoc's plate clears Tharvok's name and bar")
+	bars.free()
+	battle.free()
 	for size: Vector2i in [Vector2i(1920, 1080), Vector2i(1920, 1200)]:
 		var view := SubViewport.new()
 		view.size = size
@@ -656,6 +677,20 @@ func _camera() -> void:
 				print("PROBE camera info  " + line)
 			else:
 				_check("camera", worst > 0.0, line)
+		var rig := CameraRig.new()
+		view.add_child(rig)
+		rig.cam = cam
+		rig.focus = Vector2(2400, 2400)
+		cam.global_transform = CameraRig.view_at(Defs.w(2400, 2400), 1.0)
+		var fx := Fx.new()
+		fx.cam_rig = rig
+		fx._shake(Defs.w(100, 100), 0.28)
+		fx._shake(Defs.w(2400, 3700), 0.28) # within 1400, below the viewport
+		var quiet := rig._trauma == 0.0
+		fx._shake(Defs.w(2400, 2400), 0.28)
+		_check("camera", quiet and is_equal_approx(rig._trauma, 0.28),
+			"offscreen impacts add zero shake, one centred impact adds 0.28")
+		fx.free()
 		view.free()
 
 # ------------------------------------------------------------------ map boundary
@@ -1301,6 +1336,48 @@ func _overlay_priority() -> void:
 	spent = _spend_at(hud, b, c0[1], true)
 	_check("overlay", c0[0] != "" and spent == price and price > 0,
 		"scoreboard closed: the same right-click on %s buys it (spent %d of %d)" % [c0[0], spent, price])
+	# Repeat the death with a Tide Ember. Exercise the actual Y handler and banner.
+	b.toggle_shop()
+	var g := b.bridge
+	g.new_match(8, false, 7)
+	g.test_quiet()
+	g.test_gold(5000)
+	g.buy(0)
+	g.test_place(0, 3540, 3700)
+	var boss := int(g.jungle().boss)
+	g.test_hp(boss, 1)
+	g.attack_unit(boss, int(g.units()[boss * Defs.U_STRIDE]))
+	g.fast_forward(60)
+	var drops: PackedFloat32Array = g.jungle().drops
+	if not drops.is_empty():
+		g.pick_up(int(drops[0]))
+		g.fast_forward(90)
+	g.test_place(0, 4680, 120)
+	g.test_hp(0, 1)
+	g.tick()
+	for ticks in [0, 147]:
+		g.fast_forward(ticks)
+		await _draw_hud_now(hud, b)
+		var banner: Rect2 = hud.rects.get("ember_revive", Rect2())
+		_key(b, KEY_Y)
+		_click(hud, banner.get_center())
+		# no buyback and no selling while the Ember revives; a purchase waits in the
+		# stash, as any bought away from a shop does, and nothing reaches the bag
+		var before := g.hero_state(0)
+		var blocked := not g.buyback() and not g.sell(0)
+		var stashed := g.buy(0)
+		var after := g.hero_state(0)
+		_check("ember", blocked and stashed and after.ember_reviving and not after.can_buyback
+			and not after.can_shop and after.hp == 0 and before.gold == b.stats.gold
+			and after.gold == before.gold - g.price(0) and after.items == before.items
+			and after.stash[0] == before.stash[0] + 1 and after.buyback_cd == 0
+			and banner.has_area() and not hud.rects.has("buyback_btn"),
+			"seed 7 at %.1fs: Y, banner, buyback and selling blocked, a purchase stashed; HP %d, gold %d -> %d, stash %d -> %d, cooldown %d" % [
+				ticks / 30.0, after.hp, before.gold, after.gold, before.stash[0], after.stash[0], after.buyback_cd])
+	g.fast_forward(5)
+	var risen := g.hero_state(0)
+	_check("ember", risen.hp > 0 and not risen.ember_reviving and risen.buyback_cd == 0 and risen.deaths == 0,
+		"free revive after five seconds: HP %d, deaths %d, cooldown %d" % [risen.hp, risen.deaths, risen.buyback_cd])
 	view.queue_free()
 
 # ------------------------------------------------------------------ round 3: structure rules
@@ -1851,6 +1928,20 @@ func _audio() -> void:
 	_check("audio", claimed.has(Sfx.CLAIM_OURS[0]) and claimed.has(Sfx.CLAIM_OURS[1]) and not claimed.has("heal")
 			and claim_duck < 0.5,
 		"Gloamwell claimed by Dawn: %s (incidental gain %.2f)" % [claimed, claim_duck])
+	cur[foe * Defs.U_STRIDE + Defs.U_KIND] = Defs.K_BOSS
+	var swing := PackedFloat32Array([Defs.Cue.ATTACK_HIT, 0, 1000, 1000, foe, 0, 0, 0])
+	sfx._last.clear()
+	sfx.react(swing, cur)
+	var light: Array = heard.call()
+	sfx._last.clear()
+	swing[0] = Defs.Cue.NEUTRAL_SKILL
+	swing[5] = 3
+	sfx.react(swing, cur)
+	var bash: Array = heard.call()
+	# his own clips (on_boss_event): a bite for a plain hit, a slam and a stun for a bash
+	_check("audio", light.has("tharvok_bite") and not light.has("stun_bash")
+			and bash.has("tharvok_slam") and bash.has("stun_bash") and not bash.has("tharvok_bite"),
+		"Tharvok hit %s, stun %s" % [light, bash])
 	# stop the music match_start began before freeing the node (a player freed while
 	# playing leaves its stream to the audio server at exit)
 	await _free_sfx(sfx)

@@ -152,6 +152,29 @@ ten of the fourteen heroes. The test fails if any of these happens:
 
 `balance_both_teams_can_win` plays 12 matches with looser item-pace limits.
 
+The integrated build (fourteen heroes, the 2015 bots, round i1 in
+docs/balance.md): 400 matches, all decided, Dawn 183 / Dusk 217, 31:37 on
+average. Heroes hold 4.0 completed items each at the end; the most common is
+the Clearwater Charm at 18.4%, then Sunstride Sabatons 10.0% and Hasteweave
+Boots 8.6%.
+
+| Hero | Win % | First completed item (median) | Most often held at the end |
+| --- | ---: | ---: | --- |
+| Veyra | 49.5 | 7.8 min | Hasteweave Boots 100%, Gloamfang Saber 99%, Dawnsplitter 88% |
+| Mordren | 47.1 | 10.6 min | Galeborne Greaves 95%, Cairnstone Mantle 78%, Clearwater Charm 74% |
+| Aethra | 50.9 | 10.2 min | Sunstride Sabatons 92%, Clearwater Charm 71%, Duskglass Diadem 61% |
+| Grothak | 52.7 | 11.8 min | Galeborne Greaves 86%, Clearwater Charm 72%, Wayglass Shard 53% |
+| Sable | 46.8 | 9.2 min | Hasteweave Boots 97%, Gloamfang Saber 89%, Clearwater Charm 83% |
+| Pyra | 48.9 | 7.5 min | Sunstride Sabatons 100%, Duskglass Diadem 97%, Hushfall Scepter 89% |
+| Thorne | 45.3 | 12.0 min | Sunstride Sabatons 81%, Clearwater Charm 62%, Hearthward Lantern 45% |
+| Grimjaw | 51.2 | 6.9 min | Hasteweave Boots 98%, Gloamfang Saber 96%, Brightiron Cleaver 87% |
+| Morwen | 52.4 | 9.7 min | Sunstride Sabatons 94%, Hushfall Scepter 63%, Clearwater Charm 55% |
+| Brannoc | 46.6 | 7.5 min | Galeborne Greaves 99%, Clearwater Charm 99%, Hushfall Scepter 88% |
+| Kessa | 52.4 | 12.1 min | Hasteweave Boots 84%, Duskglass Diadem 78%, Cairnstone Mantle 63% |
+| Haldor | 55.8 | 7.5 min | Hasteweave Boots 98%, Gloamfang Saber 91%, Clearwater Charm 81% |
+| Yselle | 53.7 | 8.9 min | Sunstride Sabatons 93%, Wayglass Shard 65%, Duskglass Diadem 53% |
+| Wenna | 47.3 | 9.9 min | Sunstride Sabatons 93%, Clearwater Charm 90%, Dawnchime Censer 53% |
+
 The item branch's own run, on the original ten before the pacing pass and the
 height tiers merged: 400 matches, all decided, Dawn 210 / Dusk 190, 931 s on
 average.

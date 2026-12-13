@@ -51,6 +51,7 @@ var forge := false
 var summon := false
 var _time := 0.0
 var _translucent := -1.0
+var _tower_meshes: Array[Node] = []
 var _rage_k := 1.0
 var _spin := 0.0
 ## Seconds into a Skyfall glide (0 on the ground).
@@ -172,6 +173,7 @@ func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -
 		# the trees and behind the top bar)
 		Defs.K_TOWER:
 			bar_lift = top + 0.35
+			_tower_meshes = model.find_children("*", "GeometryInstance3D", true, false)
 		Defs.K_CORE:
 			bar_lift = top + 0.45
 		_:
@@ -363,11 +365,8 @@ func cast_release() -> void:
 func cast_now() -> void:
 	cast_release()
 
-## Cue NEUTRAL_SKILL (and Tharvok's roar): a creature's skill goes off now. Its clip
-## (`which`: "cast", or Tharvok's "slam", "shockwave" and "roar"; "cast" for a borrowed
-## body without them) plays from just before its release frame to the end, ahead of the
-## attack swing until it ends.
-func skill(which: String) -> void:
+## Slam and shockwave start on the warning. Instant skills skip to their impact.
+func skill(which: String, telegraphed := false) -> void:
 	if not alive or anim == null:
 		return
 	if not anim.has_animation(_clip(which)):
@@ -377,9 +376,10 @@ func skill(which: String) -> void:
 		return
 	var rel := _release_time(which)
 	var len := anim.get_animation(clip).length
-	_play(which, 0.06, 1.2)
-	anim.seek(clampf(rel - 0.12, 0.0, len), true)
-	skill_until = _time + maxf(len - anim.current_animation_position, 0.1) / 1.2 * 0.9
+	var speed := 1.0 if telegraphed else 1.2
+	_play(which, 0.06, speed)
+	anim.seek(0.0 if telegraphed else clampf(rel - 0.12, 0.0, len), true)
+	skill_until = _time + maxf(len - anim.current_animation_position, 0.1) / speed * 0.9
 
 ## Wind-up `t` seconds into a `point`-second cast point: the clip's start..release frames
 ## span the cast point, so the release frame lands as the spell goes off. A cancelled
@@ -768,6 +768,24 @@ func _make_status(key: String) -> Node3D:
 		"frail": return Fx.frail_shards(height)
 		"cleave": return Fx.cleave_embers(height)
 	return Fx.venom_drip(height)
+
+## Does the line from the local hero's chest to the camera cross this tower?
+static func tower_occludes(foot: Vector3, h: float, chest_at: Vector3, eye: Vector3) -> bool:
+	var ray := eye - chest_at
+	var flat := Vector2(ray.x, ray.z)
+	var delta := Vector2(foot.x - chest_at.x, foot.z - chest_at.z)
+	var t := delta.dot(flat) / maxf(flat.length_squared(), 0.001)
+	return t > 0.0 and t < 1.0 and chest_at.y + t * ray.y < foot.y + h \
+		and (delta - flat * t).length_squared() < 1.6 * 1.6
+
+func fade_tower(player: UnitView, cam: Camera3D) -> void:
+	var cover := alive and player != null and player.alive and cam != null \
+		and tower_occludes(global_position, height, player.chest(), cam.global_position)
+	var alpha := 0.65 if cover else 0.0
+	if alpha != _translucent:
+		_translucent = alpha
+		for mesh in _tower_meshes:
+			(mesh as GeometryInstance3D).transparency = alpha
 
 ## Per-instance transparency on every mesh (materials stay shared).
 func _set_translucent(t: float) -> void:

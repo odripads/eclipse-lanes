@@ -47,6 +47,12 @@ func setup(w: World) -> void:
 func shake(amount: float) -> void:
 	_trauma = minf(_trauma + amount, 1.0)
 
+## Only a nearby impact inside the current camera frustum can disturb the view.
+func shake_at(at: Vector3, amount: float) -> void:
+	var pos := Vector2(at.x, at.z) / Defs.S
+	if focus.distance_squared_to(pos) < 1400.0 * 1400.0 and cam.is_position_in_frustum(at):
+		shake(amount)
+
 func pitch() -> float:
 	return pitch_at(zoom)
 

@@ -1235,6 +1235,33 @@ impl SimBridge {
         self.game().inner.ex[i.max(0) as usize].atk_cd
     }
 
+    /// Tab and results share this view. Enemy gold and damage stay private until victory.
+    #[func]
+    fn score_row(&self, i: i64) -> VarDictionary {
+        let g = self.game();
+        let i = i.clamp(0, 9) as usize;
+        let u = &g.units[i];
+        let intel = g.score_intel(i, g.units[0].team);
+        let mut d = VarDictionary::new();
+        d.set("hero", g.hero_of(i).unwrap_or(0) as i64);
+        d.set("team", u.team as i64);
+        d.set("level", u.level as i64);
+        d.set("kills", u.kills as i64);
+        d.set("deaths", u.deaths as i64);
+        d.set("assists", g.inner.ex[i].assists as i64);
+        d.set("cs", u.cs as i64);
+        d.set("denies", g.inner.ex[i].denies as i64);
+        d.set("respawn", u.respawn);
+        if let (Some(gold), Some(dealt)) = (intel.gold, intel.dealt) {
+            d.set("gold", gold as i64);
+            d.set("dealt", dealt as i64);
+        }
+        // item slots 1-6 as last seen (shop index, -1 empty)
+        let slots: Vec<i32> = intel.slots.iter().map(|s| s.map_or(-1, |k| k as i32)).collect();
+        d.set("slots", &PackedInt32Array::from(slots));
+        d
+    }
+
     /// Everything the HUD shows about hero `i` (the player is 0).
     #[func]
     fn hero_state(&self, i: i64) -> VarDictionary {
@@ -1313,6 +1340,7 @@ impl SimBridge {
         d.set("buyback_cost", g.buyback_cost(i) as i64);
         d.set("buyback_cd", g.buyback_cooldown(i));
         d.set("can_buyback", g.can_buyback(i));
+        d.set("ember_reviving", g.ember_reviving(i));
         d.set("team", u.team as i64);
         if let Kind::Hero(h) = u.kind {
             d.set("hero", h as i64);

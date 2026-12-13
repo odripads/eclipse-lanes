@@ -2828,7 +2828,7 @@ func _player_table(r: Rect2, header_y: float, final := false) -> void:
 		else:
 			Ui.mid(root, cols[j], xs[j], header_y, 16, Defs.SOFT)
 	for i in 10:
-		var hs: Dictionary = battle.bridge.hero_state(i)
+		var hs: Dictionary = battle.bridge.score_row(i)
 		var team := int(hs["team"])
 		var y := header_y + 40 + i * 46 + (18 if i >= 5 else 0)
 		if final:
@@ -2847,7 +2847,7 @@ func _player_table(r: Rect2, header_y: float, final := false) -> void:
 		Ui.text(root, nm, Vector2(xs[0] + 48, y), 20, Defs.TEAM[team].lightened(0.2), Ui.bold())
 		if holds_ember(i):
 			ember_mark(Vector2(xs[0] + 33, y - 22), 7.0)
-		var vals := [hs["level"], hs["kills"], hs["deaths"], hs.get("assists", 0), hs["cs"], hs["denies"], hs["gold"], int(float(hs["dealt"]))]
+		var vals := [hs["level"], hs["kills"], hs["deaths"], hs.get("assists", 0), hs["cs"], hs["denies"], hs.get("gold", "—"), int(hs["dealt"]) if hs.has("dealt") else "—"]
 		for j in vals.size():
 			Ui.mid(root, str(vals[j]), xs[j + 1], y, 19, Defs.GOLD if j == 6 else Defs.LIGHT)
 		var slots: PackedInt32Array = hs.get("slots", PackedInt32Array())
@@ -2858,7 +2858,7 @@ func _player_table(r: Rect2, header_y: float, final := false) -> void:
 				Ui.item_icon(root, ir, k)
 				root.draw_rect(ir, Color(Icons.tier_colour(k), 0.85), false, 1.0)
 				ix += 1
-		if not final and float(hs["hp"]) <= 0.0:
+		if not final and float(hs["respawn"]) > 0.0:
 			Ui.right(root, "%ds" % ceili(float(hs["respawn"])), xs[1] - 26, y, 15, Defs.TEAM[1].lightened(0.3), Ui.bold())
 
 func _modal() -> void:
@@ -2944,6 +2944,11 @@ func _economy(st: Dictionary) -> void:
 		elif int(st["gold"]) < cost:
 			msg = "Buyback costs %d gold    •    You have %d" % [cost, int(st["gold"])]
 		var b := Rect2(cx - 250, _vp.y - 364, 500, 48)
+		if st.get("ember_reviving", false):
+			_block("ember_revive", b)
+			Ui.panel(root, b, Defs.INK, Defs.GOLD, 6, 2)
+			Ui.mid(root, "Tide Ember    •    Reviving here in %ds" % ceili(float(st["respawn"])), cx, b.end.y - 17, 19, Defs.GOLD, Ui.bold())
+			return
 		rects["buyback_btn"] = b
 		var hot := ok and b.has_point(root.get_local_mouse_position())
 		var fill := Defs.GOLD_DEEP.darkened(0.1 if hot else 0.35) if ok else Defs.INK

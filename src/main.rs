@@ -277,7 +277,7 @@ impl Match {
         if is_key_pressed(KeyCode::C) && !scores {
             self.courier(shift, |name| a.ui(name));
         }
-        if is_key_pressed(KeyCode::Y) && self.g.units[0].hp <= 0. {
+        if is_key_pressed(KeyCode::Y) && self.g.units[0].hp <= 0. && !self.g.ember_reviving(0) {
             if self.g.buyback() {
                 a.ui("buy");
                 self.toast("Bought back");
@@ -640,6 +640,7 @@ impl Match {
             }
         }
         self.fog();
+        self.ground_relics(ui, mouse);
         if u.hp > 0. {
             for hit in g
                 .inner

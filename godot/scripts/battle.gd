@@ -205,6 +205,16 @@ func _load() -> void:
 		stage.add_child(stalls[s])
 		var g := Vector2((k % 8) - 3.5, (k / 8) - 2.0) * 160.0
 		stalls[s].global_position = world.at(at.x + g.x, at.y + g.y)
+	# a tower between the camera and the player's hero turns see-through
+	# (UnitView.fade_tower): draw one that way too, so that pipeline compiles here
+	var tower_name := Models.name_for(Defs.K_TOWER, -1, 0)
+	var veiled := Models.instantiate(tower_name)
+	stage.add_child(veiled)
+	Models.dress(veiled, tower_name, 0)
+	for mesh in veiled.find_children("*", "GeometryInstance3D", true, false):
+		(mesh as GeometryInstance3D).transparency = 0.65
+	var kv := names.size() + stalls.size()
+	veiled.global_position = world.at(at.x + ((kv % 8) - 3.5) * 160.0, at.y + ((kv / 8) - 2.0) * 160.0)
 	card.progress = 0.55
 	var made := fx.warm_up(at)
 	# the creatures' slam, mend, fire splash and bash, and Tharvok's shockwave, in ochre
@@ -590,7 +600,7 @@ func _check_selection() -> void:
 
 ## Y or the death screen's banner: pay to come back now.
 func try_buyback() -> void:
-	if me_alive() or ended:
+	if me_alive() or ended or stats.get("ember_reviving", false):
 		return
 	if bridge.buyback():
 		hud.toast("Bought back")
@@ -1085,7 +1095,7 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 			Defs.Cue.DEATH:
 				# news: an enemy hero fell in the fog (kill feed only, no shake)
 				if a < 10 and c[b + Defs.C_NEWS] == 0.0:
-					rig.shake(0.15 if a != 0 else 0.3)
+					rig.shake_at(world.at(pos.x, pos.y), 0.15 if a != 0 else 0.3)
 					if a == 0:
 						hud.on_player_death(bridge.recent_hits())
 						aim_slot = -1
@@ -1097,10 +1107,7 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 			Defs.Cue.RESPAWN:
 				if a == 0:
 					rig.follow = true
-			Defs.Cue.SPELL_IMPACT:
-				# a travelling or delayed ability landed: the big ones shake the camera
-				if x == 3:
-					rig.shake(0.35)
+			# Impacts shake once through their spawned effect, never the cue as well.
 			Defs.Cue.SHRINE_RISE:
 				hud.alert("The Gloamwell rises in the %s river" % ("north" if x % 2 == 0 else "south"), pos)
 			Defs.Cue.MISS:
@@ -1120,15 +1127,10 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 				# shockwave, 3 his bash (his slam)
 				var nv := units.view(a)
 				if nv != null:
-					nv.skill(["cast", "cast", "shockwave", "slam"][clampi(x, 0, 3)])
-				# the shockwave and the slams shake the ground near the camera
-				if (x == 2 or x == 0) and pos.distance_to(rig.focus) < 1400.0:
-					rig.shake(0.3 if x == 2 else 0.12)
+					nv.skill(["cast", "cast", "shockwave", "slam"][clampi(x, 0, 3)], x == 0 or x == 2)
 			Defs.Cue.BOSS_SLAIN:
 				var slayers := clampi(x, 0, 1)
 				hud.banner("The Undertide Falls", "%s slew Tharvok" % Defs.TEAM_NAME[slayers], slayers)
-				if pos.distance_to(rig.focus) < 1600.0:
-					rig.shake(0.4)
 			Defs.Cue.PICKUP:
 				if _team_of(a) == me_team:
 					var item: String = Defs.DROP_NAMES[clampi(x, 0, 1)]

@@ -813,7 +813,7 @@ mod tests {
                     }
                     _ => assert_eq!(sim::cast_range(h, s), None, "{what}: has no cast range"),
                 }
-                // Shadow Step and Nightbound blink onto their victim, Skyfall glides
+                // Duskcut and Nightbound blink onto their victim, Skyfall glides
                 let moves = a.aim == Aim::Dash || matches!((h, s), (4, 0) | (4, 3) | (10, 3));
                 assert_eq!(moves, sim::is_mobility(h, s), "{what}: moves the caster");
                 assert_eq!(a.reach != [0.; 4], a.aim == Aim::Dash, "{what}: dash reach");

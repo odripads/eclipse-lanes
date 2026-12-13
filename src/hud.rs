@@ -283,6 +283,33 @@ impl Match {
         }
     }
 
+    /// Painted relics stay visible above the terrain, with a single nearest hover label.
+    pub fn ground_relics(&self, ui: &Ui, mouse: Vec2) {
+        let g = &self.g;
+        if g.inner.drops.is_empty() {
+            return;
+        }
+        let team = g.units[0].team;
+        let hover = if self.on_hud(ui.mouse) { None } else { g.drop_at(team, mouse) };
+        for d in g.visible_drops(team) {
+            let col = if d.item == sim::TIDE_EMBER { TIDE_C } else { PEARL_C };
+            let hot = hover.is_some_and(|h| h.id == d.id);
+            let p = d.pos;
+            let size = if hot { 42. } else { 36. };
+            let rect = Rect::new(p.x - size * 0.5, p.y - size * 0.5, size, size);
+            paint::glow(rect, col.with_alpha(0.65), 1.4);
+            draw_circle_lines(p.x, p.y, size * 0.72, 3., if hot { WHITE } else { col });
+            relic_icon(rect, d.item, 1.);
+        }
+        if let Some(d) = hover {
+            let label = format!("{}    •    {}", sim::DROP_NAMES[d.item], clock((d.fade - g.time).ceil()));
+            let p = d.pos - vec2(0., 55. * self.zoom);
+            let sz = vec2(200., 32.) * self.zoom;
+            panel(Rect::new(p.x - sz.x * 0.5, p.y - sz.y * 0.5, sz.x, sz.y), INK, GOLD);
+            ui.mid(&label, p.x, p.y + 6. * self.zoom, 17. * self.zoom, LIGHT);
+        }
+    }
+
     pub fn on_hud(&self, m: Vec2) -> bool {
         self.pointer_layer(m, is_key_down(KeyCode::Tab)) != Layer::World
     }
@@ -321,6 +348,9 @@ impl Match {
     }
 
     fn buyback_button(&self) -> Option<Rect> {
+        if self.g.ember_reviving(0) {
+            return None;
+        }
         self.recap_rect().map(|r| Rect::new(r.x + 60., r.bottom() - 40., r.w - 120., 38.))
     }
 
@@ -878,7 +908,11 @@ impl Match {
             SOFT,
             r.w - 30.,
         );
-        let b = self.buyback_button().unwrap();
+        let Some(b) = self.buyback_button() else {
+            let msg = format!("Tide Ember    •    Reviving here in {:.0}s", u.respawn.ceil());
+            ui.mid(&msg, cx, full.bottom() - 15., 19., GOLD);
+            return;
+        };
         let cost = g.buyback_cost(0);
         let wait = g.buyback_cooldown(0);
         let ready = g.can_buyback(0);
@@ -1020,8 +1054,10 @@ impl Match {
                 ui.mid(&u.level.to_string(), 604., y + 28., 18., LIGHT);
                 ui.mid(&format!("{} / {} / {}", u.kills, u.deaths, ex.assists), 684., y + 28., 18., LIGHT);
                 ui.mid(&format!("{} / {}", u.cs, ex.denies), 776., y + 28., 18., LIGHT);
-                ui.mid(&u.gold.to_string(), 852., y + 28., 18., GOLD);
-                for (n, item) in g.item_slots(i).into_iter().flatten().enumerate() {
+                let intel = g.score_intel(i, g.units[0].team);
+                let gold = intel.gold.map_or_else(|| "—".into(), |n| n.to_string());
+                ui.mid(&gold, 852., y + 28., 18., GOLD);
+                for (n, item) in intel.slots.into_iter().flatten().enumerate() {
                     let q = Rect::new(886. + n as f32 * 31., y + 8., 27., 27.);
                     icons::item(item, q, 1.);
                     draw_rectangle_lines(q.x, q.y, q.w, q.h, 1.5, icons::tier_color(item).with_alpha(0.8));

@@ -10,7 +10,7 @@ use macroquad::prelude::*;
 pub const SPELLS: [[(&str, &str, f32, f32); 4]; 14] = [
     [
         (
-            "Piercing Arrow",
+            "Galeshaft",
             "Arrow in a line that pierces every enemy",
             50.,
             6.,
@@ -99,7 +99,7 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 14] = [
     ],
     [
         (
-            "Shadow Step",
+            "Duskcut",
             "Blink behind an enemy and strike it",
             70.,
             9.,
@@ -157,7 +157,7 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 14] = [
             11.,
         ),
         (
-            "Wild Growth",
+            "Briar Balm",
             "For 5s allied heroes near you regenerate health",
             90.,
             16.,
@@ -1183,6 +1183,8 @@ pub struct Ex {
     /// skill (slam, mend, shockwave), and the last time its target stood in reach.
     pub threats: Vec<((usize, usize), f32)>,
     pub skill_cd: f32,
+    /// Slam or shockwave winding up at a fixed point (centre, seconds left).
+    pub neutral_cast: Option<(Vec2, f32)>,
     pub engaged_at: f32,
     /// Bots: a pull or stack in progress: 0 walk to the camp, 1 strike it, 2 lead it away.
     pub pull_phase: u8,
@@ -1531,6 +1533,14 @@ pub struct Hit {
     pub amount: f32,
     pub origin: Vec2,
 }
+/// The private columns of a scoreboard row as known to the viewing team.
+pub struct ScoreIntel {
+    /// The item slots (`Game::item_slots`), as last seen.
+    pub slots: [Option<usize>; MAX_ITEMS],
+    pub gold: Option<usize>,
+    pub dealt: Option<f32>,
+}
+
 pub struct State {
     pub practice: bool,
     pub hits: Vec<Hit>,
@@ -1546,6 +1556,8 @@ pub struct State {
     pub events: Vec<(f32, String)>,
     /// Total damage dealt to enemies per hero.
     pub dealt: [f32; 10],
+    /// Each hero has just one opposing team. Keep its last sighting even with Tab closed.
+    scouted_slots: [[Option<usize>; MAX_ITEMS]; 10],
     pub casts: [usize; 10],
     /// Recent gameplay cues (bounded ring; see `Cue`).
     pub cues: std::collections::VecDeque<CueAt>,
@@ -1662,18 +1674,18 @@ const fn base(
 /// hp (+/level), attack damage (+/level), range, move speed, mana (+/level),
 /// attack period, damage-taken multiplier.
 const HERO_BASE: [Base; 14] = [
-    base(520., 82., 48., 4.5, 550., 330., 300., 35., 0.8, 1.),
+    base(553., 87., 48., 4.5, 550., 330., 300., 35., 0.8, 1.),
     base(620., 86., 49., 3.3, 160., 320., 260., 25., 0.9, 1.03),
-    base(495., 76., 40., 3., 500., 325., 420., 45., 0.9, 0.95),
+    base(495., 76., 40., 3., 500., 325., 420., 45., 0.9, 0.97),
     base(700., 96., 58., 3.8, 150., 310., 280., 28., 1.05, 0.97),
     base(640., 100., 63., 5.6, 150., 350., 260., 26., 0.7, 1.03),
-    base(595., 96., 43., 3.2, 575., 320., 440., 48., 0.95, 1.),
-    base(630., 98., 52., 3.8, 550., 320., 400., 42., 0.95, 0.9),
-    base(780., 120., 70., 6.6, 155., 340., 230., 22., 0.8, 0.92),
+    base(595., 96., 43., 3.2, 575., 320., 440., 48., 0.95, 0.94),
+    base(660., 98., 52., 3.8, 550., 320., 400., 42., 0.95, 0.84),
+    base(780., 120., 70., 6.6, 155., 340., 230., 22., 0.84, 1.),
     base(580., 87., 46., 3.3, 550., 315., 420., 45., 0.95, 0.85),
-    base(640., 97., 52., 4.2, 575., 305., 330., 32., 1.0, 0.9),
-    base(580., 90., 53., 5., 150., 340., 280., 28., 0.72, 0.94),
-    base(760., 115., 66., 6.2, 175., 330., 260., 26., 0.75, 0.95),
+    base(640., 97., 52., 4.2, 575., 305., 330., 32., 1.0, 0.86),
+    base(580., 90., 53., 5., 150., 340., 280., 28., 0.72, 0.96),
+    base(760., 115., 66., 6.2, 175., 330., 260., 26., 0.77, 0.99),
     base(600., 92., 46., 3.2, 525., 315., 430., 46., 0.95, 0.88),
     base(700., 100., 52., 3.8, 575., 320., 420., 44., 0.9, 0.85),
 ];
@@ -1919,6 +1931,7 @@ impl Game {
                 next_id: 0,
                 events: vec![],
                 dealt: [0.; 10],
+                scouted_slots: [[None; MAX_ITEMS]; 10],
                 casts: [0; 10],
                 cues: std::collections::VecDeque::new(),
                 cue_seq: 0,
@@ -2342,6 +2355,28 @@ impl Game {
             }
         }
         self.learn_jungle();
+        self.scout_items();
+    }
+
+    fn scout_items(&mut self) {
+        for i in 0..10 {
+            if self.alive(i) && !self.hidden(i, 1 - self.units[i].team) {
+                self.inner.scouted_slots[i] = self.item_slots(i);
+            }
+        }
+    }
+
+    /// Hero `i`'s scoreboard row as `team` knows it: an enemy's items as last
+    /// seen, its gold and damage only once the match is over.
+    pub fn score_intel(&self, i: usize, team: usize) -> ScoreIntel {
+        let u = &self.units[i];
+        let full = u.team == team || self.winner.is_some();
+        let seen = self.alive(i) && !self.hidden(i, team);
+        ScoreIntel {
+            slots: if full || seen { self.item_slots(i) } else { self.inner.scouted_slots[i] },
+            gold: full.then_some(u.gold),
+            dealt: full.then_some(self.inner.dealt[i]),
+        }
     }
 
     /// Owner of a summoned unit (None for heroes, creeps and structures).
@@ -2656,6 +2691,17 @@ impl Game {
 
     // ---------------------------------------------------------------- public API
 
+    /// Ground markers and their hit targets use the same sight and expiry rules.
+    pub fn visible_drops(&self, team: usize) -> impl Iterator<Item = &Drop> {
+        self.inner.drops.iter().filter(move |d| d.fade > self.time && self.sees(team, d.pos))
+    }
+
+    pub fn drop_at(&self, team: usize, p: Vec2) -> Option<&Drop> {
+        self.visible_drops(team)
+            .filter(|d| d.pos.distance(p) <= 70.)
+            .min_by(|a, b| a.pos.distance(p).total_cmp(&b.pos.distance(p)))
+    }
+
     /// Player right-click: attack a clicked enemy (or a deniable ally), else move
     /// (or attack-move).
     pub fn order(&mut self, p: Vec2, attack_move: bool) {
@@ -2689,13 +2735,7 @@ impl Game {
         // a ground order into the trees walks to the nearest open ground
         let ground = self.ground(p);
         // a click on an item lying on the ground (that we see) picks it up
-        let drop = self
-            .inner
-            .drops
-            .iter()
-            .filter(|d| d.pos.distance(p) <= 70. && self.sees(self.units[0].team, d.pos))
-            .min_by(|a, b| a.pos.distance(p).total_cmp(&b.pos.distance(p)))
-            .map(|d| d.id);
+        let drop = self.drop_at(self.units[0].team, p).map(|d| d.id);
         let o = match (hit, drop) {
             (Some(j), _) => Order::Attack(j, self.units[j].id),
             (None, Some(d)) if !attack_move => Order::Pick(d),
@@ -2747,7 +2787,7 @@ impl Game {
 
     /// Player: cast ability `slot` aimed at `p` (a ground point; unit-target
     /// spells take the enemy nearest to it). After a dash or blink the hero stops,
-    /// except after Shadow Step, which keeps attacking its victim.
+    /// except after Duskcut, which keeps attacking its victim.
     ///
     /// The spell fires at the end of its cast point (`CAST_POINT`). A cast order
     /// is an explicit new order: when it is valid it replaces a cast point in
@@ -2898,8 +2938,13 @@ impl Game {
             .map(|c| (c.slot, c.t, c.point))
     }
 
+    pub fn ember_reviving(&self, i: usize) -> bool {
+        self.inner.ex[i].ember_spot.is_some()
+    }
+
     pub fn can_shop(&self, i: usize) -> bool {
-        !self.alive(i) || self.units[i].pos.distance(fountain(self.units[i].team)) <= SHOP_RADIUS
+        (!self.alive(i) && !self.ember_reviving(i))
+            || self.units[i].pos.distance(fountain(self.units[i].team)) <= SHOP_RADIUS
     }
 
     /// Player: buy `ITEMS[k]` (a completed item buys its missing parts and
@@ -3056,6 +3101,7 @@ impl Game {
     pub fn can_buyback(&self, i: usize) -> bool {
         i < 10
             && !self.alive(i)
+            && !self.ember_reviving(i)
             && self.units[i].respawn > 0.
             && self.winner.is_none()
             && self.buyback_cooldown(i) <= 0.
@@ -4712,6 +4758,19 @@ impl Game {
         if !ability && armor > 0. {
             a *= 1. - 0.06 * armor / (1. + 0.06 * armor);
         }
+        // A shot from outside the pit cannot start or sustain a fight by itself.
+        // Recheck the tank at impact, including death, invisibility and retreat.
+        if tk == Kind::Boss && !self.neutral_can_hit(tgt, self.tag(src))
+            && self.neutral_target(tgt).is_none()
+        {
+            const BLOCKED: &str = "Tharvok blocks the hit. Move closer to the pit.";
+            if src == 0 && !self.inner.events.iter().rev()
+                .take_while(|(at, _)| self.time - at < 5.).any(|(_, line)| line == BLOCKED)
+            {
+                self.log(BLOCKED.into());
+            }
+            return 0.;
+        }
         // Tharvok's hide: thick armour that grows with the clock, and spells blunted
         if tk == Kind::Boss {
             if ability {
@@ -5773,6 +5832,8 @@ impl Game {
             self.separate();
             self.wall_eject();
             self.unstick();
+            // Heroes can cross an already-lit cell between sight map refreshes.
+            self.scout_items();
         }
     }
 
@@ -6088,7 +6149,7 @@ impl Game {
                 let stuck = target.is_none() && self.units[i].pos.distance(self.ground(aim)) < 24.;
                 if self.in_cast_range(i, slot, p, target) || stuck {
                     self.inner.ex[i].order = match target {
-                        // Shadow Step and Nightbound keep attacking their victim
+                        // Duskcut and Nightbound keep attacking their victim
                         Some(t) if matches!((h, slot), (4, 0) | (4, 3)) => {
                             Order::Attack(t, self.units[t].id)
                         }
@@ -6477,11 +6538,13 @@ impl Game {
     /// Neutral `i` may go on fighting `t`: alive, an enemy, not invisible, not a
     /// building (the jungle never fights towers).
     fn neutral_can_hit(&self, i: usize, t: (usize, usize)) -> bool {
-        let _ = i;
         self.valid(t)
             && self.targetable(t.0, NEUTRAL)
             && !self.hidden(t.0, NEUTRAL)
             && !is_struct(self.units[t.0].kind)
+            && (self.units[i].kind != Kind::Boss
+                || self.units[t.0].pos.distance(self.inner.ex[i].home)
+                    <= BOSS_LEASH + self.attack_reach(i, t.0))
     }
 
     /// Who neutral `i` fights: its target while that keeps striking it; else the
@@ -6493,13 +6556,7 @@ impl Game {
         let now = self.time;
         let pos = self.units[i].pos;
         let e = &self.inner.ex[i];
-        let boss = self.units[i].kind == Kind::Boss;
-        let reachable = |t: (usize, usize)| {
-            !boss
-                || self.units[t.0].pos.distance(e.home)
-                    <= BOSS_LEASH + self.attack_reach(i, t.0) + 20.
-        };
-        let ok = |t: (usize, usize)| self.neutral_can_hit(i, t) && reachable(t);
+        let ok = |t| self.neutral_can_hit(i, t);
         let fresh = |t: &((usize, usize), f32)| now - t.1 < 2.5 && ok(t.0);
         let dist = |t: (usize, usize)| self.units[t.0].pos.distance(pos);
         let in_reach = |t: (usize, usize)| dist(t) <= self.attack_reach(i, t.0) + 10.;
@@ -6528,6 +6585,7 @@ impl Game {
         self.interrupt(i);
         let e = &mut self.inner.ex[i];
         e.reset = true;
+        e.neutral_cast = None;
         e.target = None;
         e.threats.clear();
     }
@@ -6571,6 +6629,7 @@ impl Game {
         }
         let Some(t) = self.inner.ex[i].target.filter(|&t| self.neutral_can_hit(i, t)) else {
             self.inner.ex[i].target = None;
+            self.inner.ex[i].neutral_cast = None;
             self.interrupt(i);
             if pos.distance(home) > 40. {
                 self.start_reset(i);
@@ -6591,8 +6650,17 @@ impl Game {
             self.start_reset(i);
             return;
         }
+        if let Some((center, left)) = self.inner.ex[i].neutral_cast {
+            if left > dt + 1e-5 {
+                self.inner.ex[i].neutral_cast = Some((center, left - dt));
+            } else {
+                self.inner.ex[i].neutral_cast = None;
+                self.release_neutral_skill(i, center);
+            }
+            return;
+        }
         self.neutral_skill(i, t.0);
-        if !self.alive(i) || self.winner.is_some() {
+        if self.inner.ex[i].neutral_cast.is_some() {
             return;
         }
         if boss {
@@ -6600,7 +6668,7 @@ impl Game {
             if !self.attack(i, t.0) {
                 let tp = self.units[t.0].pos;
                 let goal = home + (tp - home).clamp_length_max(BOSS_LEASH);
-                if pos.distance(goal) > 8. {
+                if pos.distance(goal) > 0.01 {
                     self.move_to(i, goal, dt);
                 }
             }
@@ -6617,6 +6685,26 @@ impl Game {
             .collect()
     }
 
+    fn release_neutral_skill(&mut self, i: usize, pos: Vec2) {
+        let boss = self.units[i].kind == Kind::Boss;
+        let (_, radius, base, per, slow, duration) = BOSS_WAVE;
+        let (_, slam_radius, slam_damage, stun) = WARDEN_SLAM;
+        let (r, dmg) = if boss {
+            (radius, base + per * self.time / 60.)
+        } else {
+            (slam_radius, slam_damage)
+        };
+        self.fx(pos, pos, r, NEUTRAL, if boss { 0.7 } else { 0.5 }, 18);
+        for j in self.jungle_victims(pos, r) {
+            self.damage(i, j, dmg, true);
+            if boss {
+                self.slow(j, duration, slow);
+            } else {
+                self.stun(j, stun);
+            }
+        }
+    }
+
     /// Creature skills, used while fighting `t`: the Stone Warden's slam, the
     /// Hollow Shaman's mend, Tharvok's shockwave.
     fn neutral_skill(&mut self, i: usize, t: usize) {
@@ -6625,18 +6713,24 @@ impl Game {
         }
         let pos = self.units[i].pos;
         match self.units[i].kind {
-            Kind::Neutral(WARDEN) => {
-                let (cd, r, dmg, stun) = WARDEN_SLAM;
-                if self.units[t].pos.distance(pos) > r + radius(self.units[t].kind) {
-                    return;
-                }
+            Kind::Neutral(WARDEN) | Kind::Boss => {
+                // Release frames in neutral_warden.cast and boss_tharvok.shockwave.
+                let (cd, r, delay, skill) = if self.units[i].kind == Kind::Boss {
+                    if self.jungle_victims(pos, BOSS_WAVE.1).is_empty() {
+                        return;
+                    }
+                    (BOSS_WAVE.0, BOSS_WAVE.1, 0.5, 2)
+                } else {
+                    if self.units[t].pos.distance(pos) > WARDEN_SLAM.1 + radius(self.units[t].kind) {
+                        return;
+                    }
+                    (WARDEN_SLAM.0, WARDEN_SLAM.1, 8. / 14., 0)
+                };
+                self.interrupt(i);
                 self.inner.ex[i].skill_cd = cd;
-                self.fx(pos, pos, r, NEUTRAL, 0.5, 18);
-                self.cue(pos, Cue::NeutralSkill { src: i, skill: 0 });
-                for j in self.jungle_victims(pos, r) {
-                    self.damage(i, j, dmg, true);
-                    self.stun(j, stun);
-                }
+                self.inner.ex[i].neutral_cast = Some((pos, delay));
+                self.fx(pos, pos, r, NEUTRAL, delay, 16);
+                self.cue(pos, Cue::NeutralSkill { src: i, skill });
             }
             Kind::Neutral(SHAMAN) => {
                 let (cd, frac) = SHAMAN_MEND;
@@ -6663,21 +6757,6 @@ impl Game {
                     self.cue(mp, Cue::NeutralSkill { src: i, skill: 1 });
                 }
             }
-            Kind::Boss => {
-                let (cd, r, base, per, slow, st) = BOSS_WAVE;
-                let hit = self.jungle_victims(pos, r);
-                if hit.is_empty() {
-                    return;
-                }
-                self.inner.ex[i].skill_cd = cd;
-                let dmg = base + per * self.time / 60.;
-                self.fx(pos, pos, r, NEUTRAL, 0.7, 18);
-                self.cue(pos, Cue::NeutralSkill { src: i, skill: 2 });
-                for j in hit {
-                    self.damage(i, j, dmg, true);
-                    self.slow(j, st, slow);
-                }
-            }
             _ => {}
         }
     }
@@ -6701,10 +6780,12 @@ impl Game {
                 let (chance, stun, bonus) = BOSS_BASH;
                 if self.alive(tgt) && self.rand() < chance {
                     let at = self.units[tgt].pos;
-                    self.fx(at, at, 40., NEUTRAL, 0.6, 7);
-                    self.cue(at, Cue::NeutralSkill { src, skill: 3 });
                     self.damage(src, tgt, bonus, false);
-                    self.stun(tgt, stun);
+                    if self.alive(tgt) {
+                        self.stun(tgt, stun);
+                        self.fx(at, at, 40., NEUTRAL, 0.6, 7);
+                        self.cue(at, Cue::NeutralSkill { src, skill: 3 });
+                    }
                 }
             }
             _ => {}
@@ -6722,6 +6803,7 @@ impl Game {
         };
         let team = hero.map_or(self.units[killer].team, |h| self.units[h].team);
         let e = &mut self.inner.ex[v];
+        e.neutral_cast = None;
         e.target = None;
         e.threats.clear();
         match self.units[v].kind {
@@ -10523,6 +10605,11 @@ mod tests {
         // in; Dusk's wards are planted and broken in Dawn's fog
         g.inner.ward_stock[0] = 0;
         g.inner.ward_restock[0] = f32::INFINITY;
+        // Guarantee a hidden creep death even if every lane kill is in sight.
+        // The summon expires on the first tick, before the first wave reuses its slot.
+        let fixture = g.summon(5, fountain(1), 100., 10., 1. / 30.);
+        assert!(g.hidden(fixture, 0));
+        let mut fixture_death = false;
         let mut seen = g.inner.cue_seq;
         let (mut fogged, mut leaked) = ([0usize; 5], [0usize; 5]);
         let mut fx_leaks = 0;
@@ -10530,6 +10617,12 @@ mod tests {
         while g.winner.is_none() && g.time < 1500. {
             g.step(1. / 30.);
             for c in g.cues_since(seen) {
+                // (its first death; a later summon may take over the slot)
+                if !fixture_death && c.cue == (Cue::Death { unit: fixture, killer: fixture }) {
+                    assert!(!g.sees(0, c.pos), "the fixture died in Dawn's sight");
+                    assert_eq!(c.heard_by(0), Heard::Hidden, "the fixture death leaked");
+                    fixture_death = true;
+                }
                 let (k, unit) = match c.cue {
                     Cue::LevelUp { unit } => (0, unit),
                     Cue::Deny { src, .. } => (1, src),
@@ -10565,6 +10658,7 @@ mod tests {
         );
         assert_eq!(leaked, [0; 5]);
         assert_eq!(fx_leaks, 0);
+        assert!(fixture_death, "the hidden summon never expired");
         assert!(
             fogged[0] > 0 && fogged[2] > 0,
             "the match never tested the fog: {fogged:?}"
@@ -11887,6 +11981,46 @@ mod tests {
     }
 
     #[test]
+    fn jungle_windups_resample_victims_at_release_and_cancel_on_reset_or_death() {
+        for (boss, ticks) in [(true, 15), (false, 18)] {
+            for action in ["stay", "escape", "reset", "die"] {
+                let mut g = quiet(0);
+                let i = g.boss_unit().unwrap();
+                let r = if boss {
+                    BOSS_WAVE.1
+                } else {
+                    g.units[i].kind = Kind::Neutral(WARDEN);
+                    WARDEN_SLAM.1
+                };
+                let dir = -Vec2::ONE.normalize();
+                g.units[0].pos = BOSS_PIT + dir * (r - 30.);
+                g.inner.ex[i].skill_cd = 0.;
+                g.damage(0, i, 10., false);
+                g.step(1. / 30.);
+                let hp = g.units[0].hp;
+                assert_eq!(hp, g.units[0].max_hp);
+                assert!(g.inner.ex[i].neutral_cast.is_some());
+                assert!(g.effects.iter().any(|f| f.kind == 16 && f.radius == r));
+                match action {
+                    "escape" => g.inner.ex[0].order = Order::Move(BOSS_PIT + dir * 520.),
+                    "reset" => g.start_reset(i),
+                    "die" => slay(&mut g, 0, i),
+                    _ => {}
+                }
+                let hp = g.units[0].hp; // slaying the boss can level up the hero
+                advance(&mut g, (ticks - 1) as f32 / 30.);
+                assert_eq!(g.units[0].hp, hp);
+                assert_eq!((g.inner.ex[0].slow, g.inner.ex[0].stun), (0., 0.));
+                g.step(1. / 30.);
+                assert!(g.inner.ex[i].neutral_cast.is_none());
+                assert_eq!(g.units[0].hp < hp, action == "stay", "{boss} {action}");
+                assert_eq!(g.inner.ex[0].slow > 0., boss && action == "stay");
+                assert_eq!(g.inner.ex[0].stun > 0., !boss && action == "stay");
+            }
+        }
+    }
+
+    #[test]
     fn neutral_last_hits_pay_bounty_and_count() {
         let mut g = at_camp(0, 4, 35.);
         let (gold, cs, lvl_xp) = (g.units[0].gold, g.units[0].cs, g.xp(0));
@@ -11904,6 +12038,45 @@ mod tests {
             let gold: usize = CAMP_UNITS[kind].iter().map(|&n| NEUTRALS[n].gold).sum();
             assert!((0.25 * wave..1.3 * wave).contains(&(gold as f32)), "camp kind {kind}: {gold}");
         }
+    }
+
+    #[test]
+    fn scoreboard_keeps_the_last_scouted_loadout_until_reveal_or_results() {
+        let mut g = quiet(0);
+        g.units[5].gold = 5000;
+        g.inner.dealt[5] = 123.;
+        // the filled item slots Dawn's scoreboard shows for hero 5, in order
+        let shown = |g: &Game| g.score_intel(5, 0).slots.into_iter().flatten().collect::<Vec<_>>();
+        assert!(g.buy_by(5, 0));
+        g.update_sight();
+        assert!(shown(&g).is_empty());
+        assert_eq!(g.score_intel(5, 1).gold, Some(g.units[5].gold));
+        g.units[5].pos = ARENA;
+        g.update_sight();
+        assert_eq!(shown(&g), [0]);
+        assert_eq!(g.score_intel(5, 0).gold, None);
+        assert_eq!(g.score_intel(5, 0).dealt, None);
+        g.units[5].pos = fountain(1);
+        g.update_sight();
+        assert!(g.buy_by(5, 1) && g.sell_by(5, 0));
+        g.update_sight();
+        assert_eq!(shown(&g), [0]);
+        g.units[5].pos = ARENA;
+        g.inner.ex[5].invis = 1.;
+        g.update_sight();
+        assert_eq!(shown(&g), [0]);
+        g.inner.ex[5].invis = 0.;
+        g.update_sight();
+        assert_eq!(shown(&g), [1]);
+        g.units[5].hp = 0.;
+        assert!(g.buy_by(5, 0));
+        g.update_sight();
+        assert_eq!(shown(&g), [1]);
+        g.winner = Some(0);
+        let row = g.score_intel(5, 0);
+        assert_eq!(row.slots, g.item_slots(5));
+        assert_eq!(row.gold, Some(g.units[5].gold));
+        assert_eq!(row.dealt, Some(123.));
     }
 
     #[test]
@@ -11940,6 +12113,79 @@ mod tests {
     }
 
     #[test]
+    fn tharvok_bash_cue_only_plays_when_the_victim_is_stunned() {
+        let mut g = quiet(0);
+        let b = g.boss_unit().unwrap();
+        let mut stuns = 0;
+        for _ in 0..100 {
+            let seq = g.inner.cue_seq;
+            g.units[0].hp = g.units[0].max_hp;
+            g.inner.ex[0].stun = 0.;
+            g.neutral_hit(b, 0, 70.);
+            let bash = g.cues_since(seq).any(|c| c.cue == Cue::NeutralSkill { src: b, skill: 3 });
+            assert_eq!(bash, g.inner.ex[0].stun > 0.);
+            stuns += bash as usize;
+        }
+        assert!((1..100).contains(&stuns));
+        g.units[0].hp = 1.;
+        g.inner.rng = 1; // the next roll procs the bonus damage
+        let seq = g.inner.cue_seq;
+        g.neutral_hit(b, 0, 70.);
+        assert!(!g.alive(0));
+        assert!(!g.cues_since(seq).any(|c| matches!(c.cue, Cue::NeutralSkill { skill: 3, .. })));
+    }
+
+    #[test]
+    fn tharvok_requires_a_reachable_attacker_even_for_spells_and_summons() {
+        let at = |d| BOSS_PIT - Vec2::splat(d / 2f32.sqrt());
+        for d in [500., 580., 610., 720.] {
+            let mut g = quiet(0);
+            let b = g.boss_unit().unwrap();
+            g.units[0].pos = at(d);
+            g.update_sight();
+            let hp = g.units[b].hp;
+            let hurt = g.inner.ex[b].hurt_at;
+            for spell in [false, true] {
+                assert_eq!(g.damage(0, b, 100., spell) > 0., d == 500., "{d}");
+            }
+            if d == 500. {
+                advance(&mut g, 3.);
+                assert!(g.units[0].hp < g.units[0].max_hp);
+            } else {
+                assert_eq!(g.units[b].hp, hp);
+                assert_eq!(g.inner.ex[b].hurt_at, hurt);
+                assert_eq!(g.inner.events.len(), 1);
+                assert!(g.neutral_target(b).is_none());
+            }
+        }
+        let mut g = quiet(0);
+        let b = g.boss_unit().unwrap();
+        g.units[0].pos = at(610.);
+        let pet = g.summon(0, at(720.), 500., 20., 10.);
+        assert_eq!(g.damage(pet, b, 100., false), 0.);
+        g.units[pet].pos = at(150.);
+        assert!(g.damage(pet, b, 100., false) > 0.);
+        assert!(g.damage(0, b, 100., true) > 0.);
+        g.units[pet].hp = 0.;
+        assert_eq!(g.damage(0, b, 1e7, false), 0.);
+        g.units[1].pos = at(200.);
+        g.damage(1, b, 100., false);
+        assert!(g.damage(0, b, 100., false) > 0.);
+        g.units[1].pos = at(720.);
+        let hp = g.units[b].hp;
+        for _ in 0..10 {
+            assert_eq!(g.damage(0, b, 1e7, true), 0.);
+            advance(&mut g, 1.);
+        }
+        assert!(g.units[b].hp > hp);
+        g.units[1].pos = at(200.);
+        g.damage(1, b, 100., false);
+        g.units[5].pos = at(720.);
+        slay(&mut g, 5, b);
+        assert_eq!(g.inner.boss.slain[0].1, 1);
+    }
+
+    #[test]
     fn tharvok_grows_with_the_clock_and_leashes_to_his_pit() {
         let mut g = quiet(1);
         let b = g.boss_unit().expect("Tharvok stands from the start");
@@ -11972,7 +12218,8 @@ mod tests {
         advance(&mut g, 20.);
         assert!(g.units[b].pos.distance(BOSS_PIT) < 20.);
         assert!(g.units[b].hp > 0.99 * g.units[b].max_hp, "never healed");
-        // spells bite less on his hide
+        // spells bite less on his hide when cast inside the pit
+        g.units[0].pos = BOSS_PIT;
         let hp = g.units[b].hp;
         g.damage(0, b, 100., true);
         assert!((hp - g.units[b].hp - 100. * BOSS_SPELL_TAKEN).abs() < 1.);
@@ -12020,6 +12267,7 @@ mod tests {
         assert!(g.time >= 900. + BOSS_RESPAWN.0);
         assert!(g.units[b2].max_hp > BOSS_HP.0 + 20. * BOSS_HP.1);
         // the second kill also drops a Deep Pearl
+        g.units[5].pos = BOSS_PIT;
         slay(&mut g, 5, b2);
         let items: Vec<usize> = g.inner.drops.iter().map(|d| d.item).collect();
         assert_eq!(items, vec![TIDE_EMBER, DEEP_PEARL]);
@@ -12028,12 +12276,87 @@ mod tests {
             .map(|s| {
                 let mut g = Game::with_seed(0, 100 + s);
                 let b = g.boss_unit().unwrap();
+                g.units[0].pos = BOSS_PIT;
                 slay(&mut g, 0, b);
                 g.inner.boss.next - g.time
             })
             .collect();
         assert!(waits.iter().all(|w| (BOSS_RESPAWN.0..=BOSS_RESPAWN.1).contains(w)));
         assert!(waits.iter().any(|&w| (w - waits[0]).abs() > 1.), "{waits:?}");
+    }
+
+    #[test]
+    fn second_kill_relic_markers_have_separate_visible_pick_targets() {
+        let mut g = quiet(0);
+        g.inner.boss.slain.push((0., 1));
+        let b = g.boss_unit().unwrap();
+        g.units[0].pos = BOSS_PIT;
+        slay(&mut g, 0, b);
+        g.update_sight();
+        let drops: Vec<_> = g.visible_drops(0).copied().collect();
+        assert_eq!(drops.len(), 2);
+        assert!(drops[0].pos.distance(drops[1].pos) > 50.);
+        for (item, d) in drops.iter().enumerate() {
+            assert_eq!(g.drop_at(0, d.pos).unwrap().item, item);
+            g.order(d.pos, false);
+            assert_eq!(g.inner.ex[0].order, Order::Pick(d.id));
+        }
+        g.units[0].pos = fountain(0);
+        g.update_sight();
+        assert_eq!(g.visible_drops(0).count(), 0);
+        assert!(g.drop_at(0, drops[0].pos).is_none());
+        g.units[0].pos = BOSS_PIT;
+        g.update_sight();
+        g.time = drops[0].fade;
+        assert_eq!(g.visible_drops(0).next().unwrap().item, DEEP_PEARL);
+        g.time = drops[1].fade;
+        assert_eq!(g.visible_drops(0).count(), 0);
+    }
+
+    #[test]
+    fn ember_locks_remote_trade_and_buyback_until_the_one_free_revive() {
+        for i in [0, 1] {
+            let mut g = quiet(0);
+            g.units[i].pos = ARENA;
+            g.units[i].gold = 5000;
+            g.units[i].items[0] = 1;
+            g.inner.ex[i].ember = EMBER_LIFE;
+            slay(&mut g, 5, i);
+            for delay in [0., 4.9] {
+                advance(&mut g, delay);
+                let gold = g.units[i].gold;
+                let items = g.units[i].items;
+                assert!(g.ember_reviving(i) && !g.alive(i));
+                // no fountain shop from the grave while the Ember waits: nothing
+                // sells, and a purchase waits in the stash as one away from a shop
+                // does (the courier brings it)
+                assert!(!g.can_shop(i) && !g.can_buyback(i) && g.shops_in_reach(i) == 0);
+                if i == 0 {
+                    let stashed = g.inner.purse[0].stash[0];
+                    assert!(!g.buyback() && !g.sell(0) && g.buy(0));
+                    assert_eq!(g.inner.purse[0].stash[0], stashed + 1);
+                    assert_eq!(g.units[0].gold, gold - SHOP[0].2);
+                } else {
+                    g.bot_dead(i);
+                    assert!(!g.buyback_by(i));
+                }
+                assert_eq!(g.units[i].items, items, "something reached the bag");
+            }
+            advance(&mut g, 0.2);
+            assert!(g.alive(i) && !g.ember_reviving(i));
+            assert_eq!(g.inner.ex[i].buyback_at, 0.);
+            assert_eq!(g.inner.buybacks[i], 0);
+            assert_eq!(cues(&g).iter().filter(|&&c| c == Cue::EmberRevive { unit: i }).count(), 1);
+            slay(&mut g, 5, i);
+            assert!(g.can_shop(i) && g.buyback_by(i));
+            assert_eq!(g.units[i].pos, fountain(0));
+        }
+        let mut g = quiet(0);
+        g.units[0].pos = fountain(0);
+        g.units[0].gold = 5000;
+        g.inner.ex[0].ember = EMBER_LIFE;
+        slay(&mut g, 5, 0);
+        assert!(g.buy(0) && g.sell(0) && !g.buyback());
     }
 
     #[test]

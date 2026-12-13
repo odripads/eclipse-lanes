@@ -7,7 +7,7 @@ const S := Defs.S
 
 var world: World
 var units: UnitLayer
-var cam_rig: Node
+var cam_rig: CameraRig
 
 ## Projectile views, reused every frame: node, look (index into LOOKS), the frame it was
 ## last drawn and the colour last painted on it.
@@ -986,12 +986,13 @@ func spell(kind: int, team: int, from: Vector2, to: Vector2, radius: float, dura
 			if duration < 0.3:
 				_flash(a + Vector3(0, 1.2, 0), Color(1.0, 0.35, 0.25), 4.0, 5.0, 0.25)
 				burst("hit_melee", a + Vector3(0, 1.2, 0), Color(1.0, 0.5, 0.35), 20)
-				_shake(0.18)
+				_shake(a, 0.18)
 			elif radius >= 90.0:
 				for k in 3:
 					burst("dust", a + Vector3(randf_range(-1, 1), 0.5 + k, randf_range(-1, 1)), Color(0.7, 0.62, 0.5, 0.8), 40, r * 0.6)
 				_flash(a + Vector3(0, 3, 0), Color(1.0, 0.7, 0.4), 6.0, 14.0, 0.8)
-				_shake(0.45)
+				if team != Defs.NEUTRAL: # boss death has its own shockwave
+					_shake(a, 0.45)
 			elif radius >= 50.0:
 				burst("dust", a + Vector3(0, 0.4, 0), Color(0.7, 0.65, 0.55, 0.6), 18, 0.5)
 				burst("level", a + Vector3(0, 0.3, 0), Color(col, 0.9).lightened(0.3), 30)
@@ -1005,11 +1006,11 @@ func spell(kind: int, team: int, from: Vector2, to: Vector2, radius: float, dura
 		burst("dust", b + Vector3(0, 0.6, 0), Color(0.9, 0.6, 0.35, 0.8), 40, r * 0.5)
 		burst("level", b + Vector3(0, 0.3, 0), Color(1.0, 0.7, 0.3), 60)
 		_flash(b + Vector3(0, 2, 0), Color(1.0, 0.6, 0.3), 10.0, r * 3.0, 0.7)
-		_shake(0.5)
+		_shake(b, 0.5)
 		return
 	var key := "%d:%d" % [hero, slot]
 	match key:
-		"0:0":  # Piercing Arrow
+		"0:0":  # Galeshaft
 			var a1 := a + Vector3(0, 1.4, 0)
 			var b1 := b + Vector3(0, 1.4, 0)
 			_mover(a1, b1, col, duration, 1.0)
@@ -1028,7 +1029,7 @@ func spell(kind: int, team: int, from: Vector2, to: Vector2, radius: float, dura
 			_streak(a + Vector3(0, 0.8, 0), b + Vector3(0, 0.8, 0), col, 0.35, 0.3)
 			_ring(b, r, col, 0.45)
 			burst("dust", b + Vector3(0, 0.3, 0), Color(0.75, 0.68, 0.55, 0.8), 30, r * 0.4)
-			_shake(0.2)
+			_shake(b, 0.2)
 		"0:3":  # Sky Barrage: the channel's arrow rain is drawn from its zone
 			burst("level", a + Vector3(0, 0.3, 0), col, 30)
 			_ring(b, r, col, 0.45)
@@ -1043,7 +1044,7 @@ func spell(kind: int, team: int, from: Vector2, to: Vector2, radius: float, dura
 			for k in 3:
 				burst("dust", a + Vector3(0, 0.4, 0), Color(0.72, 0.62, 0.48, 0.8), 40, r * 0.5)
 			_flash(a + Vector3(0, 1.5, 0), Color(1.0, 0.7, 0.4), 5.0, r * 2.5, 0.5)
-			_shake(0.55)
+			_shake(a, 0.55)
 		"2:0":  # Frost Lance
 			_mover(a + Vector3(0, 1.6, 0), b + Vector3(0, 0.6, 0), col, 0.15, 0.9)
 			_ring(b, r, col, 0.45, "blast")
@@ -1085,7 +1086,7 @@ func spell(kind: int, team: int, from: Vector2, to: Vector2, radius: float, dura
 			_ring(b, r * 0.7, Color(1, 1, 1, 0.8), 0.3)
 			burst("hit_melee", b + Vector3(0, 0.8, 0), col, 34, r * 0.4)
 			burst("dust", b + Vector3(0, 0.3, 0), Color(0.75, 0.68, 0.55, 0.8), 22, r * 0.4)
-			_shake(0.15)
+			_shake(b, 0.15)
 		"10:2":  # Shrike Cry: two rings of sound and a violet hush
 			_ring(a, r, col, 0.45)
 			_ring(a, r * 0.75, Color(Defs.SILENCE_C, 0.9), 0.35)
@@ -1120,7 +1121,7 @@ func spell(kind: int, team: int, from: Vector2, to: Vector2, radius: float, dura
 				_ring(a, 2.6, Defs.BLOOD_C, 0.6)
 				burst("level", a + Vector3(0, 0.3, 0), Defs.BLOOD_C, 50)
 				_flash(a + Vector3(0, 1.5, 0), Defs.BLOOD_C, 5.0, 8.0, 0.5)
-				_shake(0.25)
+				_shake(a, 0.25)
 				return
 			if radius > 90.0:
 				_ring(b, r, col, maxf(duration, 0.4))
@@ -1136,7 +1137,7 @@ func _spell_kind(kind: int, team: int, a: Vector3, b: Vector3, r: float, duratio
 			burst("hit_melee", b + up, Defs.STUN_C, 30)
 			_ring(b, 1.2, Defs.STUN_C, 0.4)
 			_flash(b + up, Defs.STUN_C, 3.0, 5.0, 0.3)
-			_shake(0.12)
+			_shake(b, 0.12)
 		8:  # root: vines racing from the caster and bursting up at the target
 			if a.distance_to(b) > 0.5:
 				_streak(a + Vector3(0, 0.25, 0), b + Vector3(0, 0.25, 0), Defs.ROOT_C, 0.45, 0.12)
@@ -1154,7 +1155,7 @@ func _spell_kind(kind: int, team: int, a: Vector3, b: Vector3, r: float, duratio
 			burst("hit_melee", b + Vector3(0, 0.6, 0), Defs.FIRE_C, 48, r * 0.6)
 			burst("dust", b + Vector3(0, 0.5, 0), Color(0.35, 0.28, 0.24, 0.8), 20, r * 0.5)
 			_flash(b + up * 1.5, Defs.FIRE_C, 7.0, r * 3.0 + 3.0, 0.5)
-			_shake(0.1 + 0.1 * minf(r / 4.0, 2.0))
+			_shake(b, 0.1 + 0.1 * minf(r / 4.0, 2.0))
 		11:  # nature bloom: a green wave and rising leaves
 			_ring(b, r, Color(0.5, 1.0, 0.55), 0.7)
 			_ring(b, r * 0.6, Color(1, 1, 0.8, 0.7), 0.5)
@@ -1179,7 +1180,7 @@ func _spell_kind(kind: int, team: int, a: Vector3, b: Vector3, r: float, duratio
 			burst("hit_melee", a + dir.normalized() * r * 0.5 + up, Color(1.0, 0.8, 0.45), 40, r * 0.3)
 			burst("dust", a + Vector3(0, 0.6, 0), Color(0.5, 0.45, 0.4, 0.8), 14, 0.5)
 			_flash(a + up * 1.2, Color(1.0, 0.75, 0.4), 4.0, 6.0, 0.2)
-			_shake(0.15)
+			_shake(a, 0.15)
 		14:  # smoke puff: vanish / reappear
 			for k in 2:
 				burst("dust", b + Vector3(0, 0.4 + k * 0.6, 0), Color(Defs.SMOKE_C, 0.9), 30, 0.7)
@@ -1189,7 +1190,7 @@ func _spell_kind(kind: int, team: int, a: Vector3, b: Vector3, r: float, duratio
 			_ring(b, 2.0, Color(1.0, 0.6, 0.5), 0.45)
 			burst("hit_melee", b + up, Defs.BLOOD_C, 32, 0.5)
 			_flash(b + up * 1.5, Defs.BLOOD_C, 5.0, 6.0, 0.3)
-			_shake(0.12)
+			_shake(b, 0.12)
 		16:  # telegraph: a strike lands at b when the effect ends (duration = delay)
 			if hero == 13:  # Beckon: a warm ring under the ally about to be lifted
 				_ring(b, maxf(r, 1.2), Color(col, 0.85), duration, "area", false)
@@ -1200,9 +1201,9 @@ func _spell_kind(kind: int, team: int, a: Vector3, b: Vector3, r: float, duratio
 			add_child(shrink)
 			shrink.global_position = b
 			_live.append([shrink, 0.0, duration, "close_ring", r * 2.0])
-			if hero == 10:  # Skyfall: Kessa herself is what falls; her shadow marks the spot
+			if hero == 10 and team != Defs.NEUTRAL:  # Skyfall: Kessa herself is what falls; her shadow marks the spot
 				_ring(b, r * 0.8, Color(0.03, 0.03, 0.05, 0.55), duration, "area", false)
-			elif duration > 0.55:
+			elif duration > 0.55 and team != Defs.NEUTRAL:
 				_falling(b, duration, hero, slot)
 		17:  # poison splash
 			burst("hit", b + up, Defs.POISON_C, 28, 0.4)
@@ -1213,7 +1214,7 @@ func _spell_kind(kind: int, team: int, a: Vector3, b: Vector3, r: float, duratio
 			for k in 2:
 				burst("dust", b + Vector3(0, 0.4, 0), Color(0.72, 0.62, 0.48, 0.85), 40, r * 0.5)
 			_flash(b + up, Color(1.0, 0.75, 0.45), 3.0, r * 2.0 + 2.0, 0.35)
-			_shake(0.12 + 0.08 * minf(r / 3.0, 2.0))
+			_shake(b, 0.12 + 0.08 * minf(r / 3.0, 2.0))
 		19:  # soul streak (drain bolt, wraith strike)
 			_streak(a + up * 1.4, b + up * 1.1, Defs.SOUL_C, 0.3, 0.1)
 			burst("hit", b + up, Defs.SOUL_C, 20)
@@ -1244,7 +1245,7 @@ func _spell_kind(kind: int, team: int, a: Vector3, b: Vector3, r: float, duratio
 				burst("hit_melee", b + Vector3(0, 0.6, 0), Defs.GLASS_C, 44, r * 0.6)
 				burst("hit", b + Vector3(0, 1.2, 0), Color(1.0, 0.92, 0.75), 20, r * 0.4)
 				_flash(b + up * 1.5, Defs.GLASS_C, 4.0, r * 2.5 + 2.0, 0.4)
-				_shake(0.08)
+				_shake(b, 0.08)
 		_:
 			burst("hit", b + up, col, 20)
 
@@ -1595,9 +1596,9 @@ func _make_missile(kind: int, hero: int, slot: int) -> Node3D:
 			trail.emitting = true
 	return root
 
-func _shake(amount: float) -> void:
-	if cam_rig and cam_rig.has_method("shake"):
-		cam_rig.shake(amount)
+func _shake(at: Vector3, amount: float) -> void:
+	if cam_rig:
+		cam_rig.shake_at(at, amount)
 
 # ------------------------------------------------------------------ telegraphs
 

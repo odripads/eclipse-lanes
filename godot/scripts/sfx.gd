@@ -54,7 +54,7 @@ const LANDING_SFX := {"2:3": "meteor", "3:0": "boulder", "3:3": "stoneweight_cra
 	"5:0": "fire_explode", "8:0": "magic_hit", "9:1": "grenade", "9:3": "artillery",
 	"10:3": "quake@1.2", "12:0": "magic_hit@1.3"}
 ## Allies' spells the player's hero thanks them for when hurt nearby ("hero:slot"): Mending
-## Light, Wild Growth, Ward Chime and Choir of Bells.
+## Light, Briar Balm, Ward Chime and Choir of Bells.
 const SAVE_SPELLS := ["2:1", "6:1", "13:1", "13:3"]
 ## Casts with a landing that still sound in full: the ground forming, the bind taking hold.
 const FULL_LAUNCH := ["3:3", "4:3"]

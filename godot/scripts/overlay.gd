@@ -42,6 +42,7 @@ var _hero_tag := PackedInt32Array()
 var _hero_chan := PackedByteArray()
 var _hero_rect: Array[Rect2] = []
 var _hero_box: Array[Rect2] = []
+var _boss_box := Rect2()
 ## Creep bars are placed nearest-first and staggered upward when their screen boxes meet.
 var _creep_i := PackedInt32Array()
 var _creep_anchor := PackedVector2Array()
@@ -138,6 +139,7 @@ func _draw_bars() -> void:
 		_flash.resize(n)
 	var z := _zoom_k()
 	_follow_shown = battle.hud != null and battle.hud.follow_button_shown()
+	_boss_box = Rect2()
 	_hero_i.clear()
 	_hero_anchor.clear()
 	_hero_tag.clear()
@@ -188,7 +190,7 @@ func _draw_bars() -> void:
 	for k in _hero_i.size():
 		var p := _hero_anchor[k]
 		var box: Rect2 = _hero_box[k]
-		if box.end.y < p.y - 6.0:
+		if box.end.y < p.y - 6.0 and not _boss_box.intersects(Rect2(p.x - 1.0, box.end.y, 2.0, p.y - box.end.y)):
 			var edge := Defs.GOLD if _hero_i[k] == 0 else Defs.TEAM[int(cur[_hero_i[k] * st + Defs.U_TEAM])]
 			canvas.draw_line(Vector2(p.x, box.end.y), Vector2(p.x, p.y - 2.0), Color(edge, 0.7), 1.0)
 			canvas.draw_circle(p - Vector2(0, 2), 2.0, Color(edge, 0.9))
@@ -375,6 +377,7 @@ func _small_bar(i: int, b: int, p: Vector2, kind: int, me_team: int, dt: float, 
 	if _flash[i] > 0.0:
 		canvas.draw_rect(r, Color(1, 1, 1, _flash[i] / 0.15 * 0.5))
 	if kind == Defs.K_BOSS:
+		_boss_box = r.grow_individual(CAP, NAME_SIZE + 9.0, CAP, 2.0)
 		_ticks(r, mhp, 1000.0)
 		Ui.mid(canvas, "Tharvok", p.x, r.position.y - 5.0, NAME_SIZE, Defs.BOSS_C.lightened(0.3), Ui.bold(), 3)
 	if kind == Defs.K_TOWER or kind == Defs.K_CORE:
@@ -427,6 +430,9 @@ func _layout_heroes(z: float, vp: Vector2) -> void:
 		while moved and guard < 12:
 			moved = false
 			guard += 1
+			if _boss_box.has_area() and box.grow(1.0).intersects(_boss_box):
+				box.position.y = _boss_box.position.y - bh - 3.0
+				moved = true
 			for c in a:
 				var o: Rect2 = _hero_box[order[c]]
 				if box.grow(1.0).intersects(o):
