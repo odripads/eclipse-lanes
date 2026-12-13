@@ -164,7 +164,7 @@ func _input(e: InputEvent) -> void:
 			battle.buy(i)
 		elif left:
 			_shop_pick = i
-			toast("%s    •    Right-click or double-click to buy" % battle.shop_items[i][0])
+			toast("%s    •    %d g    •    Right-click or double-click to buy" % [battle.shop_items[i][0], battle.bridge.price(i)])
 		return
 	if hit == "minimap":
 		var p := _map_point(m)
@@ -217,14 +217,50 @@ static func covered_rects(vp: Vector2) -> Array[Rect2]:
 	return [Rect2(vp.x * 0.5 - 196, 0, 392, 72), Rect2(8, 6, 342, 56), Rect2(vp.x - 142, 6, 134, 56),
 		map_rect(vp).grow(14), console_rect(vp).grow(6)]
 
-## The shop panel and its six rows ("shop_panel", "shop_row0".."shop_row5").
+## The shop: the Armory panel with the base item rows ("shop_panel", "shop_row0".."shop_row5")
+## and, to its left, the Upgrades panel with one row per upgrade ("upgrade_panel",
+## "shop_row6".."shop_row11"). Row keys are shop() indices, so a click on any row buys
+## the same way (right-click or double-click).
 static func shop_rects(vp: Vector2) -> Dictionary:
 	var w := 560.0
-	var r := Rect2(vp.x - w - 16, 84, w, 6 * 88 + 108)
+	var base := SimBridge.base_items()
+	var r := Rect2(vp.x - w - 16, 84, w, base * 88 + 108)
 	var out := {"shop_panel": r}
-	for i in 6:
+	for i in base:
 		out["shop_row%d" % i] = Rect2(r.position.x + 16, r.position.y + 72 + i * 88, w - 32, 80)
+	var n := recipes().size()
+	var uw := 470.0
+	var u := Rect2(r.position.x - 16 - uw, 84, uw, n * 88 + 108)
+	out["upgrade_panel"] = u
+	for i in n:
+		out["shop_row%d" % (base + i)] = Rect2(u.position.x + 16, u.position.y + 72 + i * 88, uw - 32, 80)
 	return out
+
+## Projected unit bars stay below this screen y: the top HUD (score, clock, hero
+## portraits, the personal tally and the pause button) ends above it ...
+const TOP_SAFE := 76.0
+## ... and below this one in the follow-hero button's column while the button shows.
+const FOLLOW_SAFE := 128.0
+
+## The highest screen y a unit bar may reach at screen x (see TOP_SAFE, FOLLOW_SAFE).
+static func bar_safe_top(vp: Vector2, x: float, follow_button: bool) -> float:
+	if follow_button and absf(x - vp.x * 0.5) < 150.0:
+		return FOLLOW_SAFE
+	return TOP_SAFE
+
+## The "Space  Follow hero" button shows: the camera roams, the hero lives, and neither
+## the shop nor an end screen covers the top of the screen.
+func follow_button_shown() -> bool:
+	return battle != null and battle.rig != null and not battle.rig.follow and battle.me_alive() \
+		and not _shop and _end == 0
+
+static var _recipes: Array = []
+
+## SimBridge.recipes(), fetched once: [[upgrade, component, component, recipe gold], ...].
+static func recipes() -> Array:
+	if _recipes.is_empty():
+		_recipes = SimBridge.recipes()
+	return _recipes
 
 ## Whether the minimap shows the unit at row `b`: alive and not hidden from the player.
 static func minimap_shows(cur: PackedFloat32Array, b: int) -> bool:
@@ -348,7 +384,7 @@ func _top_bar() -> void:
 	# right: pause button
 	var p := Rect2(_vp.x - 136, 12, 122, 44)
 	_button(p, "II    Esc", "pause_btn", false, 18)
-	if not battle.rig.follow and float(st["hp"]) > 0.0:
+	if follow_button_shown():
 		_button(Rect2(cx - 130, 80, 260, 40), "Space    Follow hero", "follow_btn", false, 17)
 
 func _kill_feed() -> void:
@@ -596,12 +632,16 @@ func _abilities(st: Dictionary, x: float, y: float) -> void:
 			key_hint = "Press %s to cast" % SLOT_NAMES[hover]
 		Ui.text(root, key_hint, tr.position + Vector2(20, 98), 14, Color(Defs.SOFT, 0.8))
 
-func _items(st: Dictionary, x: float, y: float) -> void:
-	var counts: PackedInt32Array = st["items"]
+## Item counts (one per shop() entry) as the inventory's slots: one shop index per item held.
+static func inventory_slots(counts: PackedInt32Array) -> Array:
 	var slots: Array = []
 	for k in counts.size():
 		for c in counts[k]:
 			slots.append(k)
+	return slots
+
+func _items(st: Dictionary, x: float, y: float) -> void:
+	var slots := inventory_slots(st["items"])
 	var m := root.get_local_mouse_position()
 	var hover := -1
 	for s in 6:
@@ -689,14 +729,12 @@ func _shop_panel(st: Dictionary) -> void:
 	var counts: PackedInt32Array = st["items"]
 	var gold := int(st["gold"])
 	var m := root.get_local_mouse_position()
-	for i in 6:
+	var base := SimBridge.base_items()
+	for i in base:
 		var it: Array = battle.shop_items[i]
 		var row: Rect2 = lay["shop_row%d" % i]
 		var afford := gold >= int(it[2])
-		var hot := row.has_point(m)
-		Ui.panel(root, row, Defs.SLATE_HI if hot else Defs.SLATE, Color(Defs.GOLD, 0.7 if afford else 0.25), 4, 1, false)
-		if i == _shop_pick:
-			root.draw_rect(row.grow(1.0), Defs.GOLD, false, 2.0)
+		_shop_row_back(row, i, row.has_point(m), afford)
 		var ic := Rect2(row.position + Vector2(8, 8), Vector2(64, 64))
 		Ui.item_icon(root, ic, i)
 		root.draw_rect(ic, Defs.GOLD_DEEP, false, 1.0)
@@ -706,6 +744,78 @@ func _shop_panel(st: Dictionary) -> void:
 		Ui.right(root, "%d g" % int(it[2]), row.end.x - 16, row.position.y + 32, 20, Defs.GOLD if afford else Color(Defs.SOFT, 0.6), Ui.bold())
 		if counts[i] > 0:
 			Ui.right(root, "owned × %d" % counts[i], row.end.x - 16, row.position.y + 60, 14, Defs.TEAM[0])
+	_upgrade_panel(st, lay, m)
+
+## Row background: hover lightens it, the picked row (single left click) gets a gold
+## outline, a warmer fill and a gold tab on its left edge.
+func _shop_row_back(row: Rect2, k: int, hot: bool, afford: bool) -> void:
+	var picked := k == _shop_pick
+	var fill := Defs.SLATE_HI if hot else Defs.SLATE
+	if picked:
+		fill = Defs.SLATE_HI.lerp(Defs.GOLD_DEEP, 0.18)
+	Ui.panel(root, row, fill, Color(Defs.GOLD, 0.7 if afford else 0.25), 4, 1, false)
+	if picked:
+		root.draw_rect(row.grow(1.0), Defs.GOLD, false, 2.0)
+		root.draw_rect(Rect2(row.position.x - 5, row.position.y + 10, 4, row.size.y - 20), Defs.GOLD)
+
+## The Upgrades panel (left of the Armory): each row shows the upgrade's gold-trimmed
+## icon, its stats, what it costs now, and its recipe as two component chips with an
+## owned (green) or missing (red) pip, plus the recipe gold.
+func _upgrade_panel(st: Dictionary, lay: Dictionary, m: Vector2) -> void:
+	var u: Rect2 = lay["upgrade_panel"]
+	Ui.frame(root, u)
+	Ui.text(root, "Upgrades", u.position + Vector2(24, 48), 34, Defs.GOLD, Ui.display())
+	Ui.right(root, "Shift + 1 – 6    •    Alt sells", u.end.x - 24, u.position.y + 44, 16, Defs.SOFT)
+	var counts: PackedInt32Array = st["items"]
+	var gold := int(st["gold"])
+	var base := SimBridge.base_items()
+	for rec: Array in recipes():
+		var k := int(rec[0])
+		var it: Array = battle.shop_items[k]
+		var row: Rect2 = lay["shop_row%d" % k]
+		var price := battle.bridge.price(k)
+		var afford := gold >= price
+		_shop_row_back(row, k, row.has_point(m), afford)
+		var ic := Rect2(row.position + Vector2(8, 8), Vector2(64, 64))
+		Ui.item_icon(root, ic, k)
+		Ui.text(root, "%d" % (k - base + 1), ic.position + Vector2(5, 17), 14, Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+		Ui.text(root, String(it[0]), row.position + Vector2(88, 26), 20, Defs.LIGHT, Ui.bold())
+		Ui.right(root, "%d g" % price, row.end.x - 14, row.position.y + 26, 19, Defs.GOLD if afford else Color(Defs.SOFT, 0.6), Ui.bold())
+		var stats := String(it[1]).get_slice("  (", 0)
+		Ui.text(root, stats, row.position + Vector2(88, 47), 14, Defs.SOFT)
+		# recipe: the two components with owned / missing pips, then the recipe gold
+		var left := counts.duplicate()
+		var x := row.position.x + 88.0
+		var y := row.position.y + 54.0
+		for j in 2:
+			var c := int(rec[1 + j])
+			var owned := left[c] > 0
+			if owned:
+				left[c] -= 1
+			if j == 1:
+				Ui.mid(root, "+", x + 6, y + 15, 15, Defs.SOFT, Ui.bold())
+				x += 14.0
+			_recipe_chip(Rect2(x, y, 20, 20), c, owned)
+			x += 30.0
+		Ui.text(root, "+  %d g" % int(rec[3]), Vector2(x + 2, y + 15), 14, Color(Defs.GOLD, 0.85))
+		if counts[k] > 0:
+			Ui.right(root, "owned × %d" % counts[k], row.end.x - 14, row.position.y + 70, 14, Defs.TEAM[0])
+
+## One recipe component: its icon, dimmed when missing, and a pip on the corner.
+func _recipe_chip(r: Rect2, item: int, owned: bool) -> void:
+	root.draw_rect(r.grow(1.5), Color(0, 0, 0, 0.9))
+	Ui.item_icon(root, r, item)
+	if not owned:
+		root.draw_rect(r, Color(0.02, 0.03, 0.05, 0.55))
+	var ok := Color8(96, 222, 120)
+	var miss := Color8(232, 84, 74)
+	root.draw_rect(r, Color(ok if owned else miss, 0.9), false, 1.5)
+	var pc := Vector2(r.end.x + 1, r.position.y - 1)
+	root.draw_circle(pc, 5.5, Color(0, 0, 0, 0.9))
+	if owned:
+		root.draw_circle(pc, 4.0, ok)
+	else:
+		root.draw_arc(pc, 3.6, 0, TAU, 12, miss, 1.6, true)
 
 func _death_recap(st: Dictionary) -> void:
 	var sources := {}
@@ -799,6 +909,15 @@ func _modal(st: Dictionary) -> void:
 			root.draw_texture_rect(portrait.get_texture(), pr, false)
 		root.draw_rect(pr, Defs.GOLD_DEEP, false, 2.0)
 		Ui.mid(root, "%s   •   Level %d   •   %d / %d   •   %d CS   •   %d damage" % [Defs.HEROES[battle.hero], st["level"], st["kills"], st["deaths"], st["cs"], int(float(st["dealt"]))], cx, r.position.y + 470, 20, Defs.LIGHT)
+		var slots := inventory_slots(st["items"])
+		for s in 6:
+			var ir := Rect2(cx - 3 * 58 + s * 58 + 5, r.position.y + 492, 48, 48)
+			root.draw_rect(ir.grow(2), Color(0, 0, 0, 0.9))
+			if s < slots.size():
+				Ui.item_icon(root, ir, slots[s])
+			else:
+				root.draw_rect(ir, Color(0.06, 0.09, 0.12))
+			root.draw_rect(ir, Color(Defs.GOLD_DEEP, 0.7), false, 1.5)
 		_button(Rect2(cx - 300, r.end.y - 120, 280, 62), "Rematch", "btn_rematch", true)
 		_button(Rect2(cx + 20, r.end.y - 120, 280, 62), "Choose champion", "btn_menu", false)
 		return
@@ -830,42 +949,8 @@ func _button(r: Rect2, label: String, key: String, primary: bool, size := 22) ->
 	Ui.panel(root, r, fill, Defs.GOLD if (primary or hot) else Color(Defs.GOLD, 0.55), 6, 2, false)
 	Ui.mid(root, label, r.get_center().x, r.get_center().y + size * 0.36, size, Defs.LIGHT if not primary else Color.WHITE, Ui.bold())
 
-## Upgrades beside the shop (Shift + 1-6 or a click buys, Alt sells) and the
-## buyback offer while dead (Y).
+## The buyback offer while dead (Y).
 func _economy(st: Dictionary) -> void:
-	var base := SimBridge.base_items()
-	if _shop and battle.shop_items.size() > base:
-		var w := 470.0
-		var n := battle.shop_items.size() - base
-		var r := Rect2(_vp.x - 560.0 - 32.0 - w, 84, w, n * 88 + 108)
-		rects["upgrade_panel"] = r
-		Ui.frame(root, r)
-		Ui.text(root, "Upgrades", r.position + Vector2(24, 48), 34, Defs.GOLD, Ui.display())
-		Ui.right(root, "Shift + 1 – 6    •    Alt sells", r.end.x - 24, r.position.y + 44, 16, Defs.SOFT)
-		var counts: PackedInt32Array = st["items"]
-		var gold := int(st["gold"])
-		var m := root.get_local_mouse_position()
-		for i in n:
-			var k := base + i
-			var it: Array = battle.shop_items[k]
-			var row := Rect2(r.position.x + 16, r.position.y + 72 + i * 88, w - 32, 80)
-			rects["shop%d" % k] = row
-			var price := battle.bridge.price(k)
-			var afford := gold >= price
-			var hot := row.has_point(m)
-			Ui.panel(root, row, Defs.SLATE_HI if hot else Defs.SLATE, Color(Defs.GOLD, 0.7 if afford else 0.25), 4, 1, false)
-			var ic := Rect2(row.position + Vector2(8, 8), Vector2(64, 64))
-			Ui.item_icon(root, ic, k)
-			root.draw_rect(ic, Defs.GOLD, false, 2.0)
-			Ui.text(root, "%d" % (i + 1), ic.position + Vector2(4, 16), 14, Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
-			Ui.text(root, String(it[0]), row.position + Vector2(88, 32), 21, Defs.LIGHT, Ui.bold())
-			# stats; hovering shows the recipe instead
-			var desc := String(it[1])
-			var line := desc.get_slice("  (", 1).trim_suffix(")") if hot else desc.get_slice("  (", 0)
-			Ui.text(root, line, row.position + Vector2(88, 60), 15, Defs.GOLD if hot else Defs.SOFT)
-			Ui.right(root, "%d g" % price, row.end.x - 16, row.position.y + 32, 20, Defs.GOLD if afford else Color(Defs.SOFT, 0.6), Ui.bold())
-			if counts[k] > 0:
-				Ui.right(root, "owned × %d" % counts[k], row.end.x - 16, row.position.y + 60, 14, Defs.TEAM[0])
 	if float(st["hp"]) <= 0.0 and _end == 0:
 		var cx := _vp.x * 0.5
 		var cd := float(st["buyback_cd"])

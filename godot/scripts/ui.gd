@@ -293,10 +293,16 @@ static func glyph(ci: CanvasItem, kind: String, c: Vector2, s: float, g: Color, 
 		_:
 			ci.draw_arc(c, s * 0.55, 0, TAU, 32, g, 3.0, true)
 
-## Procedural item glyphs, in SimBridge.shop() order.
+## Item colours, in SimBridge.shop() order: six base items, then six upgrades.
+const ITEM_COLS := [Color8(255, 140, 80), Color8(140, 180, 220), Color8(170, 150, 255), Color8(170, 220, 120),
+	Color8(230, 80, 90), Color8(120, 200, 255),
+	Color8(255, 168, 96), Color8(168, 184, 200), Color8(196, 140, 255), Color8(130, 228, 176),
+	Color8(240, 72, 108), Color8(126, 196, 255)]
+
+## Procedural item glyphs, in SimBridge.shop() order. Upgrades (6-11) get a richer glyph,
+## a glow behind it and a gold trim, so they read as the bigger buy at any size.
 static func item_icon(ci: CanvasItem, r: Rect2, item: int) -> void:
-	var cols := [Color8(255, 140, 80), Color8(140, 180, 220), Color8(170, 150, 255), Color8(170, 220, 120), Color8(230, 80, 90), Color8(120, 200, 255)]
-	var col: Color = cols[item % 6]
+	var col: Color = ITEM_COLS[clampi(item, 0, ITEM_COLS.size() - 1)]
 	var top := col.darkened(0.6)
 	var bot := col.darkened(0.85)
 	ci.draw_polygon(PackedVector2Array([r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]),
@@ -304,6 +310,9 @@ static func item_icon(ci: CanvasItem, r: Rect2, item: int) -> void:
 	var c := r.get_center()
 	var s := r.size.x * 0.5
 	var g := col.lightened(0.3)
+	if item >= 6:
+		_upgrade_icon(ci, r, item, col)
+		return
 	match item:
 		0:  # blade
 			ci.draw_line(c + Vector2(-s * 0.5, s * 0.5), c + Vector2(s * 0.55, -s * 0.55), g, 5.0, true)
@@ -320,3 +329,80 @@ static func item_icon(ci: CanvasItem, r: Rect2, item: int) -> void:
 		5:  # orb
 			ci.draw_circle(c, s * 0.5, g)
 			ci.draw_circle(c + Vector2(-s * 0.15, -s * 0.15), s * 0.16, Color(1, 1, 1, 0.7))
+
+## Upgrade glyphs (shop 6-11) with their gold trim.
+static func _upgrade_icon(ci: CanvasItem, r: Rect2, item: int, col: Color) -> void:
+	var c := r.get_center()
+	var s := r.size.x * 0.5
+	var P := func(x: float, y: float) -> Vector2: return c + Vector2(x, y) * s
+	var g := col.lightened(0.35)
+	var dark := col.darkened(0.45)
+	var hi := Color(1, 1, 1, 0.75)
+	var lw := maxf(1.0, s * 0.09)
+	ci.draw_circle(c, s * 0.7, Color(col, 0.16))
+	ci.draw_circle(c, s * 0.46, Color(col, 0.14))
+	match item:
+		6:  # Brightiron Cleaver: a broad axe head on a hafted grip
+			ci.draw_line(P.call(-0.6, 0.62), P.call(0.22, -0.3), Color8(150, 104, 64), lw * 1.3, true)
+			var head := PackedVector2Array([P.call(-0.02, -0.5), P.call(0.36, -0.7), P.call(0.66, -0.3),
+				P.call(0.58, 0.12), P.call(0.3, -0.02)])
+			ci.draw_colored_polygon(head, g)
+			head.append(head[0])
+			ci.draw_polyline(head, dark, maxf(1.0, lw * 0.6), true)
+			ci.draw_line(P.call(0.4, -0.6), P.call(0.6, -0.12), hi, maxf(1.0, lw * 0.5), true)
+			ci.draw_circle(P.call(-0.6, 0.62), s * 0.08, Defs.GOLD)
+		7:  # Cairnstone Mantle: layered stone pauldrons with a rune
+			var cape := PackedVector2Array([P.call(-0.62, -0.05), P.call(-0.36, -0.5), P.call(0.36, -0.5),
+				P.call(0.62, -0.05), P.call(0.46, 0.62), P.call(-0.46, 0.62)])
+			ci.draw_colored_polygon(cape, g.darkened(0.15))
+			for k in 3:
+				var y := -0.22 + k * 0.26
+				ci.draw_line(P.call(-0.5 + k * 0.03, y), P.call(0.5 - k * 0.03, y), dark, maxf(1.0, lw * 0.6), true)
+			ci.draw_circle(P.call(0, 0.12), s * 0.17, Color(0.1, 0.12, 0.16, 0.85))
+			ci.draw_arc(P.call(0, 0.12), s * 0.17, 0, TAU, 16, Defs.GOLD, maxf(1.0, lw * 0.55), true)
+			ci.draw_line(P.call(0, 0.01), P.call(0, 0.23), Defs.GOLD, maxf(1.0, lw * 0.5), true)
+		8:  # Duskglass Diadem: a crown with a violet gem
+			var band := PackedVector2Array([P.call(-0.6, 0.38), P.call(-0.6, -0.28), P.call(-0.3, 0.02),
+				P.call(0, -0.5), P.call(0.3, 0.02), P.call(0.6, -0.28), P.call(0.6, 0.38)])
+			ci.draw_colored_polygon(band, Defs.GOLD.darkened(0.1))
+			band.append(band[0])
+			ci.draw_polyline(band, Defs.GOLD_DEEP.darkened(0.3), maxf(1.0, lw * 0.5), true)
+			var gem := PackedVector2Array([P.call(0, -0.06), P.call(0.16, 0.14), P.call(0, 0.34), P.call(-0.16, 0.14)])
+			ci.draw_colored_polygon(gem, g)
+			ci.draw_circle(P.call(-0.04, 0.08), s * 0.05, hi)
+			for x in [-0.6, 0.0, 0.6]:
+				ci.draw_circle(P.call(x, -0.28 if x != 0.0 else -0.5), s * 0.07, g)
+		9:  # Galeborne Greaves: a winged boot
+			var boot := PackedVector2Array([P.call(-0.22, -0.6), P.call(0.16, -0.6), P.call(0.16, 0.12),
+				P.call(0.62, 0.28), P.call(0.62, 0.55), P.call(-0.22, 0.55)])
+			ci.draw_colored_polygon(boot, g)
+			ci.draw_line(P.call(-0.22, 0.3), P.call(0.62, 0.3), dark, maxf(1.0, lw * 0.5), true)
+			for k in 3:
+				var y := -0.42 + k * 0.2
+				ci.draw_line(P.call(-0.26, y), P.call(-0.7 + k * 0.08, y - 0.16), Color(1, 1, 1, 0.85 - k * 0.15), lw, true)
+		10:  # Gloamfang Saber: a curved blade with a fang guard and a blood drop
+			var blade := PackedVector2Array()
+			for k in 9:
+				var t := float(k) / 8.0
+				blade.append(P.call(-0.5 + t * 1.05, 0.42 - t * 1.0 + sin(t * PI) * -0.18))
+			ci.draw_polyline(blade, g, lw * 1.5, true)
+			ci.draw_polyline(blade, hi, maxf(1.0, lw * 0.4), true)
+			ci.draw_line(P.call(-0.66, 0.24), P.call(-0.3, 0.6), Defs.GOLD, lw, true)
+			ci.draw_line(P.call(-0.5, 0.42), P.call(-0.68, 0.62), Color8(120, 80, 60), lw * 1.2, true)
+			ci.draw_colored_polygon(PackedVector2Array([P.call(0.38, 0.06), P.call(0.5, 0.3), P.call(0.38, 0.4), P.call(0.26, 0.3)]), Defs.BLOOD_C)
+		11:  # Starwell Orb: an orb ringed by an orbit, with a four-point star
+			ci.draw_circle(c, s * 0.42, g.darkened(0.2))
+			ci.draw_circle(P.call(-0.12, -0.12), s * 0.14, Color(1, 1, 1, 0.55))
+			ci.draw_arc(c, s * 0.6, PI * 0.95, PI * 2.05, 24, Defs.GOLD, maxf(1.0, lw * 0.6), true)
+			var st := PackedVector2Array([P.call(0.42, -0.62), P.call(0.5, -0.42), P.call(0.7, -0.34),
+				P.call(0.5, -0.26), P.call(0.42, -0.06), P.call(0.34, -0.26), P.call(0.14, -0.34), P.call(0.34, -0.42)])
+			ci.draw_colored_polygon(st, Color(1, 0.97, 0.85))
+	# gold trim: outer gold line, deep inner line, studs at the corners
+	var t := maxf(1.0, s * 0.07)
+	ci.draw_rect(r.grow(-t * 0.5), Defs.GOLD, false, t)
+	if s > 16.0:
+		ci.draw_rect(r.grow(-t * 2.2), Color(Defs.GOLD_DEEP, 0.8), false, 1.0)
+	var k := maxf(1.5, s * 0.1)
+	for p in [r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]:
+		var q: Vector2 = p + (c - p).normalized() * k * 0.9
+		ci.draw_colored_polygon(PackedVector2Array([q + Vector2(0, -k), q + Vector2(k, 0), q + Vector2(0, k), q + Vector2(-k, 0)]), Defs.GOLD)

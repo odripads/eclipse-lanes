@@ -6,7 +6,8 @@ extends SceneTree
 ##
 ## Prints one PROBE line per check and exits non-zero when any check fails.
 ##   casts   every player cast reaches take_spawned() after its wind-up, tagged, and only once
-##   shop    only an item row buys, and only on a right-click or a double-click
+##   shop    only an item row buys, and only on a right-click or a double-click; upgrade
+##           rows (shop 6-11) pick and buy the same way
 ##   hidden  F_HIDDEN enemies can't be picked, hovered, targeted or seen on the minimap
 ##   aim     a unit-target aim at a creep's centre takes that creep; heroes win near ties
 ##   camera  650 units all round the hero stay on screen and clear of the HUD at the
@@ -126,6 +127,38 @@ func _shop() -> void:
 	_click(hud, row.call(2).get_center(), MOUSE_BUTTON_LEFT, true)
 	var g2: int = gold.call()
 	_check("shop", g2 == g1 - cost2, "double click on Focus Prism buys it once: gold %d -> %d (cost %d)" % [g1, g2, cost2])
+	# upgrades: their rows share the layout and the click rules. Galeborne Greaves uses the
+	# Swift Boots bought above, so it costs its full price minus the boots.
+	var up := 9
+	var waited := 0
+	while gold.call() < b.bridge.price(up) and waited < 40:
+		b.bridge.fast_forward(30 * 30)
+		waited += 1
+	var count := func(k: int) -> int: return (b.bridge.hero_state(0)["items"] as PackedInt32Array)[k]
+	var g3: int = gold.call()
+	var price: int = b.bridge.price(up)
+	_check("shop", hud.rects.has("shop_row%d" % up) and hud.rects.has("upgrade_panel") and price < int(b.shop_items[up][2]),
+		"upgrade rows share Hud.shop_rects: shop_row%d in layout, Galeborne Greaves costs %d of %d with Swift Boots held" % [up, price, int(b.shop_items[up][2])])
+	_click(hud, row.call(up).get_center())
+	_check("shop", gold.call() == g3 and hud._shop_pick == up and count.call(up) == 0,
+		"single left click on Galeborne Greaves picks the upgrade row without buying: gold %d -> %d, pick %d" % [g3, gold.call(), hud._shop_pick])
+	_click(hud, row.call(up).get_center(), MOUSE_BUTTON_RIGHT)
+	var g4: int = gold.call()
+	_check("shop", g4 == g3 - price and count.call(up) == 1 and count.call(3) == 0,
+		"right click on Galeborne Greaves buys the upgrade: gold %d -> %d (price %d), greaves %d, boots left %d" % [g3, g4, price, count.call(up), count.call(3)])
+	# sell the greaves back (half price) so the next upgrade is affordable before the
+	# idle player's match ends
+	b.sell(up)
+	var up2 := 8
+	while gold.call() < b.bridge.price(up2) and waited < 160:
+		b.bridge.fast_forward(30 * 30)
+		waited += 1
+	var g5: int = gold.call()
+	var price2: int = b.bridge.price(up2)
+	_click(hud, row.call(up2).get_center())
+	_click(hud, row.call(up2).get_center(), MOUSE_BUTTON_LEFT, true)
+	_check("shop", gold.call() == g5 - price2 and count.call(up2) == 1,
+		"double click on Duskglass Diadem (Focus Prism held) buys the upgrade once: gold %d -> %d (price %d)" % [g5, gold.call(), price2])
 	b.free()
 
 # ------------------------------------------------------------------ 3: hidden enemies
