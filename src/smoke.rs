@@ -29,7 +29,7 @@ const SOAK_FRAMES: usize = 600;
 
 /// Scenes in order; each one sets up the match and names its capture.
 const SCENES: &[&str] = &[
-    "menu", "base", "shop", "lane", "lineup", "tower", "recap", "teamfight", "scores",
+    "menu", "base", "shop", "lane", "shrine", "lineup", "tower", "recap", "teamfight", "scores",
     "core-falls", "victory", "soak",
 ];
 
@@ -151,8 +151,13 @@ impl Smoke {
                 s.g.units[0].items[0] = 1;
                 s.g.units[0].items[3] = 1;
                 s.g.units[0].items[5] = 1;
+                // actives: the Charm ready, the Shard recharging; the Gloamwell's Favor
+                s.g.units[0].items[sim::CLEARWATER] = 1;
+                s.g.units[0].items[sim::WAYGLASS] = 1;
+                s.g.inner.ex[0].item_cd[1] = 9.4;
+                s.g.inner.shrine.favor[0] = 42.;
                 s.shop = true;
-                self.mouse = Some(hud::row(8).center());
+                self.mouse = Some(hud::row(sim::HEARTHWARD).center());
             }
             "lane" => {
                 let mut s = fresh(11);
@@ -165,6 +170,32 @@ impl Smoke {
                 *game = Some(s);
             }
             "lineup" => *game = Some(self.lineup(fresh(5))),
+            "shrine" => {
+                // the Gloamwell's first rising, with Dawn halfway through claiming it
+                let mut s = fresh(13);
+                s.g.inner.autopilot = true;
+                s.g.inner.practice = false;
+                run(&mut s.g, 30 * 200, |g| g.inner.shrine.active);
+                assert!(s.g.inner.shrine.active, "the Gloamwell never rose");
+                let at = s.g.shrine_target();
+                let spot = at + vec2(-150., 80.);
+                s.g.inner.autopilot = false;
+                for _ in 0..45 {
+                    // Dawn holds the ring alone (Dusk's heroes are sent home), so the
+                    // claim builds; the player stands clear of the gem
+                    s.g.units[0].pos = spot;
+                    for i in 0..10 {
+                        if s.g.units[i].team == 1 && s.g.units[i].pos.distance(at) < 1100. {
+                            s.g.units[i].pos = sim::fountain(1);
+                        }
+                    }
+                    s.g.step(1. / 30.);
+                }
+                s.g.update_sight();
+                s.cam = at + vec2(0., 60.);
+                s.follow = false;
+                *game = Some(s);
+            }
             "soak" => {
                 // live autopilot play around the first lane fights
                 let mut s = fresh(17);
