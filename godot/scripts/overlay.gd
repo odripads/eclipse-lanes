@@ -11,8 +11,8 @@ extends CanvasLayer
 ## Frame budget: no per-frame arrays or dictionaries beyond a few reused buffers, and text
 ## only at fixed sizes (popups animate by transform), so no glyphs rasterise mid-match.
 
-const CREEP_W := 34.0
-const CREEP_H := 4.0
+const CREEP_W := 30.0
+const CREEP_H := 3.0
 const HERO_W := 104.0
 const HERO_H := 32.0
 const NAME_SIZE := 12
@@ -42,6 +42,11 @@ var _hero_tag := PackedInt32Array()
 var _hero_chan := PackedByteArray()
 var _hero_rect: Array[Rect2] = []
 var _hero_box: Array[Rect2] = []
+## Creep bars are placed nearest-first and staggered upward when their screen boxes meet.
+var _creep_i := PackedInt32Array()
+var _creep_anchor := PackedVector2Array()
+var _creep_box: Array[Rect2] = []
+var _creep_order := PackedInt32Array()
 ## The HUD's follow-hero button shows this frame (bars keep below it).
 var _follow_shown := false
 
@@ -60,6 +65,7 @@ func setup(b: Battle) -> void:
 	add_child(canvas)
 	_hero_rect.resize(10)
 	_hero_box.resize(10)
+	_creep_box.resize(160)
 
 func popup(text: String, at: Vector3, color: Color, scale := 1.0) -> void:
 	if _pop_text.size() >= 24:
@@ -126,17 +132,37 @@ func _draw_bars() -> void:
 	_hero_anchor.clear()
 	_hero_tag.clear()
 	_hero_chan.clear()
-	# creeps and summons, then structures; heroes are collected and drawn last, on top
-	for pass_i in 2:
-		for i in range(10, n):
-			var b := i * st
-			var kind := int(cur[b + Defs.U_KIND])
-			var structure := kind == Defs.K_TOWER or kind == Defs.K_CORE
-			if structure != (pass_i == 1):
-				continue
-			var p := _anchor(i, b, cam, vp)
-			if p.x > -1e8:
-				_small_bar(i, b, p, kind, me_team, dt, z)
+	# Creeps are collected first so nearby bars can be staggered instead of merging.
+	_creep_i.clear()
+	_creep_anchor.clear()
+	for i in range(10, n):
+		var b := i * st
+		var kind := int(cur[b + Defs.U_KIND])
+		var structure := kind == Defs.K_TOWER or kind == Defs.K_CORE
+		if structure:
+			continue
+		var p := _anchor(i, b, cam, vp)
+		if p.x > -1e8:
+			_creep_i.append(i)
+			_creep_anchor.append(p)
+	_layout_creeps(z, vp)
+	for k in _creep_i.size():
+		var i := _creep_i[k]
+		var p := _creep_box[k].get_center() + Vector2(0, _creep_box[k].size.y * 0.5)
+		var anchor := _creep_anchor[k]
+		if anchor.y - p.y > 4.0:
+			var team := int(cur[i * st + Defs.U_TEAM])
+			canvas.draw_line(Vector2(anchor.x, _creep_box[k].end.y + 1.0), anchor - Vector2(0, 2.0),
+				Color(Defs.TEAM[team], 0.55), 1.0)
+		_small_bar(i, i * st, p, int(cur[i * st + Defs.U_KIND]), me_team, dt, z)
+	for i in range(10, n):
+		var b := i * st
+		var kind := int(cur[b + Defs.U_KIND])
+		if kind != Defs.K_TOWER and kind != Defs.K_CORE:
+			continue
+		var p := _anchor(i, b, cam, vp)
+		if p.x > -1e8:
+			_small_bar(i, b, p, kind, me_team, dt, z)
 	for i in mini(10, n):
 		var p := _anchor(i, i * st, cam, vp)
 		if p.x > -1e8:
@@ -212,6 +238,43 @@ func _hp_colour(i: int, ally: bool) -> Color:
 		return Color8(120, 220, 80)
 	return Defs.HP_GREEN if ally else Color8(214, 58, 52)
 
+## Place creep bars nearest-first. A bar that touches an already placed one steps upward,
+## with a short leader back to its unit, so a packed wave remains individually readable.
+func _layout_creeps(z: float, vp: Vector2) -> void:
+	var count := _creep_i.size()
+	if _creep_box.size() < count:
+		_creep_box.resize(count)
+	_creep_order.resize(count)
+	for k in count:
+		_creep_order[k] = k
+	for a in count:
+		for c in range(a + 1, count):
+			if _creep_anchor[_creep_order[c]].y > _creep_anchor[_creep_order[a]].y:
+				var t := _creep_order[a]
+				_creep_order[a] = _creep_order[c]
+				_creep_order[c] = t
+	for a in count:
+		var k := _creep_order[a]
+		var i := _creep_i[k]
+		var flags := int(battle.cur[i * Defs.U_STRIDE + Defs.U_FLAGS])
+		var summon := flags & Defs.F_SUMMON != 0
+		var w := (42.0 if summon else CREEP_W) * z
+		var h := 4.0 if summon else CREEP_H
+		var p := _creep_anchor[k]
+		var box := Rect2(roundf(clampf(p.x - w * 0.5, 3.0, vp.x - w - 3.0)), roundf(p.y - h), roundf(w), h)
+		var moved := true
+		var guard := 0
+		while moved and guard < 8:
+			moved = false
+			guard += 1
+			for c in a:
+				var other: Rect2 = _creep_box[_creep_order[c]]
+				if box.grow(1.5).intersects(other):
+					box.position.y = other.position.y - h - 3.0
+					moved = true
+		box.position.y = maxf(box.position.y, Hud.bar_safe_top(vp, p.x, _follow_shown))
+		_creep_box[k] = box
+
 ## Creeps, summons, towers and cores: a plain outlined bar.
 func _small_bar(i: int, b: int, p: Vector2, kind: int, me_team: int, dt: float, z: float) -> void:
 	var cur := battle.cur
@@ -228,15 +291,20 @@ func _small_bar(i: int, b: int, p: Vector2, kind: int, me_team: int, dt: float, 
 		w = 150.0 * z
 		h = 10.0
 	elif flags & Defs.F_SUMMON != 0:
-		w = 46.0 * z
-		h = 5.0
+		w = 42.0 * z
+		h = 4.0
 	var ally := team == me_team
 	var r := Rect2(roundf(p.x - w * 0.5), roundf(p.y - h), roundf(w), h)
 	var tr := _trail_of(i, int(cur[b + Defs.U_ID]), frac, dt)
-	canvas.draw_rect(r.grow(1.0), Color(0, 0, 0, 0.85))
+	var view: UnitView = battle.units.view(i)
+	var hovered := view != null and view.hover
+	canvas.draw_rect(r.grow(2.0 if hovered else 1.0), Color(0, 0, 0, 0.9))
+	if hovered:
+		var edge := Defs.GOLD if i == 0 else Defs.TEAM[team].lightened(0.55)
+		canvas.draw_rect(r.grow(2.0), edge, false, 2.0)
 	if ally and flags & Defs.F_DENY != 0:
 		canvas.draw_rect(r.grow(2.0), Color(1, 1, 1, 0.8), false, 1.0)
-	Ui.bar(canvas, r, frac, _hp_colour(i, ally), tr)
+	Ui.bar(canvas, r, frac, _hp_colour(i, ally).lightened(0.3 if hovered else 0.0), tr)
 	if _flash[i] > 0.0:
 		canvas.draw_rect(r, Color(1, 1, 1, _flash[i] / 0.15 * 0.5))
 	if kind == Defs.K_TOWER or kind == Defs.K_CORE:
@@ -323,9 +391,13 @@ func _hero_bar(i: int, r: Rect2, tag: int, me_team: int, dt: float) -> void:
 	var frac := clampf(cur[b + Defs.U_HP] / mhp, 0.0, 1.0)
 	var ally := team == me_team
 	var edge := Defs.GOLD if i == 0 else Defs.TEAM[team]
-	# frame: dark fill, team (or gold) border
+	var view: UnitView = battle.units.view(i)
+	var hovered := view != null and view.hover
+	if hovered:
+		edge = edge.lightened(0.55)
+	# frame: dark fill, team (or gold) border; hover doubles the bright border
 	canvas.draw_rect(r, Color(0.02, 0.03, 0.045, 0.9))
-	canvas.draw_rect(r, Color(edge, 0.95), false, 1.0)
+	canvas.draw_rect(r.grow(1.0 if hovered else 0.0), Color(edge, 0.95), false, 2.0 if hovered else 1.0)
 	# level box on the left
 	var lv := Rect2(r.position + Vector2(2, 2), Vector2(20, r.size.y - 4))
 	canvas.draw_rect(lv, Defs.TEAM_DEEP[team].darkened(0.35))

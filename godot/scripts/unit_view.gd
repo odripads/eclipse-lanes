@@ -16,6 +16,7 @@ var world: World
 var model: Node3D
 var anim: AnimationPlayer
 var ring: Decal
+var hover_ring: Decal
 var select_ring: Decal
 var height := 2.0
 var bar_lift := 2.6
@@ -50,6 +51,7 @@ var _spin := 0.0
 
 static var _ring_tex: Texture2D
 static var _sel_tex: Texture2D
+static var _hover_tex: Texture2D
 
 static func ring_texture() -> Texture2D:
 	if _ring_tex == null:
@@ -60,6 +62,11 @@ static func select_texture() -> Texture2D:
 	if _sel_tex == null:
 		_sel_tex = _make_ring(128, 0.84, 0.98, 0.0, true)
 	return _sel_tex
+
+static func hover_texture() -> Texture2D:
+	if _hover_tex == null:
+		_hover_tex = _make_ring(128, 0.7, 0.96, 0.1, true)
+	return _hover_tex
 
 ## Soft ring (inner..outer radius as fractions), optional faint fill and dashed segments.
 static func _make_ring(n: int, inner: float, outer: float, fill: float, dashed := false) -> Texture2D:
@@ -141,6 +148,11 @@ func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -
 	if player:
 		select_ring = make_decal(select_texture(), r * S * 2.0 * 2.7, Defs.GOLD * Color(1.3, 1.2, 1, 0.95))
 		add_child(select_ring)
+	var hover_scale := 3.4 if kind == Defs.K_TOWER or kind == Defs.K_CORE else 2.85
+	hover_ring = make_decal(hover_texture(), r * S * 2.0 * hover_scale,
+		Defs.TEAM[team].lightened(0.4) * Color(1.5, 1.5, 1.5, 1.0))
+	hover_ring.visible = false
+	add_child(hover_ring)
 	if kind == Defs.K_TOWER or kind == Defs.K_CORE:
 		_structure_extras()
 	var x := row[base + Defs.U_X]
@@ -360,6 +372,8 @@ func _die() -> void:
 	_play("death", 0.08)
 	if ring:
 		ring.visible = false
+	if hover_ring:
+		hover_ring.visible = false
 	if select_ring:
 		select_ring.visible = false
 	for k in status:
@@ -373,6 +387,8 @@ func _revive(pos: Vector2) -> void:
 	position = world.at(pos.x, pos.y)
 	if ring:
 		ring.visible = true
+	if hover_ring:
+		hover_ring.visible = hover or picked
 	if select_ring:
 		select_ring.visible = true
 	_play("idle", 0.0)
@@ -537,6 +553,8 @@ func _status_visuals(dt: float) -> void:
 		status["stun"].rotation.y += dt * 4.0
 	if select_ring:
 		select_ring.rotation.y += dt * 0.6
+	if hover_ring and hover_ring.visible:
+		hover_ring.rotation.y -= dt * 0.9
 
 ## Show or hide one status look, building it the first time it shows.
 func _status(key: String, on: bool) -> void:
@@ -581,7 +599,8 @@ func _set_translucent(t: float) -> void:
 
 var picked := false
 
-## Hover brightens the unit's ring; the inspect panel's selection turns it gold.
+## Hover adds a large bright dashed ground ring and the overlay brightens the unit's bar;
+## the inspect panel's selection uses the same ring in gold.
 func set_hover(on: bool, sel := false) -> void:
 	if on == hover and sel == picked:
 		return
@@ -594,6 +613,9 @@ func set_hover(on: bool, sel := false) -> void:
 			ring.modulate = Defs.TEAM[team] * Color(1.4, 1.4, 1.4, 1.0)
 		else:
 			ring.modulate = Defs.TEAM[team] * Color(1, 1, 1, 0.95 if kind == Defs.K_HERO else 0.45)
+	if hover_ring:
+		hover_ring.visible = alive and (on or sel)
+		hover_ring.modulate = (Defs.GOLD if sel else Defs.TEAM[team].lightened(0.4)) * Color(1.5, 1.5, 1.5, 1.0)
 
 ## Screen anchor for bars and popups.
 func head() -> Vector3:
