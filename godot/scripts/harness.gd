@@ -16,6 +16,9 @@ func run(m: Node, a: Dictionary) -> void:
 		code = await _smoke()
 	elif a.has("hitch"):
 		await _hitch()
+	elif a.has("variants"):
+		# launched as --fps --variants DIR (main.gd starts the harness for --fps)
+		await _variants()
 	elif a.has("fps"):
 		await _fps()
 	else:
@@ -299,10 +302,16 @@ func _measure(seconds: float) -> Dictionary:
 func _fps() -> void:
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
-	var b: Battle = await _new(0, int(args.get("seed", "7")))
-	_advance(b, 30 * 62)
-	b.rig.follow = false
-	_look(b, _hotspot(b), 1.0)
+	var b: Battle = await _new(int(args.get("hero", "0")), int(args.get("seed", "7")))
+	# --follow: the camera stays on the hero, as in the hitch run (--at SECONDS of game
+	# time, default 90), instead of the midlane fight at 1:02
+	if args.has("follow"):
+		_advance(b, int(30 * float(args.get("at", "90"))))
+		b.rig.follow = true
+	else:
+		_advance(b, 30 * 62)
+		b.rig.follow = false
+		_look(b, _hotspot(b), 1.0)
 	await _wait(2.0)
 	var size := get_viewport().get_texture().get_size()
 	if args.has("ablate"):
@@ -343,6 +352,7 @@ func _ablate(b: Battle) -> void:
 	old_cam.far = b.rig.cam.far
 	var cam_xf := b.rig.cam.global_transform
 	var foc := cam_xf.origin - cam_xf.basis.z * CameraRig.DIST * b.rig.zoom
+	b.rig.follow = false
 	var pitch := CameraRig.pitch_at(b.rig.zoom)
 	old_cam.global_transform = Transform3D(Basis(), foc + Vector3(0, sin(pitch), cos(pitch)) * 26.0 * b.rig.zoom).looking_at(foc, Vector3.UP)
 	b.rig.cam.make_current()
@@ -372,6 +382,26 @@ func _ablate(b: Battle) -> void:
 	var showing := func(list: Array, on: bool) -> void:
 		for c: Node3D in list:
 			c.visible = on
+	# terrain shader variants, made from its source with one part cut
+	var tcode: String = w.terrain_mat.shader.code
+	var tvar := func(cuts: Array) -> ShaderMaterial:
+		var code := tcode
+		for c: Array in cuts:
+			code = code.replace(c[0], c[1])
+		var m := w.terrain_mat.duplicate() as ShaderMaterial
+		var sh := Shader.new()
+		sh.code = code
+		m.shader = sh
+		return m
+	var t_nonormal: ShaderMaterial = tvar.call([["NORMAL_MAP = n;", ""], ["NORMAL_MAP_DEPTH = 0.8;", ""]])
+	var t_nolayers: ShaderMaterial = tvar.call([["if (sp.r > 0.02)", "if (false)"], ["if (sp.g > 0.02)", "if (false)"],
+		["if (sp.a > 0.02)", "if (false)"], ["if (sp.b > 0.02)", "if (false)"]])
+	var t_flat: ShaderMaterial = tvar.call([["float gl = luma(texture(grass_tex, ug).rgb);", "float gl = 0.5;"],
+		["vec3 n = texture(grass_nrm, ug).rgb;", "vec3 n = vec3(0.5, 0.5, 1.0);"]])
+	# terrain textures with mipmaps (the imports have none), and uncompressed (RGBA8, as
+	# imported before the BC1/BC5 switch): a minified fetch from either thrashes the cache
+	var t_mips := _terrain_variant(w, true, true)
+	var t_raw := _terrain_variant(w, false, false)
 	var split_mode := w.sun.directional_shadow_mode
 	var ssaa := get_viewport().screen_space_aa
 	var steps := [
@@ -402,9 +432,15 @@ func _ablate(b: Battle) -> void:
 			else:
 				old_cam.make_current()],
 		["water", func(on): w.water.visible = on],
+		["water's material (refracting one)", func(on): w.water.material_override = w.water_mats[0] if on else w.water_mats[1]],
 		["terrain", func(on): w.terrain.visible = on],
 		["terrain shadow casting", func(on): w.terrain.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if on else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF],
 		["terrain shader (plain mat)", func(on): w.terrain.material_override = w.terrain_mat if on else StandardMaterial3D.new()],
+		["terrain normal map", func(on): w.terrain.material_override = w.terrain_mat if on else t_nonormal],
+		["terrain dirt/sand/plaza/cliff layers", func(on): w.terrain.material_override = w.terrain_mat if on else t_nolayers],
+		["terrain grass albedo+normal fetch", func(on): w.terrain.material_override = w.terrain_mat if on else t_flat],
+		["terrain textures' missing mipmaps", func(on): w.terrain.material_override = w.terrain_mat if on else t_mips],
+		["terrain texture compression (BC1/BC5)", func(on): w.terrain.material_override = w.terrain_mat if on else t_raw],
 		["units", func(on): b.units.visible = on],
 	]
 	for key in groups:
@@ -417,6 +453,54 @@ func _ablate(b: Battle) -> void:
 		var t: float = await gpu.call()
 		st[1].call(true)
 		print("ABLATE without %-34s gpu %.2f ms  (with %.2f, saves %+.2f)" % [st[0], t, with_it, with_it - t])
+
+## The terrain material with its textures rebuilt: with or without mipmaps, block-compressed
+## as imported (BC1 albedo, BC5 normals) or raw RGBA8.
+func _terrain_variant(w: World, mipmaps: bool, compressed: bool) -> ShaderMaterial:
+	var m := w.terrain_mat.duplicate() as ShaderMaterial
+	for k: String in ["grass_tex", "grass_nrm", "dirt_tex", "dirt_nrm", "cliff_tex", "cliff_nrm", "plaza_tex",
+			"plaza_nrm", "pebble_tex", "pebble_nrm"]:
+		var img := (w.terrain_mat.get_shader_parameter(k) as Texture2D).get_image()
+		img.decompress()
+		if mipmaps:
+			img.generate_mipmaps()
+		if compressed:
+			img.compress(Image.COMPRESS_S3TC,
+				Image.COMPRESS_SOURCE_NORMAL if k.ends_with("_nrm") else Image.COMPRESS_SOURCE_SRGB)
+		m.set_shader_parameter(k, ImageTexture.create_from_image(img))
+	return m
+
+## --fps --variants DIR: the same paused moments (the base at 0:25, the hero's lane at 1:30, the
+## midlane fight) shot once per terrain texture variant, for side-by-side comparison.
+func _variants() -> void:
+	dir = String(args["variants"])
+	DirAccess.make_dir_recursive_absolute(dir)
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	var w: World = main.world
+	# "asis" twice, first and last: the control for what changes between two snaps anyway
+	var mats := {"asis": w.terrain_mat, "mips": _terrain_variant(w, true, true),
+		"raw": _terrain_variant(w, false, false), "raw_mips": _terrain_variant(w, true, false), "asis2": w.terrain_mat}
+	var b: Battle = await _new(int(args.get("hero", "0")), int(args.get("seed", "7")))
+	var spots := [["base", 25.0, SimBridge.fountain(0).lerp(Vector2(2400, 2400), 0.18), 1.1],
+		["lane", 90.0, Vector2.ZERO, 1.0], ["midfight", 62.0, Vector2(-1, -1), 1.0]]
+	spots.sort_custom(func(x, y): return x[1] < y[1])
+	for sp: Array in spots:
+		_advance(b, maxi(0, int((float(sp[1]) - b.bridge.time()) * 30.0)))
+		var at: Vector2 = sp[2]
+		if at == Vector2.ZERO:
+			at = CameraRig.follow_point(b.me_pos(), 1.0)
+		elif at == Vector2(-1, -1):
+			at = _hotspot(b)
+		_look(b, at, sp[3])
+		await _wait(1.0)
+		get_tree().paused = true
+		await _frames(10)
+		for k: String in mats:
+			w.terrain.material_override = mats[k]
+			await _frames(10)
+			await _snap("%s_%s" % [sp[0], k])
+		w.terrain.material_override = w.terrain_mat
+		get_tree().paused = false
 
 # ------------------------------------------------------------------ hitches
 
@@ -436,9 +520,9 @@ static func _pct(sorted: PackedFloat32Array, q: float) -> float:
 
 ## Frame-time recorder: plays an autopilot match in real time with the camera on the hero,
 ## as a player sees it, then jumps to the first teamfight (six heroes, else four) and
-## records that too, the camera kept on the fight. Every frame over 25 ms is logged with
-## what the client did in it (sim ticks, views spawned, models instantiated, cues, new
-## nodes, pipeline compiles, script time per section). Summary and spikes go to the file
+## records that too, the camera kept on the fight. Every frame over 25 ms, or that compiles
+## a pipeline, is logged with what the client did in it (sim ticks, views spawned, models
+## instantiated, cues, new nodes, pipeline compiles, script time per section). Summary and spikes go to the file
 ## given after --hitch; --teamfight SECONDS sets the fight window (default 30, 0 skips it).
 func _hitch() -> void:
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
@@ -567,7 +651,7 @@ func _record(b: Battle, seconds: float, track: Callable) -> Dictionary:
 		var gpu_now := RenderingServer.viewport_get_measured_render_time_gpu(vp_rid)
 		var parked := has_cpu and ms > 33.3 and cpu_ms < ms * 0.6 and gpu_now < 25.0
 		preempted += int(parked)
-		if ms > 25.0 or heavy:
+		if ms > 25.0 or heavy or d_pc > 0:
 			var parts := []
 			var script_us := 0
 			for k in ["cues", "units", "fx", "hud", "bars"]:
