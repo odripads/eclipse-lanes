@@ -225,6 +225,23 @@ func _shoot() -> void:
 	await _wait(0.3)
 	await _snap("05_scoreboard")
 	b.scoreboard = false
+	# the height tiers: Dusk's bottom-lane ramp up onto its base plateau (its cliffs face
+	# the camera; Dawn's face away), a jungle ledge's cliff and ramp (both fogged darker
+	# while no one of Dawn's stands up there), a river cliff bank
+	var rp := MapGen.ramps()
+	var ramp_at := func(r: int, toward_top: float) -> Vector2:
+		var top := Vector2(rp[r * 7], rp[r * 7 + 1])
+		var foot := Vector2(rp[r * 7 + 2], rp[r * 7 + 3])
+		return foot.lerp(top, toward_top)
+	_look(b, ramp_at.call(5, 0.5), 0.85)
+	await _wait(1.2)
+	await _snap("12_ramp")
+	_look(b, ramp_at.call(6, 0.9), 0.85)
+	await _wait(1.2)
+	await _snap("13_ledge")
+	_look(b, Vector2(1200, 1104), 0.85)
+	await _wait(1.2)
+	await _snap("14_river_bank")
 	# the stone mid bridge at ~1:50, beside the 2D client's docs/shots/2d-midbridge.png
 	var mb := MapGen.bridges()
 	var mid := Vector2(mb[2], mb[3])

@@ -10,6 +10,8 @@ A small offline 5v5 MOBA built in Rust and Macroquad. Pick one of ten heroes, jo
 
 Choose **Veyra** (click a card or press 1–9, 0) and press **Enter**. Your base is in the southwest. Wait for the first wave at eight seconds, then follow it up the diagonal lane. Press **A** over the ground ahead to advance and attack nearby enemies. Aim **Q** through a line of creeps, use **W** for speed, and save **E** to escape. **R** unlocks at level six.
 
+Each base stands on a high-ground plateau with a ramp down to every lane, the river runs through low ground, and a few jungle ledges rise above the lanes. You see only your own height or lower: high ground stays dark until one of your team stands up there or a Watchlight looks over it, and an attack from below misses one time in four. Attacking or casting down from the high ground reveals you for about a second. Buy a **Watchlight** at the shop (75 gold, from a team stock that refills one every 90 seconds), hold **V** and release over the ground within 500 to plant it: for six minutes it sees 1600 around over cliffs and trees. Enemies see it only when one of their heroes comes close, and two hits break it.
+
 Break both towers in one lane to expose the enemy core. Gold diamonds mark protected buildings. Stay behind your creeps near towers and out of the inner fountain ring at the enemy base, which burns heroes. Destroy the core to win. A red targeting line and alert sound warn you before a tower fires. Move out of range to break its lock. If you die, the recap lists the final hit and the largest sources of damage in the last eight seconds. Kill credit can go to a hero who helped the tower.
 
 | Key | Hero | Q | W | E | R |
@@ -36,6 +38,7 @@ The kits use stuns, roots, silences, slows, knockback, invisibility, a summon, d
 | Q W E R | Quick-cast at cursor or activate a self ability; out of range, the hero walks into range first |
 | Ctrl + Q W E R or click + | Learn a skill rank |
 | H | Walk back to your fountain to heal |
+| V | Hold to show the Watchlight's planting range, release (or left click) to plant one at the cursor; right click cancels |
 | B then 1–6 | Open the shop and buy an upgrade |
 | Minimap | Left click to look, right click to order |
 | Screen edges or arrows | Pan freely |
@@ -61,7 +64,7 @@ On macOS, `sh scripts/package-mac.sh` creates a locally signed app and ZIP under
 
 ## Scope
 
-Version 0.1 has three lanes, ten hero kits, six stackable items, fog of war (each team sees only what its heroes, creeps and buildings see, and groves block sight) and rule-based bots that play every kit with only their own team's vision. Each match deals all ten heroes, so no hero appears twice. Veyra, Mordren and Aethra have their own sprites and portraits. The other seven use a tinted stand-in body and an emblem portrait until their art is ready. Groves, cliffs and deep water block movement: units path round them. Online play and jungle camps are future work.
+Version 0.1 has three lanes, ten hero kits, six stackable items with upgrades, three active items, the Watchlight ward, three height tiers (river, lanes and jungle, base and ledge plateaus; cliffs block movement and sight, ramps cross them), fog of war (each team sees only what its heroes, creeps, buildings and wards see; groves and higher ground block sight) and rule-based bots that play every kit with only their own team's vision. Each match deals all ten heroes, so no hero appears twice. Veyra, Mordren and Aethra have their own sprites and portraits. The other seven use a tinted stand-in body and an emblem portrait until their art is ready. Groves, cliffs and deep water block movement: units path round them. Online play and jungle camps are future work.
 
 The simulation runs at 30 ticks per second independently of the renderer. Units are pre-rendered 3D sprites. Sound effects, the announcer and the music were generated for the game with ElevenLabs (see [assets/sfx](assets/sfx/README.md)). See [Contributing](CONTRIBUTING.md) for the code guide and test commands.
 

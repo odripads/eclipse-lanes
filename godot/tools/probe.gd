@@ -151,6 +151,9 @@ func _shop() -> void:
 	b.set_process_unhandled_input(false)
 	b.bridge.new_match(8, false, 7)
 	b.bridge.fast_forward(30 * 400)
+	# from here on the idle player's match must not end before the last buy: no more
+	# waves, bots stand still (gold still trickles in)
+	b.bridge.test_quiet()
 	b.shop_items = SimBridge.shop()
 	b.stats = b.bridge.hero_state(0)
 	var hud := Hud.new()
@@ -214,9 +217,12 @@ func _shop() -> void:
 	# idle player's match ends
 	b.sell(up)
 	var up2 := 8
-	while gold.call() < b.bridge.price(up2) and waited < 160:
+	while gold.call() < b.bridge.price(up2) and waited < 160 and b.bridge.winner() < 0:
 		b.bridge.fast_forward(30 * 30)
 		waited += 1
+	# (the idle player's match may end first: top the gold up rather than depend on it)
+	if gold.call() < b.bridge.price(up2):
+		b.bridge.test_gold(b.bridge.price(up2) + 100)
 	var g5: int = gold.call()
 	var price2: int = b.bridge.price(up2)
 	_click(hud, row.call(up2).get_center())

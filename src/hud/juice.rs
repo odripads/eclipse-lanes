@@ -201,6 +201,17 @@ impl Juice {
                         size: 34.,
                     });
                 }
+                // an uphill attack that missed: "miss" over its target
+                Cue::Miss { tgt, .. } if visible && near(c.pos) => {
+                    let at = g.units.get(tgt).map_or(c.pos, |u| u.pos);
+                    self.pops.push(Pop {
+                        t: now,
+                        at: at - vec2(0., 78.),
+                        text: "miss".into(),
+                        col: Color::new(0.82, 0.86, 0.9, 1.),
+                        size: 22.,
+                    });
+                }
                 Cue::LevelUp { unit } => {
                     if unit < g.units.len() {
                         self.levels.push((now, unit));

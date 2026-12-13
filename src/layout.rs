@@ -50,7 +50,7 @@ pub fn layout() -> Layout {
     Layout {
         river: RIVER.to_vec(),
         trails: TRAILS.iter().map(|t| t.to_vec()).collect(),
-        plateaus: PLATEAUS.iter().map(|p| (p.center, p.radii, p.height)).collect(),
+        plateaus: PLATEAUS.iter().map(|p| (p.center, p.radii, tiers::TIER_H[2])).collect(),
         bridges: vec![LANES[0][2], LANES[1][2], LANES[2][2]],
         landmarks: (0..LANES.len())
             .flat_map(|lane| [1, 3].map(|node| (landmark_position(lane, node), lane, node)))

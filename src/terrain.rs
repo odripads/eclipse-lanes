@@ -148,62 +148,55 @@ fn trail_distance(p: Vec2) -> f32 {
     best
 }
 
+// Read through the library (`layout::tiers` shapes the jungle plateaus from these);
+// the 2D binary draws the tiers' ground instead.
+#[allow(dead_code)]
 #[derive(Clone, Copy)]
 struct Plateau {
     center: Vec2,
     radii: Vec2,
-    height: f32,
 }
+#[allow(dead_code)]
 const PLATEAUS: [Plateau; 10] = [
     Plateau {
         center: vec2(930.0, 1990.0),
         radii: vec2(360.0, 260.0),
-        height: 62.0,
     },
     Plateau {
         center: vec2(1990.0, 930.0),
         radii: vec2(260.0, 360.0),
-        height: 62.0,
     },
     Plateau {
         center: vec2(1510.0, 1230.0),
         radii: vec2(280.0, 190.0),
-        height: 44.0,
     },
     Plateau {
         center: vec2(1230.0, 1510.0),
         radii: vec2(190.0, 280.0),
-        height: 44.0,
     },
     Plateau {
         center: vec2(2810.0, 3870.0),
         radii: vec2(360.0, 260.0),
-        height: 62.0,
     },
     Plateau {
         center: vec2(3870.0, 2810.0),
         radii: vec2(260.0, 360.0),
-        height: 62.0,
     },
     Plateau {
         center: vec2(3290.0, 3570.0),
         radii: vec2(280.0, 190.0),
-        height: 44.0,
     },
     Plateau {
         center: vec2(3570.0, 3290.0),
         radii: vec2(190.0, 280.0),
-        height: 44.0,
     },
     Plateau {
         center: vec2(840.0, 1180.0),
         radii: vec2(210.0, 300.0),
-        height: 48.0,
     },
     Plateau {
         center: vec2(1180.0, 840.0),
         radii: vec2(300.0, 210.0),
-        height: 48.0,
     },
 ];
 /// Ground height: the shared height tiers (`layout::tiers`: river, lanes and jungle,
@@ -441,8 +434,18 @@ fn ground_pixel(p: Vec2, fields: &Fields) -> Color {
         let lip = smoothstep(0.02, 0.12, face) * (1.0 - smoothstep(0.35, 0.75, face));
         c = mix(c, rgb(131, 127, 96), lip * 0.68);
     } else {
-        c = shade(c, h * 0.00065);
+        // the tiers: high ground lighter, the river's low ground darker
+        c = shade(c, if h > 0.0 { h * 0.0011 } else { h * 0.0024 });
     }
+    // every tier cliff, whichever way it faces: a pale lip along its top and a shadow
+    // along its foot (the south-facing faces above also get their rock band)
+    let around = [vec2(22.0, 0.0), vec2(-22.0, 0.0), vec2(0.0, 22.0), vec2(0.0, -22.0)]
+        .map(|d| fields.height.sample(p + d));
+    let drop = h - around.iter().copied().fold(f32::MAX, f32::min);
+    let rise = around.iter().copied().fold(f32::MIN, f32::max) - h;
+    let lip = smoothstep(14.0, 34.0, drop) * (1.0 - face);
+    c = mix(c, rgb(150, 146, 108), lip * (0.45 + 0.25 * fine));
+    c = shade(c, -smoothstep(14.0, 40.0, rise) * 0.09);
     let border_west = smoothstep(24.0, 43.0, p.x) * (1.0 - smoothstep(112.0, 138.0, p.x));
     let border_east =
         smoothstep(24.0, 43.0, SIZE - p.x) * (1.0 - smoothstep(112.0, 138.0, SIZE - p.x));
@@ -1292,47 +1295,6 @@ fn visible(view: Rect, p: Vec2, margin: f32) -> bool {
         && p.x <= view.x + view.w + margin
         && p.y <= view.y + view.h + margin
 }
-fn cliff_lips(view: Rect) {
-    for (index, plateau) in PLATEAUS.iter().enumerate() {
-        if !visible(view, plateau.center, plateau.radii.max_element() + 80.0) {
-            continue;
-        }
-        let segments = 22;
-        for i in 0..segments {
-            if (i + index) % 4 != 0 {
-                continue;
-            }
-            let a0 = 0.08 + i as f32 * (std::f32::consts::PI - 0.16) / segments as f32;
-            let a1 = 0.08 + (i + 1) as f32 * (std::f32::consts::PI - 0.16) / segments as f32;
-            let top0 = plateau.center
-                + vec2(a0.cos() * plateau.radii.x, a0.sin() * plateau.radii.y)
-                - vec2(0.0, 35.0);
-            let top1 = plateau.center
-                + vec2(a1.cos() * plateau.radii.x, a1.sin() * plateau.radii.y)
-                - vec2(0.0, 35.0);
-            let lip0 = top0.lerp(top1, 0.12);
-            let lip1 = top0.lerp(top1, 0.64);
-            draw_line(lip0.x, lip0.y, lip1.x, lip1.y, 1.5, rgba(139, 137, 104, 95));
-            let q = top0.lerp(top1, 0.5);
-            draw_line(
-                q.x,
-                q.y + 7.0,
-                q.x + 4.0,
-                q.y + 26.0,
-                1.4,
-                rgba(31, 41, 38, 120),
-            );
-            draw_line(
-                q.x + 5.0,
-                q.y + 16.0,
-                q.x + 17.0,
-                q.y + 17.0,
-                1.1,
-                rgba(126, 124, 98, 75),
-            );
-        }
-    }
-}
 fn border_cliffs(view: Rect) {
     let count = 64;
     for i in 0..count {
@@ -1884,7 +1846,6 @@ pub fn terrain(time: f32, center: Vec2) {
     let view = Rect::new(center.x - 1200.0, center.y - 800.0, 2400.0, 1600.0);
     draw_rectangle(view.x, view.y, view.w, view.h, rgb(24, 40, 35));
     GROUND.with(|ground| ground.borrow().as_ref().unwrap().draw(view));
-    cliff_lips(view);
     border_cliffs(view);
     river_overlay(view, time);
     for (team, &base) in BASES.iter().enumerate() {

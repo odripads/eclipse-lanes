@@ -6,9 +6,12 @@ extends Node3D
 ## every 0.2 s of match time). This node reads it a few times a second into a small LA8
 ## texture and draws one full-screen pass that rebuilds each pixel's ground position from
 ## the depth buffer and darkens it by the fog there, blending from the previous grid to
-## the new one so the fog's edge glides instead of stepping. Unseen high ground (the sim's
-## height tiers, `SimBridge.tier_map()`, baked once) is fogged darker still, so a plateau
-## no one of the team stands on reads as a dark rampart from the ground below it. Enemies in the fog are not
+## the new one so the fog's edge glides instead of stepping. Each pixel is fogged by its
+## own height tier (`SimBridge.tier_map()`, a 16-unit grid baked once): high ground counts
+## as seen only where the team's eyes on high ground or its wards see (the grid's
+## luminance), and is fogged darker, so a plateau no one of the team stands on reads as
+## a dark rampart from below with its fog edge on the cliff line, not on the 64-unit
+## cells; ground below a cliff ignores the cells whose centre is up on the plateau. Enemies in the fog are not
 ## drawn at all (F_HIDDEN); the HUD's minimap shades the same texture (`minimap()`).
 ##
 ## Cost: one quad and a few texture taps per pixel on the GPU, and on the CPU a 11 KB
@@ -114,18 +117,34 @@ uniform float map_size = 96.0;
 uniform float cells = 75.0;
 uniform float strength = 0.8;
 uniform float strength_high = 0.92;
-uniform sampler2D tiers : filter_linear, repeat_disable;
+uniform sampler2D tiers : filter_linear, repeat_disable;   // 0 river, 0.5 mid, 1 high
 uniform vec3 tint : source_color = vec3(0.03, 0.05, 0.09);
 
 void vertex() {
 	POSITION = vec4(VERTEX.xy, 1.0, 1.0);
 }
 
-// four taps half a cell apart: a soft edge a cell wide
-float fog(sampler2D t, vec2 uv) {
-	float h = 0.5 / cells;
-	return 0.25 * (texture(t, uv + vec2(h, h)).a + texture(t, uv + vec2(-h, h)).a
-		+ texture(t, uv + vec2(h, -h)).a + texture(t, uv + vec2(-h, -h)).a);
+// The fog at `uv` for ground of high-ness `hi` (0 below the cliffs, 1 on high ground),
+// from the four cells round it, weighted bilinearly (a soft edge a cell wide). Ground
+// below takes little from cells centred up on a plateau (`up`: their fog says nothing of
+// the ground below), high ground counts as seen only where high eyes see (luminance).
+float fog(sampler2D t, vec2 uv, float hi, vec4 up) {
+	vec2 g = uv * cells - 0.5;
+	vec2 i0 = floor(g);
+	vec2 f = g - i0;
+	vec4 w = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+	vec4 a;
+	vec4 l;
+	for (int k = 0; k < 4; k++) {
+		vec2 c = (i0 + vec2(float(k & 1), float(k >> 1)) + 0.5) / cells;
+		vec4 s = texture(t, c);
+		a[k] = s.a;
+		l[k] = s.r;
+	}
+	vec4 wl = w * mix(vec4(1.0), vec4(0.12), up);
+	float low = dot(wl, a) / max(dot(wl, vec4(1.0)), 1e-4);
+	float high = dot(w, max(a, 1.0 - l));
+	return mix(low, high, hi);
 }
 
 void fragment() {
@@ -137,8 +156,14 @@ void fragment() {
 	vec3 world = (INV_VIEW_MATRIX * vec4(view.xyz, 1.0)).xyz;
 	// past the playable square the rim hills take the edge cells' fog
 	vec2 uv = clamp(world.xz / map_size, vec2(0.0), vec2(1.0));
-	float f = mix(fog(fog_old, uv), fog(fog_new, uv), blend);
 	float high = smoothstep(0.72, 0.95, texture(tiers, uv).r);
+	// which of the four cells round this pixel are centred on high ground
+	vec2 i0 = floor(uv * cells - 0.5);
+	vec4 up;
+	for (int k = 0; k < 4; k++) {
+		up[k] = step(0.75, texture(tiers, (i0 + vec2(float(k & 1), float(k >> 1)) + 0.5) / cells).r);
+	}
+	float f = mix(fog(fog_old, uv, high, up), fog(fog_new, uv, high, up), blend);
 	ALBEDO = tint;
 	ALPHA = f * mix(strength, strength_high, high);
 }

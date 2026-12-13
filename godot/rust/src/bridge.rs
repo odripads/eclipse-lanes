@@ -593,16 +593,21 @@ impl SimBridge {
         PackedByteArray::from(out.as_slice())
     }
 
-    /// The same grid as an `Image.FORMAT_LA8` fog mask: two bytes per cell, black
-    /// (luminance 0) with alpha 255 in the fog and 0 where Dawn sees, so the client
-    /// can draw it straight over the minimap or sample it in a shader.
+    /// The same grid as an `Image.FORMAT_LA8` fog mask: two bytes per cell, alpha 255
+    /// in the fog and 0 where Dawn sees, so the client can draw it straight over the
+    /// minimap or sample it in a shader. Luminance is 255 where Dawn's eyes on high
+    /// ground or flying (wards) see the cell, else 0 (always 0 in the fog): the 3D fog
+    /// darkens the high ground inside a cell Dawn sees only from below.
     #[func]
     fn vision_fog_la8(&self) -> PackedByteArray {
         let s = &self.game().inner.sight;
         let n = vision::N;
+        let high = &s.up[0][1];
         let mut out = vec![0u8; n * n * 2];
         for k in 0..n * n {
-            out[2 * k + 1] = if s.cell(0, k % n, k / n) { 0 } else { 255 };
+            let seen = s.cell(0, k % n, k / n);
+            out[2 * k] = if seen && high[k / 64] >> (k % 64) & 1 != 0 { 255 } else { 0 };
+            out[2 * k + 1] = if seen { 0 } else { 255 };
         }
         PackedByteArray::from(out.as_slice())
     }
@@ -792,9 +797,17 @@ impl SimBridge {
     fn tier_map(res: i64) -> PackedByteArray {
         let n = res.clamp(16, 2048) as usize;
         let cell = SIZE / n as f32;
+        let tiers = &eclipse_lanes::layout::tiers::ramps();
         let out: Vec<u8> = (0..n * n)
             .map(|k| {
                 let p = vec2(((k % n) as f32 + 0.5) * cell, ((k / n) as f32 + 0.5) * cell);
+                // up a ramp the tier turns from mid to high half way (the sim's rule):
+                // fade it over the middle of the ramp so the fog doesn't step there
+                if let Some(r) = tiers.iter().find(|r| r.on(p) && r.upper == 2 && r.lower == 1) {
+                    let (t, _) = r.local(p);
+                    let up = 1. - ((t / r.half_len + 1.) * 0.5 - 0.35).clamp(0., 0.3) / 0.3;
+                    return (128. + 127. * up * up * (3. - 2. * up)) as u8;
+                }
                 [0u8, 128, 255][eclipse_lanes::layout::tier_at(p) as usize]
             })
             .collect();

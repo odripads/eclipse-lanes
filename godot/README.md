@@ -28,6 +28,7 @@ or after new forge models land.
 | Ctrl + Q W E R | learn the ability |
 | B, then 1-6 (or right-click / double-click an item) | shop, buy |
 | Right click an inventory item, twice, at the shop | sell |
+| V | hold to aim a Watchlight (planting range ring), release (or left click) to plant; right click cancels |
 | Y (or click the banner) while dead | buy back |
 | Tab (hold) | scoreboard |
 | Alt (hold) | attack range |
@@ -46,6 +47,16 @@ or after new forge models land.
   (`include!`) and reads `layout()` and `elevation_at()`: river, trails, plateaus, base
   plazas, bridges, lane shrines and every tree, rock and shrub come from one source.
   `rust/src/terrain.rs` (`MapGen`) turns that into heights, splat maps and scatter lists.
+- **Height tiers.** Ground heights come from the sim's tiers (`src/tiers.rs`): river bed
+  -0.8 m, lanes and jungle 0, base and ledge plateaus 1.92 m, with their cliff faces and
+  ramps, so feet stand on the same ground the sim walks. The grid is 640 cells a side,
+  warped so the playable square gets 9.4 sim units a cell (the hill skirt is coarse), built
+  on every core at load. A 1024² cliff map (face, foot shade, lip, high ground) drives the
+  rock strata, darker cliff foot, foliage lip and warmer plateau in `terrain.gdshader`;
+  rocks tumble along each cliff's foot and bushes line each lip. The fog pass fogs each
+  pixel by its own tier (`SimBridge.tier_map()`), with high ground counting as seen only
+  where the team's eyes on high ground or its wards see (the fog grid's luminance), and
+  darker (0.92) when unseen.
 - **Bridge.** `SimBridge` ticks the sim at 30 Hz and hands GDScript packed snapshots (units
   32 floats a row, missiles 10, zones 12, dots 4), the cue stream (hits, casts, deaths, spell
   impacts, announcer) and newly spawned effects. GDScript interpolates between the last two

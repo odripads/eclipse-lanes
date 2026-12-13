@@ -78,6 +78,8 @@ struct Match {
     cast_seen: u64,
     /// Recent basic-attack impacts: (time, where, direction of the blow, melee).
     sparks: Vec<(f32, Vec2, Vec2, bool)>,
+    /// V held: aiming a Watchlight (planted where the cursor is on release).
+    ward_aim: bool,
     /// Smoke captures: hold the sim still.
     frozen: bool,
     /// Seconds since a core fell (the closing shot plays before the report).
@@ -111,6 +113,7 @@ impl Match {
             cast_at: Vec::new(),
             cast_seen: 0,
             sparks: Vec::new(),
+            ward_aim: false,
             frozen: false,
             ending: 0.,
             juice: hud::Juice::default(),
@@ -237,6 +240,7 @@ impl Match {
                 let key = keys[i % sim::BASE_ITEMS];
                 // number keys buy base items and (with Shift) upgrades; actives are clicked
                 let pressed = sim::active_slot(i).is_none()
+                    && i != sim::WATCHLIGHT
                     && is_key_pressed(key)
                     && shift == (i >= sim::BASE_ITEMS);
                 if right && hud::row(i).contains(m) {
@@ -259,6 +263,13 @@ impl Match {
                         let need = self.g.price(0, i).0;
                         self.toast(&if !self.g.can_shop(0) {
                             "Return to base to shop    •    Press H to walk home".to_string()
+                        } else if i == sim::WATCHLIGHT && self.g.ward_stock(0) == 0 {
+                            format!(
+                                "No Watchlights in stock    •    One more in {:.0} s",
+                                self.g.ward_restock_in(0)
+                            )
+                        } else if i == sim::WATCHLIGHT && self.g.units[0].items[i] >= sim::WARD_CARRY {
+                            format!("You carry the most Watchlights ({})", sim::WARD_CARRY)
                         } else if sim::active_slot(i).is_some() && self.g.units[0].items[i] > 0 {
                             format!("You already carry the {}", SHOP[i].0)
                         } else if self.g.units[0].gold >= need {
@@ -321,7 +332,29 @@ impl Match {
                 });
             }
         }
-        if !over {
+        // V: aim a Watchlight (a range ring while held), plant it on release or a left
+        // click; a right click cancels
+        if is_key_pressed(KeyCode::V) {
+            if self.g.units[0].items[sim::WATCHLIGHT] == 0 {
+                a.ui("error");
+                self.toast("No Watchlight    •    Buy one at the shop");
+            } else if self.g.units[0].hp > 0. {
+                self.ward_aim = true;
+            }
+        }
+        let aiming = self.ward_aim;
+        if self.ward_aim {
+            if right || is_key_pressed(KeyCode::Escape) || self.g.units[0].hp <= 0. {
+                self.ward_aim = false;
+            } else if is_key_released(KeyCode::V) || (left && !over) {
+                self.ward_aim = false;
+                if !self.g.plant(target) {
+                    a.ui("error");
+                    self.toast("Can't plant there");
+                }
+            }
+        }
+        if !over && !aiming {
             let attack = is_key_pressed(KeyCode::A);
             if right || (left && !on_map && !is_key_down(KeyCode::LeftShift)) || attack {
                 self.issue_order(pick,target,attack);
@@ -459,6 +492,16 @@ impl Match {
         let u = &g.units[0];
         if is_key_down(KeyCode::LeftAlt) && u.hp > 0. {
             draw_circle_lines(u.pos.x, u.pos.y, u.range, 2., LIGHT.with_alpha(0.55));
+        }
+        if self.ward_aim {
+            // the planting range, and where the Watchlight would stand (walks there if
+            // the cursor is beyond it)
+            let c = hud::WARD_C;
+            draw_circle(u.pos.x, u.pos.y, sim::WARD_RANGE, c.with_alpha(0.05));
+            draw_circle_lines(u.pos.x, u.pos.y, sim::WARD_RANGE, 3., c.with_alpha(0.75));
+            let near = mouse.distance(u.pos) <= sim::WARD_RANGE;
+            draw_circle_lines(mouse.x, mouse.y, 30., 2.5, if near { c } else { SOFT.with_alpha(0.6) });
+            draw_circle(mouse.x, mouse.y, 5., if near { c } else { SOFT.with_alpha(0.6) });
         }
         let plates = self.plates();
         let hover = self.pick(&plates,ui.mouse);
