@@ -10,6 +10,10 @@ class_name Models
 const FORGE_DIR := "res://assets/game/models/"
 ## Team tints for forge `team` materials (the forge README and render.gd use these).
 const FORGE_TEAM: Array[Color] = [Color(0.12, 0.72, 0.68), Color(0.85, 0.16, 0.14), Color(0.78, 0.52, 0.2)]
+## Towers and cores: stone multiplier on the painted body (Dawn warm sandstone, Dusk dark
+## violet stone) and the crystals' tint (team hue, deeper; Dusk's leans crimson-violet).
+const STRUCTURE_STONE: Array[Color] = [Color(1.22, 1.04, 0.8), Color(0.78, 0.7, 0.92)]
+const STRUCTURE_CRYSTAL: Array[Color] = [Color(0.1, 0.6, 0.56), Color(0.74, 0.14, 0.26)]
 
 ## Jungle creatures and the river boss until the forge delivers their own models
 ## (`assets/models/neutral_*.glb`, `boss_tharvok.glb`): a Dusk creep's body (the hunched
@@ -249,6 +253,54 @@ static func _treant() -> Node3D:
 		root.add_child(arm)
 	return root
 
+static var _outline_meshes := {}
+
+## A copy of a skinned hero mesh whose tangents carry smoothed normals (every normal at a
+## corner's position averaged), for the hero outline (outline.gdshader): the hull pushes
+## out along them, so faceted forge models grow a closed shell instead of splitting at
+## their hard edges. Tangents are skinned with the mesh, so the shell follows the pose.
+## (The forge characters have no normal maps, so their shading never reads the tangents.)
+## Built once per source mesh while the match loads; the portraits keep the source.
+static func outline_mesh(src: Mesh) -> Mesh:
+	if _outline_meshes.has(src):
+		return _outline_meshes[src]
+	var am := src as ArrayMesh
+	if am == null or am.get_blend_shape_count() > 0:
+		src.set_meta("outline_ready", true)
+		_outline_meshes[src] = src
+		return src
+	var t0 := Time.get_ticks_usec()
+	var out := ArrayMesh.new()
+	for si in am.get_surface_count():
+		var arr := am.surface_get_arrays(si)
+		var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var n: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+		var keys: Array[Vector3i] = []
+		keys.resize(v.size())
+		var acc := {}
+		for i in v.size():
+			var k := Vector3i((v[i] * 2000.0).round())
+			keys[i] = k
+			acc[k] = acc.get(k, Vector3.ZERO) + n[i]
+		var tan := PackedFloat32Array()
+		tan.resize(v.size() * 4)
+		for i in v.size():
+			var d: Vector3 = acc[keys[i]]
+			d = d.normalized() if d.length_squared() > 1e-8 else n[i]
+			tan[i * 4] = d.x
+			tan[i * 4 + 1] = d.y
+			tan[i * 4 + 2] = d.z
+			tan[i * 4 + 3] = 1.0
+		arr[Mesh.ARRAY_TANGENT] = tan
+		var flags := am.surface_get_format(si) & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS
+		out.add_surface_from_arrays(am.surface_get_primitive_type(si), arr, [], {}, flags)
+		out.surface_set_material(si, am.surface_get_material(si))
+		out.surface_set_name(si, am.surface_get_name(si))
+	out.set_meta("outline_ready", true)
+	_outline_meshes[src] = out
+	print("outline mesh %s: %d us" % [src.resource_name, Time.get_ticks_usec() - t0])
+	return out
+
 ## Meshes inside a character that are weapons/props (hidden unless listed in "props").
 const PROP_NAMES := ["1H_Crossbow", "2H_Crossbow", "Knife", "Knife_Offhand", "Throwable",
 	"1H_Axe", "1H_Axe_Offhand", "2H_Axe", "Mug", "Barbarian_Round_Shield", "Barbarian_Hat",
@@ -291,16 +343,24 @@ static func dress(root: Node3D, name: String, team: int) -> void:
 					var bm := fm as BaseMaterial3D
 					if is_team:
 						bm.albedo_color = s.get("wild_team", FORGE_TEAM[team])
+					if s["structure"]:
+						# faction architecture: Dawn builds in warm sandstone and gold, Dusk in
+						# dark violet stone; the crystals keep the team hue but glow calmly, so
+						# a tower reads as a landmark, never brighter than the heroes under it
+						bm.albedo_color = STRUCTURE_CRYSTAL[team] if is_team else STRUCTURE_STONE[team]
+						if bm.emission_enabled:
+							# the painted glow (crystals, runes) lives in both materials' emission maps
+							bm.emission_energy_multiplier = 0.55
 					if name == "core_dusk":
-						bm.albedo_color = FORGE_TEAM[team].lightened(0.12) if is_team else Color(1.32, 1.25, 1.3)
+						bm.albedo_color = STRUCTURE_CRYSTAL[team].lightened(0.1) if is_team else Color(1.0, 0.9, 1.1)
 						bm.rim_enabled = true
 						bm.rim = 0.6
 						bm.rim_tint = 0.5
 						bm.metallic = minf(bm.metallic, 0.3)
 						if is_team:
 							bm.emission_enabled = true
-							bm.emission = FORGE_TEAM[team].lightened(0.1)
-							bm.emission_energy_multiplier = 1.6
+							bm.emission = STRUCTURE_CRYSTAL[team].lightened(0.1)
+							bm.emission_energy_multiplier = 0.65
 					if not s["structure"]:
 						# the forge paints for its own sprite lighting: lift characters a
 						# little and rim them so they separate from the ground from above
