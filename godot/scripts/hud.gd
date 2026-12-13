@@ -614,6 +614,7 @@ func _minimap() -> void:
 		root.draw_texture_rect(minimap_tex, r, false)
 	else:
 		root.draw_rect(r, Color(0.12, 0.2, 0.12))
+	Fog.minimap(root, r)  # fog of war over the map (fog.gd)
 	# fountains
 	for t in 2:
 		var f := _to_map(SimBridge.fountain(t))
@@ -768,7 +769,7 @@ func _unit_state(u: Dictionary, kind: int, hp: float) -> Array:
 	for e in [["stun", "Stunned", Defs.STUN_C], ["silence", "Silenced", Defs.SILENCE_C], ["root", "Rooted", Defs.ROOT_C],
 			["slow", "Slowed", Defs.SLOW_C], ["dot", "Poisoned", Defs.POISON_C], ["mark", "Marked", Defs.BLOOD_C],
 			["shield", "Shielded", Color8(140, 200, 255)], ["haste", "Hasted", Defs.GOLD], ["invis", "Hidden", Defs.SILENCE_C],
-			["rage", "Rampage", Defs.BLOOD_C], ["channel", "Channelling", Defs.LIGHT]]:
+			["rage", "Red Tempest", Defs.BLOOD_C], ["channel", "Channelling", Defs.LIGHT]]:
 		if float(s.get(e[0], 0.0)) > 0.0:
 			if parts.is_empty():
 				col = e[2]
@@ -869,7 +870,7 @@ func _status_chips(st: Dictionary) -> void:
 	add.call(s["invis"] > 0.0, "Hidden %.1f" % s["invis"], Defs.SILENCE_C)
 	add.call(s["venom"] > 0.0, "Venom %.1f" % s["venom"], Defs.POISON_C)
 	add.call(s["frenzy"] > 0.0, "Frenzy %.1f" % s["frenzy"], Defs.BLOOD_C)
-	add.call(s["rage"] > 0.0, "Rampage %.1f" % s["rage"], Defs.BLOOD_C)
+	add.call(s["rage"] > 0.0, "Red Tempest %.1f" % s["rage"], Defs.BLOOD_C)
 	add.call(s["spin"] > 0.0, "Whirlwind %.1f" % s["spin"], Defs.LIGHT)
 	var con: Rect2 = rects.get("console", Rect2(340, _vp.y - 186, 1140, 178))
 	for k in mini(chips.size(), 8):
@@ -1262,7 +1263,7 @@ func _modal(st: Dictionary) -> void:
 	var lines := [
 		["Left-click", "Select and inspect a unit   •   Casts an aimed spell"],
 		["Right-click", "Move, or attack the unit under the cursor"],
-		["A  then click   /   S", "Attack-move   /   Stop"],
+		["A  then click   /   S   /   D", "Attack-move   /   Stop   /   Hold"],
 		["Q W E R", "Hold to aim, release to cast   •   Ctrl + key to learn"],
 		["B  /  1 – 6   /   H", "Shop  /  Buy   /   Walk home"],
 		["Right-click an item", "Sell it at the shop   •   Twice to confirm"],

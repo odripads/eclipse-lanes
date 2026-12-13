@@ -1,4 +1,4 @@
-use eclipse_lanes::{contract, sim};
+use eclipse_lanes::{contract, sim, vision};
 use eclipse_lanes::{
     contract::*,
     sim::{SHOP, SPELLS},
@@ -307,6 +307,9 @@ impl Match {
             if is_key_pressed(KeyCode::S) {
                 self.g.stop();
             }
+            if is_key_pressed(KeyCode::D) {
+                self.g.hold();
+            }
             for (i, key) in KEYS.iter().enumerate() {
                 if is_key_pressed(*key) && !ctrl {
                     if !self.g.cast(i, target) {
@@ -347,7 +350,7 @@ impl Match {
             } else if !alive && u.hp > 0. {
                 self.follow = true;
             } else if u.kills > kills {
-                self.toast("Enemy champion slain");
+                self.toast("Enemy hero slain");
             } else if u.level > level {
                 self.toast(&format!("Level {} reached", u.level));
             }
@@ -376,6 +379,31 @@ impl Match {
         self.cast_seen = self.g.inner.cue_seq;
         self.ping -= dt;
         self.hit -= dt;
+    }
+    /// Darken the ground Dawn can't see (the sim's sight grid); enemies there aren't drawn.
+    fn fog(&self) {
+        let sight = &self.g.inner.sight;
+        let c = vision::CELL;
+        let half = vec2(1440., 900.) * self.zoom * 0.5 + Vec2::splat(c);
+        let lo = ((self.cam - half) / c).floor().max(Vec2::ZERO);
+        let hi = ((self.cam + half) / c).ceil().min(Vec2::splat(vision::N as f32));
+        let (x0, x1) = (lo.x as usize, hi.x as usize);
+        let shade = Color::new(0.02, 0.03, 0.07, 0.45);
+        for j in lo.y as usize..hi.y as usize {
+            // one rectangle per run of fogged cells
+            let mut i = x0;
+            while i < x1 {
+                if sight.cell(0, i, j) {
+                    i += 1;
+                    continue;
+                }
+                let run = i;
+                while i < x1 && !sight.cell(0, i, j) {
+                    i += 1;
+                }
+                draw_rectangle(run as f32 * c, j as f32 * c, (i - run) as f32 * c, c, shade);
+            }
+        }
     }
     fn world(&self, ui: &Ui) {
         set_camera(&self.camera());
@@ -532,6 +560,7 @@ impl Match {
                 }
             }
         }
+        self.fog();
         for (idx, v) in units {
             if v.hp <= 0. {
                 continue;

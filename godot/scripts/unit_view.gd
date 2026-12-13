@@ -510,7 +510,7 @@ func _status_more(dt: float) -> void:
 	# invisible: hidden from the player's enemies entirely, a shimmer for allies
 	visible = flags & Defs.F_HIDDEN == 0
 	_set_translucent(0.6 if flags & Defs.F_INVIS != 0 else 0.0)
-	# Rampage: the berserker swells
+	# Red Tempest: the berserker swells
 	_rage_k = lerpf(_rage_k, 1.18 if flags & Defs.F_RAGE != 0 else 1.0, 1.0 - exp(-6.0 * dt))
 	model.scale = (spec["scale"] as Vector3) * (1.0 if spec["structure"] else Models.CHARACTER_SCALE) * _rage_k
 	# Whirlwind: spin the whole model

@@ -219,13 +219,22 @@ impl Game {
             verts[k] = acc;
         }
         let pick = |k: usize| lane_pt(team, lane, k);
+        // Vertices 1 and 3 are the outer tower spots and the lane runs nearly
+        // straight through them: skip one while its tower stands (a hero can never
+        // reach the point itself; `steer` walks it round the tower instead).
+        let open = |k: usize| {
+            !(STRUCT0..FIRST_MINION)
+                .any(|s| self.alive(s) && self.units[s].pos.distance(pick(k)) < 100.)
+        };
         if sg > sm {
-            if let Some(k) = (1..4).find(|&k| verts[k] > sm + 40. && verts[k] < sg - 40.) {
+            if let Some(k) =
+                (1..4).find(|&k| verts[k] > sm + 40. && verts[k] < sg - 40. && open(k))
+            {
                 return pick(k);
             }
         } else if let Some(k) = (1..4)
             .rev()
-            .find(|&k| verts[k] < sm - 40. && verts[k] > sg + 40.)
+            .find(|&k| verts[k] < sm - 40. && verts[k] > sg + 40. && open(k))
         {
             return pick(k);
         }
@@ -288,7 +297,7 @@ impl Game {
             };
         let lateral = [0., 95., -95., 95., -95.][i % 5];
         let mut p = front - dir * back + side * lateral;
-        // never stand inside an enemy tower's reach unless allied minions tank it
+        // never stand inside an enemy tower's reach unless allied creeps tank it
         for _ in 0..12 {
             match self.under_enemy_tower(team, p) {
                 Some(s) if !self.tower_tanked(s, team) => p -= dir * 80.,
@@ -322,12 +331,12 @@ impl Game {
         lane_pt(team, lane, 4)
     }
 
-    /// True when at least two of `team`'s minions are inside tower `s`'s range.
+    /// True when at least two of `team`'s creeps are inside tower `s`'s range.
     fn tower_tanked(&self, s: usize, team: usize) -> bool {
         self.tanks(s, team) >= 2
     }
 
-    /// `team`'s minions inside tower `s`'s range.
+    /// `team`'s creeps inside tower `s`'s range.
     fn tanks(&self, s: usize, team: usize) -> usize {
         (FIRST_MINION..self.units.len())
             .filter(|&m| {
@@ -394,9 +403,8 @@ impl Game {
                 let sp = self.units[s].pos;
                 // a grouped push tanks the shots while healthy; otherwise only
                 // a nearly dead structure is worth standing under
-                // (heroes_near(et, ..) counts our side's heroes)
                 let grouped = matches!(self.inner.ex[i].task, Some((Task::Push(_), _)))
-                    && self.heroes_near(et, sp, 800.) >= 2;
+                    && self.allies_near(team, sp, 800.) >= 2;
                 let push = !early
                     && hpf > 0.5
                     && (grouped || (self.power_near(team, sp, 800.) > 0. && self.units[s].hp < 500.));
@@ -419,6 +427,13 @@ impl Game {
         } else {
             self.inner.ex[i].lane
         };
+        // a gank whose quarry slipped out of sight is off: bots only chase what
+        // their team sees
+        if let Some((Task::Gank(t), _)) = self.inner.ex[i].task {
+            if self.hidden(t, team) {
+                self.inner.ex[i].task = None;
+            }
+        }
         let task = self.inner.ex[i].task.map(|t| t.0);
         let anchor = match task {
             Some(Task::Gank(t)) => self.units[t].pos,
@@ -625,6 +640,7 @@ impl Game {
         let threat = (FIRST_MINION..self.units.len()).find(|&j| {
             self.units[j].team == et
                 && self.alive(j)
+                && !self.hidden(j, team)
                 && self.units[j].pos.distance(self.units[core].pos) < 1100.
         });
         let goal = match threat {
@@ -684,6 +700,7 @@ impl Game {
                 .filter(|&j| {
                     self.units[j].team == et
                         && self.alive(j)
+                        && !self.hidden(j, team)
                         && self.units[j].pos.distance(sp) < 1100.
                 })
                 .count();
@@ -691,6 +708,7 @@ impl Game {
                 .filter(|&m| {
                     self.units[m].team == et
                         && self.alive(m)
+                        && !self.hidden(m, team)
                         && self.units[m].pos.distance(sp) < 900.
                 })
                 .count();
@@ -792,6 +810,7 @@ impl Game {
                     k != t
                         && self.units[k].team == et
                         && self.alive(k)
+                        && !self.hidden(k, team)
                         && self.units[k].pos.distance(tp) < 1300.
                 })
                 .count();
@@ -999,6 +1018,7 @@ impl Game {
                 self.units[m].team != team
                     && self.alive(m)
                     && self.inner.ex[m].owner.is_none()
+                    && !self.hidden(m, team)
                     && self.units[m].pos.distance(stand) <= CREEP_AGGRO_RANGE
             })
             .count() as f32;
@@ -1042,6 +1062,15 @@ impl Game {
         let h = self.hero_kind(i).unwrap_or(0);
         let u = &self.units[i];
         self.rank(i, slot) > 0 && u.cd[slot] <= 0. && u.mana >= SPELLS[h][slot].2
+    }
+
+    /// `team`'s living heroes within `r` of `c`.
+    fn allies_near(&self, team: usize, c: Vec2, r: f32) -> usize {
+        (0..10)
+            .filter(|&j| {
+                self.units[j].team == team && self.alive(j) && self.units[j].pos.distance(c) <= r
+            })
+            .count()
     }
 
     /// Enemy heroes (visible to `team`) within `r` of `c`.
@@ -1290,6 +1319,9 @@ impl Game {
             if is_struct(u.kind) && (enemy || !self.deniable(i, j)) {
                 continue;
             }
+            if enemy && self.hidden(j, team) {
+                continue;
+            }
             if !enemy && self.inner.ex[j].owner.is_some() {
                 continue;
             }
@@ -1474,6 +1506,7 @@ impl Game {
                 .filter(|&j| {
                     self.units[j].team != team
                         && self.alive(j)
+                        && !self.hidden(j, team)
                         && core.distance(self.units[j].pos) < 1200.
                 })
                 .count();

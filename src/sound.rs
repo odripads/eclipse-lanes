@@ -422,6 +422,7 @@ impl Audio {
                     4 => "vo_quad",
                     _ => "vo_penta",
                 }),
+                Cue::StreakBroken { .. } => self.announce("vo_streak_broken"),
                 Cue::Streak { n, .. } => {
                     let line = match n {
                         0..=2 => None,

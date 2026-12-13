@@ -26,15 +26,15 @@ release frame marked), `cast` (spell gesture, release frame marked), `death` (fa
 | # | Hero | Role | HP (+/lvl) | Attack (+/lvl) | Range | Speed | Mana (+/lvl) | Attack period | Attack point / backswing | Projectile | Damage taken |
 | - | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 0 | Veyra | Marksman | 540 (+85) | 50 (+4.5) | 550 | 330 | 300 (+35) | 0.80 s | 0.30 / 0.40 | 1200 | 100% |
-| 1 | Mordren | Vanguard | 700 (+105) | 56 (+4) | 160 | 335 | 260 (+25) | 0.90 s | 0.35 / 0.35 | melee | 92% |
-| 2 | Aethra | Arcanist | 500 (+80) | 42 (+3) | 500 | 325 | 420 (+45) | 0.90 s | 0.45 / 0.35 | 900 | 100% |
-| 3 | Grothak | Initiator | 730 (+110) | 60 (+4) | 150 | 310 | 280 (+28) | 1.05 s | 0.50 / 0.45 | melee | 90% |
-| 4 | Sable | Assassin | 660 (+104) | 64 (+6.5) | 150 | 350 | 260 (+26) | 0.68 s | 0.25 / 0.30 | melee | 88% |
-| 5 | Pyra | Nuker | 480 (+75) | 41 (+3) | 575 | 320 | 440 (+48) | 0.95 s | 0.40 / 0.45 | 1000 | 100% |
-| 6 | Thorne | Warden | 520 (+82) | 42 (+3) | 550 | 320 | 400 (+42) | 0.95 s | 0.40 / 0.40 | 950 | 100% |
-| 7 | Grimjaw | Berserker | 760 (+118) | 64 (+6.5) | 155 | 340 | 230 (+22) | 0.85 s | 0.35 / 0.35 | melee | 86% |
-| 8 | Morwen | Hexer | 500 (+78) | 43 (+3.2) | 550 | 315 | 420 (+45) | 0.95 s | 0.45 / 0.40 | 900 | 100% |
-| 9 | Brannoc | Artillery | 580 (+90) | 50 (+4) | 575 | 300 | 300 (+32) | 1.00 s | 0.45 / 0.45 | 850 | 100% |
+| 1 | Mordren | Vanguard | 660 (+92) | 50 (+3.4) | 160 | 320 | 260 (+25) | 0.90 s | 0.35 / 0.35 | melee | 96% |
+| 2 | Aethra | Arcanist | 470 (+76) | 40 (+3) | 500 | 325 | 420 (+45) | 0.90 s | 0.45 / 0.35 | 900 | 100% |
+| 3 | Grothak | Initiator | 700 (+96) | 58 (+3.8) | 150 | 310 | 280 (+28) | 1.05 s | 0.50 / 0.45 | melee | 97% |
+| 4 | Sable | Assassin | 660 (+104) | 64 (+6.5) | 150 | 350 | 260 (+26) | 0.68 s | 0.25 / 0.30 | melee | 94% |
+| 5 | Pyra | Nuker | 540 (+86) | 43 (+3.2) | 575 | 320 | 440 (+48) | 0.95 s | 0.40 / 0.45 | 1000 | 100% |
+| 6 | Thorne | Warden | 600 (+94) | 50 (+3.6) | 550 | 320 | 400 (+42) | 0.95 s | 0.40 / 0.40 | 950 | 94% |
+| 7 | Grimjaw | Berserker | 800 (+125) | 75 (+7) | 155 | 340 | 230 (+22) | 0.80 s | 0.35 / 0.35 | melee | 85% |
+| 8 | Morwen | Hexer | 545 (+85) | 44 (+3.3) | 550 | 315 | 420 (+45) | 0.95 s | 0.45 / 0.40 | 900 | 94% |
+| 9 | Brannoc | Artillery | 620 (+97) | 52 (+4.2) | 575 | 300 | 300 (+32) | 1.00 s | 0.45 / 0.45 | 850 | 100% |
 
 "Damage taken" is a hidden sturdiness multiplier for the melee frames. Attack point and backswing
 scale with attack speed; damage lands (melee) or the projectile leaves (ranged) at the attack point.
@@ -88,13 +88,13 @@ Lasting areas are `inner.zones`, travelling spells `inner.missiles`, delayed str
   left arm, longsword. Palette: steel grey, dark blue tabard, gold trim.
 - **Attack:** sword slash. Range 160.
 - **Q Crescent Cleave** (40 / 5 s) – every enemy within 270 takes 100/155/210/265 + 0.8 AP
-  + 0.5 ATK; heals 15% of the damage dealt.
-- **W Bulwark** (50 / 14 s) – absorb 150/230/310/390 + 1.2 AP damage for 4 s.
+  + 0.5 ATK; heals 10% of the damage dealt.
+- **W Bulwark** (50 / 14 s) – absorb 120/190/260/330 + 1.2 AP damage for 4 s.
 - **E Charge** (50 / 12 s) – leap up to 450, then 80/130/180/230 + 0.6 AP and a 0.8/1/1.2/1.4 s stun
   within 170 of the landing.
 - **R Earthsplitter** (120 / 70 s) – quake within 380: 300/450/600 + 1.4 AP and a 1.25/1.5/1.75 s
   stun.
-- *Changed from the draft:* Q is a full circle (simpler to aim for bots and players) and heals 15%,
+- *Changed from the draft:* Q is a full circle (simpler to aim for bots and players) and heals 10%,
   not 30%; E range 450 and radius 170; R numbers raised, stun shortened.
 
 ## 2 · Aethra, the Star Arcanist — ranged, intelligence caster/support
@@ -102,10 +102,10 @@ Lasting areas are `inner.zones`, travelling spells `inner.missiles`, delayed str
   glowing staff topped with a crystal. Palette: deep violet, midnight blue, gold buckles,
   white-cyan glow.
 - **Attack:** magic bolt (projectile 900). Range 500.
-- **Q Frost Lance** (60 / 5 s) – blast 150 radius up to 800 away: 120/180/240/300 + 1.1 AP and
-  35% slow for 2 s.
+- **Q Frost Lance** (60 / 5 s) – blast 150 radius up to 800 away: 95/155/215/275 + 1.1 AP and
+  25% slow for 1.5 s.
 - **W Mending Light** (70 / 15 s) – heals herself and allied heroes within 500 for
-  100/155/210/265 + AP.
+  65/105/145/185 + AP.
 - **E Blink** (60 / 13 s) – teleport 400/450/500/550 toward the cursor.
 - **R Starfall** (150 / 75 s) – after 0.8 s a meteor hits a 320 radius up to 900 away:
   420/630/840 + 2 AP.
@@ -180,13 +180,13 @@ Lasting areas are `inner.zones`, travelling spells `inner.missiles`, delayed str
 - **Attack:** axe chop. Range 155.
 - **Q Whirlwind** (90 / 12 s) – spins for 2 s: 18/28/38/48 + 0.1 AP every 0.25 s to enemies within
   250. He cannot attack while spinning but keeps full speed.
-- **W Blood Rage** (50 / 14 s) – +50/65/80/95% attack speed and 30/35/40/45% lifesteal for 5 s.
+- **W Battle Fervor** (50 / 14 s) – +50/65/80/95% attack speed and 30/35/40/45% lifesteal for 5 s.
 - **E Leap** (60 / 12 s) – jump up to 550; enemies within 200 of the landing take 100/150/200/250
   + 0.5 AP.
-- **R Rampage** (100 / 60 s) – for 8 s: +50/75/100 attack damage, +15% move speed, 20% less damage
+- **R Red Tempest** (100 / 60 s) – for 8 s: +50/75/100 attack damage, +15% move speed, 20% less damage
   taken, immune to slows and roots.
-- *Changed from the draft:* no self-slow on Whirlwind; Blood Rage and Rampage much stronger and
-  Rampage adds speed, root immunity and damage reduction (without them a melee carry lost too many
+- *Changed from the draft:* no self-slow on Whirlwind; Battle Fervor and Red Tempest much stronger
+  and Red Tempest adds speed, root immunity and damage reduction (without them a melee carry lost too many
   bot teamfights); the size growth is left to the renderer.
 
 ## 8 · Morwen, the Grave Hexer — ranged, intelligence disabler
@@ -229,24 +229,26 @@ Smoke Veil to close a gap, Grove Sentinel when sieging, Big Bertha across the ma
 ## Balance
 
 Seeded bot-vs-bot matches (`cargo test --release balance_roster -- --nocapture`; set
-`ECLIPSE_ROSTER=400` for more). 200 matches, salt `0xB417`: all decided, Dawn 103 / Dusk 97,
-length 581–1590 s (average 1036 s, about 17 minutes).
+`ECLIPSE_ROSTER=800` for more). 400 matches, salt `0xB417`: all decided, Dawn 184 / Dusk 216,
+length 695–1590 s (average 1018 s, about 17 minutes; p10 836 s, p90 1227 s). Towers have
+3600 / 4600 HP (outer / inner) and cores 8000.
 
 | Hero | Win % | Damage / match | Kills / match | Deaths / match | Casts / match |
 | --- | --- | --- | --- | --- | --- |
-| Veyra | 51.5 | 84819 | 4.4 | 3.6 | 76 |
-| Mordren | 52.5 | 59638 | 6.6 | 3.4 | 70 |
-| Aethra | 52.5 | 86279 | 6.0 | 3.7 | 90 |
-| Grothak | 51.5 | 38843 | 3.5 | 5.0 | 65 |
-| Sable | 46.0 | 30644 | 6.6 | 4.1 | 50 |
-| Pyra | 49.5 | 87453 | 3.7 | 4.9 | 74 |
-| Thorne | 48.0 | 19286 | 2.7 | 4.9 | 60 |
-| Grimjaw | 44.0 | 37927 | 3.3 | 4.7 | 49 |
-| Morwen | 48.5 | 43159 | 3.0 | 5.3 | 69 |
-| Brannoc | 56.0 | 58067 | 3.4 | 4.3 | 60 |
+| Veyra | 46.5 | 91545 | 4.8 | 4.4 | 86 |
+| Mordren | 56.5 | 53984 | 5.8 | 4.0 | 74 |
+| Aethra | 53.2 | 81076 | 4.7 | 5.4 | 109 |
+| Grothak | 57.2 | 37262 | 3.1 | 5.8 | 68 |
+| Sable | 56.2 | 45527 | 8.2 | 3.2 | 53 |
+| Pyra | 43.5 | 96420 | 4.1 | 5.5 | 103 |
+| Thorne | 45.8 | 25096 | 3.2 | 5.4 | 62 |
+| Grimjaw | 52.2 | 63399 | 6.0 | 3.4 | 57 |
+| Morwen | 41.0 | 50732 | 3.7 | 5.8 | 87 |
+| Brannoc | 47.8 | 61524 | 3.7 | 4.6 | 75 |
 
+Over 800 matches the spread is 42.4 (Pyra) to 57.1% (Mordren), Dawn 391 / Dusk 409.
 Damage counts everything (creeps and structures too), so casters with area farming spells lead
-it. At 200 matches one hero's win rate carries about ±3.5% noise; the test fails if any hero
+it. At 400 matches one hero's win rate carries about ±2.5% noise; the test fails if any hero
 leaves 35–65% or a side leaves 43–57%.
 
 ---

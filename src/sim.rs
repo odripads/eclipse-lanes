@@ -1,5 +1,7 @@
 //! Headless, deterministic 5v5 lane-battle simulation. No rendering, no global time/random.
 use crate::contract::*;
+use crate::nav;
+use crate::vision::{Eyes, Sight};
 use macroquad::prelude::*;
 
 /// (name, short description, mana, cooldown) per hero and slot (Q W E R), in
@@ -30,11 +32,11 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 10] = [
     [
         (
             "Crescent Cleave",
-            "Hit all nearby enemies, heal 15% of the damage",
+            "Hit all nearby enemies, heal 10% of the damage",
             40.,
             5.,
         ),
-        ("Bulwark", "Absorb 150 to 390 damage for 4s", 50., 14.),
+        ("Bulwark", "Absorb 120 to 330 damage for 4s", 50., 14.),
         (
             "Charge",
             "Dash to a point and stun enemies where you land",
@@ -51,7 +53,7 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 10] = [
     [
         (
             "Frost Lance",
-            "Blast an area: damage and 35% slow for 2s",
+            "Blast an area: damage and 25% slow for 1.5s",
             60.,
             5.,
         ),
@@ -181,8 +183,8 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 10] = [
             12.,
         ),
         (
-            "Blood Rage",
-            "+30 to 75% attack speed and lifesteal for 5s",
+            "Battle Fervor",
+            "+50 to 95% attack speed and 30 to 45% lifesteal for 5s",
             50.,
             14.,
         ),
@@ -193,7 +195,7 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 10] = [
             12.,
         ),
         (
-            "Rampage",
+            "Red Tempest",
             "8s: bonus damage, +15% speed, 20% less damage taken, no slows or roots",
             100.,
             60.,
@@ -268,6 +270,26 @@ pub fn is_mobility(hero: usize, slot: usize) -> bool {
         (hero, slot),
         (0, 2) | (1, 2) | (2, 2) | (4, 0) | (5, 2) | (7, 2) | (9, 2)
     )
+}
+
+/// Cast range of an ability that has one: unit-target spells and spells that
+/// land on a chosen point. A player's cast beyond it walks into range first
+/// (`Order::Cast`). Lines, skillshots, dashes, blinks and self-centred spells
+/// have none: they go off at once, a dash or blink as far as it reaches.
+pub fn cast_range(hero: usize, slot: usize) -> Option<f32> {
+    if is_unit_target(hero, slot) {
+        return Some(Game::target_rule(hero, slot).0);
+    }
+    match (hero, slot) {
+        (0, 3) => Some(1000.),
+        (2, 0) | (3, 3) => Some(800.),
+        (2, 3) | (5, 0) => Some(900.),
+        (5, 1) => Some(700.),
+        (6, 2) => Some(400.),
+        (8, 2) | (9, 1) => Some(750.),
+        (9, 3) => Some(2500.),
+        _ => None,
+    }
 }
 
 /// True for abilities cast on an enemy unit (the one nearest the aim point).
@@ -415,7 +437,7 @@ pub const SHOP_RADIUS: f32 = 700.;
 pub const FOUNTAIN_RADIUS: f32 = 550.;
 /// The fountain burns enemy heroes this close to it. It stops short of the
 /// core's outward face, so a winning team can still take the core.
-pub const FOUNTAIN_BURN_RADIUS: f32 = 360.;
+pub const FOUNTAIN_BURN_RADIUS: f32 = 250.;
 /// Allied creeps and towers can be attacked (denied) below this fraction of their health.
 pub const DENY_FRACTION: f32 = 0.5;
 /// Enemy creeps this close to a hero who attacks one of their heroes switch to that hero...
@@ -431,6 +453,15 @@ pub const ASSIST_WINDOW: f32 = 15.;
 pub const TOWER_ALARM_PERIOD: f32 = 15.;
 /// A ranged attack still releases if the target is at most this far beyond attack range.
 const RANGE_BUFFER: f32 = 250.;
+/// An idle player hero acquires enemies this close (or in attack range, if
+/// that is longer) and chases them...
+const IDLE_ACQUIRE: f32 = 450.;
+/// ...until the target gets this much farther away than that.
+const IDLE_LEASH: f32 = 250.;
+/// Seconds between fog-of-war updates.
+const SIGHT_PERIOD: f32 = 0.2;
+/// Lane creeps deal this fraction of their attack damage to towers and cores.
+const CREEP_SIEGE: f32 = 0.35;
 /// After this many seconds creeps deal growing bonus damage to structures.
 const STALL_TIME: f32 = 840.;
 /// Respawn times start climbing steeply after this (see `hero_death`).
@@ -448,6 +479,16 @@ pub enum Order {
     AttackMove(Vec2),
     /// Stand still without auto-acquiring targets (bots waiting for a last hit).
     Hold,
+    /// Player D, hold position: stand fast and attack only what comes into
+    /// attack range, never giving chase.
+    HoldPosition,
+    /// A cast ordered out of range: walk until the target (or point) is in
+    /// cast range, then begin the cast. `tgt` is (index, id) of a unit target.
+    Cast {
+        slot: usize,
+        p: Vec2,
+        tgt: Option<(usize, usize)>,
+    },
 }
 
 /// A basic attack in progress: windup until the attack point, then backswing.
@@ -503,7 +544,7 @@ pub struct Ex {
     pub atk_cd: f32,
     pub retarget: f32,
     pub lane: usize,
-    pub wp: usize, // minion waypoint / tower tier
+    pub wp: usize, // creep waypoint / tower tier
     pub xp: f32,
     // ---- status effects (seconds left unless noted). Renderers read these.
     /// Cannot move, attack or cast.
@@ -592,6 +633,19 @@ pub struct Ex {
     pub shop_step: usize,
     /// Bots: a team assignment (gank, defence, push) and the sim time it lapses.
     pub task: Option<(Task, f32)>,
+    /// How this unit walks to its current goal round trees and cliffs (see `waypoint`).
+    pub plan: Plan,
+}
+
+/// A walking plan: the goal it was made for, when, where that goal is on open
+/// ground, and the corners still to walk through (none: straight at the goal).
+#[derive(Clone, Debug, Default)]
+pub struct Plan {
+    pub goal: Vec2,
+    pub target: Vec2,
+    pub at: f32,
+    pub corners: Vec<Vec2>,
+    pub made: bool,
 }
 
 /// A bot's team assignment, set by the team planner (see `plan_team`).
@@ -725,14 +779,19 @@ pub enum Cue {
     FirstBlood {
         killer: usize,
     },
-    /// n = 2 double, 3 triple, 4 ultra, 5 rampage.
+    /// n = kills in the chain, 2 to 5 (each within `MULTI_KILL_WINDOW` of the last).
     MultiKill {
         killer: usize,
         n: usize,
     },
-    /// n = consecutive kills without dying (3 = killing spree ... 10+ = beyond godlike).
+    /// n = consecutive kills without dying, from 3 (capped at 10).
     Streak {
         killer: usize,
+        n: usize,
+    },
+    /// Hero `victim` died on a streak of `n` (3 or more) kills, which is now over.
+    StreakBroken {
+        victim: usize,
         n: usize,
     },
     TowerFall {
@@ -813,6 +872,9 @@ pub struct State {
     /// Bot team planner: next defence check and next gank try, per team.
     pub plan_t: [f32; 2],
     pub gank_t: [f32; 2],
+    /// What each team sees (fog of war), and when it is next brought up to date.
+    pub sight: Sight,
+    pub sight_t: f32,
 }
 
 struct Base {
@@ -860,14 +922,14 @@ const fn base(
 /// attack period, damage-taken multiplier.
 const HERO_BASE: [Base; 10] = [
     base(540., 85., 50., 4.5, 550., 330., 300., 35., 0.8, 1.),
-    base(660., 92., 50., 3.4, 160., 320., 260., 25., 0.9, 0.94),
+    base(660., 92., 50., 3.4, 160., 320., 260., 25., 0.9, 0.96),
     base(470., 76., 40., 3., 500., 325., 420., 45., 0.9, 1.),
-    base(700., 96., 58., 3.8, 150., 310., 280., 28., 1.05, 0.93),
-    base(660., 104., 64., 6.5, 150., 350., 260., 26., 0.68, 0.88),
+    base(700., 96., 58., 3.8, 150., 310., 280., 28., 1.05, 0.97),
+    base(660., 104., 64., 6.5, 150., 350., 260., 26., 0.68, 0.94),
     base(540., 86., 43., 3.2, 575., 320., 440., 48., 0.95, 1.),
     base(600., 94., 50., 3.6, 550., 320., 400., 42., 0.95, 0.94),
     base(800., 125., 75., 7., 155., 340., 230., 22., 0.8, 0.85),
-    base(545., 85., 44., 3.3, 550., 315., 420., 45., 0.95, 1.),
+    base(545., 85., 44., 3.3, 550., 315., 420., 45., 0.95, 0.94),
     base(620., 97., 52., 4.2, 575., 300., 300., 32., 1.0, 1.),
 ];
 
@@ -915,8 +977,8 @@ pub fn radius(k: Kind) -> f32 {
         Kind::Hero(_) => 28.,
         Kind::Melee => 18.,
         Kind::Ranged => 16.,
-        Kind::Tower => 48.,
-        Kind::Core => 80.,
+        Kind::Tower => 76.,
+        Kind::Core => 160.,
     }
 }
 
@@ -927,16 +989,17 @@ fn body(k: Kind) -> (f32, f32) {
         Kind::Hero(_) => (24., 0.45),
         Kind::Melee => (17., 1.),
         Kind::Ranged => (15., 1.),
-        Kind::Tower => (44., 0.),
-        Kind::Core => (72., 0.),
+        // the forge models' plinths: a tower's octagon, the core's main tier
+        // (its front stairs are left open to walk up to)
+        Kind::Tower => (72., 0.),
+        Kind::Core => (150., 0.),
     }
 }
 /// Largest sum of two body radii.
-const BODY_REACH: f32 = 72. + 24.;
+const BODY_REACH: f32 = 150. + 24.;
 
 pub fn fountain(team: usize) -> Vec2 {
-    let c = vec2(SIZE / 2., SIZE / 2.);
-    BASES[team] - (c - BASES[team]).normalize() * 150.
+    crate::contract::fountain(team)
 }
 
 pub fn lane_pt(team: usize, lane: usize, k: usize) -> Vec2 {
@@ -1050,6 +1113,8 @@ impl Game {
                 buybacks: [0; 10],
                 plan_t: [0.; 2],
                 gank_t: [0.; 2],
+                sight: Sight::default(),
+                sight_t: 0.,
             },
         };
         let picks = lineup(&mut g);
@@ -1081,8 +1146,9 @@ impl Game {
                 for tier in 0..2 {
                     let i = g.push(team, Kind::Tower, tower_pos(team, lane, tier));
                     let u = &mut g.units[i];
-                    u.max_hp = 3000.;
-                    u.hp = 3000.;
+                    // inner towers hold longer: a lost lane is not a lost base
+                    u.max_hp = [3600., 4600.][tier];
+                    u.hp = u.max_hp;
                     u.damage = 150.;
                     u.range = 620.;
                     g.inner.ex[i].lane = lane;
@@ -1091,12 +1157,13 @@ impl Game {
             }
             let i = g.push(team, Kind::Core, BASES[team]);
             let u = &mut g.units[i];
-            u.max_hp = 5200.;
-            u.hp = 5200.;
+            u.max_hp = 8000.;
+            u.hp = 8000.;
             u.damage = 180.;
             u.range = 650.;
         }
         debug_assert_eq!(g.units.len(), FIRST_MINION);
+        g.update_sight();
         g
     }
 
@@ -1144,7 +1211,7 @@ impl Game {
         let id = self.inner.next_id;
         self.inner.next_id += 1;
         let u = mk(id, team, kind, pos);
-        // reuse a dead minion slot when possible
+        // reuse a dead creep slot when possible
         if is_minion(kind) {
             if let Some(i) = (FIRST_MINION..self.units.len()).find(|&i| self.units[i].hp <= 0.) {
                 self.units[i] = u;
@@ -1245,9 +1312,34 @@ impl Game {
         self.units[i].damage + if e.rage > 0. { e.rage_dmg } else { 0. }
     }
 
-    /// Unit `j` is invisible to `team` (it cannot be acquired or targeted).
+    /// Unit `j` is hidden from `team`: an enemy that is invisible, or a hero,
+    /// creep or summon outside `team`'s sight (fog of war; towers and cores are
+    /// landmarks and always seen). Hidden units cannot be acquired, targeted or
+    /// shown, and bots don't know about them.
     pub fn hidden(&self, j: usize, team: usize) -> bool {
-        self.inner.ex[j].invis > 0. && self.units[j].team != team
+        let u = &self.units[j];
+        u.team != team
+            && (self.inner.ex[j].invis > 0.
+                || (!is_struct(u.kind) && !self.inner.sight.sees(team, u.pos)))
+    }
+
+    /// Recompute both teams' sight from where their units stand now (the tick
+    /// does it every `SIGHT_PERIOD`; player orders do it first, so a click sees
+    /// what the screen shows).
+    pub fn update_sight(&mut self) {
+        let Game { units, inner, .. } = self;
+        let sight = &mut inner.sight;
+        sight.clear(0);
+        sight.clear(1);
+        for u in units.iter().filter(|u| u.hp > 0.) {
+            let eyes = match u.kind {
+                Kind::Hero(_) => Eyes::Hero,
+                Kind::Melee | Kind::Ranged => Eyes::Creep,
+                Kind::Tower => Eyes::Tower,
+                Kind::Core => Eyes::Core,
+            };
+            sight.light(u.team, u.pos, eyes);
+        }
     }
 
     /// Owner of a summoned unit (None for heroes, creeps and structures).
@@ -1405,6 +1497,7 @@ impl Game {
         if !self.alive(0) {
             return;
         }
+        self.update_sight();
         self.cancel_cast(0);
         self.break_channel(0);
         let hit = (0..self.units.len())
@@ -1426,21 +1519,52 @@ impl Game {
                     .distance(p)
                     .total_cmp(&self.units[b].pos.distance(p))
             });
+        // a ground order into the trees walks to the nearest open ground
+        let ground = self.ground(p);
         let o = match hit {
             Some(j) => Order::Attack(j, self.units[j].id),
-            None if attack_move => Order::AttackMove(p),
-            None => Order::Move(p),
+            None if attack_move => Order::AttackMove(ground),
+            None => Order::Move(ground),
         };
         self.inner.ex[0].order = o;
         self.inner.ex[0].target = None;
     }
 
-    /// Player stop: drop the order and cancel an attack windup.
+    /// Where a ground order at `p` ends: the nearest open ground (`nav`), out of
+    /// any standing tower or core.
+    fn ground(&self, p: Vec2) -> Vec2 {
+        let grid = nav::grid();
+        let mut q = grid.nearest_open(p);
+        for s in STRUCT0..FIRST_MINION {
+            let c = self.units[s].pos;
+            let r = body(self.units[s].kind).0 + body(Kind::Hero(0)).0 + 4.;
+            if self.alive(s) && q.distance(c) < r {
+                let out = (q - c)
+                    .try_normalize()
+                    .unwrap_or((vec2(SIZE, SIZE) * 0.5 - c).normalize_or_zero());
+                q = grid.nearest_open(c + out * r);
+            }
+        }
+        q
+    }
+
+    /// Player S, stop: drop the order and cancel an attack windup. The hero then
+    /// idles, which acquires and chases enemies that come near (`Order::Idle`).
     pub fn stop(&mut self) {
+        self.halt(Order::Idle);
+    }
+
+    /// Player D, hold position: like stop, but the hero stays put and attacks
+    /// only what comes into attack range (`Order::HoldPosition`).
+    pub fn hold(&mut self) {
+        self.halt(Order::HoldPosition);
+    }
+
+    fn halt(&mut self, o: Order) {
         self.interrupt(0);
         self.cancel_cast(0);
         self.break_channel(0);
-        self.inner.ex[0].order = Order::Idle;
+        self.inner.ex[0].order = o;
         self.inner.ex[0].target = None;
     }
 
@@ -1451,15 +1575,38 @@ impl Game {
     /// The spell fires at the end of its cast point (`CAST_POINT`). A cast order
     /// is an explicit new order: when it is valid it replaces a cast point in
     /// progress and ends a channel; an invalid one (cooldown, mana, no target)
-    /// changes nothing.
+    /// changes nothing. A target or point beyond the spell's `cast_range` makes
+    /// the hero walk into range first (`Order::Cast`); any new order cancels that.
     pub fn cast(&mut self, slot: usize, p: Vec2) -> bool {
-        let Some(target) = self.cast_check(0, slot, p) else {
+        self.update_sight();
+        let Some(h) = self.cast_ready(0, slot) else {
             return false;
+        };
+        let target = if is_unit_target(h, slot) {
+            // the unit nearest the aim, wherever it stands: out of range it is walked to
+            let (_, heroes) = Self::target_rule(h, slot);
+            let Some(t) = self.spell_target(0, p, f32::INFINITY, heroes) else {
+                return false;
+            };
+            Some(t)
+        } else {
+            None
         };
         self.cancel_cast(0);
         self.break_channel(0);
-        let h = self.hero_kind(0).unwrap_or(0);
-        if is_mobility(h, slot) && (h, slot) != (4, 0) {
+        if !self.in_cast_range(0, slot, p, target) {
+            self.interrupt(0);
+            self.inner.ex[0].order = Order::Cast {
+                slot,
+                p,
+                tgt: target.map(|t| self.tag(t)),
+            };
+            self.inner.ex[0].target = None;
+            return true;
+        }
+        // a cast in range replaces a walk toward an earlier cast
+        let walking = matches!(self.inner.ex[0].order, Order::Cast { .. });
+        if walking || (is_mobility(h, slot) && (h, slot) != (4, 0)) {
             self.inner.ex[0].order = Order::Idle;
             self.inner.ex[0].target = None;
         }
@@ -1736,14 +1883,15 @@ impl Game {
     }
 
     /// Read-only aim preview: the unit that hero `i`'s unit-target ability `slot` would
-    /// hit if cast at `p` (None when the ability targets a point or nothing fits).
+    /// hit if cast at `p`, walking into range first if it must (None when the ability
+    /// targets a point or nothing fits).
     pub fn preview_target(&self, i: usize, slot: usize, p: Vec2) -> Option<usize> {
         let h = self.hero_kind(i)?;
         if slot > 3 || !is_unit_target(h, slot) {
             return None;
         }
-        let (range, heroes) = Self::target_rule(h, slot);
-        self.spell_target(i, p, range, heroes)
+        let (_, heroes) = Self::target_rule(h, slot);
+        self.spell_target(i, p, f32::INFINITY, heroes)
     }
 
     /// Bot (and autopilot) cast: begin ability `slot`'s cast point aimed at `p`.
@@ -1765,6 +1913,17 @@ impl Game {
     /// stunned, silenced, knocked back or rooted for movement spells). Returns the
     /// enemy a unit-target spell would lock onto (None for point spells).
     fn cast_check(&self, i: usize, slot: usize, p: Vec2) -> Option<Option<usize>> {
+        let h = self.cast_ready(i, slot)?;
+        if is_unit_target(h, slot) {
+            let (range, heroes) = Self::target_rule(h, slot);
+            return self.spell_target(i, p, range, heroes).map(Some);
+        }
+        Some(None)
+    }
+
+    /// Hero `i`'s kind when ability `slot` could be cast now, wherever its target:
+    /// learned, off cooldown, affordable, and the hero free to cast.
+    fn cast_ready(&self, i: usize, slot: usize) -> Option<usize> {
         let h = self.hero_kind(i)?;
         if slot > 3 || !self.alive(i) || self.winner.is_some() {
             return None;
@@ -1778,11 +1937,22 @@ impl Game {
         if e.ranks[slot] == 0 || u.cd[slot] > 0. || u.mana < SPELLS[h][slot].2 {
             return None;
         }
-        if is_unit_target(h, slot) {
-            let (range, heroes) = Self::target_rule(h, slot);
-            return self.spell_target(i, p, range, heroes).map(Some);
+        Some(h)
+    }
+
+    /// Whether hero `i` stands within `cast_range` of ability `slot`'s target (a
+    /// unit, or else the point `p`). Abilities without a cast range always are.
+    fn in_cast_range(&self, i: usize, slot: usize, p: Vec2, target: Option<usize>) -> bool {
+        let Some(range) = self.hero_kind(i).and_then(|h| cast_range(h, slot)) else {
+            return true;
+        };
+        let pos = self.units[i].pos;
+        match target {
+            // the same reach `spell_target` allows
+            Some(t) => pos.distance(self.units[t].pos) <= range + radius(self.units[t].kind) + 30.,
+            // a step inside, so a nudge during the cast point doesn't clamp the spell short
+            None => pos.distance(p) <= range - 8.,
         }
-        Some(None)
     }
 
     /// Start the cast point: drop an attack windup and turn to the aim.
@@ -1902,6 +2072,7 @@ impl Game {
                     _ => 500.,
                 };
                 let to = reach(r);
+                let to = nav::grid().nearest_open(to);
                 self.units[i].pos = to;
                 self.fx(pos, to, 40., team, 0.3, if h == 9 { 21 } else { 3 });
             }
@@ -1934,6 +2105,7 @@ impl Game {
             }
             (1, 2) => {
                 let to = reach(450.);
+                let to = nav::grid().nearest_open(to);
                 self.units[i].pos = to;
                 let d = rv([80., 130., 180., 230.]) + 0.6 * ap;
                 let stun = rv([0.6, 0.8, 1.0, 1.2]);
@@ -2008,6 +2180,7 @@ impl Game {
                 let away = (tp - pos).try_normalize().unwrap_or(dir);
                 let gap = radius(self.units[tgt].kind) + 20.;
                 let to = (tp + away * gap).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
+                let to = nav::grid().nearest_open(to);
                 self.units[i].pos = to;
                 face = -away;
                 self.fx(pos, pos, 50., team, 0.4, 14);
@@ -2053,6 +2226,7 @@ impl Game {
             }
             (5, 2) => {
                 let to = reach(400.);
+                let to = nav::grid().nearest_open(to);
                 self.units[i].pos = to;
                 let z = self.add_zone(i, pos, 90., 3., 0.5, 10);
                 z.to = to;
@@ -2122,6 +2296,7 @@ impl Game {
             }
             (7, 2) => {
                 let to = reach(550.);
+                let to = nav::grid().nearest_open(to);
                 self.units[i].pos = to;
                 let d = rv([100., 150., 200., 250.]) + 0.5 * ap;
                 for j in self.aoe_targets(team, to, 200.) {
@@ -2673,7 +2848,8 @@ impl Game {
                 e.knock_t -= dt;
                 let v = e.knock * step;
                 let u = &mut self.units[i];
-                u.pos = (u.pos + v).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
+                let to = (u.pos + v).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
+                u.pos = nav::grid().slide(u.pos, to);
             }
             if e.mark > 0. {
                 e.mark -= dt;
@@ -2731,9 +2907,13 @@ impl Game {
             if ability {
                 a *= 0.5;
             }
-            // late creeps wear structures down so stalled games still end
-            if is_minion(sk) && self.time > STALL_TIME {
-                a *= 1. + (self.time - STALL_TIME) / 60.;
+            if is_minion(sk) && self.inner.ex[src].owner.is_none() {
+                // fortified: lane creeps chip at structures, heroes take them down
+                a *= CREEP_SIEGE;
+                // late creeps wear structures down so stalled games still end
+                if self.time > STALL_TIME {
+                    a *= 1. + (self.time - STALL_TIME) / 60.;
+                }
             }
             if enemy && self.time - self.inner.tower_alarm[tt] >= TOWER_ALARM_PERIOD {
                 self.inner.tower_alarm[tt] = self.time;
@@ -2771,8 +2951,8 @@ impl Game {
             let source = match sk {
                 Kind::Hero(h) => HEROES[h],
                 Kind::Melee if summoned => "Grove Sentinel",
-                Kind::Melee => "Melee minions",
-                Kind::Ranged => "Ranged minions",
+                Kind::Melee => "Melee creeps",
+                Kind::Ranged => "Ranged creeps",
                 Kind::Tower => "Tower",
                 Kind::Core => "Core",
             };
@@ -2992,6 +3172,15 @@ impl Game {
                 ["Dawn", "Dusk"][vt]
             ));
         }
+        if streak >= 3 {
+            self.cue(
+                vp,
+                Cue::StreakBroken {
+                    victim: v,
+                    n: streak.min(10),
+                },
+            );
+        }
         for j in 0..10 {
             if Some(j) != credit
                 && self.units[j].team == et
@@ -3018,16 +3207,99 @@ impl Game {
             return;
         }
         let s = self.speed(i) * dt;
-        let u = &mut self.units[i];
-        let d = p - u.pos;
+        let pos = self.units[i].pos;
+        let p = self.waypoint(i, p);
+        let d = p - pos;
         let len = d.length();
         if len < 1e-3 {
             return;
         }
-        let n = d / len;
-        u.pos += n * len.min(s);
-        u.pos = u.pos.clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
+        let n = self.steer(i, pos, p, d / len);
+        let to = (pos + n * len.min(s)).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
+        let u = &mut self.units[i];
+        u.pos = nav::grid().slide(pos, to);
         u.facing = n;
+    }
+
+    /// The point unit `i` should head for on its way to `p`: `p` itself (or the
+    /// nearest open ground to it) when the way is clear, else the next corner of a
+    /// path round the trees and cliffs. Plans are kept while the goal stays put
+    /// (it may drift a little: a chased unit) and remade at least once a second,
+    /// so a straight walk costs one line test a second and a path search only
+    /// happens when the trees are actually in the way.
+    fn waypoint(&mut self, i: usize, p: Vec2) -> Vec2 {
+        let grid = nav::grid();
+        let pos = self.units[i].pos;
+        let now = self.time;
+        let plan = &self.inner.ex[i].plan;
+        let drift = plan.goal.distance(p);
+        if !plan.made || now - plan.at >= 1. || drift > 40f32.max(0.2 * pos.distance(p)) {
+            let target = grid.nearest_open(p);
+            let corners = if grid.line_clear(pos, target) {
+                vec![]
+            } else {
+                grid.path(pos, target)
+            };
+            self.inner.ex[i].plan = Plan {
+                goal: p,
+                target,
+                at: now,
+                corners,
+                made: true,
+            };
+        }
+        let plan = &mut self.inner.ex[i].plan;
+        while plan.corners.len() > 1 && pos.distance(plan.corners[0]) < 12. {
+            plan.corners.remove(0);
+        }
+        match plan.corners.first() {
+            Some(&c) if plan.corners.len() > 1 || pos.distance(c) >= 12. => c,
+            _ if grid.walkable(p) => p,
+            _ => plan.target,
+        }
+    }
+
+    /// Walking direction for unit `i` at `pos` heading `n` towards `p`: straight on,
+    /// or along the tangent of the nearest structure body in the way, so units walk
+    /// round towers and cores instead of grinding into them. A goal inside a body is
+    /// left alone (the unit stops at its face).
+    fn steer(&self, i: usize, pos: Vec2, p: Vec2, n: Vec2) -> Vec2 {
+        const LOOK: f32 = 140.;
+        let ri = body(self.units[i].kind).0;
+        let to_goal = pos.distance(p);
+        let mut best: Option<(f32, Vec2)> = None;
+        for s in STRUCT0..FIRST_MINION {
+            if s == i || !self.alive(s) {
+                continue;
+            }
+            let c = self.units[s].pos;
+            let r = body(self.units[s].kind).0 + ri + 3.;
+            let to_c = c - pos;
+            let along = to_c.dot(n);
+            let mut side = n.perp_dot(to_c);
+            if along <= 0. || side.abs() >= r || p.distance(c) <= r {
+                continue;
+            }
+            let entry = along - (r * r - side * side).sqrt();
+            if entry > LOOK.min(to_goal) || best.is_some_and(|b| entry >= b.0) {
+                continue;
+            }
+            if side.abs() < 1e-3 {
+                side = if i % 2 == 0 { 1. } else { -1. };
+            }
+            let d = to_c.length().max(1e-3);
+            let u = to_c / d;
+            // pass on the side away from the centre: rotate the bearing by the
+            // tangent angle (inside the body, walk straight along its face)
+            let a = if d > r {
+                (r / d).asin()
+            } else {
+                std::f32::consts::FRAC_PI_2
+            };
+            let dir = Vec2::from_angle(-side.signum() * a).rotate(u);
+            best = Some((entry, dir));
+        }
+        best.map_or(n, |b| b.1)
     }
 
     /// Drop the attack in progress. A windup cancelled before its attack point
@@ -3294,10 +3566,23 @@ impl Game {
                 push[b] += corr * mb;
             }
         }
+        let grid = nav::grid();
         for (i, p) in push.into_iter().enumerate() {
             if p != Vec2::ZERO {
                 let u = &mut self.units[i];
-                u.pos = (u.pos + p).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
+                let to = (u.pos + p).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
+                u.pos = grid.slide(u.pos, to);
+            }
+        }
+    }
+
+    /// Anyone left standing in a tree or on a cliff (a summon placed there, a
+    /// shove from several sides at once) steps out to the nearest open ground.
+    fn unstick(&mut self) {
+        let grid = nav::grid();
+        for u in &mut self.units {
+            if u.hp > 0. && !is_struct(u.kind) && !grid.walkable(u.pos) {
+                u.pos = grid.nearest_open(u.pos);
             }
         }
     }
@@ -3322,6 +3607,10 @@ impl Game {
             return;
         }
         self.time += dt;
+        if self.time >= self.inner.sight_t {
+            self.inner.sight_t = self.time + SIGHT_PERIOD;
+            self.update_sight();
+        }
         if self.time >= self.inner.next_wave {
             self.inner.next_wave += WAVE_PERIOD;
             self.spawn_wave();
@@ -3425,6 +3714,7 @@ impl Game {
         }
         if self.winner.is_none() {
             self.separate();
+            self.unstick();
         }
     }
 
@@ -3590,6 +3880,19 @@ impl Game {
             }
             return;
         }
+        // orders aimed into the trees or a building (bots pick raw points) end
+        // on open ground
+        match self.inner.ex[i].order {
+            Order::Move(p) | Order::AttackMove(p) if self.ground(p) != p => {
+                let q = self.ground(p);
+                let e = &mut self.inner.ex[i];
+                e.order = match e.order {
+                    Order::Move(_) => Order::Move(q),
+                    _ => Order::AttackMove(q),
+                };
+            }
+            _ => {}
+        }
         match self.inner.ex[i].order {
             Order::Move(p) => {
                 self.interrupt(i);
@@ -3630,10 +3933,22 @@ impl Game {
                     }
                 }
             }
-            Order::Idle => {
-                let r = self.units[i].range + 30.;
+            Order::Idle | Order::HoldPosition => {
+                // the idle player acquires what comes near and chases it a little
+                // way; hold position (and a bot between orders) takes only what is
+                // in attack range, from where the hero stands
+                let hold = self.inner.ex[i].order == Order::HoldPosition
+                    || i != 0
+                    || self.inner.autopilot;
+                let range = self.units[i].range + 30.;
+                let (r, leash) = if hold {
+                    (range, range)
+                } else {
+                    let r = range.max(IDLE_ACQUIRE);
+                    (r, r + IDLE_LEASH)
+                };
                 let keep = self.inner.ex[i].target.filter(|&t| {
-                    sees(self, t) && self.targetable(t.0, team) && self.edge(i, t.0) <= r
+                    sees(self, t) && self.targetable(t.0, team) && self.edge(i, t.0) <= leash
                 });
                 let t = keep.or_else(|| {
                     if acquire {
@@ -3644,13 +3959,41 @@ impl Game {
                 });
                 self.inner.ex[i].target = t;
                 match t {
-                    Some((t, _)) => {
+                    Some((t, _)) if hold => {
                         self.attack(i, t);
                     }
+                    Some((t, _)) => self.engage(i, t, dt),
                     None => self.interrupt(i),
                 }
             }
             Order::Hold => self.interrupt(i),
+            Order::Cast { slot, p, tgt } => {
+                self.interrupt(i);
+                let target = match tgt {
+                    Some(t) if sees(self, t) && self.targetable(t.0, team) => Some(Some(t.0)),
+                    Some(_) => None,
+                    None => Some(None),
+                };
+                let (Some(h), Some(target)) = (self.cast_ready(i, slot), target) else {
+                    // the target died or vanished, or the spell can't be cast any more
+                    self.inner.ex[i].order = self.rest_order(i);
+                    return;
+                };
+                let aim = target.map_or(p, |t| self.units[t].pos);
+                // a point deep in the trees can't be walked to: cast from the
+                // nearest ground (the spell then lands as far as it reaches)
+                let stuck = target.is_none() && self.units[i].pos.distance(self.ground(aim)) < 24.;
+                if self.in_cast_range(i, slot, p, target) || stuck {
+                    self.inner.ex[i].order = match target {
+                        // Shadow Step keeps attacking its victim
+                        Some(t) if (h, slot) == (4, 0) => Order::Attack(t, self.units[t].id),
+                        _ => self.rest_order(i),
+                    };
+                    self.begin_cast(i, slot, p, target);
+                } else {
+                    self.move_to(i, aim, dt);
+                }
+            }
         }
     }
 
@@ -3691,12 +4034,26 @@ impl Game {
         self.interrupt(i);
         let lane = self.inner.ex[i].lane;
         let mut wp = self.inner.ex[i].wp;
-        let p = lane_pt(team, lane, wp);
-        if self.units[i].pos.distance(p) < 40. && wp < 4 {
+        let pos = self.units[i].pos;
+        while wp < 4 && Self::passed_waypoint(team, lane, wp, pos) {
             wp += 1;
-            self.inner.ex[i].wp = wp;
         }
+        self.inner.ex[i].wp = wp;
         self.move_to(i, lane_pt(team, lane, wp), dt);
+    }
+
+    /// A creep at `pos` is done with lane waypoint `wp`: it is within
+    /// `WAYPOINT_REACH` of it, or past the line through it square to the leg that
+    /// leads there. The outer towers stand on waypoint 1 (and 3 for the other
+    /// side), so a creep could never reach the point itself.
+    fn passed_waypoint(team: usize, lane: usize, wp: usize, pos: Vec2) -> bool {
+        const WAYPOINT_REACH: f32 = 120.;
+        let w = lane_pt(team, lane, wp);
+        if pos.distance(w) < WAYPOINT_REACH {
+            return true;
+        }
+        let leg = (w - lane_pt(team, lane, wp.saturating_sub(1))).normalize_or_zero();
+        wp > 0 && (pos - w).dot(leg) >= 0.
     }
 
     /// A summoned guardian: fights its owner's quarry or whatever comes close, and
@@ -3816,6 +4173,15 @@ mod tests {
             let p = $p;
             cast_now(&mut $g, $slot, p)
         }};
+    }
+
+    /// Open ground for hand-built fights: the top lane where it runs east-west,
+    /// out of both towers' reach and off every creep's path once `quiet` stops the
+    /// waves. (The old lab stood in the river at 1600, 1600, with the forest a few
+    /// steps east; `at` maps those old coordinates here.)
+    const ARENA: Vec2 = vec2(1000., 490.);
+    fn at(x: f32, y: f32) -> Vec2 {
+        ARENA + vec2(x - 1600., y - 1600.)
     }
 
     /// Variant name of a cue ("AttackStart", "Bounty", ...).
@@ -4080,6 +4446,220 @@ mod tests {
         assert_eq!(r.never_cast, 0, "a hero never cast a spell");
     }
 
+    /// Allied creeps (not summons) within 150 of `team`'s outer tower on `lane`.
+    pub(crate) fn creeps_at_outer_tower(g: &Game, team: usize, lane: usize) -> usize {
+        let tp = tower_pos(team, lane, 0);
+        (FIRST_MINION..g.units.len())
+            .filter(|&c| {
+                g.units[c].team == team
+                    && g.alive(c)
+                    && g.inner.ex[c].owner.is_none()
+                    && g.units[c].pos.distance(tp) < 150.
+            })
+            .count()
+    }
+
+    /// The outer towers stand on lane waypoint 1: creeps must march past them
+    /// rather than pile up behind their own tower (round-2 P0).
+    #[test]
+    fn creeps_march_past_their_own_outer_towers() {
+        for (hero, seed) in [(3usize, 2931u64), (7, 11), (0, 0xC0FF_EE11)] {
+            let mut g = Game::with_seed(hero, seed);
+            g.inner.autopilot = true;
+            for t in [180., 360.] {
+                while g.time < t && g.winner.is_none() {
+                    g.step(1. / 30.);
+                }
+                for team in 0..2 {
+                    for lane in 0..3 {
+                        let n = creeps_at_outer_tower(&g, team, lane);
+                        assert!(
+                            n < 4,
+                            "seed {seed} t={t}: {n} team-{team} creeps stuck at the lane-{lane} outer tower"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Each fountain stands on flat, open ground of its own behind its core: a hero
+    /// respawning there is clear of the core's plinth, and the burn ward doesn't
+    /// reach the core's centre.
+    #[test]
+    fn fountains_stand_clear_of_their_cores() {
+        let grid = nav::grid();
+        for team in 0..2 {
+            let f = fountain(team);
+            let core = BASES[team];
+            let gap = f.distance(core) - body(Kind::Core).0 - body(Kind::Hero(0)).0;
+            assert!(gap >= 80., "team {team}: fountain only {gap:.0} clear of the core");
+            assert!(FOUNTAIN_BURN_RADIUS < f.distance(core) && FOUNTAIN_BURN_RADIUS < FOUNTAIN_RADIUS);
+            assert!(grid.walkable(f), "team {team}: fountain in closed ground");
+            let h = crate::layout::elevation_at(core);
+            for k in 0..8 {
+                let q = f + Vec2::from_angle(k as f32 * 0.785) * 100.;
+                let e = crate::layout::elevation_at(q);
+                assert!((e - h).abs() < 1. || e > h, "team {team}: terrace dips to {e:.1} at {q:?}");
+            }
+        }
+        // a hero coming back to life is not pushed out of the core
+        let mut g = quiet(0);
+        g.units[0].hp = 0.;
+        g.units[0].respawn = 0.01;
+        steps(&mut g, 0.2);
+        assert!(g.alive(0) && g.units[0].pos.distance(fountain(0)) < 1.);
+    }
+
+    /// Lane creeps and heroes never stand inside a tower's or core's plinth.
+    #[test]
+    fn nobody_stands_inside_a_plinth() {
+        let mut g = Game::with_seed(0, 7);
+        g.inner.autopilot = true;
+        let mut worst = f32::MAX;
+        for t in 0..30 * 300 {
+            g.step(1. / 30.);
+            if t % 10 != 0 {
+                continue;
+            }
+            for s in STRUCT0..FIRST_MINION {
+                if !g.alive(s) {
+                    continue;
+                }
+                for (i, u) in g.units.iter().enumerate() {
+                    if is_struct(u.kind) || u.hp <= 0. || g.inner.ex[i].owner.is_some() {
+                        continue;
+                    }
+                    let room = u.pos.distance(g.units[s].pos) - body(g.units[s].kind).0 - body(u.kind).0;
+                    worst = worst.min(room);
+                }
+            }
+        }
+        // soft collision lets a crowd press a few units in before it pushes back
+        assert!(worst > -16., "a unit stood {:.0} deep in a plinth", -worst);
+    }
+
+    #[test]
+    fn units_walk_round_structures() {
+        // a creep sent straight through a tower comes out on the far side
+        let mut g = quiet(0);
+        let tp = tower_pos(0, 1, 1);
+        let from = tp + vec2(-300., 300.);
+        let to = tp + vec2(300., -300.);
+        let c = creep(&mut g, 1, Kind::Melee, from);
+        for _ in 0..90 {
+            g.move_to(c, to, 1. / 30.);
+            g.separate();
+        }
+        assert!(
+            g.units[c].pos.distance(to) < 30.,
+            "creep stuck at {:?} (tower {tp:?})",
+            g.units[c].pos
+        );
+    }
+
+    /// Heroes ordered between open points all over the map get there round the
+    /// forest; one dropped inside a grove steps out; orders into the trees end on
+    /// the nearest open ground; nobody walks through a tree.
+    #[test]
+    fn heroes_path_round_the_forest_and_never_stay_stuck() {
+        let grid = nav::grid();
+        let mut g = quiet(0);
+        g.inner.next_wave = f32::INFINITY;
+        let mut seed = 0x5EED_u64;
+        let mut open_point = || loop {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let p = vec2(
+                ((seed >> 33) % 4600) as f32 + 100.,
+                ((seed >> 13) % 4600) as f32 + 100.,
+            );
+            if grid.walkable(p) {
+                return p;
+            }
+        };
+        for trial in 0..30 {
+            let (a, b) = (open_point(), open_point());
+            g.units[0].pos = a;
+            g.order(b, false);
+            // a point inside a tower or core ends at its face
+            let Order::Move(b) = g.inner.ex[0].order else {
+                panic!("no move order");
+            };
+            let mut t = 0.;
+            let mut last = a;
+            while g.units[0].pos.distance(b) > 8. && t < 60. {
+                // towers on the way must not kill the walker
+                g.units[0].hp = g.units[0].max_hp;
+                g.step(1. / 30.);
+                t += 1. / 30.;
+                let p = g.units[0].pos;
+                assert!(grid.walkable(p), "trial {trial}: hero in a tree at {p:?}");
+                last = p;
+            }
+            assert!(
+                g.units[0].pos.distance(b) <= 8.,
+                "trial {trial}: {a:?} -> {b:?} stuck at {last:?} after {t:.0}s"
+            );
+        }
+        // dropped in a grove: out within a tick
+        let tree = crate::layout::lay()
+            .props
+            .iter()
+            .find(|p| p.2 <= 2 && !grid.walkable(p.0))
+            .unwrap()
+            .0;
+        g.units[0].pos = tree;
+        g.step(1. / 30.);
+        assert!(grid.walkable(g.units[0].pos));
+        assert!(g.units[0].pos.distance(tree) < 120.);
+        // a move order into the trees ends at the nearest open ground
+        g.order(tree, false);
+        let Order::Move(q) = g.inner.ex[0].order else {
+            panic!("no move order");
+        };
+        assert!(grid.walkable(q) && q.distance(tree) < 120.);
+    }
+
+    /// In a full bot match nobody stands in a tree after a tick, and no hero
+    /// with somewhere to go stands still for long (round-2 P1 walkability).
+    #[test]
+    fn bots_never_stand_in_trees_or_stall() {
+        let grid = nav::grid();
+        let mut g = Game::with_seed(4, 99);
+        g.inner.autopilot = true;
+        let mut since = [0f32; 10];
+        let mut anchor: Vec<Vec2> = g.units[..10].iter().map(|u| u.pos).collect();
+        while g.winner.is_none() && g.time < 900. {
+            g.step(1. / 30.);
+            for (k, u) in g.units.iter().enumerate() {
+                if u.hp > 0. && !is_struct(u.kind) {
+                    assert!(grid.walkable(u.pos), "unit {k} in a tree at {:?}", u.pos);
+                }
+            }
+            for i in 0..10 {
+                let e = &g.inner.ex[i];
+                let going = match e.order {
+                    Order::Move(p) | Order::AttackMove(p) => g.units[i].pos.distance(p) > 50.,
+                    _ => false,
+                };
+                let held = e.stun > 0. || e.root > 0. || e.channel > 0. || e.casting.is_some();
+                // a ranged hero trading blows from where it stands is busy, not stuck
+                let fighting = e.swing.is_some() || e.atk_cd > 0.;
+                if !going || held || fighting || g.units[i].hp <= 0. || g.units[i].pos.distance(anchor[i]) > 30. {
+                    since[i] = g.time;
+                    anchor[i] = g.units[i].pos;
+                }
+                assert!(
+                    g.time - since[i] < 6.,
+                    "hero {i} stalled at {:?} with {:?} since {:.0}s",
+                    g.units[i].pos,
+                    g.inner.ex[i].order,
+                    since[i]
+                );
+            }
+        }
+    }
+
     #[test]
     fn escape_cancels_chase_and_ground_clicks_are_precise() {
         let (mut g, j) = duel(0);
@@ -4116,8 +4696,9 @@ mod tests {
 
     fn duel(hero: usize) -> (Game, usize) {
         let mut g = Game::with_seed(hero, 5);
-        let p = vec2(1600., 1600.);
+        let p = ARENA;
         g.units[0].pos = p;
+        g.inner.next_wave = f32::INFINITY;
         g.units[0].level = 6;
         g.recompute(0);
         g.units[0].hp = g.units[0].max_hp;
@@ -4128,10 +4709,11 @@ mod tests {
         (g, e)
     }
 
-    /// The player at (1600, 1600) and every bot frozen at its fountain.
+    /// The player at `ARENA`, every bot frozen at its fountain, no creep waves.
     fn quiet(hero: usize) -> Game {
         let mut g = Game::with_seed(hero, 5);
-        g.units[0].pos = vec2(1600., 1600.);
+        g.units[0].pos = ARENA;
+        g.inner.next_wave = f32::INFINITY;
         for i in 1..10 {
             g.inner.ex[i].stun = 1e6;
         }
@@ -4184,7 +4766,7 @@ mod tests {
     #[test]
     fn melee_damage_lands_at_the_attack_point() {
         let mut g = quiet(1); // Mordren: 0.35 s attack point, melee
-        let c = creep(&mut g, 1, Kind::Melee, vec2(1720., 1600.));
+        let c = creep(&mut g, 1, Kind::Melee, at(1720., 1600.));
         g.inner.ex[c].stun = 1e6;
         let hp = g.units[c].hp;
         g.order(g.units[c].pos, false);
@@ -4211,13 +4793,13 @@ mod tests {
     #[test]
     fn moving_during_windup_cancels_the_attack() {
         let mut g = quiet(1);
-        let c = creep(&mut g, 1, Kind::Melee, vec2(1720., 1600.));
+        let c = creep(&mut g, 1, Kind::Melee, at(1720., 1600.));
         g.inner.ex[c].stun = 1e6;
         let hp = g.units[c].hp;
         g.order(g.units[c].pos, false);
         steps(&mut g, 0.2);
         assert!(g.attack_phase(0) >= 0.);
-        g.order(vec2(1400., 1600.), false);
+        g.order(at(1400., 1600.), false);
         g.step(1. / 30.);
         assert_eq!(g.attack_phase(0), -1.);
         assert!(
@@ -4228,7 +4810,7 @@ mod tests {
         assert_eq!(g.units[c].hp, hp, "cancelled attack must not land");
         // stop cancels too
         let mut g = quiet(1);
-        let c = creep(&mut g, 1, Kind::Melee, vec2(1720., 1600.));
+        let c = creep(&mut g, 1, Kind::Melee, at(1720., 1600.));
         g.inner.ex[c].stun = 1e6;
         g.order(g.units[c].pos, false);
         steps(&mut g, 0.2);
@@ -4239,7 +4821,7 @@ mod tests {
     #[test]
     fn moving_during_backswing_is_immediate() {
         let mut g = quiet(1);
-        let c = creep(&mut g, 1, Kind::Melee, vec2(1720., 1600.));
+        let c = creep(&mut g, 1, Kind::Melee, at(1720., 1600.));
         g.inner.ex[c].stun = 1e6;
         let hp = g.units[c].hp;
         g.order(g.units[c].pos, false);
@@ -4247,7 +4829,7 @@ mod tests {
         assert!(g.units[c].hp < hp);
         assert!(g.attack_phase(0) > g.attack_release(0));
         let p0 = g.units[0].pos;
-        g.order(vec2(1400., 1600.), false);
+        g.order(at(1400., 1600.), false);
         g.step(1. / 30.);
         assert_eq!(g.attack_phase(0), -1.);
         assert!(g.units[0].pos.distance(p0) > 5., "hero should move at once");
@@ -4257,7 +4839,7 @@ mod tests {
     #[test]
     fn ranged_attacks_fly_home_and_land() {
         let mut g = quiet(0); // Veyra: 0.3 s attack point, 1200 speed
-        let c = creep(&mut g, 1, Kind::Melee, vec2(2100., 1600.));
+        let c = creep(&mut g, 1, Kind::Melee, at(2100., 1600.));
         g.inner.ex[c].stun = 1e6;
         let hp = g.units[c].hp;
         g.order(g.units[c].pos, false);
@@ -4285,7 +4867,7 @@ mod tests {
 
         // a projectile whose target died on the way fizzles
         let mut g = quiet(0);
-        let c = creep(&mut g, 1, Kind::Melee, vec2(2100., 1600.));
+        let c = creep(&mut g, 1, Kind::Melee, at(2100., 1600.));
         g.inner.ex[c].stun = 1e6;
         g.order(g.units[c].pos, false);
         while g.inner.projectiles.is_empty() {
@@ -4302,7 +4884,7 @@ mod tests {
     #[test]
     fn denies_follow_the_half_health_rule() {
         let mut g = quiet(0);
-        let ally = creep(&mut g, 0, Kind::Melee, vec2(1900., 1600.));
+        let ally = creep(&mut g, 0, Kind::Melee, at(1900., 1600.));
         g.inner.ex[ally].stun = 1e6;
         let max = g.units[ally].max_hp;
         g.units[ally].hp = 0.6 * max;
@@ -4321,7 +4903,7 @@ mod tests {
         assert!(matches!(g.inner.ex[0].order, Order::Attack(j, _) if j == ally));
         // the enemy laner nearby gets half experience and nobody gets gold
         let enemy = 5;
-        g.units[enemy].pos = vec2(2300., 1600.);
+        g.units[enemy].pos = at(2300., 1600.);
         g.units[ally].hp = 10.;
         let (xp, gold) = (g.xp(enemy), g.units[0].gold);
         steps(&mut g, 1.);
@@ -4342,8 +4924,8 @@ mod tests {
         assert!(!cs.iter().any(|c| matches!(c, Cue::Bounty { .. })));
         // creeps never attack allies, even deniable ones
         let mut g = quiet(0);
-        let a = creep(&mut g, 0, Kind::Melee, vec2(2000., 1600.));
-        let b = creep(&mut g, 0, Kind::Ranged, vec2(2050., 1600.));
+        let a = creep(&mut g, 0, Kind::Melee, at(2000., 1600.));
+        let b = creep(&mut g, 0, Kind::Ranged, at(2050., 1600.));
         g.units[a].hp = 20.;
         g.inner.ex[0].order = Order::Hold;
         steps(&mut g, 2.);
@@ -4353,8 +4935,8 @@ mod tests {
     #[test]
     fn only_the_last_hitter_earns_creep_gold() {
         let mut g = quiet(0);
-        let foe = creep(&mut g, 1, Kind::Ranged, vec2(1900., 1600.));
-        let mate = creep(&mut g, 0, Kind::Melee, vec2(1820., 1600.));
+        let foe = creep(&mut g, 1, Kind::Ranged, at(1900., 1600.));
+        let mate = creep(&mut g, 0, Kind::Melee, at(1820., 1600.));
         g.inner.ex[foe].stun = 1e6;
         g.inner.ex[0].order = Order::Hold;
         g.units[foe].hp = 10.;
@@ -4362,7 +4944,7 @@ mod tests {
         assert_eq!(g.units[foe].hp, 0., "creep {mate} should finish it");
         assert_eq!(g.units[0].cs, 0);
         assert!(!cues(&g).iter().any(|c| matches!(c, Cue::Bounty { .. })));
-        let foe = creep(&mut g, 1, Kind::Ranged, vec2(2050., 1500.));
+        let foe = creep(&mut g, 1, Kind::Ranged, at(2050., 1550.));
         g.inner.ex[foe].stun = 1e6;
         g.units[mate].hp = 0.; // nobody else competes for this one
         g.units[foe].hp = 10.;
@@ -4378,14 +4960,16 @@ mod tests {
     #[test]
     fn attacking_a_hero_draws_creep_and_tower_aggro() {
         let mut g = quiet(0);
-        let p = g.units[0].pos;
+        // the open top lane, where it runs east-west, clear of both towers
+        let p = vec2(1300., 486.);
+        g.units[0].pos = p;
         let mate = creep(&mut g, 0, Kind::Melee, p + vec2(260., 0.));
         g.inner.ex[mate].stun = 1e6;
         g.units[mate].max_hp = 1e6;
         g.units[mate].hp = 1e6;
         let near = [
-            creep(&mut g, 1, Kind::Melee, p + vec2(300., 120.)),
-            creep(&mut g, 1, Kind::Ranged, p + vec2(380., -150.)),
+            creep(&mut g, 1, Kind::Melee, p + vec2(300., 50.)),
+            creep(&mut g, 1, Kind::Ranged, p + vec2(380., -50.)),
         ];
         let far = creep(&mut g, 1, Kind::Ranged, p + vec2(640., 0.));
         for c in near.into_iter().chain([far]) {
@@ -4444,7 +5028,7 @@ mod tests {
         let mut g = quiet(2);
         assert_eq!((g.skill_points(0), g.rank(0, 0)), (1, 0));
         g.units[0].mana = 1000.;
-        assert!(!cast_now!(g, 0, vec2(1800., 1600.)), "rank 0 cannot be cast");
+        assert!(!cast_now!(g, 0, at(1800., 1600.)), "rank 0 cannot be cast");
         assert!(!g.learn(3), "ultimate needs level 6");
         assert!(g.learn(0));
         assert!(!g.learn(0), "no points left");
@@ -4490,6 +5074,68 @@ mod tests {
         );
     }
 
+    /// The numbers in a description, in order ("+50 to 95% ... 5s" -> [50, 95, 5]).
+    fn numbers(s: &str) -> Vec<f32> {
+        s.split(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .filter_map(|w| w.trim_matches('.').parse().ok())
+            .collect()
+    }
+
+    /// Fire hero 0's ability `slot` at learned rank `rank` (no items, so no ability
+    /// power) on a foe 150 away; returns the game and the foe.
+    fn fire_at_rank(hero: usize, slot: usize, rank: usize) -> (Game, usize) {
+        let (mut g, e) = lab(hero);
+        g.units[e].pos = g.units[0].pos + vec2(150., 0.);
+        g.inner.ex[0].ranks[slot] = rank;
+        assert_eq!(g.ap(0), 0.);
+        let p = g.units[e].pos;
+        assert!(g.fire(0, slot, p, Some(e).filter(|_| is_unit_target(hero, slot))));
+        (g, e)
+    }
+
+    /// Tooltips say what the spells do: each checked description's numbers are
+    /// measured off `fire` at ranks 1 and 4, so changing either alone fails here.
+    #[test]
+    fn tooltips_match_what_the_spells_do() {
+        let desc = |h: usize, s: usize| numbers(SPELLS[h][s].1);
+        let close = |a: f32, b: f32| (a - b).abs() < 1e-3;
+
+        // Mordren Q: heals the stated share of the damage dealt
+        let n = desc(1, 0);
+        let (mut g, e) = lab(1);
+        g.units[e].pos = g.units[0].pos + vec2(150., 0.);
+        g.units[0].hp = 100.;
+        let foe = g.units[e].hp;
+        assert!(g.fire(0, 0, g.units[e].pos, None));
+        let dealt = foe - g.units[e].hp;
+        let healed = g.units[0].hp - 100.;
+        assert!(dealt > 0. && close(healed / dealt * 100., n[0]), "Q heals {healed} of {dealt}, says {n:?}");
+
+        // Mordren W: shield from the low to the high number, lasting the stated time
+        let n = desc(1, 1);
+        for (rank, want) in [(1, n[0]), (4, n[1])] {
+            let (g, _) = fire_at_rank(1, 1, rank);
+            assert!(close(g.inner.ex[0].shield, want), "W rank {rank}: shield {}, says {n:?}", g.inner.ex[0].shield);
+            assert!(close(g.inner.ex[0].shield_t, n[2]));
+        }
+
+        // Aethra Q: the stated slow for the stated time
+        let n = desc(2, 0);
+        let (g, e) = fire_at_rank(2, 0, 1);
+        assert!(close(g.inner.ex[e].slow_pct * 100., n[0]), "Q slows {}, says {n:?}", g.inner.ex[e].slow_pct);
+        assert!(close(g.inner.ex[e].slow, n[1]), "Q slows for {}, says {n:?}", g.inner.ex[e].slow);
+
+        // Grimjaw W: attack speed and lifesteal from rank 1 to rank 4, for the stated time
+        let n = desc(7, 1);
+        for (rank, attack, steal) in [(1, n[0], n[2]), (4, n[1], n[3])] {
+            let (g, _) = fire_at_rank(7, 1, rank);
+            let x = &g.inner.ex[0];
+            assert!(close(x.haste_as * 100., attack), "W rank {rank}: +{} attack speed, says {n:?}", x.haste_as);
+            assert!(close(x.lifesteal * 100., steal), "W rank {rank}: {} lifesteal, says {n:?}", x.lifesteal);
+            assert!(close(x.haste, n[4]) && close(x.frenzy, n[4]));
+        }
+    }
+
     #[test]
     fn kills_announce_first_blood_multi_kills_and_streaks() {
         let mut g = quiet(0);
@@ -4528,6 +5174,9 @@ mod tests {
         }));
         assert_eq!(g.units[0].gold, 70);
         assert_eq!(g.inner.ex[0].streak, 0);
+        assert!(cues(&g).contains(&Cue::StreakBroken { victim: 0, n: 4 }));
+        // a death off a streak, or on one under three kills, breaks nothing
+        assert!(!cues(&g).iter().any(|c| matches!(c, Cue::StreakBroken { victim, .. } if *victim != 0)));
         // towers: under attack (throttled), fall, victory
         let tower = tower_index(1, 0, 0);
         let before = g.inner.cue_seq;
@@ -4658,20 +5307,20 @@ mod tests {
         assert!(g.buy(0));
         assert_eq!(g.units[0].items[0], 1);
         assert_eq!(g.units[0].gold, 600);
-        g.units[0].pos = vec2(1600., 1600.);
+        g.units[0].pos = ARENA;
         assert!(!g.buy(1), "bought away from shop");
         // inner tower and core invulnerable at start
         assert!(g.invulnerable(tower_index(1, 1, 1)) && g.invulnerable(core_index(1)));
         assert!(!g.invulnerable(tower_index(1, 1, 0)));
         // clicking an enemy issues an attack order
-        g.units[5].pos = vec2(1700., 1600.);
-        g.order(vec2(1705., 1600.), false);
+        g.units[5].pos = at(1700., 1600.);
+        g.order(at(1705., 1600.), false);
         assert!(matches!(g.inner.ex[0].order, Order::Attack(5, _)));
         g.order(vec2(900., 900.), false);
         assert!(matches!(g.inner.ex[0].order, Order::Move(_)));
         g.stop();
         assert_eq!(g.inner.ex[0].order, Order::Idle);
-        // minions spawn and march
+        // creeps spawn and march
         for _ in 0..100 {
             g.step(0.1);
         }
@@ -4714,7 +5363,7 @@ mod tests {
         assert!(g.buy(6) && g.held(0) == 5);
         assert!(g.buy(9), "Swift Boots and Bastion Plate make Galeborne Greaves");
         assert_eq!(g.speed(0), hero_base(0).speed + 70.);
-        g.units[0].pos = vec2(1600., 1600.);
+        g.units[0].pos = ARENA;
         assert!(!g.buy(11), "bought an upgrade away from the shop");
     }
 
@@ -4730,7 +5379,7 @@ mod tests {
         assert!(g.units[0].hp <= g.units[0].max_hp);
         assert!(!g.sell(1), "sold an item it does not hold");
         assert!(g.buy(0));
-        g.units[0].pos = vec2(1600., 1600.);
+        g.units[0].pos = ARENA;
         assert!(!g.sell(0), "sold away from the shop");
     }
 
@@ -4856,11 +5505,16 @@ mod tests {
         assert_eq!(g.units[0].kills, 1);
         assert_eq!(g.score[0], 1);
         assert!(g.units[e].respawn > 0.);
+        // the cue ring keeps only recent cues: watch them as they come
+        let mut seen = g.inner.cue_seq;
+        let mut respawned = false;
         for _ in 0..400 {
             g.step(0.1);
+            respawned |= g.cues_since(seen).any(|c| c.cue == Cue::Respawn { unit: e });
+            seen = g.inner.cue_seq;
         }
         assert!(g.units[e].hp > 0.);
-        assert!(cues(&g).contains(&Cue::Respawn { unit: e }) || g.units[e].deaths > 1);
+        assert!(respawned || g.units[e].deaths > 1);
     }
 
     // ------------------------------------------------------------ hero mechanics
@@ -4877,6 +5531,140 @@ mod tests {
         let e = 5;
         g.units[e].pos = g.units[0].pos + vec2(200., 0.);
         (g, e)
+    }
+
+    /// Step until hero 0's ability `slot` goes on cooldown; where the hero stood then.
+    fn cast_spot(g: &mut Game, slot: usize, seconds: f32) -> Option<Vec2> {
+        for _ in 0..(seconds * 30.) as usize {
+            g.step(1. / 30.);
+            if g.units[0].cd[slot] > 0. {
+                return Some(g.units[0].pos);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn out_of_range_casts_walk_into_range_then_go_off() {
+        // a unit-target spell: Grothak's rock at a foe 1000 away (range 700)
+        let (mut g, e) = lab(3);
+        let start = g.units[0].pos;
+        g.units[e].pos = start + vec2(1000., 0.);
+        g.update_sight();
+        assert!(!g.hidden(e, 0), "the foe must be in sight for the test");
+        assert_eq!(g.preview_target(0, 0, g.units[e].pos), Some(e), "the aim preview shows it");
+        assert!(g.cast(0, g.units[e].pos), "an out-of-range target is a valid order");
+        assert!(
+            matches!(g.inner.ex[0].order, Order::Cast { slot: 0, tgt: Some((t, _)), .. } if t == e),
+            "{:?}",
+            g.inner.ex[0].order
+        );
+        assert!(g.inner.ex[0].casting.is_none(), "no cast point before the hero is in range");
+        let at = cast_spot(&mut g, 0, 6.).expect("the rock was never thrown");
+        let d = at.distance(g.units[e].pos);
+        let reach = cast_range(3, 0).unwrap() + radius(g.units[e].kind) + 30.;
+        assert!(d <= reach && d > reach - 120., "thrown from {d:.0} away (reach {reach:.0})");
+        assert!(at.distance(start) > 150., "the hero walked into range first");
+
+        // a point-target spell: Aethra's blast at a spot 1100 away (range 800) lands there
+        let (mut g, _) = lab(2);
+        let p = g.units[0].pos + vec2(1100., 0.);
+        assert!(g.cast(0, p));
+        assert!(matches!(g.inner.ex[0].order, Order::Cast { slot: 0, tgt: None, .. }));
+        let at = cast_spot(&mut g, 0, 6.).expect("the blast never went off");
+        let d = at.distance(p);
+        assert!(d <= 800. && d > 650., "cast from {d:.0} away");
+        assert!(
+            g.effects.iter().any(|f| f.to.distance(p) < 2.),
+            "the blast landed on the aimed spot, not clamped short of it"
+        );
+
+        // in range, a cast goes off from where the hero stands
+        let (mut g, e) = lab(3);
+        let start = g.units[0].pos;
+        assert!(g.cast(0, g.units[e].pos));
+        assert!(g.inner.ex[0].casting.is_some());
+        // (the hero may take a step after the spell: idling, it goes for the foe)
+        assert!(cast_spot(&mut g, 0, 2.).is_some_and(|at| at.distance(start) < 20.));
+
+        // blinks and dashes don't walk: they go as far as they reach
+        let (mut g, _) = lab(0);
+        let start = g.units[0].pos;
+        assert!(g.cast(2, start + vec2(1500., 0.)));
+        assert!(g.inner.ex[0].casting.is_some() || g.units[0].cd[2] > 0.);
+    }
+
+    #[test]
+    fn a_new_order_or_a_lost_target_cancels_a_walking_cast() {
+        let (mut g, e) = lab(3);
+        g.units[e].pos = g.units[0].pos + vec2(1000., 0.);
+        g.update_sight();
+        assert!(g.cast(0, g.units[e].pos));
+        steps(&mut g, 0.5);
+        g.order(g.units[0].pos - vec2(300., 0.), false);
+        assert!(matches!(g.inner.ex[0].order, Order::Move(_)));
+        assert!(cast_spot(&mut g, 0, 4.).is_none(), "the move order replaced the cast");
+
+        // the target dies on the way: the hero stops and spends nothing
+        let (mut g, e) = lab(3);
+        g.units[e].pos = g.units[0].pos + vec2(1000., 0.);
+        g.update_sight();
+        g.units[0].mana = g.units[0].max_mana;
+        assert!(g.cast(0, g.units[e].pos));
+        steps(&mut g, 0.3);
+        g.units[e].hp = 0.;
+        steps(&mut g, 0.2);
+        assert!(!matches!(g.inner.ex[0].order, Order::Cast { .. }));
+        assert!(cast_spot(&mut g, 0, 3.).is_none());
+        assert_eq!(g.units[0].mana, g.units[0].max_mana, "nothing was spent");
+
+        // a second cast in range replaces the walk toward the first
+        let (mut g, e) = lab(2);
+        assert!(g.cast(0, g.units[0].pos + vec2(1100., 0.)));
+        g.units[e].pos = g.units[0].pos + vec2(300., 0.);
+        assert!(g.cast(1, g.units[e].pos));
+        assert!(!matches!(g.inner.ex[0].order, Order::Cast { .. }));
+    }
+
+    #[test]
+    fn hold_position_never_chases_and_stop_goes_back_to_idling() {
+        // Grothak is melee (range 150); a stunned creep stands 320 away
+        let mut g = quiet(3);
+        let me = g.units[0].pos;
+        let c = creep(&mut g, 1, Kind::Melee, me + vec2(320., 0.));
+        g.inner.ex[c].stun = 1e6;
+        let hp = g.units[c].hp;
+        g.hold();
+        assert_eq!(g.inner.ex[0].order, Order::HoldPosition);
+        steps(&mut g, 2.);
+        assert!(g.units[0].pos.distance(me) < 2., "hold position walked off");
+        assert_eq!(g.units[c].hp, hp, "hold position attacked out of range");
+
+        // S: stop, then idle, which acquires the creep and walks over to hit it
+        g.stop();
+        assert_eq!(g.inner.ex[0].order, Order::Idle);
+        steps(&mut g, 3.);
+        assert!(g.units[0].pos.distance(me) > 100., "the idle hero never went for the creep");
+        assert!(g.units[c].hp < hp, "the idle hero never hit the creep");
+
+        // holding again, the hero hits what is in reach but lets it go when it leaves
+        g.hold();
+        let here = g.units[0].pos;
+        let hp = g.units[c].hp;
+        steps(&mut g, 2.);
+        assert!(g.units[c].hp < hp, "hold position ignores a target in range");
+        g.units[c].pos = here + vec2(-300., 0.);
+        let hp = g.units[c].hp;
+        steps(&mut g, 2.);
+        assert!(g.units[0].pos.distance(here) < 25., "hold position chased");
+        assert_eq!(g.units[c].hp, hp);
+
+        // an idle hero lets a target go once it gets well away
+        g.stop();
+        g.units[c].pos = g.units[0].pos + vec2(-900., 0.);
+        let here = g.units[0].pos;
+        steps(&mut g, 2.);
+        assert!(g.units[0].pos.distance(here) < 2., "idle chased a creep 900 away");
     }
 
     #[test]
@@ -4960,7 +5748,7 @@ mod tests {
         g.order(p0 + vec2(0., 400.), false);
         steps(&mut g, 0.8);
         assert!(g.units[0].pos.distance(p0) > 50., "still rooted");
-        // Rampage shrugs roots off
+        // Red Tempest shrugs roots off
         let (mut g, _) = lab(7);
         assert!(cast_now!(g, 3, g.units[0].pos));
         g.root(0, 2.);
@@ -4975,6 +5763,9 @@ mod tests {
     #[test]
     fn scatter_shot_knocks_enemies_back() {
         let (mut g, e) = lab(9);
+        // east along the open top lane (a knockback stops at the trees)
+        g.units[0].pos = vec2(1000., 497.);
+        g.units[e].pos = vec2(1200., 494.);
         let p = g.units[e].pos;
         assert!(cast_now!(g, 0, p));
         assert!(g.inner.ex[e].knock_t > 0.);
@@ -5045,6 +5836,33 @@ mod tests {
     }
 
     #[test]
+    fn knockbacks_and_blinks_stop_at_the_trees() {
+        let grid = nav::grid();
+        // in the river where it runs north-west, the forest a few steps east
+        let river = vec2(1600., 1600.);
+        let (mut g, e) = lab(9);
+        g.units[0].pos = river;
+        g.units[e].pos = grid.nearest_open(river + vec2(60., 0.));
+        // shoved east into the forest: it stops at the edge
+        let p = g.units[e].pos;
+        assert!(cast_now!(g, 0, p));
+        for _ in 0..15 {
+            g.step(1. / 30.);
+            assert!(grid.walkable(g.units[e].pos), "shoved into a tree");
+        }
+        assert!(g.units[e].pos.x > p.x + 10., "{:?} from {p:?}", g.units[e].pos);
+        assert!(g.units[e].pos.x < p.x + 120.);
+        // a blink aimed into a grove lands on open ground
+        let (mut g, _) = lab(0);
+        g.units[0].pos = river;
+        let tree = river + vec2(400., 0.);
+        assert!(!grid.walkable(tree));
+        assert!(cast_now!(g, 2, tree));
+        assert!(grid.walkable(g.units[0].pos));
+        assert!(g.units[0].pos.distance(river) > 100.);
+    }
+
+    #[test]
     fn grove_sentinel_fights_for_its_owner_then_expires() {
         let (mut g, _) = lab(6);
         let at = g.units[0].pos + vec2(0., -200.);
@@ -5074,7 +5892,7 @@ mod tests {
     #[test]
     fn damage_over_time_ticks_then_ends() {
         let (mut g, _) = lab(4);
-        let c = creep(&mut g, 1, Kind::Melee, vec2(1600., 1300.));
+        let c = creep(&mut g, 1, Kind::Melee, at(1900., 1600.));
         g.inner.ex[c].stun = 1e6;
         let hp = g.units[c].hp;
         g.add_dot(0, c, 40., 3., 17);

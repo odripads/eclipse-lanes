@@ -323,7 +323,7 @@ static func poison_bubbles(h: float) -> Node3D:
 	p.position.y = h * 0.45
 	return p
 
-## A red aura and embers (Rampage, Blood Rage frenzy).
+## A red aura and embers (Red Tempest, Battle Fervor frenzy).
 static func rage_aura(h: float, strong: bool) -> Node3D:
 	var root := Node3D.new()
 	if strong:
@@ -1016,8 +1016,8 @@ func spell(kind: int, team: int, from: Vector2, to: Vector2, radius: float, dura
 			m.add_child(tail)
 			tail.emitting = true
 		_:
-			# other heroes' generic bursts (Blood Rage, Rampage, Bulwark-like buffs)
-			if hero == 7 and slot == 3:  # Rampage: a roar of red
+			# other heroes' generic bursts (Battle Fervor, Red Tempest, Bulwark-like buffs)
+			if hero == 7 and slot == 3:  # Red Tempest: a roar of red
 				_ring(a, 2.6, Defs.BLOOD_C, 0.6)
 				burst("level", a + Vector3(0, 0.3, 0), Defs.BLOOD_C, 50)
 				_flash(a + Vector3(0, 1.5, 0), Defs.BLOOD_C, 5.0, 8.0, 0.5)

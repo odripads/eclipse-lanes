@@ -477,8 +477,8 @@ func _fountain(f: Vector2, team: int) -> void:
 	stone.albedo_color = Color(0.95, 0.92, 0.85)
 	stone.roughness = 0.85
 	var rim := CylinderMesh.new()
-	rim.top_radius = 3.0
-	rim.bottom_radius = 3.3
+	rim.top_radius = 1.65
+	rim.bottom_radius = 1.8
 	rim.height = 0.7
 	rim.radial_segments = 32
 	var rim_i := MeshInstance3D.new()
@@ -493,8 +493,8 @@ func _fountain(f: Vector2, team: int) -> void:
 	glow.emission_energy_multiplier = 1.4
 	glow.roughness = 0.1
 	var pool := CylinderMesh.new()
-	pool.top_radius = 2.7
-	pool.bottom_radius = 2.7
+	pool.top_radius = 1.45
+	pool.bottom_radius = 1.45
 	pool.height = 0.1
 	pool.radial_segments = 32
 	var pool_i := MeshInstance3D.new()
@@ -577,7 +577,8 @@ func _build_landmarks() -> void:
 	var burn: float = SimBridge.fountain_burn_radius() * S
 	for team in 2:
 		var f: Vector2 = SimBridge.fountain(team)
-		var ward := Landmarks.ward(burn, Color(Defs.TEAM[team].lightened(0.25), 0.8))
+		var core := Vector2(SimBridge.bases()[team * 2], SimBridge.bases()[team * 2 + 1])
+		var ward := Landmarks.ward(burn, Color(Defs.TEAM[team].lightened(0.25), 0.8), (core - f) * S, 4.4)
 		ward.position = at(f.x, f.y)
 		add_child(ward)
 

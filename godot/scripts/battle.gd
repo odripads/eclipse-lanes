@@ -87,6 +87,7 @@ func start(w: World, a: Sfx, h: int, practice: bool, seed := -1) -> void:
 	hud = Hud.new()
 	add_child(hud)
 	hud.setup(self)
+	add_child(Fog.make(self))  # fog of war (fog.gd); added before loading so its shader warms up
 	loading = true
 	_load.call_deferred()
 
@@ -347,6 +348,10 @@ func _unhandled_input(e: InputEvent) -> void:
 			bridge.stop()
 			attack_armed = false
 			aim_slot = -1
+		KEY_D:
+			bridge.hold()
+			attack_armed = false
+			aim_slot = -1
 		KEY_H:
 			if me_alive():
 				bridge.walk_home()
@@ -493,7 +498,7 @@ func cast(slot: int, screen: Vector2) -> void:
 	elif float(stats["mana"]) < float(spells[slot][2]):
 		msg = "Need more mana"
 	elif _shape(slot).get("shape", "") == "unit":
-		msg = "No enemy in range"
+		msg = "No enemy there"
 	hud.toast(msg)
 
 func learn(slot: int) -> void:

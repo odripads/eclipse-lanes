@@ -353,9 +353,9 @@ impl Match {
             }
             ui.fit(
                 match last {
-                    "Tower" | "Core" => "Let minions draw fire before you move in.",
+                    "Tower" | "Core" => "Let creeps draw fire before you move in.",
                     "Fountain" => "Stay out of the inner ring at the enemy fountain.",
-                    "Melee minions" | "Ranged minions" => {
+                    "Melee creeps" | "Ranged creeps" => {
                         "Wait for your wave before crossing the river."
                     }
                     _ => "Use E to escape, then H to walk home and heal.",
@@ -407,7 +407,7 @@ impl Match {
     pub fn scores(&self, ui: &Ui) {
         panel(Rect::new(353., 123., 734., 627.), INK, GOLD);
         ui.title("Battle report", 720., 179., 35., GOLD);
-        for (j, s) in ["Champion", "Level", "Kills", "Deaths", "CS", "Gold"]
+        for (j, s) in ["Hero", "Level", "Kills", "Deaths", "CS", "Gold"]
             .iter()
             .enumerate()
         {
@@ -481,7 +481,7 @@ impl Match {
         } else {
             for (j, (k, v)) in [
                 ("Click or right-click", "Move or focus an enemy"),
-                ("A   /   S", "Attack-move to cursor   /   Stop"),
+                ("A   /   S   /   D", "Attack-move to cursor   /   Stop   /   Hold"),
                 ("Q W E R", "Cast toward cursor   •   Ctrl + key to learn"),
                 ("B  /  H  /  Tab", "Shop  /  Walk home  /  Hold for scores"),
                 ("Arrows   /   Space", "Pan camera   /   Follow hero"),
@@ -504,7 +504,7 @@ impl Match {
         if ui.button(Rect::new(450., 660., 256., 58.), "Rematch", done) {
             return 2;
         }
-        if ui.button(Rect::new(725., 660., 265., 58.), "Choose champion", false) {
+        if ui.button(Rect::new(725., 660., 265., 58.), "Choose hero", false) {
             return 3;
         }
         0
@@ -1217,7 +1217,7 @@ impl Match {
         add(ex.invis > 0., format!("Hidden {:.1}", ex.invis), SILENCE_C);
         add(ex.venom > 0., format!("Venom {:.1}", ex.venom), POISON_C);
         add(ex.frenzy > 0., format!("Frenzy {:.1}", ex.frenzy), BLOOD_C);
-        add(ex.rage > 0., format!("Rampage {:.1}", ex.rage), BLOOD_C);
+        add(ex.rage > 0., format!("Red Tempest {:.1}", ex.rage), BLOOD_C);
         add(ex.spin > 0., format!("Whirlwind {:.1}", ex.spin), LIGHT);
         for (k, (s, c)) in chips.iter().take(8).enumerate() {
             let r = Rect::new(
