@@ -17,10 +17,14 @@ else
 fi
 
 mkdir -p bin
+# Copy to a temporary name, then rename over the old library: overwriting a loaded
+# dylib in place makes macOS SIGKILL every later process that maps it (a stale
+# code-signature cache), and a running game keeps its old copy intact.
+install_lib() { cp "$1" "bin/.$2.tmp" && mv -f "bin/.$2.tmp" "bin/$2"; }
 case "$(uname -s)" in
-  Darwin) cp "$OUT/libeclipse_godot.dylib" bin/ ;;
-  Linux) cp "$OUT/libeclipse_godot.so" bin/ ;;
-  *) cp "$OUT/eclipse_godot.dll" bin/ ;;
+  Darwin) install_lib "$OUT/libeclipse_godot.dylib" libeclipse_godot.dylib ;;
+  Linux) install_lib "$OUT/libeclipse_godot.so" libeclipse_godot.so ;;
+  *) install_lib "$OUT/eclipse_godot.dll" eclipse_godot.dll ;;
 esac
 
 # Audio, music, fonts and forge models are shared with the 2D client: copy them in (git-ignored).
