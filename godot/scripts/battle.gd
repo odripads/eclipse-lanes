@@ -95,6 +95,8 @@ var _wave_seen := 0
 ## The player's team's sight grid, read at most once per sim time (see `_sees`).
 var _vision := PackedByteArray()
 var _vision_t := -1.0
+var _sim_dirty := true
+var _last_sim_t := -1.0
 ## Attack sync check: |clip time - authored release time| at each release cue (seconds).
 var sync_err_sum := 0.0
 var sync_err_n := 0
@@ -322,9 +324,9 @@ func _frame(dt: float) -> void:
 	var animating := not paused
 	units.process_mode = Node.PROCESS_MODE_INHERIT if animating else Node.PROCESS_MODE_DISABLED
 	fx.process_mode = units.process_mode
+	var steps := 0
 	if running:
 		acc += (fixed_step if fixed_step > 0.0 else dt * time_scale * (0.82 if bridge.practice() else 1.0))
-		var steps := 0
 		var ts := Perf.start()
 		while acc >= TICK and bridge.winner() < 0:
 			prev = cur
@@ -335,16 +337,23 @@ func _frame(dt: float) -> void:
 			if steps >= max_steps:
 				acc = 0.0
 				break
-		proj = bridge.projectiles()
 		Perf.ticks += steps
 		Perf.add_since("sim", ts)
 	var alpha := clampf(acc / TICK, 0.0, 1.0)
-	stats = bridge.hero_state(0)
-	courier_state = bridge.courier(int(stats.get("team", 0)))
-	_update_shrine()
-	jungle = bridge.jungle()
+	# the sim's snapshots change only with a step or a player action (`_sim_dirty`)
+	var sim_t := bridge.time()
+	if steps > 0 or _sim_dirty or sim_t != _last_sim_t:
+		_sim_dirty = false
+		_last_sim_t = sim_t
+		stats = bridge.hero_state(0)
+		courier_state = bridge.courier(int(stats.get("team", 0)))
+		_update_shrine()
+		jungle = bridge.jungle()
+		counter = bridge.counterplay()
+		proj = bridge.projectiles()
+		# (in the ending no cast is under way: the sim stopped mid wind-up)
+		units.cast_phases = bridge.cast_phases() if finale_t < 0.0 else PackedFloat32Array()
 	jungle_marks.update(dt if animating else 0.0, jungle["drops"])
-	counter = bridge.counterplay()
 	var tc := Perf.start()
 	_handle_cues(bridge.take_cues())
 	_handle_spawned(bridge.take_spawned())
@@ -352,8 +361,6 @@ func _frame(dt: float) -> void:
 	var udt := dt if animating else 0.0
 	_check_selection()
 	units.hovered = _hover_index()
-	# (in the ending no cast is under way: the sim stopped mid wind-up)
-	units.cast_phases = bridge.cast_phases() if finale_t < 0.0 else PackedFloat32Array()
 	units.selected = selected
 	var tu := Perf.start()
 	units.update(prev, cur, alpha, udt)
@@ -401,6 +408,7 @@ func _frame(dt: float) -> void:
 ## A core fell: stop taking orders, settle every unit out of its swing (the sim no longer
 ## moves them), and turn the camera to the fallen core while it collapses.
 func _begin_finale() -> void:
+	_sim_dirty = true
 	finale_t = 0.0
 	var loser := 1 - bridge.winner()
 	finale_core = core_row(loser)
@@ -603,6 +611,7 @@ func try_buyback() -> void:
 	if me_alive() or ended or stats.get("ember_reviving", false):
 		return
 	if bridge.buyback():
+		_sim_dirty = true
 		hud.toast("Bought back")
 		if audio:
 			audio.ui("buy")
@@ -620,10 +629,24 @@ func drink_pearl() -> void:
 		return
 	if not me_alive():
 		return
-	if not bridge.use_pearl():
+	if bridge.use_pearl():
+		_sim_dirty = true
+	else:
 		if audio:
 			audio.ui("error")
 		hud.toast("The Deep Pearl isn't ready")
+
+func apply_quality(q: String) -> void:
+	if units:
+		units.apply_quality(q)
+	if hud:
+		hud.apply_quality(q)
+	if jungle_marks:
+		jungle_marks.apply_quality(q)
+	if fx:
+		fx.apply_quality(q)
+	if Fog.current and is_instance_valid(Fog.current):
+		Fog.current.apply_quality(q)
 
 func set_paused(on: bool) -> void:
 	paused = on
@@ -647,6 +670,7 @@ func command(screen: Vector2, attack: bool) -> void:
 		var at := rig.sim_at(screen)
 		var drop := JungleMarks.drop_at(jungle.get("drops", PackedFloat32Array()), at, 90.0)
 		if drop >= 0 and bridge.pick_up(drop):
+			_sim_dirty = true
 			fx.click_marker(world.at(at.x, at.y), false)
 			return
 	var target: Vector2
@@ -779,6 +803,7 @@ func use_item(slot: int, screen: Vector2) -> void:
 	var target := rig.sim_at(screen) if rig else (me_pos() if cur.size() > Defs.U_Y else Vector2.ZERO)
 	if bridge.use_item(slot, target.x, target.y):
 		hud.press_item(slot)
+		_sim_dirty = true
 		return
 	hud.fail_item(slot)
 	if audio:
@@ -824,7 +849,9 @@ func plant(screen: Vector2) -> void:
 	aim_ward = false
 	aim_plan = {}
 	var target := rig.sim_at(screen)
-	if not bridge.plant(target.x, target.y):
+	if bridge.plant(target.x, target.y):
+		_sim_dirty = true
+	else:
 		if audio:
 			audio.ui("error")
 		hud.toast("No Watchlight to plant")
@@ -837,6 +864,7 @@ func cast(slot: int, screen: Vector2) -> void:
 	var target: Vector2 = plan["at"]
 	if bridge.cast(slot, target.x, target.y):
 		hud.press_slot(slot)
+		_sim_dirty = true
 		return
 	hud.fail_slot(slot)
 	if audio:
@@ -874,6 +902,7 @@ func cast(slot: int, screen: Vector2) -> void:
 func learn(slot: int) -> void:
 	var rank := bridge.rank(0, slot)
 	if bridge.learn(slot):
+		_sim_dirty = true
 		if audio:
 			audio.ui("ui_click")
 		hud.toast("%s    •    Rank %d" % [spells[slot][0], rank + 1])
@@ -890,6 +919,7 @@ func learn(slot: int) -> void:
 func buy(slot: int) -> void:
 	var reach := int(stats.get("reach", 0))
 	if bridge.buy(slot):
+		_sim_dirty = true
 		if audio:
 			audio.ui("buy")
 			audio.hero_say("buy")
@@ -922,6 +952,7 @@ func buy(slot: int) -> void:
 ## Sell one shop item `slot` from the inventory, at any shop.
 func sell(slot: int) -> void:
 	if bridge.sell(slot):
+		_sim_dirty = true
 		if audio:
 			audio.ui("buy")
 		hud.toast("Sold %s for %d gold" % [shop_items[slot][0], SimBridge.sell_value(slot)])
@@ -933,6 +964,7 @@ func sell(slot: int) -> void:
 ## Sell one shop item `slot` from the stash, at the base shop.
 func sell_stash(slot: int) -> void:
 	if bridge.sell_stash(slot):
+		_sim_dirty = true
 		if audio:
 			audio.ui("buy")
 		hud.toast("Sold %s for %d gold" % [shop_items[slot][0], SimBridge.sell_value(slot)])
@@ -946,6 +978,7 @@ func toggle_goal(slot: int) -> void:
 	var goal := -1 if int(stats.get("goal", -1)) == slot else slot
 	if not bridge.set_goal(goal):
 		return
+	_sim_dirty = true
 	stats = bridge.hero_state(0)
 	if audio:
 		audio.ui("ui_click")
@@ -974,10 +1007,12 @@ func quick_buy() -> void:
 func courier(deliver: bool) -> void:
 	if not deliver:
 		bridge.courier_return()
+		_sim_dirty = true
 		if audio:
 			audio.ui("ui_click")
 		hud.toast("Courier returning")
 	elif bridge.courier_deliver():
+		_sim_dirty = true
 		if audio:
 			audio.ui("ui_click")
 		if String(courier_state.get("errand", "")) == "dead":

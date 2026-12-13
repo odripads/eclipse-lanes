@@ -50,6 +50,8 @@ class CanopyFade:
 	var chunks: Array = []
 	var active := {}
 	var next := {}
+	var _fade_out := PackedInt32Array()
+	var _battle: Node = null
 	var warming := false
 	var last_us := 0
 	var max_us := 0
@@ -201,7 +203,9 @@ class CanopyFade:
 		var started := Time.get_ticks_usec()
 		var mark := Perf.start()
 		next.clear()
-		var battle = get_tree().current_scene.get("battle") if get_tree().current_scene else null
+		if not is_instance_valid(_battle):
+			_battle = get_tree().current_scene.get("battle") if get_tree().current_scene else null
+		var battle = _battle
 		if battle == null or battle.units == null or battle.rig == null:
 			_clear()
 			return
@@ -231,9 +235,12 @@ class CanopyFade:
 			covering(feet, chest, eye, player, next)
 		for id in next:
 			_write(id, move_toward(float(active.get(id, 0.0)), FADE_AMOUNT, dt * 7.0))
-		for id in active.keys():
+		_fade_out.clear()
+		for id in active:
 			if not next.has(id):
-				_write(id, move_toward(float(active[id]), 0.0, dt * 7.0))
+				_fade_out.append(id)
+		for id in _fade_out:
+			_write(id, move_toward(float(active[id]), 0.0, dt * 7.0))
 		last_us = Time.get_ticks_usec() - started
 		max_us = maxi(max_us, last_us)
 		Perf.add_since("canopy", mark)

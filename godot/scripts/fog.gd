@@ -36,6 +36,7 @@ static var current: Fog
 var battle: Battle
 var _n := 75
 var _img: Image
+var _bytes: PackedByteArray
 var _old: ImageTexture
 var _new: ImageTexture
 var _mat: ShaderMaterial
@@ -52,7 +53,8 @@ static func make(b: Battle) -> Fog:
 func _ready() -> void:
 	current = self
 	_n = SimBridge.vision_size()
-	_img = Image.create_from_data(_n, _n, false, Image.FORMAT_LA8, battle.bridge.vision_fog_la8())
+	_bytes = battle.bridge.vision_fog_la8()
+	_img = Image.create_from_data(_n, _n, false, Image.FORMAT_LA8, _bytes)
 	_old = ImageTexture.create_from_image(_img)
 	_new = ImageTexture.create_from_image(_img)
 	_read_at = battle.bridge.time()
@@ -90,11 +92,15 @@ func _process(dt: float) -> void:
 	var t := battle.bridge.time()
 	if t - _read_at >= PERIOD or t < _read_at:
 		_read_at = t
-		# the grid just shown becomes the old one; the fresh grid fades in over a period
-		_old.update(_img)
-		_img.set_data(_n, _n, false, Image.FORMAT_LA8, battle.bridge.vision_fog_la8())
-		_new.update(_img)
-		_blend = 0.0
+		var fresh := battle.bridge.vision_fog_la8()
+		if fresh != _bytes:
+			# the grid just shown becomes the old one; the fresh grid fades in over a period
+			_old.update(_img)
+			_bytes = fresh
+			_img.set_data(_n, _n, false, Image.FORMAT_LA8, _bytes)
+			_new.update(_img)
+			_blend = 0.0
+			_mat.set_shader_parameter("blend", 0.0)
 	if _blend < 1.0:
 		_blend = minf(1.0, _blend + dt / PERIOD)
 		_mat.set_shader_parameter("blend", _blend)
@@ -105,11 +111,18 @@ func sync() -> void:
 	if battle == null or not battle.bridge.has_match():
 		return
 	_read_at = battle.bridge.time()
-	_img.set_data(_n, _n, false, Image.FORMAT_LA8, battle.bridge.vision_fog_la8())
+	_bytes = battle.bridge.vision_fog_la8()
+	_img.set_data(_n, _n, false, Image.FORMAT_LA8, _bytes)
 	_old.update(_img)
 	_new.update(_img)
 	_blend = 1.0
 	_mat.set_shader_parameter("blend", 1.0)
+
+## Every preset keeps the four taps a pixel reads per grid: they carry the height tiers
+## (the fog's edge on the cliff line, high ground seen only by high eyes), which a single
+## bilinear tap on Low would lose.
+func apply_quality(_q: String) -> void:
+	pass
 
 ## Shade the minimap rectangle `r` of canvas item `ci` with the fog (one call from the
 ## HUD's minimap draw, after the map image and before the unit dots).
@@ -183,7 +196,9 @@ void fragment() {
 	for (int k = 0; k < 4; k++) {
 		up[k] = step(0.75, texture(tiers, (i0 + vec2(float(k & 1), float(k >> 1)) + 0.5) / cells).r);
 	}
-	float f = mix(fog(fog_old, uv, high, up), fog(fog_new, uv, high, up), blend);
+	// once the fade is done only the fresh grid is read
+	float f = blend >= 0.999 ? fog(fog_new, uv, high, up)
+		: mix(fog(fog_old, uv, high, up), fog(fog_new, uv, high, up), blend);
 	ALBEDO = tint;
 	ALPHA = f * mix(strength, strength_high, high);
 }

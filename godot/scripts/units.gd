@@ -7,6 +7,7 @@ var world: World
 var views := {}            # id -> UnitView
 var by_index: Array = []   # sim index -> UnitView (null when none)
 var _gone := {}            # ids whose views finished dying
+var _dead_ids: Array[int] = []
 var hovered := -1
 ## The unit selected for the inspect panel (its ring turns gold), else -1.
 var selected := -1
@@ -15,6 +16,7 @@ var cast_phases := PackedFloat32Array()
 ## Parked creep views by "kind|team" (jungle creatures by "5|n<index>", the boss by
 ## "6|2"), reused for new spawns (see prewarm).
 var _pool := {}
+var _pool_low := {}
 ## Creep, creature or boss views built on the spot because their pool ran dry (the probe
 ## expects none: a fresh view mid-fight is a hitch).
 var unpooled := 0
@@ -87,6 +89,12 @@ func _park(v: UnitView) -> void:
 	var key := _key(v.kind, v.team, v.hero)
 	if not _pool.has(key):
 		_pool[key] = []
+		var low := POOL_LOW
+		if v.kind == Defs.K_NEUTRAL:
+			low = NEUTRAL_LOW[clampi(v.hero, 0, NEUTRAL_LOW.size() - 1)]
+		elif v.kind == Defs.K_BOSS:
+			low = 1
+		_pool_low[key] = low
 	(_pool[key] as Array).append(v)
 
 ## A parked view for the unit at row `b`, or null (not a creep, or the pool ran dry).
@@ -105,13 +113,7 @@ func _refill() -> void:
 	var best := ""
 	var best_short := 0.0
 	for key: String in _pool:
-		var parts := key.split("|")
-		var kind := int(parts[0])
-		var low := POOL_LOW
-		if kind == Defs.K_NEUTRAL:
-			low = NEUTRAL_LOW[clampi(int(parts[1].substr(1)), 0, NEUTRAL_LOW.size() - 1)]
-		elif kind == Defs.K_BOSS:
-			low = 1
+		var low: int = _pool_low[key]
 		var short := 1.0 - float((_pool[key] as Array).size()) / low
 		if short > best_short:
 			best = key
@@ -168,21 +170,35 @@ func update(prev: PackedFloat32Array, cur: PackedFloat32Array, alpha: float, dt:
 		if v.kind == Defs.K_TOWER:
 			v.fade_tower(by_index[0], get_viewport().get_camera_3d())
 		v.set_hover(i == hovered, i == selected)
-	for id in views.keys():
+	_dead_ids.clear()
+	for id in views:
 		var v: UnitView = views[id]
 		if v.index >= by_index.size() or by_index[v.index] != v:
 			v.drive_orphan(dt)
 		if v.done:
-			_gone[id] = true
-			views.erase(id)
-			if v.index < by_index.size() and by_index[v.index] == v:
-				by_index[v.index] = null
-			if _pool_key_of(v) != "":
-				_park(v)
-			else:
-				v.queue_free()
+			_dead_ids.append(id)
+	for id in _dead_ids:
+		var v: UnitView = views[id]
+		_gone[id] = true
+		views.erase(id)
+		if v.index < by_index.size() and by_index[v.index] == v:
+			by_index[v.index] = null
+		if _pool_key_of(v) != "":
+			_park(v)
+		else:
+			v.queue_free()
 	if spawn_us == 0:
 		_refill()
+
+func apply_quality(q: String) -> void:
+	for id in views:
+		var v: UnitView = views[id]
+		if is_instance_valid(v):
+			v.apply_quality(q)
+	for key in _pool:
+		for v: UnitView in _pool[key]:
+			if is_instance_valid(v):
+				v.apply_quality(q)
 
 static func _pool_key_of(v: UnitView) -> String:
 	var pooled := v.kind == Defs.K_MELEE or v.kind == Defs.K_RANGED or v.kind == Defs.K_NEUTRAL or v.kind == Defs.K_BOSS

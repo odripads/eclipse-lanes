@@ -388,6 +388,7 @@ static func outline_mesh(src: Mesh) -> Mesh:
 		return src
 	var t0 := Time.get_ticks_usec()
 	var out := ArrayMesh.new()
+	var raw_surfs = am.get("_surfaces")
 	for si in am.get_surface_count():
 		var arr := am.surface_get_arrays(si)
 		var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
@@ -409,10 +410,15 @@ static func outline_mesh(src: Mesh) -> Mesh:
 			tan[i * 4 + 2] = d.z
 			tan[i * 4 + 3] = 1.0
 		arr[Mesh.ARRAY_TANGENT] = tan
+		var lods := {}
+		if raw_surfs is Array and si < raw_surfs.size() and raw_surfs[si] is Dictionary:
+			lods = _decode_lods(raw_surfs[si])
 		var flags := am.surface_get_format(si) & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS
-		out.add_surface_from_arrays(am.surface_get_primitive_type(si), arr, [], {}, flags)
+		out.add_surface_from_arrays(am.surface_get_primitive_type(si), arr, [], lods, flags)
 		out.surface_set_material(si, am.surface_get_material(si))
 		out.surface_set_name(si, am.surface_get_name(si))
+	if am.shadow_mesh != null:
+		out.shadow_mesh = am.shadow_mesh
 	out.set_meta("outline_ready", true)
 	_outline_meshes[src] = out
 	print("outline mesh %s: %d us" % [src.resource_name, Time.get_ticks_usec() - t0])
@@ -468,6 +474,33 @@ static func _courier() -> Node3D:
 	bag.name = "CourierBag"
 	root.add_child(bag)
 	return root
+
+## Decode serialized LOD index buffers from an imported ArrayMesh surface dictionary so
+## `outline_mesh` preserves the GLB's generated mesh LODs (keeping hero tris and outline
+## pass cost in check at RTS camera distance).
+static func _decode_lods(surf: Dictionary) -> Dictionary:
+	var out := {}
+	var raw = surf.get("lods", [])
+	if not (raw is Array) or raw.is_empty():
+		return out
+	var vc := int(surf.get("vertex_count", 0))
+	var u16 := vc <= 65536
+	var stride := 2 if u16 else 4
+	for k in range(0, raw.size() - 1, 2):
+		var bytes: PackedByteArray = raw[k + 1]
+		var count := bytes.size() / stride
+		if count <= 0:
+			continue
+		var idx := PackedInt32Array()
+		idx.resize(count)
+		if u16:
+			for j in count:
+				idx[j] = bytes.decode_u16(j * 2)
+		else:
+			for j in count:
+				idx[j] = bytes.decode_u32(j * 4)
+		out[float(raw[k])] = idx
+	return out
 
 ## Meshes inside a character that are weapons/props (hidden unless listed in "props").
 const PROP_NAMES := ["1H_Crossbow", "2H_Crossbow", "Knife", "Knife_Offhand", "Throwable",

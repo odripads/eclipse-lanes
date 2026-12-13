@@ -85,6 +85,9 @@ var _inspect_max := {}
 var _inspect_unit := -1
 ## Left edge of the skill-point prompt drawn this frame (the status row stops short of it).
 var _prompt_left := INF
+var _fountains: Array[Vector2] = []
+var _fountain_r := 0.0
+var _fountain_burn_r := 0.0
 
 func setup(b: Battle) -> void:
 	battle = b
@@ -98,9 +101,13 @@ func setup(b: Battle) -> void:
 	add_child(root)
 	portrait = Portrait.new()
 	add_child(portrait)
-	portrait.setup(Vector2i(300, 300), false)
+	portrait.setup(Vector2i(192, 192), false)
 	portrait.show_unit(Models.name_for(Defs.K_HERO, b.hero, 0), 0)
+	apply_quality(b.world.quality if b.world else "medium")
 	minimap_tex = b.world.minimap
+	_fountains = [SimBridge.fountain(0), SimBridge.fountain(1)]
+	_fountain_r = SimBridge.fountain_radius()
+	_fountain_burn_r = SimBridge.fountain_burn_radius()
 	init_shop(b.hero)
 
 ## The shop's fixed data for hero `hero`: its suggested items, the stash's size and the
@@ -115,6 +122,12 @@ func init_shop(hero: int) -> void:
 		a.resize(n)
 		a.fill(0.0)
 	_shop_data()
+
+func apply_quality(q: String) -> void:
+	if portrait == null:
+		return
+	portrait.msaa_3d = Viewport.MSAA_DISABLED if q == "low" else Viewport.MSAA_2X
+	portrait.set_rate(0.0 if q == "low" else (-1.0 if q == "high" else 20.0))
 
 # ------------------------------------------------------------------ api used by Battle
 
@@ -889,7 +902,9 @@ func _warning(st: Dictionary) -> String:
 		return ""
 	var me := battle.me_pos()
 	# the enemy fountain burns only within its burn radius (its 550 heal ring is harmless)
-	if me.distance_to(SimBridge.fountain(1)) <= SimBridge.fountain_burn_radius():
+	var enemy_fountain: Vector2 = _fountains[1] if _fountains.size() == 2 else SimBridge.fountain(1)
+	var burn_r := _fountain_burn_r if _fountains.size() == 2 else SimBridge.fountain_burn_radius()
+	if me.distance_to(enemy_fountain) <= burn_r:
 		return "Enemy fountain    •    Leave the red zone"
 	if battle.last_lock >= 0:
 		var k := int(battle.cur[battle.last_lock * Defs.U_STRIDE + Defs.U_KIND])
@@ -1068,8 +1083,9 @@ func _minimap() -> void:
 	# fountains: our healing ring faintly; the enemy's burning ring, the one that hurts
 	var me_team := int(battle.cur[Defs.U_TEAM]) if not battle.cur.is_empty() else 0
 	for t in 2:
-		var f := _to_map(SimBridge.fountain(t))
-		var fr := minimap_fountain_radius(t, me_team) / Defs.SIZE * r.size.x
+		var f := _to_map(_fountains[t] if _fountains.size() == 2 else SimBridge.fountain(t))
+		var ring_r := (_fountain_r if t == me_team else _fountain_burn_r) if _fountains.size() == 2 else minimap_fountain_radius(t, me_team)
+		var fr := ring_r / Defs.SIZE * r.size.x
 		if t == me_team:
 			root.draw_circle(f, fr, Color(Defs.TEAM[t], 0.18))
 		else:
