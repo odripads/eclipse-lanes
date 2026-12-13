@@ -109,6 +109,8 @@ func set_quality(q: String) -> void:
 	RenderingServer.directional_shadow_atlas_set_size(4096 if high else 2048, true)
 	RenderingServer.directional_soft_shadow_filter_set_quality(
 		RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM if high else RenderingServer.SHADOW_QUALITY_SOFT_LOW)
+	# the soft glow looks the same upscaled linearly, for 0.2 ms less than bicubic
+	RenderingServer.environment_glow_set_use_bicubic_upscale(high)
 	# refracting water samples the screen, which costs a screen copy every frame
 	water.material_override = water_mats[1] if high else water_mats[0]
 
