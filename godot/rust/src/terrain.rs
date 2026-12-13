@@ -165,44 +165,6 @@ fn weights(p: Vec2) -> [f32; 3] {
     [dirt, sand, plaza]
 }
 
-/// Coarse bucket grid over the 2D trees, for "is this inside a grove" queries.
-struct Groves {
-    cell: f32,
-    n: usize,
-    cells: Vec<Vec<Vec2>>,
-}
-
-impl Groves {
-    fn new() -> Self {
-        let cell = 160.;
-        let n = (SIZE / cell) as usize + 1;
-        let mut cells = vec![vec![]; n * n];
-        for &(p, _, kind) in &lay().props {
-            if kind <= 2 {
-                let (i, j) = ((p.x / cell) as usize, (p.y / cell) as usize);
-                cells[j.min(n - 1) * n + i.min(n - 1)].push(p);
-            }
-        }
-        Self { cell, n, cells }
-    }
-    /// Distance to the nearest 2D tree (capped at one cell).
-    fn nearest(&self, p: Vec2) -> f32 {
-        let (ci, cj) = ((p.x / self.cell) as i32, (p.y / self.cell) as i32);
-        let mut best = self.cell;
-        for j in cj - 1..=cj + 1 {
-            for i in ci - 1..=ci + 1 {
-                if i < 0 || j < 0 || i >= self.n as i32 || j >= self.n as i32 {
-                    continue;
-                }
-                for q in &self.cells[j as usize * self.n + i as usize] {
-                    best = best.min(p.distance(*q));
-                }
-            }
-        }
-        best
-    }
-}
-
 /// The generated battlefield. Call `build()` once, then read the arrays.
 #[derive(GodotClass)]
 #[class(base=RefCounted, init)]
@@ -295,7 +257,6 @@ impl MapGen {
             })
             .chain(BASES)
             .collect();
-        let shrines: Vec<Vec2> = lay().landmarks.iter().map(|l| l.0).collect();
         let (o, s) = Self::extent();
         let tau = std::f32::consts::TAU;
         self.trees.clear();
@@ -323,53 +284,14 @@ impl MapGen {
             }
         }
         // 2. thicken the 2D groves into WC3-style forest walls (only where 2D has trees),
-        //    and forest the hills beyond the map edge where the 2D client draws nothing
-        let groves = Groves::new();
-        let step = 70.;
-        let cells = (s / step) as i32;
-        for gy in 0..cells {
-            for gx in 0..cells {
-                let jit = vec2(hash(gx, gy, 11), hash(gx, gy, 12)) - Vec2::splat(0.5);
-                let p = vec2(o, o) + (vec2(gx as f32, gy as f32) + Vec2::splat(0.5) + jit * 0.9) * step;
-                let edge = edge_distance(p);
-                let lane_d = lane_distance(p);
-                let inside = edge > 112.;
-                if inside {
-                    let near = groves.nearest(p);
-                    if near > 125. || near < 48. {
-                        continue;
-                    }
-                    if lane_d < 122.
-                        || river_distance(p) < 120.
-                        || layout2d::trail_dist(p) < 56.
-                        || base_distance(p) < 300.
-                        || shrines.iter().any(|q| q.distance(p) < 130.)
-                    {
-                        continue;
-                    }
-                } else if lane_d < 260. || base_distance(p) < 700. {
-                    continue;
-                }
-                let thin = if inside { 0.3 } else { 0.12 };
-                if structures.iter().any(|t| t.distance(p) < 260.) || hash(gx, gy, 13) < thin {
-                    continue;
-                }
-                let y = self.h_at(p);
-                if y < WATER + 0.1 || self.slope_at(p) > 1.0 {
-                    continue;
-                }
-                let r = hash(gx, gy, 14);
-                let variant = if !inside || r < 0.3 {
-                    1.
-                } else if r > 0.88 {
-                    2.
-                } else {
-                    0.
-                };
-                let scale = 0.8 + 0.45 * hash(gx, gy, 15) + if inside { 0. } else { 0.25 };
-                let rot = hash(gx, gy, 16) * tau;
-                Self::push_inst(&mut self.trees, p, y, scale, rot, variant);
+        //    and forest the hills beyond the map edge where the 2D client draws nothing.
+        //    The placement is shared with the sim's walkability grid (`layout::forest_fill`).
+        for f in layout2d::forest_fill() {
+            let y = self.h_at(f.pos);
+            if y < WATER + 0.1 || self.slope_at(f.pos) > 1.0 {
+                continue;
             }
+            Self::push_inst(&mut self.trees, f.pos, y, f.scale, f.rot, f.variant);
         }
         // 3. boulders on cliff faces and river banks
         let step = 95.;

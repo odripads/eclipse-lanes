@@ -8,11 +8,6 @@ mod bridge;
 mod layout2d;
 mod terrain;
 
-/// `src/terrain.rs` (included by `layout2d`) names the map constants `crate::contract`.
-mod contract {
-    pub use eclipse_lanes::contract::*;
-}
-
 struct EclipseExtension;
 
 #[gdextension]
