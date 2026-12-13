@@ -212,7 +212,7 @@ pub fn river_ramps() -> &'static [(Vec2, f32)] {
 }
 
 /// 0..1: how gentle the river bank is at `p` (1 on a river ramp).
-fn river_soft(p: Vec2) -> f32 {
+pub fn river_soft(p: Vec2) -> f32 {
     river_ramps()
         .iter()
         .map(|&(c, r)| smoothstep(r, r * 0.72, p.distance(c)))

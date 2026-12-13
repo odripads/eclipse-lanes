@@ -210,8 +210,11 @@ const PLATEAUS: [Plateau; 10] = [
 /// base and ledge plateaus with their cliffs and ramps) and the cliff band round the map.
 fn elevation(p: Vec2) -> f32 {
     let edge = p.x.min(p.y).min(SIZE - p.x).min(SIZE - p.y);
-    let border = 58.0 * (1.0 - smoothstep(28.0, 132.0, edge));
-    border.max(eclipse_lanes::layout::tiers::height(p))
+    // the cliff band along the map edge rises from whatever tier meets it (the river
+    // runs into two corners, below the mid ground)
+    let border = 1.0 - smoothstep(28.0, 132.0, edge);
+    let h = eclipse_lanes::layout::tiers::height(p);
+    h + (h.max(58.0) - h) * border
 }
 
 #[derive(Clone)]

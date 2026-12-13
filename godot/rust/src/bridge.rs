@@ -32,6 +32,7 @@ fn kind_code(k: Kind) -> (f32, f32) {
         Kind::Ranged => (2., -1.),
         Kind::Tower => (3., -1.),
         Kind::Core => (4., -1.),
+        Kind::Ward => (5., -1.),
     }
 }
 
@@ -59,6 +60,8 @@ fn cue_code(c: &Cue) -> (f32, f32, f32) {
         Cue::ItemUse { src, slot } => (19., src as f32, slot as f32),
         Cue::ShrineRise { spot } => (20., -1., spot as f32),
         Cue::ShrineClaim { team } => (21., -1., team as f32),
+        Cue::Miss { src, tgt } => (22., src as f32, tgt as f32),
+        Cue::Plant { src } => (23., src as f32, -1.),
     }
 }
 
@@ -713,6 +716,90 @@ impl SimBridge {
         self.harvest(Some(first));
         ok
     }
+    /// V: plant a Watchlight at (x, y), walking into `ward_info()["range"]` first.
+    /// False without one in the inventory.
+    #[func]
+    fn plant(&mut self, x: f32, y: f32) -> bool {
+        let p = Self::pt(x, y);
+        self.game_mut().plant(p)
+    }
+    /// The Watchlight as the player's shop and HUD show it: `shop()` index
+    /// (`item`), price, Dawn's stock and the seconds to its next restock (0 while
+    /// full), the stock's cap, how many the player carries and may carry, plant
+    /// range, sight radius and lifetime.
+    #[func]
+    fn ward_info(&self) -> VarDictionary {
+        let g = self.game();
+        let mut d = VarDictionary::new();
+        d.set("item", sim::WATCHLIGHT as i64);
+        d.set("price", SHOP[sim::WATCHLIGHT].2 as i64);
+        d.set("stock", g.ward_stock(0) as i64);
+        d.set("restock", g.ward_restock_in(0));
+        d.set("stock_max", sim::WARD_STOCK.1 as i64);
+        d.set("held", g.units[0].items[sim::WATCHLIGHT] as i64);
+        d.set("carry", sim::WARD_CARRY as i64);
+        d.set("range", sim::WARD_RANGE);
+        d.set("sight", vision::WARD_SIGHT);
+        d.set("life", sim::WARD_LIFE);
+        d
+    }
+    /// `shop()` index of the Watchlight: its stack fills one inventory slot.
+    #[func]
+    fn ward_item() -> i64 {
+        sim::WATCHLIGHT as i64
+    }
+    /// The aim preview for planting a Watchlight at (x, y), in `aim_plan`'s shape:
+    /// aim "point", the plant range as the ring, the ward's spot as `dest`, and where
+    /// the hero will walk to first (`walk`, `stand`) when the spot is out of range.
+    #[func]
+    fn ward_plan(&self, x: f32, y: f32) -> VarDictionary {
+        let g = self.game();
+        let from = g.units[0].pos;
+        let p = vec2(x, y).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
+        let walk = from.distance(p) > sim::WARD_RANGE;
+        let stand = if walk {
+            p + (from - p).normalize_or_zero() * (sim::WARD_RANGE - 4.)
+        } else {
+            from
+        };
+        let dest = nav::grid().nearest_open(p);
+        let v = |q: Vec2| Vector2::new(q.x, q.y);
+        let mut d = VarDictionary::new();
+        d.set("slot", -1i64);
+        d.set("rank", 1i64);
+        d.set("aim", "point");
+        d.set("at", v(p));
+        d.set("from", v(from));
+        d.set("dest", v(dest));
+        d.set("range", sim::WARD_RANGE);
+        d.set("radius", 70.0f32);
+        d.set("walk", walk);
+        d.set("stand", v(stand));
+        d.set("target", -1i64);
+        d.set("ready", g.units[0].hp > 0. && g.units[0].items[sim::WATCHLIGHT] > 0);
+        d
+    }
+    /// Height tier at sim point (x, y): 0 river (low ground), 1 lanes and jungle,
+    /// 2 base plateaus and jungle ledges (`layout::tiers`).
+    #[func]
+    fn tier_at(x: f32, y: f32) -> i64 {
+        eclipse_lanes::layout::tier_at(vec2(x, y)) as i64
+    }
+    /// The tiers as an `Image.FORMAT_L8` map, `res`² bytes row by row from the map's
+    /// (0, 0) corner: 0 low, 128 mid, 255 high. The fog shader reads it to keep
+    /// unseen high ground darker than the ground below it.
+    #[func]
+    fn tier_map(res: i64) -> PackedByteArray {
+        let n = res.clamp(16, 2048) as usize;
+        let cell = SIZE / n as f32;
+        let out: Vec<u8> = (0..n * n)
+            .map(|k| {
+                let p = vec2(((k % n) as f32 + 0.5) * cell, ((k / n) as f32 + 0.5) * cell);
+                [0u8, 128, 255][eclipse_lanes::layout::tier_at(p) as usize]
+            })
+            .collect();
+        PackedByteArray::from(out.as_slice())
+    }
     /// `shop()` index of active item `slot` (Z, X, C order).
     #[func]
     fn active_items() -> PackedInt32Array {
@@ -759,7 +846,7 @@ impl SimBridge {
     }
     /// Buy `shop()[slot]`: base items 0..5, upgrades 6..11 (an upgrade combines
     /// held components and buys the missing ones as part of its price), active
-    /// items 12..14 (one copy each).
+    /// items 12..14 (one copy each), the Watchlight 15 (from the team's stock).
     #[func]
     fn buy(&mut self, slot: i64) -> bool {
         self.game_mut()
@@ -972,6 +1059,7 @@ impl SimBridge {
         d.set("lane", e.lane as i64);
         d.set("owner", e.owner.map_or(-1, |o| o as i64));
         d.set("invulnerable", u.hp > 0. && g.invulnerable(i));
+        d.set("ward_life", g.ward_life(i));
         let mut st = VarDictionary::new();
         st.set("stun", e.stun.max(e.knock_t));
         st.set("silence", e.silence);

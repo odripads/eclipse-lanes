@@ -321,7 +321,9 @@ const ITEM_COLS := [Color8(255, 140, 80), Color8(140, 180, 220), Color8(170, 150
 	Color8(255, 168, 96), Color8(168, 184, 200), Color8(196, 140, 255), Color8(130, 228, 176),
 	Color8(240, 72, 108), Color8(126, 196, 255),
 	# active items (12-14): Clearwater Charm, Wayglass Shard, Hearthward Lantern
-	Color8(110, 220, 230), Color8(200, 170, 255), Color8(255, 196, 110)]
+	Color8(110, 220, 230), Color8(200, 170, 255), Color8(255, 196, 110),
+	# the Watchlight (15)
+	Color8(250, 226, 150)]
 
 static func _shape(ci: CanvasItem, pts: PackedVector2Array, fill: Color, edge := Color(0.025, 0.035, 0.05, 0.9), width := 1.2) -> void:
 	ci.draw_colored_polygon(pts, fill)
@@ -459,6 +461,12 @@ static func _active_icon(ci: CanvasItem, r: Rect2, item: int, col: Color) -> voi
 			ci.draw_colored_polygon(PackedVector2Array([P.call(-0.3, 0.55), P.call(-0.12, -0.55), P.call(0.06, 0.55)]), g)
 			ci.draw_line(P.call(0.12, 0.0), P.call(0.55, 0.0), Color(1, 1, 1, 0.85), lw, true)
 			ci.draw_colored_polygon(PackedVector2Array([P.call(0.4, -0.15), P.call(0.6, 0.0), P.call(0.4, 0.15)]), Color(1, 1, 1, 0.85))
+		15:  # Watchlight: a staff crowned with a watching eye
+			ci.draw_line(P.call(0, 0.62), P.call(0, -0.1), col.darkened(0.35), lw * 1.6, true)
+			ci.draw_line(P.call(-0.22, -0.08), P.call(0.22, -0.08), col.darkened(0.2), lw, true)
+			ci.draw_colored_polygon(PackedVector2Array([P.call(-0.42, -0.42), P.call(0, -0.66), P.call(0.42, -0.42), P.call(0, -0.18)]), g)
+			ci.draw_circle(P.call(0, -0.42), s * 0.13, col.darkened(0.6))
+			ci.draw_circle(P.call(-0.04, -0.46), s * 0.04, Color(1, 1, 1, 0.9))
 		_:  # Hearthward Lantern: a lantern with its flame
 			ci.draw_rect(Rect2(P.call(-0.3, -0.35), Vector2(0.6, 0.8) * s), g)
 			ci.draw_rect(Rect2(P.call(-0.18, -0.22), Vector2(0.36, 0.54) * s), col.darkened(0.5))

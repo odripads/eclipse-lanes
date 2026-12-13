@@ -6,7 +6,9 @@ extends Node3D
 ## every 0.2 s of match time). This node reads it a few times a second into a small LA8
 ## texture and draws one full-screen pass that rebuilds each pixel's ground position from
 ## the depth buffer and darkens it by the fog there, blending from the previous grid to
-## the new one so the fog's edge glides instead of stepping. Enemies in the fog are not
+## the new one so the fog's edge glides instead of stepping. Unseen high ground (the sim's
+## height tiers, `SimBridge.tier_map()`, baked once) is fogged darker still, so a plateau
+## no one of the team stands on reads as a dark rampart from the ground below it. Enemies in the fog are not
 ## drawn at all (F_HIDDEN); the HUD's minimap shades the same texture (`minimap()`).
 ##
 ## Cost: one quad and a few texture taps per pixel on the GPU, and on the CPU a 11 KB
@@ -18,6 +20,10 @@ const PERIOD := 0.2
 ## Fog darkness (alpha) on the 3D view and on the minimap. The 3D pass blends in linear
 ## light before the filmic tonemapper, so 0.8 reads as about half brightness on screen.
 const STRENGTH := 0.8
+## Fog darkness on unseen high ground.
+const STRENGTH_HIGH := 0.92
+## Texels a side of the tier map the pass reads (the sim's 16-unit tier grid).
+const TIER_RES := 300
 const MINIMAP_ALPHA := 0.68
 
 static var current: Fog
@@ -53,6 +59,9 @@ func _ready() -> void:
 	_mat.set_shader_parameter("map_size", Defs.SIZE * Defs.S)
 	_mat.set_shader_parameter("cells", float(_n))
 	_mat.set_shader_parameter("strength", STRENGTH)
+	_mat.set_shader_parameter("strength_high", STRENGTH_HIGH)
+	_mat.set_shader_parameter("tiers", ImageTexture.create_from_image(
+		Image.create_from_data(TIER_RES, TIER_RES, false, Image.FORMAT_L8, SimBridge.tier_map(TIER_RES))))
 	_mat.set_shader_parameter("blend", 1.0)
 	var quad := QuadMesh.new()
 	quad.size = Vector2(2, 2)
@@ -104,6 +113,8 @@ uniform float blend = 1.0;
 uniform float map_size = 96.0;
 uniform float cells = 75.0;
 uniform float strength = 0.8;
+uniform float strength_high = 0.92;
+uniform sampler2D tiers : filter_linear, repeat_disable;
 uniform vec3 tint : source_color = vec3(0.03, 0.05, 0.09);
 
 void vertex() {
@@ -127,8 +138,9 @@ void fragment() {
 	// past the playable square the rim hills take the edge cells' fog
 	vec2 uv = clamp(world.xz / map_size, vec2(0.0), vec2(1.0));
 	float f = mix(fog(fog_old, uv), fog(fog_new, uv), blend);
+	float high = smoothstep(0.72, 0.95, texture(tiers, uv).r);
 	ALBEDO = tint;
-	ALPHA = f * strength;
+	ALPHA = f * mix(strength, strength_high, high);
 }
 """
 	return s

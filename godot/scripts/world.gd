@@ -45,7 +45,9 @@ var _clock := 0.0
 func build() -> void:
 	var t0 := Time.get_ticks_msec()
 	mg = MapGen.new()
-	mg.build(320, 1024)
+	# 640 cells a side: the playable square at 9.4 sim units a cell (cliff faces and ramps
+	# keep their shape), the skirt beyond it coarse (MapGen's warped grid)
+	mg.build(TERRAIN_RES, 1024)
 	origin_m = MapGen.extent_origin() * S
 	size_m = MapGen.extent_size() * S
 	_noise_tex = _noise_texture(256, 0.02, 3, 1)
@@ -311,6 +313,8 @@ func _build_env() -> void:
 ## one mesh, borders shared) so the camera and each shadow cascade draw only what they reach:
 ## one mesh meant all 205k triangles three times a frame.
 const TERRAIN_CHUNKS := 8
+## Terrain grid cells a side (MapGen.build); a multiple of TERRAIN_CHUNKS.
+const TERRAIN_RES := 640
 
 func _build_terrain() -> void:
 	var verts := mg.vertices()
@@ -322,6 +326,7 @@ func _build_terrain() -> void:
 	terrain.name = "Terrain"
 	add_child(terrain)
 	var meshes: Array[ArrayMesh] = []
+	var index_cache := {}
 	for cj in TERRAIN_CHUNKS:
 		var j0 := cj * cells / TERRAIN_CHUNKS
 		var j1 := (cj + 1) * cells / TERRAIN_CHUNKS
@@ -341,7 +346,10 @@ func _build_terrain() -> void:
 			arrays[Mesh.ARRAY_VERTEX] = v
 			arrays[Mesh.ARRAY_NORMAL] = nn
 			arrays[Mesh.ARRAY_TEX_UV] = uu
-			arrays[Mesh.ARRAY_INDEX] = _grid_indices(i1 - i0, j1 - j0)
+			var key := Vector2i(i1 - i0, j1 - j0)
+			if not index_cache.has(key):
+				index_cache[key] = _grid_indices(key.x, key.y)
+			arrays[Mesh.ARRAY_INDEX] = index_cache[key]
 			var mesh := ArrayMesh.new()
 			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 			meshes.append(mesh)
@@ -358,6 +366,13 @@ func _build_terrain() -> void:
 		mat.set_shader_parameter(k + "_tex", _tex("res://assets/textures/%s_albedo.jpg" % file))
 		mat.set_shader_parameter(k + "_nrm", _tex("res://assets/textures/%s_normal.jpg" % file))
 	mat.set_shader_parameter("water_level", MapGen.water_level())
+	var cn := mg.cliff_size()
+	mat.set_shader_parameter("cliff_map", ImageTexture.create_from_image(
+		Image.create_from_data(cn, cn, false, Image.FORMAT_RGBA8, mg.cliff_bytes())))
+	mat.set_shader_parameter("map_m", Defs.SIZE * S)
+	var th := MapGen.tier_heights()
+	mat.set_shader_parameter("tier_low", th[0])
+	mat.set_shader_parameter("tier_high", th[2])
 	terrain_mat = mat
 	for mesh in meshes:
 		var chunk := MeshInstance3D.new()

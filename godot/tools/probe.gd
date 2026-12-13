@@ -42,6 +42,9 @@ extends SceneTree
 ##   fog     the critic's round-3 match (hero 8, seed 7, bots): no enemy level-up, deny,
 ##           creep or summon death or spell effect the player's team couldn't see reaches
 ##           the client; an enemy hero falling in the fog arrives as news only
+##   tiers   the height tiers: Dawn's hero below a jungle ledge doesn't see onto it, does
+##           from on top, and a Watchlight planted below sees up; the 3D ground stands at
+##           each tier's height beside every cliff, and climbs each ramp steadily
 ##   items   the active items' shop rows (shop 12-14) sit in the Armory clear of the console
 ##           and buy one copy each; Z/X/C use them with cooldowns in hero_state(); the
 ##           Gloamwell rises on schedule with public cues and the shrine() state the HUD reads
@@ -83,6 +86,7 @@ func _run() -> void:
 	_freeze()
 	_fog()
 	_items()
+	_tiers()
 	print("PROBE done: %d failed" % fails)
 	quit(1 if fails > 0 else 0)
 
@@ -644,7 +648,7 @@ func _canopy() -> void:
 func _light_world() -> World:
 	var w := World.new()
 	w.mg = MapGen.new()
-	w.mg.build(320, 1024)
+	w.mg.build(World.TERRAIN_RES, 1024)
 	return w
 
 ## The first effect a cast of hero `h`'s `slot` by the player spawns in `batch`
@@ -1439,8 +1443,8 @@ func _fog() -> void:
 
 func _items() -> void:
 	var act := SimBridge.active_items()
-	_check("items", act == PackedInt32Array([12, 13, 14]) and SimBridge.shop().size() == 15,
-		"active items are shop 12-14 of %d: %s" % [SimBridge.shop().size(), act])
+	_check("items", act == PackedInt32Array([12, 13, 14]) and SimBridge.shop().size() == 16 and SimBridge.ward_item() == 15,
+		"active items are shop 12-14 of %d, the Watchlight %d: %s" % [SimBridge.shop().size(), SimBridge.ward_item(), act])
 	# layout: the active rows lie inside the Armory, apart, and above the console
 	var vp := Vector2(1920, 1080)
 	var lay := Hud.shop_rects(vp)
@@ -1455,6 +1459,10 @@ func _items() -> void:
 		if last.size.y > 0.0:
 			ok = ok and not r.intersects(last)
 		last = r
+	# the Watchlight's row sits in its own panel under the Upgrades, clear of the console
+	var wr: Rect2 = lay.get("shop_row%d" % SimBridge.ward_item(), Rect2())
+	var wp: Rect2 = lay.get("shop_wards", Rect2())
+	ok = ok and wp.encloses(wr) and wr.size.y > 20.0 and not wp.intersects(console) and not wp.intersects(lay["upgrade_panel"]) and not wp.intersects(panel)
 	# ...and the panel stops above the gold bag (a click there closes the shop)
 	var bag := Rect2(console.position.x + console.size.x - 222 - 2, console.position.y + 16 - 56, 212, 40)
 	_check("items", ok and not panel.intersects(console) and not panel.intersects(bag),
@@ -1523,3 +1531,125 @@ func _items() -> void:
 			and bool(after.get("active", false)) and int(after["spot"]) == 0 and absf(at - 120.0) < 0.1,
 		"the Gloamwell rises at %.1f s with a public cue (spot %d): before active %s next %.1f s, then active %s at (%.0f, %.0f)" % [
 			at, rose, before["active"], before["next"], after.get("active", false), after.get("x", 0.0), after.get("y", 0.0)])
+
+# ------------------------------------------------------------------ height tiers
+
+func _tiers() -> void:
+	var g := SimBridge.new()
+	g.new_match(0, false, 7)
+	g.test_quiet()
+	g.test_gold(2000)
+	var n := SimBridge.vision_size()
+	var cell := SimBridge.vision_cell()
+	var seen := func(p: Vector2) -> bool:
+		var grid := g.vision_grid()
+		return grid[clampi(int(p.y / cell), 0, n - 1) * n + clampi(int(p.x / cell), 0, n - 1)] != 0
+	# Dawn's structures, to keep the trial clear of their sight
+	var u := g.units()
+	var dawn: Array[Vector2] = []
+	for i in range(10, 24):
+		if int(u[i * Defs.U_STRIDE + Defs.U_TEAM]) == 0:
+			dawn.append(Vector2(u[i * Defs.U_STRIDE + Defs.U_X], u[i * Defs.U_STRIDE + Defs.U_Y]))
+	# a walkable jungle ledge (beyond the top of a ledge ramp, 6-9) out of sight of every
+	# Dawn structure, and the mid ground beyond the ramp's foot
+	var top := Vector2(-1, -1)
+	var below := Vector2(-1, -1)
+	var best := 0.0
+	var rp := MapGen.ramps()
+	for r in range(6, rp.size() / 7):
+		var rtop := Vector2(rp[r * 7], rp[r * 7 + 1])
+		var foot := Vector2(rp[r * 7 + 2], rp[r * 7 + 3])
+		var dir := (rtop - foot).normalized()
+		var p := rtop + dir * 110.0
+		var clear := INF
+		for d in dawn:
+			clear = minf(clear, d.distance_to(p))
+		if clear > best and SimBridge.tier_at(p.x, p.y) == 2:
+			best = clear
+			top = p
+			below = foot - dir * 140.0
+	# what Dawn sees within 900 of its hero, by tier (no other Dawn unit is near)
+	var lit := func(at: Vector2) -> Array:
+		var by := [0, 0, 0]
+		var grid := g.vision_grid()
+		for j in n:
+			for i in n:
+				var c := (Vector2(i, j) + Vector2(0.5, 0.5)) * cell
+				if c.distance_to(at) < 900.0 and grid[j * n + i] != 0:
+					by[SimBridge.tier_at(c.x, c.y)] += 1
+		return by
+	g.test_place(0, below.x, below.y)
+	for t in 8:
+		g.tick()
+	var from_below: Array = lit.call(below)
+	var blind_up: bool = not seen.call(top) and from_below[2] == 0 and from_below[1] > 0
+	g.test_place(0, top.x, top.y)
+	for t in 8:
+		g.tick()
+	var from_top: Array = lit.call(top)
+	var sees_down: bool = seen.call(top) and from_top[2] > 0 and from_top[1] > 0
+	_check("tiers", top.x >= 0 and blind_up and sees_down,
+		"Dawn's hero on mid ground at (%.0f, %.0f) sees river, mid, high cells %s (not the ledge at (%.0f, %.0f) %.0f units off); from the ledge %s (%.0f from Dawn's nearest structure)" % [
+			below.x, below.y, from_below, top.x, top.y, top.distance_to(below), from_top, best])
+	# a Watchlight planted on the mid ground sees up onto the ledge with no one there
+	var f := SimBridge.fountain(0)
+	g.test_place(0, f.x, f.y)
+	var bought := g.buy(SimBridge.ward_item())
+	g.test_place(0, below.x, below.y)
+	var planted := g.plant(below.x, below.y)
+	for t in 30:
+		g.tick()
+	g.test_place(0, f.x, f.y)
+	for t in 8:
+		g.tick()
+	var ward_sees: bool = seen.call(top)
+	_check("tiers", bought and planted and ward_sees,
+		"a Watchlight bought %s and planted %s at (%.0f, %.0f) sees up onto the ledge with the hero home: %s" % [
+			bought, planted, below.x, below.y, ward_sees])
+	# the 3D ground: each tier's height beside every cliff, ramps climbing steadily
+	var mg := MapGen.new()
+	var t0 := Time.get_ticks_msec()
+	mg.build(World.TERRAIN_RES, 1024)
+	var build_ms := Time.get_ticks_msec() - t0
+	var th := MapGen.tier_heights()
+	var pts := MapGen.cliff_edge_points(24.0)
+	var bad := 0
+	var worst := ""
+	var counts := [0, 0, 0]
+	for k in range(0, pts.size(), 3):
+		var tier := int(pts[k + 2])
+		var h := mg.height(pts[k], pts[k + 1])
+		counts[tier] += 1
+		var ok := absf(h - th[tier]) < 0.35 if tier > 0 else (h > th[0] - 0.05 and h < th[0] + 0.62)
+		if not ok:
+			bad += 1
+			if worst == "":
+				worst = "tier %d at (%.0f, %.0f) stands %.2f m" % [tier, pts[k], pts[k + 1], h]
+	_check("tiers", pts.size() > 300 and bad == 0 and counts[0] > 0 and counts[2] > 0,
+		"%d points beside the cliffs (river, mid, high %s) stand at their tier's height %s; %d off %s (MapGen %d ms)" % [
+			pts.size() / 3, counts, th, bad, worst, build_ms])
+	var ramps := MapGen.ramps()
+	var climb_bad := 0
+	var detail := ""
+	for k in range(0, ramps.size(), 7):
+		var rtop := Vector2(ramps[k], ramps[k + 1])
+		var foot := Vector2(ramps[k + 2], ramps[k + 3])
+		var dir := (rtop - foot).normalized()
+		var lo := ramps[k + 5]
+		var hi := ramps[k + 6]
+		var prev := -INF
+		var steady := true
+		var hs: Array = []
+		for s in 25:
+			var p := foot - dir * 30.0 + (rtop + dir * 30.0 - (foot - dir * 30.0)) * (s / 24.0)
+			var h := mg.height(p.x, p.y)
+			hs.append(h)
+			steady = steady and h >= prev - 0.03
+			prev = maxf(prev, h)
+		var ends := absf(hs[0] - lo) < 0.2 and absf(hs[24] - hi) < 0.2
+		if not (steady and ends):
+			climb_bad += 1
+			if detail == "":
+				detail = "ramp %d: %.2f -> %.2f m (tiers %.2f -> %.2f), steady %s" % [k / 7, hs[0], hs[24], lo, hi, steady]
+	_check("tiers", ramps.size() == 70 and climb_bad == 0,
+		"%d ramps climb steadily from their foot to their top's tier height; %d not %s" % [ramps.size() / 7, climb_bad, detail])

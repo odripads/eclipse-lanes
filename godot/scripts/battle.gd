@@ -12,6 +12,10 @@ const SHOP_KEYS := [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6]
 ## Active items, in SimBridge.active_items() order: Clearwater Charm, Wayglass Shard,
 ## Hearthward Lantern.
 const ITEM_KEYS := [KEY_Z, KEY_X, KEY_C]
+## Plants a Watchlight: aim on key down, plant where the cursor is on key up (or click).
+const WARD_KEY := KEY_V
+## The Watchlight's aim colour.
+const WARD_COL := Color8(250, 226, 150)
 ## The Gloamwell's colour, and how many seconds before a rising its spot is marked.
 const SHRINE_COL := Color8(150, 236, 214)
 const SHRINE_WARN := 12.0
@@ -40,6 +44,8 @@ var paused := false
 var shop_open := false
 var scoreboard := false
 var aim_slot := -1
+## V held or pressed: a Watchlight is being aimed (fx.aim shows its range and spot).
+var aim_ward := false
 var attack_armed := false
 var input_enabled := true
 var stats := {}
@@ -329,6 +335,7 @@ func _begin_finale() -> void:
 	_input_before = input_enabled
 	input_enabled = false
 	aim_slot = -1
+	aim_ward = false
 	attack_armed = false
 	select(-1)
 	if shop_open:
@@ -383,8 +390,9 @@ func _unhandled_input(e: InputEvent) -> void:
 			MOUSE_BUTTON_WHEEL_DOWN:
 				rig.wheel(-1.0)
 			MOUSE_BUTTON_RIGHT:
-				if aim_slot >= 0 or attack_armed:
+				if aim_slot >= 0 or attack_armed or aim_ward:
 					aim_slot = -1
+					aim_ward = false
 					attack_armed = false
 				else:
 					command(mb.position, false)
@@ -393,7 +401,9 @@ func _unhandled_input(e: InputEvent) -> void:
 				# after A it attack-moves. Right click gives orders.
 				if mb.shift_pressed:
 					return
-				if aim_slot >= 0:
+				if aim_ward:
+					plant(mb.position)
+				elif aim_slot >= 0:
 					cast(aim_slot, mb.position)
 				elif attack_armed:
 					attack_armed = false
@@ -415,6 +425,8 @@ func _unhandled_input(e: InputEvent) -> void:
 		elif slot >= 0 and slot == aim_slot:
 			# quick cast: the spell goes off where the cursor is when the key comes up
 			cast(slot, get_viewport().get_mouse_position())
+		elif k.physical_keycode == WARD_KEY and aim_ward:
+			plant(get_viewport().get_mouse_position())
 		return
 	if k.echo:
 		return
@@ -424,6 +436,10 @@ func _unhandled_input(e: InputEvent) -> void:
 			learn(slot)
 		else:
 			begin_aim(slot)
+		get_viewport().set_input_as_handled()
+		return
+	if k.physical_keycode == WARD_KEY:
+		begin_ward_aim()
 		get_viewport().set_input_as_handled()
 		return
 	var item_slot := ITEM_KEYS.find(k.physical_keycode)
@@ -445,14 +461,17 @@ func _unhandled_input(e: InputEvent) -> void:
 			if me_alive():
 				attack_armed = true
 				aim_slot = -1
+				aim_ward = false
 		KEY_S:
 			bridge.stop()
 			attack_armed = false
 			aim_slot = -1
+			aim_ward = false
 		KEY_D:
 			bridge.hold()
 			attack_armed = false
 			aim_slot = -1
+			aim_ward = false
 		KEY_H:
 			if me_alive():
 				bridge.walk_home()
@@ -466,8 +485,9 @@ func _unhandled_input(e: InputEvent) -> void:
 		KEY_ESCAPE:
 			if shop_open:
 				toggle_shop()
-			elif aim_slot >= 0 or attack_armed:
+			elif aim_slot >= 0 or attack_armed or aim_ward:
 				aim_slot = -1
+				aim_ward = false
 				attack_armed = false
 			elif selected >= 0:
 				select(-1)
@@ -591,6 +611,7 @@ func protected_text(i: int) -> String:
 
 func begin_aim(slot: int) -> void:
 	attack_armed = false
+	aim_ward = false
 	if aim_kind(slot) == "self":
 		cast(slot, get_viewport().get_mouse_position())
 	else:
@@ -646,8 +667,37 @@ func use_item(slot: int, screen: Vector2) -> void:
 	elif me_alive():
 		hud.toast("%s can't be used while stunned%s" % [item_name, " or rooted" if slot == 1 else ""])
 
+## V down: aim a Watchlight (range ring, spot and walk preview). Without one, say so.
+func begin_ward_aim() -> void:
+	if not me_alive():
+		return
+	var info := bridge.ward_info()
+	if int(info["held"]) <= 0:
+		if audio:
+			audio.ui("error")
+		if int(info["stock"]) > 0:
+			hud.toast("No Watchlight    •    %d g in the Armory (B), %d in stock" % [int(info["price"]), int(info["stock"])])
+		else:
+			hud.toast("No Watchlight    •    The Armory restocks in %d s" % ceili(float(info["restock"])))
+		return
+	attack_armed = false
+	aim_slot = -1
+	aim_ward = true
+
+## Plant a Watchlight at the ground under screen point `screen` (the hero walks into
+## range first).
+func plant(screen: Vector2) -> void:
+	aim_ward = false
+	aim_plan = {}
+	var target := rig.sim_at(screen)
+	if not bridge.plant(target.x, target.y):
+		if audio:
+			audio.ui("error")
+		hud.toast("No Watchlight to plant")
+
 func cast(slot: int, screen: Vector2) -> void:
 	aim_slot = -1
+	aim_ward = false
 	aim_plan = {}
 	var plan := aim_at(slot, screen)
 	var target: Vector2 = plan["at"]
@@ -702,11 +752,14 @@ func buy(slot: int) -> void:
 	if audio:
 		audio.ui("error")
 	var items: PackedInt32Array = stats["items"]
-	var held := 0
-	for n in items:
-		held += n
+	var held := Hud.inventory_slots(items).size()
+	var ward := SimBridge.ward_item()
 	if not bridge.can_shop():
 		hud.toast("Return to base to shop    •    Press H to walk home")
+	elif slot == ward and int(bridge.ward_info()["stock"]) <= 0:
+		hud.toast("No Watchlights in stock    •    One more in %d s" % ceili(float(bridge.ward_info()["restock"])))
+	elif slot == ward and items[ward] >= int(bridge.ward_info()["carry"]):
+		hud.toast("You carry all the Watchlights you can    •    Plant one with V")
 	elif held >= SimBridge.max_items() and int(stats["gold"]) >= bridge.price(slot):
 		hud.toast("All six slots are full    •    Alt + key sells")
 	else:
@@ -731,6 +784,13 @@ func minimap_click(p: Vector2, button: int) -> void:
 
 ## The armed spell's preview: the plan a release at the cursor would follow (aim_at).
 func _update_aim() -> void:
+	if aim_ward and me_alive():
+		var wp := rig.sim_at(get_viewport().get_mouse_position())
+		aim_plan = bridge.ward_plan(wp.x, wp.y)
+		var wv := units.view(0)
+		fx.aim(aim_plan, WARD_COL, wv.global_position if wv else Vector3.INF)
+		return
+	aim_ward = false
 	if aim_slot < 0 or not me_alive():
 		aim_slot = -1 if not me_alive() else aim_slot
 		aim_plan = {}
@@ -743,7 +803,7 @@ func _update_aim() -> void:
 
 func _update_cursor() -> void:
 	var kind := "point"
-	if aim_slot >= 0:
+	if aim_slot >= 0 or aim_ward:
 		kind = "aim"
 	elif attack_armed:
 		kind = "attack"
@@ -825,6 +885,7 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 					if a == 0:
 						hud.on_player_death(bridge.recent_hits())
 						aim_slot = -1
+						aim_ward = false
 						attack_armed = false
 			Defs.Cue.LEARN:
 				if a == 0:
@@ -838,6 +899,15 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 					rig.shake(0.35)
 			Defs.Cue.SHRINE_RISE:
 				hud.alert("The Gloamwell rises in the %s river" % ("north" if x % 2 == 0 else "south"), pos)
+			Defs.Cue.MISS:
+				# an uphill attack missed: "miss" over the target
+				var tv := units.view(x)
+				var at := tv.head() + Vector3(0, 0.3, 0) if tv and tv.alive else world.at(pos.x, pos.y, 2.4)
+				overlay.popup("miss", at, Color(0.92, 0.9, 0.86), 1.05 if a == 0 or x == 0 else 0.85)
+			Defs.Cue.PLANT:
+				if a == 0:
+					var wi := bridge.ward_info()
+					hud.toast("Watchlight planted    •    It sees %d around for %d min" % [int(wi["sight"]), int(float(wi["life"]) / 60.0)])
 			Defs.Cue.SHRINE_CLAIM:
 				var claimed := clampi(x, 0, 1)
 				hud.banner("Gloamwell Claimed", "%s carries its Favor" % Defs.TEAM_NAME[claimed], claimed)
