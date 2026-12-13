@@ -1,0 +1,83 @@
+LOAD BEFORE: 22:20  up 1 day, 11:38, 1 user, load averages: 35.84 135.05 169.91
+Initialize godot-rust (API v4.6.stable.official, runtime v4.8.stable.official, safeguards balanced)
+Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org
+Metal 4.0 - Forward+ - Using Device #0: Apple - Apple M2 (Apple8)
+
+WORLD 2498 ms (forged scenery baked in 1333 ms)
+outline mesh hero0_hero0: 48525 us
+outline mesh hero3_hero3: 6123 us
+outline mesh hero7_hero7: 17667 us
+outline mesh hero6_hero6: 12363 us
+outline mesh hero2_hero2: 9166 us
+outline mesh hero8_hero8: 11416 us
+outline mesh hero9_hero9: 9870 us
+outline mesh hero1_hero1: 8912 us
+outline mesh hero5_hero5: 9543 us
+outline mesh hero4_hero4: 13514 us
+LOAD 3033 ms (pools + warm-up)
+ABLATE base gpu 15.45 ms  draws 751  prims 2103k  (frozen)
+ABLATE trees: 241 chunks, 5418 instances, 3252k tris; shrubs: 16 chunks, 231 instances, 78k tris; rocks: 61 chunks, 327 instances, 65k tris; props: 64 chunks, 1037 instances, 280k tris; grass and flowers: 96 chunks, 11293 instances, 261k tris; shadow proxies: 109 chunks, 4429 instances, 746k tris
+ABLATE terrain (all)                        gpu 14.32 -> 12.42  saves +1.57 ms  dDraws  -26  dPrims   -84k  [+1.34, +1.57, +2.77]
+ABLATE terrain 320x320 (vs 160x160 coarse)  gpu 18.64 -> 18.35  saves +0.25 ms  dDraws   +0  dPrims   -63k  [+0.13, +0.25, +0.47]
+ABLATE terrain in 64 chunks (one mesh)      gpu 22.00 -> 23.02  saves -0.91 ms  dDraws  -23  dPrims  +531k  [-1.41, -0.91, -0.75]
+ABLATE terrain shadow casting               gpu 20.89 -> 21.05  saves -0.06 ms  dDraws  -19  dPrims   -61k  [-0.44, -0.06, +0.03]
+ABLATE terrain shader (plain mat)           gpu 21.21 -> 20.62  saves +0.68 ms  dDraws   +0  dPrims    +0k  [+0.41, +0.68, +0.70]
+ABLATE terrain normal map                   gpu 17.33 -> 16.05  saves +0.67 ms  dDraws   +0  dPrims    +0k  [+0.50, +0.67, +2.66]
+ABLATE terrain dirt/sand/plaza/cliff layers gpu 18.51 -> 17.79  saves +0.73 ms  dDraws   +0  dPrims    +0k  [+0.58, +0.73, +0.87]
+ABLATE terrain diffuse burley (lambert)     gpu 18.68 -> 18.06  saves -0.00 ms  dDraws   +0  dPrims    +0k  [-0.46, -0.00, +2.33]
+ABLATE terrain missing mipmaps (mips+BC)    gpu 21.60 -> 21.25  saves +0.40 ms  dDraws   +0  dPrims    +0k  [+0.01, +0.40, +0.62]
+ABLATE terrain missing mipmaps (mips+aniso) gpu 18.57 -> 17.56  saves +0.56 ms  dDraws   +0  dPrims    +0k  [-0.15, +0.56, +2.62]
+ABLATE terrain texture compression (raw)    gpu 21.02 -> 21.63  saves -0.71 ms  dDraws   +0  dPrims    +0k  [-0.90, -0.71, -0.20]
+ABLATE sun shadows (all)                    gpu 22.02 -> 18.46  saves +3.77 ms  dDraws -252  dPrims -1062k  [+3.06, +3.77, +3.84]
+ABLATE shadow 2 splits (1 split)            gpu 21.38 -> 20.52  saves +0.77 ms  dDraws  -32  dPrims  -156k  [+0.57, +0.77, +1.22]
+ABLATE shadow atlas 2048 (1024)             gpu 21.64 -> 21.46  saves +0.35 ms  dDraws   +0  dPrims    +0k  [-0.53, +0.35, +0.71]
+ABLATE shadow filter SOFT_LOW (HARD)        gpu 16.29 -> 19.84  saves +0.34 ms  dDraws   +0  dPrims    +0k  [-11.44, +0.34, +0.43]
+ABLATE shadow split blending                gpu 18.15 -> 16.63  saves +1.71 ms  dDraws   +0  dPrims    +0k  [+0.74, +1.71, +2.11]
+ABLATE shadow distance 62 m (48 m)          gpu 23.19 -> 22.61  saves +0.69 ms  dDraws  -86  dPrims  -320k  [+0.36, +0.69, +0.70]
+ABLATE shadow distance 62 m (40 m)          gpu 21.96 -> 20.83  saves +1.14 ms  dDraws -125  dPrims  -497k  [+1.08, +1.14, +1.15]
+ABLATE tree shadow casting                  gpu 21.46 -> 20.95  saves +0.59 ms  dDraws  -58  dPrims  -467k  [+0.23, +0.59, +0.68]
+ABLATE shrub shadow casting                 gpu 21.92 -> 21.90  saves +0.10 ms  dDraws  -10  dPrims   -51k  [-0.16, +0.10, +0.12]
+ABLATE rock shadow casting                  gpu 22.22 -> 21.91  saves +0.25 ms  dDraws  -36  dPrims   -48k  [+0.08, +0.25, +0.61]
+ABLATE prop shadow casting                  gpu 22.19 -> 22.21  saves +0.09 ms  dDraws  -45  dPrims  -199k  [-0.40, +0.09, +0.26]
+ABLATE jungle stones shadow casting         gpu 22.59 -> 22.32  saves +0.36 ms  dDraws   -2  dPrims   -11k  [+0.07, +0.36, +0.37]
+ABLATE unit shadow casting (all)            gpu 22.55 -> 21.73  saves +0.85 ms  dDraws  -66  dPrims  -221k  [+0.71, +0.85, +0.88]
+ABLATE creep+neutral shadow casting         gpu 22.49 -> 22.52  saves +0.05 ms  dDraws  -34  dPrims   -65k  [-0.22, +0.05, +0.08]
+ABLATE hero outlines (material_overlay)     gpu 22.62 -> 22.56  saves +0.04 ms  dDraws  -18  dPrims   -76k  [-0.22, +0.04, +0.34]
+ABLATE glow (all)                           gpu 22.86 -> 22.04  saves +0.82 ms  dDraws   +0  dPrims    +0k  [+0.77, +0.82, +0.86]
+ABLATE glow levels 1-4 (1-2 only)           gpu 22.59 -> 22.95  saves -0.36 ms  dDraws   +0  dPrims    +0k  [-0.58, -0.36, -0.14]
+ABLATE ssao (off -> on)                     gpu 22.59 -> 23.08  saves -0.08 ms  dDraws   +0  dPrims    +0k  [-1.56, -0.08, +0.15]
+ABLATE environment fog                      gpu 23.30 -> 22.74  saves +0.61 ms  dDraws   +0  dPrims    +0k  [+0.42, +0.61, +0.64]
+ABLATE color adjustment                     gpu 22.90 -> 22.75  saves +0.36 ms  dDraws   +0  dPrims    +0k  [-0.34, +0.36, +0.42]
+ABLATE debanding                            gpu 22.49 -> 22.77  saves -0.23 ms  dDraws   +0  dPrims    +0k  [-0.42, -0.23, -0.17]
+ABLATE fxaa (off)                           gpu 22.67 -> 22.04  saves +0.68 ms  dDraws   +0  dPrims    +0k  [+0.22, +0.68, +1.01]
+ABLATE fxaa -> msaa 2x                      gpu 22.19 -> 26.06  saves -3.57 ms  dDraws   +0  dPrims    +0k  [-5.61, -3.57, -2.43]
+ABLATE MetalFX upscale (bilinear)           gpu 22.53 -> 21.38  saves +0.98 ms  dDraws   +0  dPrims    +0k  [+0.94, +0.98, +1.52]
+ABLATE 3D scale 0.75 (1.0 native)           gpu 22.89 -> 28.55  saves -5.80 ms  dDraws   +0  dPrims    +0k  [-5.84, -5.80, -5.34]
+ABLATE 3D scale 0.75 (0.65)                 gpu 22.87 -> 19.83  saves +2.88 ms  dDraws   +0  dPrims    +0k  [+2.77, +2.88, +3.49]
+ABLATE trees (all)                          gpu 23.05 -> 19.48  saves +3.74 ms  dDraws  -83  dPrims -1143k  [+3.14, +3.74, +3.84]
+ABLATE tree meshes 740 tris (370 tris)      gpu 23.13 -> 22.08  saves +1.17 ms  dDraws   +0  dPrims  -340k  [+0.75, +1.17, +1.25]
+ABLATE opaque trees (all on fade twin)      gpu 23.00 -> 24.31  saves -1.32 ms  dDraws   +0  dPrims    +0k  [-1.37, -1.32, -1.23]
+ABLATE shrubs                               gpu 22.72 -> 22.67  saves +0.02 ms  dDraws  -16  dPrims   -80k  [-0.12, +0.02, +0.25]
+ABLATE rocks                                gpu 23.02 -> 22.59  saves +0.58 ms  dDraws  -50  dPrims   -70k  [+0.09, +0.58, +0.62]
+ABLATE rock triplanar (1-tap)               gpu 20.30 -> 18.82  saves +0.79 ms  dDraws   +0  dPrims    +0k  [+0.13, +0.79, +3.51]
+ABLATE props                                gpu 23.42 -> 22.88  saves +0.52 ms  dDraws  -65  dPrims  -294k  [+0.40, +0.52, +0.70]
+ABLATE grass and flowers                    gpu 23.52 -> 22.99  saves +0.51 ms  dDraws  -23  dPrims   -62k  [+0.40, +0.51, +0.68]
+ABLATE visibility-range fades (early-Z)     gpu 23.00 -> 23.01  saves +0.03 ms  dDraws   +1  dPrims    +0k  [-0.13, +0.03, +0.06]
+ABLATE units (all)                          gpu 23.00 -> 21.12  saves +1.90 ms  dDraws  -98  dPrims  -325k  [+1.64, +1.90, +2.11]
+ABLATE heroes visible                       gpu 21.22 -> 21.37  saves -0.30 ms  dDraws   +0  dPrims    +0k  [-1.42, -0.30, +1.29]
+ABLATE creeps visible                       gpu 22.78 -> 22.74  saves -0.14 ms  dDraws   +0  dPrims    +0k  [-0.16, -0.14, +0.42]
+ABLATE neutrals+boss visible                gpu 23.34 -> 23.09  saves +0.26 ms  dDraws   +0  dPrims    +0k  [+0.14, +0.26, +0.32]
+ABLATE structures visible                   gpu 23.61 -> 23.27  saves +0.12 ms  dDraws  -10  dPrims   -62k  [+0.06, +0.12, +0.85]
+ABLATE unit ring decals                     gpu 23.68 -> 23.64  saves +0.16 ms  dDraws   +0  dPrims    +0k  [-0.21, +0.16, +0.18]
+ABLATE mesh_lod_threshold 1.0 (4.0)         gpu 23.82 -> 23.78  saves +0.20 ms  dDraws   +0  dPrims   -51k  [-0.41, +0.20, +0.33]
+ABLATE HUD live 3D portrait                 gpu 23.63 -> 23.83  saves -0.09 ms  dDraws   -2  dPrims    -9k  [-0.48, -0.09, -0.02]
+ABLATE fx layer (particles+proj+zones)      gpu 23.97 -> 23.23  saves +0.76 ms  dDraws  -12  dPrims    -1k  [+0.56, +0.76, +0.89]
+ABLATE fountain particles                   gpu 23.19 -> 23.65  saves -0.42 ms  dDraws   +0  dPrims    +0k  [-0.62, -0.42, -0.36]
+ABLATE landmarks (bridges+shrines+wards)    gpu 24.48 -> 23.18  saves +1.42 ms  dDraws  -48  dPrims  -643k  [+0.97, +1.42, +1.51]
+ABLATE water (visible)                      gpu 25.00 -> 24.42  saves +0.52 ms  dDraws   -1  dPrims    +0k  [+0.44, +0.52, +0.76]
+ABLATE water clear -> refracting            gpu 22.20 -> 22.04  saves -0.67 ms  dDraws   +0  dPrims    +0k  [-0.81, -0.67, +1.95]
+ABLATE fog of war pass                      gpu 24.70 -> 24.58  saves +0.12 ms  dDraws   +0  dPrims    +0k  [+0.07, +0.12, +0.16]
+ABLATE fog of war 8-tap (1-tap)             gpu 18.22 -> 16.62  saves -0.04 ms  dDraws   +0  dPrims    +0k  [-0.14, -0.04, +4.98]
+ABLATE health bars (overlay)                gpu 24.06 -> 24.02  saves +0.12 ms  dDraws  -43  dPrims    -1k  [-0.14, +0.12, +0.16]
+ABLATE hud (2D canvas)                      gpu 24.67 -> 23.95  saves +0.67 ms  dDraws -305  dPrims   -10k  [+0.38, +0.67, +1.10]
+LOAD AFTER: 22:24  up 1 day, 11:42, 1 user, load averages: 66.21 91.14 140.18

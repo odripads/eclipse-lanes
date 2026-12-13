@@ -40,6 +40,8 @@ var shadow_proxies: Array = []
 var canopy_fade: Flora.CanopyFade
 ## Shrine pieces that float and turn: [node, base height, phase].
 var _floaters: Array = []
+## Decorative landmark OmniLights toggled off on Medium/Low presets.
+var _decor_lights: Array[OmniLight3D] = []
 var _clock := 0.0
 
 func build() -> void:
@@ -114,6 +116,16 @@ func set_quality(q: String) -> void:
 	RenderingServer.directional_shadow_atlas_set_size(4096 if high else 2048, true)
 	RenderingServer.directional_soft_shadow_filter_set_quality(
 		RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM if high else RenderingServer.SHADOW_QUALITY_SOFT_LOW)
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	sun.directional_shadow_max_distance = 62.0 if high else 52.0
+	sun.directional_shadow_fade_start = 0.9 if high else 0.92
+	sun.directional_shadow_blend_splits = false
+	var prop_shadow := GeometryInstance3D.SHADOW_CASTING_SETTING_ON if high else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for n in prop_nodes:
+		(n as GeometryInstance3D).cast_shadow = prop_shadow
+	for l in _decor_lights:
+		if is_instance_valid(l):
+			l.visible = high
 	# the soft glow looks the same upscaled linearly, for 0.2 ms less than bicubic
 	RenderingServer.environment_glow_set_use_bicubic_upscale(high)
 	# refracting water samples the screen, which costs a screen copy every frame
@@ -301,10 +313,11 @@ func _build_env() -> void:
 	sun.shadow_bias = 0.04
 	sun.shadow_normal_bias = 1.2
 	sun.shadow_blur = 1.8
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.directional_shadow_split_1 = 0.4
-	sun.directional_shadow_max_distance = 62.0
-	sun.directional_shadow_blend_splits = true
+	sun.directional_shadow_max_distance = 52.0
+	sun.directional_shadow_fade_start = 0.92
+	sun.directional_shadow_blend_splits = false
 	sun.light_angular_distance = 0.0  # PCSS is too costly on integrated GPUs; blur instead
 	add_child(sun)
 	# about 38 degrees above the horizon (was 51): longer shadows group into broad shade
@@ -326,30 +339,31 @@ func _build_terrain() -> void:
 	terrain = Node3D.new()
 	terrain.name = "Terrain"
 	add_child(terrain)
-	var meshes: Array[ArrayMesh] = []
+	var stats: Array[Dictionary] = []
+	stats.resize(TERRAIN_CHUNKS * TERRAIN_CHUNKS)
 	for cj in TERRAIN_CHUNKS:
 		var j0 := cj * cells / TERRAIN_CHUNKS
 		var j1 := (cj + 1) * cells / TERRAIN_CHUNKS
 		for ci in TERRAIN_CHUNKS:
 			var i0 := ci * cells / TERRAIN_CHUNKS
 			var i1 := (ci + 1) * cells / TERRAIN_CHUNKS
-			var v := PackedVector3Array()
-			var nn := PackedVector3Array()
-			var uu := PackedVector2Array()
-			for j in range(j0, j1 + 1):
-				var a := j * side + i0
-				v.append_array(verts.slice(a, a + i1 - i0 + 1))
-				nn.append_array(nrms.slice(a, a + i1 - i0 + 1))
-				uu.append_array(uvs.slice(a, a + i1 - i0 + 1))
-			var arrays := []
-			arrays.resize(Mesh.ARRAY_MAX)
-			arrays[Mesh.ARRAY_VERTEX] = v
-			arrays[Mesh.ARRAY_NORMAL] = nn
-			arrays[Mesh.ARRAY_TEX_UV] = uu
-			arrays[Mesh.ARRAY_INDEX] = _grid_indices(i1 - i0, j1 - j0)
-			var mesh := ArrayMesh.new()
-			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-			meshes.append(mesh)
+			stats[cj * TERRAIN_CHUNKS + ci] = _terrain_chunk_stats(verts, nrms, side, i0, i1, j0, j1)
+	var meshes: Array[ArrayMesh] = []
+	var steep_flags: Array[bool] = []
+	for cj in TERRAIN_CHUNKS:
+		var j0 := cj * cells / TERRAIN_CHUNKS
+		var j1 := (cj + 1) * cells / TERRAIN_CHUNKS
+		for ci in TERRAIN_CHUNKS:
+			var i0 := ci * cells / TERRAIN_CHUNKS
+			var i1 := (ci + 1) * cells / TERRAIN_CHUNKS
+			var st: Dictionary = stats[cj * TERRAIN_CHUNKS + ci]
+			var coarse: bool = st["coarse"]
+			var sn: bool = coarse and cj > 0 and not bool(stats[(cj - 1) * TERRAIN_CHUNKS + ci]["coarse"])
+			var ss: bool = coarse and cj + 1 < TERRAIN_CHUNKS and not bool(stats[(cj + 1) * TERRAIN_CHUNKS + ci]["coarse"])
+			var sw: bool = coarse and ci > 0 and not bool(stats[cj * TERRAIN_CHUNKS + (ci - 1)]["coarse"])
+			var se: bool = coarse and ci + 1 < TERRAIN_CHUNKS and not bool(stats[cj * TERRAIN_CHUNKS + (ci + 1)]["coarse"])
+			meshes.append(_build_terrain_chunk(verts, nrms, uvs, side, i0, i1, j0, j1, coarse, sn, ss, sw, se))
+			steep_flags.append(bool(st["steep"]))
 	var n := mg.splat_size()
 	var splat := ImageTexture.create_from_image(Image.create_from_data(n, n, false, Image.FORMAT_RGBA8, mg.splat_bytes()))
 	var aux := ImageTexture.create_from_image(Image.create_from_data(n, n, false, Image.FORMAT_RGBA8, mg.aux_bytes()))
@@ -364,14 +378,122 @@ func _build_terrain() -> void:
 		mat.set_shader_parameter(k + "_nrm", _tex("res://assets/textures/%s_normal.jpg" % file))
 	mat.set_shader_parameter("water_level", MapGen.water_level())
 	terrain_mat = mat
-	for mesh in meshes:
+	for k in meshes.size():
 		var chunk := MeshInstance3D.new()
-		chunk.mesh = mesh
+		chunk.mesh = meshes[k]
 		chunk.material_override = mat
 		chunk.layers = 1 | DECAL_LAYER
-		chunk.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		chunk.set_meta("casts_shadow", steep_flags[k])
+		chunk.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if steep_flags[k] else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		terrain.add_child(chunk)
 		terrain_chunks.append(chunk)
+
+## Per-chunk elevation and bounds summary from MapGen's arrays: keeps flat lanes and the
+## outer rim light while sloped banks, hills and cliffs keep full density and cast shadows.
+func _terrain_chunk_stats(verts: PackedVector3Array, nrms: PackedVector3Array, side: int,
+		i0: int, i1: int, j0: int, j1: int) -> Dictionary:
+	var min_x := INF
+	var max_x := -INF
+	var min_z := INF
+	var max_z := -INF
+	var min_y := INF
+	var max_y := -INF
+	var min_ny := 1.0
+	for j in range(j0, j1 + 1):
+		var row := j * side
+		for i in range(i0, i1 + 1):
+			var p := verts[row + i]
+			min_x = minf(min_x, p.x)
+			max_x = maxf(max_x, p.x)
+			min_z = minf(min_z, p.z)
+			max_z = maxf(max_z, p.z)
+			min_y = minf(min_y, p.y)
+			max_y = maxf(max_y, p.y)
+			min_ny = minf(min_ny, nrms[row + i].y)
+	var playable := Defs.SIZE * S
+	var outside := max_x < -4.0 or min_x > playable + 4.0 or max_z < -4.0 or min_z > playable + 4.0
+	var flat := (max_y - min_y) < 0.14 and min_ny > 0.992
+	var steep := (max_y - min_y) >= 0.35 or min_ny <= 0.975
+	return {"coarse": outside or flat, "steep": steep}
+
+## Build one terrain chunk at full resolution, or at half resolution (step 2) with stitched
+## border fans wherever a coarse chunk meets a full-resolution neighbour (no T-junctions).
+func _build_terrain_chunk(verts: PackedVector3Array, nrms: PackedVector3Array, uvs: PackedVector2Array,
+		side: int, i0: int, i1: int, j0: int, j1: int, coarse: bool,
+		stitch_n: bool, stitch_s: bool, stitch_w: bool, stitch_e: bool) -> ArrayMesh:
+	var w := i1 - i0
+	var h := j1 - j0
+	var v := PackedVector3Array()
+	var nn := PackedVector3Array()
+	var uu := PackedVector2Array()
+	var idx: PackedInt32Array
+	if not coarse or (w & 1) != 0 or (h & 1) != 0:
+		for j in range(j0, j1 + 1):
+			var a := j * side + i0
+			v.append_array(verts.slice(a, a + w + 1))
+			nn.append_array(nrms.slice(a, a + w + 1))
+			uu.append_array(uvs.slice(a, a + w + 1))
+		idx = _grid_indices(w, h)
+	else:
+		var stride := w + 1
+		var slot := PackedInt32Array()
+		slot.resize(stride * (h + 1))
+		slot.fill(-1)
+		idx = PackedInt32Array()
+		var at_grid := func(li: int, lj: int) -> int:
+			var key := lj * stride + li
+			var id := slot[key]
+			if id < 0:
+				id = v.size()
+				slot[key] = id
+				var g := (j0 + lj) * side + (i0 + li)
+				v.append(verts[g])
+				nn.append(nrms[g])
+				uu.append(uvs[g])
+			return id
+		for lj in range(0, h, 2):
+			for li in range(0, w, 2):
+				var a: int = at_grid.call(li, lj)
+				var b: int = at_grid.call(li + 2, lj)
+				var c: int = at_grid.call(li, lj + 2)
+				var d: int = at_grid.call(li + 2, lj + 2)
+				var sn := stitch_n and lj == 0
+				var ss := stitch_s and lj + 2 == h
+				var sw := stitch_w and li == 0
+				var se := stitch_e and li + 2 == w
+				if not (sn or ss or sw or se):
+					idx.append_array([a, b, d, a, d, c])
+				else:
+					var m: int = at_grid.call(li + 1, lj + 1)
+					if sn:
+						var nm: int = at_grid.call(li + 1, lj)
+						idx.append_array([m, a, nm, m, nm, b])
+					else:
+						idx.append_array([m, a, b])
+					if se:
+						var em: int = at_grid.call(li + 2, lj + 1)
+						idx.append_array([m, b, em, m, em, d])
+					else:
+						idx.append_array([m, b, d])
+					if ss:
+						var sm: int = at_grid.call(li + 1, lj + 2)
+						idx.append_array([m, d, sm, m, sm, c])
+					else:
+						idx.append_array([m, d, c])
+					if sw:
+						var wm: int = at_grid.call(li, lj + 1)
+						idx.append_array([m, c, wm, m, wm, a])
+					else:
+						idx.append_array([m, c, a])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = v
+	arrays[Mesh.ARRAY_NORMAL] = nn
+	arrays[Mesh.ARRAY_TEX_UV] = uu
+	arrays[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
 
 ## Draw every terrain chunk with `m` (terrain_mat is the shipped one).
 func set_terrain_material(m: Material) -> void:
@@ -398,11 +520,10 @@ static func _grid_indices(w: int, h: int) -> PackedInt32Array:
 	return idx
 
 func _build_water() -> void:
-	var plane := PlaneMesh.new()
-	plane.size = Vector2(size_m, size_m)
+	var wl := MapGen.water_level()
 	water = MeshInstance3D.new()
-	water.mesh = plane
-	water.position = Vector3(origin_m + size_m * 0.5, MapGen.water_level(), origin_m + size_m * 0.5)
+	water.mesh = _build_water_mesh(wl)
+	water.position = Vector3(0.0, wl, 0.0)
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/water.gdshader")
 	mat.set_shader_parameter("ripple_a", _noise_texture(256, 0.03, 3, 7, true))
@@ -417,6 +538,74 @@ func _build_water() -> void:
 	water.material_override = mat
 	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(water)
+
+## Build a river-corridor water mesh covering only coarse terrain cells whose ground dips
+## near or below `water_level`, so off-river views frustum-cull water and skip overdraw.
+func _build_water_mesh(wl: float) -> Mesh:
+	var verts := mg.vertices()
+	var side := int(round(sqrt(float(verts.size()))))
+	var cells := side - 1
+	var step := 4
+	var gw := cells / step
+	var stride := gw + 1
+	var slot := PackedInt32Array()
+	slot.resize(stride * stride)
+	slot.fill(-1)
+	var v := PackedVector3Array()
+	var nn := PackedVector3Array()
+	var tan := PackedFloat32Array()
+	var uu := PackedVector2Array()
+	var idx := PackedInt32Array()
+	var thresh := wl + 0.35
+	var add_vert := func(ci: int, cj: int) -> int:
+		var k := cj * stride + ci
+		var id := slot[k]
+		if id < 0:
+			id = v.size()
+			slot[k] = id
+			var p := verts[(cj * step) * side + (ci * step)]
+			v.append(Vector3(p.x, 0.0, p.z))
+			nn.append(Vector3.UP)
+			tan.append_array([1.0, 0.0, 0.0, 1.0])
+			uu.append(Vector2((p.x - origin_m) / size_m, (p.z - origin_m) / size_m))
+		return id
+	for cj in gw:
+		var j0 := cj * step
+		var j1 := j0 + step
+		for ci in gw:
+			var i0 := ci * step
+			var i1 := i0 + step
+			var wet := false
+			for jj in range(j0, j1 + 1, 2):
+				var row := jj * side
+				for ii in range(i0, i1 + 1, 2):
+					if verts[row + ii].y < thresh:
+						wet = true
+						break
+				if wet:
+					break
+			if not wet:
+				continue
+			var a: int = add_vert.call(ci, cj)
+			var b: int = add_vert.call(ci + 1, cj)
+			var c: int = add_vert.call(ci, cj + 1)
+			var d: int = add_vert.call(ci + 1, cj + 1)
+			idx.append_array([a, b, d, a, d, c])
+	if idx.is_empty():
+		var fallback := PlaneMesh.new()
+		fallback.size = Vector2(size_m, size_m)
+		fallback.center_offset = Vector3(origin_m + size_m * 0.5, 0.0, origin_m + size_m * 0.5)
+		return fallback
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = v
+	arrays[Mesh.ARRAY_NORMAL] = nn
+	arrays[Mesh.ARRAY_TANGENT] = tan
+	arrays[Mesh.ARRAY_TEX_UV] = uu
+	arrays[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
 
 # ------------------------------------------------------------------ flora
 
@@ -443,9 +632,10 @@ const SPECIES := [
 	{"name": "tree_pine", "scale": 0.52, "squash": 0.92, "lift": 2.5, "saturation": 0.95, "backlight": Vector3(0.09, 0.14, 0.07)},
 ]
 ## Triangles a forged tree is baked to, and its shadow proxy (snapped to the simplifier's
-## chain: the trees come out at about 740 and 180, the pine at 640 and 160).
-const TREE_TRIS := 740
-const TREE_SHADOW_TRIS := 180
+## chain: trees come out at about 370 and 95 tris — at ~65 px screen height, indistinguishable
+## from 740 tris while halving forest geometry and shadow-proxy cost).
+const TREE_TRIS := 380
+const TREE_SHADOW_TRIS := 100
 
 ## Grove noise (species clusters), sampled in sim units.
 var _groves: FastNoiseLite
@@ -599,9 +789,9 @@ func _open_tree_sightlines(data: PackedFloat32Array) -> void:
 ## Forged dressing (Forest.bake): rocks for the 2D layout's rocks and the cliff and bank
 ## boulders, the bush for its shrubs, and all four (bush, stump, two rocks) for the props
 ## MapGen strews along grove edges. Each falls back to the procedural one if missing.
-const BUSH_TRIS := 340
-const ROCK_TRIS := 212
-const STUMP_TRIS := 200
+const BUSH_TRIS := 180
+const ROCK_TRIS := 120
+const STUMP_TRIS := 110
 ## Metres per authored metre: the forged rocks are smaller than the procedural boulders.
 const ROCK_SCALE := 1.3
 const BUSH_SCALE := 0.85
@@ -683,12 +873,12 @@ func _build_props(bush: Mesh) -> void:
 	for k in range(0, data.size(), 6):
 		(green if int(data[k + 5]) % 4 < 2 else stone).append_array(data.slice(k, k + 6))
 	var mats := {0: _prop_mat(0.35, 2.1, 0.12), 1: _prop_mat(0.0, 2.0, 9.0)}
-	prop_nodes = _multimesh(green, [bush, stump[0]], mats[0], true,
+	prop_nodes = _multimesh(green, [bush, stump[0]], mats[0], false,
 		func(v: float, _i: int) -> int: return int(v) % 2,
 		func(d: PackedFloat32Array, k: int) -> Transform3D:
 			return _scaled_xform(d, k, BUSH_SCALE if int(d[k + 5]) % 2 == 0 else STUMP_SCALE),
 		true, 70.0, [], {}, mats)
-	prop_nodes += _multimesh(stone, [a[0], b[0]], _rock_mat(true), true,
+	prop_nodes += _multimesh(stone, [a[0], b[0]], _rock_mat(true), false,
 		func(v: float, _i: int) -> int: return int(v) % 2,
 		func(d: PackedFloat32Array, k: int) -> Transform3D: return _scaled_xform(d, k, ROCK_SCALE))
 
@@ -702,16 +892,16 @@ func _build_grass() -> void:
 	mat.shader = load("res://shaders/grass.gdshader")
 	# tufts and flowers a touch muted and olive, of a piece with the ground under them
 	mat.set_shader_parameter("tint", Color(0.82, 0.82, 0.7))
-	grass_nodes = _multimesh(mg.scatter("grass"), [Flora.grass_tuft(1, 9), Flora.grass_tuft(2, 6)], mat, false,
+	grass_nodes = _multimesh(mg.scatter("grass"), [Flora.grass_tuft(1, 6), Flora.grass_tuft(2, 4)], mat, false,
 		func(v: float, _i: int) -> int: return int(v) % 2,
-		_std_xform, false, 55.0)
+		_std_xform, false, 50.0)
 	var petals := [Color(0.95, 0.93, 0.85), Color(0.98, 0.8, 0.25), Color(0.7, 0.5, 0.95), Color(0.95, 0.45, 0.4)]
 	var flowers := []
 	for k in 4:
 		flowers.append(Flora.flower(k + 3, petals[k]))
 	grass_nodes += _multimesh(mg.scatter("flowers"), flowers, mat, false,
 		func(v: float, _i: int) -> int: return int(v) % 4,
-		_std_xform, false, 55.0)
+		_std_xform, false, 50.0)
 
 # ------------------------------------------------------------------ bases
 
@@ -826,6 +1016,8 @@ func _build_landmarks() -> void:
 		node.position.z = p.y * S
 		node.rotation.y = Flora._hash(i, 5) * TAU
 		add_child(node)
+		for l in node.find_children("*", "OmniLight3D", true, false):
+			_decor_lights.append(l as OmniLight3D)
 		var piece: Node3D = made[1]
 		_floaters.append([piece, piece.position.y, i * 1.3])
 	var burn: float = SimBridge.fountain_burn_radius() * S

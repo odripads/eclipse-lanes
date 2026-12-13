@@ -49,6 +49,9 @@ var _creep_box: Array[Rect2] = []
 var _creep_order := PackedInt32Array()
 ## The HUD's follow-hero button shows this frame (bars keep below it).
 var _follow_shown := false
+## Reused polygon buffers for hostile hex frames (zero per-bar allocations).
+var _hex_fill := PackedVector2Array()
+var _hex_line := PackedVector2Array()
 
 ## Disable and mark tags, most important first; drawn in a pill on the frame's top edge.
 const TAGS := ["STUNNED", "SILENCED", "ROOTED", "BOUND", "HIDDEN"]
@@ -69,6 +72,8 @@ func setup(b: Battle) -> void:
 	_hero_rect.resize(10)
 	_hero_box.resize(10)
 	_creep_box.resize(160)
+	_hex_fill.resize(6)
+	_hex_line.resize(7)
 
 func popup(text: String, at: Vector3, color: Color, scale := 1.0) -> void:
 	if _pop_text.size() >= 24:
@@ -182,7 +187,8 @@ func _draw_bars() -> void:
 			_hero_i.append(i)
 			_hero_anchor.append(p)
 			_hero_tag.append(_tag_of(int(cur[b + Defs.U_FLAGS])))
-			_hero_chan.append(hero_strips(i).size())
+			var nstrips := (1 if cur[b + Defs.U_CHAN] > 0.0 else 0) + (1 if cur[b + Defs.U_SHIELD] > 0.0 else 0) + (1 if pin_frac(i) > 0.0 else 0)
+			_hero_chan.append(nstrips)
 	_layout_heroes(z, vp)
 	# leaders first, so no line crosses another hero's frame
 	for k in _hero_i.size():
@@ -510,21 +516,22 @@ func _hero_bar(i: int, r: Rect2, tag: int, me_team: int, dt: float) -> void:
 	# strips under the frame, one each: the channel draining (gold), the shield (its
 	# share of max health, so it shows at full health too) and the Stoneweight count
 	# filling towards the pin (stone, flashing in its last third)
-	var y := r.end.y + 1.0
-	for strip in hero_strips(i):
-		var cr := Rect2(r.position.x + 2.0, y, r.size.x - 4.0, 3.0)
-		canvas.draw_rect(cr.grow(1.0), Color(0, 0, 0, 0.85))
-		match strip:
-			"channel":
-				Ui.bar(canvas, cr, clampf(cur[b + Defs.U_CHAN] / 3.05, 0.0, 1.0), Defs.GOLD)
-			"shield":
-				var sw := maxf(6.0, cr.size.x * clampf(cur[b + Defs.U_SHIELD] / mhp, 0.0, 1.0))
-				canvas.draw_rect(Rect2(cr.position, Vector2(sw, cr.size.y)), SHIELD_C)
-			"pin":
-				var pf := pin_frac(i)
-				var flash := pf > 0.66 and int(Time.get_ticks_msec() / 120) % 2 == 0
-				Ui.bar(canvas, cr, pf, Defs.STONE_C.lightened(0.35 if flash else 0.0))
-		y += CHAN_H
+	if cur[b + Defs.U_CHAN] > 0.0 or cur[b + Defs.U_SHIELD] > 0.0 or pin_frac(i) > 0.0:
+		var y := r.end.y + 1.0
+		for strip in hero_strips(i):
+			var cr := Rect2(r.position.x + 2.0, y, r.size.x - 4.0, 3.0)
+			canvas.draw_rect(cr.grow(1.0), Color(0, 0, 0, 0.85))
+			match strip:
+				"channel":
+					Ui.bar(canvas, cr, clampf(cur[b + Defs.U_CHAN] / 3.05, 0.0, 1.0), Defs.GOLD)
+				"shield":
+					var sw := maxf(6.0, cr.size.x * clampf(cur[b + Defs.U_SHIELD] / mhp, 0.0, 1.0))
+					canvas.draw_rect(Rect2(cr.position, Vector2(sw, cr.size.y)), SHIELD_C)
+				"pin":
+					var pf := pin_frac(i)
+					var flash := pf > 0.66 and int(Time.get_ticks_msec() / 120) % 2 == 0
+					Ui.bar(canvas, cr, pf, Defs.STONE_C.lightened(0.35 if flash else 0.0))
+			y += CHAN_H
 
 const SHIELD_C := Color(0.75, 0.9, 1.0, 0.95)
 
@@ -560,12 +567,18 @@ func bind_steps(i: int) -> int:
 ## outlined when `edge` is not transparent.
 func _frame(r: Rect2, cap: float, fill: Color, edge: Color, width: float) -> void:
 	var m := r.position.y + r.size.y * 0.5
-	var pts := PackedVector2Array([r.position, Vector2(r.end.x, r.position.y), Vector2(r.end.x + cap, m),
-		r.end, Vector2(r.position.x, r.end.y), Vector2(r.position.x - cap, m)])
-	canvas.draw_colored_polygon(pts, fill)
+	_hex_fill[0] = r.position
+	_hex_fill[1] = Vector2(r.end.x, r.position.y)
+	_hex_fill[2] = Vector2(r.end.x + cap, m)
+	_hex_fill[3] = r.end
+	_hex_fill[4] = Vector2(r.position.x, r.end.y)
+	_hex_fill[5] = Vector2(r.position.x - cap, m)
+	canvas.draw_colored_polygon(_hex_fill, fill)
 	if edge.a > 0.0:
-		pts.append(pts[0])
-		canvas.draw_polyline(pts, edge, width)
+		for k in 6:
+			_hex_line[k] = _hex_fill[k]
+		_hex_line[6] = _hex_fill[0]
+		canvas.draw_polyline(_hex_line, edge, width)
 
 ## Gold and deny popups rise and fade; the pop-in scales by transform at one font size.
 func _draw_popups(cam: Camera3D) -> void:

@@ -128,13 +128,16 @@ static func panel(ci: CanvasItem, r: Rect2, fill := INK, border := GOLD, radius 
 	ci.draw_style_box(sb, r)
 	if r.size.x < 8.0 or r.size.y < 8.0:
 		return
-	var mk := [r, fill, border, radius, width]
-	var carve: Batch = _panel_metal.get(mk)
-	if carve == null:
+	var mk := hash(r) ^ (hash(fill) * 31) ^ (hash(border) * 131) ^ (radius << 4) ^ (width << 12)
+	var entry = _panel_metal.get(mk)
+	var carve: Batch
+	if entry != null and entry[1] == r and entry[2] == fill and entry[3] == border and entry[4] == radius and entry[5] == width:
+		carve = entry[0]
+	else:
 		carve = _carve_panel(r, fill, border, radius, width)
 		if _panel_metal.size() > 512:
 			_panel_metal.clear()
-		_panel_metal[mk] = carve
+		_panel_metal[mk] = [carve, r, fill, border, radius, width]
 	carve.draw(ci)
 
 ## A panel's carving: the fill's sheen-to-shade, the outer hairline and the bevel.
@@ -177,13 +180,16 @@ static func _metal(border: Color) -> Color:
 ## corner brackets with a stud at each corner and a small crest at the top of wide frames.
 static func frame(ci: CanvasItem, r: Rect2, fill := INK) -> void:
 	panel(ci, r, fill, _frame_border, 6, 3)
-	var mk := [r, fill]
-	var metal: Batch = _frame_metal.get(mk)
-	if metal == null:
+	var mk := hash(r) ^ (hash(fill) * 31)
+	var entry = _frame_metal.get(mk)
+	var metal: Batch
+	if entry != null and entry[1] == r and entry[2] == fill:
+		metal = entry[0]
+	else:
 		metal = _carve_frame(r, fill)
 		if _frame_metal.size() > 64:
 			_frame_metal.clear()
-		_frame_metal[mk] = metal
+		_frame_metal[mk] = [metal, r, fill]
 	metal.draw(ci)
 
 ## A frame's metalwork, in paint order: the carved channel, then per corner a bronze

@@ -603,11 +603,19 @@ func _fps() -> void:
 	if args.has("follow"):
 		_advance(b, int(30 * float(args.get("at", "90"))))
 		b.rig.follow = true
+	elif String(args.get("scene", "")) == "teamfight":
+		if _until(b, func(bb): return not _heroes_fighting(bb).is_empty(), 1500.0, 10):
+			var g := _heroes_fighting(b)
+			var c := Vector2.ZERO
+			for i in g:
+				c += _pos(b, i)
+			b.rig.follow = false
+			_look(b, c / g.size(), 1.0)
 	else:
 		_advance(b, 30 * 62)
 		b.rig.follow = false
 		_look(b, _hotspot(b), 1.0)
-	await _wait(2.0)
+	await _wait(1.5)
 	var size := get_viewport().get_texture().get_size()
 	if args.has("ablate"):
 		await _ablate(b)
@@ -632,15 +640,27 @@ func _fps() -> void:
 func _ablate(b: Battle) -> void:
 	var w: World = main.world
 	var e: Environment = w.env.environment
-	var vp_rid := get_viewport().get_viewport_rid()
-	var gpu := func() -> float:
-		await _wait(1.5)
-		var acc := 0.0
-		for k in 20:
+	var vp := get_viewport()
+	var vp_rid := vp.get_viewport_rid()
+	if args.has("freeze"):
+		b.time_scale = 0.0
+		await _frames(6)
+	var sample_n := maxi(5, int(args.get("samples", "21")))
+	var settle_n := maxi(3, int(args.get("settle", "10")))
+	# Measure median GPU ms over `sample_n` frames after `settle_n` frames, plus draws/prims.
+	var measure := func() -> Array:
+		for _s in settle_n:
 			await get_tree().process_frame
-			acc += RenderingServer.viewport_get_measured_render_time_gpu(vp_rid)
-		return acc / 20.0
-	var msaa := get_viewport().msaa_3d
+		var vals := PackedFloat32Array()
+		vals.resize(sample_n)
+		for k in sample_n:
+			await get_tree().process_frame
+			vals[k] = RenderingServer.viewport_get_measured_render_time_gpu(vp_rid)
+		vals.sort()
+		return [vals[sample_n / 2],
+			int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
+			int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME) / 1000)]
+	var msaa := vp.msaa_3d
 	# the framing before round 1 (vertical FOV 40, 26 m back), at the same focus and pitch
 	var old_cam := Camera3D.new()
 	b.add_child(old_cam)
@@ -652,11 +672,12 @@ func _ablate(b: Battle) -> void:
 	var pitch := CameraRig.pitch_at(b.rig.zoom)
 	old_cam.global_transform = Transform3D(Basis(), foc + Vector3(0, sin(pitch), cos(pitch)) * 26.0 * b.rig.zoom).looking_at(foc, Vector3.UP)
 	b.rig.cam.make_current()
-	print("ABLATE base gpu %.2f ms" % await gpu.call())
+	var base_m: Array = await measure.call()
+	print("ABLATE base gpu %.2f ms  draws %d  prims %dk  (%s)" % [base_m[0], base_m[1], base_m[2],
+		"frozen" if args.has("freeze") else "live"])
 	var groups := {}
 	for c in w.get_children():
 		if c is MultiMeshInstance3D:
-			var mesh_name := str((c as MultiMeshInstance3D).multimesh.mesh.get_rid())
 			var key := "mm_%d_tris" % (c as MultiMeshInstance3D).multimesh.mesh.get_faces().size()
 			if not groups.has(key):
 				groups[key] = []
@@ -673,16 +694,91 @@ func _ablate(b: Battle) -> void:
 		count.call(w.shadow_proxies)])
 	# a shadow-only proxy stops casting by hiding (cast_shadow OFF would draw it in the main pass)
 	var casting := func(list: Array, on: bool) -> void:
-		for c: GeometryInstance3D in list:
-			if not c.has_meta("cast"):
-				c.set_meta("cast", c.cast_shadow)
-			if c.get_meta("cast") == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
-				c.visible = on
+		for c in list:
+			if not is_instance_valid(c):
+				continue
+			var g := c as GeometryInstance3D
+			if not g.has_meta("cast"):
+				g.set_meta("cast", g.cast_shadow)
+			if g.get_meta("cast") == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
+				g.visible = on
 			else:
-				c.cast_shadow = c.get_meta("cast") if on else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				g.cast_shadow = g.get_meta("cast") if on else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var showing := func(list: Array, on: bool) -> void:
-		for c: Node3D in list:
-			c.visible = on
+		for c in list:
+			if is_instance_valid(c):
+				(c as Node3D).visible = on
+	var unit_views_of := func(kinds: Array) -> Array:
+		var out := []
+		for v in b.units.views.values():
+			if is_instance_valid(v) and (v as UnitView).kind in kinds:
+				out.append(v)
+		return out
+	var unit_meshes_of := func(kinds: Array) -> Array:
+		var out := []
+		for v: UnitView in unit_views_of.call(kinds):
+			for mi in v.model.find_children("*", "GeometryInstance3D", true, false):
+				out.append(mi)
+		return out
+	var unit_models_of := func(kinds: Array) -> Array:
+		var out := []
+		for v: UnitView in unit_views_of.call(kinds):
+			if v.model != null:
+				out.append(v.model)
+		return out
+	var fx_decals := []
+	var fx_lights := []
+	var fx_particles := []
+	for c in b.fx.find_children("*", "", true, false):
+		if c is Decal:
+			fx_decals.append(c)
+		elif c is OmniLight3D:
+			fx_lights.append(c)
+		elif c is GPUParticles3D:
+			fx_particles.append(c)
+	var world_lights := []
+	for c in w.find_children("*", "OmniLight3D", true, false):
+		world_lights.append(c)
+	for v: UnitView in b.units.views.values():
+		if is_instance_valid(v):
+			for c in v.find_children("*", "OmniLight3D", true, false):
+				world_lights.append(c)
+	var foliage_orig_mats := []
+	var foliage_lite_sh := Shader.new()
+	var fol_sh: Shader = load("res://shaders/foliage.gdshader")
+	var fol_inc: String = FileAccess.get_file_as_string("res://shaders/foliage.gdshaderinc")
+	var fol_lite_code := "shader_type spatial;\nrender_mode blend_mix, depth_draw_opaque, cull_back, diffuse_lambert_wrap, specular_disabled;\n" + fol_inc
+	fol_lite_code = fol_lite_code.replace(
+		"vec3 face = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)));\n\tif (dot(face, VERTEX) > 0.0) {\n\t\tface = -face;\n\t}\n\tNORMAL = normalize(mix(NORMAL, normalize(normalize(NORMAL) * 0.75 + face * 0.25), 1.0 - COLOR.a));",
+		"")
+	fol_lite_code = fol_lite_code.replace(
+		"float leaf = texture(leaf_noise, lpos.xz * 0.35 + lpos.y * 0.21).r;",
+		"float leaf = 0.5;")
+	foliage_lite_sh.code = fol_lite_code
+	var foliage_lite_cache := {}
+	for c: MultiMeshInstance3D in w.tree_nodes + w.shrub_nodes + w.prop_nodes:
+		if c.material_override is ShaderMaterial and (c.material_override as ShaderMaterial).shader == fol_sh:
+			var om := c.material_override as ShaderMaterial
+			if not foliage_lite_cache.has(om):
+				var lm := om.duplicate() as ShaderMaterial
+				lm.shader = foliage_lite_sh
+				foliage_lite_cache[om] = lm
+			foliage_orig_mats.append([c, om, foliage_lite_cache[om]])
+	var unit_decals := []
+	for v: UnitView in b.units.views.values():
+		if not is_instance_valid(v):
+			continue
+		for d in [v.ring, v.select_ring]:
+			if d != null and d.visible:
+				unit_decals.append(d)
+	var fountain_fx := []
+	for c in w.find_children("*", "GPUParticles3D", true, false):
+		fountain_fx.append(c)
+	var jungle_stones := []
+	if b.jungle_marks:
+		for c in b.jungle_marks.get_children():
+			if c is MultiMeshInstance3D:
+				jungle_stones.append(c)
 	# terrain shader variants, made from its source with one part cut
 	var tcode: String = w.terrain_mat.shader.code
 	var tvar := func(cuts: Array) -> ShaderMaterial:
@@ -699,117 +795,242 @@ func _ablate(b: Battle) -> void:
 		["if (sp.a > 0.02)", "if (false)"], ["if (sp.b > 0.02)", "if (false)"]])
 	var t_flat: ShaderMaterial = tvar.call([["float gl = luma(texture(grass_tex, ug).rgb);", "float gl = 0.5;"],
 		["vec3 n = texture(grass_nrm, ug).rgb;", "vec3 n = vec3(0.5, 0.5, 1.0);"]])
-	# terrain textures with mipmaps (the imports have none), and uncompressed (RGBA8, as
-	# imported before the BC1/BC5 switch): a minified fetch from either thrashes the cache
+	var t_lambert: ShaderMaterial = tvar.call([["diffuse_burley", "diffuse_lambert"]])
 	var t_mips := _terrain_variant(w, true, true)
+	var t_mips_aniso := _terrain_variant(w, true, true)
+	var sh_aniso := Shader.new()
+	sh_aniso.code = tcode.replace("filter_linear_mipmap,", "filter_linear_mipmap_anisotropic,")
+	t_mips_aniso.shader = sh_aniso
 	var t_raw := _terrain_variant(w, false, false)
-	# the canopies again with their buried faces (Flora._puffs), matched to the meshes in use
-	# by vertex and index counts
-	var with_buried := {}
-	var builds := func() -> Array:
-		return [Flora.broadleaf(1), Flora.broadleaf(7), Flora.poplar(5), Flora.bush(2), Flora.bush(5),
-			Flora.bush(8, true), Flora.bush(11, true)]
-	var mesh_key := func(m: Mesh) -> String:
-		var arr := m.surface_get_arrays(0)
-		return "%d/%d" % [(arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size(), (arr[Mesh.ARRAY_INDEX] as PackedInt32Array).size()]
-	var culled: Array = builds.call()
-	Flora.keep_buried = true
-	var full: Array = builds.call()
-	Flora.keep_buried = false
-	for k in culled.size():
-		with_buried[mesh_key.call(culled[k])] = full[k]
-	var canopies := []
-	for c: MultiMeshInstance3D in w.tree_nodes + w.shrub_nodes:
-		if with_buried.has(mesh_key.call(c.multimesh.mesh)):
-			canopies.append([c.multimesh, c.multimesh.mesh, with_buried[mesh_key.call(c.multimesh.mesh)]])
+	# 160x160 coarse terrain chunks (1/4 triangles of 320x320)
+	var coarse_terrain := _coarse_terrain(w, 2)
+	# fog-of-war 1-tap shader variant (vs 8-tap)
+	var fog_orig_shader: Shader = Fog.current._mat.shader if Fog.current else null
+	var fog_1tap := Shader.new()
+	if fog_orig_shader:
+		fog_1tap.code = fog_orig_shader.code.replace(
+			"float f = mix(fog(fog_old, uv), fog(fog_new, uv), blend);",
+			"float f = texture(fog_new, uv).a;")
+	# rock 1-tap shader variant (when baked == 1.0, skip 3-tap triplanar)
+	var rock_orig_mats := []
+	var rock_1tap_shader := Shader.new()
+	var rock_sh: Shader = load("res://shaders/rock.gdshader")
+	rock_1tap_shader.code = rock_sh.code.replace(
+		"vec3 t = texture(rock_tex, wpos.zy * s).rgb * w.x + texture(rock_tex, wpos.xz * s).rgb * w.y + texture(rock_tex, wpos.xy * s).rgb * w.z;",
+		"vec3 t = texture(rock_tex, wpos.xz * s).rgb;")
+	var rock_1tap_mat := ShaderMaterial.new()
+	rock_1tap_mat.shader = rock_1tap_shader
+	rock_1tap_mat.set_shader_parameter("rock_tex", load("res://assets/textures/cliff_albedo.jpg"))
+	rock_1tap_mat.set_shader_parameter("baked", 1.0)
+	for c: MultiMeshInstance3D in w.rock_nodes + w.prop_nodes:
+		if c.material_override is ShaderMaterial and (c.material_override as ShaderMaterial).shader == rock_sh:
+			rock_orig_mats.append([c, c.material_override])
+	# half-tri tree meshes (370 vs 740)
+	var half_trees := []
+	var half_by_mesh := {}
+	for sp: Dictionary in World.SPECIES:
+		var orig := Forest.bake(sp["name"], World.TREE_TRIS, World.TREE_SHADOW_TRIS)
+		var lite := Forest.bake(sp["name"], World.TREE_TRIS / 2, 0)
+		if not orig.is_empty() and not lite.is_empty():
+			half_by_mesh[orig[0]] = lite[0]
+	for c: MultiMeshInstance3D in w.tree_nodes:
+		if half_by_mesh.has(c.multimesh.mesh):
+			half_trees.append([c.multimesh, c.multimesh.mesh, half_by_mesh[c.multimesh.mesh]])
 	var whole := _whole_terrain(w)
 	var split_mode := w.sun.directional_shadow_mode
-	var ssaa := get_viewport().screen_space_aa
-	var scaling := get_viewport().scaling_3d_mode
-	var bicubic := w.quality == "high"  # set_quality's glow upscale
+	var ssaa := vp.screen_space_aa
+	var scaling := vp.scaling_3d_mode
+	var scale_val := vp.scaling_3d_scale
+	var lod_thresh := vp.mesh_lod_threshold
+	var bicubic := w.quality == "high"
+	var atlas_size := 4096 if w.quality == "high" else 2048
+	var shadow_qual := RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM if w.quality == "high" else RenderingServer.SHADOW_QUALITY_SOFT_LOW
 	var steps := [
-		["opaque trees (all on fade twin)", func(on): w.canopy_fade.warm(not on)],
-		["tree shadow casting", func(on): casting.call(w.tree_nodes + w.shadow_proxies, on)],
-		["shrub shadow casting", func(on): casting.call(w.shrub_nodes, on)],
-		["rock shadow casting", func(on): casting.call(w.rock_nodes, on)],
-		["trees", func(on): showing.call(w.tree_nodes + w.shadow_proxies, on)],
-		["shrubs", func(on): showing.call(w.shrub_nodes, on)],
-		["rocks", func(on): showing.call(w.rock_nodes, on)],
-		["props", func(on): showing.call(w.prop_nodes, on)],
-		["prop shadow casting", func(on): casting.call(w.prop_nodes, on)],
-		["grass and flowers", func(on): showing.call(w.grass_nodes, on)],
-		["2 shadow splits (1 split)", func(on): w.sun.directional_shadow_mode = split_mode if on else DirectionalLight3D.SHADOW_ORTHOGONAL],
-		["fxaa", func(on): get_viewport().screen_space_aa = ssaa if on else Viewport.SCREEN_SPACE_AA_DISABLED],
-		["sun shadows", func(on): w.sun.shadow_enabled = on],
-		["ssao", func(on): e.ssao_enabled = on],
-		["glow", func(on): e.glow_enabled = on],
-		["fog", func(on): e.fog_enabled = on],
-		["msaa", func(on): get_viewport().msaa_3d = msaa if on else Viewport.MSAA_DISABLED],
-		["health bars", func(on): b.overlay.visible = on],
-		["hud", func(on): b.hud.visible = on],
-		["landmarks and props", func(on):
-			for c in w.get_children():
-				if c is Node3D and not (c is MultiMeshInstance3D) and c != w.terrain and c != w.water and c != w.sun:
-					(c as Node3D).visible = on],
-		["new framing (old: fov 40, 26 m)", func(on):
-			if on:
-				b.rig.cam.make_current()
-			else:
-				old_cam.make_current()],
-		["water", func(on): w.water.visible = on],
-		["water's material (refracting one)", func(on): w.water.material_override = w.water_mats[0] if on else w.water_mats[1]],
-		["terrain", func(on): w.terrain.visible = on],
-		["terrain shadow casting", func(on): casting.call(w.terrain_chunks, on)],
+		["terrain (all)", func(on): w.terrain.visible = on],
+		["terrain 320x320 (vs 160x160 coarse)", func(on):
+			w.terrain.visible = on
+			coarse_terrain.visible = not on],
 		["terrain in %d chunks (one mesh)" % w.terrain_chunks.size(), func(on):
 			w.terrain.visible = on
 			whole.visible = not on],
+		["terrain shadow casting", func(on): casting.call(w.terrain_chunks, on)],
 		["terrain shader (plain mat)", func(on): w.set_terrain_material(w.terrain_mat if on else StandardMaterial3D.new())],
 		["terrain normal map", func(on): w.set_terrain_material(w.terrain_mat if on else t_nonormal)],
 		["terrain dirt/sand/plaza/cliff layers", func(on): w.set_terrain_material(w.terrain_mat if on else t_nolayers)],
-		["terrain grass albedo+normal fetch", func(on): w.set_terrain_material(w.terrain_mat if on else t_flat)],
-		["terrain textures' missing mipmaps", func(on): w.set_terrain_material(w.terrain_mat if on else t_mips)],
-		["terrain texture compression (BC1/BC5)", func(on): w.set_terrain_material(w.terrain_mat if on else t_raw)],
-		["units", func(on): b.units.visible = on],
-		["buried canopy faces culled (%d chunks)" % canopies.size(), func(on):
-			for cm: Array in canopies:
-				(cm[0] as MultiMesh).mesh = cm[1] if on else cm[2]],
+		["terrain diffuse burley (lambert)", func(on): w.set_terrain_material(w.terrain_mat if on else t_lambert)],
+		["terrain missing mipmaps (mips+BC)", func(on): w.set_terrain_material(w.terrain_mat if on else t_mips)],
+		["terrain missing mipmaps (mips+aniso)", func(on): w.set_terrain_material(w.terrain_mat if on else t_mips_aniso)],
+		["terrain texture compression (raw)", func(on): w.set_terrain_material(w.terrain_mat if on else t_raw)],
+		["sun shadows (all)", func(on): w.sun.shadow_enabled = on],
+		["shadow 2 splits (1 split)", func(on): w.sun.directional_shadow_mode = split_mode if on else DirectionalLight3D.SHADOW_ORTHOGONAL],
+		["shadow atlas 2048 (1024)", func(on): RenderingServer.directional_shadow_atlas_set_size(atlas_size if on else 1024, true)],
+		["shadow filter SOFT_LOW (HARD)", func(on): RenderingServer.directional_soft_shadow_filter_set_quality(shadow_qual if on else RenderingServer.SHADOW_QUALITY_HARD)],
 		["shadow split blending", func(on): w.sun.directional_shadow_blend_splits = on],
-		["shadow distance 62 m (50 m)", func(on): w.sun.directional_shadow_max_distance = 62.0 if on else 50.0],
-		["glow upscale as shipped (flipped)", func(on): RenderingServer.environment_glow_set_use_bicubic_upscale(bicubic == on)],
-		["visibility-range fades", func(on):
+		["shadow distance 62 m (48 m)", func(on): w.sun.directional_shadow_max_distance = 62.0 if on else 48.0],
+		["shadow distance 62 m (40 m)", func(on): w.sun.directional_shadow_max_distance = 62.0 if on else 40.0],
+		["tree shadow casting", func(on): casting.call(w.tree_nodes + w.shadow_proxies, on)],
+		["shrub shadow casting", func(on): casting.call(w.shrub_nodes, on)],
+		["rock shadow casting", func(on): casting.call(w.rock_nodes, on)],
+		["prop shadow casting", func(on): casting.call(w.prop_nodes, on)],
+		["jungle stones shadow casting", func(on): casting.call(jungle_stones, on)],
+		["unit shadow casting (all)", func(on): casting.call(unit_meshes_of.call([Defs.K_HERO, Defs.K_MELEE, Defs.K_RANGED, Defs.K_NEUTRAL, Defs.K_BOSS, Defs.K_TOWER, Defs.K_CORE]), on)],
+		["creep+neutral shadow casting", func(on): casting.call(unit_meshes_of.call([Defs.K_MELEE, Defs.K_RANGED, Defs.K_NEUTRAL]), on)],
+		["hero outlines (material_overlay)", func(on):
+			for v: UnitView in unit_views_of.call([Defs.K_HERO]):
+				if v.alive:
+					v._set_outline(on)],
+		["glow (all)", func(on): e.glow_enabled = on],
+		["glow levels 1-4 (1-2 only)", func(on):
+			e.set_glow_level(3, 0.5 if on else 0.0)
+			e.set_glow_level(4, 0.2 if on else 0.0)],
+		["ssao (off -> on)", func(on): e.ssao_enabled = not on],
+		["environment fog", func(on): e.fog_enabled = on],
+		["color adjustment", func(on): e.adjustment_enabled = on],
+		["debanding", func(on): vp.use_debanding = on],
+		["fxaa (off)", func(on): vp.screen_space_aa = ssaa if on else Viewport.SCREEN_SPACE_AA_DISABLED],
+		["fxaa -> msaa 2x", func(on):
+			vp.msaa_3d = msaa if on else Viewport.MSAA_2X
+			vp.screen_space_aa = ssaa if on else Viewport.SCREEN_SPACE_AA_DISABLED],
+		["shadow 1 split + 48m + no blend", func(on):
+			w.sun.directional_shadow_mode = split_mode if on else DirectionalLight3D.SHADOW_ORTHOGONAL
+			w.sun.directional_shadow_max_distance = 62.0 if on else 48.0
+			w.sun.directional_shadow_blend_splits = on],
+		["fog aerial perspective (0.25 -> 0)", func(on): e.fog_aerial_perspective = 0.25 if on else 0.0],
+		["MetalFX -> FSR 1.0", func(on): vp.scaling_3d_mode = scaling if on else Viewport.SCALING_3D_MODE_FSR],
+		["MetalFX upscale (bilinear)", func(on): vp.scaling_3d_mode = scaling if on else Viewport.SCALING_3D_MODE_BILINEAR],
+		["3D scale 0.75 (1.0 native)", func(on): vp.scaling_3d_scale = scale_val if on else 1.0],
+		["3D scale 0.75 (0.65)", func(on): vp.scaling_3d_scale = scale_val if on else 0.65],
+		["trees (all)", func(on): showing.call(w.tree_nodes + w.shadow_proxies, on)],
+		["tree meshes 740 tris (370 tris)", func(on):
+			for cm: Array in half_trees:
+				(cm[0] as MultiMesh).mesh = cm[1] if on else cm[2]],
+		["opaque trees (all on fade twin)", func(on): w.canopy_fade.warm(not on)],
+		["foliage dFdx+leaf_noise", func(on):
+			for triple: Array in foliage_orig_mats:
+				(triple[0] as MultiMeshInstance3D).material_override = triple[1] if on else triple[2]],
+		["shrubs", func(on): showing.call(w.shrub_nodes, on)],
+		["rocks", func(on): showing.call(w.rock_nodes, on)],
+		["rock triplanar (1-tap)", func(on):
+			for pair: Array in rock_orig_mats:
+				(pair[0] as MultiMeshInstance3D).material_override = pair[1] if on else rock_1tap_mat],
+		["props", func(on): showing.call(w.prop_nodes, on)],
+		["grass and flowers", func(on): showing.call(w.grass_nodes, on)],
+		["visibility-range fades (early-Z)", func(on):
 			for c in w.get_children():
 				if c is GeometryInstance3D and (c as GeometryInstance3D).visibility_range_end > 0.0:
 					(c as GeometryInstance3D).visibility_range_fade_mode = (GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 						if on else GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED)],
-		["MetalFX upscale (bilinear)", func(on): get_viewport().scaling_3d_mode = scaling if on else Viewport.SCALING_3D_MODE_BILINEAR],
-		["debanding", func(on): get_viewport().use_debanding = on],
+		["units (all)", func(on): b.units.visible = on],
+		["heroes visible", func(on): showing.call(unit_models_of.call([Defs.K_HERO]), on)],
+		["creeps visible", func(on): showing.call(unit_models_of.call([Defs.K_MELEE, Defs.K_RANGED]), on)],
+		["neutrals+boss visible", func(on): showing.call(unit_models_of.call([Defs.K_NEUTRAL, Defs.K_BOSS]), on)],
+		["structures visible", func(on): showing.call(unit_models_of.call([Defs.K_TOWER, Defs.K_CORE]), on)],
+		["unit ring decals", func(on): showing.call(unit_decals, on)],
+		["mesh_lod_threshold 1.0 (4.0)", func(on): vp.mesh_lod_threshold = lod_thresh if on else 4.0],
+		["HUD live 3D portrait", func(on):
+			if b.hud and b.hud.portrait:
+				b.hud.portrait.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on else SubViewport.UPDATE_DISABLED],
+		["fx layer (particles+proj+zones)", func(on): b.fx.visible = on],
+		["fx decals only", func(on): showing.call(fx_decals, on)],
+		["fx particles only", func(on): showing.call(fx_particles, on)],
+		["omni lights (world+units+fx)", func(on): showing.call(world_lights + fx_lights, on)],
+		["fountain particles", func(on): showing.call(fountain_fx, on)],
+		["landmarks (bridges+shrines+wards)", func(on):
+			for c in w.get_children():
+				if c is Node3D and not (c is MultiMeshInstance3D) and c != w.terrain and c != w.water and c != w.sun and c != whole and c != coarse_terrain:
+					(c as Node3D).visible = on],
+		["water (visible)", func(on): w.water.visible = on],
+		["water clear -> refracting", func(on): w.water.material_override = w.water_mats[0] if on else w.water_mats[1]],
+		["fog of war pass", func(on):
+			if Fog.current:
+				Fog.current.visible = on],
+		["fog of war 8-tap (1-tap)", func(on):
+			if Fog.current and fog_orig_shader:
+				Fog.current._mat.shader = fog_orig_shader if on else fog_1tap],
+		["health bars (overlay)", func(on): b.overlay.visible = on],
+		["hud (2D canvas)", func(on): b.hud.visible = on],
 	]
-	for key in groups:
-		var list: Array = groups[key]
-		steps.append([key + " x%d chunks" % list.size(), func(on): for c in list: c.visible = on])
-	# --steps a,b: only the steps whose name contains one of these; --repeat N: N paired
-	# measurements per step, reporting the median saving (a busy machine spikes single ones)
 	var only: PackedStringArray = String(args.get("steps", "")).split(",", false)
-	var reps := maxi(1, int(args.get("repeat", "1")))
-	# paired: the fight keeps moving, so each step is measured against a fresh base
+	var reps := maxi(1, int(args.get("repeat", "3")))
+	# Symmetric A/B/A/B/.../A paired measurement: delta_k = 0.5*(A_k + A_{k+1}) - B_k cancels linear drift.
 	for st in steps:
 		if not only.is_empty() and not Array(only).any(func(o: String) -> bool: return String(st[0]).contains(o)):
 			continue
 		var saves: Array[float] = []
-		var with_sum := 0.0
-		var t_sum := 0.0
+		var a_sum := 0.0
+		var b_sum := 0.0
+		var a_m: Array = await measure.call()
+		var d_draws := 0
+		var d_prims := 0
 		for r in reps:
-			var with_it: float = await gpu.call()
 			st[1].call(false)
-			var t: float = await gpu.call()
+			var b_m: Array = await measure.call()
 			st[1].call(true)
-			saves.append(with_it - t)
-			with_sum += with_it
-			t_sum += t
+			var a_next: Array = await measure.call()
+			var a_mid: float = 0.5 * (float(a_m[0]) + float(a_next[0]))
+			saves.append(a_mid - float(b_m[0]))
+			a_sum += a_mid
+			b_sum += float(b_m[0])
+			d_draws = int(a_m[1]) - int(b_m[1])
+			d_prims = int(a_m[2]) - int(b_m[2])
+			a_m = a_next
 		saves.sort()
 		var spread := "" if reps == 1 else "  [%s]" % ", ".join(saves.map(func(x: float) -> String: return "%+.2f" % x))
-		print("ABLATE without %-34s gpu %.2f ms  (with %.2f, saves %+.2f)%s" % [st[0], t_sum / reps, with_sum / reps,
-			saves[reps / 2], spread])
+		print("ABLATE %-36s gpu %.2f -> %.2f  saves %+.2f ms  dDraws %+4d  dPrims %+5dk%s" % [
+			st[0], a_sum / reps, b_sum / reps, saves[reps / 2], -d_draws, -d_prims, spread])
+	coarse_terrain.queue_free()
+	whole.queue_free()
+
+## Subsampled terrain chunks (`step` = 2 -> 160x160 grid, 1/4 triangles), hidden by default.
+func _coarse_terrain(w: World, step: int) -> Node3D:
+	var root := Node3D.new()
+	var verts := w.mg.vertices()
+	var nrms := w.mg.normals()
+	var uvs := w.mg.uvs()
+	var side := int(round(sqrt(float(verts.size()))))
+	var cells := side - 1
+	for cj in World.TERRAIN_CHUNKS:
+		var j0 := cj * cells / World.TERRAIN_CHUNKS
+		var j1 := (cj + 1) * cells / World.TERRAIN_CHUNKS
+		for ci in World.TERRAIN_CHUNKS:
+			var i0 := ci * cells / World.TERRAIN_CHUNKS
+			var i1 := (ci + 1) * cells / World.TERRAIN_CHUNKS
+			var v := PackedVector3Array()
+			var nn := PackedVector3Array()
+			var uu := PackedVector2Array()
+			var cw := 0
+			var ch := 0
+			var j := j0
+			while j <= j1:
+				var i := i0
+				var row_n := 0
+				while i <= i1:
+					var idx := j * side + i
+					v.append(verts[idx])
+					nn.append(nrms[idx])
+					uu.append(uvs[idx])
+					row_n += 1
+					i += step
+				cw = row_n - 1
+				ch += 1
+				j += step
+			var arrays := []
+			arrays.resize(Mesh.ARRAY_MAX)
+			arrays[Mesh.ARRAY_VERTEX] = v
+			arrays[Mesh.ARRAY_NORMAL] = nn
+			arrays[Mesh.ARRAY_TEX_UV] = uu
+			arrays[Mesh.ARRAY_INDEX] = World._grid_indices(cw, ch - 1)
+			var mesh := ArrayMesh.new()
+			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+			var chunk := MeshInstance3D.new()
+			chunk.mesh = mesh
+			chunk.material_override = w.terrain_mat
+			chunk.layers = 1 | World.DECAL_LAYER
+			chunk.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			root.add_child(chunk)
+	root.visible = false
+	w.add_child(root)
+	return root
 
 ## The terrain as the single mesh it was before chunking (hidden): the chunks' reference.
 func _whole_terrain(w: World) -> MeshInstance3D:
@@ -922,9 +1143,9 @@ const HITCH_USEC := 33000
 ## The machine's load (1/5/15-minute load averages and the busiest processes) is sampled
 ## before and after and written to the same file, so a run on a busy machine shows it.
 func _hitch() -> void:
-	var load_start := _machine_load("start")
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
+	var load_start := _machine_load("start")
 	var seconds := float(args.get("seconds", "180"))
 	var fight_s := float(args.get("teamfight", "30"))
 	var path := String(args["hitch"])
