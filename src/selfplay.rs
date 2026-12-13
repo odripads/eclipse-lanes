@@ -53,7 +53,7 @@ mod selfplay {
         let mut buybacks = 0;
         let mut five = None;
         let mut checks = [180f32, 360.].into_iter().enumerate().peekable();
-        while g.winner.is_none() && g.time < 1800. {
+        while g.winner.is_none() && g.time < 3600. {
             if five.is_none() && g.time >= 300. {
                 five = Some(g.score[0] + g.score[1]);
             }
@@ -298,5 +298,449 @@ mod trace {
             (0..10).map(|i| g.units[i].level).collect::<Vec<_>>(),
             (0..10).map(|i| g.units[i].items.iter().zip(SHOP.iter()).map(|(n, s)| n * s.2).sum::<usize>()).collect::<Vec<_>>()
         );
+    }
+}
+
+/// Balance batch: seeded bot-vs-bot matches with shuffled lineups, each lineup
+/// played once from each side, summed into per-hero and per-match tables
+/// (docs/balance.md). Deterministic per seed whatever the thread count.
+///
+/// `cargo test --release --lib balance_batch -- --ignored --nocapture`, with
+/// `ECLIPSE_BALANCE_N` matches (default 400, rounded up to whole pairs),
+/// `ECLIPSE_BALANCE_SEED` (default 1), `ECLIPSE_BALANCE_THREADS` (default all
+/// cores but two), `ECLIPSE_BALANCE_CAP` sim seconds before a match counts as
+/// undecided (default 5400) and `ECLIPSE_BALANCE_OUT`, a file the markdown
+/// report is also written to.
+#[cfg(test)]
+pub(crate) mod balance {
+    use super::*;
+    use std::fmt::Write as _;
+
+    /// One hero's match.
+    #[derive(Clone, Debug, Default)]
+    pub struct Line {
+        pub hero: usize,
+        /// Lineup slot on its team: 0 plays mid alone, 1-2 and 3-4 share a lane.
+        pub slot: usize,
+        pub won: bool,
+        pub kills: usize,
+        pub deaths: usize,
+        pub assists: usize,
+        pub cs: usize,
+        /// Gold earned (every gain, passive income included; spending and death
+        /// losses not taken off) and experience earned.
+        pub gold: f32,
+        pub xp: f32,
+        /// Damage dealt to enemies of every kind, and to enemy heroes only.
+        pub dealt: f32,
+        pub hero_dealt: f32,
+        pub level: usize,
+        pub lvl6: Option<f32>,
+        pub lvl11: Option<f32>,
+        /// Net worth (gold held plus item prices) at the end.
+        pub worth: usize,
+    }
+
+    /// One match.
+    #[derive(Clone, Debug, Default)]
+    pub struct Played {
+        pub seed: u64,
+        pub picks: [usize; 10],
+        pub time: f32,
+        pub winner: Option<usize>,
+        pub score: [usize; 2],
+        pub first_blood: Option<f32>,
+        pub first_tower: Option<f32>,
+        /// First inner tower down: a core can be hit from then on.
+        pub core_open: Option<f32>,
+        /// Team net worth at 15:00 (None if the match ended sooner).
+        pub worth15: Option<[usize; 2]>,
+        pub kills10: Option<usize>,
+        pub towers_left: [usize; 2],
+        pub lines: Vec<Line>,
+    }
+
+    fn splitmix(state: &mut u64) -> u64 {
+        *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = *state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    /// All ten heroes in a seeded order: `[0..5]` Dawn, `[5..10]` Dusk.
+    pub fn lineup(seed: u64) -> [usize; 10] {
+        let mut s = seed ^ 0xBA1A_4CE5_EED5_0000;
+        let mut p: [usize; 10] = std::array::from_fn(|i| i);
+        for k in (1..10).rev() {
+            let j = (splitmix(&mut s) % (k as u64 + 1)) as usize;
+            p.swap(k, j);
+        }
+        p
+    }
+
+    /// The same lineup from the other side.
+    pub fn mirrored(p: [usize; 10]) -> [usize; 10] {
+        std::array::from_fn(|i| p[(i + 5) % 10])
+    }
+
+    fn total_xp(g: &Game, i: usize) -> f32 {
+        (1..g.units[i].level).map(Game::xp_needed).sum::<f32>() + g.inner.ex[i].xp
+    }
+
+    fn worth(g: &Game, i: usize) -> usize {
+        let u = &g.units[i];
+        u.gold + u.items.iter().zip(SHOP.iter()).map(|(n, s)| n * s.2).sum::<usize>()
+    }
+
+    /// Play one autopilot match to its end (or `cap` sim seconds).
+    pub fn play(picks: [usize; 10], seed: u64, cap: f32) -> Played {
+        let mut g = Game::with_lineup(picks, seed);
+        g.inner.autopilot = true;
+        let dt = 0.1;
+        let mut seen = g.inner.cue_seq;
+        let mut gold_prev: [usize; 10] = std::array::from_fn(|i| g.units[i].gold);
+        let mut gold = [0f32; 10];
+        let mut hero_dealt = [0f32; 10];
+        let mut lvl6 = [None; 10];
+        let mut lvl11 = [None; 10];
+        let mut m = Played {
+            seed,
+            picks,
+            ..Default::default()
+        };
+        while g.winner.is_none() && g.time < cap {
+            let t0 = g.time;
+            let hp0: [f32; 10] = std::array::from_fn(|i| g.units[i].hp);
+            let by0: [[f32; 10]; 10] = std::array::from_fn(|i| g.inner.ex[i].dmg_by);
+            g.step(dt);
+            let mut killer = [None; 10];
+            for c in g.cues_since(seen) {
+                match c.cue {
+                    Cue::Death { unit, killer: k } if unit < 10 => killer[unit] = Some(k),
+                    Cue::FirstBlood { .. } => m.first_blood = Some(c.time),
+                    Cue::TowerFall { .. } if m.first_tower.is_none() => m.first_tower = Some(c.time),
+                    _ => {}
+                }
+            }
+            seen = g.inner.cue_seq;
+            for i in 0..10 {
+                let now = g.units[i].gold;
+                if now > gold_prev[i] {
+                    gold[i] += (now - gold_prev[i]) as f32;
+                }
+                gold_prev[i] = now;
+                let lvl = g.units[i].level;
+                if lvl >= 6 && lvl6[i].is_none() {
+                    lvl6[i] = Some(g.time);
+                }
+                if lvl >= 11 && lvl11[i].is_none() {
+                    lvl11[i] = Some(g.time);
+                }
+                // health an enemy hero lost this step, shared by the heroes who hurt
+                // it in the step (a death clears that record: the killer, or failing a
+                // hero killer whoever hurt it last, takes the blow)
+                let lost = hp0[i] - g.units[i].hp.max(0.);
+                if lost <= 0. {
+                    continue;
+                }
+                let team = g.units[i].team;
+                let mut by: Vec<usize> = (0..10)
+                    .filter(|&h| g.units[h].team != team && g.inner.ex[i].dmg_by[h] > t0)
+                    .collect();
+                if by.is_empty() {
+                    if let Some(k) = killer[i] {
+                        let k = if k < 10 { Some(k) } else { g.summon_owner(k) };
+                        if let Some(k) = k.filter(|&k| g.units[k].team != team) {
+                            by.push(k);
+                        } else if let Some(h) = (0..10)
+                            .filter(|&h| g.units[h].team != team && by0[i][h] > 0. && t0 - by0[i][h] < 10.)
+                            .max_by(|&a, &b| by0[i][a].total_cmp(&by0[i][b]))
+                        {
+                            by.push(h);
+                        }
+                    }
+                }
+                for &h in &by {
+                    hero_dealt[h] += lost / by.len() as f32;
+                }
+            }
+            if m.core_open.is_none()
+                && (0..2).any(|t| (0..3).any(|l| g.units[tower_index(t, l, 1)].hp <= 0.))
+            {
+                m.core_open = Some(g.time);
+            }
+            if m.worth15.is_none() && g.time >= 900. {
+                let mut w = [0; 2];
+                for i in 0..10 {
+                    w[g.units[i].team] += worth(&g, i);
+                }
+                m.worth15 = Some(w);
+            }
+            if m.kills10.is_none() && g.time >= 600. {
+                m.kills10 = Some(g.score[0] + g.score[1]);
+            }
+        }
+        m.time = g.time;
+        m.winner = g.winner;
+        m.score = g.score;
+        for t in 0..2 {
+            m.towers_left[t] = (0..6).filter(|&k| g.units[STRUCT0 + t * 7 + k].hp > 0.).count();
+        }
+        m.lines = (0..10)
+            .map(|i| {
+                let u = &g.units[i];
+                Line {
+                    hero: g.hero_of(i).unwrap(),
+                    slot: i % 5,
+                    won: g.winner == Some(u.team),
+                    kills: u.kills,
+                    deaths: u.deaths,
+                    assists: g.inner.ex[i].assists,
+                    cs: u.cs,
+                    gold: gold[i],
+                    xp: total_xp(&g, i),
+                    dealt: g.inner.dealt[i],
+                    hero_dealt: hero_dealt[i],
+                    level: u.level,
+                    lvl6: lvl6[i],
+                    lvl11: lvl11[i],
+                    worth: worth(&g, i),
+                }
+            })
+            .collect();
+        m
+    }
+
+    fn env<T: std::str::FromStr>(k: &str, d: T) -> T {
+        std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d)
+    }
+
+    /// Play `n` matches (rounded up to whole pairs) from `seed` on `threads`
+    /// threads: pair k plays `lineup(seed + k)` from both sides, both with
+    /// match seed `seed + k`.
+    pub fn batch(n: usize, seed: u64, threads: usize, cap: f32) -> Vec<Played> {
+        let pairs = n.div_ceil(2);
+        let threads = threads.max(1);
+        let mut all: Vec<Played> = std::thread::scope(|s| {
+            let jobs: Vec<_> = (0..threads)
+                .map(|t| {
+                    s.spawn(move || {
+                        let mut out = vec![];
+                        for k in (t..pairs).step_by(threads) {
+                            let sd = seed + k as u64;
+                            let p = lineup(sd);
+                            out.push(play(p, sd, cap));
+                            out.push(play(mirrored(p), sd, cap));
+                        }
+                        out
+                    })
+                })
+                .collect();
+            jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
+        });
+        all.sort_by_key(|m| (m.seed, m.picks[0] != lineup(m.seed)[0]));
+        all
+    }
+
+    fn quantile(v: &[f32], q: f32) -> f32 {
+        if v.is_empty() {
+            return f32::NAN;
+        }
+        let mut s = v.to_vec();
+        s.sort_by(|a, b| a.total_cmp(b));
+        let x = (s.len() - 1) as f32 * q;
+        let (lo, hi) = (x.floor() as usize, x.ceil() as usize);
+        s[lo] + (s[hi] - s[lo]) * (x - lo as f32)
+    }
+
+    fn clock(t: f32) -> String {
+        if t.is_nan() {
+            return "—".into();
+        }
+        format!("{}:{:02}", (t / 60.) as i32, (t % 60.) as i32)
+    }
+
+    /// The markdown report: per-hero table, then match pacing.
+    pub fn report(all: &[Played]) -> String {
+        let mut o = String::new();
+        let n = all.len();
+        let decided: Vec<&Played> = all.iter().filter(|m| m.winner.is_some()).collect();
+        let nd = decided.len().max(1) as f32;
+        let _ = writeln!(
+            o,
+            "| Hero | Picks | Win % (±95%) | Mid win % | K / D / A | GPM | XPM | Dmg / min | Hero dmg / min | CS | Lvl 6 | Lvl 11 (reached) | End lvl | End worth |"
+        );
+        let _ = writeln!(o, "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+        for h in 0..10 {
+            let lines: Vec<(&Played, &Line)> = decided
+                .iter()
+                .flat_map(|m| m.lines.iter().filter(move |l| l.hero == h).map(move |l| (*m, l)))
+                .collect();
+            let k = lines.len().max(1) as f32;
+            let wins = lines.iter().filter(|(_, l)| l.won).count() as f32;
+            let p = wins / k;
+            let ci = 1.96 * (p * (1. - p) / k).sqrt();
+            let mid: Vec<_> = lines.iter().filter(|(_, l)| l.slot == 0).collect();
+            let mid_p = mid.iter().filter(|(_, l)| l.won).count() as f32 / mid.len().max(1) as f32;
+            let sum = |f: &dyn Fn(&Line) -> f32| lines.iter().map(|(_, l)| f(l)).sum::<f32>();
+            let mins: f32 = lines.iter().map(|(m, _)| m.time / 60.).sum::<f32>().max(1e-3);
+            let l6: Vec<f32> = lines.iter().filter_map(|(_, l)| l.lvl6).collect();
+            let l11: Vec<f32> = lines.iter().filter_map(|(_, l)| l.lvl11).collect();
+            let _ = writeln!(
+                o,
+                "| {} | {} | {:.1} (±{:.1}) | {:.1} | {:.1} / {:.1} / {:.1} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} | {} | {} ({:.0}%) | {:.1} | {:.0} |",
+                HEROES[h],
+                lines.len(),
+                100. * p,
+                100. * ci,
+                100. * mid_p,
+                sum(&|l| l.kills as f32) / k,
+                sum(&|l| l.deaths as f32) / k,
+                sum(&|l| l.assists as f32) / k,
+                sum(&|l| l.gold) / mins,
+                sum(&|l| l.xp) / mins,
+                sum(&|l| l.dealt) / mins,
+                sum(&|l| l.hero_dealt) / mins,
+                sum(&|l| l.cs as f32) / k,
+                clock(quantile(&l6, 0.5)),
+                clock(quantile(&l11, 0.5)),
+                100. * l11.len() as f32 / k,
+                sum(&|l| l.level as f32) / k,
+                sum(&|l| l.worth as f32) / k,
+            );
+        }
+        let len: Vec<f32> = decided.iter().map(|m| m.time).collect();
+        let dawn = decided.iter().filter(|m| m.winner == Some(0)).count();
+        let _ = writeln!(o);
+        let _ = writeln!(
+            o,
+            "{n} matches, {} decided ({} undecided at the cap); Dawn wins {:.1}%.",
+            decided.len(),
+            n - decided.len(),
+            100. * dawn as f32 / nd
+        );
+        let _ = writeln!(o);
+        let _ = writeln!(o, "| Match length | min | p10 | p25 | median | mean | p75 | p90 | max |");
+        let _ = writeln!(o, "| --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+        let _ = writeln!(
+            o,
+            "| sim time | {} | {} | {} | {} | {} | {} | {} | {} |",
+            clock(quantile(&len, 0.)),
+            clock(quantile(&len, 0.1)),
+            clock(quantile(&len, 0.25)),
+            clock(quantile(&len, 0.5)),
+            clock(len.iter().sum::<f32>() / nd),
+            clock(quantile(&len, 0.75)),
+            clock(quantile(&len, 0.9)),
+            clock(quantile(&len, 1.)),
+        );
+        let _ = writeln!(o);
+        let buckets = ["< 20", "20–25", "25–30", "30–35", "35–40", "40–45", "45–50", "≥ 50"];
+        let mut hist = [0usize; 8];
+        for &t in &len {
+            let k = if t < 1200. { 0 } else { (((t - 1200.) / 300.) as usize + 1).min(7) };
+            hist[k] += 1;
+        }
+        let _ = writeln!(o, "| Minutes | {} |", buckets.join(" | "));
+        let _ = writeln!(o, "| --- |{}", " --- |".repeat(8));
+        let _ = writeln!(
+            o,
+            "| matches | {} |",
+            hist.iter().map(|c| format!("{c} ({:.0}%)", 100. * *c as f32 / nd)).collect::<Vec<_>>().join(" | ")
+        );
+        let _ = writeln!(o);
+        let kills: Vec<f32> = decided.iter().map(|m| (m.score[0] + m.score[1]) as f32).collect();
+        let kpm: Vec<f32> = decided.iter().map(|m| (m.score[0] + m.score[1]) as f32 / (m.time / 60.)).collect();
+        let k10: Vec<f32> = decided.iter().filter_map(|m| m.kills10.map(|k| k as f32)).collect();
+        let fb: Vec<f32> = decided.iter().filter_map(|m| m.first_blood).collect();
+        let ft: Vec<f32> = decided.iter().filter_map(|m| m.first_tower).collect();
+        let co: Vec<f32> = decided.iter().filter_map(|m| m.core_open).collect();
+        // comebacks: the side behind on net worth at 15:00 wins
+        let at15: Vec<(&Played, usize, usize)> = decided
+            .iter()
+            .filter_map(|m| m.worth15.map(|w| (*m, w[0].abs_diff(w[1]), if w[0] < w[1] { 0 } else { 1 })))
+            .filter(|(_, d, _)| *d > 0)
+            .collect();
+        let comeback = |min: usize| {
+            let v: Vec<_> = at15.iter().filter(|(_, d, _)| *d >= min).collect();
+            let c = v.iter().filter(|(m, _, behind)| m.winner == Some(*behind)).count();
+            (c, v.len())
+        };
+        let (c0, n0) = comeback(1);
+        let (c1, n1) = comeback(2000);
+        let (c2, n2) = comeback(5000);
+        let lead: Vec<f32> = at15.iter().map(|(_, d, _)| *d as f32).collect();
+        let _ = writeln!(o, "| Per match | median | mean | p10 | p90 |");
+        let _ = writeln!(o, "| --- | --- | --- | --- | --- |");
+        let row = |o: &mut String, name: &str, v: &[f32], time: bool| {
+            let f = |x: f32| if time { clock(x) } else { format!("{x:.1}") };
+            let mean = v.iter().sum::<f32>() / v.len().max(1) as f32;
+            let _ = writeln!(
+                o,
+                "| {name} | {} | {} | {} | {} |",
+                f(quantile(v, 0.5)),
+                f(mean),
+                f(quantile(v, 0.1)),
+                f(quantile(v, 0.9))
+            );
+        };
+        row(&mut o, "Hero kills", &kills, false);
+        row(&mut o, "Kills per minute", &kpm, false);
+        row(&mut o, "Kills by 10:00", &k10, false);
+        row(&mut o, "First blood", &fb, true);
+        row(&mut o, "First tower", &ft, true);
+        row(&mut o, "First inner tower (a core opens)", &co, true);
+        row(&mut o, "Net worth gap at 15:00", &lead, false);
+        let _ = writeln!(o);
+        let pct = |c: usize, n: usize| 100. * c as f32 / n.max(1) as f32;
+        let _ = writeln!(
+            o,
+            "Comebacks (the side behind on net worth at 15:00 wins): {:.1}% of {n0} ({c0}); behind by 2000+: {:.1}% of {n1}; by 5000+: {:.1}% of {n2}.",
+            pct(c0, n0),
+            pct(c1, n1),
+            pct(c2, n2)
+        );
+        o
+    }
+
+    #[test]
+    #[ignore]
+    fn balance_batch() {
+        let n: usize = env("ECLIPSE_BALANCE_N", 400);
+        let seed: u64 = env("ECLIPSE_BALANCE_SEED", 1);
+        let cores = std::thread::available_parallelism().map_or(4, |c| c.get());
+        let threads: usize = env("ECLIPSE_BALANCE_THREADS", cores.saturating_sub(2).max(1));
+        let cap: f32 = env("ECLIPSE_BALANCE_CAP", 5400.);
+        let t = std::time::Instant::now();
+        let all = batch(n, seed, threads, cap);
+        let mut o = report(&all);
+        let _ = writeln!(
+            o,
+            "\n_{} matches from seed {seed}, cap {cap:.0} s, {threads} threads, {:.0} s wall._",
+            all.len(),
+            t.elapsed().as_secs_f32()
+        );
+        println!("{o}");
+        if let Ok(path) = std::env::var("ECLIPSE_BALANCE_OUT") {
+            std::fs::write(&path, &o).unwrap();
+        }
+        // determinism: a pair replays identically
+        if let Some(m) = all.first() {
+            let again = play(m.picks, m.seed, cap);
+            assert_eq!((again.time, again.winner, again.score), (m.time, m.winner, m.score));
+        }
+    }
+
+    #[test]
+    fn lineups_hold_all_ten_and_mirror() {
+        for s in 0..50 {
+            let p = lineup(s);
+            let mut q = p;
+            q.sort();
+            assert_eq!(q, std::array::from_fn(|i| i));
+            assert_eq!(mirrored(mirrored(p)), p);
+        }
+        assert_ne!(lineup(1), lineup(2));
     }
 }

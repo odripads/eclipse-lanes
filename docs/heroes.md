@@ -30,12 +30,12 @@ release frame marked), `cast` (spell gesture, release frame marked), `death` (fa
 | 1 | Mordren | Vanguard | 620 (+86) | 49 (+3.3) | 160 | 320 | 260 (+25) | 0.90 s | 0.35 / 0.35 | melee | 103% |
 | 2 | Aethra | Arcanist | 495 (+76) | 40 (+3) | 500 | 325 | 420 (+45) | 0.90 s | 0.45 / 0.35 | 900 | 95% |
 | 3 | Grothak | Initiator | 700 (+96) | 58 (+3.8) | 150 | 310 | 280 (+28) | 1.05 s | 0.50 / 0.45 | melee | 97% |
-| 4 | Sable | Assassin | 640 (+100) | 63 (+6.2) | 150 | 350 | 260 (+26) | 0.68 s | 0.25 / 0.30 | melee | 103% |
-| 5 | Pyra | Nuker | 575 (+90) | 43 (+3.2) | 575 | 320 | 440 (+48) | 0.95 s | 0.40 / 0.45 | 1000 | 100% |
+| 4 | Sable | Assassin | 640 (+100) | 63 (+5.6) | 150 | 350 | 260 (+26) | 0.70 s | 0.25 / 0.30 | melee | 103% |
+| 5 | Pyra | Nuker | 595 (+96) | 43 (+3.2) | 575 | 320 | 440 (+48) | 0.95 s | 0.40 / 0.45 | 1000 | 100% |
 | 6 | Thorne | Warden | 630 (+98) | 52 (+3.8) | 550 | 320 | 400 (+42) | 0.95 s | 0.40 / 0.40 | 950 | 90% |
 | 7 | Grimjaw | Berserker | 780 (+120) | 70 (+6.6) | 155 | 340 | 230 (+22) | 0.80 s | 0.35 / 0.35 | melee | 92% |
 | 8 | Morwen | Hexer | 580 (+87) | 46 (+3.3) | 550 | 315 | 420 (+45) | 0.95 s | 0.45 / 0.40 | 900 | 85% |
-| 9 | Brannoc | Artillery | 640 (+97) | 52 (+4.2) | 575 | 305 | 300 (+32) | 1.00 s | 0.45 / 0.45 | 850 | 90% |
+| 9 | Brannoc | Artillery | 640 (+97) | 52 (+4.2) | 575 | 305 | 330 (+32) | 1.00 s | 0.45 / 0.45 | 850 | 90% |
 <!-- /base-table -->
 
 "Damage taken" is a hidden sturdiness multiplier for the melee frames. Attack point and backswing
@@ -54,12 +54,12 @@ the numbers the game runs; the hero sections below describe the same spells in w
 | Veyra | W | Gale Step | 60 | 14 s | self | – | – | Duration 3/3.5/4/4.5 s; Move speed 40%; Attack speed 40% |
 | Veyra | E | Vault | 40 | 11 s | dash | 300/350/400/450 | 40 | Distance 300/350/400/450 |
 | Veyra | R | Sky Barrage | 120 | 60 s | point | 1000 | 300 | Damage per 0.5 s 75/110/145 + 0.25 AP; Slow 30%; Channel 3 s |
-| Mordren | Q | Crescent Cleave | 40 | 5 s | self | – | 270 | Damage 100/155/210/265 + 0.8 AP + 0.5 ATK; Heals for 10% |
+| Mordren | Q | Crescent Cleave | 40 | 6 s | self | – | 270 | Damage 100/155/210/265 + 0.8 AP + 0.5 ATK; Heals for 10% |
 | Mordren | W | Bulwark | 50 | 14 s | self | – | – | Shield 120/190/260/330 + 1.2 AP; Duration 4 s |
 | Mordren | E | Charge | 50 | 12 s | dash | 450 | 170 | Damage 80/130/180/230 + 0.6 AP; Stun 0.6/0.8/1/1.2 s; Distance 450 |
-| Mordren | R | Ironquake | 120 | 70 s | self | – | 380 | Damage 260/390/520 + 1.4 AP; Stun 1/1.25/1.5 s |
-| Aethra | Q | Frost Lance | 60 | 5 s | point | 800 | 150 | Damage 95/155/215/275 + 1.1 AP; Slow 25%; Slow duration 1.5 s |
-| Aethra | W | Mending Light | 70 | 15 s | self | – | 500 | Heal 65/105/145/185 + 1 AP |
+| Mordren | R | Ironquake | 120 | 70 s | self | – | 380 | Damage 240/360/480 + 1.4 AP; Stun 0.85/1.05/1.25 s |
+| Aethra | Q | Frost Lance | 60 | 5 s | point | 800 | 150 | Damage 105/170/235/300 + 1.1 AP; Slow 25%; Slow duration 1.5 s |
+| Aethra | W | Mending Light | 70 | 15 s | self | – | 500 | Heal 80/125/170/215 + 1 AP |
 | Aethra | E | Blink | 60 | 13 s | dash | 400/450/500/550 | 40 | Distance 400/450/500/550 |
 | Aethra | R | Cinder Comet | 150 | 75 s | point | 900 | 320 | Damage 280/420/560 + 2 AP; Delay 0.8 s |
 | Grothak | Q | Boulder Toss | 90 | 13 s | unit | 700 | 40 | Damage 80/140/200/260 + 0.8 AP; Stun 1/1.2/1.4/1.6 s |
@@ -69,27 +69,27 @@ the numbers the game runs; the hero sections below describe the same spells in w
 | Sable | Q | Shadow Step | 70 | 9 s | unit | 700 | 40 | Damage 90/140/190/240 + 0.8 AP + 0.6 ATK |
 | Sable | W | Smoke Veil | 60 | 15 s | self | – | – | Invisible 3/3.5/4/4.5 s; Ambush damage 60/100/140/180 + 0.5 AP; Move speed 25% |
 | Sable | E | Venom Edge | 40 | 12 s | self | – | – | Poison per second 30/42/54/66 + 0.1 AP; Duration 6 s |
-| Sable | R | Nightbound | 120 | 70 s | unit | 600 | 40 | Damage 150/225/300 + 0.6 AP + 0.6 ATK; Step strike 110/160/210 + 0.4 AP + 0.6 ATK; Her attacks on it 25/35/45%; Bind 4 s |
+| Sable | R | Nightbound | 120 | 70 s | unit | 600 | 40 | Damage 120/180/240 + 0.6 AP + 0.6 ATK; Step strike 90/130/170 + 0.4 AP + 0.6 ATK; Her attacks on it 25/35/45%; Bind 4 s |
 | Pyra | Q | Fireball | 80 | 7 s | point | 900 | 220 | Damage 95/155/215/275 + 1 AP |
-| Pyra | W | Ignite | 90 | 12 s | point | 700 | 250 | Burn per second 30/45/60/75 + 0.2 AP; Duration 4 s |
+| Pyra | W | Ignite | 90 | 12 s | point | 700 | 250 | Burn per second 35/52/69/86 + 0.2 AP; Duration 4 s |
 | Pyra | E | Flame Dash | 60 | 14 s | dash | 400 | 90 | Burn per second 20/30/40/50 + 0.15 AP; Trail lasts 3 s; Distance 400 |
 | Pyra | R | Inferno | 160 | 70 s | self | – | 450 | Damage 320/470/620 + 1.5 AP; Slow 30%; Slow duration 2.5 s |
-| Thorne | Q | Entangle | 80 | 11 s | unit | 650 | 40 | Root 1.2/1.6/2/2.4 s; Damage per second 30/42/54/66 + 0.2 AP |
-| Thorne | W | Wild Growth | 90 | 16 s | self | – | 450 | Heal per second 20/32/44/56 + 0.2 AP; Duration 5 s |
+| Thorne | Q | Entangle | 80 | 11 s | unit | 650 | 40 | Root 1.2/1.6/2/2.4 s; Damage per second 36/50/64/78 + 0.2 AP |
+| Thorne | W | Wild Growth | 90 | 16 s | self | – | 450 | Heal per second 24/38/52/66 + 0.2 AP; Duration 5 s |
 | Thorne | E | Grove Sentinel | 100 | 30 s | point | 400 | 60 | Treant health 380/520/660/800 + 2 AP; Treant damage 22/32/42/52 + 0.3 AP; Lasts 25 s |
 | Thorne | R | Wrath of the Grove | 150 | 75 s | self | – | 600 | Damage 240/350/460 + 1.2 AP; Root 1.75/2.25/2.75 s |
 | Grimjaw | Q | Whirlwind | 90 | 12 s | self | – | 250 | Damage per second 88/132/176/220 + 0.4 AP; Duration 2 s |
 | Grimjaw | W | Battle Fervor | 50 | 14 s | self | – | – | Attack speed 50/65/80/95%; Lifesteal 30/35/40/45%; Duration 5 s |
 | Grimjaw | E | Leap | 60 | 12 s | dash | 550 | 200 | Damage 100/150/200/250 + 0.5 AP; Distance 550 |
-| Grimjaw | R | Red Tempest | 100 | 60 s | self | – | – | Bonus damage 50/75/100; Duration 8 s |
-| Morwen | Q | Soul Drain | 75 | 7 s | unit | 700 | 40 | Damage 90/145/200/255 + 0.9 AP; Heals for 50% |
+| Grimjaw | R | Red Tempest | 100 | 60 s | self | – | – | Bonus damage 40/60/80; Duration 8 s |
+| Morwen | Q | Soul Drain | 75 | 7 s | unit | 700 | 40 | Damage 100/160/220/280 + 0.9 AP; Heals for 50% |
 | Morwen | W | Hex | 90 | 14 s | unit | 600 | 40 | Silence 1.5/2/2.5/3 s; Slow 50% |
-| Morwen | E | Barrow Frost | 80 | 10 s | point | 750 | 300 | Damage 60/95/130/165 + 0.8 AP; Field slow 40%; Field lasts 3 s |
-| Morwen | R | Wraith Swarm | 150 | 70 s | self | – | 500 | Damage per strike 50/70/90 + 0.3 AP; Duration 6 s |
-| Brannoc | Q | Scatter Shot | 70 | 8 s | cone | 500 | 60 | Damage 70/115/160/205 + 0.8 AP; Knockback 160 |
+| Morwen | E | Barrow Frost | 80 | 10 s | point | 750 | 300 | Damage 75/115/155/195 + 0.8 AP; Field slow 40%; Field lasts 3 s |
+| Morwen | R | Wraith Swarm | 150 | 70 s | self | – | 500 | Damage per strike 55/80/105 + 0.3 AP; Duration 6 s |
+| Brannoc | Q | Scatter Shot | 70 | 8 s | cone | 500 | 60 | Damage 80/130/180/230 + 0.8 AP; Knockback 160 |
 | Brannoc | W | Clockwork Grenade | 90 | 13 s | point | 750 | 220 | Damage 60/100/140/180 + 0.7 AP; Stun 0.7/0.8/0.9/1 s; Delay 0.5 s |
 | Brannoc | E | Rocket Boots | 60 | 13 s | dash | 500 | 40 | Distance 500 |
-| Brannoc | R | Big Bertha | 150 | 70 s | point | 2500 | 300 | Damage 250/375/500 + 1.5 AP; Delay 1.5 s |
+| Brannoc | R | Big Bertha | 150 | 70 s | point | 2500 | 300 | Damage 300/450/600 + 1.5 AP; Delay 1.5 s |
 <!-- /spell-table -->
 
 ## Status effects
@@ -141,12 +141,12 @@ Lasting areas are `inner.zones`, travelling spells `inner.missiles`, delayed str
 - **Look:** armoured knight. Full-face great helm with a crest, broad pauldrons, kite shield on the
   left arm, longsword. Palette: steel grey, dark blue tabard, gold trim.
 - **Attack:** sword slash. Range 160.
-- **Q Crescent Cleave** (40 / 5 s) – every enemy within 270 takes 100/155/210/265 + 0.8 AP
+- **Q Crescent Cleave** (40 / 6 s) – every enemy within 270 takes 100/155/210/265 + 0.8 AP
   + 0.5 ATK; heals 10% of the damage dealt.
 - **W Bulwark** (50 / 14 s) – absorb 120/190/260/330 + 1.2 AP damage for 4 s.
 - **E Charge** (50 / 12 s) – leap up to 450, then 80/130/180/230 + 0.6 AP and a 0.6/0.8/1/1.2 s stun
   within 170 of the landing.
-- **R Ironquake** (120 / 70 s) – quake within 380: 260/390/520 + 1.4 AP and a 1/1.25/1.5 s
+- **R Ironquake** (120 / 70 s) – quake within 380: 240/360/480 + 1.4 AP and a 0.85/1.05/1.25 s
   stun.
 - *Changed from the draft:* Q is a full circle (simpler to aim for bots and players) and heals 10%,
   not 30%; E range 450 and radius 170; R numbers raised, stun shortened.
@@ -156,10 +156,10 @@ Lasting areas are `inner.zones`, travelling spells `inner.missiles`, delayed str
   glowing staff topped with a crystal. Palette: deep violet, midnight blue, gold buckles,
   white-cyan glow.
 - **Attack:** magic bolt (projectile 900). Range 500.
-- **Q Frost Lance** (60 / 5 s) – blast 150 radius up to 800 away: 95/155/215/275 + 1.1 AP and
+- **Q Frost Lance** (60 / 5 s) – blast 150 radius up to 800 away: 105/170/235/300 + 1.1 AP and
   25% slow for 1.5 s.
 - **W Mending Light** (70 / 15 s) – heals herself and allied heroes within 500 for
-  65/105/145/185 + AP.
+  80/125/170/215 + AP.
 - **E Blink** (60 / 13 s) – teleport 400/450/500/550 toward the cursor.
 - **R Cinder Comet** (150 / 75 s) – after 0.8 s a meteor hits a 320 radius up to 900 away:
   280/420/560 + 2 AP.
@@ -188,7 +188,7 @@ Lasting areas are `inner.zones`, travelling spells `inner.missiles`, delayed str
 - **Look:** slender assassin, dark purple wrapped leathers, long trailing scarf, half mask,
   a curved dagger in each hand, crouched stance. Palette: plum, charcoal, silver blades,
   violet glow on the blades.
-- **Attack:** quick double slash. Range 150. Fast (0.68 s, 0.25 s attack point).
+- **Attack:** quick double slash. Range 150. Fast (0.70 s, 0.25 s attack point).
 - **Q Shadow Step** (70 / 9 s) – blink behind an enemy within 700 and strike it for
   90/140/190/240 + 0.8 AP + 0.6 ATK, then keep attacking it.
 - **W Smoke Veil** (60 / 15 s) – shed slows and turn **invisible** for 3/3.5/4/4.5 s with +25% move
@@ -196,8 +196,8 @@ Lasting areas are `inner.zones`, travelling spells `inner.missiles`, delayed str
 - **E Venom Edge** (40 / 12 s) – for 6 s her attacks poison (30/42/54/66 + 0.1 AP per second for
   3 s) and slow 15%.
 - **R Nightbound** (120 / 70 s) – step behind an enemy hero within 600 and strike it for
-  150/225/300 + 0.6 AP + 0.6 ATK, then bind it for 4 s: her attacks on it deal 25/35/45% more, and
-  whenever it gets more than 300 away she steps behind it again and strikes for 110/160/210 +
+  120/180/240 + 0.6 AP + 0.6 ATK, then bind it for 4 s: her attacks on it deal 25/35/45% more, and
+  whenever it gets more than 300 away she steps behind it again and strikes for 90/130/170 +
   0.4 AP + 0.6 ATK (up to 3 times, 0.5 s apart). Stuns, roots, knockbacks and casting hold her
   in place; the bind snaps if she dies, loses sight of the hero or it gets 1000 away. Roots stop
   the cast.
@@ -213,7 +213,7 @@ Lasting areas are `inner.zones`, travelling spells `inner.missiles`, delayed str
 - **Attack:** fire mote (projectile 1000). Range 575.
 - **Q Fireball** (80 / 7 s) – fireball (missile, 1100/s) to a point up to 900 away, explodes in 220:
   95/155/215/275 + AP.
-- **W Ignite** (90 / 12 s) – sets a 250 radius up to 700 away on fire for 4 s: 30/45/60/75 + 0.2 AP
+- **W Ignite** (90 / 12 s) – sets a 250 radius up to 700 away on fire for 4 s: 35/52/69/86 + 0.2 AP
   per second.
 - **E Flame Dash** (60 / 14 s) – dash 400 leaving a burning trail (90 wide) for 3 s:
   20/30/40/50 + 0.15 AP per second.
@@ -226,9 +226,9 @@ Lasting areas are `inner.zones`, travelling spells `inner.missiles`, delayed str
   green, autumn gold, soft green glow.
 - **Attack:** seed thorn (projectile 950). Range 550.
 - **Q Entangle** (80 / 11 s) – root an enemy within 650 for 1.2/1.6/2/2.4 s; it takes
-  30/42/54/66 + 0.2 AP per second while rooted.
+  36/50/64/78 + 0.2 AP per second while rooted.
 - **W Wild Growth** (90 / 16 s) – a grove follows her for 5 s: allied heroes (and her sentinel)
-  within 450 regenerate 20/32/44/56 + 0.2 AP per second.
+  within 450 regenerate 24/38/52/66 + 0.2 AP per second.
 - **E Grove Sentinel** (100 / 30 s) – summon a treant up to 400 away for 25 s:
   380/520/660/800 + 2 AP health, 22/32/42/52 + 0.3 AP per hit. Recasting replaces it.
 - **R Wrath of the Grove** (150 / 75 s) – every enemy within 600 takes 240/350/460 + 1.2 AP and is
@@ -246,7 +246,7 @@ Lasting areas are `inner.zones`, travelling spells `inner.missiles`, delayed str
 - **W Battle Fervor** (50 / 14 s) – +50/65/80/95% attack speed and 30/35/40/45% lifesteal for 5 s.
 - **E Leap** (60 / 12 s) – jump up to 550; enemies within 200 of the landing take 100/150/200/250
   + 0.5 AP.
-- **R Red Tempest** (100 / 60 s) – for 8 s: +50/75/100 attack damage, +15% move speed, 20% less damage
+- **R Red Tempest** (100 / 60 s) – for 8 s: +40/60/80 attack damage, +15% move speed, 20% less damage
   taken, immune to slows and roots.
 - *Changed from the draft:* no self-slow on Whirlwind; Battle Fervor and Red Tempest much stronger
   and Red Tempest adds speed, root immunity and damage reduction (without them a melee carry lost too many
@@ -258,12 +258,12 @@ Lasting areas are `inner.zones`, travelling spells `inner.missiles`, delayed str
   Palette: black, bone, sickly green glow.
 - **Attack:** soul bolt (projectile 900). Range 550.
 - **Q Soul Drain** (75 / 7 s) – soul bolt (missile, 1000/s) at an enemy within 700:
-  90/145/200/255 + 0.9 AP, heals her for half the damage dealt.
+  100/160/220/280 + 0.9 AP, heals her for half the damage dealt.
 - **W Hex** (90 / 14 s) – an enemy within 600 is silenced and slowed 50% for 1.5/2/2.5/3 s.
-- **E Barrow Frost** (80 / 10 s) – frost a 300 radius up to 750 away: 60/95/130/165 + 0.8 AP, then a
+- **E Barrow Frost** (80 / 10 s) – frost a 300 radius up to 750 away: 75/115/155/195 + 0.8 AP, then a
   chill field lingers 3 s and slows 40%.
 - **R Wraith Swarm** (150 / 70 s) – for 6 s wraiths around her (500) strike the nearest visible
-  enemy hero (else any enemy) every 0.5 s for 50/70/90 + 0.3 AP.
+  enemy hero (else any enemy) every 0.5 s for 55/80/105 + 0.3 AP.
 - *Changed from the draft:* E leaves a lingering chill field; R strikes slightly harder.
 
 ## 9 · Brannoc, the Thunder Engineer — ranged, agility/strength artillery
@@ -271,13 +271,13 @@ Lasting areas are `inner.zones`, travelling spells `inner.missiles`, delayed str
   cap, mechanical brass arm, an oversized blunderbuss/hand-cannon (the silhouette), backpack with
   a pipe. Palette: brass, copper, ginger, leather brown, soot black.
 - **Attack:** cannon shot (projectile 850). Range 575. Slower attack.
-- **Q Scatter Shot** (70 / 8 s) – cone 500 long, 60° wide: 70/115/160/205 + 0.8 AP and a 160
+- **Q Scatter Shot** (70 / 8 s) – cone 500 long, 60° wide: 80/130/180/230 + 0.8 AP and a 160
   **knockback**.
 - **W Clockwork Grenade** (90 / 13 s) – lob (missile) to a point up to 750 away, lands after 0.5 s:
   220 radius, 60/100/140/180 + 0.7 AP and a 0.7/0.8/0.9/1 s stun.
 - **E Rocket Boots** (60 / 13 s) – dash 500 toward the cursor.
 - **R Big Bertha** (150 / 70 s) – shell a point up to 2500 away: after 1.5 s, 300 radius,
-  250/375/500 + 1.5 AP. Bots fire it at clumps of two or more heroes, or at a hero below 40%.
+  300/450/600 + 1.5 AP. Bots fire it at clumps of two or more heroes, or at a hero below 40%.
 - *Changed from the draft:* Q knocks back (his signature, and the roster's only displacement);
   Q damage lowered; grenade stun scales.
 
@@ -290,6 +290,21 @@ Smoke Veil to close a gap, Grove Sentinel when sieging, Big Bertha across the ma
 (`BUILD`) and item plans (`PLAN`) are per hero.
 
 ## Balance
+
+Self-play measurements and the tuning history are in [balance.md](balance.md): a seeded batch
+(`cargo test --release --lib balance_batch -- --ignored --nocapture`, `ECLIPSE_BALANCE_N`
+matches, every lineup played from both sides) reports per-hero win rates, K/D/A, GPM, XPM,
+damage, level timings and per-match pacing. After the post-merge m1 pass every hero wins
+48.0–51.8% of 2000 fresh-seed matches (48.1–51.5% on the tuning seeds), the median match lasts
+36:05 (p10 27:08, p90 44:05), level 6 comes at 6–8 minutes and the first tower falls at 9:13.
+Dawn wins 51.5% on fresh seeds. Towers have 6000 / 10000 health (outer / inner) and cores 22000.
+
+`cargo test --release balance_roster` (400 matches of its own; `ECLIPSE_ROSTER=n` for more) is
+the regression guard: it fails if a hero leaves 35–65%, a side leaves 43–57% or the average match
+leaves 25–45 minutes.
+
+The rest of this section was measured on cook before the pacing pass merged (18-minute matches,
+the old towers); docs/balance.md has the merged game's numbers.
 
 Seeded bot-vs-bot matches (`cargo test --release balance_roster -- --nocapture`; set
 `ECLIPSE_ROSTER=800` for more). 800 matches with the jungle, Tharvok and round 4's bots: all

@@ -247,8 +247,8 @@ pub const ABILITIES: [[Ability; 4]; 10] = [
             0.,
             380.,
             &[
-                sc("Damage", Hit, [260., 390., 520., 520.], 1.4, 0.),
-                st("Stun", Stun, Seconds, [1.0, 1.25, 1.5, 1.5]),
+                sc("Damage", Hit, [240., 360., 480., 480.], 1.4, 0.),
+                st("Stun", Stun, Seconds, [0.85, 1.05, 1.25, 1.25]),
             ],
         ),
     ],
@@ -259,12 +259,12 @@ pub const ABILITIES: [[Ability; 4]; 10] = [
             800.,
             150.,
             &[
-                sc("Damage", Hit, [95., 155., 215., 275.], 1.1, 0.),
+                sc("Damage", Hit, [105., 170., 235., 300.], 1.1, 0.),
                 st("Slow", Slow, Percent, [0.25; 4]),
                 st("Slow duration", SlowTime, Seconds, [1.5; 4]),
             ],
         ),
-        ab(Aim::SelfCast, 0., 500., &[sc("Heal", Heal, [65., 105., 145., 185.], 1.0, 0.)]),
+        ab(Aim::SelfCast, 0., 500., &[sc("Heal", Heal, [80., 125., 170., 215.], 1.0, 0.)]),
         dash(
             [400., 450., 500., 550.],
             40.,
@@ -349,8 +349,8 @@ pub const ABILITIES: [[Ability; 4]; 10] = [
             600.,
             40.,
             &[
-                sc("Damage", Hit, [150., 225., 300., 300.], 0.6, 0.6),
-                sc("Step strike", MarkBase, [110., 160., 210., 210.], 0.4, 0.6),
+                sc("Damage", Hit, [120., 180., 240., 240.], 0.6, 0.6),
+                sc("Step strike", MarkBase, [90., 130., 170., 170.], 0.4, 0.6),
                 st("Her attacks on it", MarkAmp, Percent, [0.25, 0.35, 0.45, 0.45]),
                 st("Bind", Mark, Seconds, [4.; 4]),
             ],
@@ -364,7 +364,7 @@ pub const ABILITIES: [[Ability; 4]; 10] = [
             700.,
             250.,
             &[
-                sc("Burn per second", ZoneRate, [30., 45., 60., 75.], 0.2, 0.),
+                sc("Burn per second", ZoneRate, [35., 52., 69., 86.], 0.2, 0.),
                 st("Duration", ZoneTime, Seconds, [4.; 4]),
             ],
         ),
@@ -396,7 +396,7 @@ pub const ABILITIES: [[Ability; 4]; 10] = [
             40.,
             &[
                 st("Root", Root, Seconds, [1.2, 1.6, 2., 2.4]),
-                sc("Damage per second", DotRate, [30., 42., 54., 66.], 0.2, 0.),
+                sc("Damage per second", DotRate, [36., 50., 64., 78.], 0.2, 0.),
             ],
         ),
         ab(
@@ -404,7 +404,7 @@ pub const ABILITIES: [[Ability; 4]; 10] = [
             0.,
             450.,
             &[
-                sc("Heal per second", ZoneHealRate, [20., 32., 44., 56.], 0.2, 0.),
+                sc("Heal per second", ZoneHealRate, [24., 38., 52., 66.], 0.2, 0.),
                 st("Duration", ZoneTime, Seconds, [5.; 4]),
             ],
         ),
@@ -462,7 +462,7 @@ pub const ABILITIES: [[Ability; 4]; 10] = [
             0.,
             0.,
             &[
-                st("Bonus damage", RageDamage, Flat, [50., 75., 100., 100.]),
+                st("Bonus damage", RageDamage, Flat, [40., 60., 80., 80.]),
                 st("Duration", Rage, Seconds, [8.; 4]),
             ],
         ),
@@ -474,7 +474,7 @@ pub const ABILITIES: [[Ability; 4]; 10] = [
             700.,
             40.,
             &[
-                sc("Damage", Hit, [90., 145., 200., 255.], 0.9, 0.),
+                sc("Damage", Hit, [100., 160., 220., 280.], 0.9, 0.),
                 st("Heals for", HealShare, Percent, [0.5; 4]),
             ],
         ),
@@ -492,7 +492,7 @@ pub const ABILITIES: [[Ability; 4]; 10] = [
             750.,
             300.,
             &[
-                sc("Damage", Hit, [60., 95., 130., 165.], 0.8, 0.),
+                sc("Damage", Hit, [75., 115., 155., 195.], 0.8, 0.),
                 st("Field slow", ZoneSlow, Percent, [0.4; 4]),
                 st("Field lasts", ZoneTime, Seconds, [3.; 4]),
             ],
@@ -502,7 +502,7 @@ pub const ABILITIES: [[Ability; 4]; 10] = [
             0.,
             500.,
             &[
-                sc("Damage per strike", ZonePulse, [50., 70., 90., 90.], 0.3, 0.),
+                sc("Damage per strike", ZonePulse, [55., 80., 105., 105.], 0.3, 0.),
                 st("Duration", ZoneTime, Seconds, [6.; 4]),
             ],
         ),
@@ -514,7 +514,7 @@ pub const ABILITIES: [[Ability; 4]; 10] = [
             500.,
             60.,
             &[
-                sc("Damage", Hit, [70., 115., 160., 205.], 0.8, 0.),
+                sc("Damage", Hit, [80., 130., 180., 230.], 0.8, 0.),
                 st("Knockback", Knock, Distance, [160.; 4]),
             ],
         ),
@@ -534,7 +534,7 @@ pub const ABILITIES: [[Ability; 4]; 10] = [
             2500.,
             300.,
             &[
-                sc("Damage", Hit, [250., 375., 500., 500.], 1.5, 0.),
+                sc("Damage", Hit, [300., 450., 600., 600.], 1.5, 0.),
                 st("Delay", Delay, Seconds, [1.5; 4]),
             ],
         ),

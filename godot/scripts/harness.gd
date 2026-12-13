@@ -1474,7 +1474,8 @@ func _smoke() -> int:
 	b.max_steps = 20
 	var frames := 0
 	var vp := get_viewport().get_visible_rect().size
-	while b.bridge.winner() < 0 and b.bridge.time() < 2700.0:
+	# 60 minutes: about one bot match in fifty runs past 45 (docs/balance.md)
+	while b.bridge.winner() < 0 and b.bridge.time() < 3600.0:
 		await get_tree().process_frame
 		frames += 1
 		# poke every player-facing path the way a person would

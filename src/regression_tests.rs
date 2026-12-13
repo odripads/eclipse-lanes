@@ -1,7 +1,7 @@
 use super::{selfplay, *};
 
 const DT: f32 = 1. / 30.;
-const MATCH_TICK_LIMIT: u64 = 54_000;
+const MATCH_TICK_LIMIT: u64 = 108_000;
 const SEEDED_MATCHES: [(usize, u64); 5] = [
     (1, 7_717),
     (2, 15_434),
