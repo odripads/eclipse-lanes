@@ -24,13 +24,28 @@ const SPELL_SFX := [
 	["whirlwind", "roar", "quake@1.2", "roar@0.8"],
 	["magic_cast", "hex", "frost", "wraiths"],
 	["cannon_shot", "cannon_shot@1.4", "fire_mote@0.7", "cannon_shot@0.7"],
+	["bow_shot@1.3", "dash@1.1", "roar@1.4", "dash@0.7"],
+	["whirlwind@1.2", "dash@1.3", "sword_hit_a", "roar@0.9"],
+	["frost@1.3", "shield@1.2", "magic_cast@1.3", "frost@0.8"],
+	["magic_cast@1.5", "shield@1.4", "heal@1.2", "heal@0.8"],
 ]
 ## Landing sounds of travelling and delayed spells (Cue.SPELL_IMPACT), by "hero:slot".
 const LANDING_SFX := {"2:3": "meteor", "3:0": "boulder", "3:3": "tower_fall@1.15", "4:3": "shadow_strike",
-	"5:0": "fire_explode", "8:0": "magic_hit", "9:1": "grenade", "9:3": "artillery"}
+	"5:0": "fire_explode", "8:0": "magic_hit", "9:1": "grenade", "9:3": "artillery",
+	"10:3": "quake@1.2", "12:0": "magic_hit@1.3"}
 ## Basic attacks: the release (ranged heroes) and the hit, by hero.
-const LAUNCH_SFX := ["bow_shot", "", "magic_cast", "", "", "fire_mote", "bow_shot", "", "magic_cast", "cannon_shot"]
-const IMPACT_SFX := ["arrow_hit", "sword_hit_a", "magic_hit", "boulder", "sword_hit_b", "magic_hit", "arrow_hit", "sword_hit_a", "magic_hit@0.8", "arrow_hit@0.8"]
+const LAUNCH_SFX := ["bow_shot", "", "magic_cast", "", "", "fire_mote", "bow_shot", "", "magic_cast", "cannon_shot",
+	"", "", "magic_cast@1.3", "magic_cast@1.5"]
+const IMPACT_SFX := ["arrow_hit", "sword_hit_a", "magic_hit", "boulder", "sword_hit_b", "magic_hit", "arrow_hit", "sword_hit_a", "magic_hit@0.8", "arrow_hit@0.8",
+	"claw_hit_a", "sword_hit_b@0.85", "magic_hit@1.3", "magic_hit@1.5"]
+## Per-hero voice lines: a placeholder hook, nothing is recorded yet. A line plays when its
+## file exists, res://assets/game/vo/<hero>_<line>.ogg with the hero's name in lower case
+## (build.sh copies assets/vo/*.ogg there), e.g. kessa_spawn1.ogg ... kessa_win.ogg;
+## docs/heroes.md lists the set. Only the player's hero speaks: at the start, on respawn,
+## on each cast, on a kill, on death and on a win.
+const HERO_VO := ["spawn1", "spawn2", "respawn", "cast_q", "cast_w", "cast_e", "cast_r",
+	"kill1", "kill2", "death", "win"]
+const VO_DIR := "res://assets/game/vo/"
 ## Every other clip the match can play, for preload_all().
 const OTHER_SFX := ["tower_shot", "sword_hit_a", "sword_hit_b", "claw_hit_a", "claw_hit_b", "arrow_hit",
 	"magic_hit", "hero_death", "tower_fall", "creep_death_a", "creep_death_b", "coins", "deny", "level_up",
@@ -59,6 +74,9 @@ var _next := 0
 var _wave_seen := 0
 var _bus_pan := {}
 var _announcer: AudioStreamPlayer
+var _hero_voice: AudioStreamPlayer
+var _hero_vo := {}           # HERO_VO line -> stream, for the player's hero: only lines on disk
+var _hero_pending := ""      # a hero line waiting for the announcer to finish
 var _flips := {}             # a/b variant families -> which one played last
 var _rates := {}             # "clip@rate" -> [clip, rate]
 ## The sim's streak-broken cue, if this build has one (-1 otherwise).
@@ -71,6 +89,8 @@ func _ready() -> void:
 		_pool.append(p)
 	_announcer = AudioStreamPlayer.new()
 	add_child(_announcer)
+	_hero_voice = AudioStreamPlayer.new()
+	add_child(_hero_voice)
 	# three stereo buses (left / centre / right) give cheap positional panning
 	for side in ["L", "R"]:
 		var idx := AudioServer.bus_count
@@ -105,8 +125,16 @@ func _split(name: String) -> Array:
 		_rates[name] = r
 	return r
 
-## Load every clip a match can play now (behind the loading card), not on first use.
-func preload_all() -> void:
+## Load every clip a match can play now (behind the loading card), not on first use,
+## with the recorded voice lines of `hero` (the player's).
+func preload_all(hero := -1) -> void:
+	_hero_vo.clear()
+	_hero_pending = ""
+	if hero >= 0 and hero < Defs.HEROES.size():
+		var stem: String = VO_DIR + Defs.HEROES[hero].to_lower() + "_"
+		for line in HERO_VO:
+			if ResourceLoader.exists(stem + line + ".ogg"):
+				_hero_vo[line] = load(stem + line + ".ogg")
 	var names: Array = OTHER_SFX.duplicate()
 	for row in SPELL_SFX:
 		names.append_array(row)
@@ -151,6 +179,12 @@ func ui(name: String) -> void:
 		v = 0.3
 	play(name, v, 0.05)
 
+## The player's hero says `line` (HERO_VO) once the announcer is quiet; lines with no
+## recording, and lines while muted, are dropped.
+func hero_line(line: String) -> void:
+	if not muted and _hero_vo.has(line):
+		_hero_pending = line
+
 ## Queue an announcer line. Muted, it is dropped (not saved up for the unmute).
 func announce(line: String) -> void:
 	if muted:
@@ -163,6 +197,7 @@ func match_start() -> void:
 	set_scene("battle")
 	_quiet_announcer()
 	announce("vo_welcome")
+	hero_line("spawn1" if _flip("vo_spawn") else "spawn2")
 
 ## A new scene (menu, battle, the silence after a match) drops the lines still queued
 ## or playing from the one before.
@@ -175,8 +210,11 @@ func set_scene(scene: String) -> void:
 func _quiet_announcer() -> void:
 	_voice.clear()
 	_voice_until = 0.0
+	_hero_pending = ""
 	if _announcer:
 		_announcer.stop()
+	if _hero_voice:
+		_hero_voice.stop()
 
 func toggle_mute() -> void:
 	muted = not muted
@@ -223,7 +261,7 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 	var units := cur.size() / st
 	var my_team := int(cur[Defs.U_TEAM])
 	var kind_of := func(i: int) -> int: return int(cur[i * st + Defs.U_KIND]) if i >= 0 and i < units else -1
-	var hero_of := func(i: int) -> int: return int(cur[i * st + Defs.U_HERO]) % 10 if i >= 0 and i < units else 0
+	var hero_of := func(i: int) -> int: return int(cur[i * st + Defs.U_HERO]) % SPELL_SFX.size() if i >= 0 and i < units else 0
 	var team_of := func(i: int) -> int: return int(cur[i * st + Defs.U_TEAM]) if i >= 0 and i < units else 0
 	var n := c.size() / Defs.C_STRIDE
 	for k in n:
@@ -266,6 +304,8 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 					# a spell that lands later only launches here: softly
 					var vol := 0.3 if LANDING_SFX.has("%d:%d" % [h, slot]) else 0.55
 					play(SPELL_SFX[h][slot], vol * v * (1.2 if a == 0 else 1.0), 0.05, pan)
+					if a == 0:
+						hero_line(["cast_q", "cast_w", "cast_e", "cast_r"][slot])
 			Defs.Cue.SPELL_IMPACT:
 				var key := "%d:%d" % [hero_of.call(a), x]
 				if LANDING_SFX.has(key):
@@ -278,8 +318,10 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 							play("hero_death", 0.6 * maxf(v, 0.35), 0.1, pan)
 						if a == 0:
 							announce("vo_you_fell")
+							hero_line("death")
 						elif x == 0:
 							announce("vo_enemy_slain")
+							hero_line("kill1" if _flip("vo_kill") else "kill2")
 					Defs.K_TOWER, Defs.K_CORE:
 						play("tower_fall", 0.8 * maxf(v, 0.4), 0.3, pan)
 					_:
@@ -292,6 +334,9 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 			Defs.Cue.LEVEL_UP:
 				if a == 0:
 					play("level_up", 0.5, 0.2)
+			Defs.Cue.RESPAWN:
+				if a == 0:
+					hero_line("respawn")
 			Defs.Cue.FIRST_BLOOD:
 				announce("vo_first_blood")
 			Defs.Cue.MULTI_KILL:
@@ -318,6 +363,8 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 				set_scene("silent")
 				_voice.clear()
 				announce("vo_victory" if a == my_team else "vo_defeat")
+				if a == my_team:
+					hero_line("win")
 			_:
 				if t == _cue_streak_broken:
 					announce("vo_streak_broken")
@@ -328,8 +375,14 @@ func wave_started() -> void:
 
 ## The announcer: one line at a time on its own player, with a short breath between.
 func _process(_dt: float) -> void:
+	# the hero's own line goes after the announcer's queue, and neither talks over the other
+	if _hero_pending != "" and _voice.is_empty() and not _announcer.playing and not _hero_voice.playing:
+		_hero_voice.stream = _hero_vo.get(_hero_pending)
+		_hero_voice.volume_db = linear_to_db(0.8)
+		_hero_voice.play()
+		_hero_pending = ""
 	var now := _now()
-	if muted or _voice.is_empty() or _announcer.playing or now < _voice_until:
+	if muted or _voice.is_empty() or _announcer.playing or _hero_voice.playing or now < _voice_until:
 		return
 	var line: String = _voice.pop_front()
 	var s := _stream(line)

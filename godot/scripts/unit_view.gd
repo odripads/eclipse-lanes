@@ -48,6 +48,11 @@ var _time := 0.0
 var _translucent := -1.0
 var _rage_k := 1.0
 var _spin := 0.0
+## Seconds into a Skyfall glide (0 on the ground).
+var _aloft := 0.0
+## How long a Skyfall glide lasts and how high the arc peaks, in metres (sim SKYFALL_TIME).
+const ALOFT_TIME := 1.0
+const ALOFT_PEAK := 7.0
 
 static var _ring_tex: Texture2D
 static var _sel_tex: Texture2D
@@ -403,6 +408,7 @@ func _revive(pos: Vector2) -> void:
 	dying = 0.0
 	done = false
 	visible = true
+	_aloft = 0.0
 	model.position.y = 0.0
 	position = world.at(pos.x, pos.y)
 	if ring:
@@ -525,7 +531,8 @@ func _drive_forge_structure(cur: PackedFloat32Array, b: int, dt: float) -> void:
 	last_phase = phase
 
 ## Status looks beyond the basic four (created on first use): root, silence, channel,
-## death mark, poison, rage, frenzy, stone skin, venom; invisibility, spin and rage size.
+## death mark, poison, rage, frenzy, stone skin, venom, refraction, cleave; invisibility,
+## spin, rage size and the Skyfall glide.
 func _status_more(dt: float) -> void:
 	_status("root", flags & Defs.F_ROOT != 0)
 	_status("silence", flags & Defs.F_SILENCE != 0)
@@ -536,6 +543,16 @@ func _status_more(dt: float) -> void:
 	_status("frenzy", flags & Defs.F_FRENZY != 0 and flags & Defs.F_RAGE == 0)
 	_status("armor", flags & Defs.F_ARMOR != 0)
 	_status("venom", flags & Defs.F_VENOM != 0)
+	_status("frail", flags & Defs.F_FRAIL != 0)
+	_status("cleave", flags & Defs.F_CLEAVE != 0)
+	# Skyfall: Kessa rises on an arc while she glides (out of reach in the sim), then
+	# drops onto the landing
+	if flags & Defs.F_ALOFT != 0:
+		_aloft += dt
+		model.position.y = sin(clampf(_aloft / ALOFT_TIME, 0.0, 1.0) * PI) * ALOFT_PEAK
+	elif _aloft > 0.0:
+		_aloft = 0.0
+		model.position.y = 0.0
 	if status.has("armor") and status["armor"].visible:
 		status["armor"].rotation.y += dt * 1.6
 	if status.has("silence") and status["silence"].visible:
@@ -600,13 +617,15 @@ func _make_status(key: String) -> Node3D:
 		"root": return Fx.root_vines(height)
 		"silence": return Fx.silence_sigil(height)
 		"channel":
-			var col: Color = Defs.SPELL_COLORS[clampi(hero, 0, 9)][3] if hero >= 0 else Defs.GOLD
+			var col: Color = Defs.SPELL_COLORS[clampi(hero, 0, Defs.SPELL_COLORS.size() - 1)][3] if hero >= 0 else Defs.GOLD
 			return Fx.channel_glow(height, col)
 		"mark": return Fx.mark_sigil(height)
 		"poison": return Fx.poison_bubbles(height)
 		"rage": return Fx.rage_aura(height, true)
 		"frenzy": return Fx.rage_aura(height, false)
 		"armor": return Fx.stone_skin(height)
+		"frail": return Fx.frail_shards(height)
+		"cleave": return Fx.cleave_embers(height)
 	return Fx.venom_drip(height)
 
 ## Per-instance transparency on every mesh (materials stay shared).

@@ -1,12 +1,12 @@
 class_name Menu
 extends Node3D
 ## Title and hero select over the live battlefield: a slow aerial drift across the
-## vale, the selected hero idling full-body in a lit 3D portrait, all ten heroes
-## on cards (art rendered from each hero's own 3D model at start-up), practice toggle,
+## vale, the selected hero idling full-body in a lit 3D portrait, every hero
+## on a card (art rendered from each hero's own 3D model at start-up), practice toggle,
 ## Enter to start.
 
 signal play(hero: int, practice: bool)
-## All ten card renders are done (or skipped when headless).
+## Every card render is done (or skipped when headless).
 signal cards_ready
 
 var world: World
@@ -22,6 +22,10 @@ var _t := 0.0
 var _rects := {}
 var _hover := ""
 var _cards: Array[Texture2D] = []
+## Optional splash art per hero, `assets/splash/<hero lowercase>.png` in the repo (build.sh
+## copies it to res://assets/game/splash/), drawn behind the 3D portrait. Loaded once in
+## setup, never mid-match; heroes without one show the portrait alone.
+var _splash: Array[Texture2D] = []
 
 func setup(w: World, a: Sfx) -> void:
 	world = w
@@ -41,14 +45,19 @@ func setup(w: World, a: Sfx) -> void:
 	portrait = Portrait.new()
 	add_child(portrait)
 	portrait.setup(Vector2i(560, 760), true)
-	_cards.resize(10)
+	_cards.resize(Defs.HEROES.size())
+	_splash.resize(Defs.HEROES.size())
+	for i in Defs.HEROES.size():
+		var path := "res://assets/game/splash/%s.png" % Defs.HEROES[i].to_lower()
+		if ResourceLoader.exists(path):
+			_splash[i] = load(path)
 	_render_cards()
 	_select(0)
 	if audio:
 		audio.set_scene("menu")
 
 ## Card art: a head-and-shoulders render of each hero's model (forge or placeholder),
-## so all ten cards match. Cards show a monogram until their render is ready.
+## so every card matches. Cards show a monogram until their render is ready.
 func _render_cards() -> void:
 	if DisplayServer.get_name() == "headless":
 		cards_done = true
@@ -56,7 +65,7 @@ func _render_cards() -> void:
 	var p := Portrait.new()
 	add_child(p)
 	p.setup(Vector2i(280, 252), false)
-	for i in 10:
+	for i in Defs.HEROES.size():
 		p.show_unit(Models.name_for(Defs.K_HERO, i, 0), 0)
 		for k in 3:
 			await RenderingServer.frame_post_draw
@@ -102,14 +111,16 @@ func _input(e: InputEvent) -> void:
 		return
 	if e is InputEventKey and e.pressed and not e.echo:
 		var key := (e as InputEventKey).physical_keycode
+		var n := Defs.HEROES.size()
 		if key >= KEY_1 and key <= KEY_9:
-			_pick(key - KEY_1)
+			# Shift + 1-4 picks the heroes past the tenth
+			_pick(key - KEY_1 + (10 if (e as InputEventKey).shift_pressed else 0))
 		elif key == KEY_0:
 			_pick(9)
 		elif key == KEY_LEFT:
-			_pick(posmod(hero - 1, 10))
+			_pick(posmod(hero - 1, n))
 		elif key == KEY_RIGHT:
-			_pick(posmod(hero + 1, 10))
+			_pick(posmod(hero + 1, n))
 		elif key == KEY_P:
 			practice = not practice
 		elif key == KEY_ENTER or key == KEY_KP_ENTER or key == KEY_SPACE:
@@ -129,7 +140,7 @@ func _input(e: InputEvent) -> void:
 				break
 
 func _pick(h: int) -> void:
-	if h < 0 or h > 9:
+	if h < 0 or h >= Defs.HEROES.size():
 		return
 	_select(h)
 	if audio:
@@ -165,6 +176,12 @@ func _draw_ui() -> void:
 	var pr := Rect2(cx - 660, 250, 420, 570)
 	var glow := Defs.ACCENT[hero]
 	root.draw_circle(pr.get_center() + Vector2(0, 160), 170, Color(glow, 0.12))
+	var splash: Texture2D = _splash[hero] if hero < _splash.size() else null
+	if splash:
+		# splash art covers the portrait panel, centred, behind the model
+		var ts := splash.get_size()
+		var cut := pr.size / maxf(pr.size.x / ts.x, pr.size.y / ts.y)
+		root.draw_texture_rect_region(splash, pr, Rect2((ts - cut) * 0.5, cut), Color(1, 1, 1, 0.85))
 	root.draw_texture_rect(portrait.get_texture(), pr, false)
 	var info := Rect2(cx - 200, 262, 860, 470)
 	Ui.frame(root, info, Color(Defs.INK, 0.9))
@@ -203,13 +220,14 @@ func _draw_ui() -> void:
 		root.draw_rect(box.grow(-5), Defs.GOLD)
 	Ui.text(root, "Practice pace", pq.position + Vector2(62, 34), 20, Defs.LIGHT, Ui.bold())
 	Ui.text(root, "Slower, gentler bots  •  P", pq.position + Vector2(62, 56), 14, Defs.SOFT)
-	# hero cards
-	var cw := 150.0
-	var gap := 12.0
-	var total := cw * 10 + gap * 9
+	# hero cards, narrowed so the whole roster fits one row
+	var n := Defs.HEROES.size()
+	var gap := 10.0
+	var cw := minf(150.0, (vp.x - 80.0 - gap * (n - 1)) / n)
+	var total := cw * n + gap * (n - 1)
 	var x0 := cx - total * 0.5
 	var y0 := vp.y - 230
-	for i in 10:
+	for i in n:
 		var r := Rect2(x0 + i * (cw + gap), y0, cw, 190)
 		_rects["card%d" % i] = r
 		var sel := i == hero
@@ -221,7 +239,7 @@ func _draw_ui() -> void:
 		var bg_top := acc.darkened(0.55 if playable else 0.75)
 		var bg_bot := Color(0.03, 0.05, 0.07)
 		root.draw_polygon(PackedVector2Array([r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]), PackedColorArray([bg_top, bg_top, bg_bot, bg_bot]))
-		var art := Rect2(r.position + Vector2(10, 10), Vector2(cw - 20, 118))
+		var art := Rect2(r.position + Vector2(10, 10), Vector2(cw - 20, minf(118.0, (cw - 20) * 0.9)))
 		if _cards[i]:
 			root.draw_texture_rect(_cards[i], art, false, Color(1, 1, 1, 1.0 if playable else 0.4))
 		else:
@@ -236,5 +254,6 @@ func _draw_ui() -> void:
 			var tag := Rect2(r.position + Vector2(cw - 62, 8), Vector2(54, 20))
 			root.draw_rect(tag, Color(0, 0, 0, 0.7))
 			Ui.mid(root, "SOON", tag.get_center().x, tag.end.y - 5, 12, Defs.SOFT, Ui.bold())
-		Ui.text(root, str((i + 1) % 10), r.position + Vector2(8, 22), 14, Color(Defs.LIGHT, 0.7), Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
-	Ui.mid(root, "1 – 0 or arrows to choose    •    Enter to start    •    M mute    •    F fullscreen", cx, vp.y - 14, 15, Color(Defs.SOFT, 0.8))
+		var key := str((i + 1) % 10) if i < 10 else "↑%d" % (i - 9)
+		Ui.text(root, key, r.position + Vector2(8, 22), 14, Color(Defs.LIGHT, 0.7), Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+	Ui.mid(root, "1 – 0, Shift 1 – 4 or arrows to choose    •    Enter to start    •    M mute    •    F fullscreen", cx, vp.y - 14, 15, Color(Defs.SOFT, 0.8))

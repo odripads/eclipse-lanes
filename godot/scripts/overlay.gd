@@ -414,7 +414,7 @@ func _hero_bar(i: int, r: Rect2, tag: int, me_team: int, dt: float) -> void:
 	# name on the top row, bars below it
 	var x1 := lv.end.x + 3.0
 	var inner_w := r.end.x - 3.0 - x1
-	var hero_i := int(cur[b + Defs.U_HERO]) % 10
+	var hero_i := int(cur[b + Defs.U_HERO]) % Defs.HEROES.size()
 	var name_col := Defs.GOLD if i == 0 else Defs.TEAM[team].lightened(0.35)
 	Ui.text(canvas, Defs.HEROES[hero_i], Vector2(x1, r.position.y + 12.0), NAME_SIZE, name_col, Ui.bold())
 	var hr := Rect2(x1, r.position.y + 15.0, inner_w, 9.0)

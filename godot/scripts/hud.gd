@@ -587,7 +587,7 @@ func _top_heroes() -> void:
 ## A hero's face in `r`: its rendered head (Portrait.head) over the hero's accent colour,
 ## or the name's initial until a head exists (headless runs never render one).
 func _hero_badge(r: Rect2, h: int, team: int) -> void:
-	h = posmod(h, 10)
+	h = posmod(h, Defs.HEROES.size())
 	var top := Defs.ACCENT[h].darkened(0.55)
 	var low := Color(0.04, 0.06, 0.08)
 	root.draw_polygon(PackedVector2Array([r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]),
@@ -709,7 +709,7 @@ func _minimap() -> void:
 		var rad := 7.5 if i != 0 else 8.5
 		root.draw_circle(p, rad + 1.5, Color(0, 0, 0, 0.9))
 		root.draw_circle(p, rad, Defs.TEAM[int(cur[b + Defs.U_TEAM])])
-		root.draw_circle(p, rad * 0.5, Defs.ACCENT[int(cur[b + Defs.U_HERO]) % 10])
+		root.draw_circle(p, rad * 0.5, Defs.ACCENT[int(cur[b + Defs.U_HERO]) % Defs.ACCENT.size()])
 		if i == 0:
 			root.draw_arc(p, rad + 2.5, 0, TAU, 24, Defs.GOLD, 2.0, true)
 	for pg in _pings:
@@ -973,7 +973,7 @@ static func ability_tip(n: Dictionary) -> Dictionary:
 	var aim := String(n["aim"])
 	var radius := float(n["radius"])
 	match aim:
-		"point", "unit":
+		"point", "unit", "ally":
 			rows.append(["Cast range", "%d" % roundi(float(n["range"])), "", ""])
 		"line":
 			rows.append(["Length", "%d" % roundi(float(n["range"])), "", "%d wide" % roundi(radius * 2.0)])
@@ -1020,6 +1020,9 @@ func _status_chips(st: Dictionary) -> void:
 	add.call(s["frenzy"] > 0.0, "Frenzy %.1f" % s["frenzy"], Defs.BLOOD_C)
 	add.call(s["rage"] > 0.0, "Red Tempest %.1f" % s["rage"], Defs.BLOOD_C)
 	add.call(s["spin"] > 0.0, "Whirlwind %.1f" % s["spin"], Defs.LIGHT)
+	add.call(s.get("frail", 0.0) > 0.0, "Refracted %.1f" % s.get("frail", 0.0), Defs.GLASS_C)
+	add.call(s.get("cleave", 0.0) > 0.0, "Unbound %.1f" % s.get("cleave", 0.0), Color8(255, 158, 77))
+	add.call(s.get("edge", 0.0) > 0.0, "Edge %d  +%d" % [roundi(s.get("edge", 0.0)), roundi(s.get("edge_dmg", 0.0))], Color8(255, 196, 120))
 	var con: Rect2 = rects.get("console", Rect2(340, _vp.y - 186, 1140, 178))
 	for k in mini(chips.size(), 8):
 		var r := Rect2(con.position.x + 190 + (k % 4) * 118, con.position.y - 36 - (k / 4) * 32, 112, 27)
@@ -1030,9 +1033,9 @@ func _status_chips(st: Dictionary) -> void:
 		var hero: int = battle.hero
 		var sname: String = battle.spells[clampi(int(s["channel_slot"]), 0, 3)][0]
 		var cr := Rect2(_vp.x * 0.5 - 150, con.position.y - 120, 300, 44)
-		Ui.panel(root, cr, Color(Defs.INK, 0.94), Defs.ACCENT[hero % 10], 4, 1, false)
+		Ui.panel(root, cr, Color(Defs.INK, 0.94), Defs.ACCENT[hero % Defs.ACCENT.size()], 4, 1, false)
 		Ui.mid(root, "Channelling %s" % sname, cr.get_center().x, cr.position.y + 22, 17, Defs.LIGHT, Ui.bold())
-		Ui.bar(root, Rect2(cr.position.x + 16, cr.end.y - 13, cr.size.x - 32, 6), clampf(s["channel"] / 3.05, 0.0, 1.0), Defs.ACCENT[hero % 10])
+		Ui.bar(root, Rect2(cr.position.x + 16, cr.end.y - 13, cr.size.x - 32, 6), clampf(s["channel"] / 3.05, 0.0, 1.0), Defs.ACCENT[hero % Defs.ACCENT.size()])
 
 func _abilities(st: Dictionary, x: float, y: float) -> void:
 	var hero: int = battle.hero
@@ -1163,6 +1166,8 @@ static func spell_tooltip(n: Dictionary, slot: int, vp: Vector2) -> Tooltip:
 	var hint := "Hold %s to aim, release to cast    •    Right-click cancels" % SLOT_NAMES[slot]
 	if n.aim == "self":
 		hint = "Press %s to cast" % SLOT_NAMES[slot]
+	elif n.aim == "passive":
+		hint = "Passive    •    always on once learned"
 	layout.line(hint, 14, Defs.SOFT)
 	layout.place(console_rect(vp).position + Vector2(720, -48), vp)
 	return layout
@@ -1508,7 +1513,7 @@ func _player_table(r: Rect2, header_y: float, final := false) -> void:
 		var face := Rect2(xs[0], y - 25, 36, 36)
 		_hero_badge(face, h, team)
 		root.draw_rect(face, Defs.GOLD if i == 0 else Defs.TEAM[team], false, 1.5)
-		var nm: String = Defs.HEROES[h % 10] + ("   (you)" if i == 0 else "")
+		var nm: String = Defs.HEROES[h % Defs.HEROES.size()] + ("   (you)" if i == 0 else "")
 		Ui.text(root, nm, Vector2(xs[0] + 48, y), 20, Defs.TEAM[team].lightened(0.2), Ui.bold())
 		var vals := [hs["level"], hs["kills"], hs["deaths"], hs.get("assists", 0), hs["cs"], hs["denies"], hs["gold"], int(float(hs["dealt"]))]
 		for j in vals.size():

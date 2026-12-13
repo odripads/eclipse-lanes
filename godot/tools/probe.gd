@@ -271,6 +271,7 @@ func _aim_and_hidden_target() -> void:
 	g.set_autopilot(true)
 	var creep_cases := 0
 	var creep_bad := 0
+	var creep_hidden := 0
 	var worst := ""
 	var tie_cases := 0
 	var tie_bad := 0
@@ -295,6 +296,11 @@ func _aim_and_hidden_target() -> void:
 			var cp := Vector2(u[o + Defs.U_X], u[o + Defs.U_Y])
 			if me.distance_to(cp) > 690.0:
 				continue
+			# a creep in the fog can't be targeted (spell_target refuses it), so aiming at
+			# it rightly takes whatever visible unit is next: not a miss
+			if int(u[o + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0:
+				creep_hidden += 1
+				continue
 			# only the interesting aims: an enemy hero within 260 of the creep
 			var near_hero := 1e9
 			for h in range(5, 10):
@@ -309,7 +315,7 @@ func _aim_and_hidden_target() -> void:
 			if not ok:
 				creep_bad += 1
 				if worst == "":
-					worst = " (first miss at %s: picked %d, hero %.0f units off)" % [Defs.clock(g.time()), pick, near_hero]
+					worst = " (first miss at %s: picked %d, hero %.0f units off, creep flags %d)" % [Defs.clock(g.time()), pick, near_hero, int(u[o + Defs.U_FLAGS])]
 		# near tie: aim straight at an enemy hero with an enemy creep close by
 		for h in range(5, 10):
 			var q := h * st
@@ -333,7 +339,7 @@ func _aim_and_hidden_target() -> void:
 				tie_cases += 1
 				tie_bad += int(g.preview_target(0, hp.x, hp.y) != h)
 	_check("aim", creep_cases > 0 and creep_bad == 0,
-		"aim at the centre of a creep with an enemy hero within 260: %d of %d took the creep (or a hero under 50 units off)%s" % [creep_cases - creep_bad, creep_cases, worst])
+		"aim at the centre of a creep with an enemy hero within 260: %d of %d took the creep (or a hero under 50 units off; %d creeps in the fog skipped)%s" % [creep_cases - creep_bad, creep_cases, creep_hidden, worst])
 	_check("aim", tie_cases > 0 and tie_bad == 0,
 		"aim at an enemy hero with an enemy creep within 120: %d of %d took the hero" % [tie_cases - tie_bad, tie_cases])
 	_check("hidden", hidden_bad == 0,
@@ -687,7 +693,7 @@ func _aim_truth() -> void:
 	var dir := Vector2(1, -1).normalized()
 	var cases := {"point": [0, 0], "dash": [0, 0], "unit": [0, 0], "cancel": [0, 0]}
 	var fails_by := {"point": [], "dash": [], "unit": [], "cancel": []}
-	for h in 10:
+	for h in SimBridge.playable_heroes():
 		for slot in 4:
 			var ab: Dictionary = SimBridge.ability(h, slot)
 			var kind: String = ab["aim"]
@@ -1288,7 +1294,7 @@ func _tooltips() -> void:
 		for k in shop.size():
 			for sell in [false, true]:
 				_tooltip_bounds(Hud.item_tooltip(shop[k], k, sell, vp), vp, shop[k][0], bad)
-		for h in 10:
+		for h in SimBridge.playable_heroes():
 			var g := SimBridge.new()
 			g.new_match(h, false, 7)
 			if cdr > 0:
@@ -1305,7 +1311,7 @@ func _tooltips() -> void:
 					_tooltip_bounds(Hud.spell_tooltip(n, slot, vp), vp, "%s rank %d %d%%" % [n.name, n.rank, cdr], bad)
 				checked += 1
 	var real_fonts := Ui.body() != ThemeDB.fallback_font and (Ui.display() as FontVariation).base_font != ThemeDB.fallback_font
-	_check("tooltips", real_fonts and shop.size() == 15 and checked == 80 and bad.is_empty(),
+	_check("tooltips", real_fonts and shop.size() == 15 and checked == 8 * SimBridge.playable_heroes() and bad.is_empty(),
 		"%d items (sale on/off), %d spells (all ranks) at 0%% and 40%% CDR, game fonts %s, %d layout errors %s" % [
 			shop.size(), checked / 2, real_fonts, bad.size(), "; ".join(bad.slice(0, 5))])
 
@@ -1316,7 +1322,8 @@ func _numbers() -> void:
 	var casts_checked := 0
 	var ap_seen := 0.0
 	var cdr_seen := 0.0
-	for h in 10:
+	var casts_wanted := 0
+	for h in SimBridge.playable_heroes():
 		var g := SimBridge.new()
 		g.new_match(h, false, 7)
 		g.test_quiet()
@@ -1352,10 +1359,15 @@ func _numbers() -> void:
 					if shown[k][0] != r[0] or shown[k][1] != now or shown[k][2] != nxt:
 						bad.append("%s rank %d %s: shows %s -> %s, sim %s -> %s" % [name, rank, r[0], shown[k][1], shown[k][2], now, nxt])
 			# the cooldown a cast leaves is the one the tooltip states
+			var aim_kind: String = SimBridge.ability(h, slot)["aim"]
+			if aim_kind == "passive":
+				continue
+			casts_wanted += 1
 			_open_start(g, slot)
 			var me: Vector2 = g.aim_plan(slot, 0, 0)["from"]
 			var at := me + Vector2(1, -1).normalized() * 260.0
-			g.test_place(5, at.x, at.y)
+			# an ally spell goes on the allied hero standing there
+			g.test_place(1 if aim_kind == "ally" else 5, at.x, at.y)
 			g.test_ready(slot, SimBridge.max_rank(slot))
 			var want_cd := float(g.ability_numbers(slot)["cooldown"])
 			g.cast(slot, at.x, at.y)
@@ -1369,8 +1381,8 @@ func _numbers() -> void:
 			casts_checked += 1
 			if seen < want_cd - dt - 0.002 or seen > want_cd + 0.002:
 				bad.append("%s: tooltip cooldown %.2f, the cast left %.2f" % [name, want_cd, seen])
-			g.test_place(5, 4300, 500)
-	_check("numbers", bad.is_empty() and rows_checked > 300 and casts_checked == 40,
+			g.test_place(1 if aim_kind == "ally" else 5, 4300, 500)
+	_check("numbers", bad.is_empty() and rows_checked > 300 and casts_checked == casts_wanted and casts_wanted >= 40,
 		"%d tooltip numbers at every rank (with %d AP and %d%% cooldown reduction) and %d cast cooldowns match the sim%s" % [
 			rows_checked, roundi(ap_seen), roundi(cdr_seen * 100.0), casts_checked, "" if bad.is_empty() else ": " + "; ".join(bad.slice(0, 6))])
 	# the console's DMG: Grimjaw's Red Tempest adds its bonus damage

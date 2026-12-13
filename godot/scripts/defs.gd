@@ -73,6 +73,12 @@ const F_ARMOR := 131072
 const F_VENOM := 262144
 const F_FRENZY := 524288
 const F_KNOCK := 1048576
+## Kessa's Skyfall: in the air, out of reach.
+const F_ALOFT := 2097152
+## Inside Yselle's Refraction: takes more damage.
+const F_FRAIL := 4194304
+## Haldor's Unbound Edge: attacks cleave.
+const F_CLEAVE := 8388608
 
 # --- projectiles (PROJ_STRIDE) ---
 const P_STRIDE := 10
@@ -111,6 +117,7 @@ const STONE_C := Color8(178, 142, 104)
 const FROST_C := Color8(176, 228, 255)
 const SOUL_C := Color8(112, 236, 204)
 const SMOKE_C := Color8(96, 84, 120)
+const GLASS_C := Color8(255, 168, 210)
 
 # --- palette (matches the 2D client's ui.rs) ---
 const GOLD := Color8(235, 195, 124)
@@ -128,16 +135,19 @@ const MANA_BLUE := Color8(70, 128, 230)
 
 # --- roster (docs/heroes.md); every kit is in the sim and every hero is playable ---
 const HEROES: Array[String] = ["Veyra", "Mordren", "Aethra", "Grothak", "Sable",
-	"Pyra", "Thorne", "Grimjaw", "Morwen", "Brannoc"]
+	"Pyra", "Thorne", "Grimjaw", "Morwen", "Brannoc", "Kessa", "Haldor", "Yselle", "Wenna"]
 const TITLES: Array[String] = ["the Gale Marksman", "the Iron Vanguard", "the Star Arcanist",
 	"the Living Mountain", "the Veiled Blade", "the Ember Witch", "the Grove Warden",
-	"the Red Berserker", "the Grave Hexer", "the Thunder Engineer"]
+	"the Red Berserker", "the Grave Hexer", "the Thunder Engineer", "the Sky Talon",
+	"the Tempered Glaive", "the Glasswright", "the Bellkeeper"]
 const ROLES: Array[String] = ["Ranged · Carry", "Melee · Tank", "Ranged · Caster",
 	"Melee · Initiator", "Melee · Assassin", "Ranged · Nuker", "Ranged · Support",
-	"Melee · Carry", "Ranged · Disabler", "Ranged · Artillery"]
+	"Melee · Carry", "Ranged · Disabler", "Ranged · Artillery", "Melee · Ganker",
+	"Melee · Carry", "Ranged · Controller", "Ranged · Support"]
 const ACCENT: Array[Color] = [Color8(150, 214, 120), Color8(235, 195, 124), Color8(150, 170, 255),
 	Color8(214, 160, 92), Color8(190, 130, 230), Color8(255, 140, 70), Color8(170, 220, 110),
-	Color8(230, 90, 70), Color8(140, 230, 150), Color8(240, 190, 90)]
+	Color8(230, 90, 70), Color8(140, 230, 150), Color8(240, 190, 90), Color8(100, 220, 230),
+	Color8(196, 208, 224), Color8(255, 136, 186), Color8(120, 196, 255)]
 
 ## Spell colour per hero and slot (VFX and HUD icons).
 const SPELL_COLORS := [
@@ -151,6 +161,10 @@ const SPELL_COLORS := [
 	[Color8(255, 205, 170), Color8(236, 58, 58), Color8(255, 170, 90), Color8(255, 80, 60)],
 	[Color8(112, 236, 204), Color8(194, 126, 255), Color8(176, 228, 255), Color8(140, 255, 200)],
 	[Color8(255, 200, 110), Color8(255, 170, 60), Color8(255, 150, 80), Color8(255, 120, 60)],
+	[Color8(255, 204, 96), Color8(240, 150, 90), Color8(170, 230, 255), Color8(110, 222, 240)],
+	[Color8(255, 176, 96), Color8(210, 220, 235), Color8(255, 150, 70), Color8(255, 120, 60)],
+	[Color8(255, 150, 200), Color8(210, 235, 255), Color8(230, 170, 255), Color8(255, 190, 220)],
+	[Color8(255, 214, 130), Color8(150, 210, 255), Color8(255, 236, 180), Color8(255, 220, 140)],
 ]
 
 ## Icon glyph per hero and slot (Ui.spell_icon).
@@ -165,6 +179,10 @@ const SPELL_GLYPHS := [
 	["whirl", "flame", "charge", "fist"],
 	["skull", "eye", "frost", "wraiths"],
 	["cone", "orb", "chevrons", "meteor"],
+	["feather", "charge", "wind", "meteor"],
+	["crescent", "blink", "chevrons", "whirl"],
+	["lance", "wall", "prism", "ring"],
+	["cone", "shield", "blink", "bell"],
 ]
 
 static func w(x: float, y: float, h: float = 0.0) -> Vector3:

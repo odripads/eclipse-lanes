@@ -37,6 +37,11 @@ cp ../assets/heroes/*.png assets/game/heroes/ 2>/dev/null || true
 # Forge models (tools/forge): every assets/models/<name>.glb replaces its placeholder.
 mkdir -p assets/game/models
 cp ../assets/models/*.glb ../assets/models/*.json assets/game/models/ 2>/dev/null || true
+# Per-hero voice lines and splash art (optional): assets/vo/<hero>_<line>.ogg and
+# assets/splash/<hero>.png, names in docs/heroes.md. Heroes without them stay silent / use the model.
+mkdir -p assets/game/vo assets/game/splash
+cp ../assets/vo/*.ogg assets/game/vo/ 2>/dev/null || true
+cp ../assets/splash/*.png assets/game/splash/ 2>/dev/null || true
 
 # First run (or new assets): let Godot import everything once, headless.
 "$GODOT" --headless --path . --import >/dev/null 2>&1 || "$GODOT" --headless --path . --editor --quit >/dev/null 2>&1 || true
