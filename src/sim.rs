@@ -44,7 +44,7 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 10] = [
             12.,
         ),
         (
-            "Earthsplitter",
+            "Ironquake",
             "Quake around you: heavy damage and a long stun",
             120.,
             70.,
@@ -65,7 +65,7 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 10] = [
         ),
         ("Blink", "Teleport 400 to 550 toward the cursor", 60., 13.),
         (
-            "Starfall",
+            "Cinder Comet",
             "After 0.8s a meteor crushes a wide area",
             150.,
             75.,
@@ -215,7 +215,7 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 10] = [
             14.,
         ),
         (
-            "Grave Chill",
+            "Barrow Frost",
             "Frost an area: damage, then a 3s field that slows 40%",
             80.,
             10.,
@@ -272,6 +272,18 @@ pub fn is_mobility(hero: usize, slot: usize) -> bool {
     )
 }
 
+/// Where a blink, dash or the Wayglass Shard from `from` aimed at `aim` lands:
+/// as far toward `aim` as `reach` allows, on the map, then onto the open ground
+/// nearest that spot that is still within `reach` of `from`
+/// (`nav::Grid::nearest_open_within`), so an aim into trees, rocks or a cliff face
+/// never carries the caster past the stated range. Casts, the item, the bots and
+/// both clients' aim previews all land here.
+pub fn landing(from: Vec2, aim: Vec2, reach: f32) -> Vec2 {
+    let to = (from + (aim - from).clamp_length_max(reach))
+        .clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
+    nav::grid().nearest_open_within(from, to, reach)
+}
+
 /// Nightbound: how far the bound hero may get from Sable before she steps
 /// behind it, the pause between steps, and the distance that snaps the bind.
 pub const BIND_LEASH: f32 = 300.;
@@ -281,6 +293,24 @@ pub const BIND_BREAK: f32 = 1000.;
 /// and the slow it starts and ends at.
 pub const PIN_TIME: f32 = 1.5;
 pub const PIN_SLOW: (f32, f32) = (0.2, 0.5);
+
+/// The counterplay state of one hero, as one side may know it (`Game::counterplay`):
+/// what a player needs to answer Stoneweight and Nightbound in a fight.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Counterplay {
+    /// Stoneweight: seconds stood in enemy heavy ground so far, towards `PIN_TIME`
+    /// (0 outside it, and once pinned).
+    pub pin: f32,
+    /// Nightbound: seconds of the bind left (0 when not bound).
+    pub bind: f32,
+    /// Steps behind it the binder has left.
+    pub steps: u32,
+    /// The binder, only while the asking side can see her (else None: a hidden Sable
+    /// gives nothing away), and how far the bound hero then stands from her (the
+    /// leash is `BIND_LEASH`).
+    pub binder: Option<usize>,
+    pub reach: f32,
+}
 
 /// Cast range of an ability that has one: unit-target spells and spells that
 /// land on a chosen point. A player's cast beyond it walks into range first
@@ -742,7 +772,23 @@ pub struct Ex {
     pub task: Option<(Task, f32)>,
     /// How this unit walks to its current goal round trees and cliffs (see `waypoint`).
     pub plan: Plan,
+    /// The player idles in place after a blink, dash or Wayglass step: like hold
+    /// position it attacks only what is already in reach and never gives chase,
+    /// until the next order (see `relocate`).
+    pub calm: bool,
+    /// Hero disables taken: stuns, roots and silences that landed on a free hero
+    /// (one that only lengthens a disable already on it is not counted), and of
+    /// them the roots and silences a Clearwater Charm washes off; when the last
+    /// landed; and deaths within `CC_DEATH_WINDOW` of one. Bots shop a cleanse on
+    /// these (`bot_active_pick`) and self-play reports them.
+    pub disables: u32,
+    pub washable: u32,
+    pub disabled_t: f32,
+    pub cc_deaths: u32,
 }
+
+/// A hero death this soon after a disable landed counts as a death after a disable.
+pub const CC_DEATH_WINDOW: f32 = 3.;
 
 /// A walking plan: the goal it was made for, when, where that goal is on open
 /// ground, and the corners still to walk through (none: straight at the goal).
@@ -1084,19 +1130,61 @@ const fn base(
 /// attack period, damage-taken multiplier.
 const HERO_BASE: [Base; 10] = [
     base(540., 85., 50., 4.5, 550., 330., 300., 35., 0.8, 1.),
-    base(640., 86., 49., 3.3, 160., 320., 260., 25., 0.9, 1.),
+    base(620., 86., 49., 3.3, 160., 320., 260., 25., 0.9, 1.),
     base(470., 76., 40., 3., 500., 325., 420., 45., 0.9, 1.),
     base(700., 96., 58., 3.8, 150., 310., 280., 28., 1.05, 0.97),
-    base(640., 100., 63., 6.2, 150., 350., 260., 26., 0.68, 0.97),
-    base(555., 88., 43., 3.2, 575., 320., 440., 48., 0.95, 1.),
+    base(640., 100., 63., 6.2, 150., 350., 260., 26., 0.68, 1.),
+    base(575., 90., 43., 3.2, 575., 320., 440., 48., 0.95, 1.),
     base(630., 98., 52., 3.8, 550., 320., 400., 42., 0.95, 0.92),
     base(780., 120., 72., 6.6, 155., 340., 230., 22., 0.8, 0.89),
     base(555., 87., 44., 3.3, 550., 315., 420., 45., 0.95, 0.94),
-    base(620., 97., 52., 4.2, 575., 300., 300., 32., 1.0, 1.),
+    base(640., 97., 52., 4.2, 575., 305., 300., 32., 1.0, 1.),
 ];
 
 fn hero_base(h: usize) -> &'static Base {
     &HERO_BASE[h % HERO_BASE.len()]
+}
+
+/// The base-stats table of docs/heroes.md (between its `base-table` markers), generated
+/// from `HERO_BASE` and `HERO_ATTACK`; the kit test `docs_tables_are_the_sim` keeps the
+/// file in step (`ECLIPSE_WRITE_DOCS=1` rewrites it).
+pub fn docs_base_table() -> String {
+    const ROLES: [&str; 10] = [
+        "Marksman", "Vanguard", "Arcanist", "Initiator", "Assassin", "Nuker", "Warden",
+        "Berserker", "Hexer", "Artillery",
+    ];
+    let n = |v: f32| {
+        if (v - v.round()).abs() < 1e-3 {
+            format!("{}", v.round() as i64)
+        } else {
+            format!("{v:.2}").trim_end_matches('0').trim_end_matches('.').to_string()
+        }
+    };
+    let mut out = String::from(
+        "| # | Hero | Role | HP (+/lvl) | Attack (+/lvl) | Range | Speed | Mana (+/lvl) | Attack period | Attack point / backswing | Projectile | Damage taken |\n\
+         | - | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n",
+    );
+    for h in 0..HERO_BASE.len() {
+        let b = hero_base(h);
+        let (point, back, proj) = HERO_ATTACK[h];
+        out += &format!(
+            "| {h} | {} | {} | {} (+{}) | {} (+{}) | {} | {} | {} (+{}) | {:.2} s | {point:.2} / {back:.2} | {} | {}% |\n",
+            HEROES[h],
+            ROLES[h],
+            n(b.hp),
+            n(b.hp_l),
+            n(b.dmg),
+            n(b.dmg_l),
+            n(b.range),
+            n(b.speed),
+            n(b.mana),
+            n(b.mana_l),
+            b.period,
+            if proj > 0. { n(proj) } else { "melee".into() },
+            n(b.taken * 100.),
+        );
+    }
+    out
 }
 
 /// Basic attack timing per hero: (attack point, backswing, projectile speed).
@@ -1499,6 +1587,46 @@ impl Game {
                 || (!is_struct(u.kind) && !self.inner.sight.sees(team, u.pos)))
     }
 
+    /// What `team` may know of hero `i`'s Stoneweight and Nightbound state: None while
+    /// `i` is hidden from `team`. The pin count is live (it grows between the heavy
+    /// ground's pulses while `i` stands inside, and reads 0 outside it); the binder
+    /// is named only while `team` sees her.
+    pub fn counterplay(&self, i: usize, team: usize) -> Option<Counterplay> {
+        if i >= 10 || !self.alive(i) || self.hidden(i, team) {
+            return None;
+        }
+        let e = &self.inner.ex[i];
+        let u = &self.units[i];
+        let heavy = self.inner.zones.iter().find(|z| {
+            z.pin_stun > 0.
+                && z.team != u.team
+                && seg_dist(u.pos, z.pos, z.to) <= z.r + radius(u.kind)
+        });
+        let pin = match heavy {
+            Some(z) if e.weight < PIN_TIME - 1e-3 => {
+                // the count the next pulse would keep, rising smoothly in between
+                let since = (self.time - e.weight_t).clamp(0., z.period);
+                let held = if self.time - e.weight_t > z.period + 0.05 { 0. } else { e.weight };
+                (held + since).min(PIN_TIME)
+            }
+            _ => 0.,
+        };
+        let mut c = Counterplay {
+            pin,
+            ..Default::default()
+        };
+        if e.mark > 0. {
+            c.bind = e.mark;
+            c.steps = e.mark_steps;
+            let s = e.mark_src;
+            if s < 10 && self.alive(s) && !self.hidden(s, team) {
+                c.binder = Some(s);
+                c.reach = self.units[s].pos.distance(u.pos);
+            }
+        }
+        Some(c)
+    }
+
     /// Recompute both teams' sight from where their units stand now (the tick
     /// does it every `SIGHT_PERIOD`; player orders do it first, so a click sees
     /// what the screen shows).
@@ -1823,6 +1951,7 @@ impl Game {
         self.break_channel(0);
         self.inner.ex[0].order = o;
         self.inner.ex[0].target = None;
+        self.inner.ex[0].calm = false;
     }
 
     /// Player: cast ability `slot` aimed at `p` (a ground point; unit-target
@@ -1966,15 +2095,14 @@ impl Game {
                 self.fx(pos, pos, 90., team, 0.6, 20);
             }
             // Wayglass Shard: step toward the point, landing on open ground
+            // within reach; whatever the hero was walking to (a move, a chase, a
+            // cast out of range) belongs to the spot it left, so it ends
             1 => {
-                let to = (pos + (p - pos).clamp_length_max(WAYGLASS_RANGE))
-                    .clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
-                let to = nav::grid().nearest_open(to);
+                let to = landing(pos, p, WAYGLASS_RANGE);
                 self.interrupt(i);
                 self.cancel_cast(i);
                 self.break_channel(i);
-                self.units[i].pos = to;
-                self.inner.ex[i].plan = Plan::default();
+                self.relocate(i, to, true);
                 self.fx(pos, pos, 40., team, 0.4, 14);
                 self.fx(to, to, 40., team, 0.4, 14);
             }
@@ -2482,9 +2610,8 @@ impl Game {
                     2 => rv([400., 450., 500., 550.]),
                     _ => 500.,
                 };
-                let to = reach(r);
-                let to = nav::grid().nearest_open(to);
-                self.units[i].pos = to;
+                let to = landing(pos, p, r);
+                self.relocate(i, to, true);
                 self.fx(pos, to, 40., team, 0.3, if h == 9 { 21 } else { 3 });
             }
             (0, 3) => {
@@ -2515,9 +2642,8 @@ impl Game {
                 self.fx(pos, pos, 50., team, 4., 2);
             }
             (1, 2) => {
-                let to = reach(450.);
-                let to = nav::grid().nearest_open(to);
-                self.units[i].pos = to;
+                let to = landing(pos, p, 450.);
+                self.relocate(i, to, true);
                 let d = rv([80., 130., 180., 230.]) + 0.6 * ap;
                 let stun = rv([0.6, 0.8, 1.0, 1.2]);
                 for j in self.aoe_targets(team, to, 170.) {
@@ -2633,9 +2759,8 @@ impl Game {
                 self.fx(c, c, 250., team, 0.4, 10);
             }
             (5, 2) => {
-                let to = reach(400.);
-                let to = nav::grid().nearest_open(to);
-                self.units[i].pos = to;
+                let to = landing(pos, p, 400.);
+                self.relocate(i, to, true);
                 let z = self.add_zone(i, pos, 90., 3., 0.5, 10);
                 z.to = to;
                 z.dmg = 0.5 * (rv([20., 30., 40., 50.]) + 0.15 * ap);
@@ -2703,9 +2828,8 @@ impl Game {
                 self.fx(pos, pos, 60., team, 0.5, 2);
             }
             (7, 2) => {
-                let to = reach(550.);
-                let to = nav::grid().nearest_open(to);
-                self.units[i].pos = to;
+                let to = landing(pos, p, 550.);
+                self.relocate(i, to, true);
                 let d = rv([100., 150., 200., 250.]) + 0.5 * ap;
                 for j in self.aoe_targets(team, to, 200.) {
                     self.damage(i, j, d, true);
@@ -2858,20 +2982,36 @@ impl Game {
         }
     }
 
+    /// A disable is landing on unit `j` (a hero: counted in `Ex::disables`).
+    fn note_disable(&mut self, j: usize, washable: bool) {
+        if j >= 10 {
+            return;
+        }
+        let now = self.time;
+        let e = &mut self.inner.ex[j];
+        if e.stun <= 0. && e.root <= 0. && e.silence <= 0. {
+            e.disables += 1;
+            e.washable += washable as u32;
+        }
+        e.disabled_t = now;
+    }
+
     fn stun(&mut self, j: usize, t: f32) {
         if is_struct(self.units[j].kind) || !self.alive(j) {
             return;
         }
+        self.note_disable(j, false);
         self.inner.ex[j].stun = self.inner.ex[j].stun.max(t);
         self.interrupt(j);
         self.break_channel(j);
     }
 
     fn root(&mut self, j: usize, t: f32) {
-        let e = &mut self.inner.ex[j];
-        if is_struct(self.units[j].kind) || e.rage > 0. {
+        if is_struct(self.units[j].kind) || self.inner.ex[j].rage > 0. {
             return;
         }
+        self.note_disable(j, true);
+        let e = &mut self.inner.ex[j];
         e.root = e.root.max(t);
     }
 
@@ -2879,6 +3019,7 @@ impl Game {
         if is_struct(self.units[j].kind) {
             return;
         }
+        self.note_disable(j, true);
         self.inner.ex[j].silence = self.inner.ex[j].silence.max(t);
         self.break_channel(j);
     }
@@ -3347,6 +3488,25 @@ impl Game {
         self.attack_on(s, j);
     }
 
+    /// Hero `i` blinked, dashed or stepped to `to`. Its walking plan is stale. With
+    /// `drop_order`, the order it had ends too: a move, a chase or a cast it was
+    /// walking into range for all aim at the place it just left, and carrying on
+    /// would walk an escaping hero straight back. The player then idles calmly
+    /// (`Ex::calm`: no chasing until the next order); a bot holds until its next
+    /// think picks a fresh order from where it stands.
+    fn relocate(&mut self, i: usize, to: Vec2, drop_order: bool) {
+        self.units[i].pos = to;
+        let rest = self.rest_order(i);
+        let player = i == 0 && !self.inner.autopilot;
+        let e = &mut self.inner.ex[i];
+        e.plan = Plan::default();
+        if drop_order {
+            e.order = rest;
+            e.target = None;
+            e.calm = player;
+        }
+    }
+
     /// Blink `i` to just behind `tgt` (as seen from where `i` stood, or along
     /// `dir` if on top of it); returns the way `i` then faces.
     fn step_behind(&mut self, i: usize, tgt: usize, dir: Vec2) -> Vec2 {
@@ -3354,8 +3514,10 @@ impl Game {
         let away = (tp - pos).try_normalize().unwrap_or(dir);
         let gap = radius(self.units[tgt].kind) + 20.;
         let to = (tp + away * gap).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
-        let to = nav::grid().nearest_open(to);
-        self.units[i].pos = to;
+        // never past the spot behind it: blocked ground there lands nearer
+        let to = landing(pos, to, pos.distance(to));
+        // the strike that follows sets the attack order (see `attack_on`)
+        self.relocate(i, to, false);
         self.fx(pos, pos, 50., team, 0.4, 14);
         self.fx(pos, to, 30., team, 0.25, 21);
         -away
@@ -3610,6 +3772,12 @@ impl Game {
         let now = self.time;
         let lvl = self.units[v].level;
         let streak = self.inner.ex[v].streak;
+        if v < 10 {
+            let e = &mut self.inner.ex[v];
+            if e.disables > 0 && now - e.disabled_t <= CC_DEATH_WINDOW {
+                e.cc_deaths += 1;
+            }
+        }
         let u = &mut self.units[v];
         u.deaths += 1;
         // past 25 minutes a lost fight costs much longer, so late games close out
@@ -4393,6 +4561,10 @@ impl Game {
             }
             return;
         }
+        // a new order ends the calm after a blink
+        if self.inner.ex[i].order != Order::Idle {
+            self.inner.ex[i].calm = false;
+        }
         // orders aimed into the trees or a building (bots pick raw points) end
         // on open ground
         match self.inner.ex[i].order {
@@ -4451,6 +4623,7 @@ impl Game {
                 // way; hold position (and a bot between orders) takes only what is
                 // in attack range, from where the hero stands
                 let hold = self.inner.ex[i].order == Order::HoldPosition
+                    || self.inner.ex[i].calm
                     || i != 0
                     || self.inner.autopilot;
                 let range = self.units[i].range + 30.;
@@ -4721,8 +4894,22 @@ mod tests {
         (g, cues)
     }
 
-    fn run(hero: usize, seed: u64, limit: f32) -> Game {
-        run_counting(hero, seed, limit).0
+    /// `run`, also returning how many active items each hero held at 8:00.
+    fn run_sampled(hero: usize, seed: u64, limit: f32) -> (Game, [usize; 10]) {
+        let mut g = Game::with_seed(hero, seed);
+        g.inner.autopilot = true;
+        let mut at8 = [0; 10];
+        let mut sampled = false;
+        while g.winner.is_none() && g.time < limit {
+            g.step(0.1);
+            if !sampled && g.time >= 480. {
+                sampled = true;
+                for (i, n) in at8.iter_mut().enumerate() {
+                    *n = ACTIVE_ITEMS.iter().map(|&k| g.units[i].items[k]).sum();
+                }
+            }
+        }
+        (g, at8)
     }
 
     fn summary(g: &Game) -> String {
@@ -4840,19 +5027,28 @@ mod tests {
         actives_held: usize,
         /// Active items held at the end, per hero and item.
         active_by_hero: [[usize; 3]; 10],
+        /// Heroes holding 0, 1, 2 or 3 active items at 8:00 and at the end.
+        actives_at8: [usize; 4],
+        actives_end: [usize; 4],
+        /// Hero disables landed (and of them washable roots and silences), deaths,
+        /// and deaths within `CC_DEATH_WINDOW` of a disable.
+        disables: usize,
+        washable: usize,
+        hero_deaths: usize,
+        cc_deaths: usize,
     }
 
     /// Play `n` matches (player hero `k % 10`) on all cores.
     fn roster(n: usize, salt: u64) -> Roster {
         let threads = std::thread::available_parallelism().map_or(4, |c| c.get());
-        let games: Vec<Game> = std::thread::scope(|s| {
+        let games: Vec<(Game, [usize; 10])> = std::thread::scope(|s| {
             let jobs: Vec<_> = (0..threads)
                 .map(|t| {
                     s.spawn(move || {
                         (t..n)
                             .step_by(threads)
                             .map(|k| {
-                                let g = run(k % 10, k as u64 * 7919 + salt, MATCH_LIMIT);
+                                let (g, at8) = run_sampled(k % 10, k as u64 * 7919 + salt, MATCH_LIMIT);
                                 if g.winner.is_none() {
                                     println!(
                                         "undecided: hero {} seed {}",
@@ -4860,7 +5056,7 @@ mod tests {
                                         k as u64 * 7919 + salt
                                     );
                                 }
-                                g
+                                (g, at8)
                             })
                             .collect::<Vec<_>>()
                     })
@@ -4869,7 +5065,17 @@ mod tests {
             jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
         });
         let mut r = Roster::default();
-        for g in &games {
+        for (g, at8) in &games {
+            for i in 0..10 {
+                let e = &g.inner.ex[i];
+                r.actives_at8[at8[i].min(3)] += 1;
+                let end: usize = ACTIVE_ITEMS.iter().map(|&k| g.units[i].items[k]).sum();
+                r.actives_end[end.min(3)] += 1;
+                r.disables += e.disables as usize;
+                r.washable += e.washable as usize;
+                r.hero_deaths += g.units[i].deaths;
+                r.cc_deaths += e.cc_deaths as usize;
+            }
             r.games += 1;
             r.lengths.push(g.time);
             let sh = &g.inner.shrine;
@@ -4947,6 +5153,16 @@ mod tests {
             r.item_uses[0] as f32 / n,
             r.item_uses[1] as f32 / n,
             r.item_uses[2] as f32 / n,
+        );
+        println!(
+            "Heroes by 0/1/2/3 actives held: at 8:00 {:?}, at the end {:?}; per match: {:.1} hero disables ({:.1} roots and silences), {:.1} hero deaths, {:.1} of them within {:.0} s of a disable",
+            r.actives_at8,
+            r.actives_end,
+            r.disables as f32 / n,
+            r.washable as f32 / n,
+            r.hero_deaths as f32 / n,
+            r.cc_deaths as f32 / n,
+            CC_DEATH_WINDOW,
         );
         println!(
             "| Hero | Win % | Damage / match | Kills / match | Deaths / match | Casts / match | Charm / Shard / Lantern held % |"
@@ -6005,6 +6221,55 @@ mod tests {
         assert!(!g.buyback());
     }
 
+    /// P1-9: a bot that keeps being held buys its Charm at once, even mid-opening; a
+    /// second active comes only for a pressing need and only ahead of an upgrade it
+    /// can't afford yet; there is never a third.
+    #[test]
+    fn bots_cleanse_early_and_take_a_second_active_only_when_it_pays() {
+        let g0 = Game::with_seed(0, 3);
+        let bot = (1..10)
+            .find(|&i| g0.bot_active_pick(i).is_none() && !matches!(g0.hero_of(i), Some(2 | 6 | 3 | 4 | 7)))
+            .expect("a bot with no active item planned");
+        let setup = |washable: u32, cc_deaths: u32, gold: usize, step: usize| {
+            let mut g = Game::with_seed(0, 3);
+            let h = g.hero_of(bot).unwrap();
+            g.units[bot].pos = fountain(g.units[bot].team);
+            g.units[bot].gold = gold;
+            let e = &mut g.inner.ex[bot];
+            (e.washable, e.disables, e.cc_deaths) = (washable, washable, cc_deaths);
+            e.shop_step = step.min(PLAN[h].len());
+            g
+        };
+        // held twice: not yet; three times: the Charm before the second opening item
+        let mut g = setup(2, 0, 800, 1);
+        assert_eq!(g.bot_active_pick(bot), None);
+        let mut g3 = setup(3, 0, 800, 1);
+        g3.bot_shop(bot);
+        assert_eq!(g3.units[bot].items[CLEARWATER], 1, "no early Charm: {:?}", g3.units[bot].items);
+        g.bot_shop(bot);
+        assert_eq!(g.units[bot].items[CLEARWATER], 0);
+        // the Charm held, disables still killing it: the Shard, ahead of an upgrade it
+        // can't afford yet
+        let mut g = setup(3, 3, 900, 99);
+        g.units[bot].items[CLEARWATER] = 1;
+        assert_eq!(g.bot_active_pick(bot), Some(WAYGLASS));
+        g.bot_shop(bot);
+        assert_eq!(g.units[bot].items[WAYGLASS], 1, "no second active: {:?}", g.units[bot].items);
+        // ...but not when the upgrade is affordable now
+        let mut g = setup(3, 3, 5000, 99);
+        g.units[bot].items[CLEARWATER] = 1;
+        assert_eq!(g.bot_active_pick(bot), None, "a second active over an affordable upgrade");
+        // no pressing need: no second active, however rich
+        let mut g = setup(0, 0, 900, 99);
+        g.units[bot].items[CLEARWATER] = 1;
+        assert_eq!(g.bot_active_pick(bot), None);
+        // never a third
+        let mut g = setup(9, 9, 5000, 99);
+        g.units[bot].items[CLEARWATER] = 1;
+        g.units[bot].items[WAYGLASS] = 1;
+        assert_eq!(g.bot_active_pick(bot), None);
+    }
+
     #[test]
     fn bots_upgrade_sell_and_buy_back() {
         // a bot whose opening plan is done combines its items into upgrades
@@ -6746,6 +7011,65 @@ mod tests {
         assert_eq!(g.inner.ex[e].mark, 0.);
     }
 
+    /// The counterplay readout: the pin count rises in step with the heavy ground's own
+    /// count while the enemy stands in it (0 outside, 0 once pinned); the bind shows
+    /// its time, steps and the binder while she is in sight, and a hidden binder is
+    /// never named (nor how far she is).
+    #[test]
+    fn counterplay_reads_the_pin_and_the_bind_and_hides_a_hidden_binder() {
+        let (mut g, e) = lab(3);
+        let foe_team = g.units[0].team;
+        let c = g.units[e].pos;
+        let x = &mut g.inner.ex[e];
+        (x.stun, x.root, x.silence) = (0., 1e6, 1e6);
+        g.units[e].max_hp = 5000.;
+        g.units[e].hp = 5000.;
+        g.update_sight();
+        assert_eq!(g.counterplay(e, foe_team).unwrap().pin, 0.);
+        assert!(cast_now!(g, 3, c));
+        let mut last = 0.;
+        let mut rose = 0;
+        for _ in 0..90 {
+            g.step(1. / 30.);
+            if g.inner.ex[e].stun > 0. {
+                break;
+            }
+            let pin = g.counterplay(e, foe_team).unwrap().pin;
+            assert!(pin + 1e-4 >= last, "the pin count fell from {last} to {pin}");
+            assert!(pin <= PIN_TIME);
+            assert!((pin - g.inner.ex[e].weight).abs() <= 0.5 + 0.06, "readout {pin}, sim {}", g.inner.ex[e].weight);
+            rose += (pin > last) as usize;
+            last = pin;
+        }
+        assert!(g.inner.ex[e].stun > 0. && last > 1.2 && rose > 20, "pinned at {last} after {rose} rises");
+        assert_eq!(g.counterplay(e, foe_team).unwrap().pin, 0., "the meter outlived the pin");
+        // outside the heavy ground: nothing
+        let (mut g, e) = lab(3);
+        g.update_sight();
+        assert!(cast_now!(g, 3, g.units[e].pos + vec2(900., 0.)));
+        steps(&mut g, 0.6);
+        assert_eq!(g.counterplay(e, foe_team).unwrap().pin, 0.);
+
+        // Nightbound, as the bound side sees it
+        let (mut g, e) = lab(4);
+        let bound_team = g.units[e].team;
+        g.units[e].max_hp = 8000.;
+        g.units[e].hp = 8000.;
+        assert!(cast_now!(g, 3, g.units[e].pos));
+        g.update_sight();
+        let seen = g.counterplay(e, bound_team).unwrap();
+        assert!(seen.bind > 3.5 && seen.steps == 3 && seen.binder == Some(0), "{seen:?}");
+        assert!((seen.reach - g.units[0].pos.distance(g.units[e].pos)).abs() < 0.01);
+        // she vanishes: the bound side keeps its timer and steps, and learns nothing of her
+        g.inner.ex[0].invis = 3.;
+        let hid = g.counterplay(e, bound_team).unwrap();
+        assert!(g.hidden(0, bound_team));
+        assert_eq!((hid.binder, hid.reach), (None, 0.), "a hidden binder was named: {hid:?}");
+        assert_eq!((hid.bind, hid.steps), (seen.bind, seen.steps));
+        // and a hero the asking side can't see gives nothing at all
+        assert_eq!(g.counterplay(0, bound_team), None);
+    }
+
     #[test]
     fn granite_skin_blunts_attacks_not_spells() {
         let (mut g, e) = lab(0);
@@ -7103,6 +7427,196 @@ mod tests {
         let p = g.units[0].pos;
         assert!(g.use_item(1, p + vec2(0., 150.)));
         assert!(g.units[0].pos.distance(p) < 200.);
+    }
+
+    /// The critic's seed-7 reproduction: Aethra orders Frost Lance out of range (she
+    /// starts walking toward it), then steps away with the Wayglass Shard. The walk
+    /// and the cast belong to the spot she left: six seconds with no input after the
+    /// step must see no movement back and no Frost Lance spent.
+    #[test]
+    fn wayglass_escape_drops_the_pending_cast_and_walk() {
+        let mut g = Game::with_seed(2, 7);
+        g.inner.next_wave = f32::INFINITY;
+        for i in 1..10 {
+            g.inner.ex[i].ai_t = 1e6;
+        }
+        g.units[0].items[WAYGLASS] = 1;
+        g.recompute(0);
+        g.inner.ex[0].ranks = [1, 0, 4, 0];
+        g.units[0].mana = g.units[0].max_mana;
+        g.units[0].pos = vec2(2200., 2600.);
+        g.hold();
+        assert!(g.cast(0, vec2(3150., 1650.)), "Frost Lance refused");
+        assert!(matches!(g.inner.ex[0].order, Order::Cast { slot: 0, .. }));
+        steps(&mut g, 0.2);
+        assert!(g.use_item(1, vec2(1500., 3300.)), "the Shard refused");
+        let landed = g.units[0].pos;
+        let mana = g.units[0].mana;
+        assert!(landed.distance(vec2(2200., 2600.)) > 300., "the Shard barely moved: {landed:?}");
+        assert!(!matches!(g.inner.ex[0].order, Order::Cast { .. }), "the cast order survived the step");
+        assert_eq!(g.inner.ex[0].target, None);
+        for t in 0..180 {
+            g.step(1. / 30.);
+            assert!(
+                g.units[0].pos.distance(landed) < 0.01,
+                "walked back {:.1} by tick {t}",
+                g.units[0].pos.distance(landed)
+            );
+        }
+        assert_eq!(g.units[0].cd[0], 0., "Frost Lance went off with no input");
+        assert!(g.units[0].mana >= mana, "mana spent with no input");
+        // the next order is obeyed as usual
+        g.order(landed + vec2(200., 0.), false);
+        steps(&mut g, 0.5);
+        assert!(g.units[0].pos.distance(landed) > 50.);
+    }
+
+    /// Every blink and dash used as an escape: a move order and an out-of-range cast
+    /// in progress, an enemy hero standing 400 from the landing spot (an idle hero
+    /// would chase it), then the escape. Six seconds without input: no step back,
+    /// no chase, nothing cast. A bot's order ends too (it holds until it thinks).
+    #[test]
+    fn every_escape_drops_the_old_order_and_never_walks_back() {
+        let dashes: Vec<(usize, usize)> = (0..10)
+            .flat_map(|h| (0..4).map(move |s| (h, s)))
+            .filter(|&(h, s)| crate::kit::ability(h, s).aim == crate::kit::Aim::Dash)
+            .collect();
+        assert_eq!(dashes.len(), 6, "{dashes:?}");
+        for &(h, slot) in &dashes {
+            for pending in ["move", "cast"] {
+                let mut g = Game::with_seed(h, 7);
+                g.inner.next_wave = f32::INFINITY;
+                for i in 1..10 {
+                    g.inner.ex[i].ai_t = 1e6;
+                }
+                let start = vec2(2000., 2800.);
+                g.units[0].pos = start;
+                g.units[0].level = 15;
+                g.recompute(0);
+                g.inner.ex[0].ranks = [4, 4, 4, 3];
+                g.units[0].mana = 10_000.;
+                let other = (0..4)
+                    .find(|&s| s != slot && cast_range(h, s).is_some() && !is_unit_target(h, s));
+                let toward = vec2(3150., 1650.);
+                match (pending, other) {
+                    ("cast", Some(s)) => {
+                        let far = start + (toward - start).normalize() * (cast_range(h, s).unwrap() + 600.);
+                        assert!(g.cast(s, far), "{h} {s} refused");
+                        assert!(matches!(g.inner.ex[0].order, Order::Cast { .. }));
+                    }
+                    _ => g.order(toward, false),
+                }
+                steps(&mut g, 0.2);
+                let away = vec2(1500., 3300.);
+                let reach = crate::kit::ability(h, slot).reach[3];
+                let want = landing(g.units[0].pos, away, reach);
+                // an enemy hero within idle acquire range of the landing spot, off to
+                // the side (clear of the caster's path)
+                let foe = (5..10).find(|&j| g.units[j].team != g.units[0].team).unwrap();
+                let side = (away - g.units[0].pos).normalize().perp();
+                g.units[foe].pos = nav::grid().nearest_open(want + side * 400.);
+                assert!(g.units[foe].pos.distance(want) < IDLE_ACQUIRE);
+                g.inner.ex[foe].stun = 1e6;
+                let cds = g.units[0].cd;
+                assert!(g.cast(slot, away), "{} refused", SPELLS[h][slot].0);
+                steps(&mut g, CAST_POINT[h][slot] + 0.05);
+                let landed = g.units[0].pos;
+                assert!(landed.distance(want) < 0.01, "{}: landed {landed:?}, preview {want:?}", SPELLS[h][slot].0);
+                for t in 0..180 {
+                    g.step(1. / 30.);
+                    assert!(
+                        g.units[0].pos.distance(landed) < 0.01,
+                        "{} after a {pending}: moved {:.1} by tick {t}",
+                        SPELLS[h][slot].0,
+                        g.units[0].pos.distance(landed)
+                    );
+                }
+                for s in (0..4).filter(|&s| s != slot) {
+                    assert_eq!(g.units[0].cd[s], cds[s], "{}: slot {s} went off with no input", SPELLS[h][slot].0);
+                }
+            }
+        }
+        // a bot that steps away holds where it lands until its next think
+        let mut g = quiet(0);
+        let b = 3;
+        g.units[b].items[WAYGLASS] = 1;
+        g.inner.ex[b].stun = 0.;
+        g.inner.ex[b].ai_t = 1e6;
+        g.units[b].pos = vec2(2000., 2800.);
+        g.inner.ex[b].order = Order::Move(vec2(2600., 2200.));
+        assert!(g.use_item_by(b, 1, vec2(1500., 3300.)));
+        assert_eq!(g.inner.ex[b].order, Order::Hold);
+        let landed = g.units[b].pos;
+        steps(&mut g, 1.);
+        assert!(g.units[b].pos.distance(landed) < 0.01);
+    }
+
+    /// Mobility range after terrain: from open ground all over the map (lanes past
+    /// groves, base corners, the rim), every dash at every rank and the Wayglass
+    /// Shard, aimed 900 out in 24 directions, land on open ground, exactly where the
+    /// shared `landing` (the aim preview) says, never past their reach.
+    #[test]
+    fn dashes_and_the_shard_land_in_reach_on_open_ground_as_previewed() {
+        let grid = nav::grid();
+        let mut kinds: Vec<(usize, Option<usize>)> = vec![(0, None)];
+        for h in 0..10 {
+            for s in 0..4 {
+                if crate::kit::ability(h, s).aim == crate::kit::Aim::Dash {
+                    kinds.push((h, Some(s)));
+                }
+            }
+        }
+        let origins: Vec<Vec2> = (0..12)
+            .flat_map(|j| (0..12).map(move |i| vec2(150. + i as f32 * 410., 150. + j as f32 * 410.)))
+            .chain([vec2(2000., 2800.), vec2(120., 2400.), vec2(4680., 2400.), vec2(2400., 4680.)])
+            .map(|p| grid.nearest_open(p))
+            .collect();
+        let (mut n, mut snapped, mut worst) = (0, 0, 0f32);
+        for &(h, slot) in &kinds {
+            let mut g = Game::with_seed(h, 3);
+            g.inner.next_wave = f32::INFINITY;
+            for i in 1..10 {
+                g.inner.ex[i].stun = 1e6;
+                g.units[i].pos = BASES[g.units[i].team];
+            }
+            g.units[0].items[WAYGLASS] = 1;
+            g.recompute(0);
+            let ranks = if slot.is_some() { 1..=4 } else { 1..=1 };
+            for rank in ranks {
+                if let Some(s) = slot {
+                    g.inner.ex[0].ranks[s] = rank;
+                }
+                let reach = slot.map_or(WAYGLASS_RANGE, |s| crate::kit::ability(h, s).reach[rank - 1]);
+                for &from in &origins {
+                    for k in 0..24 {
+                        let aim = from + Vec2::from_angle(k as f32 * std::f32::consts::TAU / 24.) * 900.;
+                        g.units[0].pos = from;
+                        g.units[0].mana = 10_000.;
+                        g.units[0].cd = [0.; 4];
+                        g.inner.ex[0].item_cd = [0.; 3];
+                        let want = landing(from, aim, reach);
+                        match slot {
+                            Some(s) => assert!(g.fire(0, s, aim, None)),
+                            None => assert!(g.use_item_by(0, 1, aim)),
+                        }
+                        let q = g.units[0].pos;
+                        n += 1;
+                        let what = slot.map_or("Wayglass Shard", |s| SPELLS[h][s].0);
+                        assert!(grid.walkable(q), "{what} r{rank} {from:?} -> {aim:?}: closed ground {q:?}");
+                        assert!(q.distance(want) < 0.01, "{what} r{rank}: landed {q:?}, preview {want:?}");
+                        let d = q.distance(from);
+                        worst = worst.max(d - reach);
+                        assert!(d <= reach + 0.01, "{what} r{rank} {from:?} -> {aim:?}: {d:.2} > {reach}");
+                        let straight = from + (aim - from).normalize() * reach;
+                        if q.distance(straight) > 1. {
+                            snapped += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(snapped > 200, "only {snapped} of {n} landings met trees, rocks or the rim");
+        assert!(worst <= 0.01, "overshoot {worst}");
     }
 
     #[test]

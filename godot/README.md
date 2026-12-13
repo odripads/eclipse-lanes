@@ -132,15 +132,21 @@ still renders at 1920x1080 inside that window. The smoke match runs `--headless`
 on any script or engine error, or if the smoke match doesn't reach a winner.
 
 `--hitch` plays an autopilot match in real time with the camera on the hero, then jumps to
-the first big teamfight and records 30 s more. It writes p50/p90/p99/max, frames over 33 ms
-and 20 ms, and, for every frame over 25 ms, what the client did in it (sim ticks, views
-spawned, models instantiated, pipeline compiles, script time per section).
+the first big teamfight and records 30 s more. It writes p50/p90/p99/max, hitches (frames of
+33,000 µs or more, counted in whole microseconds) and frames over 20 ms, and, for every frame
+over 25 ms, what the client did in it (sim ticks, views spawned, models instantiated,
+pipeline compiles, script time per section, the process's context switches) with cause
+tags. A hitch with nothing to blame (no compile, model, sim catch-up, script over 8 ms or GPU
+over 25 ms) is tagged `unclassified`: the recorder can't tell a descheduled main thread from
+a blocked one or from engine work it doesn't time, so it never claims OS preemption. The
+summary counts unclassified hitches and how many of them the main thread spent mostly off
+its CPU, as a hint. `LOAD` lines before and after the run record the wall-clock time, the
+1/5/15-minute load averages and the busiest processes (a one-second `top` sample), so a
+busy machine shows in the file itself.
 
 Script sections are timed in wall time and in the main thread's own CPU time (the bridge's
-`thread_cpu_usec`). On a busy machine the OS parks Godot's main thread mid-section, so wall
-time blames whichever script was running: judge script cost by the CPU columns. The summary
-also counts long frames whose main thread was parked (on a CPU under 60% of the frame, GPU
-under 25 ms). `--fps --ablate` switches features off one at a time and prints the GPU time
+`thread_cpu_usec`). On a busy machine the OS can park Godot's main thread mid-section, so
+wall time blames whichever script was running: judge script cost by the CPU columns. `--fps --ablate` switches features off one at a time and prints the GPU time
 each saves, including the framing from before round 1.
 
 ## Performance

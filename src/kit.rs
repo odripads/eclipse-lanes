@@ -82,6 +82,8 @@ pub enum Probe {
     /// Seconds until a mark detonates, and its base damage.
     Mark,
     MarkBase,
+    /// How much more the caster's attacks deal to the marked enemy (a fraction).
+    MarkAmp,
     SummonHealth,
     SummonDamage,
     SummonTime,
@@ -89,6 +91,17 @@ pub enum Probe {
     Knock,
     /// How far the caster travels.
     Reach,
+}
+
+impl Probe {
+    /// Damage the Gloamwell's Favor raises by `sim::FAVOR_DAMAGE` while the caster's team
+    /// holds it: everything the spell itself deals (hits, areas, damage over time, the
+    /// bind's step strikes, thorns), not what rides on basic attacks (an ambush, rage
+    /// damage) or what a summon's own attacks deal. The test
+    /// `favor_raises_exactly_the_favored_damage` checks this against the sim.
+    pub fn favored(self) -> bool {
+        matches!(self, Hit | ZonePulse | ZoneRate | DotRate | VenomRate | MarkBase | Thorns)
+    }
 }
 
 /// One tooltip value: `base[rank - 1] + ap * ability power + atk * attack damage`.
@@ -338,6 +351,7 @@ pub const ABILITIES: [[Ability; 4]; 10] = [
             &[
                 sc("Damage", Hit, [150., 225., 300., 300.], 0.6, 0.6),
                 sc("Step strike", MarkBase, [110., 160., 210., 210.], 0.4, 0.6),
+                st("Her attacks on it", MarkAmp, Percent, [0.25, 0.35, 0.45, 0.45]),
                 st("Bind", Mark, Seconds, [4.; 4]),
             ],
         ),
@@ -532,6 +546,92 @@ pub fn ability(h: usize, slot: usize) -> &'static Ability {
     &ABILITIES[h.min(ABILITIES.len() - 1)][slot.min(3)]
 }
 
+/// A number as the docs write it: whole numbers bare, others with up to two decimals.
+fn num(v: f32) -> String {
+    if (v - v.round()).abs() < 1e-3 {
+        format!("{}", v.round() as i64)
+    } else {
+        let t = format!("{v:.2}");
+        t.trim_end_matches('0').trim_end_matches('.').to_string()
+    }
+}
+
+impl Stat {
+    /// Its per-rank values as the docs write them, ranks 1 to `ranks` ("95/155/215/275";
+    /// one value when every rank shares it), percentages as whole percents, without a
+    /// unit.
+    pub fn ranks_text(&self, ranks: usize) -> String {
+        let k = if self.measure == Percent { 100. } else { 1. };
+        let vals: Vec<String> = self.base[..ranks].iter().map(|&v| num(v * k)).collect();
+        if vals.iter().all(|v| *v == vals[0]) {
+            vals[0].clone()
+        } else {
+            vals.join("/")
+        }
+    }
+
+    /// The whole value for the docs: per-rank values, unit, and scaling.
+    fn docs_text(&self, ranks: usize) -> String {
+        let unit = match self.measure {
+            Seconds => " s",
+            Percent => "%",
+            _ => "",
+        };
+        let mut t = format!("{} {}{unit}", self.label, self.ranks_text(ranks));
+        if self.ap != 0. {
+            t += &format!(" + {} AP", num(self.ap));
+        }
+        if self.atk != 0. {
+            t += &format!(" + {} ATK", num(self.atk));
+        }
+        t
+    }
+}
+
+/// The spell table of docs/heroes.md (between its `spell-table` markers), generated from
+/// `sim::SPELLS` and `ABILITIES`: the test `docs_tables_are_the_sim` keeps the file in
+/// step (`ECLIPSE_WRITE_DOCS=1` rewrites it).
+pub fn docs_spell_table() -> String {
+    let mut out = String::from(
+        "| Hero | Key | Spell | Mana | Cooldown | Aim | Range | Radius | Values (rank 1 → 4, R 1 → 3) |\n\
+         | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n",
+    );
+    for h in 0..ABILITIES.len() {
+        for slot in 0..4 {
+            let (name, _, mana, cd) = crate::sim::SPELLS[h][slot];
+            let a = ability(h, slot);
+            let ranks = crate::sim::MAX_RANK[slot];
+            let aim = match a.aim {
+                Aim::Line => "line",
+                Aim::Cone => "cone",
+                Aim::Point => "point",
+                Aim::Dash => "dash",
+                Aim::Unit => "unit",
+                Aim::SelfCast => "self",
+            };
+            let range = if a.aim == Aim::Dash {
+                let r: Vec<String> = a.reach[..ranks].iter().map(|&v| num(v)).collect();
+                if r.iter().all(|v| *v == r[0]) { r[0].clone() } else { r.join("/") }
+            } else if a.range > 0. {
+                num(a.range)
+            } else {
+                "–".into()
+            };
+            let radius = if a.radius > 0. { num(a.radius) } else { "–".into() };
+            let values: Vec<String> = a.stats.iter().map(|s| s.docs_text(ranks)).collect();
+            out += &format!(
+                "| {} | {} | {name} | {} | {} s | {aim} | {range} | {radius} | {} |\n",
+                crate::contract::HEROES[h],
+                ["Q", "W", "E", "R"][slot],
+                num(mana),
+                num(cd),
+                values.join("; "),
+            );
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -621,6 +721,7 @@ mod tests {
         slow_pct: f32,
         mark: f32,
         mark_base: f32,
+        mark_amp: f32,
         buff: [f32; 16],
         zone: Option<(f32, f32, f32, f32)>,
         zone_left: f32,
@@ -632,7 +733,15 @@ mod tests {
     /// Cast hero `h`'s ability `slot` at `rank` in a quiet match, with `ap` ability power
     /// (items) and `atk` attack damage, at an enemy placed where the ability lands.
     fn trial(h: usize, slot: usize, rank: usize, power: [usize; 2], atk: f32) -> Seen {
+        trial_with(h, slot, rank, power, atk, false)
+    }
+
+    /// `trial`, with the caster's team holding the Gloamwell's Favor when `favor`.
+    fn trial_with(h: usize, slot: usize, rank: usize, power: [usize; 2], atk: f32, favor: bool) -> Seen {
         let mut g = Game::with_seed(h, 7);
+        if favor {
+            g.inner.shrine.favor[0] = 1e6;
+        }
         g.inner.next_wave = f32::INFINITY;
         for i in 1..10 {
             g.inner.ex[i].ai_t = 1e6;
@@ -721,6 +830,7 @@ mod tests {
             s.slow_pct = s.slow_pct.max(e.slow_pct);
             s.mark = s.mark.max(e.mark);
             s.mark_base = s.mark_base.max(e.mark_base);
+            s.mark_amp = s.mark_amp.max(e.mark_amp);
             let m = &g.inner.ex[0];
             let buffs = [
                 m.haste, m.haste_ms, m.haste_as, m.shield, m.shield_t, m.armor, m.armor_t, m.thorns,
@@ -815,6 +925,7 @@ mod tests {
                             Probe::RageDamage => s.buff[15],
                             Probe::Mark => s.mark,
                             Probe::MarkBase => s.mark_base,
+                            Probe::MarkAmp => s.mark_amp,
                             Probe::SummonHealth => s.summon.map_or(0., |m| m.0),
                             Probe::SummonDamage => s.summon.map_or(0., |m| m.1),
                             Probe::SummonTime => s.summon_life,
@@ -841,5 +952,128 @@ mod tests {
         }
         assert!(bad.is_empty(), "{} of {checked} tooltip numbers differ from the sim:\n{}", bad.len(), bad.join("\n"));
         assert!(checked > 300, "only {checked} numbers checked");
+    }
+
+    /// The tooltips' Favor rows are right: with the Favor, the first damage an ability
+    /// deals the dummy is `1 + FAVOR_DAMAGE` times what it deals without, exactly for
+    /// the abilities whose damage stats `Probe::favored` marks (a summon's swing, for
+    /// one, stays as it was).
+    #[test]
+    fn favor_raises_exactly_the_favored_damage() {
+        let mut checked = 0;
+        let mut bad = Vec::new();
+        for h in 0..10 {
+            for slot in 0..4 {
+                let a = ability(h, slot);
+                let plain = trial_with(h, slot, 1, [0, 0], 60., false);
+                let favored = trial_with(h, slot, 1, [0, 0], 60., true);
+                let (Some(p), Some(f)) = (plain.hit, favored.hit) else {
+                    continue;
+                };
+                let name = sim::SPELLS[h][slot].0;
+                let marked = a.stats.iter().any(|s| s.probe.favored());
+                let want = if marked { 1. + sim::FAVOR_DAMAGE } else { 1. };
+                checked += 1;
+                if (f.0 / p.0 - want).abs() > 0.002 {
+                    bad.push(format!("{name}: {:.2} with the Favor vs {:.2} without (x{want})", f.0, p.0));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+        assert!(checked >= 25, "only {checked} abilities dealt damage");
+    }
+
+    const DOCS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/heroes.md");
+
+    /// docs/heroes.md carries the base-stats table `sim::docs_base_table` builds and the
+    /// spell table `docs_spell_table` builds from the kit, each between its markers
+    /// ("<!-- base-table ... -->" to "<!-- /base-table -->"), so its numbers are the
+    /// sim's. `ECLIPSE_WRITE_DOCS=1` rewrites stale tables in place.
+    #[test]
+    fn docs_tables_are_the_sim() {
+        let mut doc = std::fs::read_to_string(DOCS).unwrap();
+        let mut stale = Vec::new();
+        for (tag, want) in [("base-table", sim::docs_base_table()), ("spell-table", docs_spell_table())] {
+            let begin = format!("<!-- {tag}: generated by cargo test docs_tables_are_the_sim, do not edit -->\n");
+            let end = format!("<!-- /{tag} -->");
+            let (Some(a), Some(b)) = (doc.find(&begin), doc.find(&end)) else {
+                panic!("docs/heroes.md has no {tag} markers");
+            };
+            let start = a + begin.len();
+            if doc[start..b] != want {
+                stale.push(format!("{tag}:\n{want}"));
+                doc = format!("{}{want}{}", &doc[..start], &doc[b..]);
+            }
+        }
+        if !stale.is_empty() {
+            if std::env::var("ECLIPSE_WRITE_DOCS").is_ok() {
+                std::fs::write(DOCS, doc).unwrap();
+            } else {
+                panic!("docs/heroes.md is stale; rerun with ECLIPSE_WRITE_DOCS=1:\n{}", stale.join("\n"));
+            }
+        }
+    }
+
+    /// Every number the hero sections of docs/heroes.md give per rank ("95/155/215/275")
+    /// is one of that ability's kit values, and each spell line's name, mana and
+    /// cooldown ("**Q Frost Lance** (60 / 5 s)") are the sim's.
+    #[test]
+    fn docs_hero_sections_quote_the_kit() {
+        let doc = std::fs::read_to_string(DOCS).unwrap();
+        let mut bad = Vec::new();
+        let mut checked = 0;
+        let mut hero: Option<usize> = None;
+        let lines: Vec<&str> = doc.lines().collect();
+        let mut k = 0;
+        while k < lines.len() {
+            let line = lines[k];
+            k += 1;
+            if let Some(rest) = line.strip_prefix("## ") {
+                hero = crate::contract::HEROES
+                    .iter()
+                    .position(|n| rest.split(" · ").nth(1).is_some_and(|t| t.starts_with(n)));
+                continue;
+            }
+            let Some(h) = hero else { continue };
+            let Some(rest) = line.strip_prefix("- **") else { continue };
+            let Some(slot) = ["Q ", "W ", "E ", "R "].iter().position(|p| rest.starts_with(p)) else {
+                continue;
+            };
+            // the bullet and its indented continuation lines
+            let mut text = rest.to_string();
+            while k < lines.len() && lines[k].starts_with("  ") && !lines[k].trim_start().starts_with("- ") {
+                text += " ";
+                text += lines[k].trim();
+                k += 1;
+            }
+            let (name, _, mana, cd) = crate::sim::SPELLS[h][slot];
+            let head = format!("{} {name}** ({} / {} s)", ["Q", "W", "E", "R"][slot], num(mana), num(cd));
+            if !text.starts_with(&head) {
+                bad.push(format!("{}: expected \"{head}\" in \"{}\"", crate::contract::HEROES[h], &text[..text.len().min(60)]));
+            }
+            let a = ability(h, slot);
+            let ranks = crate::sim::MAX_RANK[slot];
+            let known: Vec<String> = a
+                .stats
+                .iter()
+                .map(|s| s.ranks_text(ranks))
+                .chain(std::iter::once({
+                    let r: Vec<String> = a.reach[..ranks].iter().map(|&v| num(v)).collect();
+                    r.join("/")
+                }))
+                .collect();
+            for word in text.split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '/')) {
+                let word = word.trim_matches(|c| c == '.' || c == '/');
+                if !word.contains('/') || !word.split('/').all(|p| p.parse::<f32>().is_ok()) {
+                    continue;
+                }
+                checked += 1;
+                if !known.iter().any(|v| v == word) {
+                    bad.push(format!("{} {name}: \"{word}\" is not one of {known:?}", crate::contract::HEROES[h]));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "docs/heroes.md disagrees with the kit:\n{}", bad.join("\n"));
+        assert!(checked >= 40, "only {checked} per-rank numbers found");
     }
 }
