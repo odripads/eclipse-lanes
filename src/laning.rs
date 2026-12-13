@@ -1017,15 +1017,37 @@ impl Game {
 
     // ------------------------------------------------------------ the jungle and the boss
 
-    /// Hero `i` plays a core (carry, assassin, nuker): it farms the jungle when its
-    /// lane runs dry, and takes the Tide Ember first.
-    fn is_core(&self, i: usize) -> bool {
-        matches!(self.hero_kind(i), Some(0 | 4 | 5 | 7 | 9))
+    /// How much hero `i` wants farm: the carries (marksman, assassin, berserker) 2,
+    /// the nukers and fighters 1, the supports 0.
+    fn farm_want(&self, i: usize) -> usize {
+        match self.hero_kind(i) {
+            Some(0 | 4 | 7) => 2,
+            Some(1 | 3 | 5 | 9) => 1,
+            _ => 0,
+        }
     }
 
-    /// Hero `i` plays a support (it pulls and stacks while laning).
+    /// Hero `i`'s farm priority on its team, 0 first: the heroes that want farm
+    /// most, then the lower unit. Every team fields two cores, an offlaner and two
+    /// supports whatever it drew, so no side farms the jungle more for its draw alone.
+    fn farm_rank(&self, i: usize) -> usize {
+        let team = self.units[i].team;
+        let key = |j: usize| (std::cmp::Reverse(self.farm_want(j)), j);
+        (0..10)
+            .filter(|&j| j != i && self.units[j].team == team && key(j) < key(i))
+            .count()
+    }
+
+    /// Hero `i` plays a core (its team's first two): it farms the jungle when its
+    /// lane runs dry, and takes the Tide Ember first.
+    fn is_core(&self, i: usize) -> bool {
+        self.farm_rank(i) < 2
+    }
+
+    /// Hero `i` plays a support (its team's last two): it pulls and stacks while
+    /// laning.
     fn is_support(&self, i: usize) -> bool {
-        matches!(self.hero_kind(i), Some(2 | 6 | 8))
+        self.farm_rank(i) >= 3
     }
 
     /// Who should carry the Ember: cores first, then the richest.

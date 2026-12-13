@@ -1333,6 +1333,10 @@ pub struct State {
     pub drop_seq: usize,
     /// Pulls and stacks bots made, per team: (pulls, stacks).
     pub pulls: [(usize, usize); 2],
+    /// Jungle creatures each hero last-hit (its summons' kills included).
+    pub jungle_cs: [usize; 10],
+    /// Tide Embers picked up (all, and by a core), Embers burned, Pearls drunk.
+    pub relics: [usize; 4],
     /// Bot planner: next boss check and next pull or stack try, per team.
     pub boss_t: [f32; 2],
     pub pull_t: [f32; 2],
@@ -1383,15 +1387,15 @@ const fn base(
 /// attack period, damage-taken multiplier.
 const HERO_BASE: [Base; 10] = [
     base(540., 85., 50., 4.5, 550., 330., 300., 35., 0.8, 1.),
-    base(640., 86., 49., 3.3, 160., 320., 260., 25., 0.9, 1.),
-    base(470., 76., 40., 3., 500., 325., 420., 45., 0.9, 1.),
+    base(640., 86., 49., 3.3, 160., 320., 260., 25., 0.9, 1.03),
+    base(470., 76., 40., 3., 500., 325., 420., 45., 0.9, 0.95),
     base(700., 96., 58., 3.8, 150., 310., 280., 28., 1.05, 0.97),
-    base(640., 100., 63., 6.2, 150., 350., 260., 26., 0.68, 0.97),
-    base(555., 88., 43., 3.2, 575., 320., 440., 48., 0.95, 1.),
+    base(640., 100., 63., 6.2, 150., 350., 260., 26., 0.68, 1.),
+    base(555., 88., 43., 3.2, 575., 320., 440., 48., 0.95, 0.98),
     base(630., 98., 52., 3.8, 550., 320., 400., 42., 0.95, 0.92),
-    base(780., 120., 72., 6.6, 155., 340., 230., 22., 0.8, 0.89),
-    base(555., 87., 44., 3.3, 550., 315., 420., 45., 0.95, 0.94),
-    base(620., 97., 52., 4.2, 575., 300., 300., 32., 1.0, 1.),
+    base(780., 120., 72., 6.6, 155., 340., 230., 22., 0.8, 0.92),
+    base(555., 87., 44., 3.3, 550., 315., 420., 45., 0.95, 0.91),
+    base(620., 97., 52., 4.2, 575., 300., 300., 32., 1.0, 0.92),
 ];
 
 fn hero_base(h: usize) -> &'static Base {
@@ -1619,6 +1623,8 @@ impl Game {
                 drops: vec![],
                 drop_seq: 0,
                 pulls: [(0, 0); 2],
+                jungle_cs: [0; 10],
+                relics: [0; 4],
                 boss_t: [0.; 2],
                 pull_t: [0.; 2],
             },
@@ -5599,6 +5605,7 @@ impl Game {
                 if let Some(h) = hero.filter(|_| team < 2) {
                     self.bounty(h, st.gold);
                     self.units[h].cs += 1;
+                    self.inner.jungle_cs[h] += 1;
                 }
                 // a creature lane creeps or a tower killed still teaches the
                 // heroes near (pulls feed the puller)
@@ -5677,6 +5684,7 @@ impl Game {
         e.assist_by = [0.; 10];
         self.clear_status(v);
         self.units[v].respawn = EMBER_REVIVE;
+        self.inner.relics[2] += 1;
         self.cue(vp, Cue::EmberSave { unit: v, killer });
         let name = HEROES[self.hero_kind(v).unwrap_or(0)];
         self.log(format!("{name} ({}) burned the Tide Ember", ["Dawn", "Dusk"][vt.min(1)]));
@@ -5696,7 +5704,13 @@ impl Game {
         }
         self.inner.drops.remove(k);
         match d.item {
-            TIDE_EMBER => self.inner.ex[i].ember = d.fade,
+            TIDE_EMBER => {
+                self.inner.ex[i].ember = d.fade;
+                self.inner.relics[0] += 1;
+                if matches!(self.hero_kind(i), Some(0 | 4 | 5 | 7 | 9)) {
+                    self.inner.relics[1] += 1;
+                }
+            }
             _ => self.inner.ex[i].pearls += 1,
         }
         let at = self.units[i].pos;
@@ -5728,6 +5742,7 @@ impl Game {
         if !self.pearl_ready(i) {
             return false;
         }
+        self.inner.relics[3] += 1;
         let e = &mut self.inner.ex[i];
         e.pearls -= 1;
         e.pearl_t = PEARL_TIME;
@@ -5932,6 +5947,18 @@ mod tests {
         actives_held: usize,
         /// Active items held at the end, per hero and item.
         active_by_hero: [[usize; 3]; 10],
+        /// The jungle: creatures last-hit by heroes and by others (creeps, towers),
+        /// stacks, bot pulls and stacks, per-hero jungle last hits, matches where a
+        /// hero farmed the jungle; Tharvok's kills (sim time) per match; Embers
+        /// taken / by a core / burned, Pearls drunk.
+        jungle_hero: usize,
+        jungle_other: usize,
+        stacked: usize,
+        bot_pulls: usize,
+        bot_stacks: usize,
+        jungle_by_hero: [usize; 10],
+        boss_kills: Vec<Vec<f32>>,
+        relics: [usize; 4],
     }
 
     /// Play `n` matches (player hero `k % 10`) on all cores.
@@ -5988,6 +6015,22 @@ mod tests {
                         .sum::<usize>()
                 })
                 .sum::<usize>();
+            for c in &g.inner.camps {
+                r.jungle_hero += c.farmed[0] + c.farmed[1];
+                r.jungle_other += c.other;
+                r.stacked += c.stacked;
+            }
+            for t in 0..2 {
+                r.bot_pulls += g.inner.pulls[t].0;
+                r.bot_stacks += g.inner.pulls[t].1;
+            }
+            for i in 0..10 {
+                r.jungle_by_hero[g.hero_of(i).unwrap()] += g.inner.jungle_cs[i];
+            }
+            r.boss_kills.push(g.inner.boss.slain.iter().map(|k| k.0).collect());
+            for k in 0..4 {
+                r.relics[k] += g.inner.relics[k];
+            }
             if let Some(w) = g.winner {
                 r.decided += 1;
                 r.side_wins[w] += 1;
@@ -6040,14 +6083,40 @@ mod tests {
             r.item_uses[1] as f32 / n,
             r.item_uses[2] as f32 / n,
         );
+        let kills: Vec<f32> = r.boss_kills.iter().flatten().copied().collect();
+        let firsts: Vec<f32> = r.boss_kills.iter().filter_map(|k| k.first().copied()).collect();
+        let mut fs = firsts.clone();
+        fs.sort_by(|a, b| a.total_cmp(b));
+        let mm = |t: f32| format!("{}:{:02}", (t / 60.) as i32, (t % 60.) as i32);
         println!(
-            "| Hero | Win % | Damage / match | Kills / match | Deaths / match | Casts / match | Charm / Shard / Lantern held % |"
+            "Jungle: {:.1} creatures last-hit by heroes / match, {:.1} by creeps and towers; {:.2} stacks / match; bot pulls {:.2} / stacks {:.2} per match",
+            r.jungle_hero as f32 / n,
+            r.jungle_other as f32 / n,
+            r.stacked as f32 / n,
+            r.bot_pulls as f32 / n,
+            r.bot_stacks as f32 / n,
         );
-        println!("| --- | --- | --- | --- | --- | --- | --- |");
+        println!(
+            "Tharvok: {:.2} kills / match, slain in {:.0}% of matches; first kill p10 {} p50 {} p90 {}; all kills avg {}; Embers taken {:.2} / match ({:.0}% by a core), burned {:.2}; Pearls drunk {:.2}",
+            kills.len() as f32 / n,
+            100. * firsts.len() as f32 / n,
+            fs.get(fs.len() / 10).map_or("-".into(), |&t| mm(t)),
+            fs.get(fs.len() / 2).map_or("-".into(), |&t| mm(t)),
+            fs.get(fs.len() * 9 / 10).map_or("-".into(), |&t| mm(t)),
+            if kills.is_empty() { "-".into() } else { mm(kills.iter().sum::<f32>() / kills.len() as f32) },
+            r.relics[0] as f32 / n,
+            100. * r.relics[1] as f32 / (r.relics[0].max(1)) as f32,
+            r.relics[2] as f32 / n,
+            r.relics[3] as f32 / n,
+        );
+        println!(
+            "| Hero | Win % | Damage / match | Kills / match | Deaths / match | Casts / match | Charm / Shard / Lantern held % | Jungle last hits / match |"
+        );
+        println!("| --- | --- | --- | --- | --- | --- | --- | --- |");
         for h in 0..10 {
             let held = r.active_by_hero[h].map(|c| 100. * c as f32 / n);
             println!(
-                "| {} | {:.1} | {:.0} | {:.1} | {:.1} | {:.0} | {:.0} / {:.0} / {:.0} |",
+                "| {} | {:.1} | {:.0} | {:.1} | {:.1} | {:.0} | {:.0} / {:.0} / {:.0} | {:.1} |",
                 HEROES[h],
                 100. * r.wins[h] as f32 / n,
                 r.dealt[h] / n,
@@ -6057,6 +6126,7 @@ mod tests {
                 held[0],
                 held[1],
                 held[2],
+                r.jungle_by_hero[h] as f32 / n,
             );
         }
     }
