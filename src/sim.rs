@@ -558,6 +558,11 @@ const IDLE_ACQUIRE: f32 = 450.;
 const IDLE_LEASH: f32 = 250.;
 /// Seconds between fog-of-war updates.
 const SIGHT_PERIOD: f32 = 0.2;
+/// A unit on high ground that attacks or casts at lower ground is revealed to the other
+/// team for this long (it can be seen, and so hit back, from below).
+pub const HIGH_GROUND_REVEAL: f32 = 1.0;
+/// Chance that a basic attack from lower ground at a target on higher ground misses.
+pub const UPHILL_MISS: f32 = 0.25;
 /// Lane creeps deal this fraction of their attack damage to towers and cores.
 const CREEP_SIEGE: f32 = 0.35;
 /// After this many seconds creeps deal growing bonus damage to structures.
@@ -632,6 +637,8 @@ pub struct Projectile {
     /// Units per second.
     pub speed: f32,
     pub damage: f32,
+    /// An uphill attack that misses (`UPHILL_MISS`): it flies home and deals nothing.
+    pub miss: bool,
 }
 
 /// Private per-unit state, parallel to `Game::units`.
@@ -742,6 +749,9 @@ pub struct Ex {
     pub task: Option<(Task, f32)>,
     /// How this unit walks to its current goal round trees and cliffs (see `waypoint`).
     pub plan: Plan,
+    /// Sim time until which this unit is revealed to each team (it attacked or cast
+    /// down from high ground: `HIGH_GROUND_REVEAL`).
+    pub revealed: [f32; 2],
 }
 
 /// A walking plan: the goal it was made for, when, where that goal is on open
@@ -860,6 +870,12 @@ pub enum Cue {
     },
     /// A projectile (or melee strike) dealt damage.
     AttackHit {
+        src: usize,
+        tgt: usize,
+    },
+    /// A basic attack from lower ground missed its target on higher ground
+    /// (`UPHILL_MISS`); clients show a "miss" over the target.
+    Miss {
         src: usize,
         tgt: usize,
     },
@@ -1494,9 +1510,27 @@ impl Game {
     /// shown, and bots don't know about them.
     pub fn hidden(&self, j: usize, team: usize) -> bool {
         let u = &self.units[j];
+        let e = &self.inner.ex[j];
         u.team != team
-            && (self.inner.ex[j].invis > 0.
-                || (!is_struct(u.kind) && !self.inner.sight.sees(team, u.pos)))
+            && (e.invis > 0.
+                || (!is_struct(u.kind)
+                    && e.revealed[team.min(1)] <= self.time
+                    && !self.inner.sight.sees(team, u.pos)))
+    }
+
+    /// The height tier unit `i` stands on (`layout::tiers`).
+    pub fn tier(&self, i: usize) -> u8 {
+        crate::layout::tier_at(self.units[i].pos)
+    }
+
+    /// Unit `i`, on higher ground than `at`, attacked or cast down at it: the team
+    /// below sees it for a moment (`HIGH_GROUND_REVEAL`).
+    fn reveal_downhill(&mut self, i: usize, at: Vec2, to_team: usize) {
+        if self.tier(i) > crate::layout::tier_at(at) && self.units[i].team != to_team {
+            let until = self.time + HIGH_GROUND_REVEAL;
+            let r = &mut self.inner.ex[i].revealed[to_team.min(1)];
+            *r = r.max(until);
+        }
     }
 
     /// Recompute both teams' sight from where their units stand now (the tick
@@ -1507,7 +1541,7 @@ impl Game {
         let sight = &mut inner.sight;
         sight.clear(0);
         sight.clear(1);
-        for u in units.iter().filter(|u| u.hp > 0.) {
+        for (u, e) in units.iter().zip(&inner.ex).filter(|(u, _)| u.hp > 0.) {
             let eyes = match u.kind {
                 Kind::Hero(_) => Eyes::Hero,
                 Kind::Melee | Kind::Ranged => Eyes::Creep,
@@ -1515,6 +1549,12 @@ impl Game {
                 Kind::Core => Eyes::Core,
             };
             sight.light(u.team, u.pos, eyes);
+            // revealed for attacking down from high ground: the team below sees it
+            for t in 0..2 {
+                if t != u.team && e.revealed[t] > self.time {
+                    sight.light(t, u.pos, Eyes::Reveal);
+                }
+            }
         }
     }
 
@@ -1675,6 +1715,7 @@ impl Game {
             Cue::AttackStart { src }
             | Cue::AttackRelease { src, .. }
             | Cue::AttackHit { src, .. }
+            | Cue::Miss { src, .. }
             | Cue::CastStart { src, .. }
             | Cue::Cast { src, .. }
             | Cue::SpellImpact { src, .. }
@@ -2460,6 +2501,8 @@ impl Game {
         // only begins once any channel is over: see `cast` and `cast_by`)
         self.interrupt(i);
         self.reveal(i);
+        // cast down from high ground (at a unit or a point below): seen from below
+        self.reveal_downhill(i, tp, 1 - team);
         match (h, slot) {
             // ---- Veyra
             (0, 0) => {
@@ -3935,12 +3978,21 @@ impl Game {
             d += self.inner.ex[i].ambush;
             self.reveal(i);
         }
+        // high ground: an attack down at lower ground shows the attacker to the team
+        // below; one up at higher ground may miss
+        let tteam = self.units[t].team;
+        self.reveal_downhill(i, b, tteam);
+        let miss = self.tier(i) < self.tier(t) && self.rand() < UPHILL_MISS;
         self.cue(a, Cue::AttackRelease { src: i, tgt: t });
         let speed = attack_profile(kind).2;
         let src_id = self.units[i].id;
         if speed <= 0. {
             self.fx(a, b, 0., team, 0.12, 0);
-            self.land(i, src_id, t, d);
+            if miss {
+                self.miss(i, src_id, t);
+            } else {
+                self.land(i, src_id, t, d);
+            }
         } else {
             // Legacy streak effect timed to the projectile's flight.
             self.fx(a, b, 0., team, (a.distance(b) / speed).max(0.08), 0);
@@ -3955,8 +4007,18 @@ impl Game {
                 kind,
                 speed,
                 damage: d,
+                miss,
             });
         }
+    }
+
+    /// An uphill basic attack misses `tgt`: nothing lands, the clients show a "miss".
+    fn miss(&mut self, src: usize, src_id: usize, tgt: usize) {
+        if self.units[src].id != src_id || !self.alive(tgt) {
+            return;
+        }
+        let at = self.units[tgt].pos;
+        self.cue(at, Cue::Miss { src, tgt });
     }
 
     /// A basic attack connects with `tgt`.
@@ -4012,7 +4074,9 @@ impl Game {
             let step = p.speed * dt;
             if len <= step + 1. {
                 self.inner.projectiles.remove(k);
-                if live {
+                if live && p.miss {
+                    self.miss(p.src, p.src_id, p.tgt);
+                } else if live {
                     self.land(p.src, p.src_id, p.tgt, p.damage);
                 }
                 if self.winner.is_some() {
@@ -5332,6 +5396,136 @@ mod tests {
             g.step(1. / 30.);
         }
         g.inner.ex[0].casting.is_none()
+    }
+
+    // ------------------------------------------------------------ high ground
+
+    /// Dawn's top-lane ledge: (a mid point at the ramp's foot on the lane, a high point
+    /// on the ledge beyond the ramp's top). No tower covers either.
+    fn ledge_spots() -> (Vec2, Vec2) {
+        let r = crate::layout::tiers::ramps()[6];
+        let foot = r.c + r.dir * (r.half_len + 30.);
+        let top = r.c - r.dir * (r.half_len + 60.);
+        assert_eq!(crate::layout::tier_at(foot), crate::layout::MID);
+        assert_eq!(crate::layout::tier_at(top), crate::layout::HIGH);
+        (foot, top)
+    }
+
+    #[test]
+    fn high_ground_is_dark_from_below_until_a_unit_stands_up_there() {
+        let mut g = quiet(0);
+        let (foot, top) = ledge_spots();
+        let side = vec2(0., 60.);
+        g.units[0].pos = foot;
+        g.units[5].pos = top;
+        g.update_sight();
+        assert!(g.hidden(5, 0), "Dawn sees up onto the ledge from the lane");
+        assert!(!g.sees(0, top) && g.sees(0, foot));
+        // the enemy on the ledge sees down
+        assert!(!g.hidden(0, 1), "Dusk can't see down from the ledge");
+        // a Dawn hero on the ledge lights it for the whole team
+        g.units[1].pos = top + side;
+        g.update_sight();
+        assert!(!g.hidden(5, 0) && g.sees(0, top));
+        g.units[1].pos = fountain(0);
+        g.update_sight();
+        assert!(g.hidden(5, 0));
+        // from the river nobody sees up its banks; from the bank, the river is in view
+        let river = vec2(2088., 2136.);
+        let across = vec2(0.646, -0.764);
+        let bank = (120..300)
+            .step_by(8)
+            .map(|d| river + across * d as f32)
+            .find(|&p| nav::grid().walkable(p) && crate::layout::tier_at(p) == crate::layout::MID)
+            .expect("open bank beside the river");
+        assert_eq!(crate::layout::tier_at(river), crate::layout::LOW);
+        assert_eq!(crate::layout::tier_at(bank), crate::layout::MID);
+        g.units[0].pos = river;
+        g.units[5].pos = bank;
+        g.update_sight();
+        assert!(g.hidden(5, 0), "the river sees up its bank");
+        assert!(!g.hidden(0, 1), "the bank doesn't see the river");
+    }
+
+    #[test]
+    fn attacking_down_from_high_ground_reveals_the_attacker_for_a_moment() {
+        let mut g = quiet(0);
+        let (foot, top) = ledge_spots();
+        g.units[0].pos = fountain(0);
+        let below = creep(&mut g, 0, Kind::Melee, foot);
+        g.inner.ex[below].stun = 1e6;
+        g.units[below].hp = 1e6;
+        let above = creep(&mut g, 1, Kind::Ranged, foot.lerp(top, 0.85));
+        assert_eq!(g.tier(above), crate::layout::HIGH);
+        g.update_sight();
+        assert!(g.hidden(above, 0));
+        let mut released = None;
+        for _ in 0..90 {
+            g.step(1. / 30.);
+            if g.cues_since(0).any(|c| matches!(c.cue, Cue::AttackRelease { src, .. } if src == above)) {
+                released = Some(g.time);
+                break;
+            }
+        }
+        let t0 = released.expect("the creep on the ledge never attacked down");
+        assert!(!g.hidden(above, 0), "the attacker stays hidden from below");
+        assert!((g.inner.ex[above].revealed[0] - (t0 + HIGH_GROUND_REVEAL)).abs() < 0.05);
+        // after the reveal runs out (the attacker held still) it is dark again
+        g.inner.ex[above].stun = 1e6;
+        steps(&mut g, HIGH_GROUND_REVEAL + 0.3);
+        assert!(g.hidden(above, 0), "still seen {:.1} s after its last attack", g.time - t0);
+        // an attack on the same tier reveals nothing
+        g.units[above].pos = foot + vec2(0., -200.);
+        g.inner.ex[above].stun = 0.;
+        g.inner.ex[above].revealed = [0.; 2];
+        steps(&mut g, 2.);
+        assert!(g.inner.ex[above].revealed[0] <= 0.);
+    }
+
+    /// Basic attacks counted over many swings: (misses, hits).
+    fn swing_tally(attacker_at: Vec2, target_at: Vec2, seconds: f32) -> (usize, usize) {
+        let mut g = quiet(0);
+        g.units[0].pos = fountain(0);
+        let target = creep(&mut g, 1, Kind::Melee, target_at);
+        g.inner.ex[target].stun = 1e6;
+        g.units[target].hp = 1e9;
+        g.units[target].max_hp = 1e9;
+        // Dawn sees the target wherever it stands (as a ward would show it)
+        g.inner.ex[target].revealed[0] = f32::INFINITY;
+        let side = vec2(0., 1.);
+        let shooters: Vec<usize> = (0..8)
+            .map(|k| creep(&mut g, 0, Kind::Ranged, attacker_at + side * (k as f32 - 3.5) * 22.))
+            .collect();
+        let (mut miss, mut hit) = (0, 0);
+        let mut seen = g.inner.cue_seq;
+        for _ in 0..(seconds * 30.) as usize {
+            g.step(1. / 30.);
+            for c in g.cues_since(seen) {
+                match c.cue {
+                    Cue::Miss { src, tgt } if shooters.contains(&src) && tgt == target => miss += 1,
+                    Cue::AttackHit { src, tgt } if shooters.contains(&src) && tgt == target => hit += 1,
+                    _ => {}
+                }
+            }
+            seen = g.inner.cue_seq;
+        }
+        (miss, hit)
+    }
+
+    #[test]
+    fn uphill_attacks_miss_a_quarter_of_the_time_and_no_others_do() {
+        let (foot, top) = ledge_spots();
+        // up the ledge: about one in four misses
+        let (m, h) = swing_tally(foot, top, 80.);
+        let rate = m as f32 / (m + h) as f32;
+        println!("uphill: {m} misses of {} attacks ({:.1}%)", m + h, rate * 100.);
+        assert!(m + h > 500, "only {} attacks", m + h);
+        assert!((0.21..=0.29).contains(&rate), "uphill miss rate {:.1}%", rate * 100.);
+        // flat ground and downhill never miss
+        let (m, h) = swing_tally(foot + vec2(0., -150.), foot + vec2(0., 150.), 20.);
+        assert!(m == 0 && h > 100, "flat: {m} misses of {}", m + h);
+        let (m, h) = swing_tally(top, foot, 20.);
+        assert!(m == 0 && h > 100, "downhill: {m} misses of {}", m + h);
     }
 
     #[test]
