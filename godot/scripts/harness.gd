@@ -1092,8 +1092,8 @@ func _smoke() -> int:
 	print("SMOKE sync: attack release mean %.3f s over %d; cast release mean %.3f s, max %.3f s over %d wound-up casts" % [
 		b.sync_err_sum / maxf(b.sync_err_n, 1), b.sync_err_n, b.cast_err_sum / maxf(b.cast_err_n, 1), b.cast_err_max, b.cast_err_n])
 	var slain: PackedFloat32Array = b.jungle.get("slain", PackedFloat32Array())
-	print("SMOKE jungle: %d views built outside their pools; Tharvok slain %d times%s" % [
-		b.units.unpooled, slain.size() / 2, (" (first at %s)" % Defs.clock(slain[0])) if slain.size() > 0 else ""])
+	print("SMOKE jungle: %d views built outside their pools %s; Tharvok slain %d times%s" % [
+		b.units.unpooled, b.units.unpooled_by, slain.size() / 2, (" (first at %s)" % Defs.clock(slain[0])) if slain.size() > 0 else ""])
 	return 0 if w >= 0 and end_ok else 1
 
 ## The ending, watched frame by frame once a core has fallen: player input is off, the

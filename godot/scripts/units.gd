@@ -18,12 +18,13 @@ var _pool := {}
 ## Creep, creature or boss views built on the spot because their pool ran dry (the probe
 ## expects none: a fresh view mid-fight is a hitch).
 var unpooled := 0
+var unpooled_by := {}
 ## Creep views kept parked per kind and team; a frame tops a short pool up by one view.
 const POOL_PREWARM := {Defs.K_MELEE: 30, Defs.K_RANGED: 20}
 const POOL_LOW := 8
-## Jungle views parked per creature (camps fill ten at a time on the minute, and stack):
-## imps, lynxes, shamans, wardens, sprites, drakes; and the boss.
-const NEUTRAL_PREWARM: Array[int] = [12, 12, 6, 4, 8, 6]
+## Jungle views parked per creature: every camp stacked once (two full sets) plus a few
+## still dying: imps, lynxes, shamans, wardens, sprites, drakes; and the boss.
+const NEUTRAL_PREWARM: Array[int] = [14, 18, 10, 6, 10, 10]
 const NEUTRAL_LOW := 3
 ## Spawning views stops for the frame once it has taken this long (µs); the rest of a
 ## wave gets its views over the next frame or two. Heroes are never held back.
@@ -127,8 +128,10 @@ func update(prev: PackedFloat32Array, cur: PackedFloat32Array, alpha: float, dt:
 			var t0 := Perf.start()
 			v = _take(cur, i, b)
 			if v == null:
-				if _pool_key(cur, b) != "":
+				var key := _pool_key(cur, b)
+				if key != "":
 					unpooled += 1
+					unpooled_by[key] = int(unpooled_by.get(key, 0)) + 1
 				v = UnitView.new()
 				add_child(v)
 				v.setup(world, i, cur, b, i == 0)
