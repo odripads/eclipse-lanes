@@ -1109,6 +1109,11 @@ func _smoke() -> int:
 		b.units.views.size(), (Time.get_ticks_msec() - t0) / 1000.0])
 	print("SMOKE sync: attack release mean %.3f s over %d; cast release mean %.3f s, max %.3f s over %d wound-up casts" % [
 		b.sync_err_sum / maxf(b.sync_err_n, 1), b.sync_err_n, b.cast_err_sum / maxf(b.cast_err_n, 1), b.cast_err_max, b.cast_err_n])
+	if b.audio and not b.audio.muted:
+		# (--sound) what the player would have heard: hero lines, announcer lines, music states
+		var keys: Array = b.audio.stats.keys()
+		keys.sort()
+		print("SMOKE audio: " + ", ".join(keys.map(func(k): return "%s %d" % [k, b.audio.stats[k]])))
 	return 0 if w >= 0 and end_ok else 1
 
 ## The ending, watched frame by frame once a core has fallen: player input is off, the

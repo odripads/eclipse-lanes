@@ -168,6 +168,9 @@ var _last_take := {}         # variant family -> index of the take played last
 var _ann_cd := {}            # announcer line -> earliest next time
 ## Hero voice.
 var _hero_player: AudioStreamPlayer
+## What was said and played this session ("hero:<category>", "vo:<line>", "music:<state>"
+## -> count), for the smoke run's audio summary.
+var stats := {}
 var _hero_busy_until := 0.0
 var _hero_prio := -1
 var _hero_cd := {}
@@ -745,7 +748,11 @@ func music_step(want: String, now: float) -> bool:
 		_set_music_state(want, now)
 	return ok
 
+func _count(key: String) -> void:
+	stats[key] = int(stats.get(key, 0)) + 1
+
 func _set_music_state(state: String, now: float) -> void:
+	_count("music:" + state)
 	_mstate = state
 	_mstate_since = now
 	_want_state = state
@@ -808,6 +815,7 @@ func hero_say(cat: String, sure := false) -> bool:
 	_hero_player.play()
 	_hero_busy_until = now + s.get_length() + 0.3
 	_hero_prio = prio
+	_count("hero:" + cat)
 	if cat == "move" or cat == "attack":
 		var cd := randf_range(6.0, 10.0)
 		_hero_cd["move"] = now + cd
@@ -1313,4 +1321,5 @@ func _process(dt: float) -> void:
 	_announcer.stream = s
 	_announcer.volume_db = linear_to_db(0.85)
 	_announcer.play()
+	_count("vo:" + line)
 	_voice_until = now + s.get_length() + 0.15
