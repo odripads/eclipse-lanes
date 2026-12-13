@@ -3,7 +3,7 @@ extends Node3D
 ## Title and hero select over the live battlefield: a slow aerial drift across the
 ## vale, the selected hero idling full-body in a lit 3D portrait, all ten heroes
 ## on cards (art rendered from each hero's own 3D model at start-up), practice toggle,
-## Enter to start.
+## enemy bot difficulty (B cycles it), Enter to start.
 
 signal play(hero: int, practice: bool)
 ## All ten card renders are done (or skipped when headless).
@@ -17,6 +17,8 @@ var root: Control
 var portrait: Portrait
 var hero := 0
 var practice := true
+## How sharply the enemy bots play: 0 easy, 1 normal, 2 hard (SimBridge.set_difficulty).
+var difficulty := 1
 var cards_done := false
 var _t := 0.0
 var _rects := {}
@@ -112,6 +114,8 @@ func _input(e: InputEvent) -> void:
 			_pick(posmod(hero + 1, 10))
 		elif key == KEY_P:
 			practice = not practice
+		elif key == KEY_B:
+			difficulty = (difficulty + 1) % 3
 		elif key == KEY_ENTER or key == KEY_KP_ENTER or key == KEY_SPACE:
 			_start()
 	elif e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
@@ -122,6 +126,10 @@ func _input(e: InputEvent) -> void:
 					_pick(int(k.substr(4)))
 				elif k == "practice":
 					practice = not practice
+					if audio:
+						audio.ui("ui_click")
+				elif k == "bots":
+					difficulty = (difficulty + 1) % 3
 					if audio:
 						audio.ui("ui_click")
 				elif k == "start":
@@ -203,6 +211,12 @@ func _draw_ui() -> void:
 		root.draw_rect(box.grow(-5), Defs.GOLD)
 	Ui.text(root, "Practice pace", pq.position + Vector2(62, 34), 20, Defs.LIGHT, Ui.bold())
 	Ui.text(root, "Slower, gentler bots  •  P", pq.position + Vector2(62, 56), 14, Defs.SOFT)
+	# enemy bot difficulty, between practice and start
+	var bq := Rect2(pq.end.x + 12, pq.position.y, sr.position.x - pq.end.x - 24, 70)
+	_rects["bots"] = bq
+	Ui.panel(root, bq, Defs.SLATE_HI if bq.has_point(m) else Defs.INK, Color(Defs.GOLD, 0.6), 6, 2)
+	Ui.mid(root, String(SimBridge.difficulty_names()[difficulty]), bq.get_center().x, bq.position.y + 34, 20, Defs.LIGHT, Ui.bold())
+	Ui.mid(root, "Enemy bots  •  B", bq.get_center().x, bq.position.y + 56, 14, Defs.SOFT)
 	# hero cards
 	var cw := 150.0
 	var gap := 12.0

@@ -3,7 +3,9 @@
 use eclipse_lanes::contract::{Game, Kind, Unit, HEROES, SIZE};
 use eclipse_lanes::kit::{self, Aim, Measure};
 use eclipse_lanes::nav;
-use eclipse_lanes::sim::{self, Cue, Heard, Order, ROLES, SHOP, SPELLS};
+use eclipse_lanes::sim::{
+    self, Cue, Difficulty, Heard, Order, DIFFICULTY_NAMES, ROLES, ROLE_NAMES, SHOP, SPELLS,
+};
 use eclipse_lanes::vision;
 use glam::{vec2, Vec2};
 use godot::prelude::*;
@@ -404,6 +406,22 @@ impl SimBridge {
     #[func]
     fn practice(&self) -> bool {
         self.game().inner.practice
+    }
+    /// How sharply team `team`'s bots play: 0 easy, 1 normal, 2 hard (reaction
+    /// time, last-hit timing and teamwork; no level changes a stat).
+    #[func]
+    fn set_difficulty(&mut self, team: i64, level: i64) {
+        let d = Difficulty::from_index(level.clamp(0, 2) as usize);
+        self.game_mut().set_difficulty(team.clamp(0, 1) as usize, d);
+    }
+    #[func]
+    fn difficulty(&self, team: i64) -> i64 {
+        self.game().inner.difficulty[team.clamp(0, 1) as usize] as i64
+    }
+    /// Names of the difficulty levels, in `set_difficulty` order.
+    #[func]
+    fn difficulty_names() -> PackedStringArray {
+        DIFFICULTY_NAMES.iter().map(|s| GString::from(*s)).collect()
     }
     #[func]
     fn set_practice(&mut self, on: bool) {
@@ -970,6 +988,10 @@ impl SimBridge {
         d.set("respawn", u.respawn);
         d.set("tier", e.wp as i64);
         d.set("lane", e.lane as i64);
+        if i < 10 {
+            // lane role: carry, mid, offlane, roamer or support
+            d.set("role", ROLE_NAMES[e.role as usize]);
+        }
         d.set("owner", e.owner.map_or(-1, |o| o as i64));
         d.set("invulnerable", u.hp > 0. && g.invulnerable(i));
         let mut st = VarDictionary::new();
