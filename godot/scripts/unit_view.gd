@@ -151,7 +151,9 @@ func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -
 	Models.dress(model, reg_name, team)
 	if kind == Defs.K_HERO:
 		_apply_hero_rim()
-		_set_outline(true)
+		_set_outline(world.quality != "low")
+	elif kind == Defs.K_MELEE or kind == Defs.K_RANGED or kind == Defs.K_NEUTRAL:
+		_set_model_shadows(world.quality != "low")
 	# heights from the dressed model's real bounds (bars, projectiles and popups anchor here)
 	var box := Portrait._bounds(model)
 	var top := box.end.y if box.size.y > 0.3 else 2.0
@@ -260,6 +262,7 @@ static func sim_radius(row: PackedFloat32Array, base: int) -> float:
 	return row[base + Defs.U_RAD]
 
 func _structure_extras() -> void:
+	var high := world != null and world.quality == "high"
 	if forge:
 		# forge structures model their own crystal and animate their attack: add the light
 		var fl := OmniLight3D.new()
@@ -268,14 +271,17 @@ func _structure_extras() -> void:
 		fl.omni_range = 6.0
 		fl.position.y = crystal_height()
 		fl.name = "CrystalLight"
+		fl.visible = high
 		add_child(fl)
 		if kind == Defs.K_CORE and team == 1:
 			var base_light := OmniLight3D.new()
+			base_light.name = "BaseLight"
 			base_light.light_color = Defs.TEAM[team].lightened(0.12)
 			base_light.light_energy = 2.0
 			base_light.omni_range = 7.5
-			base_light.position.y = -crystal_height() + 1.2
-			fl.add_child(base_light)
+			base_light.position.y = 1.2
+			base_light.visible = world == null or world.quality != "low"
+			add_child(base_light)
 		return
 	# a glowing focus crystal that charges with the attack and flares at release
 	crystal = MeshInstance3D.new()
@@ -301,7 +307,24 @@ func _structure_extras() -> void:
 	light.omni_range = 6.0
 	light.position = crystal.position
 	light.name = "CrystalLight"
+	light.visible = high
 	add_child(light)
+
+func _set_model_shadows(on: bool) -> void:
+	var mode := GeometryInstance3D.SHADOW_CASTING_SETTING_ON if on else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for mi in model.find_children("*", "GeometryInstance3D", true, false):
+		(mi as GeometryInstance3D).cast_shadow = mode
+
+func apply_quality(q: String) -> void:
+	if kind == Defs.K_HERO:
+		_set_outline(alive and q != "low")
+	elif kind == Defs.K_MELEE or kind == Defs.K_RANGED or kind == Defs.K_NEUTRAL:
+		_set_model_shadows(q != "low")
+	elif kind == Defs.K_TOWER or kind == Defs.K_CORE:
+		if has_node("CrystalLight"):
+			get_node("CrystalLight").visible = alive and q == "high"
+		if has_node("BaseLight"):
+			get_node("BaseLight").visible = alive and q != "low"
 
 func _clip(state_name: String) -> String:
 	return spec["clips"].get(state_name, "")
@@ -493,15 +516,18 @@ func _die() -> void:
 		select_ring.visible = false
 	for k in status:
 		(status[k] as Node3D).visible = false
+	_status_active = false
 
 func _revive(pos: Vector2) -> void:
 	dying = 0.0
 	done = false
 	visible = true
+	if anim:
+		anim.active = true
 	model.position.y = 0.0
 	position = world.at(pos.x, pos.y)
 	if kind == Defs.K_HERO:
-		_set_outline(true)
+		_set_outline(world.quality != "low")
 	if ring:
 		ring.visible = true
 	if hover_ring:
@@ -528,6 +554,7 @@ func park() -> void:
 		n.visible = false
 		if n is GPUParticles3D:
 			(n as GPUParticles3D).emitting = false
+	_status_active = false
 
 ## ... and bring it back as a new unit of the same model and team: no instantiation, no
 ## new materials, so a creep wave costs no more than moving views around.
@@ -558,6 +585,8 @@ func reuse(i: int, row: PackedFloat32Array, base: int) -> void:
 	if ring:
 		ring.visible = true
 	visible = true
+	if anim:
+		anim.active = true
 	_play("idle", 0.0)
 
 ## Keep animating a creep whose sim slot was reused by a new spawn.
@@ -618,6 +647,8 @@ func _drive_forge_structure(cur: PackedFloat32Array, b: int, dt: float) -> void:
 				_play("destroyed", 0.1)
 			if has_node("CrystalLight"):
 				get_node("CrystalLight").visible = false
+			if has_node("BaseLight"):
+				get_node("BaseLight").visible = false
 		dying += dt
 		return
 	var phase := cur[b + Defs.U_PHASE]
@@ -635,6 +666,10 @@ func _drive_forge_structure(cur: PackedFloat32Array, b: int, dt: float) -> void:
 const STATUS_PRIORITY := ["stun", "root", "silence", "mark", "channel", "slow", "poison",
 	"venom", "rage", "frenzy", "armor", "shield", "haste"]
 const STATUS_MAX := 3
+const STATUS_FLAGS_MASK := Defs.F_STUN | Defs.F_ROOT | Defs.F_SILENCE | Defs.F_MARK | Defs.F_CHANNEL \
+	| Defs.F_SLOW | Defs.F_DOT | Defs.F_VENOM | Defs.F_RAGE | Defs.F_FRENZY | Defs.F_ARMOR \
+	| Defs.F_SHIELD | Defs.F_HASTE
+var _status_active := false
 
 func _status_wanted(key: String) -> bool:
 	match key:
@@ -662,25 +697,36 @@ func status_shown() -> int:
 	return k
 
 func _status_more(dt: float) -> void:
-	var shown := 0
-	for key in STATUS_PRIORITY:
-		var on := shown < STATUS_MAX and _status_wanted(key)
-		if on:
-			shown += 1
-		_status(key, on)
-	if status.has("armor") and status["armor"].visible:
-		status["armor"].rotation.y += dt * 1.6
-	if status.has("silence") and status["silence"].visible:
-		status["silence"].rotation.y -= dt * 2.0
-	if status.has("mark") and status["mark"].visible:
-		var pulse := 1.0 + 0.18 * sin(_time * 9.0)
-		status["mark"].scale = Vector3(pulse, pulse, pulse)
+	if (flags & STATUS_FLAGS_MASK) != 0 or _status_active:
+		var shown := 0
+		for key in STATUS_PRIORITY:
+			var on := shown < STATUS_MAX and _status_wanted(key)
+			if on:
+				shown += 1
+			_status(key, on)
+		_status_active = shown > 0
+		if _status_active:
+			if status.has("armor") and status["armor"].visible:
+				status["armor"].rotation.y += dt * 1.6
+			if status.has("silence") and status["silence"].visible:
+				status["silence"].rotation.y -= dt * 2.0
+			if status.has("mark") and status["mark"].visible:
+				var pulse := 1.0 + 0.18 * sin(_time * 9.0)
+				status["mark"].scale = Vector3(pulse, pulse, pulse)
 	# invisible: hidden from the player's enemies entirely, a shimmer for allies
-	visible = flags & Defs.F_HIDDEN == 0
+	var vis := flags & Defs.F_HIDDEN == 0
+	if visible != vis:
+		visible = vis
+		if anim:
+			anim.active = vis
 	_set_translucent(0.6 if flags & Defs.F_INVIS != 0 else 0.0)
 	# Red Tempest: the berserker swells
-	_rage_k = lerpf(_rage_k, 1.18 if flags & Defs.F_RAGE != 0 else 1.0, 1.0 - exp(-6.0 * dt))
-	model.scale = (spec["scale"] as Vector3) * (1.0 if spec["structure"] else Models.CHARACTER_SCALE) * _rage_k
+	var want_rage := 1.18 if flags & Defs.F_RAGE != 0 else 1.0
+	if not is_equal_approx(_rage_k, want_rage):
+		_rage_k = lerpf(_rage_k, want_rage, 1.0 - exp(-6.0 * dt))
+		if absf(_rage_k - want_rage) < 0.0005:
+			_rage_k = want_rage
+		model.scale = (spec["scale"] as Vector3) * (1.0 if spec["structure"] else Models.CHARACTER_SCALE) * _rage_k
 	# Whirlwind: spin the whole model
 	if flags & Defs.F_SPIN != 0:
 		_spin += dt * 16.0
@@ -697,7 +743,7 @@ func _status_more(dt: float) -> void:
 ## Status looks (created on first use, capped by priority in `_status_more`).
 func _status_visuals(dt: float) -> void:
 	_status_more(dt)
-	if status.has("stun") and status["stun"].visible:
+	if _status_active and status.has("stun") and status["stun"].visible:
 		status["stun"].rotation.y += dt * 4.0
 	if select_ring:
 		select_ring.rotation.y += dt * 0.6

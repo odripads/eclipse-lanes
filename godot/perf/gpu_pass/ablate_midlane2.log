@@ -1,0 +1,82 @@
+LOAD BEFORE: 22:26  up 1 day, 11:44, 1 user, load averages: 25.30 73.28 129.04
+Initialize godot-rust (API v4.6.stable.official, runtime v4.8.stable.official, safeguards balanced)
+Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org
+Metal 4.0 - Forward+ - Using Device #0: Apple - Apple M2 (Apple8)
+
+WORLD 1237 ms (forged scenery baked in 669 ms)
+outline mesh hero0_hero0: 33122 us
+outline mesh hero3_hero3: 3726 us
+outline mesh hero7_hero7: 7043 us
+outline mesh hero6_hero6: 7140 us
+outline mesh hero2_hero2: 5761 us
+outline mesh hero8_hero8: 7105 us
+outline mesh hero9_hero9: 6193 us
+outline mesh hero1_hero1: 4450 us
+outline mesh hero5_hero5: 5811 us
+outline mesh hero4_hero4: 5487 us
+LOAD 1799 ms (pools + warm-up)
+ABLATE base gpu 12.52 ms  draws 744  prims 2102k  (frozen)
+ABLATE trees: 241 chunks, 5418 instances, 3252k tris; shrubs: 16 chunks, 231 instances, 78k tris; rocks: 61 chunks, 327 instances, 65k tris; props: 64 chunks, 1037 instances, 280k tris; grass and flowers: 96 chunks, 11293 instances, 261k tris; shadow proxies: 109 chunks, 4429 instances, 746k tris
+ABLATE shadow 1 split + 48m + no blend      gpu 12.65 -> 12.95  saves -0.47 ms  dDraws -104  dPrims  -408k  [-1.90, -0.47, +1.47]
+ABLATE fog aerial perspective (0.25 -> 0)   gpu 12.20 -> 13.08  saves -0.16 ms  dDraws   +0  dPrims    +0k  [-3.00, -0.16, +0.52]
+ABLATE MetalFX -> FSR 1.0                   gpu 13.49 -> 12.97  saves +0.28 ms  dDraws   +0  dPrims    +0k  [-0.06, +0.28, +1.35]
+ABLATE MetalFX upscale (bilinear)           gpu 12.49 -> 13.88  saves -1.50 ms  dDraws   +0  dPrims    +0k  [-1.58, -1.50, -1.11]
+ABLATE foliage dFdx+leaf_noise              gpu 12.93 -> 12.51  saves +0.36 ms  dDraws   +0  dPrims    +0k  [-1.09, +0.36, +1.99]
+ABLATE heroes visible                       gpu 13.58 -> 13.78  saves -0.03 ms  dDraws  -36  dPrims  -151k  [-0.83, -0.03, +0.28]
+ABLATE creeps visible                       gpu 13.62 -> 13.70  saves -0.16 ms  dDraws  -32  dPrims   -60k  [-0.57, -0.16, +0.50]
+ABLATE neutrals+boss visible                gpu 14.00 -> 13.55  saves +0.25 ms  dDraws  -20  dPrims   -52k  [+0.21, +0.25, +0.91]
+ABLATE structures visible                   gpu 13.82 -> 13.65  saves +0.21 ms  dDraws  -10  dPrims   -62k  [-0.11, +0.21, +0.39]
+ABLATE fx layer (particles+proj+zones)      gpu 11.56 -> 14.01  saves -2.67 ms  dDraws   -5  dPrims    +0k  [-2.97, -2.67, -1.69]
+SCRIPT ERROR: Trying to assign invalid previously freed instance.
+          at: Harness.<anonymous lambda> (res://scripts/harness.gd:706)
+          GDScript backtrace (most recent call first):
+              [0] <anonymous lambda> (res://scripts/harness.gd:706)
+              [1] <anonymous lambda> (res://scripts/harness.gd:930)
+              [2] _ablate (res://scripts/harness.gd:962)
+              [3] <anonymous lambda> (res://scripts/harness.gd:660)
+SCRIPT ERROR: Trying to assign invalid previously freed instance.
+          at: Harness.<anonymous lambda> (res://scripts/harness.gd:706)
+          GDScript backtrace (most recent call first):
+              [0] <anonymous lambda> (res://scripts/harness.gd:706)
+              [1] <anonymous lambda> (res://scripts/harness.gd:930)
+              [2] _ablate (res://scripts/harness.gd:964)
+              [3] <anonymous lambda> (res://scripts/harness.gd:660)
+SCRIPT ERROR: Trying to assign invalid previously freed instance.
+          at: Harness.<anonymous lambda> (res://scripts/harness.gd:706)
+          GDScript backtrace (most recent call first):
+              [0] <anonymous lambda> (res://scripts/harness.gd:706)
+              [1] <anonymous lambda> (res://scripts/harness.gd:930)
+              [2] _ablate (res://scripts/harness.gd:962)
+              [3] <anonymous lambda> (res://scripts/harness.gd:660)
+SCRIPT ERROR: Trying to assign invalid previously freed instance.
+          at: Harness.<anonymous lambda> (res://scripts/harness.gd:706)
+          GDScript backtrace (most recent call first):
+              [0] <anonymous lambda> (res://scripts/harness.gd:706)
+              [1] <anonymous lambda> (res://scripts/harness.gd:930)
+              [2] _ablate (res://scripts/harness.gd:964)
+              [3] <anonymous lambda> (res://scripts/harness.gd:660)
+SCRIPT ERROR: Trying to assign invalid previously freed instance.
+          at: Harness.<anonymous lambda> (res://scripts/harness.gd:706)
+          GDScript backtrace (most recent call first):
+              [0] <anonymous lambda> (res://scripts/harness.gd:706)
+              [1] <anonymous lambda> (res://scripts/harness.gd:930)
+              [2] _ablate (res://scripts/harness.gd:962)
+              [3] <anonymous lambda> (res://scripts/harness.gd:660)
+SCRIPT ERROR: Trying to assign invalid previously freed instance.
+          at: Harness.<anonymous lambda> (res://scripts/harness.gd:706)
+          GDScript backtrace (most recent call first):
+              [0] <anonymous lambda> (res://scripts/harness.gd:706)
+              [1] <anonymous lambda> (res://scripts/harness.gd:930)
+              [2] _ablate (res://scripts/harness.gd:964)
+              [3] <anonymous lambda> (res://scripts/harness.gd:660)
+ABLATE fx decals only                       gpu 13.91 -> 13.70  saves +0.25 ms  dDraws   +0  dPrims    +0k  [+0.12, +0.25, +0.26]
+ABLATE fx particles only                    gpu 12.08 -> 13.97  saves -1.97 ms  dDraws   -2  dPrims    +0k  [-2.34, -1.97, -1.35]
+ABLATE omni lights (world+units+fx)         gpu 13.96 -> 13.90  saves +0.00 ms  dDraws   +0  dPrims    +0k  [+0.00, +0.00, +0.16]
+ABLATE landmarks (bridges+shrines+wards)    gpu 13.77 -> 13.67  saves -0.02 ms  dDraws  -19  dPrims    -7k  [-0.13, -0.02, +0.45]
+ABLATE water (visible)                      gpu 13.77 -> 13.91  saves -0.27 ms  dDraws   -1  dPrims    +0k  [-0.35, -0.27, +0.20]
+ABLATE water clear -> refracting            gpu 13.97 -> 13.42  saves +0.58 ms  dDraws   +0  dPrims    +0k  [+0.07, +0.58, +1.02]
+ABLATE fog of war pass                      gpu 13.86 -> 13.79  saves +0.06 ms  dDraws   -1  dPrims    +0k  [-0.07, +0.06, +0.24]
+ABLATE fog of war 8-tap (1-tap)             gpu 13.65 -> 13.73  saves -0.20 ms  dDraws   +0  dPrims    +0k  [-0.27, -0.20, +0.21]
+ABLATE health bars (overlay)                gpu 13.55 -> 14.05  saves -0.38 ms  dDraws  -43  dPrims    +0k  [-0.86, -0.38, -0.27]
+ABLATE hud (2D canvas)                      gpu 13.88 -> 13.56  saves +0.23 ms  dDraws -305  dPrims    -9k  [+0.19, +0.23, +0.56]
+LOAD AFTER: 22:27  up 1 day, 11:45, 1 user, load averages: 10.57 59.55 119.77

@@ -595,6 +595,7 @@ func _make_proj(look: String) -> Node3D:
 				l.omni_range = 5.0
 				l.light_energy = 1.5
 				l.name = "Light"
+				l.visible = world != null and world.quality == "high"
 				root.add_child(l)
 	root.visible = false
 	add_child(root)
@@ -829,6 +830,14 @@ func _ring(at: Vector3, radius_m: float, color: Color, life: float, kind := "rin
 	_live.append([d, 0.0, life, "grow_ring" if grow else "fade_decal", radius_m * 2.0])
 
 func _flash(at: Vector3, color: Color, energy: float, rng: float, life: float) -> void:
+	var q := world.quality if world else "medium"
+	if q == "low":
+		return
+	if q != "high":
+		for e in _live:
+			if e[3] == "flash":
+				return
+		rng = minf(rng, 7.0)
 	var l := OmniLight3D.new()
 	l.light_color = color
 	l.light_energy = energy
@@ -839,12 +848,17 @@ func _flash(at: Vector3, color: Color, energy: float, rng: float, life: float) -
 
 func _streak(from: Vector3, to: Vector3, color: Color, life: float, width := 0.25) -> void:
 	var m := MeshInstance3D.new()
-	var cap := CapsuleMesh.new()
-	cap.radius = width
-	cap.height = maxf(from.distance_to(to), width * 2.0)
-	cap.radial_segments = 8
-	cap.rings = 2
+	var cap: CapsuleMesh = _shared("streak_cap", func() -> Resource:
+		var c := CapsuleMesh.new()
+		c.radius = 0.1
+		c.height = 1.0
+		c.radial_segments = 8
+		c.rings = 2
+		return c)
 	m.mesh = cap
+	var length := maxf(from.distance_to(to), width * 2.0)
+	var rw := width / 0.1
+	m.scale = Vector3(rw, length, rw)
 	m.material_override = emissive(color, 3.0, 0.6)
 	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(m)
@@ -853,7 +867,7 @@ func _streak(from: Vector3, to: Vector3, color: Color, life: float, width := 0.2
 	var dir := (to - from).normalized()
 	if dir.length() > 0.01:
 		var up := Vector3.UP if absf(dir.y) < 0.95 else Vector3.RIGHT
-		m.global_basis = Basis.looking_at(dir, up) * Basis(Vector3.RIGHT, PI * 0.5)
+		m.global_basis = (Basis.looking_at(dir, up) * Basis(Vector3.RIGHT, PI * 0.5)).scaled(Vector3(rw, length, rw))
 	_live.append([m, 0.0, life, "fade_mesh", 0.6])
 
 func _mover(from: Vector3, to: Vector3, color: Color, life: float, size: float) -> void:
@@ -1263,12 +1277,14 @@ func _make_zone(z: PackedFloat32Array, b: int) -> Node3D:
 			smoke.position.y = 1.0
 			smoke.rotation.y = yaw
 			root.add_child(smoke)
-			var l := OmniLight3D.new()
-			l.light_color = Defs.FIRE_C
-			l.light_energy = 2.0
-			l.omni_range = r * 2.0 + length * 0.5 + 2.0
-			l.position.y = 1.2
-			root.add_child(l)
+			if world == null or world.quality != "low":
+				var l := OmniLight3D.new()
+				l.light_color = Defs.FIRE_C
+				l.light_energy = 2.0
+				var lr := r * 2.0 + length * 0.5 + 2.0
+				l.omni_range = lr if (world != null and world.quality == "high") else minf(lr, 7.0)
+				l.position.y = 1.2
+				root.add_child(l)
 		11:  # healing grove around the warden
 			root.add_child(decal("area", area, Color(0.45, 1.0, 0.5, 0.55)))
 			root.add_child(decal("ring", area, Color(0.6, 1.0, 0.55, 0.9)))
@@ -1300,12 +1316,16 @@ func _make_zone(z: PackedFloat32Array, b: int) -> Node3D:
 			root.add_child(p)
 		22:  # whirlwind: steel arcs spinning around the berserker
 			root.add_child(decal("ring", area, Color(1.0, 0.9, 0.8, 0.7)))
+			var arc_box: BoxMesh = _shared("whirlwind_arc", func() -> Resource:
+				var b := BoxMesh.new()
+				b.size = Vector3(0.12, 0.05, 1.0)
+				return b)
+			var arc_mat: Material = _shared("whirlwind_mat", func() -> Resource: return emissive(Color(1.0, 0.95, 0.85), 2.5, 0.75))
 			for k in 3:
 				var arc := MeshInstance3D.new()
-				var box := BoxMesh.new()
-				box.size = Vector3(0.12, 0.05, r * 0.9)
-				arc.mesh = box
-				arc.material_override = emissive(Color(1.0, 0.95, 0.85), 2.5, 0.75)
+				arc.mesh = arc_box
+				arc.scale.z = r * 0.9
+				arc.material_override = arc_mat
 				var ang := TAU * k / 3.0
 				arc.position = Vector3(cos(ang) * r * 0.55, 1.0, sin(ang) * r * 0.55)
 				arc.rotation.y = -ang
@@ -1328,11 +1348,13 @@ func _make_zone(z: PackedFloat32Array, b: int) -> Node3D:
 			pm.gravity = Vector3.ZERO
 			pm.damping_min = 0.0
 			pm.damping_max = 0.0
-			var streak := QuadMesh.new()
-			streak.size = Vector2(0.12, 1.4)
-			streak.material = glow_material(Color.WHITE, false).duplicate()
-			(streak.material as StandardMaterial3D).billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
-			p.draw_pass_1 = streak
+			p.draw_pass_1 = _shared("arrow_rain_streak", func() -> Resource:
+				var streak := QuadMesh.new()
+				streak.size = Vector2(0.12, 1.4)
+				var mat := glow_material(Color.WHITE, false).duplicate() as StandardMaterial3D
+				mat.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
+				streak.material = mat
+				return streak)
 			p.position.y = 12.0
 			p.emitting = true
 			root.add_child(p)
@@ -1445,11 +1467,12 @@ func _make_missile(kind: int, hero: int, slot: int) -> Node3D:
 				var halo := MeshInstance3D.new()
 				halo.mesh = spark_mesh(2.2, Defs.FIRE_C)
 				root.add_child(halo)
-				var l := OmniLight3D.new()
-				l.light_color = Defs.FIRE_C
-				l.light_energy = 2.5
-				l.omni_range = 6.0
-				root.add_child(l)
+				if world == null or world.quality != "low":
+					var l := OmniLight3D.new()
+					l.light_color = Defs.FIRE_C
+					l.light_energy = 2.5
+					l.omni_range = 6.0
+					root.add_child(l)
 			var trail := _particles(Defs.FIRE_C, 40, 0.45, 0.5)
 			trail.one_shot = false
 			trail.explosiveness = 0.0
@@ -1468,6 +1491,14 @@ func _make_missile(kind: int, hero: int, slot: int) -> Node3D:
 			root.add_child(trail)
 			trail.emitting = true
 	return root
+
+func apply_quality(q: String) -> void:
+	var high := q == "high"
+	for c in get_children():
+		if c is Node3D and c.get_meta("look", "") == "bolt":
+			var l := c.get_node_or_null("Light") as OmniLight3D
+			if l:
+				l.visible = high
 
 func _shake(amount: float) -> void:
 	if cam_rig and cam_rig.has_method("shake"):

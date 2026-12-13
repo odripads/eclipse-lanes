@@ -11,6 +11,10 @@ var rim: OmniLight3D
 var full := false
 var spin := 0.0
 var _name := ""
+## Render throttle (Hz): <0 renders every frame, 0 renders only on unit/anim changes,
+## >0 triggers UPDATE_ONCE at that rate so the HUD bust doesn't re-render at 90+ fps.
+var _rate := -1.0
+var _accum := 0.0
 
 ## Still head-and-shoulders renders of the match's heroes for the HUD (top bar, inspect
 ## panel), keyed hero * 2 + team. Battle fills it while a match loads; main clears it.
@@ -24,7 +28,7 @@ func setup(px: Vector2i, full_body: bool) -> void:
 	full = full_body
 	own_world_3d = true
 	transparent_bg = true
-	msaa_3d = Viewport.MSAA_4X
+	msaa_3d = Viewport.MSAA_4X if full_body else Viewport.MSAA_2X
 	render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	var env := Environment.new()
 	env.background_mode = Environment.BG_CLEAR_COLOR
@@ -73,6 +77,16 @@ func show_unit(name: String, team: int) -> void:
 			anim.play(clip)
 	rim.light_color = Defs.TEAM[team]
 	_frame()
+	if _rate >= 0.0:
+		render_target_update_mode = SubViewport.UPDATE_ONCE
+
+func set_rate(hz: float) -> void:
+	_rate = hz
+	_accum = 0.0
+	if hz < 0.0:
+		render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	else:
+		render_target_update_mode = SubViewport.UPDATE_ONCE
 
 func play(state: String) -> void:
 	if anim == null:
@@ -81,6 +95,8 @@ func play(state: String) -> void:
 	if anim.has_animation(clip):
 		anim.play(clip, 0.15)
 		anim.queue(Models.spec(_name)["clips"].get("idle", ""))
+		if _rate >= 0.0:
+			render_target_update_mode = SubViewport.UPDATE_ONCE
 
 func _frame() -> void:
 	var box := _bounds(model)
@@ -117,3 +133,9 @@ func _process(dt: float) -> void:
 	if model and full:
 		spin += dt * 0.35
 		model.rotation.y = sin(spin) * 0.5
+	elif _rate > 0.0:
+		_accum += dt
+		var step := 1.0 / _rate
+		if _accum >= step:
+			_accum = fmod(_accum, step)
+			render_target_update_mode = SubViewport.UPDATE_ONCE
