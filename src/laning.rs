@@ -880,9 +880,12 @@ impl Game {
             }
         }
         // Numbers after a won fight: everyone healthy pushes the closest
-        // enemy structure that can be hit (the core once it is open).
+        // enemy structure that can be hit (the core once it is open). An open core
+        // is worth it at a one-hero edge: up on its plateau the defenders hold the
+        // high ground, and waiting for two lets an end game drag past half an hour.
         let up = |t: usize| (0..10).filter(|&j| self.units[j].team == t && self.alive(j)).count();
-        if self.time > GROUP_TIME && up(team) >= up(et) + 2 {
+        let edge = if self.targetable(core_index(et), team) { 1 } else { 2 };
+        if self.time > GROUP_TIME && up(team) >= up(et) + edge {
             let ours: Vec<usize> = (0..10)
                 .filter(|&j| {
                     self.units[j].team == team
