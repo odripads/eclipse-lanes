@@ -53,7 +53,7 @@ mod selfplay {
         let mut buybacks = 0;
         let mut five = None;
         let mut checks = [180f32, 360.].into_iter().enumerate().peekable();
-        while g.winner.is_none() && g.time < 1800. {
+        while g.winner.is_none() && g.time < 3600. {
             if five.is_none() && g.time >= 300. {
                 five = Some(g.score[0] + g.score[1]);
             }
