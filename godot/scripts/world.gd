@@ -257,8 +257,8 @@ func _build_env() -> void:
 	e.sky = sky
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	e.ambient_light_sky_contribution = 0.6
-	e.ambient_light_color = Color(0.46, 0.55, 0.74)
-	e.ambient_light_energy = 0.78
+	e.ambient_light_color = Color(0.5, 0.56, 0.7)
+	e.ambient_light_energy = 0.72
 	e.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	e.tonemap_exposure = 1.0
@@ -296,7 +296,7 @@ func _build_env() -> void:
 
 	sun = DirectionalLight3D.new()
 	sun.light_color = Color(1.0, 0.84, 0.64)
-	sun.light_energy = 1.6
+	sun.light_energy = 1.8
 	sun.shadow_enabled = true
 	sun.shadow_bias = 0.04
 	sun.shadow_normal_bias = 1.2
@@ -433,12 +433,14 @@ const BIRCH := 1
 const AUTUMN := 2
 const DUSK := 3
 const PINE := 4
+##   saturation: the art pass keeps the forest a deep, slightly muted mass (the pines
+##     darkest, so their repeating cones stop drawing the eye) that frames the lanes.
 const SPECIES := [
-	{"name": "tree_oak", "scale": 0.62, "squash": 0.86, "lift": 3.3, "backlight": Vector3(0.2, 0.3, 0.08)},
-	{"name": "tree_birch", "scale": 0.6, "squash": 0.84, "lift": 3.05, "backlight": Vector3(0.22, 0.3, 0.1)},
-	{"name": "tree_autumn", "scale": 0.62, "squash": 0.86, "lift": 2.15, "backlight": Vector3(0.36, 0.22, 0.05)},
-	{"name": "tree_dusk", "scale": 0.66, "squash": 0.9, "lift": 4.1, "backlight": Vector3(0.24, 0.1, 0.26)},
-	{"name": "tree_pine", "scale": 0.52, "squash": 0.92, "lift": 3.2, "backlight": Vector3(0.12, 0.2, 0.08)},
+	{"name": "tree_oak", "scale": 0.62, "squash": 0.86, "lift": 3.05, "saturation": 1.05, "backlight": Vector3(0.18, 0.24, 0.07)},
+	{"name": "tree_birch", "scale": 0.6, "squash": 0.84, "lift": 2.95, "saturation": 1.0, "backlight": Vector3(0.2, 0.25, 0.09)},
+	{"name": "tree_autumn", "scale": 0.62, "squash": 0.86, "lift": 2.05, "saturation": 1.1, "backlight": Vector3(0.32, 0.19, 0.05)},
+	{"name": "tree_dusk", "scale": 0.66, "squash": 0.9, "lift": 3.75, "saturation": 1.05, "backlight": Vector3(0.2, 0.09, 0.22)},
+	{"name": "tree_pine", "scale": 0.52, "squash": 0.92, "lift": 2.5, "saturation": 0.95, "backlight": Vector3(0.09, 0.14, 0.07)},
 ]
 ## Triangles a forged tree is baked to, and its shadow proxy (snapped to the simplifier's
 ## chain: the trees come out at about 740 and 180, the pine at 640 and 160).
@@ -481,7 +483,7 @@ func _build_trees() -> void:
 		var lift: float = sp["lift"]
 		m.set_shader_parameter("tint", Color(lift, lift, lift).linear_to_srgb())
 		m.set_shader_parameter("leafy", 0.3)
-		m.set_shader_parameter("saturation", 1.35)
+		m.set_shader_parameter("saturation", sp["saturation"])
 		m.set_shader_parameter("hue_amount", 0.25)
 		m.set_shader_parameter("backlight_tint", sp["backlight"])
 		m.set_shader_parameter("canopy_from", (baked[0] as Mesh).get_meta("canopy_from", 2.0))
@@ -660,7 +662,7 @@ func _build_shrubs() -> void:
 			func(v: float, _i: int) -> int: return int(v * 4.0) % 4,
 			_std_xform, true, 70.0)
 		return
-	shrub_nodes = _multimesh(mg.scatter("shrubs"), [bush[0]], _prop_mat(0.35, 2.4, 0.12), true,
+	shrub_nodes = _multimesh(mg.scatter("shrubs"), [bush[0]], _prop_mat(0.35, 2.1, 0.12), true,
 		func(_v: float, _i: int) -> int: return 0,
 		func(d: PackedFloat32Array, k: int) -> Transform3D: return _scaled_xform(d, k, BUSH_SCALE),
 		true, 70.0)
@@ -680,7 +682,7 @@ func _build_props(bush: Mesh) -> void:
 	var stone := PackedFloat32Array()
 	for k in range(0, data.size(), 6):
 		(green if int(data[k + 5]) % 4 < 2 else stone).append_array(data.slice(k, k + 6))
-	var mats := {0: _prop_mat(0.35, 2.4, 0.12), 1: _prop_mat(0.0, 2.1, 9.0)}
+	var mats := {0: _prop_mat(0.35, 2.1, 0.12), 1: _prop_mat(0.0, 2.0, 9.0)}
 	prop_nodes = _multimesh(green, [bush, stump[0]], mats[0], true,
 		func(v: float, _i: int) -> int: return int(v) % 2,
 		func(d: PackedFloat32Array, k: int) -> Transform3D:
@@ -698,6 +700,8 @@ func _scaled_xform(d: PackedFloat32Array, b: int, k: float) -> Transform3D:
 func _build_grass() -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/grass.gdshader")
+	# tufts and flowers a touch muted and olive, of a piece with the ground under them
+	mat.set_shader_parameter("tint", Color(0.82, 0.82, 0.7))
 	grass_nodes = _multimesh(mg.scatter("grass"), [Flora.grass_tuft(1, 9), Flora.grass_tuft(2, 6)], mat, false,
 		func(v: float, _i: int) -> int: return int(v) % 2,
 		_std_xform, false, 55.0)
