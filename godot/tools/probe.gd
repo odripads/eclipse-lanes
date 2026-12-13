@@ -45,6 +45,12 @@ extends SceneTree
 ##   items   the active items' shop rows (shop 12-14) sit in the Armory clear of the console
 ##           and buy one copy each; Z/X/C use them with cooldowns in hero_state(); the
 ##           Gloamwell rises on schedule with public cues and the shrine() state the HUD reads
+##   audio   every clip Sfx names (effects and their takes, announcer, music) loads and all
+##           10 heroes' 24 voice lines resolve; announcer queue rules
+##   music   the in-match music's priority-plus-hysteresis steps, its tracks, the laning
+##           beds alternating, the ending's stinger handing over to the loading theme
+##   voice   one hero line at a time (a weightier one cuts in), category cooldowns, acks
+##           sharing one, quiet under the announcer; the boss, Ember and camp hooks' lines
 
 var fails := 0
 
@@ -1422,9 +1428,164 @@ func _audio() -> void:
 			in_match, at_menu, sfx._announcer.playing, sfx._voice])
 	# stop the music match_start began before freeing the node (a player freed while
 	# playing leaves its stream to the audio server at exit)
-	for p in sfx._loops.values():
-		(p as AudioStreamPlayer).stop()
-	sfx._announcer.stop()
+	sfx.stop_all()
+	await process_frame
+	sfx.free()
+	await _audio_assets()
+	await _audio_rules()
+
+## Every clip the client names (effects and their takes, announcer lines, music) loads,
+## and every hero's 24 voice lines resolve.
+func _audio_assets() -> void:
+	var sfx := Sfx.new()
+	root.add_child(sfx)
+	sfx.process_mode = Node.PROCESS_MODE_DISABLED
+	var names := Sfx.all_clips()
+	var missing: Array[String] = []
+	for n in names:
+		if sfx._stream(n) == null:
+			missing.append(n)
+	_check("audio", missing.is_empty() and names.size() > 150,
+		"files: %d clips named (effects, takes, announcer, music), missing %s" % [names.size(), missing])
+	var lines_missing: Array[String] = []
+	var short: Array[String] = []
+	for h in Sfx.VOICES.size():
+		for line in Sfx.VOICE_LINES:
+			var clip := Sfx.voice_clip(h, line)
+			var st := sfx._stream(clip)
+			if st == null:
+				lines_missing.append(clip)
+			elif st.get_length() < 0.2:
+				short.append(clip)
+	var unknown: Array[String] = []
+	for cat in Sfx.HERO_LINES:
+		for line in Sfx.HERO_LINES[cat][0]:
+			if not Sfx.VOICE_LINES.has(line):
+				unknown.append("%s:%s" % [cat, line])
+	_check("audio", lines_missing.is_empty() and short.is_empty() and unknown.is_empty(),
+		"voices: %d heroes x %d lines, missing %s, under 0.2 s %s, categories naming unknown lines %s" % [
+			Sfx.VOICES.size(), Sfx.VOICE_LINES.size(), lines_missing, short, unknown])
+	sfx.stop_all()
+	await process_frame
+	sfx.free()
+
+## The music state machine, the stinger's hand-over, the hero voice channel and the new
+## announcer hooks.
+func _audio_rules() -> void:
+	var sfx := Sfx.new()
+	root.add_child(sfx)
+	sfx.process_mode = Node.PROCESS_MODE_DISABLED
+	# music: priority plus hysteresis (muted, so only the states and tracks move)
+	sfx.muted = true
+	sfx._in_match = true
+	var t0 := 1000.0
+	sfx._set_music_state("laning", t0)
+	var steps := [
+		["fight", 1.0, "laning"],    # a fight can't cut in within MIN_SWITCH of a change
+		["fight", 6.5, "fight"],
+		["laning", 7.0, "fight"],    # calmer: wanted CALM_HOLD s and the state held DWELL s
+		["laning", 14.0, "fight"],
+		["laning", 25.0, "laning"],
+		["jungle", 32.0, "laning"],  # the jungle bed waits its MUSIC_ENTER 6 s
+		["jungle", 38.5, "jungle"],
+		["boss", 39.0, "jungle"],
+		["boss", 45.0, "boss"],
+		["siege", 46.0, "boss"],     # lower than the boss: holds
+		["laning", 50.0, "boss"],
+		["boss", 52.0, "boss"],      # flicker back: the calm clock restarts
+		["laning", 60.0, "boss"],
+		["laning", 66.5, "laning"],
+	]
+	var got: Array[String] = []
+	var bad := false
+	for s in steps:
+		sfx.music_step(s[0], t0 + float(s[1]))
+		got.append("%s@%s>%s" % [s[0], s[1], sfx.music_state()])
+		bad = bad or sfx.music_state() != s[2]
+	_check("music", not bad, "hysteresis: " + ", ".join(got))
+	sfx._set_music_state("fight", t0 + 100.0)
+	var fight_track := sfx.music_track()
+	sfx._set_music_state("boss", t0 + 120.0)
+	var boss_track := sfx.music_track()
+	_check("music", fight_track == "battle_mid" and boss_track == "boss"
+		and Sfx.next_pass("laning") == "laning_2" and Sfx.next_pass("laning_2") == "laning"
+		and Sfx.next_pass("battle_mid") == "battle_mid",
+		"tracks: fight %s, boss %s; laning beds alternate %s > %s > %s" % [fight_track, boss_track,
+			"laning", Sfx.next_pass("laning"), Sfx.next_pass("laning_2")])
+	# the ending: the stinger plays, then the loading theme, at the music volume setting
+	sfx.muted = false
+	sfx._tracks.clear()
+	sfx._music_name = ""
+	sfx.set_music_volume(0.5)
+	sfx.end_music(true)
+	var stinger := sfx.music_track()
+	var tr: Dictionary = sfx._tracks.back()
+	(tr["p"] as AudioStreamPlayer).stop()
+	tr["t0"] = sfx._now() - 2.0
+	sfx._fade_music(0.1)
+	var after := sfx.music_track()
+	sfx._fade_music(Sfx.XFADE)
+	var top: Dictionary = sfx._tracks.back()
+	var want_db := linear_to_db(float(Sfx.MUSIC["loading"][2]) * 0.5)
+	var db := (top["p"] as AudioStreamPlayer).volume_db
+	_check("music", stinger == "victory" and after == "loading" and not sfx._in_match and absf(db - want_db) < 0.1,
+		"ending: stinger %s, then %s at %.1f dB (want %.1f, music volume 0.5)" % [stinger, after, db, want_db])
+	for x in sfx._tracks:
+		(x["p"] as AudioStreamPlayer).stop()
+	sfx._tracks.clear()
+	# the hero voice: one line at a time; a weightier one cuts in, the rest wait their turn
+	sfx.preload_hero(3)
+	var said_kill := sfx.hero_say("kill", true)
+	var said_level := sfx.hero_say("level", true)
+	var said_death := sfx.hero_say("death", true)
+	var said_move := sfx.hero_say("move", true)
+	var voices := 1 if sfx._hero_player.playing else 0
+	for p in sfx._pool:
+		if p.playing and p.stream and p.stream.resource_path.contains("/voice/"):
+			voices += 1
+	var now_line: String = sfx._hero_player.stream.resource_path.get_file() if sfx._hero_player.stream else ""
+	sfx._hero_player.stop()
+	sfx._hero_busy_until = 0.0
+	var kill_again := sfx.hero_say("kill", true)
+	var said_ack := sfx.hero_say("move", true)
+	sfx._hero_busy_until = 0.0
+	var ack_again := sfx.hero_say("attack", true)
+	sfx._hero_busy_until = 0.0
+	sfx._hero_cd.clear()
+	sfx.announce("vo_battle")
+	var buy_over_announcer := sfx.hero_say("buy", true)
+	var lowhp_over_announcer := sfx.hero_say("lowhp", true)
+	_check("voice", said_kill and not said_level and said_death and not said_move and voices <= 1
+		and now_line == "death.ogg" and not kill_again and said_ack and not ack_again
+		and not buy_over_announcer and lowhp_over_announcer,
+		"kill %s, level while speaking %s, death cuts in %s (%s, %d voice), move while busy %s, kill on cooldown %s, move %s then attack %s (shared cooldown), buy over the announcer %s, low health %s" % [
+			said_kill, said_level, said_death, now_line, voices, said_move, kill_again, said_ack,
+			ack_again, buy_over_announcer, lowhp_over_announcer])
+	sfx._hero_player.stop()
+	# announcer hooks: queued once each, capped, a priority-0 line only when the announcer is free
+	sfx._quiet_announcer()
+	sfx._ann_cd.clear()
+	sfx.on_boss_event("death", Vector2(2400, 2400), 1)
+	sfx.on_ember_event("pickup", 3, Vector2(2400, 2400))
+	sfx.on_camp_spawn(Vector2.INF, true)
+	sfx.on_camp_spawn(Vector2.INF, true)
+	sfx.announce("vo_denied", 0)
+	var queued := sfx._voice.duplicate()
+	sfx._quiet_announcer()
+	sfx._horn_max = -1.0
+	sfx._said30 = false
+	sfx.pre_horn(45.0)
+	sfx.pre_horn(29.9)
+	var long_wait := sfx._voice.duplicate()
+	sfx._quiet_announcer()
+	sfx._horn_max = -1.0
+	sfx._said30 = false
+	sfx.pre_horn(8.0)
+	sfx.pre_horn(0.5)
+	_check("voice", queued == ["vo_boss_slain_dusk", "vo_ember_claimed", "vo_wilds_awaken"]
+		and long_wait == ["vo_thirty_seconds"] and sfx._voice.is_empty(),
+		"announcer: hooks queue %s; a 45 s wait for the horn says %s, an 8 s one %s" % [queued, long_wait, sfx._voice])
+	sfx.stop_all()
 	await process_frame
 	sfx.free()
 

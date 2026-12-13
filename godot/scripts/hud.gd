@@ -104,6 +104,8 @@ func alert(s: String, at: Vector2) -> void:
 	_alert = s
 	_alert_t = 3.0
 	_pings.append([at, 0.0])
+	if battle and battle.audio:
+		battle.audio.ping()
 
 func flash_slot(i: int) -> void:
 	if i >= 0 and i < 4:
@@ -432,7 +434,26 @@ func _process(dt: float) -> void:
 	for p in _pings:
 		p[1] += dt
 	_pings = _pings.filter(func(p): return p[1] < 3.0)
+	_hover_tick()
 	root.queue_redraw()
+
+## A soft tick when the pointer moves onto a button or a shop row.
+var _hover_key := ""
+var _hover_at := Vector2.INF
+func _hover_tick() -> void:
+	if root == null:
+		return
+	var m := root.get_local_mouse_position()
+	if m == _hover_at:
+		return
+	_hover_at = m
+	var hit := hit_at(m)
+	if not (hit.begins_with("btn") or hit.ends_with("_btn") or hit.begins_with("shop_row")):
+		hit = ""
+	if hit != _hover_key:
+		_hover_key = hit
+		if hit != "" and battle and battle.audio:
+			battle.audio.ui("ui_hover")
 
 var cpu_ms := 0.0
 
@@ -1547,7 +1568,7 @@ func _modal() -> void:
 		["Q W E R", "Hold to aim, release to cast   •   Ctrl + key to learn"],
 		["B  /  1 – 6   /   H", "Shop  /  Buy   /   Walk home"],
 		["Right-click an item", "Sell it at the shop   •   Twice to confirm"],
-		["Y", "Buy back while dead   •   Or click the banner"],
+		["Y   /   T", "Buy back while dead   /   Taunt"],
 		["Tab   /   Alt", "Scores   /   Show attack range"],
 		["Arrows, screen edge", "Pan camera   •   Middle-drag or Shift + drag"],
 		["Space   /   Wheel", "Follow hero   /   Zoom"],

@@ -45,7 +45,8 @@ func setup(w: World, a: Sfx) -> void:
 	_render_cards()
 	_select(0)
 	if audio:
-		audio.set_scene("menu")
+		audio.preload_music()
+		audio.enter_menu()
 
 ## Card art: a head-and-shoulders render of each hero's model (forge or placeholder),
 ## so all ten cards match. Cards show a monogram until their render is ready.
@@ -77,7 +78,7 @@ func activate(on: bool) -> void:
 		cam.current = true
 		Cursors.use("point")
 		if audio:
-			audio.set_scene("menu")
+			audio.enter_menu()
 
 func _select(h: int) -> void:
 	hero = h
@@ -96,6 +97,17 @@ func _process(dt: float) -> void:
 	cam.global_position = focus + Vector3(-9, 22, 26)
 	cam.look_at(focus + Vector3(0, 2, 0), Vector3.UP)
 	root.queue_redraw()
+	# a soft tick when the pointer moves onto a card or a button
+	var m := root.get_local_mouse_position()
+	var over := ""
+	for key in _rects:
+		if (_rects[key] as Rect2).has_point(m):
+			over = key
+			break
+	if over != _hover:
+		_hover = over
+		if over != "" and audio:
+			audio.ui("ui_hover")
 
 func _input(e: InputEvent) -> void:
 	if not visible:
@@ -134,6 +146,8 @@ func _pick(h: int) -> void:
 	_select(h)
 	if audio:
 		audio.ui("ui_click")
+		# a hero is being picked: the title theme gives way to the hero select's
+		audio.menu_music("hero_select")
 
 func _playable() -> bool:
 	return hero < SimBridge.playable_heroes()

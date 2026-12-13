@@ -91,6 +91,8 @@ func start(w: World, a: Sfx, h: int, practice: bool, seed := -1) -> void:
 	world = w
 	audio = a
 	hero = h
+	if audio:
+		audio.hero_voice = h
 	bridge.new_match(h, practice, seed)
 	spells = SimBridge.spells(h)
 	shop_items = SimBridge.shop()
@@ -137,6 +139,8 @@ func _load() -> void:
 		Ui.mid(c, Defs.HEROES[hero], vp.x * 0.5, vp.y * 0.5 - 10, 54, Defs.GOLD, Ui.display(), 3)
 		Ui.mid(c, "Preparing the Vale…", vp.x * 0.5, vp.y * 0.5 + 40, 22, Defs.SOFT))
 	card.add_child(c)
+	if audio:
+		audio.loading_music()
 	await get_tree().process_frame
 	var t0 := Time.get_ticks_msec()
 	if audio:
@@ -308,6 +312,9 @@ func _frame(dt: float) -> void:
 	_update_cursor()
 	if audio:
 		audio.listener = rig.focus
+		audio.clock = bridge.time()
+		if _wave_seen == 0 and finale_t < 0.0:
+			audio.pre_horn(bridge.next_wave() - bridge.time())
 	if finale_t >= 0.0 and not paused:
 		finale_t += dt
 		# the collapse keeps throwing dust and crystal shards until the results show
@@ -461,6 +468,10 @@ func _unhandled_input(e: InputEvent) -> void:
 			toggle_shop()
 		KEY_Y:
 			try_buyback()
+		KEY_T:
+			# taunt: the hero laughs or taunts (a short cooldown keeps it from spamming)
+			if audio and me_alive():
+				audio.hero_taunt()
 		KEY_TAB:
 			scoreboard = true
 		KEY_ESCAPE:
@@ -525,7 +536,7 @@ func toggle_shop() -> void:
 	shop_open = not shop_open
 	hud.show_shop(shop_open)
 	if audio:
-		audio.ui("ui_click")
+		audio.ui("ui_shop_open" if shop_open else "ui_click")
 
 ## Right click / A-click at a screen point: units under the cursor win over the ground.
 ## An enemy, or an ally you may deny, is attacked by its sim id (attack_unit); anything
@@ -562,6 +573,8 @@ func attack_unit(i: int) -> bool:
 	match bridge.attack_unit(i, int(cur[b + Defs.U_ID])):
 		0:
 			fx.click_marker(world.at(at.x, at.y), true)
+			if audio:
+				audio.hero_order(true)
 			return true
 		1:
 			hud.toast(protected_text(i))
@@ -577,6 +590,8 @@ func order_at(target: Vector2, attack: bool, picked := -1) -> void:
 		hud.toast(protected_text(picked))
 		if audio:
 			audio.ui("error")
+	elif audio and me_alive():
+		audio.hero_order(attack)
 	var enemy := picked >= 0 and int(cur[picked * Defs.U_STRIDE + Defs.U_TEAM]) != int(cur[Defs.U_TEAM])
 	fx.click_marker(world.at(target.x, target.y), attack or enemy)
 
@@ -673,8 +688,12 @@ func cast(slot: int, screen: Vector2) -> void:
 		msg = "Not learned yet    •    Ctrl + key to learn"
 	elif cd[slot] > 0.0:
 		msg = "On cooldown"
+		if audio:
+			audio.hero_refused("notready")
 	elif float(stats["mana"]) < float(spells[slot][2]):
 		msg = "Need more mana"
+		if audio:
+			audio.hero_refused("nomana")
 	elif aim_kind(slot) == "unit":
 		msg = "No enemy there"
 	hud.toast(msg)
@@ -697,6 +716,7 @@ func buy(slot: int) -> void:
 	if bridge.buy(slot):
 		if audio:
 			audio.ui("buy")
+			audio.hero_say("buy")
 		hud.toast(shop_items[slot][0])
 		return
 	if audio:

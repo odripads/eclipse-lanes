@@ -58,3 +58,7 @@ silence trimmed, loudness-matched (median level about -19 dBFS), peaks at -1 dBF
 
 `src/sound.rs` (2D client) and `godot/scripts/sfx.gd` (3D client) map simulation cues to these
 clips, pick the music for the game phase and speak the player's hero lines.
+The 3D client plays every take and track. The 2D client decodes each clip to raw samples at
+start-up, so it bundles a lean set: the first two takes of each effect, no area ambience, the
+`hero_select`, `laning` and `battle_mid` tracks plus both stingers, and only the player's hero
+voice (decoded when the match starts).
