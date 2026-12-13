@@ -1090,7 +1090,7 @@ const HERO_BASE: [Base; 10] = [
     base(640., 94., 60., 5.2, 150., 350., 260., 26., 0.74, 0.97),
     base(600., 98., 43., 3.2, 575., 320., 440., 48., 0.95, 1.),
     base(630., 98., 52., 3.8, 550., 320., 400., 42., 0.95, 0.92),
-    base(760., 120., 72., 6.2, 155., 340., 230., 22., 0.8, 0.89),
+    base(760., 120., 72., 6.2, 155., 340., 230., 22., 0.8, 0.92),
     base(580., 96., 44., 3.3, 550., 315., 420., 50., 0.95, 0.94),
     base(620., 97., 52., 4.2, 575., 310., 330., 32., 1.0, 1.),
 ];
@@ -2716,7 +2716,7 @@ impl Game {
             (7, 3) => {
                 let e = &mut self.inner.ex[i];
                 e.rage = 8.;
-                e.rage_dmg = rv([50., 75., 100., 100.]);
+                e.rage_dmg = rv([40., 60., 80., 80.]);
                 e.slow = 0.;
                 e.root = 0.;
                 self.fx(pos, pos, 80., team, 0.6, 4);
@@ -2732,7 +2732,7 @@ impl Game {
             }
             (8, 2) => {
                 let c = reach(750.);
-                let d = rv([60., 95., 130., 165.]) + 0.8 * ap;
+                let d = rv([75., 115., 155., 195.]) + 0.8 * ap;
                 for j in self.aoe_targets(team, c, 300.) {
                     self.damage(i, j, d, true);
                     self.slow(j, 0.5, 0.4);
@@ -2821,7 +2821,7 @@ impl Game {
             }
             (8, 0) => {
                 if let Some(t) = tgt {
-                    let dealt = self.damage(i, t, rv([90., 145., 200., 255.]) + 0.9 * ap, true);
+                    let dealt = self.damage(i, t, rv([100., 160., 220., 280.]) + 0.9 * ap, true);
                     if self.alive(i) && dealt > 0. {
                         self.heal(i, 0.5 * dealt);
                         let p = self.units[i].pos;

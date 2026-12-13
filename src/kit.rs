@@ -448,7 +448,7 @@ pub const ABILITIES: [[Ability; 4]; 10] = [
             0.,
             0.,
             &[
-                st("Bonus damage", RageDamage, Flat, [50., 75., 100., 100.]),
+                st("Bonus damage", RageDamage, Flat, [40., 60., 80., 80.]),
                 st("Duration", Rage, Seconds, [8.; 4]),
             ],
         ),
@@ -460,7 +460,7 @@ pub const ABILITIES: [[Ability; 4]; 10] = [
             700.,
             40.,
             &[
-                sc("Damage", Hit, [90., 145., 200., 255.], 0.9, 0.),
+                sc("Damage", Hit, [100., 160., 220., 280.], 0.9, 0.),
                 st("Heals for", HealShare, Percent, [0.5; 4]),
             ],
         ),
@@ -478,7 +478,7 @@ pub const ABILITIES: [[Ability; 4]; 10] = [
             750.,
             300.,
             &[
-                sc("Damage", Hit, [60., 95., 130., 165.], 0.8, 0.),
+                sc("Damage", Hit, [75., 115., 155., 195.], 0.8, 0.),
                 st("Field slow", ZoneSlow, Percent, [0.4; 4]),
                 st("Field lasts", ZoneTime, Seconds, [3.; 4]),
             ],
