@@ -18,6 +18,8 @@ var mg: MapGen
 var terrain: MeshInstance3D
 var terrain_mat: ShaderMaterial
 var water: MeshInstance3D
+## The river's materials: [balanced (alpha-blended, no screen copy), high (refracting)].
+var water_mats: Array = []
 var sun: DirectionalLight3D
 var env: WorldEnvironment
 var origin_m: float
@@ -107,7 +109,8 @@ func set_quality(q: String) -> void:
 	RenderingServer.directional_shadow_atlas_set_size(4096 if high else 2048, true)
 	RenderingServer.directional_soft_shadow_filter_set_quality(
 		RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM if high else RenderingServer.SHADOW_QUALITY_SOFT_LOW)
-	(water.material_override as ShaderMaterial).set_shader_parameter("refract", high)
+	# refracting water samples the screen, which costs a screen copy every frame
+	water.material_override = water_mats[1] if high else water_mats[0]
 
 ## Ground height (m) under sim point (x, y).
 func height(x: float, y: float) -> float:
@@ -333,6 +336,9 @@ func _build_water() -> void:
 	mat.set_shader_parameter("ripple_a", _noise_texture(256, 0.03, 3, 7, true))
 	mat.set_shader_parameter("ripple_b", _noise_texture(256, 0.05, 2, 11, true))
 	mat.set_shader_parameter("foam_noise", _noise_texture(256, 0.04, 3, 13))
+	var clear := mat.duplicate() as ShaderMaterial
+	clear.shader = load("res://shaders/water_clear.gdshader")
+	water_mats = [clear, mat]
 	water.material_override = mat
 	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(water)
