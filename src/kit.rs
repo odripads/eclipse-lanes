@@ -382,7 +382,7 @@ pub const ABILITIES: [[Ability; 4]; 10] = [
             40.,
             &[
                 st("Root", Root, Seconds, [1.2, 1.6, 2., 2.4]),
-                sc("Damage per second", DotRate, [30., 42., 54., 66.], 0.2, 0.),
+                sc("Damage per second", DotRate, [36., 50., 64., 78.], 0.2, 0.),
             ],
         ),
         ab(
