@@ -744,7 +744,7 @@ func _fountain(f: Vector2, team: int) -> void:
 	glow.albedo_color = Defs.TEAM[team].darkened(0.3)
 	glow.emission_enabled = true
 	glow.emission = Defs.TEAM[team]
-	glow.emission_energy_multiplier = 1.4
+	glow.emission_energy_multiplier = 0.95
 	glow.roughness = 0.1
 	var pool := CylinderMesh.new()
 	pool.top_radius = 1.45

@@ -10,6 +10,10 @@ class_name Models
 const FORGE_DIR := "res://assets/game/models/"
 ## Team tints for forge `team` materials (the forge README and render.gd use these).
 const FORGE_TEAM: Array[Color] = [Color(0.12, 0.72, 0.68), Color(0.85, 0.16, 0.14)]
+## Towers and cores: stone multiplier on the painted body (Dawn warm sandstone, Dusk dark
+## violet stone) and the crystals' tint (team hue, deeper; Dusk's leans crimson-violet).
+const STRUCTURE_STONE: Array[Color] = [Color(1.22, 1.04, 0.8), Color(0.78, 0.7, 0.92)]
+const STRUCTURE_CRYSTAL: Array[Color] = [Color(0.1, 0.6, 0.56), Color(0.74, 0.14, 0.26)]
 const P := "res://assets/models/placeholder/"
 const HEX := "res://assets/models/placeholder/hex/"
 
@@ -253,16 +257,24 @@ static func dress(root: Node3D, name: String, team: int) -> void:
 					var bm := fm as BaseMaterial3D
 					if is_team:
 						bm.albedo_color = FORGE_TEAM[team]
+					if s["structure"]:
+						# faction architecture: Dawn builds in warm sandstone and gold, Dusk in
+						# dark violet stone; the crystals keep the team hue but glow calmly, so
+						# a tower reads as a landmark, never brighter than the heroes under it
+						bm.albedo_color = STRUCTURE_CRYSTAL[team] if is_team else STRUCTURE_STONE[team]
+						if bm.emission_enabled:
+							# the painted glow (crystals, runes) lives in both materials' emission maps
+							bm.emission_energy_multiplier = 0.55
 					if name == "core_dusk":
-						bm.albedo_color = FORGE_TEAM[team].lightened(0.12) if is_team else Color(1.32, 1.25, 1.3)
+						bm.albedo_color = STRUCTURE_CRYSTAL[team].lightened(0.1) if is_team else Color(1.0, 0.9, 1.1)
 						bm.rim_enabled = true
 						bm.rim = 0.6
 						bm.rim_tint = 0.5
 						bm.metallic = minf(bm.metallic, 0.3)
 						if is_team:
 							bm.emission_enabled = true
-							bm.emission = FORGE_TEAM[team].lightened(0.1)
-							bm.emission_energy_multiplier = 1.6
+							bm.emission = STRUCTURE_CRYSTAL[team].lightened(0.1)
+							bm.emission_energy_multiplier = 0.9
 					if not s["structure"]:
 						# the forge paints for its own sprite lighting: lift characters a
 						# little and rim them so they separate from the ground from above
