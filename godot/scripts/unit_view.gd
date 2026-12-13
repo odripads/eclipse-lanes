@@ -234,6 +234,12 @@ func _set_outline(on: bool) -> void:
 				mesh.set_surface_override_material(si, keep[si])
 		mesh.material_overlay = m
 
+func _notification(what: int) -> void:
+	# drop the silhouette before the model goes: at quit the shared outline material can be
+	# freed while a hero's render instance (on the cached hull mesh) still points at it
+	if what == NOTIFICATION_PREDELETE and kind == Defs.K_HERO and is_instance_valid(model):
+		_set_outline(false)
+
 ## Height of the floating focus crystal above a tower or core (projectiles start here).
 func crystal_height() -> float:
 	if forge:
