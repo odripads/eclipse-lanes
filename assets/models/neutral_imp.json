@@ -1,0 +1,16 @@
+{
+  "name": "neutral_imp",
+  "clips": [
+    {"name": "idle", "duration": 1.2, "loop": true, "release": null, "sprite_frames": 12, "sprite_fps": 10},
+    {"name": "run", "duration": 0.75, "loop": true, "release": null, "sprite_frames": 12, "sprite_fps": 16},
+    {"name": "attack", "duration": 0.5, "loop": false, "release": 0.2727273, "sprite_frames": 12, "sprite_fps": 22},
+    {"name": "cast", "duration": 0.6875, "loop": false, "release": 0.4375, "sprite_frames": 12, "sprite_fps": 16},
+    {"name": "death", "duration": 0.9285714, "loop": false, "release": null, "sprite_frames": 14, "sprite_fps": 14}
+  ],
+  "height": 1,
+  "scale": 0.8368897,
+  "triangles": 4028,
+  "bones": 23,
+  "materials": ["body", "team"],
+  "team_default": [0.7137255, 0.6039216, 0.3843137]
+}
