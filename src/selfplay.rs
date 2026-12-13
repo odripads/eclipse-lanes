@@ -337,7 +337,11 @@ pub(crate) mod bot_report {
             None => "lane".into(),
         };
         let order = format!("{:?}", e.order);
-        let order = order.split(['(', ' ', '{']).next().unwrap_or("").to_string();
+        let order = order
+            .split(['(', ' ', '{'])
+            .next()
+            .unwrap_or("")
+            .to_string();
         let phase = if g.time < 300. {
             "laning"
         } else if g.time < GROUP_TIME {
@@ -496,8 +500,13 @@ pub(crate) mod bot_report {
     }
 
     /// `n` all-bot matches on `threads` threads: player hero `k % 10`, seed
-    /// `base + k * 7919`.
-    pub fn play_many(n: usize, base: u64, threads: usize) -> Vec<BotMatch> {
+    /// `base + k * 7919`, Dawn's and Dusk's bots at `levels`.
+    pub fn play_many(
+        n: usize,
+        base: u64,
+        threads: usize,
+        levels: [Difficulty; 2],
+    ) -> Vec<BotMatch> {
         let mut all: Vec<BotMatch> = std::thread::scope(|s| {
             let jobs: Vec<_> = (0..threads)
                 .map(|t| {
@@ -506,7 +515,10 @@ pub(crate) mod bot_report {
                             .step_by(threads)
                             .map(|k| {
                                 let seed = base + k as u64 * 7919;
-                                play(Game::with_seed(k % 10, seed), seed)
+                                let mut g = Game::with_seed(k % 10, seed);
+                                g.set_difficulty(0, levels[0]);
+                                g.set_difficulty(1, levels[1]);
+                                play(g, seed)
                             })
                             .collect::<Vec<_>>()
                     })
@@ -605,6 +617,24 @@ pub(crate) mod bot_report {
             deaths as f32 / fights.max(1) as f32,
             teamfights as f32 / n
         );
+        // each side's cores (carry, mid, offlane): last hits at 10:00 per hero
+        let side_lh = |team: usize| {
+            let (mut lh, mut k) = (0., 0.);
+            for m in all {
+                if let Some((l, _)) = &m.at10 {
+                    for i in (team * 5..team * 5 + 5).filter(|&i| m.role[i] < 3) {
+                        lh += l[i] as f32;
+                        k += 1.;
+                    }
+                }
+            }
+            lh / f32::max(k, 1.)
+        };
+        println!(
+            "Core LH @10: Dawn {:.1}, Dusk {:.1}",
+            side_lh(0),
+            side_lh(1)
+        );
         let mut why: std::collections::BTreeMap<&str, u32> = Default::default();
         for m in all {
             for (k, v) in &m.idle_why {
@@ -642,7 +672,8 @@ pub(crate) mod bot_report {
     }
 
     /// `ECLIPSE_BOTS_N` matches (default 40) from seed `ECLIPSE_BOTS_SEED`
-    /// (default 2015) on `ECLIPSE_BOTS_THREADS` threads (default: all cores).
+    /// (default 2015) on `ECLIPSE_BOTS_THREADS` threads (default: all cores),
+    /// Dawn and Dusk at `ECLIPSE_BOTS_LEVELS` (default `normal,normal`).
     #[test]
     #[ignore]
     fn bot_quality_report() {
@@ -652,7 +683,19 @@ pub(crate) mod bot_report {
         let threads = env("ECLIPSE_BOTS_THREADS")
             .map(|t| t as usize)
             .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |c| c.get()));
-        let all = play_many(n, base, threads.max(1));
+        let levels = std::env::var("ECLIPSE_BOTS_LEVELS").unwrap_or_default();
+        let mut levels = levels.split(',').map(|l| {
+            let k = DIFFICULTY_NAMES
+                .iter()
+                .position(|d| d.eq_ignore_ascii_case(l.trim()));
+            Difficulty::from_index(k.unwrap_or(1))
+        });
+        let levels = [
+            levels.next().unwrap_or_default(),
+            levels.next().unwrap_or_default(),
+        ];
+        println!("Dawn bots {:?}, Dusk bots {:?}", levels[0], levels[1]);
+        let all = play_many(n, base, threads.max(1), levels);
         print(&all);
     }
 }
