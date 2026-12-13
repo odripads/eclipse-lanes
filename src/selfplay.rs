@@ -341,6 +341,8 @@ pub(crate) mod balance {
         pub score: [usize; 2],
         pub first_blood: Option<f32>,
         pub first_tower: Option<f32>,
+        /// First inner tower down: a core can be hit from then on.
+        pub core_open: Option<f32>,
         /// Team net worth at 15:00 (None if the match ended sooner).
         pub worth15: Option<[usize; 2]>,
         pub kills10: Option<usize>,
@@ -452,6 +454,11 @@ pub(crate) mod balance {
                 for &h in &by {
                     hero_dealt[h] += lost / by.len() as f32;
                 }
+            }
+            if m.core_open.is_none()
+                && (0..2).any(|t| (0..3).any(|l| g.units[tower_index(t, l, 1)].hp <= 0.))
+            {
+                m.core_open = Some(g.time);
             }
             if m.worth15.is_none() && g.time >= 900. {
                 let mut w = [0; 2];
@@ -638,6 +645,7 @@ pub(crate) mod balance {
         let k10: Vec<f32> = decided.iter().filter_map(|m| m.kills10.map(|k| k as f32)).collect();
         let fb: Vec<f32> = decided.iter().filter_map(|m| m.first_blood).collect();
         let ft: Vec<f32> = decided.iter().filter_map(|m| m.first_tower).collect();
+        let co: Vec<f32> = decided.iter().filter_map(|m| m.core_open).collect();
         // comebacks: the side behind on net worth at 15:00 wins
         let at15: Vec<(&Played, usize, usize)> = decided
             .iter()
@@ -672,6 +680,7 @@ pub(crate) mod balance {
         row(&mut o, "Kills by 10:00", &k10, false);
         row(&mut o, "First blood", &fb, true);
         row(&mut o, "First tower", &ft, true);
+        row(&mut o, "First inner tower (a core opens)", &co, true);
         row(&mut o, "Net worth gap at 15:00", &lead, false);
         let _ = writeln!(o);
         let pct = |c: usize, n: usize| 100. * c as f32 / n.max(1) as f32;
