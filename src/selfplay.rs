@@ -43,7 +43,11 @@ mod selfplay {
         let mut seen = g.inner.cue_seq;
         let dt = 1. / 30.;
         let mut buybacks = 0;
+        let mut five = None;
         while g.winner.is_none() && g.time < 1800. {
+            if five.is_none() && g.time >= 300. {
+                five = Some(g.score[0] + g.score[1]);
+            }
             let channel_before: Vec<f32> = (0..10).map(|i| g.inner.ex[i].channel).collect();
             let dead_before: Vec<bool> = (0..10).map(|i| g.units[i].hp <= 0.).collect();
             g.step(dt);
@@ -69,9 +73,13 @@ mod selfplay {
                     m.multi_cast_ticks += 1;
                 }
                 // a channel that had more than this tick left (or began this very
-                // tick) ended on a cast of the hero's own
+                // tick) ended on a cast of the hero's own in the same
+                // tick (a stun, silence, knockback or death landing then is the
+                // enemy's doing, not a self-cancel)
                 let live = channel_before[src] > dt + 1e-3 || channelled.contains(&src);
-                if live && g.inner.ex[src].channel <= 0. {
+                let e = &g.inner.ex[src];
+                let interrupted = e.stun > 0. || e.silence > 0. || e.knock_t > 0. || g.units[src].hp <= 0.;
+                if live && e.channel <= 0. && !interrupted {
                     m.self_cancels += 1;
                 }
             }
@@ -84,12 +92,7 @@ mod selfplay {
         m.time = g.time;
         m.winner = g.winner;
         m.score = g.score;
-        m.early_kills = g
-            .inner
-            .events
-            .iter()
-            .filter(|(t, s)| *t < 300. && s.contains("slew"))
-            .count();
+        m.early_kills = five.unwrap_or(g.score[0] + g.score[1]);
         let worth: Vec<usize> = (0..10)
             .map(|i| {
                 let u = &g.units[i];
@@ -168,6 +171,12 @@ mod selfplay {
             );
         }
         let fb: Vec<f32> = all.iter().map(|m| m.first_blood).collect();
+        let mut sorted = fb.clone();
+        sorted.sort_by(|a, b| a.total_cmp(b));
+        println!(
+            "FIRST BLOOD {:?}",
+            sorted.iter().map(|t| format!("{}:{:02}", (*t / 60.) as i32, (*t % 60.) as i32)).collect::<Vec<_>>()
+        );
         let len: Vec<f32> = all.iter().map(|m| m.time).collect();
         let (fl, fh, fa) = stats(&fb);
         let (ll, lh, la) = stats(&len);
@@ -188,6 +197,69 @@ mod selfplay {
             all.iter().map(|m| m.upgrades_end).sum::<usize>(),
             all.iter().map(|m| m.sold).sum::<usize>(),
             all.iter().map(|m| m.buybacks).sum::<usize>(),
+        );
+    }
+}
+
+#[cfg(test)]
+mod trace {
+    use super::*;
+
+    /// ECLIPSE_TRACE_HERO=h: print the opening of `Game::new(h)` second by second
+    /// until first blood (debugging aid).
+    #[test]
+    #[ignore]
+    fn trace_first_blood() {
+        let h: usize = std::env::var("ECLIPSE_TRACE_HERO").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        let mut g = match std::env::var("ECLIPSE_TRACE_SEED").ok().and_then(|v| v.parse().ok()) {
+            Some(seed) => Game::with_seed(h, seed),
+            None => Game::new(h),
+        };
+        g.inner.autopilot = true;
+        let mut seen = 0;
+        let mut next = 0.;
+        let until: Option<f32> = std::env::var("ECLIPSE_TRACE_UNTIL").ok().and_then(|v| v.parse().ok());
+        while match until {
+            Some(u) => g.time < u && g.winner.is_none(),
+            None => g.time < 400. && !g.inner.first_blood,
+        } {
+            g.step(std::env::var("ECLIPSE_TRACE_DT").ok().and_then(|v| v.parse().ok()).unwrap_or(1. / 30.));
+            for c in g.cues_since(seen) {
+                if let (None, Cue::Cast { src, slot }) = (until, c.cue) {
+                    println!("{:6.2} cast {} {} slot {}", c.time, src, HEROES[g.hero_of(src).unwrap()], slot);
+                }
+            }
+            seen = g.inner.cue_seq;
+            let close = std::env::var("ECLIPSE_TRACE_FROM").ok().and_then(|v| v.parse::<f32>().ok());
+            if let Some(from) = close {
+                let every: i32 = std::env::var("ECLIPSE_TRACE_EVERY").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
+                if g.time >= from && ((g.time * 30.).round() as i32) % every == 0 {
+                    let line: Vec<String> = (0..10)
+                        .filter(|&i| g.units[i].hp > 0.)
+                        .map(|i| format!("{}{}:{:.0}hp c{:.0} {:?} {:?}{}", i, &HEROES[g.hero_of(i).unwrap()][..3], g.units[i].hp, g.units[i].pos.distance(g.units[core_index(g.units[i].team)].pos), g.inner.ex[i].task, g.inner.ex[i].order, if g.inner.ex[i].retreat { "R" } else { "" }))
+                        .collect();
+                    println!("{:6.2} {}", g.time, line.join(" | "));
+                }
+            }
+            if g.time >= next && until.is_none() {
+                next += 5.;
+                let line: Vec<String> = (0..10)
+                    .map(|i| format!("{}{}:{:.0}%{}", i, &HEROES[g.hero_of(i).unwrap()][..3], 100. * g.units[i].hp / g.units[i].max_hp, if g.inner.ex[i].retreat { "R" } else { "" }))
+                    .collect();
+                println!("{:6.1} {}", g.time, line.join(" "));
+            }
+        }
+        for (t, e) in &g.inner.events {
+            println!("{t:.1} {e}");
+        }
+        let structs: Vec<String> = (STRUCT0..FIRST_MINION)
+            .map(|s| format!("{}:{:.0}", s, g.units[s].hp))
+            .collect();
+        println!("END t={:.0} score={:?} structs {}", g.time, g.score, structs.join(" "));
+        println!(
+            "levels {:?} worth {:?}",
+            (0..10).map(|i| g.units[i].level).collect::<Vec<_>>(),
+            (0..10).map(|i| g.units[i].items.iter().zip(SHOP.iter()).map(|(n, s)| n * s.2).sum::<usize>()).collect::<Vec<_>>()
         );
     }
 }
