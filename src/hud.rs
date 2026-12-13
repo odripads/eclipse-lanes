@@ -666,7 +666,9 @@ impl Match {
         }
         bar(Rect::new(360., 848., 236., 4.), g.xp(0) / Game::xp_needed(u.level), GOLD);
         let attack_speed = if ex.haste > 0. { 1. + ex.haste_as } else { 1. };
-        let lifesteal = it.lifesteal + if ex.frenzy > 0. { ex.lifesteal } else { 0. };
+        let lifesteal = it.lifesteal
+            + if ex.frenzy > 0. { ex.lifesteal } else { 0. }
+            + if ex.blood { sim::BLOOD_MOON.1 } else { 0. };
         let stats = [
             ("DMG", format!("{:.0}", g.attack_damage(0))),
             ("AS", format!("{:.0}%", attack_speed * 100.)),
