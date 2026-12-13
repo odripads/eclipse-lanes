@@ -1,9 +1,12 @@
-//! Spell glyphs and item illustrations, baked once behind the loading card into an
-//! anti-aliased atlas (4x MSAA render target), then drawn as textured quads. The
-//! motifs match the Godot client's (`godot/scripts/ui.gd`): one glyph per ability,
-//! one illustration per item, and upgrades that reuse their components' shapes in
-//! gold-trimmed metalwork.
+//! Spell glyphs, item illustrations and status icons, baked once behind the loading card
+//! into an anti-aliased atlas (4x MSAA render target, then mipmapped), then drawn as
+//! textured quads. The motifs match the Godot client's (`godot/scripts/ui.gd`): one glyph
+//! per ability, one illustration per item (upgrades reuse their components' shapes in
+//! gold-trimmed metalwork) and one glyph per status effect. Items bake whole: their
+//! tier's backdrop warmed by the item's colour, a soft drop shadow, the art, a darker rim
+//! and the tier's trim. Painted abilities and items (paint.rs) take the glyphs' place.
 use super::*;
+use macroquad::miniquad::MipmapFilterMode;
 use std::cell::RefCell;
 use std::f32::consts::{PI, TAU};
 
@@ -11,8 +14,10 @@ const CELL: f32 = 96.;
 const COLS: usize = 8;
 /// Cells 0..40 hold spell glyphs (hero * 4 + slot); items start here.
 const ITEM0: usize = 40;
-/// Item cells baked: the twelve items, plus spares for items the sim adds later.
+/// Item cells baked: the fifteen items, plus spares for items the sim adds later.
 const ITEMS: usize = 20;
+/// Status icons (`STATUS` order) start here.
+const STATUS0: usize = ITEM0 + ITEMS;
 
 /// Glyph per hero and slot (Q W E R), in `HEROES` order.
 const GLYPHS: [[&str; 4]; 10] = [
@@ -56,6 +61,91 @@ pub fn item_color(k: usize) -> Color {
     ITEM_COLS[k % ITEM_COLS.len()]
 }
 
+/// Item tiers, by recipe: components steel grey, mid-tier upgrades (themselves part of
+/// another recipe) green, finished upgrades gold, the priciest violet, active items blue.
+/// The same rule and colours as the Godot client's `Icons.Tier`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tier {
+    Basic,
+    Upgrade,
+    Top,
+    Legend,
+    Active,
+}
+pub const TIER_COLS: [Color; 5] = [
+    color_u8!(150, 162, 174, 255),
+    color_u8!(104, 206, 130, 255),
+    color_u8!(235, 195, 124, 255),
+    color_u8!(186, 132, 255, 255),
+    color_u8!(104, 180, 255, 255),
+];
+pub const TIER_NAMES: [&str; 5] = ["Component", "Upgrade", "Upgrade", "Legendary", "Active"];
+/// Backdrop gradients per tier (top, bottom): steel, jade, amber, amethyst, azure.
+const TIER_BACKS: [[Color; 2]; 5] = [
+    [color_u8!(50, 58, 68, 255), color_u8!(11, 15, 20, 255)],
+    [color_u8!(30, 70, 50, 255), color_u8!(7, 20, 15, 255)],
+    [color_u8!(92, 66, 30, 255), color_u8!(22, 14, 7, 255)],
+    [color_u8!(70, 40, 104, 255), color_u8!(16, 9, 28, 255)],
+    [color_u8!(26, 58, 96, 255), color_u8!(7, 16, 30, 255)],
+];
+/// An upgrade at least this dear is legendary.
+const LEGEND_PRICE: usize = 2500;
+
+pub fn tier(k: usize) -> Tier {
+    if sim::active_slot(k).is_some() {
+        Tier::Active
+    } else if Game::recipe(k).is_none() {
+        Tier::Basic
+    } else if SHOP.get(k).is_some_and(|it| it.2 >= LEGEND_PRICE) {
+        Tier::Legend
+    } else if (0..SHOP.len()).any(|u| Game::recipe(u).is_some_and(|(parts, _)| parts.contains(&k))) {
+        Tier::Upgrade
+    } else {
+        Tier::Top
+    }
+}
+
+pub fn tier_color(k: usize) -> Color {
+    TIER_COLS[tier(k) as usize]
+}
+
+/// A status effect as an icon: its name, whether it helps, its colour, its glyph, and
+/// the painted ability (hero, slot) behind it when one ability alone applies it.
+pub struct Status {
+    pub label: &'static str,
+    pub buff: bool,
+    pub col: Color,
+    glyph: &'static str,
+    paint: Option<(usize, usize)>,
+}
+
+const fn st(label: &'static str, buff: bool, col: Color, glyph: &'static str, paint: Option<(usize, usize)>) -> Status {
+    Status { label, buff, col, glyph, paint }
+}
+
+/// Every status icon, in the order `Match::status_values` reports them (the Godot
+/// client's `Icons.STATUS`, plus the Gloamwell's Favor and the enemy's).
+pub const STATUS: [Status; 16] = [
+    st("Stunned", false, STUN_C, "stun", None),
+    st("Silenced", false, SILENCE_C, "silence", None),
+    st("Rooted", false, ROOT_C, "vine", None),
+    st("Slowed", false, SLOW_C, "slow", None),
+    st("Poisoned", false, POISON_C, "drop", None),
+    st("Bound", false, BLOOD_C, "chain", Some((4, 3))),
+    st("Shielded", true, color_u8!(140, 200, 255, 255), "shield", None),
+    st("Hasted", true, GOLD, "haste", None),
+    st("Granite Skin", true, STONE_C, "plate", Some((3, 1))),
+    st("Hidden", true, SILENCE_C, "eye", Some((4, 1))),
+    st("Venom Edge", true, POISON_C, "drop", Some((4, 2))),
+    st("Battle Fervor", true, BLOOD_C, "flame", Some((7, 1))),
+    st("Red Tempest", true, BLOOD_C, "fist", Some((7, 3))),
+    st("Whirlwind", true, LIGHT, "whirl", Some((7, 0))),
+    st("Gloamwell's Favor", true, SHRINE_C, "orb", None),
+    st("Enemy Favor", false, color_u8!(255, 101, 99, 255), "orb", None),
+];
+pub const BUFF_EDGE: Color = color_u8!(196, 214, 110, 255);
+pub const DEBUFF_EDGE: Color = color_u8!(226, 64, 58, 255);
+
 thread_local! {
     // The whole target, not just its texture: dropping the RenderTarget
     // deletes the render pass and, with it, the resolved texture.
@@ -66,10 +156,69 @@ fn cell_rect(k: usize) -> Rect {
     Rect::new((k % COLS) as f32 * CELL, (k / COLS) as f32 * CELL, CELL, CELL)
 }
 
-/// Draw every glyph and item into the atlas. Needs a live GL context.
+/// The default shader, blending alpha as "over" (the default blend squares a
+/// translucent shape's alpha into the target, leaving baked icons see-through), or,
+/// with `shadow`, every shape drawn as a faint black copy (an item's drop shadow).
+fn bake_material(shadow: bool) -> Option<Material> {
+    use macroquad::miniquad::*;
+    let fragment = if shadow {
+        "#version 100
+varying lowp vec4 color;
+varying lowp vec2 uv;
+uniform sampler2D Texture;
+void main() {
+    gl_FragColor = vec4(0., 0., 0., color.a * texture2D(Texture, uv).a * 0.17);
+}"
+    } else {
+        "#version 100
+varying lowp vec4 color;
+varying lowp vec2 uv;
+uniform sampler2D Texture;
+void main() {
+    gl_FragColor = color * texture2D(Texture, uv);
+}"
+    };
+    load_material(
+        ShaderSource::Glsl {
+            vertex: "#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 color0;
+varying lowp vec2 uv;
+varying lowp vec4 color;
+uniform mat4 Model;
+uniform mat4 Projection;
+void main() {
+    gl_Position = Projection * Model * vec4(position, 1);
+    color = color0 / 255.0;
+    uv = texcoord;
+}",
+            fragment,
+        },
+        MaterialParams {
+            pipeline_params: PipelineParams {
+                color_blend: Some(BlendState::new(
+                    Equation::Add,
+                    BlendFactor::Value(BlendValue::SourceAlpha),
+                    BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
+                )),
+                alpha_blend: Some(BlendState::new(
+                    Equation::Add,
+                    BlendFactor::One,
+                    BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
+                )),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    )
+    .ok()
+}
+
+/// Draw every glyph, item and status icon into the atlas. Needs a live GL context.
 pub fn preload() {
     let size = (CELL as usize * COLS) as u32;
-    let rows = (ITEM0 + ITEMS).div_ceil(COLS) as u32;
+    let rows = (STATUS0 + STATUS.len()).div_ceil(COLS) as u32;
     let rt = render_target_msaa(size, rows * CELL as u32);
     rt.texture.set_filter(FilterMode::Linear);
     set_camera(&Camera2D {
@@ -79,6 +228,13 @@ pub fn preload() {
         ..Default::default()
     });
     clear_background(NONE);
+    let over = bake_material(false);
+    let shadow = bake_material(true);
+    let normal = || match &over {
+        Some(m) => gl_use_material(m),
+        None => gl_use_default_material(),
+    };
+    normal();
     for hero in 0..10 {
         for slot in 0..4 {
             let r = cell_rect(hero * 4 + slot);
@@ -89,18 +245,49 @@ pub fn preload() {
         }
     }
     for k in 0..ITEMS {
-        item_art(cell_rect(ITEM0 + k), k);
+        let r = cell_rect(ITEM0 + k);
+        item_back(r, k);
+        // a soft drop shadow: three faint black copies of the art, down and right
+        if let Some(m) = &shadow {
+            gl_use_material(m);
+            for o in [vec2(2., 3.), vec2(3.5, 4.5), vec2(2.5, 5.5)] {
+                item_art(r.offset(o * CELL / 96.), k);
+            }
+            normal();
+        }
+        item_art(r, k);
+        item_trim(Rect::new(r.x + 1., r.y + 1., r.w - 2., r.h - 2.), k);
     }
+    for (k, s) in STATUS.iter().enumerate() {
+        let r = cell_rect(STATUS0 + k);
+        let (top, bot) = if s.buff {
+            (color_u8!(52, 62, 34, 255), color_u8!(12, 16, 9, 255))
+        } else {
+            (color_u8!(74, 26, 24, 255), color_u8!(20, 7, 7, 255))
+        };
+        gradient(r, top, bot);
+        let c = r.center();
+        disc(c, CELL * 0.33, s.col.with_alpha(0.14));
+        glyph(s.glyph, c, CELL * 0.47, lighten(s.col, 0.3).with_alpha(0.98), s.col.with_alpha(0.55));
+    }
+    gl_use_default_material();
     // The next clear_background throws away queued draw calls, so submit
     // the bake to the render target now.
     unsafe { get_internal_gl().flush() };
     set_default_camera();
+    // mipmaps, so icons stay clean at the small sizes (recipe parts, status icons)
+    let ctx = unsafe { get_internal_gl() }.quad_context;
+    let id = rt.texture.raw_miniquad_id();
+    ctx.texture_generate_mipmaps(id);
+    ctx.texture_set_min_filter(id, FilterMode::Linear, MipmapFilterMode::Linear);
     ATLAS.with(|a| *a.borrow_mut() = Some(rt));
 }
 
 fn blit(k: usize, r: Rect, tint: Color) {
     ATLAS.with(|a| {
         if let Some(rt) = a.borrow().as_ref() {
+            // inset a texel, so mipmaps don't pull in the neighbouring cell
+            let cell = cell_rect(k);
             draw_texture_ex(
                 &rt.texture,
                 r.x,
@@ -108,7 +295,7 @@ fn blit(k: usize, r: Rect, tint: Color) {
                 tint,
                 DrawTextureParams {
                     dest_size: Some(r.size()),
-                    source: Some(cell_rect(k)),
+                    source: Some(Rect::new(cell.x + 1., cell.y + 1., CELL - 2., CELL - 2.)),
                     ..Default::default()
                 },
             );
@@ -116,7 +303,8 @@ fn blit(k: usize, r: Rect, tint: Color) {
     });
 }
 
-/// Ability icon: a tinted backdrop and the hero's glyph for `slot`.
+/// Ability icon: a tinted backdrop and the hero's glyph for `slot` (the procedural
+/// fallback for a hero without a painted sheet).
 pub fn ability(hero: usize, slot: usize, r: Rect, dim: f32) {
     let a = ACC[hero % 10];
     let top = darken(a, 0.70);
@@ -127,19 +315,67 @@ pub fn ability(hero: usize, slot: usize, r: Rect, dim: f32) {
     blit(hero % 10 * 4 + slot.min(3), r, Color::new(dim, dim, dim, 1.));
 }
 
-/// Item icon `k` (`SHOP` order) filling `r`.
+/// Ability `slot` of `hero` in `r`: its painting (the greyed copy when `grey`), tinted,
+/// else its glyph.
+pub fn spell(hero: usize, slot: usize, r: Rect, grey: bool, tint: Color) {
+    if !paint::spell(hero, slot, r, grey, tint) {
+        ability(hero, slot, r, if grey { 0.45 } else { tint.r.max(tint.g).max(tint.b) });
+    }
+}
+
+/// Item icon `k` (`SHOP` order) filling `r`: its painting with its tier's trim, else its
+/// baked illustration. `dim` darkens it (unaffordable, recharging).
 pub fn item(k: usize, r: Rect, dim: f32) {
+    let tint = Color::new(dim, dim, dim, 1.);
+    if paint::item(k, r, tint) {
+        item_trim(r, k);
+        return;
+    }
+    blit(ITEM0 + k.min(ITEMS - 1), r, tint);
+}
+
+/// Status icon `k` (`STATUS` order) in `r`: the painting of the ability behind it when
+/// one ability alone applies it, else its glyph.
+pub fn status(k: usize, r: Rect) {
+    let Some(s) = STATUS.get(k) else { return };
+    if let Some((h, slot)) = s.paint {
+        if paint::spell(h, slot, r, false, WHITE) {
+            return;
+        }
+    }
+    blit(STATUS0 + k, r, WHITE);
+}
+
+/// An item's backdrop: its tier's gradient warmed by the item's own colour and lit from
+/// the top left, with a soft glow behind the illustration.
+fn item_back(r: Rect, k: usize) {
     let col = item_color(k);
-    gradient(r, darken(col, 0.62), darken(col, 0.88));
-    blit(ITEM0 + k.min(ITEMS - 1), r, Color::new(dim, dim, dim, 1.));
-    let upgrade = Game::recipe(k).is_some();
-    if upgrade {
-        gold_frame(r);
-    } else if sim::active_slot(k).is_some() {
-        // usable items get a brighter rim in their own colour
-        draw_rectangle_lines(r.x + 1., r.y + 1., r.w - 2., r.h - 2., 2., lighten(col, 0.3).with_alpha(0.75));
+    let [top, bot] = TIER_BACKS[tier(k) as usize];
+    let warm = darken(col, 0.55);
+    let top = Color::new(top.r + (warm.r - top.r) * 0.3, top.g + (warm.g - top.g) * 0.3, top.b + (warm.b - top.b) * 0.3, 1.);
+    gradient(r, lighten(top, 0.05), darken(bot, 0.1));
+    let c = r.center();
+    let s = r.w * 0.5;
+    // light from the top left
+    for k in 0..4 {
+        let q = r.point() + vec2(r.w, r.h) * 0.22;
+        disc(q, s * (0.95 - k as f32 * 0.2), Color::new(1., 0.96, 0.88, 0.025));
+    }
+    for k in 0..3 {
+        disc(c, s * (0.92 - k as f32 * 0.22), col.with_alpha(0.05 + k as f32 * 0.03));
+    }
+}
+
+/// An item's trim, by tier: finished and legendary upgrades wear a studded frame in
+/// their tier's colour, the rest a rim in it; all over a darker inner edge.
+fn item_trim(r: Rect, k: usize) {
+    let w = (r.w / 48.).max(1.);
+    draw_rectangle_lines(r.x + w, r.y + w, r.w - 2. * w, r.h - 2. * w, 1., Color::new(0., 0., 0., 0.35));
+    let t = tier(k);
+    if matches!(t, Tier::Top | Tier::Legend) {
+        gold_frame(r, TIER_COLS[t as usize]);
     } else {
-        draw_rectangle_lines(r.x + 1., r.y + 1., r.w - 2., r.h - 2., 1., lighten(col, 0.4).with_alpha(0.3));
+        draw_rectangle_lines(r.x, r.y, r.w, r.h, w, TIER_COLS[t as usize].with_alpha(0.6));
     }
 }
 
@@ -158,18 +394,18 @@ fn gradient(r: Rect, top: Color, bot: Color) {
     }
 }
 
-fn gold_frame(r: Rect) {
+fn gold_frame(r: Rect, col: Color) {
     let s = r.w * 0.5;
     let t = (s * 0.07).max(1.);
-    draw_rectangle_lines(r.x, r.y, r.w, r.h, t * 2., GOLD);
+    draw_rectangle_lines(r.x, r.y, r.w, r.h, t * 2., col);
     if s > 16. {
-        draw_rectangle_lines(r.x + t * 2.2, r.y + t * 2.2, r.w - t * 4.4, r.h - t * 4.4, 1., GOLD_DEEP.with_alpha(0.8));
+        draw_rectangle_lines(r.x + t * 2.2, r.y + t * 2.2, r.w - t * 4.4, r.h - t * 4.4, 1., darken(col, 0.3).with_alpha(0.8));
     }
     let k = (s * 0.1).max(1.5);
     let c = r.center();
     for p in [r.point(), vec2(r.right(), r.y), vec2(r.right(), r.bottom()), vec2(r.x, r.bottom())] {
         let q = p + (c - p).normalize() * k * 0.9;
-        draw_poly(q.x, q.y, 4, k, 0., GOLD);
+        draw_poly(q.x, q.y, 4, k, 0., col);
     }
 }
 
@@ -506,8 +742,89 @@ fn glyph(kind: &str, c: Vec2, s: f32, g: Color, soft: Color) {
             }
             disc(p(-0.55, 0.05), s * 0.12, g);
         }
+        "stun" => {
+            // three stars wheeling over a dazed brow
+            arc(p(0., 0.62), s * 0.55, PI * 1.12, PI * 1.88, 3. * w, soft);
+            ring(p(0., -0.02), s * 0.56, 2. * w, soft.with_alpha(soft.a * 0.6));
+            for k in 0..3 {
+                let a = -PI * 0.5 + (k as f32 - 1.) * 1.05;
+                star(c + vec2(a.cos() * 0.56, a.sin() * 0.36 - 0.02) * s, s * if k == 1 { 0.24 } else { 0.19 }, g);
+            }
+        }
+        "silence" => {
+            // a horn of sound struck through
+            fill(&[p(-0.58, -0.17), p(-0.32, -0.17), p(0., -0.46), p(0., 0.46), p(-0.32, 0.17), p(-0.58, 0.17)], g);
+            arc(p(0.04, 0.), s * 0.3, -0.9, 0.9, 2.5 * w, soft);
+            arc(p(0.04, 0.), s * 0.52, -0.8, 0.8, 2.5 * w, soft);
+            seg(p(-0.62, 0.62), p(0.62, -0.62), s * 0.24, Color::new(0.04, 0.03, 0.05, g.a));
+            seg(p(-0.62, 0.62), p(0.62, -0.62), s * 0.12, g);
+        }
+        "slow" => {
+            // an hourglass, its sand run low
+            fill(&[p(-0.36, -0.54), p(0.36, -0.54), p(0.05, 0.), p(-0.05, 0.)], soft);
+            fill(&[p(-0.05, 0.), p(0.05, 0.), p(0.36, 0.54), p(-0.36, 0.54)], soft);
+            fill(&[p(-0.26, 0.54), p(0., 0.2), p(0.26, 0.54)], g);
+            polyline(&[p(-0.36, -0.54), p(0.05, 0.), p(-0.36, 0.54)], 2. * w, g);
+            polyline(&[p(0.36, -0.54), p(-0.05, 0.), p(0.36, 0.54)], 2. * w, g);
+            seg(p(-0.46, -0.6), p(0.46, -0.6), 3.5 * w, g);
+            seg(p(-0.46, 0.6), p(0.46, 0.6), 3.5 * w, g);
+        }
+        "chain" => {
+            // two links locked together
+            let d = vec2(1., -1.).normalize();
+            link(p(-0.24, 0.24), d, s * 0.16, s * 0.2, g, 3.5 * w);
+            link(p(0.24, -0.24), d, s * 0.16, s * 0.2, g, 3.5 * w);
+            link(c, d.perp(), s * 0.1, s * 0.08, soft, 3. * w);
+        }
+        "haste" => {
+            // a wing of three swept feathers
+            for k in 0..3 {
+                let (k, y) = (k as f32, -0.42 + k as f32 * 0.3);
+                fill(
+                    &[p(-0.46, y + 0.16), p(0.6 - k * 0.2, y - 0.2), p(0.4 - k * 0.2, y + 0.1), p(-0.42, y + 0.32)],
+                    if k == 0. { g } else { soft },
+                );
+            }
+            seg(p(-0.56, 0.55), p(-0.44, -0.3), 3.5 * w, g);
+        }
+        "plate" => {
+            // a breastplate
+            let sh = [
+                p(-0.52, -0.5),
+                p(-0.16, -0.58),
+                p(0., -0.42),
+                p(0.16, -0.58),
+                p(0.52, -0.5),
+                p(0.44, 0.1),
+                p(0.26, 0.56),
+                p(-0.26, 0.56),
+                p(-0.44, 0.1),
+            ];
+            shape(&sh, soft, g, 2.5 * w);
+            seg(p(0., -0.42), p(0., 0.5), 2. * w, g);
+            arc(p(0., -0.02), s * 0.3, PI * 0.15, PI * 0.85, 2. * w, g);
+        }
         _ => ring(c, s * 0.55, 3. * w, g),
     }
+}
+
+/// A four-pointed star of radius `k` at `q`.
+fn star(q: Vec2, k: f32, col: Color) {
+    let pts: Vec<Vec2> = (0..8)
+        .map(|j| q + Vec2::from_angle(-PI * 0.5 + j as f32 * PI / 4.) * if j % 2 == 0 { k } else { k * 0.36 })
+        .collect();
+    fill(&pts, col);
+}
+
+/// A chain link: a stadium of half-length `len` and radius `rr` along unit vector `d`.
+fn link(q: Vec2, d: Vec2, len: f32, rr: f32, col: Color, w: f32) {
+    let n = d.perp();
+    let (a, b) = (q - d * len, q + d * len);
+    seg(a + n * rr, b + n * rr, w, col);
+    seg(a - n * rr, b - n * rr, w, col);
+    let ang = d.y.atan2(d.x);
+    arc(b, rr, ang - PI * 0.5, ang + PI * 0.5, w, col);
+    arc(a, rr, ang + PI * 0.5, ang + PI * 1.5, w, col);
 }
 
 // ---------------------------------------------------------------- item art

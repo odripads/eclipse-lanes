@@ -274,19 +274,50 @@ fn atlas_name(u: &Unit, summon: bool) -> &'static str {
     }
 }
 
+/// Where each hero's face sits in its atlas (the facing frame): centre x, top, edge.
+const FACE: [(f32, f32, f32); 10] = [
+    (94.,46.,52.), (96.,43.,56.), (96.,53.,54.), (96.,62.,66.),
+    (93.,61.,48.), (96.,48.,57.), (95.,62.,59.), (92.,72.,53.),
+    (96.,68.,53.), (96.,59.,56.),
+];
+
 /// Use an actual facing camera crop of each hero, including in the tiny roster.
 pub fn bust(h: usize, r: Rect) -> bool {
     with_atlas(HERO_ATLAS[h], |a| {
-        let (cx, top, edge) = [
-            (94.,46.,52.), (96.,43.,56.), (96.,53.,54.), (96.,62.,66.),
-            (93.,61.,48.), (96.,48.,57.), (95.,62.,59.), (92.,72.,53.),
-            (96.,68.,53.), (96.,59.,56.),
-        ][h];
+        let (cx, top, edge) = FACE[h];
         draw_texture_ex(&a.tex,r.x,r.y,WHITE,DrawTextureParams{
             dest_size:Some(r.size()),
             source:Some(Rect::new(cx-edge*0.5, a.dir(4).0 as f32 * a.cell+top, edge,edge)),
             ..Default::default()
         });
+    }).is_some()
+}
+
+/// The same face cropped to a disc of radius `rad` round `c` (minimap heroes): one
+/// textured fan, built on the stack.
+pub fn bust_disc(h: usize, c: Vec2, rad: f32) -> bool {
+    const N: usize = 20;
+    with_atlas(HERO_ATLAS[h], |a| {
+        let (cx, top, edge) = FACE[h];
+        let size = a.tex.size();
+        let mid = vec2(cx, a.dir(4).0 as f32 * a.cell + top + edge * 0.5);
+        let vert = |p: Vec2, uv: Vec2| Vertex::new2(p.extend(0.), uv, WHITE);
+        let mut verts = [vert(c, mid / size); N + 1];
+        for k in 0..N {
+            let d = Vec2::from_angle(std::f32::consts::TAU * k as f32 / N as f32);
+            verts[k + 1] = vert(c + d * rad, (mid + d * edge * 0.5) / size);
+        }
+        let mut idx = [0u16; N * 3];
+        for k in 0..N {
+            idx[k * 3] = 0;
+            idx[k * 3 + 1] = (k + 1) as u16;
+            idx[k * 3 + 2] = ((k + 1) % N + 1) as u16;
+        }
+        let gl = unsafe { get_internal_gl() }.quad_gl;
+        gl.texture(Some(&a.tex));
+        gl.draw_mode(DrawMode::Triangles);
+        gl.geometry(&verts, &idx);
+        gl.texture(None);
     }).is_some()
 }
 

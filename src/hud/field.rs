@@ -137,13 +137,9 @@ impl Match {
             let p=map(u.pos);
             let c=TEAM[u.team];
             match u.kind {
-                Kind::Hero(_) => {
-                    draw_circle(p.x,p.y,5.5,INK);
-                    draw_circle(p.x,p.y,4.2,if i==0 {GOLD} else {c});
-                    if i==0 {draw_circle_lines(p.x,p.y,7.,2.,LIGHT);}
-                }
-                Kind::Tower => panel(Rect::new(p.x-3.5,p.y-3.5,7.,7.),c,INK),
-                Kind::Core => { diamond(p,9.,INK); diamond(p,7.,c); },
+                Kind::Hero(h) => mm_hero(p,h,u.team,i==0),
+                Kind::Tower => mm_keep(p,u.team,false),
+                Kind::Core => mm_keep(p,u.team,true),
                 _ => draw_circle(p.x,p.y,1.9,c),
             }
         }
@@ -282,5 +278,36 @@ impl Match {
                 ui.mid("Destroy any inner tower to expose this core",720.,144.,18.,LIGHT);
             }
         }
+    }
+}
+
+/// A hero on the minimap: its face in a disc ringed in its team's colour (the player's
+/// gold, a little larger).
+fn mm_hero(p:Vec2,h:usize,team:usize,me:bool) {
+    let rad=if me {8.5} else {7.5};
+    draw_circle(p.x,p.y+1.5,rad+2.5,Color::new(0.,0.,0.,0.5));
+    draw_circle(p.x,p.y,rad+2.,Color::new(0.,0.,0.,0.92));
+    draw_circle(p.x,p.y,rad+0.5,if me {GOLD} else {icons::lighten(TEAM[team],0.1)});
+    let inner=rad-1.4;
+    draw_circle(p.x,p.y,inner,icons::darken(TEAM[team],0.6));
+    if !sprites::bust_disc(h,p,inner) {
+        draw_circle(p.x,p.y,inner*0.55,ACC[h]);
+    }
+}
+
+/// A tower (or, larger, a core) on the minimap: a crenellated keep in its team's colour.
+fn mm_keep(p:Vec2,team:usize,core:bool) {
+    let col=TEAM[team];
+    let (w,h,merlons)=if core {(11.,8.5,4)} else {(7.5,6.5,3)};
+    let mw=(w-(merlons-1) as f32)/merlons as f32;
+    let top=p.y-h*0.5;
+    draw_rectangle(p.x-w*0.5-1.5,top-4.,w+3.,h+5.5,Color::new(0.,0.,0.,0.9));
+    draw_rectangle(p.x-w*0.5,top,w,h,icons::darken(col,0.12));
+    draw_rectangle(p.x-w*0.5,top,w,1.5,icons::lighten(col,0.35));
+    for k in 0..merlons {
+        draw_rectangle(p.x-w*0.5+k as f32*(mw+1.),top-2.5,mw,2.5,icons::lighten(col,0.12));
+    }
+    if core {
+        draw_rectangle(p.x-1.5,p.y+0.5,3.,h*0.5-0.5,Color::new(0.,0.,0.,0.75));
     }
 }

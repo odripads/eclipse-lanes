@@ -626,60 +626,13 @@ impl Match {
         }
     }
 
-    /// The player's active effects as chips above the hero panel, and the
-    /// channel bar.
-    pub(super) fn status_chips(&self, ui: &Ui) {
+    /// The channel bar over the console while the player channels (the effects are
+    /// icons now: buttons.rs, `status_icons`).
+    pub(super) fn channel_bar(&self, ui: &Ui) {
         let g = &self.g;
         let ex = &g.inner.ex[0];
         if g.units[0].hp <= 0. {
             return;
-        }
-        let mut chips: Vec<(String, Color)> = vec![];
-        let mut add = |on: bool, s: String, c: Color| {
-            if on {
-                chips.push((s, c));
-            }
-        };
-        add(ex.stun > 0., format!("Stunned {:.1}", ex.stun), STUN_C);
-        add(
-            ex.silence > 0.,
-            format!("Silenced {:.1}", ex.silence),
-            SILENCE_C,
-        );
-        add(ex.root > 0., format!("Rooted {:.1}", ex.root), ROOT_C);
-        add(
-            ex.slow > 0. && ex.rage <= 0.,
-            format!("Slowed {:.0}%", ex.slow_pct * 100.),
-            SLOW_C,
-        );
-        add(ex.dot > 0., format!("Poisoned {:.1}", ex.dot), POISON_C);
-        add(ex.mark > 0., format!("Bound {:.1}", ex.mark), BLOOD_C);
-        add(ex.shield > 0., format!("Shield {:.0}", ex.shield), SKYBLUE);
-        add(ex.haste > 0., format!("Haste {:.1}", ex.haste), GOLD);
-        add(ex.armor_t > 0., format!("Armour +{:.0}", ex.armor), STONE_C);
-        add(ex.invis > 0., format!("Hidden {:.1}", ex.invis), SILENCE_C);
-        add(ex.venom > 0., format!("Venom {:.1}", ex.venom), POISON_C);
-        add(ex.frenzy > 0., format!("Frenzy {:.1}", ex.frenzy), BLOOD_C);
-        add(ex.rage > 0., format!("Red Tempest {:.1}", ex.rage), BLOOD_C);
-        add(ex.spin > 0., format!("Whirlwind {:.1}", ex.spin), LIGHT);
-        // the Gloamwell's Favor: ours, and a warning while the enemy carries it
-        let team = g.units[0].team;
-        let favor = g.inner.shrine.favor;
-        add(favor[team] > 0., format!("Favor {:.0}s", favor[team].ceil()), SHRINE_C);
-        add(
-            favor[1 - team] > 0.,
-            format!("{} Favor {:.0}s", ["Dawn", "Dusk"][1 - team], favor[1 - team].ceil()),
-            TEAM[1 - team],
-        );
-        for (k, (s, c)) in chips.iter().take(8).enumerate() {
-            let r = Rect::new(
-                360. + (k % 4) as f32 * 109.,
-                730. - (k / 4) as f32 * 31.,
-                104.,
-                27.,
-            );
-            panel(r, INK, c.with_alpha(0.8));
-            ui.fit(s, r.center().x, r.y + 19., 15., *c, 98.);
         }
         if ex.channel > 0. {
             let name = SPELLS[self.hero][ex.channel_slot.min(3)].0;

@@ -86,6 +86,8 @@ struct Match {
     ending: f32,
     /// Client-side presentation state: kill feed, popups, flashes (`hud::Juice`).
     juice: hud::Juice,
+    /// The HUD buttons' flashes, presses and hover lifts (`hud::Feedback`).
+    fx: hud::Feedback,
 }
 impl Match {
     fn new(hero: usize, practice: bool) -> Self {
@@ -119,6 +121,7 @@ impl Match {
             frozen: false,
             ending: 0.,
             juice: hud::Juice::default(),
+            fx: hud::Feedback::default(),
         }
     }
     fn toast(&mut self, s: &str) {
@@ -269,6 +272,7 @@ impl Match {
             if (ctrl && is_key_pressed(*key)) || click {
                 let rank = self.g.rank(0, i);
                 if self.g.learn(i) {
+                    self.fx.learned(i);
                     a.ui("ui_click");
                     self.toast(&format!(
                         "{}    •    Rank {}",
@@ -291,7 +295,13 @@ impl Match {
         }
         // Z X C: active items (the Wayglass Shard steps toward the cursor)
         for (slot, key) in [KeyCode::Z, KeyCode::X, KeyCode::C].into_iter().enumerate() {
-            if is_key_pressed(key) && !self.g.use_item(slot, target) {
+            if !is_key_pressed(key) {
+                continue;
+            }
+            if self.g.use_item(slot, target) {
+                self.fx.press_item(slot);
+            } else {
+                self.fx.fail_item(slot);
                 a.ui("error");
                 let k = sim::ACTIVE_ITEMS[slot];
                 self.toast(&if self.g.units[0].items[k] == 0 {
@@ -312,7 +322,10 @@ impl Match {
             }
             for (i, key) in KEYS.iter().enumerate() {
                 if is_key_pressed(*key) && !ctrl {
-                    if !self.g.cast(i, target) {
+                    if self.g.cast(i, target) {
+                        self.fx.press(i);
+                    } else {
+                        self.fx.fail(i);
                         a.ui("error");
                         let u = &self.g.units[0];
                         self.toast(if u.hp <= 0. {
@@ -400,6 +413,7 @@ impl Match {
         self.sparks.retain(|s| now - s.0 < 0.3);
         self.cast_seen = self.g.inner.cue_seq;
         self.juice.update(&self.g, self.cam);
+        self.fx.update(dt, &self.g, ui.mouse);
         self.ping -= dt;
         self.hit -= dt;
     }
