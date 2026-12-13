@@ -958,7 +958,7 @@ func _abilities(st: Dictionary, x: float, y: float) -> void:
 		Ui.right(root, "Rank %d of %d    •    %d mana    •    %.0fs cooldown" % [ranks[hover], SimBridge.max_rank(hover), float(spell[2]), float(spell[3])], tr.end.x - 20, tr.position.y + 34, 16, Defs.SOFT)
 		Ui.text(root, String(spell[1]), tr.position + Vector2(20, 72), 19, Defs.LIGHT)
 		var key_hint := "Hold %s to aim, release to cast    •    Right-click cancels" % SLOT_NAMES[hover]
-		if battle._shape(hover).get("shape", "") == "self":
+		if battle.aim_kind(hover) == "self":
 			key_hint = "Press %s to cast" % SLOT_NAMES[hover]
 		Ui.text(root, key_hint, tr.position + Vector2(20, 98), 14, Color(Defs.SOFT, 0.8))
 
@@ -1026,7 +1026,11 @@ func _messages(st: Dictionary) -> void:
 	elif battle.bridge.time() < 12.0:
 		msg = "Wait for your wave    •    Stay behind it    •    H to walk home"
 	elif battle.aim_slot >= 0:
-		msg = "%s    •    Release to cast    •    Right-click to cancel" % battle.spells[battle.aim_slot][0]
+		var spell_name: String = battle.spells[battle.aim_slot][0]
+		if bool(battle.aim_plan.get("walk", false)):
+			msg = "%s    •    Out of range: walks into range, then casts    •    Right-click to cancel" % spell_name
+		else:
+			msg = "%s    •    Release to cast    •    Right-click to cancel" % spell_name
 	elif battle.attack_armed:
 		msg = "Attack-move    •    Click a target or the ground"
 	if msg != "":

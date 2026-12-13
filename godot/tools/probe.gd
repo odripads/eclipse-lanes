@@ -18,6 +18,10 @@ extends SceneTree
 ##   canopy  a tree whose canopy hides part of a hero (the player, or an enemy hero up
 ##           the screen or off to the side) from the default camera fades, including trees
 ##           2-3.5 m south of the hero; trees north of an enemy hero don't
+##   preview (round 3) every point, dash and unit-target ability, in range, out of range and
+##           cancelled: the aim preview (SimBridge.aim_plan, drawn by Fx.aim) shows where
+##           the cast lands, which unit it takes and whether the hero walks first; a
+##           cancelled cast spends nothing and lands nowhere
 
 var fails := 0
 
@@ -30,6 +34,14 @@ func _check(name: String, ok: bool, detail: String) -> void:
 		fails += 1
 
 func _run() -> void:
+	# PROBE_ONLY=_aim_truth,_deny_picks runs just those sections
+	var only := OS.get_environment("PROBE_ONLY")
+	if only != "":
+		for section in only.split(","):
+			call(section.strip_edges())
+		print("PROBE done: %d failed" % fails)
+		quit(1 if fails > 0 else 0)
+		return
 	_casts()
 	_shop()
 	_hidden_pick()
@@ -37,6 +49,7 @@ func _run() -> void:
 	_camera()
 	_select()
 	_canopy()
+	_aim_truth()
 	print("PROBE done: %d failed" % fails)
 	quit(1 if fails > 0 else 0)
 
@@ -558,3 +571,258 @@ func _canopy() -> void:
 		fade.covering(Vector3(fade.cx[id], fade.cy[id] - 2.0, fade.cz[id] - 2.5), chest, Vector3(fade.cx[id], 30, fade.cz[id] + 20), false, {})
 	print("PROBE canopy info  covering() %.1f us a unit (headless, 200 calls); %d checks run" % [(Time.get_ticks_usec() - us) / 200.0, calls])
 	world.free()
+
+# ------------------------------------------------------------------ round 3: aim = cast
+
+## A World with only its height field (enough for Fx and the camera's ground ray).
+func _light_world() -> World:
+	var w := World.new()
+	w.mg = MapGen.new()
+	w.mg.build(320, 1024)
+	return w
+
+## The first effect a cast of hero `h`'s `slot` by the player spawns in `batch`
+## (take_spawned rows tagged with the caster), else an empty array.
+static func _own_effect(batch: PackedFloat32Array, h: int, slot: int) -> PackedFloat32Array:
+	for k in range(0, batch.size(), Defs.E_STRIDE):
+		if int(batch[k + 11]) == 0 and int(batch[k + 9]) == h and int(batch[k + 10]) == slot:
+			return batch.slice(k, k + Defs.E_STRIDE)
+	return PackedFloat32Array()
+
+## Dashes start on open ground in the Dawn half of the mid lane (from the fountain they
+## would land on the Dawn core, which then shoves the hero out): a zero-length aim of
+## dash `slot` gives the nearest open ground (the plan's dest).
+static func _open_start(g: SimBridge, slot: int) -> void:
+	var s0 := Vector2(1900, 2900)
+	g.test_place(0, s0.x, s0.y)
+	var open: Vector2 = g.aim_plan(slot, s0.x, s0.y)["dest"]
+	g.test_place(0, open.x, open.y)
+
+## Round 3, P0 1. For every point, dash and unit-target ability at full rank, aimed from
+## the Dawn fountain toward the map centre: in range, out of range, and cancelled.
+##   point  the preview's spot (plan dest, and Fx's drawn area) is where the spell lands,
+##          also from 400 beyond the cast range, where the plan says the hero walks first
+##   dash   lands on the plan's end (clamped to its reach), the hero there too
+##   unit   the plan's target (an enemy hero, a second one 230 units off) is the one hit,
+##          in range and from 350 beyond it, where the plan says the hero walks first
+##   cancel a new order while walking (point, unit) or during the cast point (dash) spends
+##          no mana or cooldown and nothing lands
+func _aim_truth() -> void:
+	var world := _light_world()
+	root.add_child(world)
+	var layer := UnitLayer.new()
+	layer.world = world
+	root.add_child(layer)
+	var fx := Fx.new()
+	root.add_child(fx)
+	fx.setup(world, layer)
+	var dir := Vector2(1, -1).normalized()
+	var cases := {"point": [0, 0], "dash": [0, 0], "unit": [0, 0], "cancel": [0, 0]}
+	var fails_by := {"point": [], "dash": [], "unit": [], "cancel": []}
+	for h in 10:
+		for slot in 4:
+			var ab: Dictionary = SimBridge.ability(h, slot)
+			var kind: String = ab["aim"]
+			if kind != "point" and kind != "dash" and kind != "unit":
+				continue
+			var name: String = SimBridge.spells(h)[slot][0]
+			var reach: float = float(ab["range"]) if kind != "dash" else float((ab["reach"] as PackedFloat32Array)[3])
+			for far in [false, true]:
+				var g := SimBridge.new()
+				g.new_match(h, false, 7)
+				g.test_quiet()
+				g.test_ready(slot, 4)
+				if kind == "dash":
+					_open_start(g, slot)
+				var u := g.units()
+				var me := Vector2(u[Defs.U_X], u[Defs.U_Y])
+				var d := reach * 0.6 if not far else reach + (350.0 if kind == "unit" else 400.0)
+				var aim := me + dir * d
+				if kind == "unit":
+					g.test_place(5, aim.x, aim.y)
+					var side := aim + dir.orthogonal() * 230.0
+					g.test_place(6, side.x, side.y)
+				var plan: Dictionary = g.aim_plan(slot, aim.x, aim.y)
+				fx.aim(plan, Color.WHITE)
+				var drawn := Defs.sim_of(fx._aim_area.global_position)
+				var mana0 := float(g.hero_state(0)["mana"])
+				var ok := g.cast(slot, aim.x, aim.y)
+				var got := _own_effect(g.take_spawned(), h, slot)
+				var hit := -1
+				for t in 240:
+					if not got.is_empty() and (kind != "unit" or hit >= 0):
+						break
+					g.tick()
+					var cues := g.take_cues()
+					var batch := g.take_spawned()
+					var e := _own_effect(batch, h, slot)
+					if got.is_empty():
+						got = e
+					if kind == "unit" and hit < 0:
+						# where the spell struck: a missile's impact cue, else its effect;
+						# the unit it struck is the one of the two standing there
+						var spots: Array[Vector2] = []
+						for k in range(0, cues.size(), Defs.C_STRIDE):
+							if int(cues[k]) == Defs.Cue.SPELL_IMPACT and int(cues[k + 4]) == 0 and int(cues[k + 5]) == slot:
+								spots.append(Vector2(cues[k + 2], cues[k + 3]))
+						var missile := slot == 0 and (h == 3 or h == 8)  # Boulder Toss, Soul Drain
+						if not missile:
+							for k in range(0, batch.size(), Defs.E_STRIDE):
+								if int(batch[k + 11]) == 0 and int(batch[k + 10]) == slot:
+									spots.append(Vector2(batch[k + 4], batch[k + 5]))
+						if not spots.is_empty():
+							var nu := g.units()
+							var p5 := Vector2(nu[5 * Defs.U_STRIDE + Defs.U_X], nu[5 * Defs.U_STRIDE + Defs.U_Y])
+							var p6 := Vector2(nu[6 * Defs.U_STRIDE + Defs.U_X], nu[6 * Defs.U_STRIDE + Defs.U_Y])
+							var d5 := 1e9
+							var d6 := 1e9
+							for q in spots:
+								d5 = minf(d5, q.distance_to(p5))
+								d6 = minf(d6, q.distance_to(p6))
+							hit = 5 if d5 < d6 else 6
+				var line := ""
+				var good := ok
+				match kind:
+					"point", "dash":
+						var dest: Vector2 = plan["dest"]
+						var landed := Vector2(got[4], got[5]) if not got.is_empty() else Vector2(-1, -1)
+						var want_walk: bool = far and kind == "point"
+						good = good and landed.distance_to(dest) < 1.0 and drawn.distance_to(dest) < 1.0 \
+							and bool(plan["walk"]) == want_walk and bool(plan["ready"])
+						if kind == "dash":
+							var nu := g.units()
+							var at := Vector2(nu[Defs.U_X], nu[Defs.U_Y])
+							good = good and at.distance_to(dest) < 1.0 and me.distance_to(dest) <= reach + 1.0
+						elif not far:
+							good = good and dest.distance_to(aim) < 1.0
+						var nu2 := g.units()
+						line = "%s %s: aimed %.0f away, preview %.0f (walk %s, ready %s), drawn %.0f, landed %.0f, off by %.1f, hero %.1f from it" % [
+							name, "out of range" if far else "in range", d, me.distance_to(dest), plan["walk"], plan["ready"],
+							me.distance_to(drawn), me.distance_to(landed), landed.distance_to(dest),
+							Vector2(nu2[Defs.U_X], nu2[Defs.U_Y]).distance_to(dest)]
+					"unit":
+						good = good and int(plan["target"]) == 5 and hit == 5 and bool(plan["walk"]) == far
+						line = "%s %s: aimed %.0f away, preview target %d (walk %s), hit %d" % [
+							name, "out of range" if far else "in range", d, int(plan["target"]), plan["walk"], hit]
+				cases[kind][0] += 1
+				if good:
+					cases[kind][1] += 1
+				else:
+					fails_by[kind].append(line)
+				if far:
+					print("PROBE preview info  " + line)
+				# cancelled: the same aim again, then a new order before it lands
+				g.new_match(h, false, 7)
+				g.test_quiet()
+				g.test_ready(slot, 4)
+				if kind == "dash":
+					_open_start(g, slot)
+				if kind == "unit":
+					g.test_place(5, aim.x, aim.y)
+				mana0 = float(g.hero_state(0)["mana"])
+				var started := g.cast(slot, aim.x, aim.y)
+				g.take_spawned()
+				if kind == "dash":
+					g.stop()
+				else:
+					# out of range: cancel the walk; in range: cancel the cast point at once
+					for t in (8 if far else 0):
+						g.tick()
+					g.take_spawned()
+					var away := me - dir * 200.0
+					g.order(away.x, away.y, false)
+				var leaked := 0
+				for t in 120:
+					g.tick()
+					g.take_cues()
+					if not _own_effect(g.take_spawned(), h, slot).is_empty():
+						leaked += 1
+				var st: Dictionary = g.hero_state(0)
+				var cd: PackedFloat32Array = st["cd"]
+				var spent := float(st["mana"]) < mana0 - 0.5 or cd[slot] > 0.0
+				cases["cancel"][0] += 1
+				if started and leaked == 0 and not spent:
+					cases["cancel"][1] += 1
+				elif fails_by["cancel"].size() < 4:
+					fails_by["cancel"].append("%s %s: started %s, effects %d, spent %s" % [name, "far" if far else "near", started, leaked, spent])
+	for kind: String in ["point", "dash", "unit"]:
+		_check("preview", cases[kind][0] > 0 and cases[kind][0] == cases[kind][1],
+			"%s abilities, in and out of range: preview matched the cast in %d of %d %s" % [
+				kind, cases[kind][1], cases[kind][0], fails_by[kind]])
+	_check("preview", cases["cancel"][0] > 0 and cases["cancel"][0] == cases["cancel"][1],
+		"cancelled casts (a new order while walking, stop in the cast point): %d of %d spent nothing and landed nowhere %s" % [
+			cases["cancel"][1], cases["cancel"][0], fails_by["cancel"]])
+	_aim_battle(world, fx, layer)
+	fx.free()
+	layer.free()
+	world.free()
+
+## The same rule through the client's input path: Aethra's Frost Lance armed, a
+## right-click cancels it (nothing cast); armed again and released on a ground point 1150
+## units away, it lands where Battle.aim_at's preview said.
+func _aim_battle(world: World, fx: Fx, layer: UnitLayer) -> void:
+	var view := SubViewport.new()
+	view.size = Vector2i(1920, 1080)
+	root.add_child(view)
+	var cam := Camera3D.new()
+	view.add_child(cam)
+	cam.current = true
+	cam.fov = CameraRig.FOV
+	var b := Battle.new()
+	b.set_process(false)
+	b.set_process_unhandled_input(false)
+	b.bridge.new_match(2, false, 7)
+	b.bridge.test_quiet()
+	b.bridge.test_ready(0, 4)
+	b.cur = b.bridge.units()
+	b.stats = b.bridge.hero_state(0)
+	b.spells = SimBridge.spells(2)
+	var rig := CameraRig.new()
+	rig.cam = cam
+	rig.world = world
+	b.rig = rig
+	b.units = layer
+	b.fx = fx
+	b.world = world
+	var hud := Hud.new()
+	hud.set_process(false)
+	hud.battle = b
+	hud.root = Control.new()
+	hud.add_child(hud.root)
+	b.hud = hud
+	b.add_child(hud)
+	root.add_child(b)
+	var me := Vector2(b.cur[Defs.U_X], b.cur[Defs.U_Y])
+	var target := me + Vector2(1, -1).normalized() * 1150.0
+	cam.global_transform = CameraRig.view_at(world.at(target.x, target.y), 1.0)
+	var screen := cam.unproject_position(world.at(target.x, target.y))
+	var click := func(button: int) -> void:
+		var e := InputEventMouseButton.new()
+		e.button_index = button
+		e.pressed = true
+		e.position = screen
+		e.global_position = screen
+		b._unhandled_input(e)
+	b.begin_aim(0)
+	click.call(MOUSE_BUTTON_RIGHT)
+	for t in 60:
+		b.bridge.tick()
+	var cd: PackedFloat32Array = b.bridge.hero_state(0)["cd"]
+	_check("preview", b.aim_slot == -1 and cd[0] == 0.0 and b.bridge.take_spawned().is_empty(),
+		"Battle: Frost Lance armed, right-click cancels: aim %d, cooldown %.1f" % [b.aim_slot, cd[0]])
+	b.begin_aim(0)
+	var plan := b.aim_at(0, screen)
+	click.call(MOUSE_BUTTON_LEFT)
+	var landed := Vector2(-1, -1)
+	for t in 240:
+		b.bridge.tick()
+		var e := _own_effect(b.bridge.take_spawned(), 2, 0)
+		if not e.is_empty():
+			landed = Vector2(e[4], e[5])
+			break
+	var dest: Vector2 = plan["dest"]
+	_check("preview", bool(plan["walk"]) and dest.distance_to(target) < 6.0 and landed.distance_to(dest) < 1.0,
+		"Battle: Frost Lance released on a spot %.0f away (range 800): preview %.0f away, walks %s, landed %.1f from it" % [
+			me.distance_to(target), me.distance_to(dest), plan["walk"], landed.distance_to(dest)])
+	b.free()
+	view.free()

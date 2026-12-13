@@ -38,6 +38,10 @@ var attack_armed := false
 var input_enabled := true
 var stats := {}
 var spells: Array = []
+## SimBridge.ability(hero, slot) for Q W E R: aim kind, ranges, tooltip numbers.
+var abilities: Array = []
+## While a spell is armed: SimBridge.aim_plan at the cursor, as drawn (see aim_at).
+var aim_plan := {}
 var shop_items: Array = []
 var last_lock := -1
 ## The unit a left click selected for the inspect panel (-1: none) and its sim id, so the
@@ -448,16 +452,22 @@ func order_at(target: Vector2, attack: bool, picked := -1) -> void:
 
 func begin_aim(slot: int) -> void:
 	attack_armed = false
-	var shape: Dictionary = _shape(slot)
-	if shape.get("shape", "") == "self" or shape.is_empty():
+	if aim_kind(slot) == "self":
 		cast(slot, get_viewport().get_mouse_position())
 	else:
 		aim_slot = slot
 
-func _shape(slot: int) -> Dictionary:
-	if hero < Defs.SPELL_SHAPES.size():
-		return Defs.SPELL_SHAPES[hero][slot]
-	return {}
+## The player's ability `slot` as SimBridge.ability() describes it (fetched once).
+func ability(slot: int) -> Dictionary:
+	if abilities.size() != 4:
+		abilities = []
+		for s in 4:
+			abilities.append(SimBridge.ability(bridge.hero(), s))
+	return abilities[clampi(slot, 0, 3)]
+
+## How ability `slot` is aimed: "line", "cone", "point", "dash", "unit" or "self".
+func aim_kind(slot: int) -> String:
+	return String(ability(slot).get("aim", "self"))
 
 ## Where a cast aimed at screen point `screen` goes (sim units): the centre of the unit
 ## drawn under the cursor (picked in screen space, never a hidden one), else the ground.
@@ -470,9 +480,18 @@ func cast_point(screen: Vector2) -> Vector2:
 		return Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y])
 	return rig.sim_at(screen)
 
+## Ability `slot` aimed at screen point `screen`: SimBridge.aim_plan for cast_point(screen),
+## the one targeting rule for both the preview (what fx.aim draws) and the release
+## (cast() sends the plan's point), so the spell lands where the preview shows.
+func aim_at(slot: int, screen: Vector2) -> Dictionary:
+	var at := cast_point(screen)
+	return bridge.aim_plan(slot, at.x, at.y)
+
 func cast(slot: int, screen: Vector2) -> void:
 	aim_slot = -1
-	var target := cast_point(screen)
+	aim_plan = {}
+	var plan := aim_at(slot, screen)
+	var target: Vector2 = plan["at"]
 	if bridge.cast(slot, target.x, target.y):
 		return
 	if audio:
@@ -497,7 +516,7 @@ func cast(slot: int, screen: Vector2) -> void:
 		msg = "On cooldown"
 	elif float(stats["mana"]) < float(spells[slot][2]):
 		msg = "Need more mana"
-	elif _shape(slot).get("shape", "") == "unit":
+	elif aim_kind(slot) == "unit":
 		msg = "No enemy there"
 	hud.toast(msg)
 
@@ -551,23 +570,17 @@ func minimap_click(p: Vector2, button: int) -> void:
 	else:
 		rig.jump(p)
 
+## The armed spell's preview: the plan a release at the cursor would follow (aim_at).
 func _update_aim() -> void:
 	if aim_slot < 0 or not me_alive():
 		aim_slot = -1 if not me_alive() else aim_slot
-		fx.aim(Vector2.ZERO, Vector2.ZERO, {}, 0, Color.WHITE)
+		aim_plan = {}
+		fx.aim({}, Color.WHITE)
 		return
-	var mouse := get_viewport().get_mouse_position()
-	var cursor := rig.sim_at(mouse)
-	var ranks: PackedInt32Array = stats["ranks"]
+	aim_plan = aim_at(aim_slot, get_viewport().get_mouse_position())
 	var col: Color = Defs.SPELL_COLORS[hero][aim_slot] if hero < Defs.SPELL_COLORS.size() else Defs.GOLD
 	var v := units.view(0)
-	var hp := Defs.sim_of(v.global_position) if v else me_pos()
-	var shape := _shape(aim_slot)
-	var target := -1
-	if shape.get("shape", "") == "unit":
-		var at := cast_point(mouse)
-		target = bridge.preview_target(aim_slot, at.x, at.y)
-	fx.aim(hp, cursor, shape, maxi(ranks[aim_slot], 1), col, target)
+	fx.aim(aim_plan, col, v.global_position if v else Vector3.INF)
 
 func _update_cursor() -> void:
 	var kind := "point"
