@@ -206,7 +206,7 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 10] = [
             "Soul Drain",
             "Bolt at an enemy; heal for half the damage dealt",
             75.,
-            7.,
+            6.,
         ),
         (
             "Hex",
@@ -1086,8 +1086,8 @@ const HERO_BASE: [Base; 10] = [
     base(540., 85., 50., 4.5, 550., 330., 300., 35., 0.8, 1.),
     base(640., 80., 49., 3.3, 160., 320., 260., 25., 0.9, 1.),
     base(490., 80., 40., 3., 500., 325., 420., 45., 0.9, 1.),
-    base(700., 91., 58., 3.8, 150., 310., 280., 28., 1.05, 0.97),
-    base(640., 94., 63., 5.2, 150., 350., 260., 26., 0.72, 0.97),
+    base(680., 88., 58., 3.8, 150., 310., 280., 28., 1.05, 0.97),
+    base(640., 94., 60., 5.2, 150., 350., 260., 26., 0.72, 0.97),
     base(575., 93., 43., 3.2, 575., 320., 440., 48., 0.95, 1.),
     base(630., 98., 52., 3.8, 550., 320., 400., 42., 0.95, 0.92),
     base(780., 120., 72., 6.6, 155., 340., 230., 22., 0.8, 0.89),
@@ -2527,8 +2527,8 @@ impl Game {
                 self.fx(pos, to, 170., team, 0.4, 3);
             }
             (1, 3) => {
-                let d = rv([260., 390., 520., 520.]) + 1.4 * ap;
-                let stun = rv([1.0, 1.25, 1.5, 1.5]);
+                let d = rv([240., 360., 480., 480.]) + 1.4 * ap;
+                let stun = rv([0.85, 1.05, 1.25, 1.25]);
                 for j in self.aoe_targets(team, pos, 380.) {
                     self.damage(i, j, d, true);
                     self.stun(j, stun);
@@ -2538,7 +2538,7 @@ impl Game {
             // ---- Aethra
             (2, 0) => {
                 let c = reach(800.);
-                let d = rv([95., 155., 215., 275.]) + 1.1 * ap;
+                let d = rv([105., 170., 235., 300.]) + 1.1 * ap;
                 for j in self.aoe_targets(team, c, 150.) {
                     self.damage(i, j, d, true);
                     self.slow(j, 1.5, 0.25);
@@ -2546,7 +2546,7 @@ impl Game {
                 self.fx(pos, c, 150., team, 0.4, 1);
             }
             (2, 1) => {
-                let heal = rv([65., 105., 145., 185.]) + ap;
+                let heal = rv([80., 125., 170., 215.]) + ap;
                 for j in 0..10 {
                     let u = &self.units[j];
                     if u.team == team && u.hp > 0. && u.pos.distance(pos) <= 500. {
@@ -2617,8 +2617,8 @@ impl Game {
                 e.mark_amp = rv([0.25, 0.35, 0.45, 0.45]);
                 e.mark_steps = 3;
                 e.mark_cd = BIND_STEP_CD;
-                e.mark_base = rv([110., 160., 210., 210.]) + 0.4 * ap + 0.6 * atk;
-                let d = rv([150., 225., 300., 300.]) + 0.6 * ap + 0.6 * atk;
+                e.mark_base = rv([90., 130., 170., 170.]) + 0.4 * ap + 0.6 * atk;
+                let d = rv([120., 180., 240., 240.]) + 0.6 * ap + 0.6 * atk;
                 self.fx(tp, tp, 0., team, 0.5, 15);
                 self.cue(tp, Cue::SpellImpact { src: i, slot: 3 });
                 self.damage(i, tgt, d, true);
@@ -2659,7 +2659,7 @@ impl Game {
             }
             (6, 1) => {
                 let z = self.add_zone(i, pos, 450., 5., 0.5, 11);
-                z.heal = 0.5 * (rv([20., 32., 44., 56.]) + 0.2 * ap);
+                z.heal = 0.5 * (rv([24., 38., 52., 66.]) + 0.2 * ap);
                 z.follow = Some(i);
                 self.fx(pos, pos, 450., team, 0.6, 11);
             }
@@ -2743,13 +2743,13 @@ impl Game {
             }
             (8, 3) => {
                 let z = self.add_zone(i, pos, 500., 6., 0.5, 19);
-                z.dmg = rv([50., 70., 90., 90.]) + 0.3 * ap;
+                z.dmg = rv([55., 80., 105., 105.]) + 0.3 * ap;
                 z.follow = Some(i);
                 z.single = true;
             }
             // ---- Brannoc
             (9, 0) => {
-                let d = rv([70., 115., 160., 205.]) + 0.8 * ap;
+                let d = rv([80., 130., 180., 230.]) + 0.8 * ap;
                 let cos = 30f32.to_radians().cos();
                 let hits = self.enemies_where(team, |g, j| {
                     let v = g.units[j].pos - pos;
@@ -2773,7 +2773,7 @@ impl Game {
             }
             (9, 3) => {
                 let c = reach(2500.);
-                let d = rv([250., 375., 500., 500.]) + 1.5 * ap;
+                let d = rv([300., 450., 600., 600.]) + 1.5 * ap;
                 self.pending(i, 3, c, 300., d, 0., 1.5, 10);
                 self.fx(c, c, 300., team, 1.5, 16);
             }
