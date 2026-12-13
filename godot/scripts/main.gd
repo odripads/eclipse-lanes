@@ -23,6 +23,9 @@ func _ready() -> void:
 	# of type ...DummyShader were leaked at exit".
 	await get_tree().process_frame
 	args = _parse(OS.get_cmdline_user_args())
+	# the title's backdrop and the loading screen load on worker threads while the world builds
+	Art.request(Art.MENU)
+	Art.request(Art.LOADING)
 	if _harness() and DisplayServer.get_name() != "headless":
 		var w := get_window()
 		w.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
@@ -152,6 +155,7 @@ func _exit_tree() -> void:
 	UnitView._ring_tex = null
 	UnitView._sel_tex = null
 	Landmarks._ward_tex.clear()
+	Art.clear()
 
 func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventKey and e.pressed and not e.echo:
@@ -166,5 +170,6 @@ func _unhandled_input(e: InputEvent) -> void:
 				var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
 				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
 			KEY_ESCAPE:
-				if battle == null and menu and menu.visible:
+				# hero select goes back to the title (menu.gd); Esc on the title quits
+				if battle == null and menu and menu.visible and menu.screen == Menu.Screen.TITLE:
 					get_tree().quit()
