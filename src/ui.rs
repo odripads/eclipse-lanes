@@ -280,6 +280,15 @@ impl Ui {
     pub fn title(&self, s: &str, x: f32, y: f32, z: f32, c: Color) {
         self.label(s, x, y, z, c, true, true, 1400.)
     }
+    /// Left-aligned, in the display font (tooltip names).
+    pub fn heading(&self, s: &str, x: f32, y: f32, z: f32, c: Color) {
+        self.label(s, x, y, z, c, false, true, 1400.)
+    }
+    /// How wide `s` sets in the body font at size `z`.
+    pub fn width(&self, s: &str, z: f32) -> f32 {
+        let fs = (z * 1.5).round() as u16;
+        measure_text(s, Some(&self.body), fs, z / fs as f32).width
+    }
     pub fn fit(&self, s: &str, x: f32, y: f32, z: f32, c: Color, w: f32) {
         self.label(s, x, y, z, c, true, false, w)
     }
@@ -455,12 +464,20 @@ impl Ui {
             21.,
             a,
         );
-        let kit: Vec<String> = SPELLS[*h]
+        // the kit: each ability's painted icon, key and name
+        let names: Vec<String> = SPELLS[*h]
             .iter()
             .zip(["Q", "W", "E", "R"])
             .map(|(s, k)| format!("{k}  {}", s.0))
             .collect();
-        self.fit(&kit.join("      "), 720., 714., 17., SOFT, 1100.);
+        let widths: Vec<f32> = names.iter().map(|n| 36. + self.width(n, 17.)).collect();
+        let gap = 34.;
+        let mut x = 720. - (widths.iter().sum::<f32>() + gap * 3.) * 0.5;
+        for (slot, (name, w)) in names.iter().zip(&widths).enumerate() {
+            crate::hud::spell_icon(*h, slot, Rect::new(x, 697., 26., 26.));
+            self.text(name, x + 36., 717., 17., SOFT);
+            x += w + gap;
+        }
         if self.button(
             Rect::new(349., 738., 358., 62.),
             if *practice {

@@ -50,6 +50,26 @@ var _mm_creeps := PackedInt32Array()   # minimap: creeps and heroes to draw this
 var _mm_heroes := PackedInt32Array()
 var _t := 0.0
 var _vp := Vector2(1920, 1080)
+## Button feedback, each 1 at its start and falling to 0: an ability's ready flash (its
+## cooldown just ended), refused cast and press; the same for the active items (by
+## SimBridge.active_items() index); hover lift per ability and inventory slot (0..1).
+var _ready_t := [0.0, 0.0, 0.0, 0.0]
+var _fail_t := [0.0, 0.0, 0.0, 0.0]
+var _press_t := [0.0, 0.0, 0.0, 0.0]
+var _lift := [0.0, 0.0, 0.0, 0.0]
+var _cd_prev := [0.0, 0.0, 0.0, 0.0]
+var _item_ready_t := [0.0, 0.0, 0.0]
+var _item_fail_t := [0.0, 0.0, 0.0]
+var _item_press_t := [0.0, 0.0, 0.0]
+var _item_cd_prev := [0.0, 0.0, 0.0]
+var _inv_lift := [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+## The most seconds left (the shield: its strength) each effect on the player, and on the
+## inspected unit, has shown since it began: the base of its duration sweep.
+var _status_max := {}
+var _inspect_max := {}
+var _inspect_unit := -1
+## Left edge of the skill-point prompt drawn this frame (the status row stops short of it).
+var _prompt_left := INF
 
 func setup(b: Battle) -> void:
 	battle = b
@@ -57,6 +77,8 @@ func setup(b: Battle) -> void:
 	root = Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# icons are drawn well below their texture size: sample their mipmaps
+	root.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	root.draw.connect(_draw_all)
 	add_child(root)
 	portrait = Portrait.new()
@@ -92,7 +114,8 @@ func end_warm_text() -> void:
 ## Font size, font and outline of text that only shows in some moments (a hero dying, a
 ## unit inspected): drawn once while loading so no glyph is rasterised mid-fight.
 const WARM_FONTS := [[28, "display", 4], [19, "bold", 0], [17, "bold", 0], [15, "bold", 0],
-	[14, "body", 0], [13, "bold", 2], [12, "body", 0], [30, "display", 3]]
+	[14, "body", 0], [13, "bold", 2], [12, "body", 0], [30, "display", 3], [30, "display", 4],
+	[16, "bold", 0], [14, "bold", 0], [13, "bold", 0], [15, "body", 0], [17, "bold", 3]]
 
 func _warm_fonts() -> void:
 	var abc := "ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789 •·%+-/:!?'()"
@@ -108,6 +131,26 @@ func alert(s: String, at: Vector2) -> void:
 func flash_slot(i: int) -> void:
 	if i >= 0 and i < 4:
 		_flash[i] = 0.6
+
+## Ability `i` was refused (on cooldown, short of mana, silenced ...): its button flashes
+## red and shakes.
+func fail_slot(i: int) -> void:
+	if i >= 0 and i < 4:
+		_fail_t[i] = 1.0
+
+## Ability `i` went off: its button dips.
+func press_slot(i: int) -> void:
+	if i >= 0 and i < 4:
+		_press_t[i] = 1.0
+
+## Active item `j` (SimBridge.active_items() index) was refused, or went off.
+func fail_item(j: int) -> void:
+	if j >= 0 and j < 3:
+		_item_fail_t[j] = 1.0
+
+func press_item(j: int) -> void:
+	if j >= 0 and j < 3:
+		_item_press_t[j] = 1.0
 
 func show_shop(on: bool) -> void:
 	_shop = on
@@ -313,6 +356,33 @@ static func console_rect(vp: Vector2) -> Rect2:
 	var ch := 178.0
 	return Rect2(maxf(vp.x * 0.5 - cw * 0.5, 340.0), vp.y - ch - 8.0, cw, ch)
 
+## The ability buttons in the console: three ABILITY_SIZE px painted icons ABILITY_STEP
+## apart from (ABILITY_X, ABILITY_Y), then the ultimate, ULT_SIZE px in its ornate frame
+## with ULT_GAP more room for the frame's corner studs. Frames, pips and names sit round
+## these icon rects.
+const ABILITY_SIZE := 84.0
+const ULT_SIZE := 88.0
+const ABILITY_X := 518.0
+const ABILITY_Y := 22.0
+const ABILITY_STEP := 96.0
+const ULT_GAP := 6.0
+
+static func ability_rect(vp: Vector2, slot: int) -> Rect2:
+	var con := console_rect(vp)
+	var x := con.position.x + ABILITY_X + slot * ABILITY_STEP
+	if slot == 3:
+		var d := (ULT_SIZE - ABILITY_SIZE) * 0.5
+		return Rect2(x + ULT_GAP, con.position.y + ABILITY_Y - d, ULT_SIZE, ULT_SIZE)
+	return Rect2(x, con.position.y + ABILITY_Y, ABILITY_SIZE, ABILITY_SIZE)
+
+## The row of effect icons on the player, above the console over the health bar.
+const STATUS_SIZE := 34.0
+const STATUS_STEP := 40.0
+
+static func status_origin(vp: Vector2) -> Vector2:
+	var con := console_rect(vp)
+	return Vector2(con.position.x + 190.0, con.position.y - 46.0)
+
 ## Screen areas the HUD always covers during play (frames included): the top bar, the
 ## personal tally, the pause button, the minimap and the console.
 static func covered_rects(vp: Vector2) -> Array[Rect2]:
@@ -439,7 +509,70 @@ func _process(dt: float) -> void:
 	for p in _pings:
 		p[1] += dt
 	_pings = _pings.filter(func(p): return p[1] < 3.0)
+	_feedback(dt)
 	root.queue_redraw()
+
+## Ease the buttons' flashes, presses and hover lifts; start an ability's or an active
+## item's ready flash on the frame its cooldown ends; follow the effects on the player
+## for their duration sweeps.
+func _feedback(dt: float) -> void:
+	for k in 4:
+		_ready_t[k] = maxf(_ready_t[k] - dt * 1.8, 0.0)
+		_fail_t[k] = maxf(_fail_t[k] - dt * 2.4, 0.0)
+		_press_t[k] = maxf(_press_t[k] - dt * 6.0, 0.0)
+	for j in 3:
+		_item_ready_t[j] = maxf(_item_ready_t[j] - dt * 1.8, 0.0)
+		_item_fail_t[j] = maxf(_item_fail_t[j] - dt * 2.4, 0.0)
+		_item_press_t[j] = maxf(_item_press_t[j] - dt * 6.0, 0.0)
+	if battle == null or battle.stats.is_empty():
+		return
+	var st: Dictionary = battle.stats
+	var cd: PackedFloat32Array = st.get("cd", PackedFloat32Array())
+	var ranks: PackedInt32Array = st.get("ranks", PackedInt32Array())
+	var m := root.get_local_mouse_position()
+	for k in mini(4, mini(cd.size(), ranks.size())):
+		if _cd_prev[k] > 0.0 and cd[k] <= 0.0 and ranks[k] > 0:
+			_ready_t[k] = 1.0
+		_cd_prev[k] = cd[k]
+		var hot := (rects.get("ability%d" % k, Rect2()) as Rect2).has_point(m)
+		_lift[k] = move_toward(_lift[k], 1.0 if hot else 0.0, dt * 9.0)
+	var icd: PackedFloat32Array = st.get("item_cd", PackedFloat32Array())
+	for j in mini(3, icd.size()):
+		if _item_cd_prev[j] > 0.0 and icd[j] <= 0.0:
+			_item_ready_t[j] = 1.0
+		_item_cd_prev[j] = icd[j]
+	for s in 6:
+		var hot := (rects.get("inv%d" % s, Rect2()) as Rect2).has_point(m)
+		_inv_lift[s] = move_toward(_inv_lift[s], 1.0 if hot else 0.0, dt * 9.0)
+	_track_status(effects(st), _status_max)
+
+## The effects on the player for the effect row: hero_state()["status"] with Tharvok's
+## relics added, the Tide Ember (seconds before it fades) and a Deep Pearl's heal.
+static func effects(st: Dictionary) -> Dictionary:
+	var s: Dictionary = (st.get("status", {}) as Dictionary).duplicate()
+	if st.has("ember"):
+		s["ember"] = float(st["ember"])
+		s["pearl_t"] = float(st.get("pearl_heal", 0.0))
+	return s
+
+static var _relic_times := PackedFloat32Array()
+
+## SimBridge.relic_times() (Tide Ember life, its revive delay, a Deep Pearl's heal), once.
+static func relic_times() -> PackedFloat32Array:
+	if _relic_times.is_empty():
+		_relic_times = SimBridge.relic_times()
+	return _relic_times
+
+## Keep in `seen` the most each effect in `status` has shown since it began (a refresh
+## starts it again), and forget the ones that ended.
+static func _track_status(status: Dictionary, seen: Dictionary) -> void:
+	for row: Array in Icons.STATUS:
+		var key: String = row[0]
+		var v := float(status.get(key, 0.0))
+		if v <= 0.0:
+			seen.erase(key)
+		elif v > float(seen.get(key, 0.0)) + 0.05:
+			seen[key] = v
 
 var cpu_ms := 0.0
 
@@ -482,7 +615,7 @@ func _draw_hud() -> void:
 	_console(st)
 	Perf.add_since("hud/console", t)
 	t = Perf.start()
-	_status_chips(st)
+	_status_row(st)
 	_messages(st)
 	Perf.add_since("hud/messages", t)
 	if _shop:
@@ -718,10 +851,7 @@ func _minimap() -> void:
 			continue
 		var kind := int(cur[b + Defs.U_KIND])
 		if kind == Defs.K_TOWER or kind == Defs.K_CORE:
-			var p := _to_map(Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y]))
-			var s := 6.0 if kind == Defs.K_TOWER else 9.0
-			root.draw_rect(Rect2(p - Vector2(s, s), Vector2(s, s) * 2.0), Color(0, 0, 0, 0.85))
-			root.draw_rect(Rect2(p - Vector2(s - 1.5, s - 1.5), Vector2(s - 1.5, s - 1.5) * 2.0), Defs.TEAM[int(cur[b + Defs.U_TEAM])].darkened(0.15))
+			_mm_keep(_to_map(Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y])), int(cur[b + Defs.U_TEAM]) & 1, kind == Defs.K_CORE)
 		elif kind == Defs.K_MELEE or kind == Defs.K_RANGED or kind == Defs.K_NEUTRAL:
 			_mm_creeps.append(i)
 		elif kind == Defs.K_HERO:
@@ -736,15 +866,11 @@ func _minimap() -> void:
 		var b := i * st
 		var p := _to_map(Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y]))
 		root.draw_rect(Rect2(p - Vector2(2, 2), Vector2(4, 4)), Defs.TEAM[int(cur[b + Defs.U_TEAM])])
-	for i in _mm_heroes:
+	# heroes as portrait discs, the player's last so it stays on top
+	for k in range(_mm_heroes.size() - 1, -1, -1):
+		var i := _mm_heroes[k]
 		var b := i * st
-		var p := _to_map(Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y]))
-		var rad := 7.5 if i != 0 else 8.5
-		root.draw_circle(p, rad + 1.5, Color(0, 0, 0, 0.9))
-		root.draw_circle(p, rad, Defs.TEAM[int(cur[b + Defs.U_TEAM])])
-		root.draw_circle(p, rad * 0.5, Defs.ACCENT[int(cur[b + Defs.U_HERO]) % 10])
-		if i == 0:
-			root.draw_arc(p, rad + 2.5, 0, TAU, 24, Defs.GOLD, 2.0, true)
+		_mm_hero(_to_map(Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y])), int(cur[b + Defs.U_HERO]), int(cur[b + Defs.U_TEAM]) & 1, i == 0)
 	for pg in _pings:
 		var p := _to_map(pg[0])
 		var t: float = pg[1]
@@ -763,33 +889,82 @@ func _minimap() -> void:
 		pts.append(pts[0])
 		root.draw_polyline(pts, Color(1, 1, 1, 0.85), 1.5, true)
 
-## The jungle on the minimap: a small ochre mark at each camp (dim once Dawn knows it is
-## empty) and Tharvok's pit: his teal crest while he is up as far as Dawn knows, a dark
-## socket while he is down, both faded when nobody has looked into the pit lately.
+const MM_HERO_R := 11.0
+const DISC_N := 20
+static var _disc := PackedVector2Array()
+static var _disc_dir := PackedVector2Array()
+static var _disc_uv := PackedVector2Array()
+static var _white := PackedColorArray([Color.WHITE])
+
+## A hero on the minimap: its rendered face (Portrait.head) in a disc ringed in its team's
+## colour, gold for the player; a dot in the hero's colour until faces exist (headless).
+func _mm_hero(p: Vector2, h: int, team: int, me: bool) -> void:
+	var rad := MM_HERO_R + (1.0 if me else 0.0)
+	root.draw_circle(p + Vector2(0, 1.5), rad + 2.5, Color(0, 0, 0, 0.5))
+	root.draw_circle(p, rad + 2.0, Color(0, 0, 0, 0.92))
+	root.draw_circle(p, rad + 0.5, Defs.GOLD if me else Defs.TEAM[team].lightened(0.1))
+	var inner := rad - 1.6
+	root.draw_circle(p, inner, Defs.TEAM_DEEP[team].darkened(0.35))
+	var tex := Portrait.head(posmod(h, 10), team)
+	if tex == null:
+		root.draw_circle(p, inner * 0.55, Defs.ACCENT[posmod(h, 10)])
+		return
+	if _disc_dir.is_empty():
+		_disc.resize(DISC_N)
+		for k in DISC_N:
+			var a := TAU * k / DISC_N
+			_disc_dir.append(Vector2(cos(a), sin(a)))
+			# the face sits in the middle of the 132 x 100 head render, a little high
+			_disc_uv.append(Vector2(0.5 + cos(a) * 0.33, 0.44 + sin(a) * 0.43))
+	for k in DISC_N:
+		_disc[k] = p + _disc_dir[k] * inner
+	root.draw_polygon(_disc, _white, _disc_uv, tex)
+
+## A tower (or, larger, a core) on the minimap: a crenellated keep in its team's colour.
+func _mm_keep(p: Vector2, team: int, core: bool) -> void:
+	var col: Color = Defs.TEAM[team]
+	var w := 13.0 if core else 9.0
+	var h := 10.0 if core else 8.0
+	var merlons := 4 if core else 3
+	var mw := (w - (merlons - 1)) / merlons
+	var top := p.y - h * 0.5
+	root.draw_rect(Rect2(p.x - w * 0.5 - 1.5, top - 4.5, w + 3.0, h + 6.0), Color(0, 0, 0, 0.9))
+	root.draw_rect(Rect2(p.x - w * 0.5, top, w, h), col.darkened(0.12))
+	root.draw_rect(Rect2(p.x - w * 0.5, top, w, 1.5), col.lightened(0.35))
+	for k in merlons:
+		root.draw_rect(Rect2(p.x - w * 0.5 + k * (mw + 1.0), top - 3.0, mw, 3.0), col.lightened(0.12))
+	if core:
+		root.draw_rect(Rect2(p.x - 1.5, p.y + 0.5, 3.0, h * 0.5 - 0.5), Color(0, 0, 0, 0.75))
+
+## The jungle on the minimap: each camp's emblem, its creature in a ring of the jungle's
+## ochre (gold for the elder camps), sized by the camp, greyed once Dawn knows it is
+## empty; and Tharvok's on his pit, bright while he is up as far as Dawn knows, greyed
+## and crossed while he is down, both faded when nobody has looked into the pit lately.
+const MM_CAMP_R: Array[float] = [5.5, 6.0, 7.0, 8.0]
+const MM_PIT_R := 8.5
+
 func _mm_jungle() -> void:
 	var j: Dictionary = battle.jungle
 	if j.is_empty():
 		return
 	var camps: PackedFloat32Array = j["camps"]
-	var ochre := Defs.TEAM[Defs.NEUTRAL]
 	for b in range(0, camps.size(), 5):
-		var p := _to_map(Vector2(camps[b], camps[b + 1]))
-		var up := camps[b + 4] > 0.5
-		var s := 3.5 if int(camps[b + 2]) < 3 else 4.5
-		var tri := PackedVector2Array([p + Vector2(0, -s - 1.0), p + Vector2(s, s * 0.7), p + Vector2(-s, s * 0.7)])
-		root.draw_colored_polygon(tri, Color(0, 0, 0, 0.7 if up else 0.4))
-		root.draw_polyline(PackedVector2Array([tri[0], tri[1], tri[2], tri[0]]), Color(ochre, 0.95 if up else 0.35), 1.5, true)
+		var kind := clampi(int(camps[b + 2]), 0, Icons.CAMP_EMBLEMS - 1)
+		Icons.draw_emblem(root, _to_map(Vector2(camps[b], camps[b + 1])), MM_CAMP_R[kind], kind,
+			camp_ring(kind), camps[b + 4] <= 0.5)
 	var pit := _to_map(j["pit"])
 	var fresh: bool = j["boss_visible"] or battle.bridge.time() - float(j["boss_seen"]) < 30.0
 	var a := 1.0 if fresh else 0.55
-	root.draw_circle(pit, 8.5, Color(0, 0, 0, 0.85 * a))
-	if bool(j["boss_up"]):
-		root.draw_circle(pit, 6.5, Color(Defs.BOSS_C, a))
-		root.draw_circle(pit, 2.5, Color(0.02, 0.08, 0.1, a))
-	else:
-		root.draw_arc(pit, 6.0, 0, TAU, 20, Color(Defs.BOSS_C.darkened(0.45), a), 1.5, true)
-		root.draw_line(pit + Vector2(-3, -3), pit + Vector2(3, 3), Color(Defs.SOFT, a * 0.8), 1.5, true)
-		root.draw_line(pit + Vector2(3, -3), pit + Vector2(-3, 3), Color(Defs.SOFT, a * 0.8), 1.5, true)
+	var up := bool(j["boss_up"])
+	Icons.draw_emblem(root, pit, MM_PIT_R, Icons.BOSS_EMBLEM, Defs.BOSS_C, not up, a)
+	if not up:
+		var k := MM_PIT_R * 0.5
+		root.draw_line(pit + Vector2(-k, -k), pit + Vector2(k, k), Color(Defs.SOFT, a * 0.85), 1.5, true)
+		root.draw_line(pit + Vector2(k, -k), pit + Vector2(-k, k), Color(Defs.SOFT, a * 0.85), 1.5, true)
+
+## A camp emblem's ring: the jungle's ochre, gold round the elder camps.
+static func camp_ring(kind: int) -> Color:
+	return Defs.GOLD if kind >= 3 else Defs.TEAM[Defs.NEUTRAL]
 
 ## The Gloamwell on the minimap: a gem at its spot while it stands, with the claim Dawn
 ## sees building as an arc around it, and a faint ring in the seconds before it rises.
@@ -873,9 +1048,25 @@ func _inspect() -> void:
 		var cx := r.position.x + 14 + k * cw
 		Ui.text(root, cells[k][0], Vector2(cx, r.position.y + 106), 12, Color(Defs.SOFT, 0.85))
 		Ui.text(root, cells[k][1], Vector2(cx, r.position.y + 128), 17, Defs.LIGHT, Ui.bold())
+	# the effects on it as small icons with their sweeps, then what holds it in words
+	if i != _inspect_unit:
+		_inspect_unit = i
+		_inspect_max.clear()
+	var status: Dictionary = u.get("status", {})
+	_track_status(status, _inspect_max)
+	var ix := r.position.x + 14.0
+	var shown := 0
+	for row: Array in Icons.STATUS:
+		var v := float(status.get(row[0], 0.0))
+		if v <= 0.0 or hp <= 0.0 or shown >= 5:
+			continue
+		_status_icon(Rect2(ix, r.end.y - 31, 22, 22), row, v, _inspect_max, false)
+		ix += 27.0
+		shown += 1
 	var state := _unit_state(u, kind, hp)
 	if state[0] != "":
-		Ui.fit(root, state[0], r.get_center().x, r.end.y - 16, 14, state[1], r.size.x - 24)
+		var x0 := ix + 4.0 if shown > 0 else r.position.x + 12.0
+		Ui.fit(root, state[0], (x0 + r.end.x - 12.0) * 0.5, r.end.y - 16, 14, state[1], r.end.x - 12.0 - x0)
 
 ## Name and subtitle for the inspect panel.
 func _unit_title(u: Dictionary, kind: int, team: int, mine: bool) -> Array:
@@ -987,7 +1178,7 @@ func _console(st: Dictionary) -> void:
 	var xr := Rect2(x1, y0 + 115, 310, 6)
 	Ui.bar(root, xr, xp_frac, Defs.GOLD)
 	_stat_grid(st, x1, y0 + 142)
-	_abilities(st, x0 + 530, y0 + 22)
+	_abilities(st)
 	_items(st, x0 + cw - 222, y0 + 16)
 	var m := root.get_local_mouse_position()
 	if xr.grow_individual(0, 6, 0, 4).has_point(m) or m.distance_to(bc) < 24.0:
@@ -1001,7 +1192,7 @@ func _console(st: Dictionary) -> void:
 func _stat_grid(st: Dictionary, x: float, y: float) -> void:
 	var cells := stat_cells(st)
 	for k in 8:
-		var cx := x + (k % 4) * 84.0
+		var cx := x + (k % 4) * 80.0
 		var cy := y + (k / 4) * 24.0
 		Ui.text(root, cells[k][0], Vector2(cx, cy), 12, Color(Defs.SOFT, 0.8))
 		Ui.text(root, cells[k][1], Vector2(cx + 33, cy), 15, cells[k][2], Ui.bold())
@@ -1064,6 +1255,7 @@ static func ability_tip(n: Dictionary) -> Dictionary:
 			rows.append(["Reach", "%d" % roundi(float(n["range"])), "", "60° cone"])
 	if radius > 0.0 and (aim == "point" or aim == "self" or (aim == "dash" and radius > 60.0)):
 		rows.append(["Area", "%d" % roundi(radius), "", "radius"])
+	var lead := rows.size()
 	for st in n["stats"]:
 		var now := float(st[2])
 		var nxt := float(st[3])
@@ -1087,123 +1279,295 @@ static func ability_tip(n: Dictionary) -> Dictionary:
 			if fav_next == fav_now:
 				fav_next = ""
 			rows.append(["   with Favor", fav_now, fav_next, "+%d%%, %d s left" % [roundi(float(n["favor_damage"]) * 100.0), ceili(favor)]])
-	return {"head": head, "rows": rows}
+	return {"head": head, "rows": rows, "lead": lead}
 
-## The player's active effects as chips above the console, and the channel bar (the 2D
-## client's hud.rs status_chips).
-func _status_chips(st: Dictionary) -> void:
+## The effects on the player as a row of icons above the health bar (debuffs first): the
+## painting of the ability behind it or its glyph, a sweep for the time gone, a
+## green-gold (buff) or red (debuff) border and the seconds left (a shield: its strength);
+## hovering one names it. Then the channel bar (the 2D client's src/hud/buttons.rs status_icons).
+func _status_row(st: Dictionary) -> void:
 	if float(st["hp"]) <= 0.0 or not st.has("status"):
 		return
-	var s: Dictionary = st["status"]
-	var chips: Array = []
-	var add := func(on: bool, text: String, c: Color) -> void:
-		if on:
-			chips.append([text, c])
-	add.call(s["stun"] > 0.0, "Stunned %.1f" % s["stun"], Defs.STUN_C)
-	add.call(s["silence"] > 0.0, "Silenced %.1f" % s["silence"], Defs.SILENCE_C)
-	add.call(s["root"] > 0.0, "Rooted %.1f" % s["root"], Defs.ROOT_C)
-	add.call(s["slow"] > 0.0, "Slowed %d%%" % roundi(s["slow_pct"] * 100.0), Defs.SLOW_C)
-	add.call(s["dot"] > 0.0, "Poisoned %.1f" % s["dot"], Defs.POISON_C)
-	add.call(s["mark"] > 0.0, "Bound %.1f" % s["mark"], Defs.BLOOD_C)
-	add.call(s["shield"] > 0.0, "Shield %d" % roundi(s["shield"]), Color8(140, 200, 255))
-	add.call(s["haste"] > 0.0, "Haste %.1f" % s["haste"], Defs.GOLD)
-	add.call(s["armor_t"] > 0.0, "Armour +%d" % roundi(s["armor"]), Defs.STONE_C)
-	add.call(s["invis"] > 0.0, "Hidden %.1f" % s["invis"], Defs.SILENCE_C)
-	add.call(s["venom"] > 0.0, "Venom %.1f" % s["venom"], Defs.POISON_C)
-	add.call(s["frenzy"] > 0.0, "Frenzy %.1f" % s["frenzy"], Defs.BLOOD_C)
-	add.call(s["rage"] > 0.0, "Red Tempest %.1f" % s["rage"], Defs.BLOOD_C)
-	add.call(s["spin"] > 0.0, "Whirlwind %.1f" % s["spin"], Defs.LIGHT)
-	var con: Rect2 = rects.get("console", Rect2(340, _vp.y - 186, 1140, 178))
-	for k in mini(chips.size(), 8):
-		var r := Rect2(con.position.x + 190 + (k % 4) * 118, con.position.y - 36 - (k / 4) * 32, 112, 27)
-		var c: Color = chips[k][1]
-		Ui.panel(root, r, Color(Defs.INK, 0.94), Color(c, 0.8), 4, 1, false)
-		Ui.fit(root, chips[k][0], r.get_center().x, r.end.y - 8, 15, c, 104)
+	var s: Dictionary = effects(st)
+	var o := status_origin(_vp)
+	var limit := minf(_prompt_left - 10.0, ability_rect(_vp, 3).end.x)
+	var m := root.get_local_mouse_position()
+	var x := o.x
+	var hover: Array = []
+	for buffs in [false, true]:
+		for row: Array in Icons.STATUS:
+			var v := float(s.get(row[0], 0.0))
+			if v <= 0.0 or bool(row[2]) != buffs or x + STATUS_SIZE > limit:
+				continue
+			var r := Rect2(x, o.y, STATUS_SIZE, STATUS_SIZE)
+			_status_icon(r, row, v, _status_max, true)
+			if r.has_point(m):
+				hover = [row, v, r]
+			x += STATUS_STEP
+	if not hover.is_empty():
+		_tooltip = status_tooltip(hover[0], hover[1], s, hover[2], _vp)
 	if s["channel"] > 0.0:
 		var hero: int = battle.hero
+		var con := console_rect(_vp)
 		var sname: String = battle.spells[clampi(int(s["channel_slot"]), 0, 3)][0]
 		var cr := Rect2(_vp.x * 0.5 - 150, con.position.y - 120, 300, 44)
 		Ui.panel(root, cr, Color(Defs.INK, 0.94), Defs.ACCENT[hero % 10], 4, 1, false)
 		Ui.mid(root, "Channelling %s" % sname, cr.get_center().x, cr.position.y + 22, 17, Defs.LIGHT, Ui.bold())
 		Ui.bar(root, Rect2(cr.position.x + 16, cr.end.y - 13, cr.size.x - 32, 6), clampf(s["channel"] / 3.05, 0.0, 1.0), Defs.ACCENT[hero % 10])
 
-func _abilities(st: Dictionary, x: float, y: float) -> void:
-	var hero: int = battle.hero
-	var cd: PackedFloat32Array = st["cd"]
-	var ranks: PackedInt32Array = st["ranks"]
-	var learn: PackedInt32Array = st["can_learn"]
-	var points := int(st["points"])
-	var totals: PackedFloat32Array = st.get("cd_total", PackedFloat32Array())
+## One effect icon in r: `row` from Icons.STATUS, `v` left of it (seconds; a shield's
+## strength), its sweep against the most `seen` holds for it, and with `caption` the
+## seconds (or strength) in its corner.
+func _status_icon(r: Rect2, row: Array, v: float, seen: Dictionary, caption: bool) -> void:
+	var key: String = row[0]
+	var edge: Color = Icons.BUFF_EDGE if row[2] else Icons.DEBUFF_EDGE
+	root.draw_rect(r.grow(2.0), Color(0, 0, 0, 0.92))
+	Icons.draw_status(root, r, key)
+	var full := maxf(float(seen.get(key, v)), v)
+	Icons.draw_sweep(root, r, clampf(1.0 - v / maxf(full, 0.01), 0.0, 1.0), Color(0, 0, 0, 0.6), true)
+	root.draw_rect(r.grow(-0.75), edge, false, 1.5 if r.size.x < 30.0 else 2.0)
+	root.draw_rect(r.grow(-2.5), Color(0, 0, 0, 0.45), false, 1.0)
+	if caption:
+		var t := "%d" % ceili(v)
+		if key == "shield":
+			t = "%d" % roundi(v)
+		elif v >= 60.0:
+			t = "%dm" % ceili(v / 60.0)
+		Ui.right(root, t, r.end.x - 2, r.end.y - 3, 13, Color.WHITE, Ui.bold(), 2)
+
+## What an effect icon says on hover: its name, buff or debuff, and how long it has left
+## (a shield: what it still absorbs; Granite Skin: the armour it gives).
+static func status_tooltip(row: Array, v: float, status: Dictionary, at: Rect2, vp: Vector2) -> Tooltip:
+	var layout := Tooltip.new()
+	layout.set_icon("status", 40.0, 0, 0, row[0])
+	layout.line(row[1], 20, row[3] if row[2] else Icons.DEBUFF_EDGE.lightened(0.25), Ui.display())
+	var what := "Buff" if row[2] else "Debuff"
+	match String(row[0]):
+		"shield":
+			what += "    •    absorbs %d" % roundi(v)
+		"armor_t":
+			what += "    •    +%d armour    •    %s left" % [roundi(float(status.get("armor", 0.0))), secs(snappedf(v, 0.1))]
+		"slow":
+			what += "    •    %d%% slower    •    %s left" % [roundi(float(status.get("slow_pct", 0.0)) * 100.0), secs(snappedf(v, 0.1))]
+		"ember":
+			what += "    •    fades in %d:%02d" % [int(v) / 60, int(v) % 60]
+		_:
+			what += "    •    %s left" % secs(snappedf(v, 0.1))
+	layout.line(what, 15, Defs.SOFT)
+	layout.end_header()
+	var times := relic_times()
+	match String(row[0]):
+		"ember":
+			layout.line("When you fall, you rise where you fell %s later" % secs(times[1]), 15, Defs.LIGHT)
+		"pearl_t":
+			layout.line("Healing to full health and mana; any blow breaks it", 15, Defs.LIGHT)
+	layout.place(Vector2(at.get_center().x, at.position.y - 12.0), vp)
+	return layout
+
+## The four ability buttons, the skill-point prompt and the hovered ability's tooltip.
+func _abilities(st: Dictionary) -> void:
 	var m := root.get_local_mouse_position()
 	var hover := -1
 	for i in 4:
-		var r := Rect2(x + i * 98, y, 84, 84)
+		var r := ability_rect(_vp, i)
 		rects["ability%d" % i] = r
-		var spell: Array = battle.spells[i]
-		var rank := ranks[i]
-		var mana_ok := float(st["mana"]) >= float(spell[2])
-		var ready := rank > 0 and cd[i] <= 0.0 and mana_ok
-		root.draw_rect(r.grow(3), Color(0, 0, 0, 0.9))
-		Ui.spell_icon(root, r, hero, i, rank > 0)
-		if rank > 0 and cd[i] > 0.0:
-			var total: float = totals[i] if i < totals.size() else float(spell[3])
-			Ui.sweep(root, r, clampf(cd[i] / maxf(total, 0.1), 0.0, 1.0))
-			Ui.mid(root, ("%.1f" if cd[i] < 10.0 else "%d") % cd[i], r.get_center().x, r.get_center().y + 12, 30, Color.WHITE, Ui.display(), 4)
-		elif rank > 0 and not mana_ok:
-			root.draw_rect(r, Color(0.1, 0.2, 0.6, 0.45))
-		elif rank == 0:
-			root.draw_rect(r, Color(0, 0, 0, 0.45))
-			var need := SimBridge.rank_level(i, 0)
-			var label := "Learn" if learn[i] else ("Lv %d" % need if int(st["level"]) < need else "")
-			Ui.mid(root, label, r.get_center().x, r.get_center().y + 7, 17, Defs.GOLD if learn[i] else Defs.SOFT, Ui.bold(), 3)
-		var border := Defs.GOLD if ready else Color(Defs.SOFT, 0.5)
-		if battle.aim_slot == i:
-			border = Color.WHITE
-		root.draw_rect(r, border, false, 2.0)
-		if _flash[i] > 0.0:
-			root.draw_rect(r.grow(_flash[i] * 10.0), Color(Defs.GOLD, _flash[i]), false, 3.0)
-		# hotkey tab and mana cost
-		root.draw_rect(Rect2(r.position, Vector2(22, 22)), Color(0, 0, 0, 0.75))
-		Ui.mid(root, SLOT_NAMES[i], r.position.x + 11, r.position.y + 17, 15, Defs.LIGHT, Ui.bold())
-		if float(spell[2]) > 0.0:
-			Ui.right(root, "%d" % float(spell[2]), r.end.x - 4, r.end.y - 5, 14, Color8(140, 190, 255), Ui.bold(), 3)
-		# rank pips
-		var mx := SimBridge.max_rank(i)
-		for k in mx:
-			var pw := 84.0 / mx - 4.0
-			var pr := Rect2(r.position.x + k * (pw + 4.0) + 2.0, r.end.y + 6, pw, 6)
-			root.draw_rect(pr, Defs.ACCENT[hero] if k < rank else Color(0.03, 0.05, 0.07))
-			if k >= rank:
-				root.draw_rect(pr, Color(Defs.SOFT, 0.5), false, 1.0)
-		Ui.fit(root, String(spell[0]), r.get_center().x, r.end.y + 32, 14, Defs.LIGHT if rank > 0 else Defs.SOFT, 96)
-		if learn[i]:
-			var b := Rect2(r.end.x - 20, r.position.y - 16, 32, 32)
-			rects["learn%d" % i] = b
-			var pulse := 0.75 + 0.25 * sin(_t * 5.0)
-			root.draw_circle(b.get_center(), 15, Color(0, 0, 0, 0.8))
-			root.draw_circle(b.get_center(), 13, Color(Defs.GOLD, pulse))
-			Ui.mid(root, "+", b.get_center().x, b.get_center().y + 9, 26, Defs.INK, Ui.bold())
+		_ability_button(st, i, r)
 		if r.has_point(m):
 			hover = i
-	if points > 0:
-		var s := "%d skill point%s    •    Ctrl + Q W E R or click +" % [points, "s" if points > 1 else ""]
-		var w := Ui.width_of(s, 16) + 40
-		var pr := Rect2(x + 190 - w * 0.5, y - 62, w, 30)
-		Ui.panel(root, pr, Defs.INK, Color(Defs.GOLD, 0.6), 4, 1)
-		Ui.mid(root, s, pr.get_center().x, pr.end.y - 9, 16, Defs.GOLD)
+	_skill_prompt(st)
 	if hover >= 0:
-		_tooltip = spell_tooltip(battle.bridge.ability_numbers(hover), hover, _vp)
+		_tooltip = spell_tooltip(battle.bridge.ability_numbers(hover), hover, _vp, battle.hero)
+
+## One ability button on icon rect `base`: the painting, greyed until learned and cast in
+## blue while short of mana, under the cooldown sweep and its seconds; the hotkey and a
+## mana badge (bright blue when short) on it, the gold frame round it (ornate for the
+## ultimate), rank pips and the name under it. Hovering lifts and lights it, pressing dips
+## it; it flashes and rings when its cooldown ends, flashes red and shakes when a cast is
+## refused, and a gold "+" bounces on its corner while a skill point can go into it.
+func _ability_button(st: Dictionary, i: int, base: Rect2) -> void:
+	var hero: int = battle.hero
+	var spell: Array = battle.spells[i]
+	var cd: float = (st["cd"] as PackedFloat32Array)[i]
+	var rank: int = (st["ranks"] as PackedInt32Array)[i]
+	var learnable: bool = (st["can_learn"] as PackedInt32Array)[i] != 0
+	var totals: PackedFloat32Array = st.get("cd_total", PackedFloat32Array())
+	var cost := float(spell[2])
+	var learned := rank > 0
+	var mana_ok := float(st["mana"]) >= cost
+	var ready := learned and cd <= 0.0 and mana_ok
+	var aiming := battle.aim_slot == i
+	var press := maxf(_press_t[i], 1.0 if aiming else 0.0)
+	var lift: float = _lift[i] * (1.0 - press)
+	var fail: float = _fail_t[i]
+	var r := base.grow(-base.size.x * 0.03 * press)
+	r.position.y += 2.0 * press - 3.0 * lift
+	if fail > 0.0:
+		r.position.x += sin(fail * 40.0) * 3.0 * fail
+	var c := r.get_center()
+	if lift > 0.01 or aiming:
+		Icons.draw_glow(root, r, Color(Defs.LIGHT if aiming else Defs.GOLD, 0.45 if aiming else 0.3 * lift), 1.14)
+	root.draw_rect(r.grow(1.0), Color(0, 0, 0, 0.92))
+	var mod := Color.WHITE
+	if not learned:
+		mod = Color(0.6, 0.6, 0.64)
+	elif not mana_ok:
+		mod = Color(0.56, 0.7, 1.0)
+	Icons.draw_spell(root, r, hero, i, not learned or not mana_ok, mod)
+	var cooling := learned and cd > 0.0
+	if cooling:
+		var total: float = totals[i] if i < totals.size() else float(spell[3])
+		Icons.draw_sweep(root, r, clampf(cd / maxf(total, 0.1), 0.0, 1.0))
+	elif not learned:
+		root.draw_rect(r, Color(0, 0, 0, 0.32))
+	var rt: float = _ready_t[i]
+	if rt > 0.0:
+		root.draw_rect(r, Color(1, 0.96, 0.82, 0.55 * rt * rt))
+	if fail > 0.0:
+		root.draw_rect(r, Color(FAIL_C, 0.5 * fail))
+	var fm := Color.WHITE if ready else (Color(0.8, 0.8, 0.82) if learned else Color(0.56, 0.56, 0.6))
+	if lift > 0.01 or aiming:
+		fm = fm.lerp(Color(1.3, 1.24, 1.12), 1.0 if aiming else lift)
+	Icons.draw_frame(root, r, i == 3, fm)
+	# hotkey cap, top left
+	var key := Rect2(r.position + Vector2(3, 3), Vector2(20, 20))
+	root.draw_rect(key, Color(0.02, 0.03, 0.04, 0.84))
+	root.draw_rect(key, Color(Defs.GOLD, 0.4), false, 1.0)
+	Ui.mid(root, SLOT_NAMES[i], key.get_center().x, key.end.y - 5, 14, Defs.LIGHT, Ui.bold())
+	# mana cost badge, bottom right
+	if cost > 0.0:
+		var t := "%d" % roundi(cost)
+		var w := Ui.width_of(t, 13, Ui.bold()) + 10.0
+		var mb := Rect2(r.end.x - w - 3, r.end.y - 19, w, 16)
+		var pulse := 0.0 if mana_ok else 0.5 + 0.5 * sin(_t * 6.0)
+		root.draw_rect(mb, Color8(14, 32, 80, 232) if mana_ok else Color8(30, 78, 200, 245).lightened(0.15 * pulse))
+		root.draw_rect(mb, Color(MANA_C, 0.5 if mana_ok else 1.0), false, 1.0)
+		Ui.mid(root, t, mb.get_center().x, mb.end.y - 3.5, 13, Color8(168, 204, 255) if mana_ok else Color.WHITE, Ui.bold())
+	if cooling:
+		var s := ("%.1f" % cd) if cd < 1.0 else ("%d" % ceili(cd))
+		Ui.mid(root, s, c.x, c.y + 11, 30, Color.WHITE, Ui.display(), 4)
+	elif not learned:
+		var need := SimBridge.rank_level(i, 0)
+		var label := "Learn" if learnable else ("Lv %d" % need if int(st["level"]) < need else "")
+		Ui.mid(root, label, c.x, c.y + 7, 17, Defs.GOLD if learnable else Defs.SOFT, Ui.bold(), 3)
+	if rt > 0.0:
+		Icons.draw_ring(root, r, Color(Defs.GOLD.lightened(0.25), rt), 1.0 + (1.0 - rt) * 0.4)
+	if _flash[i] > 0.0:
+		var f: float = _flash[i] / 0.6
+		Icons.draw_ring(root, r, Color(Defs.GOLD, f), 1.0 + (1.0 - f) * 0.5)
+	if fail > 0.0:
+		Icons.draw_ring(root, r, Color(FAIL_C, fail), 1.05)
+	_rank_pips(i, rank, base)
+	var con := console_rect(_vp)
+	Ui.fit(root, String(spell[0]), base.get_center().x, con.position.y + ABILITY_Y + ABILITY_SIZE + 37, 14, Defs.LIGHT if learned else Defs.SOFT, 96)
+	if learnable:
+		_learn_button(i, base)
+
+## Ability `i`'s ranks under its button: a gold diamond per rank learned, a dark one per
+## rank to come (inset on the ultimate, clear of its frame's corner studs).
+func _rank_pips(i: int, rank: int, base: Rect2) -> void:
+	var mx := SimBridge.max_rank(i)
+	var inset := 12.0 if i == 3 else 6.0
+	var step := (base.size.x - inset * 2.0) / maxf(mx, 1)
+	var y := console_rect(_vp).position.y + ABILITY_Y + ABILITY_SIZE + 17.0
+	var k := 4.5
+	for j in mx:
+		var p := Vector2(base.position.x + inset + (j + 0.5) * step, y)
+		root.draw_colored_polygon(PackedVector2Array([p + Vector2(0, -k - 1.5), p + Vector2(k + 1.5, 0), p + Vector2(0, k + 1.5), p + Vector2(-k - 1.5, 0)]), Color(0, 0, 0, 0.9))
+		var on := j < rank
+		root.draw_colored_polygon(PackedVector2Array([p + Vector2(0, -k), p + Vector2(k, 0), p + Vector2(0, k), p + Vector2(-k, 0)]),
+			Defs.GOLD if on else Color(0.07, 0.09, 0.12))
+		if on:
+			root.draw_colored_polygon(PackedVector2Array([p + Vector2(0, -k), p + Vector2(k, 0), p, p + Vector2(-k, 0)]), Defs.GOLD.lightened(0.35))
+		else:
+			root.draw_polyline(PackedVector2Array([p + Vector2(0, -k), p + Vector2(k, 0), p + Vector2(0, k), p + Vector2(-k, 0), p + Vector2(0, -k)]), Color(Defs.SOFT, 0.45), 1.0, true)
+
+## The gold "+" on ability `i`'s top right corner while a skill point can go into it,
+## bouncing gently; its click area (rects "learn<i>") stays put.
+func _learn_button(i: int, base: Rect2) -> void:
+	rects["learn%d" % i] = Rect2(base.end.x - 20, base.position.y - 16, 32, 32)
+	var bounce := absf(sin(_t * 3.2 + i * 0.6)) * 5.0
+	var c := Vector2(base.end.x - 4, base.position.y - bounce)
+	var hot := (rects["learn%d" % i] as Rect2).has_point(root.get_local_mouse_position())
+	root.draw_circle(c + Vector2(0, 2.5 + bounce * 0.4), 15.5, Color(0, 0, 0, 0.45))
+	root.draw_circle(c, 15.5, Color(0.12, 0.08, 0.02))
+	root.draw_circle(c, 14.0, Defs.GOLD_DEEP)
+	root.draw_circle(c + Vector2(0, -0.8), 12.4, Defs.GOLD.lightened(0.18 if hot else 0.0))
+	root.draw_circle(c + Vector2(-3.5, -5.0), 5.0, Color(1, 1, 1, 0.32))
+	Ui.mid(root, "+", c.x, c.y + 9, 26, Defs.INK, Ui.bold())
+
+## Unspent skill points: a strip over the abilities naming them, with the icons of the
+## abilities a point can go into.
+func _skill_prompt(st: Dictionary) -> void:
+	_prompt_left = INF
+	var points := int(st["points"])
+	if points <= 0:
+		return
+	var learn: PackedInt32Array = st["can_learn"]
+	var s := "%d skill point%s" % [points, "s" if points > 1 else ""]
+	var hint := "Ctrl + key or click +"
+	var n := 0
+	for i in 4:
+		if learn[i]:
+			n += 1
+	var sw := Ui.width_of(s, 17, Ui.bold())
+	var w := sw + Ui.width_of(hint, 15) + n * 31.0 + 48.0
+	var cx := (ability_rect(_vp, 0).position.x + ability_rect(_vp, 3).end.x) * 0.5
+	var y := status_origin(_vp).y
+	var pr := Rect2(cx - w * 0.5, y, w, STATUS_SIZE)
+	_prompt_left = pr.position.x
+	Ui.panel(root, pr, Color(Defs.INK, 0.95), Color(Defs.GOLD, 0.8), 4, 1)
+	var x := pr.position.x + 14.0
+	Ui.text(root, s, Vector2(x, pr.position.y + 23), 17, Defs.GOLD, Ui.bold())
+	x += sw + 10.0
+	for i in 4:
+		if learn[i]:
+			var ic := Rect2(x, pr.position.y + 5, 24, 24)
+			root.draw_rect(ic.grow(1.5), Color(0, 0, 0, 0.9))
+			Icons.draw_spell(root, ic, battle.hero, i)
+			root.draw_rect(ic, Defs.GOLD, false, 1.0)
+			x += 31.0
+	Ui.text(root, hint, Vector2(x + 4.0, pr.position.y + 23), 15, Defs.SOFT)
 
 ## One layout for drawing and for the font/overlap probe. Runs use the same baseline
-## coordinates as Ui.text. The content determines both dimensions of the frame.
+## coordinates as Ui.text. The content determines both dimensions of the frame. An icon
+## (set_icon) sits at the top left with the header's lines beside it; end_header() goes
+## on below it. Marks are small drawn glyphs beside numbers (mana, cooldown, range).
 class Tooltip:
 	const PAD := Vector2(18, 14)
+	const ICON_GAP := 14.0
 	var panel := Rect2()
 	var runs: Array[Dictionary] = []
+	var marks: Array[Dictionary] = []
 	var y := 0.0
+	## Where lines start: right of the icon in the header, else the left edge.
+	var x0 := 0.0
+	## The header icon, relative to the panel (zero size: none), what it shows ("spell":
+	## hero icon_a's slot icon_b, "item": shop index icon_a, "status" and "relic":
+	## icon_key) and the colour of its rim.
+	var icon := Rect2()
+	var icon_kind := ""
+	var icon_a := 0
+	var icon_b := 0
+	var icon_key := ""
+	var icon_edge := Defs.GOLD
+
+	func set_icon(kind: String, size: float, a := 0, b := 0, key := "") -> void:
+		icon = Rect2(PAD, Vector2(size, size))
+		icon_kind = kind
+		icon_a = a
+		icon_b = b
+		icon_key = key
+		x0 = size + ICON_GAP
+		panel.size = panel.size.max(icon.end + PAD)
+
+	## Below the icon from here on, lines starting at the left edge again.
+	func end_header() -> void:
+		if icon.size.x > 0.0:
+			y = maxf(y, icon.end.y - PAD.y + 8.0)
+		x0 = 0.0
 
 	func put(s: String, size: int, color: Color, font: Font, x := 0.0) -> void:
-		var pos := PAD + Vector2(x, y + font.get_ascent(size))
+		var pos := PAD + Vector2(x0 + x, y + font.get_ascent(size))
 		runs.append({"text": s, "pos": pos, "size": size, "color": color, "font": font})
 		panel.size.x = maxf(panel.size.x, pos.x + Ui.width_of(s, size, font) + PAD.x)
 		panel.size.y = maxf(panel.size.y, pos.y + font.get_descent(size) + PAD.y)
@@ -1226,6 +1590,27 @@ class Tooltip:
 		if not part.is_empty():
 			line(part, size, Defs.LIGHT)
 
+	## A glyph the height of a capital of `size` at x on the current line; its width.
+	func mark(kind: String, x: float, size: int, color: Color) -> float:
+		var f := Ui.bold()
+		var h := roundf(f.get_ascent(size) * 0.9)
+		var pos := PAD + Vector2(x0 + x, y + f.get_ascent(size) - h + 1.0)
+		marks.append({"kind": kind, "rect": Rect2(pos, Vector2(h, h)), "color": color})
+		panel.size.x = maxf(panel.size.x, pos.x + h + PAD.x)
+		panel.size.y = maxf(panel.size.y, pos.y + h + PAD.y)
+		return h
+
+	## A glyph and its value at x on the current line; where the next one goes.
+	func stat(x: float, kind: String, value: String, color: Color) -> float:
+		var w := mark(kind, x, 16, color) + 6.0
+		put(value, 16, color, Ui.bold(), x + w)
+		return x + w + Ui.width_of(value, 16, Ui.bold()) + 22.0
+
+	## A soft remark right after the last value on the line; where the next one goes.
+	func note(x: float, s: String) -> float:
+		put(s, 15, Defs.SOFT, Ui.body(), x - 16.0)
+		return x - 16.0 + Ui.width_of(s, 15) + 22.0
+
 	func place(bottom_center: Vector2, vp: Vector2) -> void:
 		var origin := bottom_center - panel.size * Vector2(0.5, 1)
 		var margin := Vector2(14, 14)
@@ -1233,24 +1618,117 @@ class Tooltip:
 
 	func draw(canvas: CanvasItem) -> void:
 		Ui.panel(canvas, panel, Defs.INK, Defs.GOLD)
+		if icon.size.x > 0.0:
+			var r := Rect2(panel.position + icon.position, icon.size)
+			canvas.draw_rect(r.grow(2.0), Color(0, 0, 0, 0.9))
+			match icon_kind:
+				"spell":
+					Icons.draw_spell(canvas, r, icon_a, icon_b)
+				"item":
+					Icons.draw_item(canvas, r, icon_a)
+				"status":
+					Icons.draw_status(canvas, r, icon_key)
+				"relic":
+					Icons.draw_relic(canvas, r, icon_key)
+			canvas.draw_rect(r.grow(-0.75), icon_edge, false, 1.5)
+		for mk in marks:
+			var mr: Rect2 = mk.rect
+			Hud.draw_mark(canvas, mk.kind, Rect2(panel.position + mr.position, mr.size), mk.color)
 		for run in runs:
 			Ui.text(canvas, run.text, panel.position + run.pos, run.size, run.color, run.font)
 
-static func spell_tooltip(n: Dictionary, slot: int, vp: Vector2) -> Tooltip:
+## A tooltip's small glyphs: a mana drop, a cooldown clock, a range target.
+static func draw_mark(ci: CanvasItem, kind: String, r: Rect2, col: Color) -> void:
+	var c := r.get_center()
+	var s := r.size.x * 0.5
+	var w := maxf(1.4, s * 0.2)
+	match kind:
+		"mana":
+			ci.draw_circle(c + Vector2(0, s * 0.3), s * 0.6, col)
+			ci.draw_colored_polygon(PackedVector2Array([c + Vector2(0, -s), c + Vector2(s * 0.54, s * 0.12), c + Vector2(-s * 0.54, s * 0.12)]), col)
+			ci.draw_circle(c + Vector2(-s * 0.2, s * 0.2), s * 0.17, Color(1, 1, 1, 0.65))
+		"cooldown":
+			ci.draw_arc(c, s * 0.8, 0, TAU, 20, col, w, true)
+			ci.draw_line(c, c + Vector2(0, -s * 0.52), col, w, true)
+			ci.draw_line(c, c + Vector2(s * 0.4, s * 0.12), col, w, true)
+		"range":
+			ci.draw_arc(c, s * 0.8, 0, TAU, 20, col, w * 0.85, true)
+			ci.draw_arc(c, s * 0.4, 0, TAU, 14, col, w * 0.85, true)
+			ci.draw_circle(c, s * 0.13, col)
+
+## Tooltip numbers coloured by what they are: damage, healing, shields, and the effect
+## colours of stuns, roots, silences, slows and binds; scaling with ability power in
+## violet, with attack damage in orange.
+const DMG_C := Color8(255, 132, 92)
+const HEAL_C := Color8(120, 226, 128)
+const SHIELD_C := Color8(140, 200, 255)
+const AP_C := Color8(178, 152, 255)
+const ATK_C := Color8(255, 178, 98)
+const MANA_C := Color8(110, 170, 255)
+const FAIL_C := Color8(236, 70, 58)
+const UNAFFORD_C := Color8(232, 92, 80)
+
+static func stat_colour(label: String) -> Color:
+	var l := label.to_lower()
+	if l.contains("damage") or l.contains("burn") or l.contains("poison") or l.contains("thorns") or l.contains("strike"):
+		return DMG_C
+	if l.begins_with("heal") or l.contains("lifesteal"):
+		return HEAL_C
+	if l.begins_with("shield"):
+		return SHIELD_C
+	if l.contains("stun"):
+		return Defs.STUN_C
+	if l.begins_with("root"):
+		return Defs.ROOT_C
+	if l.begins_with("silence"):
+		return Defs.SILENCE_C
+	if l.contains("slow"):
+		return Defs.SLOW_C
+	if l == "bind":
+		return Defs.BLOOD_C
+	return Defs.LIGHT
+
+## An ability's tooltip: its painted icon (`hero` >= 0) beside the name, rank and a row
+## of mana, cooldown and reach; the description; then each number at this rank, the next
+## rank's in green, and its scaling.
+static func spell_tooltip(n: Dictionary, slot: int, vp: Vector2, hero := -1) -> Tooltip:
 	var tip := ability_tip(n)
 	var layout := Tooltip.new()
+	if hero >= 0:
+		layout.set_icon("spell", 64.0, hero, slot)
 	layout.line(n.name, 24, Defs.GOLD, Ui.display())
-	layout.line(tip.head, 16, Defs.SOFT)
-	layout.y += 5
+	layout.line("Rank %d of %d%s" % [int(n["rank"]), int(n["max_rank"]), "    •    Ultimate" if slot == 3 else ""], 15, Defs.SOFT)
+	var rows: Array = tip.rows
+	var lead := int(tip["lead"])
+	var x := layout.stat(0.0, "mana", "%d" % roundi(float(n["mana"])), MANA_C)
+	x = layout.stat(x, "cooldown", secs(float(n["cooldown"])), Defs.LIGHT)
+	if float(n["cdr"]) > 0.0:
+		x = layout.note(x, "(%s, −%d%%)" % [secs(float(n["cooldown_base"])), roundi(float(n["cdr"]) * 100.0)])
+	var listed: Array = []
+	for j in lead:
+		var row: Array = rows[j]
+		if row[0] == "Area":
+			listed.append(row)
+			continue
+		x = layout.stat(x, "range", row[1], Defs.LIGHT)
+		if row[3] != "":
+			x = layout.note(x, row[3])
+	layout.y += Ui.bold().get_height(16) + 3.0
+	layout.end_header()
 	layout.wrap(n.desc, 19, minf(650, vp.x - 64))
 	layout.y += 6
-	for row in tip.rows:
-		layout.put(row[0], 15, Defs.SOFT, Ui.body())
-		layout.put(row[1], 16, Defs.LIGHT, Ui.bold(), 190)
+	listed.append_array(rows.slice(lead))
+	for row in listed:
+		var favored := String(row[0]).strip_edges() == "with Favor"
+		layout.put(row[0], 15, Color(Battle.SHRINE_COL, 0.85) if favored else Defs.SOFT, Ui.body())
+		layout.put(row[1], 16, Battle.SHRINE_COL if favored else stat_colour(row[0]), Ui.bold(), 190)
 		if row[2] != "":
 			layout.put("→ " + row[2], 16, BUFFED, Ui.body(), 280)
-		if row[3] != "":
-			layout.put(row[3], 14, Color(Defs.GOLD, 0.85), Ui.body(), 410)
+		var sx := 410.0
+		for part in String(row[3]).split("  ", false):
+			var col := AP_C if part.ends_with(" AP") else (ATK_C if part.ends_with(" ATK") else (Color(Battle.SHRINE_COL, 0.85) if favored else Color(Defs.GOLD, 0.85)))
+			layout.put(part, 14, col, Ui.body(), sx)
+			sx += Ui.width_of(part, 14) + 10.0
 		layout.y += Ui.bold().get_height(16) + 3
 	layout.y += 5
 	var hint := "Hold %s to aim, release to cast    •    Right-click cancels" % SLOT_NAMES[slot]
@@ -1260,9 +1738,16 @@ static func spell_tooltip(n: Dictionary, slot: int, vp: Vector2) -> Tooltip:
 	layout.place(console_rect(vp).position + Vector2(720, -48), vp)
 	return layout
 
+## An item's tooltip: its icon rimmed in its tier's colour beside the name and tier, then
+## what it gives, its cooldown (active items) and what selling it pays.
 static func item_tooltip(it: Array, k: int, can_sell: bool, vp: Vector2) -> Tooltip:
 	var layout := Tooltip.new()
+	var tier := Icons.item_tier(k)
+	layout.set_icon("item", 48.0, k)
+	layout.icon_edge = Icons.TIER_COLS[tier]
 	layout.line(it[0], 20, Defs.GOLD, Ui.display())
+	layout.line(Icons.TIER_NAMES[tier], 14, Icons.TIER_COLS[tier])
+	layout.end_header()
 	var body := String(it[1])
 	var cooldown := body.rfind(" (") if body.ends_with(" cooldown)") else -1
 	layout.wrap(body.left(cooldown) if cooldown >= 0 else body, 16, minf(400, vp.x - 64))
@@ -1285,27 +1770,32 @@ static func inventory_slots(counts: PackedInt32Array) -> Array:
 			slots.append(k)
 	return slots
 
+## The inventory: six slots, three to a row, ITEM_SIZE px ITEM_STEP apart.
+const ITEM_SIZE := 62.0
+const ITEM_STEP := 70.0
+static var _actives := PackedInt32Array()
+
+## SimBridge.active_items(), fetched once.
+static func actives() -> PackedInt32Array:
+	if _actives.is_empty():
+		_actives = SimBridge.active_items()
+	return _actives
+
 func _items(st: Dictionary, x: float, y: float) -> void:
 	var slots := inventory_slots(st["items"])
 	var m := root.get_local_mouse_position()
 	var hover := -1
 	for s in 6:
-		var r := Rect2(x + (s % 3) * 70, y + (s / 3) * 70, 62, 62)
-		root.draw_rect(r.grow(2), Color(0, 0, 0, 0.9))
+		var base := Rect2(x + (s % 3) * ITEM_STEP, y + (s / 3) * ITEM_STEP, ITEM_SIZE, ITEM_SIZE)
 		if s < slots.size():
-			rects["inv%d" % s] = r
-			Ui.item_icon(root, r, slots[s])
-			_active_overlay(st, r, slots[s])
-			if r.has_point(m):
+			rects["inv%d" % s] = base
+			_item_slot(st, s, slots[s], base)
+			if base.has_point(m):
 				hover = slots[s]
 		else:
-			root.draw_rect(r, Color(0.06, 0.09, 0.12))
-		root.draw_rect(r, Color(Defs.GOLD_DEEP, 0.7), false, 1.5)
-		if s == _sell_slot and s < slots.size() and slots[s] == _sell_item:
-			var pulse := 0.65 + 0.35 * sin(_t * 9.0)
-			root.draw_rect(r, Color(0.3, 0.02, 0.02, 0.45))
-			root.draw_rect(r.grow(2), Color(Defs.TEAM[1], pulse), false, 3.0)
-			Ui.mid(root, "Sell?", r.get_center().x, r.get_center().y + 6, 15, Color.WHITE, Ui.bold(), 3)
+			root.draw_rect(base.grow(2), Color(0, 0, 0, 0.9))
+			Icons.draw_empty_slot(root, base)
+			Icons.draw_bevel(root, base, Color(0.36, 0.4, 0.45))
 	var g := Rect2(x - 2, y - 56, 212, 40)
 	rects["bag"] = g
 	var hot := g.has_point(m)
@@ -1319,27 +1809,75 @@ func _items(st: Dictionary, x: float, y: float) -> void:
 	if hover >= 0:
 		_tooltip = item_tooltip(battle.shop_items[hover], hover, battle.bridge.can_shop(), _vp)
 
-## An active item in the inventory: its key (Z, X, C) and its cooldown sweep; a stack
-## of Watchlights: T and how many.
-func _active_overlay(st: Dictionary, r: Rect2, k: int) -> void:
+## Inventory slot `s` holding item `k` on rect `base`: the icon in a bevel tinted by the
+## item's tier, lifted on hover. A passive item catches a slow sheen now and then; an
+## active one shows its key, its cooldown sweep and seconds, a flash when it is ready
+## again and a red flash when a use is refused; a stack of Watchlights shows T and how
+## many. A sale armed on it pulses red.
+func _item_slot(st: Dictionary, s: int, k: int, base: Rect2) -> void:
+	var j := actives().find(k)
+	var lift: float = _inv_lift[s]
+	var press: float = _item_press_t[j] if j >= 0 else 0.0
+	var fail: float = _item_fail_t[j] if j >= 0 else 0.0
+	var r := base.grow(-base.size.x * 0.03 * press)
+	r.position.y += 2.0 * press - 2.0 * lift * (1.0 - press)
+	if fail > 0.0:
+		r.position.x += sin(fail * 40.0) * 2.5 * fail
+	if lift > 0.01:
+		Icons.draw_glow(root, r, Color(Icons.tier_colour(k), 0.3 * lift), 1.16)
+	root.draw_rect(r.grow(2), Color(0, 0, 0, 0.9))
+	Icons.draw_item(root, r, k)
 	if k == SimBridge.ward_item():
+		Icons.draw_bevel(root, r, Icons.tier_colour(k).lightened(0.2 * lift))
+		var key := Rect2(r.position + Vector2(2, 2), Vector2(17, 17))
+		root.draw_rect(key, Color(0.02, 0.03, 0.04, 0.84))
+		root.draw_rect(key, Color(Defs.GOLD, 0.55), false, 1.0)
+		Ui.mid(root, "T", key.get_center().x, key.end.y - 4, 13, Defs.LIGHT, Ui.bold())
 		var counts: PackedInt32Array = st["items"]
-		Ui.text(root, "T", r.position + Vector2(4, 15), 13, Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
 		Ui.right(root, "%d" % counts[k], r.end.x - 5, r.end.y - 5, 17, Color.WHITE, Ui.bold(), 3)
-		return
-	var j := SimBridge.active_items().find(k)
-	if j < 0:
-		return
-	var cd: PackedFloat32Array = st.get("item_cd", PackedFloat32Array())
-	var tot: PackedFloat32Array = st.get("item_cd_total", PackedFloat32Array())
-	if j < cd.size() and j < tot.size() and cd[j] > 0.0:
-		Ui.sweep(root, r, clampf(cd[j] / maxf(tot[j], 0.1), 0.0, 1.0))
-		Ui.mid(root, "%d" % ceili(cd[j]), r.get_center().x, r.get_center().y + 11, 30, Color.WHITE, Ui.display(), 3)
-	Ui.text(root, ITEM_KEY_NAMES[j], r.position + Vector2(4, 15), 13, Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
+	elif j < 0:
+		# a slow sheen crossing the icon every few seconds, each slot in its own time
+		var ph := fmod(_t * 0.42 + s * 0.37, 3.2)
+		if ph < 1.0:
+			Icons.draw_sheen(root, r, ph, 0.32)
+	else:
+		var cd: PackedFloat32Array = st.get("item_cd", PackedFloat32Array())
+		var tot: PackedFloat32Array = st.get("item_cd_total", PackedFloat32Array())
+		var cooling := j < cd.size() and j < tot.size() and cd[j] > 0.0
+		if cooling:
+			Icons.draw_sweep(root, r, clampf(cd[j] / maxf(tot[j], 0.1), 0.0, 1.0))
+		var rt: float = _item_ready_t[j]
+		if rt > 0.0:
+			root.draw_rect(r, Color(1, 0.96, 0.82, 0.5 * rt * rt))
+		if fail > 0.0:
+			root.draw_rect(r, Color(FAIL_C, 0.5 * fail))
+		Icons.draw_bevel(root, r, Icons.tier_colour(k).lightened(0.2 * lift))
+		var key := Rect2(r.position + Vector2(2, 2), Vector2(17, 17))
+		root.draw_rect(key, Color(0.02, 0.03, 0.04, 0.84))
+		root.draw_rect(key, Color(Icons.TIER_COLS[Icons.Tier.ACTIVE], 0.55), false, 1.0)
+		Ui.mid(root, ITEM_KEY_NAMES[j], key.get_center().x, key.end.y - 4, 13, Defs.LIGHT, Ui.bold())
+		if cooling:
+			Ui.mid(root, "%d" % ceili(cd[j]), r.get_center().x, r.get_center().y + 11, 30, Color.WHITE, Ui.display(), 4)
+		if rt > 0.0:
+			Icons.draw_ring(root, r, Color(Defs.GOLD.lightened(0.25), rt), 1.0 + (1.0 - rt) * 0.4)
+		if fail > 0.0:
+			Icons.draw_ring(root, r, Color(FAIL_C, fail), 1.05)
+	if j < 0 and k != SimBridge.ward_item():
+		Icons.draw_bevel(root, r, Icons.tier_colour(k).lightened(0.2 * lift))
+	# charges, for items that keep them (hero_state "item_charges", one per shop index)
+	var charges: PackedInt32Array = st.get("item_charges", PackedInt32Array())
+	if k < charges.size() and charges[k] > 0:
+		Ui.right(root, "%d" % charges[k], r.end.x - 4, r.end.y - 4, 15, Color.WHITE, Ui.bold(), 3)
+	if s == _sell_slot and k == _sell_item:
+		var pulse := 0.65 + 0.35 * sin(_t * 9.0)
+		root.draw_rect(r, Color(0.3, 0.02, 0.02, 0.45))
+		root.draw_rect(r.grow(2), Color(Defs.TEAM[1], pulse), false, 3.0)
+		Ui.mid(root, "Sell?", r.get_center().x, r.get_center().y + 6, 15, Color.WHITE, Ui.bold(), 3)
 
-## Tharvok's relics the hero carries, above the gold (and the Favor): the Tide Ember with
-## the time before it fades, and the Deep Pearls (V, or a click, drinks one; the bar runs
-## while one heals).
+## Tharvok's relics the hero carries, above the gold (and the Favor), each led by its
+## icon in the relic tier: the Tide Ember with the time before it fades (its bar runs
+## down), the Deep Pearls with their count and key (V, or a click, drinks one; greyed
+## while it can't be drunk, the bar runs while one heals). Hovering one explains it.
 func _relic_chips(st: Dictionary, r: Rect2) -> void:
 	var ember := float(st.get("ember", 0.0))
 	var pearls := int(st.get("pearls", 0))
@@ -1348,39 +1886,95 @@ func _relic_chips(st: Dictionary, r: Rect2) -> void:
 	var both := ember > 0.0 and pearls > 0
 	var w := (r.size.x - 6.0) * 0.5 if both else r.size.x
 	var x := r.position.x
+	var m := root.get_local_mouse_position()
+	var times := relic_times()
 	if ember > 0.0:
 		var er := Rect2(x, r.position.y, w, r.size.y)
+		rects["ember"] = er
 		Ui.panel(root, er, Color(Defs.INK, 0.92), Defs.TIDE_C)
-		ember_mark(er.position + Vector2(16, 16), 9.0)
+		_relic_icon(relic_icon_rect(er), "ember", false)
 		var left := "%d:%02d" % [int(ember) / 60, int(ember) % 60]
-		Ui.text(root, "Ember" if both else "Tide Ember", er.position + Vector2(30, 21), 15, Defs.TIDE_C, Ui.bold())
+		var label := "Ember" if both else "Tide Ember"
+		# the name only where it clears the time (two chips side by side are narrow)
+		if RELIC_TEXT_X + Ui.width_of(label, 15, Ui.bold()) + 6.0 + Ui.width_of(left, 14) + 8.0 <= er.size.x:
+			Ui.text(root, label, er.position + Vector2(RELIC_TEXT_X, 21), 15, Defs.TIDE_C, Ui.bold())
 		Ui.right(root, left, er.end.x - 8, er.position.y + 21, 14, Defs.LIGHT)
+		var frac := clampf(ember / maxf(times[0], 1.0), 0.0, 1.0)
+		root.draw_rect(Rect2(er.position + Vector2(32, er.size.y - 5), Vector2((er.size.x - 34) * frac, 3)), Color(Defs.TIDE_C, 0.85))
+		if er.has_point(m):
+			_tooltip = relic_tooltip("ember", st, _vp)
 		x += w + 6.0
 	if pearls > 0:
 		var pr := Rect2(x, r.position.y, w, r.size.y)
 		rects["pearl"] = pr
 		var ready := bool(st.get("pearl_ready", true))
-		var hot := pr.has_point(root.get_local_mouse_position())
+		var hot := pr.has_point(m)
 		Ui.panel(root, pr, Defs.SLATE_HI if hot else Color(Defs.INK, 0.92), Defs.PEARL_C if ready else Defs.SOFT.darkened(0.3))
-		var c := pr.position + Vector2(16, 16)
-		root.draw_circle(c, 8.0, Color(0, 0, 0, 0.8))
-		root.draw_circle(c, 6.5, Defs.PEARL_C if ready else Defs.SOFT.darkened(0.2))
-		root.draw_circle(c + Vector2(-2, -2), 2.2, Color(1, 1, 1, 0.9))
-		var label := "Pearl" if both else "Deep Pearl"
+		var ic := relic_icon_rect(pr)
+		_relic_icon(ic, "pearl", not ready)
 		if pearls > 1:
-			label += " ×%d" % pearls
-		Ui.text(root, label, pr.position + Vector2(30, 21), 15, Defs.PEARL_C, Ui.bold())
-		Ui.right(root, "V", pr.end.x - 8, pr.position.y + 21, 14, Defs.LIGHT, Ui.bold())
+			Ui.right(root, "%d" % pearls, ic.end.x + 1, ic.end.y, 12, Color.WHITE, Ui.bold(), 3)
+		var key := Rect2(pr.end.x - 23, pr.position.y + 7, 17, 17)
+		var label := "Pearl" if both else "Deep Pearl"
+		if RELIC_TEXT_X + Ui.width_of(label, 15, Ui.bold()) + 6.0 <= key.position.x - pr.position.x:
+			Ui.text(root, label, pr.position + Vector2(RELIC_TEXT_X, 21), 15, Defs.PEARL_C if ready else Defs.SOFT, Ui.bold())
+		root.draw_rect(key, Color(0.02, 0.03, 0.04, 0.84))
+		root.draw_rect(key, Color(Icons.TIER_COLS[Icons.Tier.RELIC], 0.6), false, 1.0)
+		Ui.mid(root, "V", key.get_center().x, key.end.y - 4, 13, Defs.LIGHT if ready else Defs.SOFT, Ui.bold())
 		var heal := float(st.get("pearl_heal", 0.0))
 		if heal > 0.0:
-			root.draw_rect(Rect2(pr.position + Vector2(2, pr.size.y - 5), Vector2((pr.size.x - 4) * clampf(heal / 5.0, 0.0, 1.0), 3)), Defs.HP_GREEN)
+			root.draw_rect(Rect2(pr.position + Vector2(32, pr.size.y - 5), Vector2((pr.size.x - 34) * clampf(heal / maxf(times[2], 0.1), 0.0, 1.0), 3)), Defs.HP_GREEN)
+		if hot:
+			_tooltip = relic_tooltip("pearl", st, _vp)
 
-## The Tide Ember's flame, `s` px across: on the HUD chip, on the faces of the hero who
-## holds it (console portrait, top bar, scoreboard).
+## A relic chip's text starts here, right of its icon.
+const RELIC_TEXT_X := 36.0
+
+## Where a relic chip's icon sits: square at its left, inset to leave its frame room.
+static func relic_icon_rect(chip: Rect2) -> Rect2:
+	var side := chip.size.y - 8.0
+	return Rect2(chip.position + Vector2(5, 4), Vector2(side, side))
+
+## A relic's icon on the HUD: black backing, the relic, a thin rim in the relic tier.
+func _relic_icon(r: Rect2, name: String, grey: bool) -> void:
+	root.draw_rect(r.grow(1.5), Color(0, 0, 0, 0.9))
+	Icons.draw_relic(root, r, name, grey)
+	root.draw_rect(r.grow(-0.5), Color(Icons.TIER_COLS[Icons.Tier.RELIC], 0.9), false, 1.0)
+
+## What a relic chip says on hover: the relic's icon, name and tier, what it does (its
+## times from the sim), then how long the Ember has left or how many Pearls are held.
+static func relic_tooltip(name: String, st: Dictionary, vp: Vector2) -> Tooltip:
+	var layout := Tooltip.new()
+	var times := relic_times()
+	layout.set_icon("relic", 48.0, 0, 0, name)
+	layout.icon_edge = Icons.TIER_COLS[Icons.Tier.RELIC]
+	var ember := name == "ember"
+	layout.line("Tide Ember" if ember else "Deep Pearl", 20, Ui.relic_colour(name), Ui.display())
+	layout.line("Relic of Tharvok", 14, Icons.TIER_COLS[Icons.Tier.RELIC])
+	layout.end_header()
+	var width := minf(400, vp.x - 64)
+	if ember:
+		layout.wrap("When you fall, you rise where you fell %s later." % secs(times[1]), 16, width)
+		layout.wrap("Unused, it fades %d minutes after Tharvok falls." % roundi(times[0] / 60.0), 16, width)
+		var left := float(st.get("ember", 0.0))
+		layout.line("Fades in %d:%02d" % [int(left) / 60, int(left) % 60], 15, Defs.SOFT)
+	else:
+		layout.wrap("Drink to heal to full health and mana over %s. Any blow breaks the heal." % secs(times[2]), 16, width)
+		var n := int(st.get("pearls", 0))
+		var ready := bool(st.get("pearl_ready", true))
+		layout.line(("V or click to drink" if ready else "Not while healing or stunned") + ("    •    %d held" % n if n > 1 else ""), 15, Defs.SOFT)
+	var console := console_rect(vp)
+	layout.place(Vector2(console.end.x - 120, console.position.y - 130), vp)
+	return layout
+
+## The Tide Ember's icon, `s` px from its centre to each edge, glowing: on the faces of
+## the hero who holds it (console portrait, top bar, scoreboard).
 func ember_mark(c: Vector2, s: float) -> void:
-	root.draw_circle(c, s + 1.5, Color(0, 0, 0, 0.85))
-	root.draw_circle(c, s, Color(0.32, 0.14, 0.04))
-	Ui.glyph(root, "flame", c, s * 1.3, Defs.TIDE_C, Color(Defs.LIGHT, 0.6))
+	var r := Rect2(c - Vector2(s, s), Vector2(s, s) * 2.0)
+	Icons.draw_glow(root, r, Color(Defs.TIDE_C, 0.4), 1.15)
+	root.draw_rect(r.grow(1.5), Color(0, 0, 0, 0.9))
+	Icons.draw_relic(root, r, "ember")
+	root.draw_rect(r.grow(-0.5), Color(Icons.TIER_COLS[Icons.Tier.RELIC], 0.9), false, 1.0)
 
 ## The Gloamwell's Favor, above the gold: ours (seconds left), else the enemy's (false
 ## when neither side holds it, and nothing is drawn).
@@ -1472,11 +2066,11 @@ func _shop_panel(st: Dictionary) -> void:
 		_shop_row_back(row, i, row.has_point(m), afford)
 		var ic := Rect2(row.position + Vector2(8, 8), Vector2(64, 64))
 		Ui.item_icon(root, ic, i)
-		root.draw_rect(ic, Defs.GOLD_DEEP, false, 1.0)
+		Icons.draw_bevel(root, ic, Icons.tier_colour(i))
 		Ui.text(root, "%d" % (i + 1), ic.position + Vector2(4, 16), 14, Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
 		Ui.text(root, String(it[0]), row.position + Vector2(88, 32), 22, Defs.LIGHT, Ui.bold())
 		Ui.text(root, String(it[1]), row.position + Vector2(88, 60), 16, Defs.SOFT)
-		Ui.right(root, "%d g" % int(it[2]), row.end.x - 16, row.position.y + 32, 20, Defs.GOLD if afford else Color(Defs.SOFT, 0.6), Ui.bold())
+		Ui.right(root, "%d g" % int(it[2]), row.end.x - 16, row.position.y + 32, 20, Defs.GOLD if afford else UNAFFORD_C, Ui.bold())
 		if counts[i] > 0:
 			Ui.right(root, "owned × %d" % counts[i], row.end.x - 16, row.position.y + 60, 14, Defs.TEAM[0])
 	_active_rows(st, lay, m)
@@ -1534,7 +2128,7 @@ func _active_rows(st: Dictionary, lay: Dictionary, m: Vector2) -> void:
 		_shop_row_back(row, k, row.has_point(m), afford)
 		var ic := Rect2(row.position + Vector2(4, 3), Vector2(row.size.y - 6, row.size.y - 6))
 		Ui.item_icon(root, ic, k)
-		root.draw_rect(ic, Defs.GOLD_DEEP, false, 1.0)
+		Icons.draw_bevel(root, ic, Icons.tier_colour(k))
 		Ui.text(root, ITEM_KEY_NAMES[j], ic.position + Vector2(3, 13), 13, Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
 		var tx := ic.end.x + 12
 		Ui.text(root, String(it[0]), Vector2(tx, row.position.y + 16), 17, Defs.LIGHT, Ui.bold())
@@ -1542,7 +2136,7 @@ func _active_rows(st: Dictionary, lay: Dictionary, m: Vector2) -> void:
 		if owned:
 			Ui.right(root, "owned", row.end.x - 12, row.position.y + 16, 17, Defs.TEAM[0], Ui.bold())
 		else:
-			Ui.right(root, "%d g" % int(it[2]), row.end.x - 12, row.position.y + 16, 17, Defs.GOLD if afford else Color(Defs.SOFT, 0.6), Ui.bold())
+			Ui.right(root, "%d g" % int(it[2]), row.end.x - 12, row.position.y + 16, 17, Defs.GOLD if afford else UNAFFORD_C, Ui.bold())
 		if j < totals.size():
 			Ui.right(root, "%d s cooldown" % int(totals[j]), row.end.x - 12, row.position.y + 31, 14, Defs.SOFT)
 
@@ -1578,9 +2172,10 @@ func _upgrade_panel(st: Dictionary, lay: Dictionary, m: Vector2) -> void:
 		_shop_row_back(row, k, row.has_point(m), afford)
 		var ic := Rect2(row.position + Vector2(8, 8), Vector2(64, 64))
 		Ui.item_icon(root, ic, k)
+		Icons.draw_bevel(root, ic, Icons.tier_colour(k))
 		Ui.text(root, "%d" % (k - base + 1), ic.position + Vector2(5, 17), 14, Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
 		Ui.text(root, String(it[0]), row.position + Vector2(88, 26), 20, Defs.LIGHT, Ui.bold())
-		Ui.right(root, "%d g" % price, row.end.x - 14, row.position.y + 26, 19, Defs.GOLD if afford else Color(Defs.SOFT, 0.6), Ui.bold())
+		Ui.right(root, "%d g" % price, row.end.x - 14, row.position.y + 26, 19, Defs.GOLD if afford else UNAFFORD_C, Ui.bold())
 		var stats := String(it[1]).get_slice("  (", 0)
 		Ui.text(root, stats, row.position + Vector2(88, 47), 14, Defs.SOFT)
 		# recipe: the two components with owned / missing pips, then the recipe gold
@@ -1700,7 +2295,9 @@ func _player_table(r: Rect2, header_y: float, final := false) -> void:
 		var ix := 0
 		for k in counts.size():
 			for c in counts[k]:
-				Ui.item_icon(root, Rect2(xs[9] + ix * 26, y - 20, 22, 22), k)
+				var ir := Rect2(xs[9] + ix * 26, y - 20, 22, 22)
+				Ui.item_icon(root, ir, k)
+				root.draw_rect(ir, Color(Icons.tier_colour(k), 0.85), false, 1.0)
 				ix += 1
 		if not final and float(hs["hp"]) <= 0.0:
 			Ui.right(root, "%ds" % ceili(float(hs["respawn"])), xs[1] - 26, y, 15, Defs.TEAM[1].lightened(0.3), Ui.bold())

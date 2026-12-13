@@ -10235,3 +10235,8 @@ mod ward_vision_report {
         }
     }
 }
+
+#[cfg(test)]
+mod regression_tests {
+    include!("regression_tests.rs");
+}

@@ -12,8 +12,12 @@ mod selfplay {
         pub hero: usize,
         pub seed: u64,
         pub time: f32,
+        pub final_tick: u64,
         pub winner: Option<usize>,
         pub score: [usize; 2],
+        pub hero_kills: [usize; 10],
+        pub gold: [usize; 10],
+        pub xp: [f32; 10],
         pub first_blood: f32,
         pub early_kills: usize,
         pub casts: usize,
@@ -107,8 +111,14 @@ mod selfplay {
             }
         }
         m.time = g.time;
+        m.final_tick = (g.time * 30.).round() as u64;
         m.winner = g.winner;
         m.score = g.score;
+        for i in 0..10 {
+            m.hero_kills[i] = g.units[i].kills;
+            m.gold[i] = g.units[i].gold;
+            m.xp[i] = g.xp(i);
+        }
         m.early_kills = five.unwrap_or(g.score[0] + g.score[1]);
         let worth: Vec<usize> = (0..10)
             .map(|i| {

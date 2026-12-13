@@ -1004,6 +1004,12 @@ impl SimBridge {
     fn drop_names() -> PackedStringArray {
         sim::DROP_NAMES.iter().map(|n| GString::from(*n)).collect()
     }
+    /// Tharvok's relics in seconds: how long the Tide Ember lasts after his fall, how soon
+    /// its holder rises after dying, how long a Deep Pearl heals.
+    #[func]
+    fn relic_times() -> PackedFloat32Array {
+        PackedFloat32Array::from(vec![sim::EMBER_LIFE, sim::EMBER_REVIVE, sim::PEARL_TIME])
+    }
     /// Half the side of a camp's spawn box, and Tharvok's leash round his pit.
     #[func]
     fn camp_box() -> f32 {

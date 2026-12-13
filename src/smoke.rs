@@ -29,8 +29,8 @@ const SOAK_FRAMES: usize = 600;
 
 /// Scenes in order; each one sets up the match and names its capture.
 const SCENES: &[&str] = &[
-    "menu", "base", "shop", "lane", "shrine", "lineup", "tower", "recap", "teamfight", "scores",
-    "core-falls", "victory", "tiers", "soak",
+    "menu", "base", "shop", "lane", "hud", "shrine", "lineup", "tower", "recap", "teamfight",
+    "scores", "core-falls", "victory", "tiers", "soak",
 ];
 
 fn env<T: std::str::FromStr>(name: &str) -> Option<T> {
@@ -168,6 +168,45 @@ impl Smoke {
                 }
                 s.cam = s.g.units[0].pos;
                 *game = Some(s);
+            }
+            "hud" => {
+                // the console in every state at once, held still: ranks with a point to
+                // spend, a cooldown, mana short of the dearest ability, effects, items
+                // with an active recharging and a refused cast, both of Tharvok's relics;
+                // Q hovered (its tooltip)
+                let s = game.as_mut().unwrap();
+                let g = &mut s.g;
+                g.inner.autopilot = false;
+                let u = &mut g.units[0];
+                u.hp = u.hp.max(u.max_hp * 0.8);
+                u.level = u.level.max(9);
+                u.cd = [0., 6.4, 0., 0.];
+                let costs = SPELLS[hero].map(|sp| sp.2);
+                let dearest = costs.iter().cloned().fold(0., f32::max);
+                u.max_mana = u.max_mana.max(dearest + 40.);
+                u.mana = dearest - 1.;
+                u.items = [0; ITEM_KINDS];
+                for k in [0, 7, 11, 3, sim::CLEARWATER, sim::WAYGLASS] {
+                    u.items[k] = 1;
+                }
+                let now = g.time;
+                let e = &mut g.inner.ex[0];
+                e.ranks = [3, 2, 2, 1];
+                e.points = 1;
+                e.haste = 2.6;
+                e.shield = 140.;
+                e.slow = 1.7;
+                e.slow_pct = 0.3;
+                e.item_cd = [0., 9.9, 0.];
+                // a Tide Ember with 3:56 left and two Deep Pearls
+                e.ember = now + 236.;
+                e.pearls = 2;
+                s.frozen = true;
+                let q = hud::ability(0).center();
+                s.fx.settle(&s.g, q);
+                s.fx.fail(2);
+                self.mouse = Some(q);
+                eprintln!("SMOKE painted icons for {:?}", hud::painted_heroes());
             }
             "lineup" => *game = Some(self.lineup(fresh(5))),
             "tiers" => {

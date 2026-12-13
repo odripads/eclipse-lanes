@@ -1,0 +1,317 @@
+use super::{selfplay, *};
+
+const DT: f32 = 1. / 30.;
+const MATCH_TICK_LIMIT: u64 = 54_000;
+const SEEDED_MATCHES: [(usize, u64); 5] = [
+    (1, 7_717),
+    (2, 15_434),
+    (3, 23_151),
+    (4, 30_868),
+    (5, 38_585),
+];
+
+fn play_match(hero: usize, seed: u64) -> selfplay::Match {
+    selfplay::play(Game::with_seed(hero, seed), hero, seed)
+}
+
+#[test]
+fn seeded_bot_matches_are_deterministic() {
+    for &(hero, seed) in &SEEDED_MATCHES[..3] {
+        let first = play_match(hero, seed);
+        let second = play_match(hero, seed);
+        assert!(first.winner.is_some(), "seed {seed} did not finish");
+        assert_eq!(
+            first.winner, second.winner,
+            "winner differs for seed {seed}"
+        );
+        assert_eq!(
+            first.final_tick, second.final_tick,
+            "final tick differs for seed {seed}"
+        );
+        assert_eq!(
+            first.hero_kills, second.hero_kills,
+            "kills differ for seed {seed}"
+        );
+        assert_eq!(first.gold, second.gold, "gold differs for seed {seed}");
+        assert_eq!(first.xp, second.xp, "experience differs for seed {seed}");
+    }
+}
+
+#[test]
+fn five_seeded_bot_matches_terminate_within_the_cap() {
+    for &(hero, seed) in &SEEDED_MATCHES {
+        let result = play_match(hero, seed);
+        assert!(result.winner.is_some(), "seed {seed} reached the match cap");
+        assert!(
+            result.final_tick <= MATCH_TICK_LIMIT,
+            "seed {seed} ended at tick {}, past {MATCH_TICK_LIMIT}",
+            result.final_tick
+        );
+    }
+}
+
+#[test]
+fn full_match_preserves_per_tick_invariants() {
+    let (hero, seed) = SEEDED_MATCHES[4];
+    let mut g = Game::with_seed(hero, seed);
+    g.inner.autopilot = true;
+    let mut countdown_ticks = 0;
+    let mut fountain_respawns = 0;
+
+    while g.winner.is_none() && (g.time * 30.).round() as u64 <= MATCH_TICK_LIMIT {
+        let tick = (g.time * 30.).round() as u64 + 1;
+        let dead_before: Vec<bool> = g.units.iter().map(|u| u.hp <= 0.).collect();
+        let ids_before: Vec<usize> = g.units.iter().map(|u| u.id).collect();
+        let respawn_before: [f32; 10] = std::array::from_fn(|i| g.units[i].respawn);
+        let ember_before: [Option<Vec2>; 10] = std::array::from_fn(|i| g.inner.ex[i].ember_spot);
+        let seen = g.inner.cue_seq;
+        g.step(DT);
+        let fresh: Vec<CueAt> = g.cues_since(seen).copied().collect();
+        let mut revived = [false; 10];
+
+        for c in &fresh {
+            match c.cue {
+                Cue::AttackStart { src }
+                | Cue::AttackRelease { src, .. }
+                | Cue::CastStart { src, .. }
+                | Cue::Cast { src, .. } => {
+                    let returned = fresh.iter().any(|c| {
+                        matches!(c.cue, Cue::Respawn { unit } | Cue::EmberRevive { unit } if unit == src)
+                    });
+                    assert!(
+                        !dead_before[src] || g.units[src].id != ids_before[src] || returned,
+                        "dead unit {src} acted on tick {tick}: {:?}",
+                        c.cue
+                    );
+                }
+                Cue::Respawn { unit } => {
+                    revived[unit] = true;
+                    fountain_respawns += 1;
+                    assert!(dead_before[unit], "living hero {unit} emitted a respawn");
+                    assert!(
+                        c.pos.distance(fountain(g.units[unit].team)) < 1e-3,
+                        "hero {unit} respawned at {:?}, not its fountain",
+                        c.pos
+                    );
+                }
+                Cue::EmberRevive { unit } => {
+                    revived[unit] = true;
+                    let spot = ember_before[unit].expect("Ember revive without a death spot");
+                    assert!(
+                        c.pos.distance(spot) < 1e-3,
+                        "Ember revive moved hero {unit}"
+                    );
+                }
+                // A projectile released while alive may land after its owner dies.
+                _ => {}
+            }
+        }
+
+        for (i, u) in g.units.iter().enumerate() {
+            assert!(
+                u.hp.is_finite() && u.max_hp.is_finite(),
+                "unit {i} has invalid HP on tick {tick}"
+            );
+            assert!(
+                u.hp >= 0.,
+                "unit {i} has negative HP {} on tick {tick}",
+                u.hp
+            );
+            if u.hp > 0. {
+                assert!(
+                    u.hp <= u.max_hp,
+                    "unit {i} has HP {}/{} on tick {tick}",
+                    u.hp,
+                    u.max_hp
+                );
+            }
+            assert!(
+                u.mana.is_finite()
+                    && u.max_mana.is_finite()
+                    && (0. ..=u.max_mana).contains(&u.mana),
+                "unit {i} has mana {}/{} on tick {tick}",
+                u.mana,
+                u.max_mana
+            );
+            assert!(
+                u.pos.x.is_finite() && u.pos.y.is_finite(),
+                "unit {i} has a non-finite position on tick {tick}"
+            );
+            assert!(
+                (0. ..=SIZE).contains(&u.pos.x) && (0. ..=SIZE).contains(&u.pos.y),
+                "unit {i} left the map at {:?} on tick {tick}",
+                u.pos
+            );
+            assert!(
+                i128::try_from(u.gold).is_ok_and(|gold| gold >= 0),
+                "unit {i} has negative gold on tick {tick}"
+            );
+            for (slot, &cd) in u.cd.iter().enumerate() {
+                assert!(
+                    cd.is_finite() && cd >= 0.,
+                    "hero {i} spell {slot} cooldown is {cd}"
+                );
+            }
+            let e = &g.inner.ex[i];
+            for (slot, &cd) in e.item_cd.iter().enumerate() {
+                assert!(
+                    cd.is_finite() && cd >= 0.,
+                    "unit {i} item {slot} cooldown is {cd}"
+                );
+            }
+            assert!(
+                e.skill_cd.is_finite() && e.skill_cd >= 0.,
+                "unit {i} skill cooldown is negative"
+            );
+            if u.hp <= 0. {
+                assert!(e.swing.is_none(), "dead unit {i} has an attack in progress");
+                assert!(e.casting.is_none(), "dead unit {i} has a cast in progress");
+            }
+        }
+
+        for i in 0..10 {
+            if dead_before[i] && g.units[i].hp <= 0. && !revived[i] {
+                let before = respawn_before[i];
+                let after = g.units[i].respawn;
+                assert!(
+                    before > 0. && after >= 0.,
+                    "hero {i} has invalid respawn timers"
+                );
+                assert!(
+                    (before - after - DT).abs() < 1e-3,
+                    "hero {i} respawn timer went {before} -> {after} on tick {tick}"
+                );
+                countdown_ticks += 1;
+            }
+        }
+    }
+
+    assert!(g.winner.is_some(), "invariant match reached the tick cap");
+    assert!(fountain_respawns > 0, "match exercised no normal respawn");
+    assert!(countdown_ticks > 0, "match exercised no respawn countdown");
+}
+
+fn hero_gold(g: &Game) -> [usize; 10] {
+    std::array::from_fn(|i| g.units[i].gold)
+}
+
+fn lane_creep(g: &mut Game, team: usize, kind: Kind) -> usize {
+    let i = g.push(team, kind, vec2(1000., 490.));
+    let (hp, damage, range) = match kind {
+        Kind::Melee => (420., 17., 70.),
+        Kind::Ranged => (290., 25., 420.),
+        _ => unreachable!(),
+    };
+    g.units[i].max_hp = hp;
+    g.units[i].hp = hp;
+    g.units[i].damage = damage;
+    g.units[i].range = range;
+    i
+}
+
+#[test]
+fn last_hit_pays_gold_to_the_killer_only() {
+    let mut g = Game::with_seed(0, 5);
+    let victim = lane_creep(&mut g, 1, Kind::Melee);
+    let before = hero_gold(&g);
+    g.damage(0, victim, 1e7, false);
+
+    assert_eq!(g.units[victim].hp, 0.);
+    assert_eq!(g.units[0].gold, before[0] + 22);
+    assert_eq!(g.units[0].cs, 1);
+    for i in 1..10 {
+        assert_eq!(
+            g.units[i].gold, before[i],
+            "hero {i} shared the last-hit gold"
+        );
+    }
+}
+
+#[test]
+fn deny_pays_the_enemy_no_gold() {
+    let mut g = Game::with_seed(0, 5);
+    let ally = lane_creep(&mut g, 0, Kind::Ranged);
+    g.units[ally].hp = 0.4 * g.units[ally].max_hp;
+    let before = hero_gold(&g);
+    g.damage(0, ally, 1e7, false);
+
+    assert_eq!(g.units[ally].hp, 0.);
+    assert_eq!(g.inner.ex[0].denies, 1);
+    assert_eq!(g.units[0].cs, 0);
+    for i in 0..10 {
+        assert_eq!(g.units[i].gold, before[i], "deny changed hero {i}'s gold");
+    }
+    assert!(g.cues_since(0).any(|c| c.cue
+        == Cue::Deny {
+            src: 0,
+            victim: ally
+        }));
+    assert!(!g.cues_since(0).any(|c| matches!(c.cue, Cue::Bounty { .. })));
+}
+
+#[test]
+fn neutral_camp_kill_pays_its_listed_bounty() {
+    let mut g = Game::with_seed(0, 5);
+    g.time = CAMP_FIRST;
+    g.tick_camps();
+    let victim = g.camp_members(0).next().expect("camp did not spawn");
+    let Kind::Neutral(kind) = g.units[victim].kind else {
+        panic!("camp member was not neutral");
+    };
+    let before = hero_gold(&g);
+    g.damage(0, victim, 1e7, false);
+
+    assert_eq!(g.units[0].gold, before[0] + NEUTRALS[kind].gold);
+    assert_eq!(g.units[0].cs, 1);
+    assert_eq!(g.inner.jungle_cs[0], 1);
+    assert_eq!(g.inner.camps[0].farmed, [1, 0]);
+    for i in 1..10 {
+        assert_eq!(
+            g.units[i].gold, before[i],
+            "hero {i} shared the camp bounty"
+        );
+    }
+}
+
+#[test]
+fn tharvok_drops_the_tide_ember_when_killed() {
+    let mut g = Game::with_seed(0, 5);
+    let boss = g.boss_unit().expect("Tharvok did not spawn");
+    g.damage(0, boss, 1e7, false);
+
+    assert!(g.boss_unit().is_none());
+    assert_eq!(g.inner.boss.slain, vec![(g.time, 0)]);
+    assert_eq!(g.inner.drops.len(), 1);
+    assert_eq!(g.inner.drops[0].item, TIDE_EMBER);
+    assert!(g.inner.drops[0].pos.x.is_finite() && g.inner.drops[0].pos.y.is_finite());
+    assert!(g
+        .cues_since(0)
+        .any(|c| c.cue == Cue::BossSlain { team: 0, killer: 0 }));
+}
+
+#[test]
+fn buying_each_item_deducts_exactly_its_current_price() {
+    for item in 0..SHOP.len() {
+        let mut g = Game::with_seed(0, 5);
+        g.units[0].gold = 10_000;
+        let (cost, _) = g.price(0, item);
+        assert_eq!(cost, SHOP[item].2, "unexpected base price for item {item}");
+        assert!(g.buy(item), "could not buy item {item}");
+        assert_eq!(
+            g.units[0].gold,
+            10_000 - cost,
+            "wrong price for item {item}"
+        );
+        assert_eq!(g.units[0].items[item], 1, "item {item} was not added");
+    }
+
+    let mut g = Game::with_seed(0, 5);
+    g.units[0].items[0] = 1;
+    g.recompute(0);
+    g.units[0].gold = 10_000;
+    let (cost, used) = g.price(0, 6);
+    assert_eq!((cost, used), (SHOP[6].2 - SHOP[0].2, 1));
+    assert!(g.buy(6));
+    assert_eq!(g.units[0].gold, 10_000 - cost);
+    assert_eq!((g.units[0].items[0], g.units[0].items[6]), (0, 1));
+}

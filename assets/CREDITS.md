@@ -25,6 +25,13 @@ Delivered as 1280x720 PNGs and encoded here as progressive 4:4:4 JPEG (libjpeg-t
 quality 86-92, each under 300 KB). Both clients use them: Godot copies them in through `godot/build.sh`,
 and the 2D client embeds them (`src/keyart.rs`).
 
+## Ability icons (`icons/spells/`)
+
+Painted for Eclipse with ElevenLabs image generation (model gpt-image-2.6-sunburst) on the
+project owner's plan: one 2 x 2 sheet per hero, sliced, trimmed and downscaled by
+`godot/tools/slice_icons.gd`. The HUD chrome in `icons/ui/` (frames, cooldown mask, glows) is
+drawn from code by `godot/tools/bake_ui.gd`.
+
 ## Fonts
 
 | File | Font | Licence |

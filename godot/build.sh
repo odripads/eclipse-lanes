@@ -40,6 +40,13 @@ cp ../assets/art/*.jpg assets/game/art/
 # Forge models (tools/forge): every assets/models/<name>.glb replaces its placeholder.
 mkdir -p assets/game/models
 cp ../assets/models/*.glb ../assets/models/*.json assets/game/models/ 2>/dev/null || true
+# Icons: painted ability sheets, item icon overrides and the baked HUD chrome
+# (assets/icons/README.md). icons.gd loads them as images, so Godot doesn't import them.
+rm -rf assets/game/icons
+mkdir -p assets/game/icons
+cp -R ../assets/icons/. assets/game/icons/
+find assets/game/icons -name '._*' -type f -delete
+touch assets/game/icons/.gdignore
 
 # First run (or new assets): let Godot import everything once, headless.
 "$GODOT" --headless --path . --import >/dev/null 2>&1 || "$GODOT" --headless --path . --editor --quit >/dev/null 2>&1 || true

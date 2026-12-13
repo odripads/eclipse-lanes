@@ -1,9 +1,13 @@
-//! Spell glyphs and item illustrations, baked once behind the loading card into an
-//! anti-aliased atlas (4x MSAA render target), then drawn as textured quads. The
-//! motifs match the Godot client's (`godot/scripts/ui.gd`): one glyph per ability,
-//! one illustration per item, and upgrades that reuse their components' shapes in
-//! gold-trimmed metalwork.
+//! Spell glyphs, item illustrations, Tharvok's relics, status icons and the minimap's
+//! jungle emblems, baked once behind the loading card
+//! into an anti-aliased atlas (4x MSAA render target, then mipmapped), then drawn as
+//! textured quads. The motifs match the Godot client's (`godot/scripts/ui.gd`): one glyph
+//! per ability, one illustration per item (upgrades reuse their components' shapes in
+//! gold-trimmed metalwork) and one glyph per status effect. Items bake whole: their
+//! tier's backdrop warmed by the item's colour, a soft drop shadow, the art, a darker rim
+//! and the tier's trim. Painted abilities and items (paint.rs) take the glyphs' place.
 use super::*;
+use macroquad::miniquad::MipmapFilterMode;
 use std::cell::RefCell;
 use std::f32::consts::{PI, TAU};
 
@@ -11,8 +15,18 @@ const CELL: f32 = 96.;
 const COLS: usize = 8;
 /// Cells 0..40 hold spell glyphs (hero * 4 + slot); items start here.
 const ITEM0: usize = 40;
-/// Item cells baked: the twelve items, plus spares for items the sim adds later.
+/// Item cells baked: the fifteen items, plus spares for items the sim adds later.
 const ITEMS: usize = 20;
+/// Status icons (`STATUS` order) start here.
+const STATUS0: usize = ITEM0 + ITEMS;
+/// Tharvok's relics (`sim::DROP_NAMES` order: the Tide Ember, the Deep Pearl).
+const RELIC0: usize = STATUS0 + STATUS.len();
+pub const RELICS: usize = 2;
+/// The minimap's jungle emblems: one per camp kind (small, medium, large, elder), then
+/// Tharvok's for his pit.
+const EMBLEM0: usize = RELIC0 + RELICS;
+pub const BOSS_EMBLEM: usize = 4;
+const EMBLEMS: usize = 5;
 
 /// Glyph per hero and slot (Q W E R), in `HEROES` order.
 const GLYPHS: [[&str; 4]; 10] = [
@@ -29,7 +43,7 @@ const GLYPHS: [[&str; 4]; 10] = [
 ];
 
 /// Item colours in `SHOP` order; the later ones cover items the sim may add.
-const ITEM_COLS: [Color; 15] = [
+const ITEM_COLS: [Color; 16] = [
     color_u8!(255, 140, 80, 255),
     color_u8!(140, 180, 220, 255),
     color_u8!(170, 150, 255, 255),
@@ -47,6 +61,8 @@ const ITEM_COLS: [Color; 15] = [
     color_u8!(110, 220, 230, 255),
     color_u8!(200, 170, 255, 255),
     color_u8!(255, 196, 110, 255),
+    // the Watchlight (15)
+    color_u8!(250, 226, 150, 255),
 ];
 const GOLD_DEEP: Color = color_u8!(176, 132, 62, 255);
 const BLOOD: Color = color_u8!(236, 58, 58, 255);
@@ -55,6 +71,105 @@ const NONE: Color = Color::new(0., 0., 0., 0.);
 pub fn item_color(k: usize) -> Color {
     ITEM_COLS[k % ITEM_COLS.len()]
 }
+
+/// Item tiers, by recipe: components steel grey, mid-tier upgrades (themselves part of
+/// another recipe) green, finished upgrades gold, the priciest violet, active items blue;
+/// and Tharvok's relics, which no shop sells, in the Undertide's river teal. The same
+/// rule and colours as the Godot client's `Icons.Tier`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tier {
+    Basic,
+    Upgrade,
+    Top,
+    Legend,
+    Active,
+    Relic,
+}
+pub const TIER_COLS: [Color; 6] = [
+    color_u8!(150, 162, 174, 255),
+    color_u8!(104, 206, 130, 255),
+    color_u8!(235, 195, 124, 255),
+    color_u8!(186, 132, 255, 255),
+    color_u8!(104, 180, 255, 255),
+    color_u8!(92, 214, 222, 255),
+];
+pub const TIER_NAMES: [&str; 6] = ["Component", "Upgrade", "Upgrade", "Legendary", "Active", "Relic"];
+/// Backdrop gradients per tier (top, bottom): steel, jade, amber, amethyst, azure, and
+/// the relics' deep river teal.
+const TIER_BACKS: [[Color; 2]; 6] = [
+    [color_u8!(50, 58, 68, 255), color_u8!(11, 15, 20, 255)],
+    [color_u8!(30, 70, 50, 255), color_u8!(7, 20, 15, 255)],
+    [color_u8!(92, 66, 30, 255), color_u8!(22, 14, 7, 255)],
+    [color_u8!(70, 40, 104, 255), color_u8!(16, 9, 28, 255)],
+    [color_u8!(26, 58, 96, 255), color_u8!(7, 16, 30, 255)],
+    [color_u8!(22, 72, 82, 255), color_u8!(4, 15, 20, 255)],
+];
+/// An upgrade at least this dear is legendary.
+const LEGEND_PRICE: usize = 2500;
+
+pub fn tier(k: usize) -> Tier {
+    if sim::active_slot(k).is_some() {
+        Tier::Active
+    } else if Game::recipe(k).is_none() {
+        Tier::Basic
+    } else if SHOP.get(k).is_some_and(|it| it.2 >= LEGEND_PRICE) {
+        Tier::Legend
+    } else if (0..SHOP.len()).any(|u| Game::recipe(u).is_some_and(|(parts, _)| parts.contains(&k))) {
+        Tier::Upgrade
+    } else {
+        Tier::Top
+    }
+}
+
+pub fn tier_color(k: usize) -> Color {
+    TIER_COLS[tier(k) as usize]
+}
+
+/// A status effect as an icon: its name, whether it helps, its colour, its glyph, the
+/// painted ability (hero, slot) behind it when one ability alone applies it, and the
+/// relic behind it when one does.
+pub struct Status {
+    pub label: &'static str,
+    pub buff: bool,
+    pub col: Color,
+    glyph: &'static str,
+    paint: Option<(usize, usize)>,
+    relic: Option<usize>,
+}
+
+const fn st(label: &'static str, buff: bool, col: Color, glyph: &'static str, paint: Option<(usize, usize)>) -> Status {
+    Status { label, buff, col, glyph, paint, relic: None }
+}
+
+/// A relic's effect: a buff showing the relic's own icon.
+const fn relic_status(label: &'static str, col: Color, glyph: &'static str, relic: usize) -> Status {
+    Status { label, buff: true, col, glyph, paint: None, relic: Some(relic) }
+}
+
+/// Every status icon, in the order `Match::status_values` reports them (the Godot
+/// client's `Icons.STATUS` with its relics, plus the Gloamwell's Favor and the enemy's).
+pub const STATUS: [Status; 18] = [
+    st("Stunned", false, STUN_C, "stun", None),
+    st("Silenced", false, SILENCE_C, "silence", None),
+    st("Rooted", false, ROOT_C, "vine", None),
+    st("Slowed", false, SLOW_C, "slow", None),
+    st("Poisoned", false, POISON_C, "drop", None),
+    st("Bound", false, BLOOD_C, "chain", Some((4, 3))),
+    st("Shielded", true, color_u8!(140, 200, 255, 255), "shield", None),
+    st("Hasted", true, GOLD, "haste", None),
+    st("Granite Skin", true, STONE_C, "plate", Some((3, 1))),
+    st("Hidden", true, SILENCE_C, "eye", Some((4, 1))),
+    st("Venom Edge", true, POISON_C, "drop", Some((4, 2))),
+    st("Battle Fervor", true, BLOOD_C, "flame", Some((7, 1))),
+    st("Red Tempest", true, BLOOD_C, "fist", Some((7, 3))),
+    st("Whirlwind", true, LIGHT, "whirl", Some((7, 0))),
+    st("Gloamwell's Favor", true, SHRINE_C, "orb", None),
+    st("Enemy Favor", false, color_u8!(255, 101, 99, 255), "orb", None),
+    relic_status("Tide Ember", TIDE_C, "flame", 0),
+    relic_status("Deep Pearl", PEARL_C, "drop", 1),
+];
+pub const BUFF_EDGE: Color = color_u8!(196, 214, 110, 255);
+pub const DEBUFF_EDGE: Color = color_u8!(226, 64, 58, 255);
 
 thread_local! {
     // The whole target, not just its texture: dropping the RenderTarget
@@ -66,10 +181,69 @@ fn cell_rect(k: usize) -> Rect {
     Rect::new((k % COLS) as f32 * CELL, (k / COLS) as f32 * CELL, CELL, CELL)
 }
 
-/// Draw every glyph and item into the atlas. Needs a live GL context.
+/// The default shader, blending alpha as "over" (the default blend squares a
+/// translucent shape's alpha into the target, leaving baked icons see-through), or,
+/// with `shadow`, every shape drawn as a faint black copy (an item's drop shadow).
+fn bake_material(shadow: bool) -> Option<Material> {
+    use macroquad::miniquad::*;
+    let fragment = if shadow {
+        "#version 100
+varying lowp vec4 color;
+varying lowp vec2 uv;
+uniform sampler2D Texture;
+void main() {
+    gl_FragColor = vec4(0., 0., 0., color.a * texture2D(Texture, uv).a * 0.17);
+}"
+    } else {
+        "#version 100
+varying lowp vec4 color;
+varying lowp vec2 uv;
+uniform sampler2D Texture;
+void main() {
+    gl_FragColor = color * texture2D(Texture, uv);
+}"
+    };
+    load_material(
+        ShaderSource::Glsl {
+            vertex: "#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 color0;
+varying lowp vec2 uv;
+varying lowp vec4 color;
+uniform mat4 Model;
+uniform mat4 Projection;
+void main() {
+    gl_Position = Projection * Model * vec4(position, 1);
+    color = color0 / 255.0;
+    uv = texcoord;
+}",
+            fragment,
+        },
+        MaterialParams {
+            pipeline_params: PipelineParams {
+                color_blend: Some(BlendState::new(
+                    Equation::Add,
+                    BlendFactor::Value(BlendValue::SourceAlpha),
+                    BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
+                )),
+                alpha_blend: Some(BlendState::new(
+                    Equation::Add,
+                    BlendFactor::One,
+                    BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
+                )),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    )
+    .ok()
+}
+
+/// Draw every glyph, item and status icon into the atlas. Needs a live GL context.
 pub fn preload() {
     let size = (CELL as usize * COLS) as u32;
-    let rows = (ITEM0 + ITEMS).div_ceil(COLS) as u32;
+    let rows = (EMBLEM0 + EMBLEMS).div_ceil(COLS) as u32;
     let rt = render_target_msaa(size, rows * CELL as u32);
     rt.texture.set_filter(FilterMode::Linear);
     set_camera(&Camera2D {
@@ -79,6 +253,13 @@ pub fn preload() {
         ..Default::default()
     });
     clear_background(NONE);
+    let over = bake_material(false);
+    let shadow = bake_material(true);
+    let normal = || match &over {
+        Some(m) => gl_use_material(m),
+        None => gl_use_default_material(),
+    };
+    normal();
     for hero in 0..10 {
         for slot in 0..4 {
             let r = cell_rect(hero * 4 + slot);
@@ -89,18 +270,74 @@ pub fn preload() {
         }
     }
     for k in 0..ITEMS {
-        item_art(cell_rect(ITEM0 + k), k);
+        let r = cell_rect(ITEM0 + k);
+        item_back(r, k);
+        // a soft drop shadow: three faint black copies of the art, down and right
+        if let Some(m) = &shadow {
+            gl_use_material(m);
+            for o in [vec2(2., 3.), vec2(3.5, 4.5), vec2(2.5, 5.5)] {
+                item_art(r.offset(o * CELL / 96.), k);
+            }
+            normal();
+        }
+        item_art(r, k);
+        item_trim(Rect::new(r.x + 1., r.y + 1., r.w - 2., r.h - 2.), k);
     }
+    for (k, s) in STATUS.iter().enumerate() {
+        let r = cell_rect(STATUS0 + k);
+        let (top, bot) = if s.buff {
+            (color_u8!(52, 62, 34, 255), color_u8!(12, 16, 9, 255))
+        } else {
+            (color_u8!(74, 26, 24, 255), color_u8!(20, 7, 7, 255))
+        };
+        gradient(r, top, bot);
+        let c = r.center();
+        disc(c, CELL * 0.33, s.col.with_alpha(0.14));
+        glyph(s.glyph, c, CELL * 0.47, lighten(s.col, 0.3).with_alpha(0.98), s.col.with_alpha(0.55));
+    }
+    for k in 0..RELICS {
+        let r = cell_rect(RELIC0 + k);
+        relic_back(r, k);
+        if let Some(m) = &shadow {
+            gl_use_material(m);
+            for o in [vec2(2., 3.), vec2(3.5, 4.5), vec2(2.5, 5.5)] {
+                relic_art(r.offset(o * CELL / 96.), k);
+            }
+            normal();
+        }
+        relic_art(r, k);
+        gold_frame(Rect::new(r.x + 1., r.y + 1., r.w - 2., r.h - 2.), TIER_COLS[Tier::Relic as usize]);
+    }
+    for k in 0..EMBLEMS {
+        let r = cell_rect(EMBLEM0 + k);
+        draw_rectangle(r.x, r.y, r.w, r.h, emblem_back(k));
+        if let Some(m) = &shadow {
+            gl_use_material(m);
+            for o in [vec2(2., 3.), vec2(3.5, 4.5)] {
+                emblem_art(r.center() + o * CELL / 96., CELL * 0.5, k);
+            }
+            normal();
+        }
+        emblem_art(r.center(), CELL * 0.5, k);
+    }
+    gl_use_default_material();
     // The next clear_background throws away queued draw calls, so submit
     // the bake to the render target now.
     unsafe { get_internal_gl().flush() };
     set_default_camera();
+    // mipmaps, so icons stay clean at the small sizes (recipe parts, status icons)
+    let ctx = unsafe { get_internal_gl() }.quad_context;
+    let id = rt.texture.raw_miniquad_id();
+    ctx.texture_generate_mipmaps(id);
+    ctx.texture_set_min_filter(id, FilterMode::Linear, MipmapFilterMode::Linear);
     ATLAS.with(|a| *a.borrow_mut() = Some(rt));
 }
 
 fn blit(k: usize, r: Rect, tint: Color) {
     ATLAS.with(|a| {
         if let Some(rt) = a.borrow().as_ref() {
+            // inset a texel, so mipmaps don't pull in the neighbouring cell
+            let cell = cell_rect(k);
             draw_texture_ex(
                 &rt.texture,
                 r.x,
@@ -108,7 +345,7 @@ fn blit(k: usize, r: Rect, tint: Color) {
                 tint,
                 DrawTextureParams {
                     dest_size: Some(r.size()),
-                    source: Some(cell_rect(k)),
+                    source: Some(Rect::new(cell.x + 1., cell.y + 1., CELL - 2., CELL - 2.)),
                     ..Default::default()
                 },
             );
@@ -116,7 +353,8 @@ fn blit(k: usize, r: Rect, tint: Color) {
     });
 }
 
-/// Ability icon: a tinted backdrop and the hero's glyph for `slot`.
+/// Ability icon: a tinted backdrop and the hero's glyph for `slot` (the procedural
+/// fallback for a hero without a painted sheet).
 pub fn ability(hero: usize, slot: usize, r: Rect, dim: f32) {
     let a = ACC[hero % 10];
     let top = darken(a, 0.70);
@@ -127,19 +365,120 @@ pub fn ability(hero: usize, slot: usize, r: Rect, dim: f32) {
     blit(hero % 10 * 4 + slot.min(3), r, Color::new(dim, dim, dim, 1.));
 }
 
-/// Item icon `k` (`SHOP` order) filling `r`.
+/// Ability `slot` of `hero` in `r`: its painting (the greyed copy when `grey`), tinted,
+/// else its glyph.
+pub fn spell(hero: usize, slot: usize, r: Rect, grey: bool, tint: Color) {
+    if !paint::spell(hero, slot, r, grey, tint) {
+        ability(hero, slot, r, if grey { 0.45 } else { tint.r.max(tint.g).max(tint.b) });
+    }
+}
+
+/// Item icon `k` (`SHOP` order) filling `r`: its painting with its tier's trim, else its
+/// baked illustration. `dim` darkens it (unaffordable, recharging).
 pub fn item(k: usize, r: Rect, dim: f32) {
+    let tint = Color::new(dim, dim, dim, 1.);
+    if paint::item(k, r, tint) {
+        item_trim(r, k);
+        return;
+    }
+    blit(ITEM0 + k.min(ITEMS - 1), r, tint);
+}
+
+/// Tharvok's relic `k` (0 the Tide Ember, 1 the Deep Pearl) filling `r`, as an item of
+/// the relic tier; `dim` darkens it (a Pearl that can't be drunk yet).
+pub fn relic(k: usize, r: Rect, dim: f32) {
+    blit(RELIC0 + k.min(RELICS - 1), r, Color::new(dim, dim, dim, 1.));
+}
+
+/// A jungle emblem on the minimap: camp kind `kind` (0-3) or `BOSS_EMBLEM`, a disc of
+/// radius `rad` at `c` ringed in `ring`; `dim` darkens and fades it (a camp Dawn knows is
+/// empty, Tharvok down). The baked art fills the disc as one textured fan, like the
+/// heroes' faces.
+pub fn emblem(c: Vec2, rad: f32, kind: usize, ring: Color, dim: bool, alpha: f32) {
+    let a = alpha * if dim { 0.6 } else { 1. };
+    draw_circle(c.x, c.y + 1.2, rad + 2.2, Color::new(0., 0., 0., 0.45 * a));
+    draw_circle(c.x, c.y, rad + 1.8, Color::new(0., 0., 0., 0.92 * a));
+    draw_circle(c.x, c.y, rad + 0.5, if dim { darken(ring, 0.35) } else { ring }.with_alpha(a));
+    let inner = rad - 0.8;
+    let tone = if dim { 0.5 } else { 1. };
+    let tint = Color::new(tone, tone, tone, a);
+    ATLAS.with(|at| {
+        let at = at.borrow();
+        let Some(rt) = at.as_ref() else {
+            draw_circle(c.x, c.y, inner, emblem_back(kind).with_alpha(a));
+            return;
+        };
+        const N: usize = 20;
+        let size = rt.texture.size();
+        let cell = cell_rect(EMBLEM0 + kind.min(EMBLEMS - 1));
+        let mid = cell.center();
+        let half = CELL * 0.5 - 2.;
+        let vert = |p: Vec2, uv: Vec2| Vertex::new2(p.extend(0.), uv, tint);
+        let mut verts = [vert(c, mid / size); N + 1];
+        for k in 0..N {
+            let d = Vec2::from_angle(TAU * k as f32 / N as f32);
+            verts[k + 1] = vert(c + d * inner, (mid + d * half) / size);
+        }
+        let mut idx = [0u16; N * 3];
+        for k in 0..N {
+            idx[k * 3] = 0;
+            idx[k * 3 + 1] = (k + 1) as u16;
+            idx[k * 3 + 2] = ((k + 1) % N + 1) as u16;
+        }
+        let gl = unsafe { get_internal_gl() }.quad_gl;
+        gl.texture(Some(&rt.texture));
+        gl.draw_mode(DrawMode::Triangles);
+        gl.geometry(&verts, &idx);
+        gl.texture(None);
+    });
+}
+
+/// Status icon `k` (`STATUS` order) in `r`: the relic behind it, or the painting of the
+/// ability behind it when one ability alone applies it, else its glyph.
+pub fn status(k: usize, r: Rect) {
+    let Some(s) = STATUS.get(k) else { return };
+    if let Some(relic_k) = s.relic {
+        relic(relic_k, r, 1.);
+        return;
+    }
+    if let Some((h, slot)) = s.paint {
+        if paint::spell(h, slot, r, false, WHITE) {
+            return;
+        }
+    }
+    blit(STATUS0 + k, r, WHITE);
+}
+
+/// An item's backdrop: its tier's gradient warmed by the item's own colour and lit from
+/// the top left, with a soft glow behind the illustration.
+fn item_back(r: Rect, k: usize) {
     let col = item_color(k);
-    gradient(r, darken(col, 0.62), darken(col, 0.88));
-    blit(ITEM0 + k.min(ITEMS - 1), r, Color::new(dim, dim, dim, 1.));
-    let upgrade = Game::recipe(k).is_some();
-    if upgrade {
-        gold_frame(r);
-    } else if sim::active_slot(k).is_some() {
-        // usable items get a brighter rim in their own colour
-        draw_rectangle_lines(r.x + 1., r.y + 1., r.w - 2., r.h - 2., 2., lighten(col, 0.3).with_alpha(0.75));
+    let [top, bot] = TIER_BACKS[tier(k) as usize];
+    let warm = darken(col, 0.55);
+    let top = Color::new(top.r + (warm.r - top.r) * 0.3, top.g + (warm.g - top.g) * 0.3, top.b + (warm.b - top.b) * 0.3, 1.);
+    gradient(r, lighten(top, 0.05), darken(bot, 0.1));
+    let c = r.center();
+    let s = r.w * 0.5;
+    // light from the top left
+    for k in 0..4 {
+        let q = r.point() + vec2(r.w, r.h) * 0.22;
+        disc(q, s * (0.95 - k as f32 * 0.2), Color::new(1., 0.96, 0.88, 0.025));
+    }
+    for k in 0..3 {
+        disc(c, s * (0.92 - k as f32 * 0.22), col.with_alpha(0.05 + k as f32 * 0.03));
+    }
+}
+
+/// An item's trim, by tier: finished and legendary upgrades wear a studded frame in
+/// their tier's colour, the rest a rim in it; all over a darker inner edge.
+fn item_trim(r: Rect, k: usize) {
+    let w = (r.w / 48.).max(1.);
+    draw_rectangle_lines(r.x + w, r.y + w, r.w - 2. * w, r.h - 2. * w, 1., Color::new(0., 0., 0., 0.35));
+    let t = tier(k);
+    if matches!(t, Tier::Top | Tier::Legend) {
+        gold_frame(r, TIER_COLS[t as usize]);
     } else {
-        draw_rectangle_lines(r.x + 1., r.y + 1., r.w - 2., r.h - 2., 1., lighten(col, 0.4).with_alpha(0.3));
+        draw_rectangle_lines(r.x, r.y, r.w, r.h, w, TIER_COLS[t as usize].with_alpha(0.6));
     }
 }
 
@@ -158,18 +497,18 @@ fn gradient(r: Rect, top: Color, bot: Color) {
     }
 }
 
-fn gold_frame(r: Rect) {
+fn gold_frame(r: Rect, col: Color) {
     let s = r.w * 0.5;
     let t = (s * 0.07).max(1.);
-    draw_rectangle_lines(r.x, r.y, r.w, r.h, t * 2., GOLD);
+    draw_rectangle_lines(r.x, r.y, r.w, r.h, t * 2., col);
     if s > 16. {
-        draw_rectangle_lines(r.x + t * 2.2, r.y + t * 2.2, r.w - t * 4.4, r.h - t * 4.4, 1., GOLD_DEEP.with_alpha(0.8));
+        draw_rectangle_lines(r.x + t * 2.2, r.y + t * 2.2, r.w - t * 4.4, r.h - t * 4.4, 1., darken(col, 0.3).with_alpha(0.8));
     }
     let k = (s * 0.1).max(1.5);
     let c = r.center();
     for p in [r.point(), vec2(r.right(), r.y), vec2(r.right(), r.bottom()), vec2(r.x, r.bottom())] {
         let q = p + (c - p).normalize() * k * 0.9;
-        draw_poly(q.x, q.y, 4, k, 0., GOLD);
+        draw_poly(q.x, q.y, 4, k, 0., col);
     }
 }
 
@@ -506,8 +845,89 @@ fn glyph(kind: &str, c: Vec2, s: f32, g: Color, soft: Color) {
             }
             disc(p(-0.55, 0.05), s * 0.12, g);
         }
+        "stun" => {
+            // three stars wheeling over a dazed brow
+            arc(p(0., 0.62), s * 0.55, PI * 1.12, PI * 1.88, 3. * w, soft);
+            ring(p(0., -0.02), s * 0.56, 2. * w, soft.with_alpha(soft.a * 0.6));
+            for k in 0..3 {
+                let a = -PI * 0.5 + (k as f32 - 1.) * 1.05;
+                star(c + vec2(a.cos() * 0.56, a.sin() * 0.36 - 0.02) * s, s * if k == 1 { 0.24 } else { 0.19 }, g);
+            }
+        }
+        "silence" => {
+            // a horn of sound struck through
+            fill(&[p(-0.58, -0.17), p(-0.32, -0.17), p(0., -0.46), p(0., 0.46), p(-0.32, 0.17), p(-0.58, 0.17)], g);
+            arc(p(0.04, 0.), s * 0.3, -0.9, 0.9, 2.5 * w, soft);
+            arc(p(0.04, 0.), s * 0.52, -0.8, 0.8, 2.5 * w, soft);
+            seg(p(-0.62, 0.62), p(0.62, -0.62), s * 0.24, Color::new(0.04, 0.03, 0.05, g.a));
+            seg(p(-0.62, 0.62), p(0.62, -0.62), s * 0.12, g);
+        }
+        "slow" => {
+            // an hourglass, its sand run low
+            fill(&[p(-0.36, -0.54), p(0.36, -0.54), p(0.05, 0.), p(-0.05, 0.)], soft);
+            fill(&[p(-0.05, 0.), p(0.05, 0.), p(0.36, 0.54), p(-0.36, 0.54)], soft);
+            fill(&[p(-0.26, 0.54), p(0., 0.2), p(0.26, 0.54)], g);
+            polyline(&[p(-0.36, -0.54), p(0.05, 0.), p(-0.36, 0.54)], 2. * w, g);
+            polyline(&[p(0.36, -0.54), p(-0.05, 0.), p(0.36, 0.54)], 2. * w, g);
+            seg(p(-0.46, -0.6), p(0.46, -0.6), 3.5 * w, g);
+            seg(p(-0.46, 0.6), p(0.46, 0.6), 3.5 * w, g);
+        }
+        "chain" => {
+            // two links locked together
+            let d = vec2(1., -1.).normalize();
+            link(p(-0.24, 0.24), d, s * 0.16, s * 0.2, g, 3.5 * w);
+            link(p(0.24, -0.24), d, s * 0.16, s * 0.2, g, 3.5 * w);
+            link(c, d.perp(), s * 0.1, s * 0.08, soft, 3. * w);
+        }
+        "haste" => {
+            // a wing of three swept feathers
+            for k in 0..3 {
+                let (k, y) = (k as f32, -0.42 + k as f32 * 0.3);
+                fill(
+                    &[p(-0.46, y + 0.16), p(0.6 - k * 0.2, y - 0.2), p(0.4 - k * 0.2, y + 0.1), p(-0.42, y + 0.32)],
+                    if k == 0. { g } else { soft },
+                );
+            }
+            seg(p(-0.56, 0.55), p(-0.44, -0.3), 3.5 * w, g);
+        }
+        "plate" => {
+            // a breastplate
+            let sh = [
+                p(-0.52, -0.5),
+                p(-0.16, -0.58),
+                p(0., -0.42),
+                p(0.16, -0.58),
+                p(0.52, -0.5),
+                p(0.44, 0.1),
+                p(0.26, 0.56),
+                p(-0.26, 0.56),
+                p(-0.44, 0.1),
+            ];
+            shape(&sh, soft, g, 2.5 * w);
+            seg(p(0., -0.42), p(0., 0.5), 2. * w, g);
+            arc(p(0., -0.02), s * 0.3, PI * 0.15, PI * 0.85, 2. * w, g);
+        }
         _ => ring(c, s * 0.55, 3. * w, g),
     }
+}
+
+/// A four-pointed star of radius `k` at `q`.
+fn star(q: Vec2, k: f32, col: Color) {
+    let pts: Vec<Vec2> = (0..8)
+        .map(|j| q + Vec2::from_angle(-PI * 0.5 + j as f32 * PI / 4.) * if j % 2 == 0 { k } else { k * 0.36 })
+        .collect();
+    fill(&pts, col);
+}
+
+/// A chain link: a stadium of half-length `len` and radius `rr` along unit vector `d`.
+fn link(q: Vec2, d: Vec2, len: f32, rr: f32, col: Color, w: f32) {
+    let n = d.perp();
+    let (a, b) = (q - d * len, q + d * len);
+    seg(a + n * rr, b + n * rr, w, col);
+    seg(a - n * rr, b - n * rr, w, col);
+    let ang = d.y.atan2(d.x);
+    arc(b, rr, ang - PI * 0.5, ang + PI * 0.5, w, col);
+    arc(a, rr, ang + PI * 0.5, ang + PI * 1.5, w, col);
 }
 
 // ---------------------------------------------------------------- item art
@@ -610,6 +1030,16 @@ fn item_art(r: Rect, k: usize) {
         12 => droplet(c, s, col),
         13 => wayglass(&p, s, col),
         14 => lantern(&p, c, s, col),
+        15 => {
+            // Watchlight: a staff crowned with a watching eye (matches Godot ui.gd)
+            let w = (s / 24.).max(1.);
+            active_ring(c, s, col);
+            seg(p(0., 0.62), p(0., -0.1), 2.4 * w, darken(col, 0.35));
+            seg(p(-0.22, -0.08), p(0.22, -0.08), 1.6 * w, darken(col, 0.2));
+            fill(&[p(-0.42, -0.42), p(0., -0.66), p(0.42, -0.42), p(0., -0.18)], lighten(col, 0.3));
+            disc(p(0., -0.42), s * 0.13, darken(col, 0.6));
+            disc(p(-0.04, -0.46), s * 0.04, Color::new(1., 1., 1., 0.9));
+        }
         _ => {
             // items the sim adds later: a faceted charm in the item's colour
             orb(c, s * 0.85, col, true, false);
@@ -800,5 +1230,251 @@ fn orb(c: Vec2, s: f32, col: Color, gold: bool, satellites: bool) {
     if satellites {
         disc(c + vec2(-0.62, 0.28) * s, s * 0.1, lighten(col, 0.45));
         disc(c + vec2(0.58, 0.34) * s, s * 0.08, GOLD);
+    }
+}
+
+// ---------------------------------------------------------------- Tharvok's relics
+
+fn relic_color(k: usize) -> Color {
+    if k == 0 {
+        TIDE_C
+    } else {
+        PEARL_C
+    }
+}
+
+/// A relic's backdrop: the relic tier's deep river teal warmed by the relic's colour,
+/// lit from the top left, its glow behind the art.
+fn relic_back(r: Rect, k: usize) {
+    let col = relic_color(k);
+    let [top, bot] = TIER_BACKS[Tier::Relic as usize];
+    let warm = darken(col, 0.5);
+    let top = Color::new(top.r + (warm.r - top.r) * 0.22, top.g + (warm.g - top.g) * 0.22, top.b + (warm.b - top.b) * 0.22, 1.);
+    gradient(r, lighten(top, 0.08), darken(bot, 0.2));
+    let c = r.center();
+    let s = r.w * 0.5;
+    for k in 0..4 {
+        let q = r.point() + vec2(r.w, r.h) * 0.22;
+        disc(q, s * (0.95 - k as f32 * 0.2), Color::new(1., 0.96, 0.88, 0.025));
+    }
+    for k in 0..3 {
+        disc(c, s * (0.92 - k as f32 * 0.22), col.with_alpha(0.05 + k as f32 * 0.035));
+    }
+}
+
+/// A relic's illustration (the Godot client's `Ui.relic_art`): the Tide Ember, a flame
+/// burning on a curling wave; the Deep Pearl, lustrous in an open shell.
+fn relic_art(r: Rect, k: usize) {
+    let c = r.center();
+    let s = r.w * 0.5;
+    let p = |x: f32, y: f32| c + vec2(x, y) * s;
+    let rim = Color::new(0.02, 0.05, 0.06, 0.95);
+    if k == 0 {
+        // the tide: a dark teal wave curling under the flame, foam along its crest
+        let deep = color_u8!(26, 110, 122, 255);
+        let foam = color_u8!(150, 232, 230, 255);
+        shape(
+            &[
+                p(-0.78, 0.72), p(-0.76, 0.42), p(-0.58, 0.2), p(-0.32, 0.12), p(-0.12, 0.22), p(-0.28, 0.28), p(-0.36, 0.4),
+                p(-0.16, 0.48), p(0.16, 0.4), p(0.44, 0.3), p(0.66, 0.36), p(0.8, 0.5), p(0.78, 0.72),
+            ],
+            deep,
+            rim,
+            1.4,
+        );
+        fill(
+            &[p(-0.7, 0.66), p(-0.66, 0.46), p(-0.5, 0.3), p(-0.4, 0.42), p(-0.2, 0.56), p(0.2, 0.48), p(0.6, 0.44), p(0.72, 0.66)],
+            darken(deep, 0.35),
+        );
+        let w = (s * 0.06).max(1.2);
+        polyline(&[p(-0.74, 0.44), p(-0.58, 0.24), p(-0.32, 0.16), p(-0.16, 0.22)], w, foam);
+        polyline(&[p(-0.12, 0.46), p(0.16, 0.38), p(0.44, 0.28), p(0.68, 0.36)], w * 0.8, foam.with_alpha(0.75));
+        // the ember: a flame rising from the crest, orange round a white-gold heart
+        disc(p(0., -0.08), s * 0.52, TIDE_C.with_alpha(0.16));
+        shape(
+            &[
+                p(0.02, -0.8), p(0.2, -0.48), p(0.36, -0.22), p(0.38, 0.04), p(0.24, 0.24), p(0.02, 0.3), p(-0.22, 0.24),
+                p(-0.36, 0.04), p(-0.32, -0.2), p(-0.2, -0.3), p(-0.18, -0.52), p(-0.04, -0.42),
+            ],
+            color_u8!(232, 104, 36, 255),
+            Color::new(0.22, 0.06, 0.02, 0.9),
+            1.3,
+        );
+        fill(
+            &[p(0.04, -0.52), p(0.22, -0.18), p(0.24, 0.04), p(0.12, 0.2), p(-0.1, 0.2), p(-0.22, 0.04), p(-0.18, -0.16), p(-0.06, -0.26)],
+            lighten(TIDE_C, 0.1),
+        );
+        fill(&[p(0.02, -0.24), p(0.12, -0.04), p(0.08, 0.13), p(-0.06, 0.13), p(-0.12, -0.04)], color_u8!(255, 244, 200, 255));
+        for (x, y, k) in [(0.44, -0.5, 0.05), (-0.42, -0.6, 0.04), (0.3, -0.76, 0.035)] {
+            disc(p(x, y), (s * k).max(1.), color_u8!(255, 214, 140, 255));
+        }
+    } else {
+        let shell = color_u8!(40, 100, 116, 255);
+        let ridge = color_u8!(98, 178, 190, 255);
+        let w = (s * 0.045).max(1.);
+        // the shell's lid, open behind the pearl
+        let lid: Vec<Vec2> = (0..13)
+            .map(|k| {
+                let a = PI + PI * k as f32 / 12.;
+                p(a.cos() * 0.7, -0.02 + a.sin() * 0.5)
+            })
+            .collect();
+        shape(&lid, darken(shell, 0.3), rim, 1.3);
+        for k in 0..5 {
+            let a = PI + PI * (k + 1) as f32 / 6.;
+            seg(p(0., -0.02), p(a.cos() * 0.62, -0.02 + a.sin() * 0.44), w, ridge.with_alpha(0.4));
+        }
+        // the pearl, lit from the top left, a nacre sheen round its lower edge
+        let q = p(0., 0.02);
+        disc(q, s * 0.38, Color::new(0.03, 0.05, 0.08, 0.9));
+        disc(q, s * 0.35, darken(PEARL_C, 0.3));
+        disc(q + vec2(-0.05, -0.06) * s, s * 0.28, darken(PEARL_C, 0.06));
+        disc(q + vec2(-0.1, -0.11) * s, s * 0.17, lighten(PEARL_C, 0.45));
+        arc(q, s * 0.29, 0.2, 1.9, (s * 0.05).max(1.), Color::new(1., 0.8, 0.92, 0.55));
+        disc(q + vec2(-0.14, -0.15) * s, (s * 0.07).max(1.), Color::new(1., 1., 1., 0.95));
+        // the shell's lower half in front of it
+        let base: Vec<Vec2> = (0..13)
+            .map(|k| {
+                let a = PI * k as f32 / 12.;
+                p(a.cos() * 0.76, 0.26 + a.sin() * 0.46)
+            })
+            .collect();
+        shape(&base, shell, rim, 1.3);
+        for k in 0..6 {
+            let a = PI * (k as f32 + 0.5) / 6.;
+            seg(p(a.cos() * 0.14, 0.3 + a.sin() * 0.08), p(a.cos() * 0.66, 0.26 + a.sin() * 0.38), w, ridge.with_alpha(0.6));
+        }
+        seg(p(-0.74, 0.26), p(0.74, 0.26), (s * 0.06).max(1.2), lighten(ridge, 0.25));
+        star(p(0.42, -0.44), s * 0.16, Color::new(1., 0.98, 0.9, 0.95));
+    }
+}
+
+// ---------------------------------------------------------------- jungle emblems
+
+/// A jungle emblem's backdrop: umber for a camp, deep river teal for Tharvok.
+fn emblem_back(kind: usize) -> Color {
+    if kind == BOSS_EMBLEM {
+        color_u8!(10, 40, 46, 255)
+    } else {
+        color_u8!(48, 33, 18, 255)
+    }
+}
+
+/// A jungle emblem's creature on a disc of radius `s` at `c` (the Godot client's
+/// `Ui.emblem_art`): a Mire Imp (small camp), a Ridge Lynx (medium), the Stone Warden's
+/// crystal-crowned face (large), an Elder Drake (elder), Tharvok (his pit).
+fn emblem_art(c: Vec2, s: f32, kind: usize) {
+    let p = |x: f32, y: f32| c + vec2(x, y) * s;
+    let rim = Color::new(0.04, 0.03, 0.02, 0.9);
+    let w = (s * 0.05).max(1.);
+    match kind {
+        0 => {
+            // Mire Imp: a round head, wide pointed ears
+            let skin = color_u8!(226, 184, 116, 255);
+            for side in [-1f32, 1.] {
+                shape(&[p(side * 0.26, -0.2), p(side * 0.84, -0.46), p(side * 0.36, 0.08)], darken(skin, 0.12), rim, w);
+            }
+            disc(p(0., 0.06), s * 0.42, rim);
+            disc(p(0., 0.06), s * 0.38, skin);
+            disc(p(-0.06, -0.04), s * 0.22, lighten(skin, 0.18));
+            for side in [-1f32, 1.] {
+                disc(p(side * 0.15, 0.), s * 0.085, color_u8!(255, 236, 120, 255));
+                disc(p(side * 0.15, 0.), s * 0.04, rim);
+            }
+            arc(p(0., 0.12), s * 0.16, 0.5, PI - 0.5, w, rim);
+        }
+        1 => {
+            // Ridge Lynx: a broad face, tufted ears, a ruff at the cheeks
+            let fur = color_u8!(214, 168, 104, 255);
+            for side in [-1f32, 1.] {
+                shape(&[p(side * 0.44, -0.12), p(side * 0.38, -0.78), p(side * 0.1, -0.32)], darken(fur, 0.1), rim, w);
+                seg(p(side * 0.38, -0.76), p(side * 0.36, -0.94), w * 1.4, color_u8!(60, 40, 24, 255));
+                shape(&[p(side * 0.44, -0.02), p(side * 0.7, 0.22), p(side * 0.38, 0.28)], lighten(fur, 0.25), rim, w);
+            }
+            shape(
+                &[p(-0.46, -0.1), p(-0.3, -0.32), p(0.3, -0.32), p(0.46, -0.1), p(0.4, 0.22), p(0.16, 0.46), p(0., 0.52), p(-0.16, 0.46), p(-0.4, 0.22)],
+                fur,
+                rim,
+                w,
+            );
+            fill(&[p(-0.2, 0.14), p(0.2, 0.14), p(0.14, 0.42), p(0., 0.48), p(-0.14, 0.42)], lighten(fur, 0.35));
+            for side in [-1f32, 1.] {
+                shape(
+                    &[p(side * 0.06, -0.06), p(side * 0.18, -0.14), p(side * 0.3, -0.06), p(side * 0.18, 0.)],
+                    color_u8!(214, 236, 120, 255),
+                    rim,
+                    w * 0.7,
+                );
+            }
+            fill(&[p(-0.07, 0.16), p(0.07, 0.16), p(0., 0.24)], color_u8!(70, 40, 34, 255));
+        }
+        2 => {
+            // Stone Warden: a blocky stone face, crystal shards for a crown, glowing eyes
+            let stone = color_u8!(168, 158, 138, 255);
+            let crystal = color_u8!(150, 226, 255, 255);
+            for (x, y, k) in [(-0.3f32, -0.8f32, 0.12f32), (0., -0.94, 0.14), (0.3, -0.78, 0.12)] {
+                shape(&[p(x - k, -0.44), p(x, y), p(x + k, -0.44)], crystal, rim, w);
+            }
+            shape(
+                &[p(-0.46, -0.5), p(0.46, -0.5), p(0.58, -0.08), p(0.48, 0.46), p(0.2, 0.64), p(-0.2, 0.64), p(-0.48, 0.46), p(-0.58, -0.08)],
+                stone,
+                rim,
+                w * 1.2,
+            );
+            fill(&[p(-0.46, -0.5), p(0., -0.5), p(-0.1, 0.), p(-0.52, 0.2), p(-0.58, -0.08)], lighten(stone, 0.16));
+            seg(p(-0.46, -0.14), p(0.46, -0.14), w * 2.2, rim);
+            for side in [-1f32, 1.] {
+                fill(&[p(side * 0.08, 0.), p(side * 0.22, -0.06), p(side * 0.36, 0.), p(side * 0.22, 0.06)], lighten(crystal, 0.2));
+            }
+            seg(p(-0.22, 0.34), p(0.22, 0.34), w * 1.6, rim);
+            polyline(&[p(0.12, -0.5), p(0.04, -0.3), p(0.16, -0.2)], w, rim);
+        }
+        3 => {
+            // Elder Drake: a long horned head, frills, eyes like coals
+            let hide = color_u8!(184, 96, 62, 255);
+            let horn = color_u8!(240, 214, 160, 255);
+            for side in [-1f32, 1.] {
+                shape(&[p(side * 0.28, -0.34), p(side * 0.74, -0.84), p(side * 0.5, -0.28)], horn, rim, w);
+                shape(&[p(side * 0.44, -0.12), p(side * 0.82, -0.04), p(side * 0.42, 0.08)], darken(hide, 0.25), rim, w);
+                shape(&[p(side * 0.4, 0.1), p(side * 0.7, 0.24), p(side * 0.32, 0.26)], darken(hide, 0.25), rim, w);
+            }
+            shape(
+                &[p(-0.36, -0.38), p(0.36, -0.38), p(0.48, -0.1), p(0.32, 0.22), p(0.2, 0.64), p(-0.2, 0.64), p(-0.32, 0.22), p(-0.48, -0.1)],
+                hide,
+                rim,
+                w * 1.2,
+            );
+            fill(&[p(-0.12, -0.38), p(0.12, -0.38), p(0.06, 0.5), p(-0.06, 0.5)], lighten(hide, 0.18));
+            for side in [-1f32, 1.] {
+                shape(&[p(side * 0.1, -0.16), p(side * 0.34, -0.2), p(side * 0.28, -0.06)], color_u8!(255, 170, 60, 255), rim, w * 0.7);
+                disc(p(side * 0.08, 0.54), (s * 0.04).max(0.8), rim);
+            }
+        }
+        _ => {
+            // Tharvok: a broad river head, great curled horns, fins, tusks, pale eyes
+            let hide = darken(BOSS_C, 0.12);
+            let bone = color_u8!(236, 228, 204, 255);
+            for side in [-1f32, 1.] {
+                shape(
+                    &[p(side * 0.4, -0.2), p(side * 0.7, -0.3), p(side * 0.88, -0.5), p(side * 0.84, -0.86), p(side * 0.72, -0.56), p(side * 0.58, -0.44), p(side * 0.28, -0.42)],
+                    bone,
+                    rim,
+                    w,
+                );
+                shape(&[p(side * 0.48, -0.08), p(side * 0.86, 0.06), p(side * 0.5, 0.2)], darken(hide, 0.3), rim, w);
+            }
+            shape(
+                &[p(-0.5, -0.2), p(-0.36, -0.44), p(0.36, -0.44), p(0.5, -0.2), p(0.48, 0.2), p(0.3, 0.5), p(-0.3, 0.5), p(-0.48, 0.2)],
+                hide,
+                rim,
+                w * 1.2,
+            );
+            fill(&[p(-0.36, -0.44), p(0., -0.44), p(-0.14, 0.), p(-0.46, 0.12), p(-0.5, -0.2)], lighten(hide, 0.2));
+            for side in [-1f32, 1.] {
+                seg(p(side * 0.06, -0.2), p(side * 0.34, -0.1), w * 1.6, rim);
+                disc(p(side * 0.2, -0.06), s * 0.075, color_u8!(214, 255, 250, 255));
+                shape(&[p(side * 0.14, 0.32), p(side * 0.24, 0.66), p(side * 0.06, 0.4)], bone, rim, w * 0.7);
+            }
+        }
     }
 }
