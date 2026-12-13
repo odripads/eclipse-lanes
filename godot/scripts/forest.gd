@@ -112,21 +112,53 @@ static func _bake(name: String, tris: int, shadow_tris: int) -> Array:
 		# the texture is sRGB; the shaders take vertex colours as linear albedo
 		wc[j] = Color(s.x / s.w, s.y / s.w, s.z / s.w, 1.0).srgb_to_linear() if s.w > 0.0 else Color(0.2, 0.2, 0.2, 1.0)
 		wn[j] = wn[j].normalized()
-	var body := _decimated(wv, wn, wc, widx, tris)
-	var shadow := _decimated(wv, wn, wc, widx, shadow_tris) if shadow_tris > 0 else null
-	if name.begins_with("tree"):
-		# the crown: whatever stands clear of the trunk above the roots
-		var from := INF
+	# the crown: whatever stands clear of the trunk above the roots (a bush is all crown)
+	var tree := name.begins_with("tree")
+	var from := INF
+	var reach := 0.0
+	if tree:
 		for p in wv:
 			if p.y > 0.9 and Vector2(p.x, p.z).length() > 0.42:
 				from = minf(from, p.y)
-		var reach := 0.0
 		for p in wv:
 			if p.y >= from:
 				reach = maxf(reach, Vector2(p.x, p.z).length())
+	elif name == "bush":
+		from = 0.0
+	if from < INF:
+		_round_crown(wv, wn, wc, from)
+	var body := _decimated(wv, wn, wc, widx, tris)
+	var shadow := _decimated(wv, wn, wc, widx, shadow_tris) if shadow_tris > 0 else null
+	if tree:
 		body.set_meta("canopy_from", from)
 		body.set_meta("canopy_radius", reach)
 	return [body, shadow]
+
+## Foliage normals: a crown's leaves face every way, so once decimated each kept corner's
+## own normal is noise (a mottled, mostly shaded crown). Corners above `from` lean their
+## normal out from the crown's ellipsoid instead, so the crown lights as one painted mass
+## (sunlit top, shaded underside), and take a little of the faceted look (COLOR.a below 1:
+## the foliage shader mixes in each face's own normal).
+static func _round_crown(v: PackedVector3Array, n: PackedVector3Array, c: PackedColorArray, from: float) -> void:
+	var lo := Vector3(INF, INF, INF)
+	var hi := -lo
+	for p in v:
+		if p.y >= from:
+			lo = lo.min(p)
+			hi = hi.max(p)
+	if lo.x == INF:
+		return
+	var mid := (lo + hi) * 0.5
+	var half := ((hi - lo) * 0.5).max(Vector3(0.05, 0.05, 0.05))
+	mid.y -= half.y * 0.25  # light the crown as a dome: its normals tip up
+	for j in v.size():
+		var p := v[j]
+		var w := smoothstep(from - 0.3, from + 0.3, p.y)
+		if w <= 0.0:
+			continue
+		var out := ((p - mid) / (half * half)).normalized()
+		n[j] = n[j].lerp(out, 0.7 * w).normalized()
+		c[j].a = lerpf(1.0, 0.5, w)
 
 ## The model's albedo texture as a small RGB image (each texel the mean of a block of the
 ## original), or null when there is none (headless runs keep the geometry and go grey).
