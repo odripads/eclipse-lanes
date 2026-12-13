@@ -263,7 +263,7 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 14] = [
         ),
         (
             "Shrike Cry",
-            "Silence enemies within 325 for 1.25 to 2s",
+            "Silence enemies within 325 for 1 to 1.75s",
             80.,
             16.,
         ),
@@ -295,9 +295,9 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 14] = [
         ),
         (
             "Unbound Edge",
-            "8s: +30% attack speed, and attacks cleave nearby enemies",
+            "8s: +40% attack speed, and attacks cleave nearby enemies",
             100.,
-            60.,
+            50.,
         ),
     ],
     [
@@ -329,7 +329,7 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 14] = [
     [
         (
             "Peal",
-            "Ringing wave down a line: damage and a shove away from her",
+            "Ringing wave down a line: damage, a shove and a brief daze",
             70.,
             9.,
         ),
@@ -349,7 +349,7 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 14] = [
             "Choir of Bells",
             "Shield and cleanse herself and allies within 700",
             150.,
-            75.,
+            60.,
         ),
     ],
 ];
@@ -430,9 +430,9 @@ pub const SKYFALL_RADIUS: f32 = 260.;
 /// Whetted Edge: notches per creep and per hero takedown, attack damage per
 /// notch at each rank, and the share of the notches a death keeps.
 pub const EDGE_CREEP: f32 = 1.;
-pub const EDGE_HERO: f32 = 4.;
-pub const EDGE_PER_NOTCH: [f32; 4] = [0.3, 0.4, 0.5, 0.6];
-pub const EDGE_KEPT: f32 = 2. / 3.;
+pub const EDGE_HERO: f32 = 5.;
+pub const EDGE_PER_NOTCH: [f32; 4] = [0.7, 0.95, 1.2, 1.4];
+pub const EDGE_KEPT: f32 = 0.75;
 /// Unbound Edge: how far around the target an attack cleaves.
 pub const CLEAVE_RADIUS: f32 = 225.;
 /// Glass walls: length of Glass Wall, half thickness of every wall, and the
@@ -1289,10 +1289,10 @@ const HERO_BASE: [Base; 14] = [
     base(780., 120., 72., 6.6, 155., 340., 230., 22., 0.8, 0.89),
     base(555., 87., 44., 3.3, 550., 315., 420., 45., 0.95, 0.94),
     base(620., 97., 52., 4.2, 575., 300., 300., 32., 1.0, 1.),
-    base(600., 92., 56., 5.2, 150., 345., 280., 28., 0.72, 0.92),
-    base(610., 96., 46., 4.6, 175., 320., 250., 24., 0.85, 0.92),
-    base(500., 80., 42., 3.1, 525., 315., 430., 46., 0.95, 1.),
-    base(560., 88., 44., 3.2, 500., 315., 400., 42., 0.95, 0.97),
+    base(580., 90., 53., 5., 150., 340., 280., 28., 0.72, 0.94),
+    base(760., 115., 66., 6.2, 175., 330., 260., 26., 0.72, 0.86),
+    base(600., 92., 46., 3.2, 525., 315., 430., 46., 0.95, 0.92),
+    base(670., 100., 52., 3.8, 575., 320., 420., 44., 0.9, 0.9),
 ];
 
 fn hero_base(h: usize) -> &'static Base {
@@ -1312,7 +1312,7 @@ const HERO_ATTACK: [(f32, f32, f32); 14] = [
     (0.45, 0.4, 900.),
     (0.45, 0.45, 850.),
     (0.3, 0.3, 0.),
-    (0.35, 0.4, 0.),
+    (0.35, 0.35, 0.),
     (0.45, 0.4, 950.),
     (0.4, 0.45, 900.),
 ];
@@ -3079,10 +3079,11 @@ impl Game {
                     self.damage(i, j, d, true);
                 }
                 self.fx(pos, to, 30., team, 0.3, 21);
-                self.fx(to, to, 175., team, 0.35, 2);
+                // from the cast point, so the clients tie the landing to the cast
+                self.fx(pos, to, 175., team, 0.35, 2);
             }
             (10, 2) => {
-                let t = rv([1.25, 1.5, 1.75, 2.]);
+                let t = rv([1., 1.25, 1.5, 1.75]);
                 for j in self.aoe_targets(team, pos, 325.) {
                     if !is_struct(self.units[j].kind) {
                         self.assist_tag(i, j);
@@ -3098,7 +3099,7 @@ impl Game {
                 let e = &mut self.inner.ex[i];
                 e.aloft = SKYFALL_TIME;
                 e.aloft_to = c;
-                e.aloft_dmg = rv([200., 300., 400., 400.]) + ap;
+                e.aloft_dmg = rv([180., 270., 360., 360.]) + ap;
                 e.aloft_stun = rv([1., 1.25, 1.5, 1.5]);
                 e.plan = Plan::default();
                 self.fx(c, c, SKYFALL_RADIUS, team, SKYFALL_TIME, 16);
@@ -3106,7 +3107,7 @@ impl Game {
             }
             // ---- Haldor
             (11, 0) => {
-                let d = rv([50., 80., 110., 140.]) + 0.4 * ap + 0.7 * atk;
+                let d = rv([60., 95., 130., 165.]) + 0.4 * ap + 0.7 * atk;
                 let cos = 30f32.to_radians().cos();
                 let hits = self.enemies_where(team, |g, j| {
                     let v = g.units[j].pos - pos;
@@ -3127,16 +3128,16 @@ impl Game {
                 self.fx(pos, to, 40., team, 0.3, 21);
             }
             (11, 3) => {
-                self.haste(i, 8., 0., 0.3);
+                self.haste(i, 8., 0., 0.4);
                 let e = &mut self.inner.ex[i];
                 e.cleave = 8.;
-                e.cleave_pct = rv([0.4, 0.55, 0.7, 0.7]);
+                e.cleave_pct = rv([0.5, 0.65, 0.8, 0.8]);
                 self.fx(pos, pos, 80., team, 0.6, 4);
             }
             // ---- Yselle
             (12, 0) => {
                 let c = reach(800.);
-                let d = rv([80., 125., 170., 215.]) + 0.8 * ap;
+                let d = rv([90., 140., 190., 240.]) + 0.8 * ap;
                 self.pending(i, 0, c, 175., d, 0., 0.5, 24);
                 if let Some(p) = self.inner.pending.last_mut() {
                     p.root = rv([1., 1.2, 1.4, 1.6]);
@@ -3150,6 +3151,9 @@ impl Game {
                 let z = self.add_zone(i, a, GLASS_THICK, rv([3., 3.5, 4., 4.5]), 1., 24);
                 z.to = b;
                 z.wall = true;
+                // a burst where it was aimed (first, so the clients tie the cast to that
+                // spot), then glass rising along the wall
+                self.fx(c, c, 60., team, 0.4, 24);
                 self.fx(a, b, GLASS_THICK, team, 0.4, 24);
             }
             (12, 2) => {
@@ -3180,19 +3184,21 @@ impl Game {
             // ---- Wenna
             (13, 0) => {
                 let end = pos + dir * 700.;
-                let d = rv([70., 110., 150., 190.]) + 0.7 * ap;
+                let d = rv([80., 125., 170., 215.]) + 0.8 * ap;
+                let daze = rv([0.5, 0.6, 0.7, 0.8]);
                 for j in self.enemies_where(team, |g, j| {
                     seg_dist(g.units[j].pos, pos, end) <= 70. + radius(g.units[j].kind)
                 }) {
                     self.damage(i, j, d, true);
                     if self.alive(j) {
                         self.knock(j, dir, 140.);
+                        self.stun(j, daze);
                     }
                 }
                 self.fx(pos, end, 70., team, 0.35, 1);
             }
             (13, 1) => {
-                let amount = rv([90., 140., 190., 240.]) + ap;
+                let amount = rv([130., 200., 270., 340.]) + ap;
                 let e = &mut self.inner.ex[tgt];
                 e.shield = e.shield.max(amount);
                 e.shield_t = e.shield_t.max(4.);
@@ -3211,7 +3217,7 @@ impl Game {
                 self.fx(tp, tp, 60., team, BECKON_TIME, 16);
             }
             (13, 3) => {
-                let amount = rv([180., 280., 380., 380.]) + 1.5 * ap;
+                let amount = rv([220., 340., 460., 460.]) + 1.5 * ap;
                 for j in 0..10 {
                     let q = self.units[j].pos;
                     if self.units[j].team == team && self.alive(j) && q.distance(pos) <= 700. {
@@ -6602,7 +6608,7 @@ mod tests {
         let back = g.units[0].pos - vec2(450., 0.);
         let far = creep(&mut g, 1, Kind::Ranged, back);
         assert!(cast_now!(g, 2, g.units[0].pos));
-        assert!(g.inner.ex[e].silence > 1.2);
+        assert!(g.inner.ex[e].silence > 0.95);
         assert_eq!(g.inner.ex[e].channel, 0., "the channel survived the cry");
         assert_eq!(g.inner.ex[far].silence, 0., "silenced beyond 325");
         // a silenced hero can't cast
@@ -6724,11 +6730,11 @@ mod tests {
         assert_eq!(g.inner.ex[0].edge, notches);
         let got = g.attack_damage(0) - dmg0;
         assert!((got - notches * EDGE_PER_NOTCH[1]).abs() < 1e-3, "edge adds {got}");
-        // a death dulls a third of the notches
-        g.inner.ex[0].edge = 30.;
+        // a death dulls a quarter of the notches
+        g.inner.ex[0].edge = 40.;
         g.units[0].hp = 1.;
         g.damage(6, 0, 100., false);
-        assert_eq!(g.inner.ex[0].edge, 20.);
+        assert_eq!(g.inner.ex[0].edge, 30.);
     }
 
     #[test]
@@ -6737,7 +6743,7 @@ mod tests {
         g.units[0].damage = 100.;
         assert!(cast_now!(g, 3, g.units[0].pos));
         let x = &g.inner.ex[0];
-        assert!(x.cleave > 7.9 && (x.cleave_pct - 0.4).abs() < 1e-6 && x.haste_as > 0.29);
+        assert!(x.cleave > 7.9 && (x.cleave_pct - 0.5).abs() < 1e-6 && x.haste_as > 0.39);
         let tp = g.units[e].pos;
         let near = creep(&mut g, 1, Kind::Melee, tp + vec2(100., 0.));
         let far = creep(&mut g, 1, Kind::Melee, tp + vec2(400., 0.));
@@ -6750,7 +6756,7 @@ mod tests {
         let th = g.units[tower].hp;
         let id = g.units[0].id;
         g.land(0, id, e, 100.);
-        assert!((nh - g.units[near].hp - 40.).abs() < 0.01, "cleaved {}", nh - g.units[near].hp);
+        assert!((nh - g.units[near].hp - 50.).abs() < 0.01, "cleaved {}", nh - g.units[near].hp);
         assert_eq!(g.units[far].hp, fh, "cleaved beyond 225");
         assert_eq!(g.units[ally].hp, ah, "cleaved an ally");
         assert_eq!(g.units[tower].hp, th, "cleaved a tower");
@@ -6893,12 +6899,13 @@ mod tests {
     // ---------------------------------------------------------------- Wenna
 
     #[test]
-    fn peal_hurts_and_shoves_down_the_line() {
+    fn peal_hurts_shoves_and_dazes_down_the_line() {
         let (mut g, e) = lab(13);
         let p = g.units[e].pos;
         let hp = g.units[e].hp;
         assert!(cast_now!(g, 0, p));
         assert!(g.units[e].hp < hp && g.inner.ex[e].knock_t > 0.);
+        assert!(g.inner.ex[e].stun > 0.45, "no daze");
         steps(&mut g, 0.5);
         let pushed = g.units[e].pos - p;
         assert!(pushed.x > 120. && pushed.y.abs() < 30., "pushed {pushed:?}");

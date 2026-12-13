@@ -573,14 +573,14 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
             Aim::SelfCast,
             0.,
             325.,
-            &[st("Silence", Silence, Seconds, [1.25, 1.5, 1.75, 2.])],
+            &[st("Silence", Silence, Seconds, [1., 1.25, 1.5, 1.75])],
         ),
         ab(
             Aim::Point,
             1600.,
             260.,
             &[
-                sc("Damage", Hit, [200., 300., 400., 400.], 1., 0.),
+                sc("Damage", Hit, [180., 270., 360., 360.], 1., 0.),
                 st("Stun", Stun, Seconds, [1., 1.25, 1.5, 1.5]),
                 st("Flight", Delay, Seconds, [1.; 4]),
             ],
@@ -588,21 +588,21 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
     ],
     // ---- Haldor
     [
-        ab(Aim::Cone, 325., 0., &[sc("Damage", Hit, [50., 80., 110., 140.], 0.4, 0.7)]),
+        ab(Aim::Cone, 325., 0., &[sc("Damage", Hit, [60., 95., 130., 165.], 0.4, 0.7)]),
         dash(
             [300., 350., 400., 450.],
             40.,
             &[st("Distance", Reach, Distance, [300., 350., 400., 450.])],
         ),
-        passive(&[st("Attack damage per notch", Edge, Flat, [0.3, 0.4, 0.5, 0.6])]),
+        passive(&[st("Attack damage per notch", Edge, Flat, [0.7, 0.95, 1.2, 1.4])]),
         ab(
             Aim::SelfCast,
             0.,
             0.,
             &[
                 st("Duration", CleaveTime, Seconds, [8.; 4]),
-                st("Cleave", Cleave, Percent, [0.4, 0.55, 0.7, 0.7]),
-                st("Attack speed", HasteAttack, Percent, [0.3; 4]),
+                st("Cleave", Cleave, Percent, [0.5, 0.65, 0.8, 0.8]),
+                st("Attack speed", HasteAttack, Percent, [0.4; 4]),
             ],
         ),
     ],
@@ -613,7 +613,7 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
             800.,
             175.,
             &[
-                sc("Damage", Hit, [80., 125., 170., 215.], 0.8, 0.),
+                sc("Damage", Hit, [90., 140., 190., 240.], 0.8, 0.),
                 st("Root", Root, Seconds, [1., 1.2, 1.4, 1.6]),
                 st("Delay", Delay, Seconds, [0.5; 4]),
             ],
@@ -651,8 +651,9 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
             700.,
             70.,
             &[
-                sc("Damage", Hit, [70., 110., 150., 190.], 0.7, 0.),
+                sc("Damage", Hit, [80., 125., 170., 215.], 0.8, 0.),
                 st("Shove", Knock, Distance, [140.; 4]),
+                st("Daze", Stun, Seconds, [0.5, 0.6, 0.7, 0.8]),
             ],
         ),
         ab(
@@ -660,7 +661,7 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
             750.,
             40.,
             &[
-                sc("Shield", Shield, [90., 140., 190., 240.], 1., 0.),
+                sc("Shield", Shield, [130., 200., 270., 340.], 1., 0.),
                 st("Duration", ShieldTime, Seconds, [4.; 4]),
             ],
         ),
@@ -670,7 +671,7 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
             0.,
             700.,
             &[
-                sc("Shield", Shield, [180., 280., 380., 380.], 1.5, 0.),
+                sc("Shield", Shield, [220., 340., 460., 460.], 1.5, 0.),
                 st("Duration", ShieldTime, Seconds, [5.; 4]),
             ],
         ),
