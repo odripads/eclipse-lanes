@@ -42,9 +42,11 @@ const ITEM_COLS: [Color; 15] = [
     color_u8!(130, 228, 176, 255),
     color_u8!(240, 72, 108, 255),
     color_u8!(126, 196, 255, 255),
-    color_u8!(255, 211, 105, 255),
-    color_u8!(105, 225, 210, 255),
-    color_u8!(235, 120, 165, 255),
+    // active items, as in the Godot client: Clearwater Charm, Wayglass Shard,
+    // Hearthward Lantern
+    color_u8!(110, 220, 230, 255),
+    color_u8!(200, 170, 255, 255),
+    color_u8!(255, 196, 110, 255),
 ];
 const GOLD_DEEP: Color = color_u8!(176, 132, 62, 255);
 const BLOOD: Color = color_u8!(236, 58, 58, 255);
@@ -133,6 +135,9 @@ pub fn item(k: usize, r: Rect, dim: f32) {
     let upgrade = Game::recipe(k).is_some();
     if upgrade {
         gold_frame(r);
+    } else if sim::active_slot(k).is_some() {
+        // usable items get a brighter rim in their own colour
+        draw_rectangle_lines(r.x + 1., r.y + 1., r.w - 2., r.h - 2., 2., lighten(col, 0.3).with_alpha(0.75));
     } else {
         draw_rectangle_lines(r.x + 1., r.y + 1., r.w - 2., r.h - 2., 1., lighten(col, 0.4).with_alpha(0.3));
     }
@@ -602,12 +607,86 @@ fn item_art(r: Rect, k: usize) {
             orb(c, s, col, true, true);
             arc(c, s * 0.72, PI * 0.65, PI * 1.8, 1.4 * s / 24., lighten(GOLD, 0.2));
         }
+        12 => droplet(c, s, col),
+        13 => wayglass(&p, s, col),
+        14 => lantern(&p, c, s, col),
         _ => {
             // items the sim adds later: a faceted charm in the item's colour
             orb(c, s * 0.85, col, true, false);
             ring(c, s * 0.76, 1.5 * s / 24., col.with_alpha(0.65));
         }
     }
+}
+
+/// Active items wear a ring so they read as usable (the Godot client does too).
+fn active_ring(c: Vec2, s: f32, col: Color) {
+    ring(c, s * 0.8, 1.6 * s / 24., col.with_alpha(0.5));
+}
+
+/// Clearwater Charm: a water droplet on a small gold cap and loop.
+fn droplet(c: Vec2, s: f32, col: Color) {
+    let w = s / 24.;
+    active_ring(c, s, col);
+    let p = |x: f32, y: f32| c + vec2(x, y) * s;
+    let (cc, r) = (vec2(0., 0.16), 0.4);
+    // round belly from tangent to tangent, the long way round, then the tip
+    let phi = (r / 0.82f32).acos();
+    let mut pts: Vec<Vec2> = (0..=20)
+        .map(|k| {
+            let a = phi + (TAU - 2. * phi) * k as f32 / 20.;
+            p(cc.x + r * a.sin(), cc.y - r * a.cos())
+        })
+        .collect();
+    pts.push(p(0., -0.66));
+    shape(&pts, lighten(col, 0.12), Color::new(0.03, 0.06, 0.08, 0.95), 1.4 * w);
+    // depth: a darker lower lobe and two highlights
+    disc(p(0.06, 0.26), s * 0.24, darken(col, 0.25).with_alpha(0.55));
+    disc(p(-0.14, 0.06), s * 0.11, Color::new(1., 1., 1., 0.8));
+    arc(p(0., 0.16), s * 0.28, PI * 0.15, PI * 0.6, 1.3 * w, Color::new(1., 1., 1., 0.45));
+    // cap and loop
+    fill(&[p(-0.1, -0.62), p(0.1, -0.62), p(0.06, -0.72), p(-0.06, -0.72)], GOLD);
+    ring(p(0., -0.8), s * 0.08, 1.4 * w, GOLD);
+}
+
+/// Wayglass Shard: a tall faceted shard, and a step arrow away from it.
+fn wayglass(p: &dyn Fn(f32, f32) -> Vec2, s: f32, col: Color) {
+    let w = s / 24.;
+    active_ring(p(0., 0.), s, col);
+    let edge = Color::new(0.05, 0.03, 0.09, 0.95);
+    shape(
+        &[p(-0.36, 0.6), p(-0.3, -0.12), p(-0.12, -0.66), p(0.04, -0.1), p(0.0, 0.6)],
+        lighten(col, 0.18),
+        edge,
+        1.4 * w,
+    );
+    fill(&[p(-0.12, -0.66), p(-0.3, -0.12), p(-0.36, 0.6), p(-0.18, 0.6)], lighten(col, 0.5));
+    seg(p(-0.12, -0.62), p(-0.18, 0.56), 1. * w, darken(col, 0.35));
+    // the step: a fading trail and a bright head
+    for k in 0..3 {
+        let x = 0.14 + k as f32 * 0.12;
+        disc(p(x, 0.06), s * 0.035 * (1. + k as f32 * 0.3), Color::new(1., 1., 1., 0.35 + 0.2 * k as f32));
+    }
+    seg(p(0.3, 0.06), p(0.56, 0.06), 2.2 * w, Color::new(1., 1., 1., 0.9));
+    fill(&[p(0.46, -0.14), p(0.72, 0.06), p(0.46, 0.26)], Color::new(1., 1., 1., 0.92));
+}
+
+/// Hearthward Lantern: a bronze lantern with a warm flame and its glow.
+fn lantern(p: &dyn Fn(f32, f32) -> Vec2, c: Vec2, s: f32, col: Color) {
+    let w = s / 24.;
+    active_ring(c, s, col);
+    let bronze = color_u8!(120, 82, 46, 255);
+    let edge = Color::new(0.06, 0.04, 0.02, 0.95);
+    disc(p(0., 0.04), s * 0.56, col.with_alpha(0.22));
+    arc(p(0., -0.5), s * 0.2, PI, TAU, 1.8 * w, GOLD);
+    shape(&[p(-0.34, -0.36), p(0.34, -0.36), p(0.22, -0.52), p(-0.22, -0.52)], bronze, edge, 1.2 * w);
+    // glass with the flame
+    shape(&[p(-0.28, -0.36), p(0.28, -0.36), p(0.24, 0.4), p(-0.24, 0.4)], lighten(col, 0.45), edge, 1.2 * w);
+    fill(
+        &[p(0., -0.16), p(0.12, 0.08), p(0.08, 0.24), p(0., 0.28), p(-0.08, 0.24), p(-0.12, 0.08)],
+        color_u8!(255, 244, 196, 255),
+    );
+    disc(p(0., 0.18), s * 0.07, color_u8!(255, 170, 70, 255));
+    shape(&[p(-0.38, 0.4), p(0.38, 0.4), p(0.3, 0.56), p(-0.3, 0.56)], bronze, edge, 1.2 * w);
 }
 
 fn sword(p: &dyn Fn(f32, f32) -> Vec2, s: f32, col: Color, gold: bool, heavy: bool) {
