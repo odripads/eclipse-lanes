@@ -146,7 +146,7 @@ func blocks_edge_pan() -> bool:
 # ------------------------------------------------------------------ input
 
 func _input(e: InputEvent) -> void:
-	if battle == null or not battle.input_enabled:
+	if battle == null or not battle.input_enabled or battle.loading:
 		return
 	if e is InputEventMouseMotion and _drag_map:
 		if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):

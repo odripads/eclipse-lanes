@@ -16,6 +16,8 @@ var audio: Sfx
 var menu: Menu
 var battle: Battle
 var args := {}
+## Seconds the loading screen stays up at least, once loaded (a key or click skips it).
+const LOADING_HOLD := 2.5
 
 func _ready() -> void:
 	# Build after the first frame: a shader created while the engine is still starting
@@ -125,6 +127,8 @@ func start_battle(hero: int, practice: bool, seed := -1) -> Battle:
 	if menu:
 		menu.activate(false)
 	battle = Battle.new()
+	# in play the loading screen stays up a moment so its art and tip register
+	battle.loading_hold = 0.0 if _harness() or args.has("smoke") else LOADING_HOLD
 	add_child(battle)
 	battle.start(world, audio, hero, practice, seed)
 	battle.leave.connect(_on_leave.bind(hero, practice))

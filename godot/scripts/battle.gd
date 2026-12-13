@@ -71,9 +71,13 @@ const FINALE := 2.2
 ## through unit_info): set once, when the tower fall that exposed it is announced.
 var core_open := [false, false]
 var _was_alive := true
-## True while the match loads (pools, warm-up); the sim waits.
+## True while the match loads (pools, warm-up); the sim waits and input is ignored.
 var loading := false
 signal loaded
+## Shortest time the loading screen stays up once loaded (main.gd: about 2.5 s in play,
+## 0 in harness and smoke runs), so the art and a tip register.
+var loading_hold := 0.0
+var _loading_screen: LoadingScreen
 var _wave_seen := 0
 ## The player's team's sight grid, read at most once per sim time (see `_sees`).
 var _vision := PackedByteArray()
@@ -122,26 +126,23 @@ func start(w: World, a: Sfx, h: int, practice: bool, seed := -1) -> void:
 	loading = true
 	_load.call_deferred()
 
-## Loading card while the match prepares: creep views are pooled up front, and every unit
-## model, effect and HUD panel is drawn once behind the card so models never instantiate,
-## and pipelines never compile, in the middle of a fight.
+## Loading screen (loading.gd) while the match prepares: creep views are pooled up front,
+## and every unit model, effect and HUD panel is drawn once behind the screen so models
+## never instantiate, and pipelines never compile, in the middle of a fight.
 func _load() -> void:
-	var card := CanvasLayer.new()
-	card.layer = 50
+	var card := LoadingScreen.new()
+	_loading_screen = card
 	add_child(card)
-	var c := Control.new()
-	c.set_anchors_preset(Control.PRESET_FULL_RECT)
-	c.draw.connect(func() -> void:
-		var vp := c.get_viewport_rect().size
-		c.draw_rect(Rect2(Vector2.ZERO, vp), Color(0.02, 0.035, 0.05))
-		Ui.mid(c, Defs.HEROES[hero], vp.x * 0.5, vp.y * 0.5 - 10, 54, Defs.GOLD, Ui.display(), 3)
-		Ui.mid(c, "Preparing the Vale…", vp.x * 0.5, vp.y * 0.5 + 40, 22, Defs.SOFT))
-	card.add_child(c)
+	card.setup(hero, bridge.practice(), loading_hold)
+	# the results screen's backdrop, on a worker thread (already cached after the menu)
+	Art.request(Art.MENU)
 	await get_tree().process_frame
 	var t0 := Time.get_ticks_msec()
 	if audio:
 		audio.preload_all()
+	card.progress = 0.15
 	units.prewarm()
+	card.progress = 0.35
 	# the opening board (heroes, towers, cores) gets its views now, not on the first frame
 	units.update(prev, cur, 1.0, 0.0)
 	# every model that can appear, both tints, in a grid in front of the camera
@@ -165,6 +166,7 @@ func _load() -> void:
 		var ap := m.find_child("AnimationPlayer", true, false) as AnimationPlayer
 		if ap and ap.get_animation_list().size() > 0:
 			ap.play(ap.get_animation_list()[0])
+	card.progress = 0.55
 	var made := fx.warm_up(at)
 	# the Gloamwell's marker, in view once so its material compiles behind the card
 	_shrine_mark.visible = true
@@ -173,8 +175,10 @@ func _load() -> void:
 	shop_open = true
 	scoreboard = true
 	hud.warm_text()
+	card.progress = 0.65
 	for k in 4:
 		await get_tree().process_frame
+		card.progress = 0.7 + 0.05 * k
 	_keep_heads(heads)
 	shop_open = false
 	scoreboard = false
@@ -184,9 +188,14 @@ func _load() -> void:
 		if is_instance_valid(n):
 			n.queue_free()
 	stage.queue_free()
+	card.progress = 0.95
 	await get_tree().process_frame
 	print("LOAD %d ms (pools + warm-up)" % (Time.get_ticks_msec() - t0))
+	card.progress = 1.0
+	while not card.finished():
+		await get_tree().process_frame
 	card.queue_free()
+	_loading_screen = null
 	loading = false
 	if audio:
 		audio.match_start()
@@ -371,7 +380,7 @@ func _hover_index() -> int:
 # ------------------------------------------------------------------ input
 
 func _unhandled_input(e: InputEvent) -> void:
-	if not input_enabled:
+	if not input_enabled or loading:
 		return
 	if e is InputEventMouseButton:
 		var mb := e as InputEventMouseButton
