@@ -6,10 +6,11 @@ extends Node3D
 ##  - hero select: the chosen hero's splash full-bleed, crossfading when the pick
 ##    changes, with name, title, role and kit in its open left side, every hero on a
 ##    card (rendered from each hero's 3D model at start-up, so the in-game look is
-##    there too), the practice toggle, Enter to start. The painted hero is the only
-##    large figure: a live 3D model layered over the painting looked like a second,
-##    smaller copy of the same hero. A hero without a splash (none yet in
-##    assets/art) shows its card portrait over the dimmed vale instead.
+##    there too), the practice toggle, the enemy bots' level (B cycles it), Enter to
+##    start. The painted hero is the only large figure: a live 3D model layered over
+##    the painting looked like a second, smaller copy of the same hero. A hero without
+##    a splash (none yet in assets/art) shows its card portrait over the dimmed vale
+##    instead.
 ## The art covers the whole screen, so the 3D world is not rendered while the menu
 ## shows. The splashes load on worker threads and are freed when a match starts.
 
@@ -40,6 +41,8 @@ var root: Control
 var screen := Screen.TITLE
 var hero := 0
 var practice := true
+## How sharply the enemy bots play: 0 easy, 1 normal, 2 hard (SimBridge.set_difficulty).
+var difficulty := 1
 var cards_done := false
 ## Every text drawn straight onto the art this frame: [box, colour, size, outline, text]
 ## (the probe checks each box's contrast against the painting and scrims under it).
@@ -284,6 +287,8 @@ func _select_input(e: InputEvent) -> void:
 			_pick(posmod(hero + 1, Defs.HEROES.size()))
 		elif key == KEY_P:
 			practice = not practice
+		elif key == KEY_B:
+			difficulty = (difficulty + 1) % 3
 		elif key == KEY_ENTER or key == KEY_KP_ENTER or key == KEY_SPACE:
 			_start()
 		elif key == KEY_ESCAPE or key == KEY_BACKSPACE:
@@ -299,6 +304,9 @@ func _select_input(e: InputEvent) -> void:
 					_pick(int(k.substr(4)))
 				elif k == "practice":
 					practice = not practice
+					_click_sound()
+				elif k == "bots":
+					difficulty = (difficulty + 1) % 3
 					_click_sound()
 				elif k == "start":
 					_start()
@@ -483,9 +491,9 @@ func _draw_select(vp: Vector2) -> void:
 			Art.say_wrap(root, said, String(spells[i][1]), Vector2(tx, y + 50), col_end - tx, 19, Color8(200, 214, 218), 2)
 	else:
 		Art.say(root, said, "This hero's kit is still being forged in the simulation.", Vector2(x, 380), 20, Defs.SOFT, null, 2)
-	# practice + start
+	# practice, the enemy bots' level, start
 	var row_y := vp.y - 338.0
-	var pq := Rect2(x, row_y, 310, 72)
+	var pq := Rect2(x, row_y, 282, 72)
 	_rects["practice"] = pq
 	Ui.panel(root, pq, Color(Defs.SLATE_HI if pq.has_point(m) else Defs.INK, 0.92), Color(Defs.GOLD, 0.6), 6, 2)
 	var box := Rect2(pq.position + Vector2(22, 24), Vector2(24, 24))
@@ -494,7 +502,12 @@ func _draw_select(vp: Vector2) -> void:
 		root.draw_rect(box.grow(-5), Defs.GOLD)
 	Ui.text(root, "Practice pace", pq.position + Vector2(62, 34), 21, Defs.LIGHT, Ui.bold())
 	Ui.text(root, "Slower, gentler bots  •  P", pq.position + Vector2(62, 57), 16, Defs.SOFT)
-	var sr := Rect2(pq.end.x + 20, row_y, col_end - pq.end.x - 20, 72)
+	var bq := Rect2(pq.end.x + 14, row_y, 150, 72)
+	_rects["bots"] = bq
+	Ui.panel(root, bq, Color(Defs.SLATE_HI if bq.has_point(m) else Defs.INK, 0.92), Color(Defs.GOLD, 0.6), 6, 2)
+	Ui.mid(root, String(SimBridge.difficulty_names()[difficulty]), bq.get_center().x, bq.position.y + 35, 21, Defs.LIGHT, Ui.bold())
+	Ui.mid(root, "Enemy bots  •  B", bq.get_center().x, bq.position.y + 57, 16, Defs.SOFT)
+	var sr := Rect2(bq.end.x + 14, row_y, col_end - bq.end.x - 14, 72)
 	_rects["start"] = sr
 	var ok := _playable()
 	var hot := sr.has_point(m) and ok

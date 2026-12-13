@@ -402,6 +402,176 @@ ultimates in fights (two heroes clustered, or a target under 55%), escapes when 
 Smoke Veil to close a gap, Grove Sentinel when sieging, Big Bertha across the map. Skill builds
 (`BUILD`) are per hero; so are item builds (`items::BUILDS`, listed in [items.md](items.md)).
 
+The bots aim for a decent 2015 public match: they last-hit and deny, lane by role, rotate to
+gank, focus and disengage in fights, push after won fights and group late. Everything runs in the
+fixed-tick sim, from the match seed: the same seed plays the same match.
+
+**Roles and lanes.** Each side's five heroes are dealt carry, mid, offlane, roamer (soft support)
+and support (hard support) by `assign_roles`: the assignment with the best total `ROLE_FIT`
+(ties keep the first order tried). The player's side keeps the player mid, as the tutorial says,
+unless the autopilot plays. The safe lanes face across the map: Dawn's is the bottom lane and
+Dusk's the top. Carry and support take the safe lane, offlaner and roamer the long lane, the mid
+plays alone, so each carry meets the other side's offlaner. The careful laning ends one bot at a
+time after 8:00 (`LANING_END`): the mid first, then the roamer (+22 s), offlaner (+45 s), support (+67 s) and
+carry (+90 s).
+
+**Laning.** A laner stands behind its wave (along the lane round a bend, never off past the
+corner), offset to the side by role, ranged heroes further back, and further still when hurt or
+after dying in the lane. Under half health, with an enemy hero in sight near the wave, it stands
+under its own outer tower (the inner once the outer falls). Below 35% while laning (28% later), or
+under half health against burst that could kill it, it goes home and comes back at 90% health and
+half mana. It never stands in enemy tower fire unless two of its creeps tank the tower, and never
+chases past its own wave unless the target is nearly dead.
+
+- *Last hits and denies.* `time_to_hit` counts the walk, the attack cooldown, the attack point
+  and the projectile's flight in whole ticks, the way the sim plays them. `predicted_hp` takes
+  off the projectiles in flight and the creep and tower swings in progress, then one hit per
+  attack period. A bot swings only on a sure kill: the creep must outlive every hit due within a
+  tick of ours, and our hit must finish it without them. Allied creeps under half health are
+  denied the same way. While a creep is about to drop, the bot holds at the edge of its reach and
+  watches it between decisions (`watch_last_hit`).
+- *Supports* leave a lane creep to a core in reach of it (`leave_to_core`). They still deny
+  and harass.
+- *Harass.* Between last hits a laner pokes with a spell (early only off a near-full mana pool)
+  or trades one right-click when the enemy creeps will not turn on it. Hit back, it answers an
+  even trade or steps out of reach. Two creeps on it send it back along the lane until they let
+  go.
+
+**Ganks and rotations.** From 2:30, every 12 to 22 s, the team planner may send a gank
+(`plan_gank`; the chance depends on difficulty). The target is the enemy hero in sight with the
+best kill margin times `overextension` (far from its towers, alone, hurt, on our half): an
+overextension of 1 or more, at most one friend of its own near it, and no tower or fountain over
+it. Up to two healthy bots from 900 to 3400 away rotate: the roamer from 2:30, the mid and the
+support from 4:00, the offlaner after its laning, the carry only after its laning and only
+within 2000. The laners already beside the target join the gank and wait for the rotation to
+arrive before they jump. A gank whose target slips out of sight is dropped.
+
+**Teamfights.** A bot picks its prey by kill margin times `kill_value` (farmed carries and mids
+first), plus 0.15 for each ally already hitting that hero (focus fire), minus distance. Disables
+go on `threat_target`: a channelling hero first, then the most damage on our side. Area spells
+aim at `best_clump`, wherever they hit the most heroes, when that is two or more. When two or
+more enemy heroes are in sight and their side's strength there tops ours by 1.7× (`fight_lost`:
+health times two-second damage, the Lanchester square law, so numbers count twice), every bot in
+that fight gives ground for 2.5 s. One under half health also uses its escape. Tower dives need
+the tower busy with creeps, the diver above 60% health, a sure kill and, before 35:00
+(`LATE_DEFENCE`), an ally diving too (or a target under 20%).
+
+**Objectives.** The planner (`plan_team`) runs once a second per side, the sides half a second
+apart. It sends defenders to a structure under attack: heroes + 1 for a lane tower, heroes + 2
+on the high ground (inner towers), every bot for the core. From 35:00 (`LATE_DEFENCE`) the towers
+are let go and only the core pulls the team home (before that the inner towers and the core weigh
+more). From 15:00 (`GROUP_TIME`), with two heroes more alive after a fight (one once the enemy core
+is open), everyone healthy pushes the nearest structure. From 15:00 too, the bots group on the lane
+their side pushes, while the carry farms the lane where an enemy wave has come deepest with no
+enemy hero near (`farm_lane`) until 35:00. After the laning, a bot with no wave of its own in
+its lane goes to meet the enemy creeps on its half (`farm_spot`), so nobody stands waiting.
+
+- *River boss.* From about 15:00 (or earlier to contest a visible attempt), `plan_boss` reads
+  Tharvok's real pit, health and respawn through `boss_unit()` and `boss_known()`. Three or more
+  healthy bots gather only when `boss_fight_ok`
+  says their attacks and ready spells can take him without feeding, and `boss_clear` says enough
+  enemies are dead or too far away to contest. They fight visible enemies over the pit, call off
+  an attempt when outnumbered, and focus him again for a low-health finish. `plan_pickups` sends
+  the carry, then the mid or richest core, for the Tide Ember; supports leave it to them.
+- *Jungle.* Supports pull the small camp into their lane wave and stack large or elder camps just
+  before the minute (`plan_pulls`, `ai_pull`). Cores farm camps between waves after laning, but
+  `plan_waves` pulls the nearest jungler back when three or more enemy creeps crash into an
+  unguarded tower. Bots fight neutrals directly and do not rely on range exploits against Tharvok.
+- *Wards.* The team's hard support (else its roamer) carries the Watchlights (`ward_carrier`):
+  once its first item part is in, it buys one or two wherever it stands while the team stock can
+  spare them (away from a shop they wait in the stash and the courier brings them out), and
+  `plan_wards` sends it (or any bot holding one) to the nearest open spot in `WARD_SPOTS` whose
+  way there passes no enemy tower. Bots break enemy wards in sight while no enemy hero threatens.
+  (The bots branch's own placeholder hook, `ai_ward`, gave way to this on merging, and its walk
+  home to fetch wards to the stash and the courier.)
+
+**Items.** Each hero follows its item build (`items::BUILDS`) one quick-buy goal at a time, as a
+player would: the early parts outright, then each completed item part by part, bought wherever
+the bot stands (away from a shop into the stash, which the courier brings out), with a walk to a
+hidden shop for a part sold only there (`bot_errand`). Situational buys: one active item picked
+against the enemy lineup (`bot_active_pick`: supports carry the Lantern, divers the Shard),
+slotted in after the early parts, and a bot that keeps dying (`behind`: three deaths more than
+kills, or its side five kills down and two deaths of its own) builds its health item (Galeborne
+Greaves or Cairnstone Mantle) first. From 15:00 bots keep their buyback gold. (The bots branch's
+own opening plans and upgrade lists, `PLAN` and `WANT`, gave way to the builds on merging.)
+
+**Difficulty.** `Game::set_difficulty(team, level)` (the hero select's Enemy bots button, key B,
+or `--difficulty` on the command line; allies stay Normal). No level changes a stat:
+
+| Level | Decides every | Watches a last hit | Last-hit misjudgement | Gank chance | Focus fire and disengage |
+| --- | --- | --- | --- | --- | --- |
+| Easy | 0.4 s | only when it decides | up to 14% | 30% | no |
+| Normal | 0.25 s | every third tick | up to 4% | 65% | yes |
+| Hard | 0.2 s | every tick | none | 85% | yes |
+
+The misjudgement is a fixed error per bot and creep, from the match seed, so it never draws on
+the match's random numbers. In the creep-duel test every hero on Normal and Hard takes the last
+hit and the deny with one attack; Easy misses some. Over 40 matches each (seed 2015): Hard beat
+Easy 35-5 as Dawn and 36-4 as Dusk, Normal beat Easy 29-11 and Hard beat Normal 25-15.
+
+**Thinking budget.** Each bot decides on its own staggered timer (the ten start 25 ms apart),
+at most three decisions in any tick (`THINK_BUDGET`); in between, a bot only watches its
+last-hit creep. Over 40 matches the bots' thinking took 2.6 µs a tick on average, 13 µs at p99 and
+53 µs at most (thread CPU time, release build). Before the budget, up to ten bots decided in the
+same tick.
+
+**Measured** with `ECLIPSE_BOTS_N=40 cargo test --release bot_quality_report -- --ignored
+--nocapture` (40 all-bot matches from seed 2015; `ECLIPSE_BOTS_LEVELS=hard,easy` sets each
+side's level). These figures and the post-merge report below come from the bots branch, before
+the pacing pass, the height tiers and the item economy, so its matches ran shorter than today's
+(see [balance.md](balance.md) for the current lengths). Before: the base bots, which laned by slot (each hero counted under the role it
+would be dealt). After: this branch.
+
+| Role | LH at 10:00 before → after | DN at 10:00 before → after | Idle % before → after |
+| --- | --- | --- | --- |
+| carry | 30.4 → 50.6 | 19.8 → 29.6 | 2.33 → 1.05 |
+| mid | 26.0 → 42.2 | 12.0 → 22.6 | 3.03 → 1.60 |
+| offlane | 19.5 → 20.0 | 11.2 → 8.8 | 2.94 → 2.54 |
+| roamer | 20.3 → 12.5 | 12.1 → 12.1 | 3.34 → 1.27 |
+| support | 20.4 → 11.9 | 9.9 → 12.1 | 3.21 → 1.11 |
+
+| Per match | Before | After |
+| --- | --- | --- |
+| Idle (alive, still, nothing to do in reach) | 2.97% | 1.51% |
+| Average length | 945 s (738–1206) | 974 s (811–1294) |
+| Towers taken | 8.5 | 9.1 |
+| Kills, in fights (deaths within 15 s of each other) | 47.8 in 20.9 | 32.3 in 17.8 |
+| Kills per fight | 2.29 | 1.82 |
+| Teamfights (3+ deaths) | 7.5 | 4.1 |
+| Dawn / Dusk wins | 16 / 24 | 27 / 13 |
+| Most bot decisions in one tick | 10 | 3 |
+
+Last hits per 10 minutes over the whole match: carry 53.5, mid 41.4, offlaner 21.7, supports
+about 15. Wins by side vary with the seed set: 120 more matches from seed 7777 went Dawn 64 /
+Dusk 56, and the 800-match roster run below is the side-balance figure. Kills fell by a third,
+most likely from the new caution (no chasing past the wave, no lone dives, a losing side backing
+off together; not measured one by one). About two kills a minute is still a bloody public match.
+If matches should be bloodier, the main knob is the 1.7× margin in `fight_lost`.
+
+**Post-merge jungle and Tharvok report.** The same 40-seed report after merging `cook/dota-feel`
+through `6c8ae89` (all matches decided):
+
+| Role | LH at 10:00 | DN at 10:00 | LH / 10 min | DN / 10 min | Idle % |
+| --- | --- | --- | --- | --- | --- |
+| carry | 59.5 | 25.0 | 73.9 | 18.7 | 0.66 |
+| mid | 57.5 | 20.5 | 62.5 | 12.7 | 0.90 |
+| offlane | 20.3 | 8.4 | 23.7 | 6.5 | 1.11 |
+| roamer | 13.5 | 12.3 | 18.6 | 8.4 | 0.61 |
+| support | 13.0 | 11.1 | 18.6 | 7.1 | 0.73 |
+
+Median length was 1085 s (18:05; average 1076 s, range 817–1451), with 8.9 towers taken, 35.8
+kills in 20.5 fights (1.75 kills per fight), and 4.1 fights of three or more deaths per match.
+Dawn won 18 and Dusk 22. Bots idled 0.80% of their living time; the longest reported idle run was
+23.7 s (offlane).
+
+Tharvok fell 1.20 times per match and in 92% of matches (Dawn 22, Dusk 26). The first fall was at
+9:18 median (p10 6:13, p90 15:40); early falls are contests, while uncontested attempts start at
+about 15:00. A match saw 7.47 hero deaths at the pit while he stood. Embers were taken 1.17 times
+per match, 96% by a core, and burned 0.52 times; Deep Pearls were used 0.12 times. Supports pulled
+1.10 times per match for Dawn and 1.73 for Dusk (at least one pull in 98% of matches), and stacked
+0.12 and 0.20 times respectively. Jungle last hits per hero were 57.1 carry, 58.1 mid, 6.7 offlane,
+6.6 roamer and 7.9 support.
+
 The four newest heroes (`Hush`, `Skyfall`, `Wall`, `Ward`, `Beckon`, `Choir` and `Passive` in
 `Ai`): Kessa throws Razor Feathers at a hero in reach, Talon Dives onto one 220–550 away (or home
 when chased), and cries when an enemy hero is within 275. She Skyfalls from 300–1600 away onto a
@@ -414,8 +584,9 @@ and Refraction on the hero she fights, raises Glass Wall behind a fleeing hero u
 Wenna rings Peal at a hero within 630 (or her chaser), shields the lowest ally under 60% with an
 enemy hero on it, Beckons a caught ally (under 40%, an enemy within 500, more than 450 from her)
 while no enemy is near her, and rings Choir of Bells when an ally drops under 30% in a fight or
-two allies stand with her in a hard one. Kessa and Haldor build like agility carries, Yselle like
-a nuker and Wenna like a support (`PLAN`, `WANT`).
+two allies stand with her in a hard one. Their item builds (`items::BUILDS`): Kessa builds
+ability power for her spells, Haldor like a melee carry, Yselle like a nuker and Wenna like a
+support.
 
 For farm (`farm_want`) Haldor ranks with the carries Veyra, Sable and Grimjaw, Kessa and Yselle
 with the nukers and fighters (a core or a support as the draw falls), and Wenna with the
@@ -465,10 +636,15 @@ every source). Tharvok falls 0.68 times a match, in 68% of matches; the first ki
 (raises its holder) 0.34 times. Few matches last long enough for his second fall, so Deep Pearls
 are rare.
 
-Every team fields two cores (its first two by farm priority: the carries Veyra, Sable, Grimjaw
-and Haldor, then the nukers and fighters, then the supports), an offlaner and two supports,
-whatever it drew. Cores farm the jungle once the laning stage is over and take the Ember;
-supports pull and stack.
+Those runs dealt roles by farm priority (each team's first two of the carries, then the nukers
+and fighters, played its cores). The bots branch measured its own jungle run before merging
+(heroes last-hit 257 creatures a match, bots pull 2.7 and stack 0.26 times, Tharvok falls in 64%
+of matches, first at 16:00, the Ember goes 87% to a core); its post-merge report is above.
+
+Every team fields the five roles dealt by `assign_roles` above: a carry and mid as its cores, an
+offlaner, and two supports. Cores farm the jungle once the laning stage is over and take the Ember;
+supports pull and stack, and the hard support (else the roamer) buys and plants the team's
+Watchlights. There is no second farm-ranked role assignment.
 
 | Hero | Win % | Damage / match | Kills / match | Deaths / match | Casts / match | Charm / Shard / Lantern held % | Jungle last hits / match |
 | --- | --- | --- | --- | --- | --- | --- | --- |

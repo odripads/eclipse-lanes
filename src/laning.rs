@@ -7,8 +7,33 @@ const LANING_END: f32 = 480.;
 const LATE_DEFENCE: f32 = 2100.;
 /// Bots start taking Tharvok from about this time.
 const BOT_BOSS_TIME: f32 = 900.;
+/// The longest bots will spend bringing Tharvok down (`Game::boss_fight_ok`).
+const BOSS_TTK: f32 = 45.;
+/// An enemy hero that could not be within this of Tharvok's pit is out of a fight
+/// there (`Game::boss_clear`): bots reckon an unseen hero walks `HERO_WALK` a second.
+const BOSS_CLEAR: f32 = 2600.;
+const HERO_WALK: f32 = 330.;
 /// Hero level from which a bot farms each camp kind (small, medium, large, elder).
 const JUNGLE_LEVEL: [usize; 4] = [4, 5, 7, 10];
+
+/// One sim tick (`Game::step` plays 30 a second).
+const TICK: f32 = 1. / 30.;
+
+/// `t` seconds of swing or cooldown rounded up to whole ticks: they advance a
+/// tick at a time and fire in the tick they reach their time.
+fn whole_ticks(t: f32) -> f32 {
+    (t / TICK - 1e-3).ceil().max(0.) * TICK
+}
+
+/// Seconds a basic-attack projectile at `speed` takes to fly `d`: it moves in
+/// the tick it is launched and lands in the tick it gets within a step (plus
+/// a unit) of its target (`fly`). Melee hits (speed 0) land at once.
+fn flight_time(d: f32, speed: f32) -> f32 {
+    if speed <= 0. {
+        return 0.;
+    }
+    ((((d - 1.) / (speed * TICK)) - 1e-3).ceil() - 1.).max(0.) * TICK
+}
 
 /// How bots use an ability (see `ai_spells`, `ai_escape`, `ai_support`).
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -93,24 +118,11 @@ const BOT_USE: [[Ai; 4]; 14] = [
     [Cone(700.), Ward(750.), Beckon(1100.), Choir(700.)],
 ];
 
-/// AI estimate of the damage each hero's Q W E R deals one enemy hero:
-/// (rank 1, added per rank). Zero for spells that do not hurt.
-const SPELL_HIT: [[(f32, f32); 4]; 14] = [
-    [(110., 60.), (0., 0.), (0., 0.), (200., 100.)],
-    [(100., 55.), (0., 0.), (80., 50.), (260., 130.)],
-    [(95., 60.), (0., 0.), (0., 0.), (280., 140.)],
-    [(80., 60.), (0., 0.), (60., 40.), (260., 110.)],
-    [(90., 50.), (60., 40.), (90., 36.), (400., 160.)],
-    [(95., 60.), (80., 30.), (30., 10.), (320., 150.)],
-    [(35., 16.), (0., 0.), (60., 20.), (240., 110.)],
-    [(100., 60.), (0., 0.), (100., 50.), (150., 75.)],
-    [(90., 55.), (0., 0.), (60., 35.), (200., 80.)],
-    [(70., 45.), (60., 40.), (0., 0.), (175., 90.)],
-    [(80., 45.), (70., 40.), (0., 0.), (180., 90.)],
-    [(50., 30.), (0., 0.), (0., 0.), (0., 0.)],
-    [(90., 50.), (0., 0.), (0., 0.), (150., 100.)],
-    [(80., 45.), (0., 0.), (0., 0.), (0., 0.)],
-];
+/// Pulsing areas (Veyra's and Morwen's ultimates) strike every half second.
+const ZONE_PULSE: f32 = 0.5;
+/// Seconds of a fight the AI counts a lasting effect for (burning ground,
+/// poison, a pulsing channel, an attack buff): about how long a hero stays in it.
+const FIGHT_WINDOW: f32 = 2.;
 
 /// `Game::held_down`: roots and silences taken (`Ex::washable`) that call for a
 /// cleanse, or fewer of them with this many deaths right after a disable.
@@ -153,7 +165,257 @@ const BUILD: [[usize; 15]; 14] = [
     [0, 1, 0, 2, 1, 3, 1, 1, 0, 0, 3, 2, 2, 2, 3],
 ];
 
+/// A hero's lane role, dealt per team from its five heroes (`assign_roles`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Role {
+    /// Farms the safe lane beside the support and takes its last hits.
+    Carry,
+    /// Holds the middle lane alone, then rotates to gank.
+    #[default]
+    Mid,
+    /// Holds the long lane against the enemy carry.
+    Offlane,
+    /// Soft support: lanes with the offlaner, rotates and ganks.
+    Roamer,
+    /// Hard support: lanes with the carry, leaves it the creeps and denies.
+    Support,
+}
+
+/// Report names of the roles, in `Role` order.
+pub const ROLE_NAMES: [&str; 5] = ["carry", "mid", "offlane", "roamer", "support"];
+
+/// How well each hero fits each role, in `HEROES` and `Role` order (carry,
+/// mid, offlane, roamer, support).
+const ROLE_FIT: [[u8; 5]; 14] = [
+    [10, 7, 2, 1, 0], // Veyra: ranged carry
+    [2, 2, 9, 5, 3],  // Mordren: tank, stuns
+    [0, 5, 1, 6, 10], // Aethra: heals, slows
+    [1, 2, 8, 9, 5],  // Grothak: initiator
+    [8, 8, 4, 6, 1],  // Sable: assassin
+    [2, 10, 3, 5, 4], // Pyra: nuker
+    [0, 2, 3, 6, 10], // Thorne: roots, heals
+    [10, 4, 6, 1, 0], // Grimjaw: melee carry
+    [1, 7, 3, 7, 8],  // Morwen: disabler
+    [6, 7, 5, 4, 3],  // Brannoc: artillery
+    [5, 7, 5, 9, 2],  // Kessa: ganker, leaps and silences
+    [10, 4, 7, 1, 0], // Haldor: melee carry
+    [1, 8, 4, 7, 7],  // Yselle: controller, walls and cages
+    [0, 2, 2, 7, 10], // Wenna: shields, saves
+];
+
+impl Role {
+    /// The lane this role starts in for `team`. The safe lanes face the enemy
+    /// offlane: Dawn's is the bottom lane, Dusk's the top, so each carry meets
+    /// the other side's offlaner (the map turned half round maps one onto the
+    /// other).
+    pub fn lane(self, team: usize) -> usize {
+        let safe = if team == 0 { 2 } else { 0 };
+        match self {
+            Role::Carry | Role::Support => safe,
+            Role::Mid => 1,
+            Role::Offlane | Role::Roamer => 2 - safe,
+        }
+    }
+
+    /// The carry and the mid: they farm the jungle between waves once their
+    /// lane runs dry, and take the Tide Ember first.
+    pub fn is_core(self) -> bool {
+        matches!(self, Role::Carry | Role::Mid)
+    }
+
+    /// The two supports: they leave lane creeps to the core, buy the wards,
+    /// and pull and stack camps while laning.
+    pub fn is_support(self) -> bool {
+        matches!(self, Role::Roamer | Role::Support)
+    }
+}
+
+/// Roles for one team's five heroes (in unit order) with the best total fit;
+/// `player_mid` keeps the first, a human player, in the middle lane as the
+/// tutorial tells them. Ties go to the first order tried, so a lineup always
+/// gets the same roles.
+pub fn assign_roles(heroes: [usize; 5], player_mid: bool) -> [Role; 5] {
+    const ALL: [Role; 5] = [
+        Role::Carry,
+        Role::Mid,
+        Role::Offlane,
+        Role::Roamer,
+        Role::Support,
+    ];
+    let mut best: Option<(u32, [usize; 5])> = None;
+    for code in 0..3125u32 {
+        let mut r = [0usize; 5];
+        let mut c = code;
+        for k in &mut r {
+            *k = (c % 5) as usize;
+            c /= 5;
+        }
+        if (0..5).any(|a| (a + 1..5).any(|b| r[a] == r[b])) || (player_mid && r[0] != 1) {
+            continue;
+        }
+        let fit = (0..5)
+            .map(|k| ROLE_FIT[heroes[k] % ROLE_FIT.len()][r[k]] as u32)
+            .sum::<u32>();
+        if best.map_or(true, |b| fit > b.0) {
+            best = Some((fit, r));
+        }
+    }
+    best.map_or([Role::Mid; 5], |b| b.1.map(|k| ALL[k]))
+}
+
+/// How sharply a team's bots play. Every level has the same stats: lower ones
+/// think less often, misjudge last hits more and coordinate less.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Difficulty {
+    Easy,
+    #[default]
+    Normal,
+    Hard,
+}
+
+/// Report and menu names of the levels, in `Difficulty` order.
+pub const DIFFICULTY_NAMES: [&str; 3] = ["Easy", "Normal", "Hard"];
+
+impl Difficulty {
+    pub fn from_index(k: usize) -> Self {
+        [Difficulty::Easy, Difficulty::Normal, Difficulty::Hard][k.min(2)]
+    }
+
+    /// Seconds between a bot's decisions (its reaction time).
+    pub fn think_period(self) -> f32 {
+        match self {
+            Difficulty::Easy => 0.4,
+            Difficulty::Normal => 0.25,
+            Difficulty::Hard => 0.2,
+        }
+    }
+
+    /// Ticks between last-hit checks while a bot waits on a creep (0: none,
+    /// it only swings on its regular decisions).
+    pub fn watch_ticks(self) -> usize {
+        match self {
+            Difficulty::Easy => 0,
+            Difficulty::Normal => 3,
+            Difficulty::Hard => 1,
+        }
+    }
+
+    /// Largest error (a fraction) in a bot's guess of its own hit on a creep:
+    /// too high swings early and leaves the creep alive, too low swings late.
+    pub fn last_hit_error(self) -> f32 {
+        match self {
+            Difficulty::Easy => 0.14,
+            Difficulty::Normal => 0.04,
+            Difficulty::Hard => 0.,
+        }
+    }
+
+    /// Chance the team planner sends a gank when one is on offer.
+    pub fn gank_chance(self) -> f32 {
+        match self {
+            Difficulty::Easy => 0.3,
+            Difficulty::Normal => 0.65,
+            Difficulty::Hard => 0.85,
+        }
+    }
+
+    /// Bots pile onto the hero their allies are already hitting, and back off
+    /// together from a fight their side is losing.
+    pub fn teamwork(self) -> bool {
+        self != Difficulty::Easy
+    }
+}
+
 impl Game {
+    /// Role of hero `i` by `assign_roles` over its team (the player's team keeps
+    /// unit 0 mid unless the autopilot drives it).
+    fn dealt_role(&self, i: usize) -> Role {
+        let team = self.units[i].team;
+        let heroes = [0, 1, 2, 3, 4].map(|k| self.hero_kind(team * 5 + k).unwrap_or(0));
+        assign_roles(heroes, team == 0 && !self.inner.autopilot)[i % 5]
+    }
+
+    /// Deal both teams' lane roles and the lanes they start in.
+    pub(crate) fn deal_roles(&mut self) {
+        for i in 0..10 {
+            let role = self.dealt_role(i);
+            self.inner.ex[i].role = role;
+            self.inner.ex[i].lane = role.lane(self.units[i].team);
+        }
+        self.inner.roles_for = Some(self.inner.autopilot);
+    }
+
+    /// Set how sharply `team`'s bots play.
+    pub fn set_difficulty(&mut self, team: usize, d: Difficulty) {
+        self.inner.difficulty[team.min(1)] = d;
+    }
+
+    fn difficulty_of(&self, i: usize) -> Difficulty {
+        self.inner.difficulty[self.units[i].team.min(1)]
+    }
+
+    /// Seconds until bot `i` decides again.
+    fn think_period(&self, i: usize) -> f32 {
+        self.difficulty_of(i).think_period()
+    }
+
+    /// A reproducible number in [-1, 1] for bot `i` and `key` (a creep id, a
+    /// wave): the match seed hashed, so it never draws on the match RNG.
+    fn jitter(&self, i: usize, key: usize) -> f32 {
+        let mut z = self.inner.seed
+            ^ (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            ^ (key as u64).wrapping_mul(0xD1B5_4A32_D192_ED03);
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        (z >> 40) as f32 / (1u64 << 23) as f32 - 1.
+    }
+
+    /// What bot `i` reckons its basic attack takes off creep `j`: its attack
+    /// damage, off by up to its difficulty's `last_hit_error`.
+    fn hit_guess(&self, i: usize, j: usize) -> f32 {
+        let err = self.difficulty_of(i).last_hit_error();
+        self.attack_damage(i) * (1. + err * self.jitter(i, self.units[j].id))
+    }
+
+    /// A basic attack `i` starts now on creep `j` lands the last hit (or the
+    /// deny). Hits due within a tick of ours may land either side of it, so
+    /// `j` must outlive them all, and our hit must finish it without them (and
+    /// without the uphill ones before it, which may miss: `sure_hp`).
+    fn last_hit_now(&self, i: usize, j: usize) -> bool {
+        let t = self.time_to_hit(i, j);
+        self.predicted_hp(j, t + 0.5 * TICK) > 0.
+            && self.sure_hp(j, t - 1.5 * TICK) <= self.hit_guess(i, j)
+    }
+
+    /// Between decisions: a bot standing ready on a creep (`Ex::watch`) swings
+    /// the moment the hit would land in time. Hard bots look every tick,
+    /// normal ones every third, easy ones only when they decide.
+    fn watch_last_hit(&mut self, i: usize) {
+        let Some(tag) = self.inner.ex[i].watch else {
+            return;
+        };
+        let every = self.difficulty_of(i).watch_ticks();
+        let tick = (self.time * 30.).round() as usize;
+        if every == 0 || (tick + i) % every != 0 {
+            return;
+        }
+        let e = &self.inner.ex[i];
+        let waiting = matches!(e.order, Order::Hold | Order::Move(_));
+        if !waiting || e.swing.is_some() || e.casting.is_some() || e.channel > 0. {
+            return;
+        }
+        if !self.valid(tag) || !self.can_attack(i, tag.0) || self.hidden(tag.0, self.units[i].team)
+        {
+            self.inner.ex[i].watch = None;
+            return;
+        }
+        if self.last_hit_now(i, tag.0) {
+            self.inner.ex[i].order = Order::Attack(tag.0, tag.1);
+            self.inner.ex[i].watch = None;
+        }
+    }
+
     fn push_lane(&self, team: usize) -> usize {
         let et = 1 - team;
         let alive = |l: usize| {
@@ -280,6 +542,13 @@ impl Game {
         let (front, s) = match best {
             Some((s, j)) => (self.units[j].pos, s),
             None => {
+                // No wave of ours here: after the laning, farm the enemy creeps
+                // coming our way rather than wait idle for the next wave.
+                if !self.laning_for(i) {
+                    if let Some(p) = self.farm_spot(i) {
+                        return p;
+                    }
+                }
                 let p = lane_pt(team, lane, 1).lerp(lane_pt(team, lane, 2), 0.15);
                 (p, Self::lane_project(team, lane, p).0)
             }
@@ -293,9 +562,14 @@ impl Game {
         // Dusk's lanes are Dawn's mirrored across the diagonal, so mirror the
         // sideways offset too: each side's laners then stand the same way round.
         let side = vec2(-dir.y, dir.x) * if team == 0 { 1. } else { -1. };
+        let lateral = match self.inner.ex[i].role {
+            Role::Mid => 0.,
+            Role::Carry | Role::Offlane => 95.,
+            Role::Support | Role::Roamer => -95.,
+        };
         if !self.laning_for(i) {
             // mid/late game: march with the wave, as before
-            return front - dir * 140. + side * 0.5 * [0., 95., -95., 95., -95.][i % 5];
+            return front - dir * 140. + side * 0.5 * lateral;
         }
         // a hurt laner gives the enemy less to poke at and a head start home,
         // and one that already died in this lane stays warier
@@ -308,14 +582,37 @@ impl Game {
             } else {
                 150.
             };
-        let lateral = [0., 95., -95., 95., -95.][i % 5];
+        // low, with an enemy hero in sight: back under our own tower
+        if self.units[i].hp < 0.5 * self.units[i].max_hp && self.heroes_near(team, front, 1400.) > 0
+        {
+            let guard = (0..2)
+                .map(|tier| tower_index(team, lane, tier))
+                .find(|&t| self.alive(t));
+            if let Some(t) = guard {
+                let tp = self.units[t].pos;
+                return tp
+                    + (fountain(team) - tp).normalize_or_zero() * 140.
+                    + side * 0.6 * lateral;
+            }
+        }
         let mut p = front - dir * back + side * lateral;
         // never stand inside an enemy tower's reach unless allied creeps tank it
+        let mut stepped = 0.;
         for _ in 0..12 {
             match self.under_enemy_tower(team, p) {
-                Some(s) if !self.tower_tanked(s, team) => p -= dir * 80.,
+                Some(s) if !self.tower_tanked(s, team) => {
+                    p -= dir * 80.;
+                    stepped += 80.;
+                }
                 _ => break,
             }
+        }
+        // Round a bend, straight back from the front runs off the lane past the
+        // corner (into the strip behind the trees at the bottom lane's bend, from
+        // where the way home first goes back round them): step back along the
+        // lane itself there.
+        if Self::lane_project(team, lane, p).1 > 200. {
+            p = self.lane_point_at(team, lane, (s - back - stepped).max(0.)) + side * lateral;
         }
         // twice dead in this lane: farm what comes to our own tower
         if self.units[i].deaths >= 2 {
@@ -330,6 +627,39 @@ impl Game {
             }
         }
         p
+    }
+
+    /// The lane the carry farms between fights in the mid game: the one where
+    /// an enemy wave has come closest to our base with no enemy hero in sight
+    /// near it (its own lane counts as a little closer).
+    fn farm_lane(&self, i: usize) -> usize {
+        let team = self.units[i].team;
+        let own = self.inner.ex[i].lane;
+        let mut best = (own, f32::MAX);
+        for lane in 0..3 {
+            let deepest = (FIRST_MINION..self.units.len())
+                .filter(|&j| {
+                    self.units[j].team != team
+                        && self.alive(j)
+                        && self.inner.ex[j].owner.is_none()
+                        && self.inner.ex[j].lane == lane
+                        && !self.hidden(j, team)
+                })
+                .map(|j| Self::lane_project(team, lane, self.units[j].pos).0)
+                .min_by(|a, b| a.total_cmp(b));
+            let Some(depth) = deepest else {
+                continue;
+            };
+            let p = self.lane_point_at(team, lane, depth);
+            if self.heroes_near(team, p, 1200.) > 0 {
+                continue;
+            }
+            let key = depth - if lane == own { 400. } else { 0. };
+            if key < best.1 {
+                best = (lane, key);
+            }
+        }
+        best.0
     }
 
     fn lane_point_at(&self, team: usize, lane: usize, mut s: f32) -> Vec2 {
@@ -366,10 +696,18 @@ impl Game {
     }
 
     /// Bot `i` still plays its lane carefully. Bots leave the laning phase one
-    /// by one over the minute and a half after `LANING_END`, not all at once.
+    /// by one over the minute and a half after `LANING_END`, not all at once:
+    /// the mid first, the carry last.
     fn laning_for(&self, i: usize) -> bool {
-        // the same offsets per slot on both sides, so neither team wakes first
-        self.time < LANING_END + [0., 45., 90., 22., 67.][i % 5]
+        // the same offsets per role on both sides, so neither team wakes first
+        let late = match self.inner.ex[i].role {
+            Role::Mid => 0.,
+            Role::Roamer => 22.,
+            Role::Offlane => 45.,
+            Role::Support => 67.,
+            Role::Carry => 90.,
+        };
+        self.time < LANING_END + late
     }
 
     fn ai(&mut self, i: usize) {
@@ -406,12 +744,41 @@ impl Game {
             if hpf > 0.9 && mpf > 0.5 {
                 self.inner.ex[i].retreat = false;
             } else {
+                // an Ember lying close is worth the detour when no enemy hero is near
+                if let Some((Task::Pick(id), _)) = self.inner.ex[i].task {
+                    let close = self
+                        .inner
+                        .drops
+                        .iter()
+                        .any(|d| d.id == id && d.pos.distance(pos) < 900.);
+                    if close && self.heroes_near(team, pos, 800.) == 0 {
+                        self.inner.ex[i].order = Order::Pick(id);
+                        return;
+                    }
+                }
                 let chaser = self.nearest(i, 700., |u| matches!(u.kind, Kind::Hero(_)));
                 if let Some(c) = chaser {
                     self.ai_escape(i, c);
                 }
                 let step = self.route(i, f);
                 self.inner.ex[i].order = Order::Move(step);
+                return;
+            }
+        }
+        // A lost fight: the enemy heroes in sight clearly outweigh ours here, so
+        // the whole side gives ground for a moment rather than feed one by one.
+        if self.difficulty_of(i).teamwork() {
+            if self.inner.ex[i].disengage <= self.time && self.fight_lost(i) {
+                self.inner.ex[i].disengage = self.time + 2.5;
+            }
+            if self.inner.ex[i].disengage > self.time {
+                if let Some(c) = self.nearest(i, 450., |u| matches!(u.kind, Kind::Hero(_))) {
+                    if hpf < 0.5 {
+                        self.ai_escape(i, c);
+                    }
+                }
+                let away = pos + (f - pos).normalize_or_zero() * 500.;
+                self.inner.ex[i].order = Order::Move(self.route(i, away));
                 return;
             }
         }
@@ -461,10 +828,30 @@ impl Game {
             return;
         }
         let lane = if self.time > GROUP_TIME {
-            self.push_lane(team)
+            // the carry farms its own waves between fights until the late game;
+            // everyone else groups on the lane the team pushes
+            if self.inner.ex[i].role == Role::Carry && self.time < LATE_DEFENCE {
+                self.farm_lane(i)
+            } else {
+                self.push_lane(team)
+            }
         } else {
             self.inner.ex[i].lane
         };
+        // a defence with nobody left to fight is over
+        if let Some((Task::Defend(s), _)) = self.inner.ex[i].task {
+            let sp = self.units[s].pos;
+            let raid = (0..self.units.len()).any(|j| {
+                self.units[j].team == et
+                    && self.alive(j)
+                    && !is_struct(self.units[j].kind)
+                    && !self.hidden(j, team)
+                    && self.units[j].pos.distance(sp) < 1300.
+            });
+            if !raid {
+                self.inner.ex[i].task = None;
+            }
+        }
         // a gank whose quarry slipped out of sight is off: bots only chase what
         // their team sees
         if let Some((Task::Gank(t), _)) = self.inner.ex[i].task {
@@ -507,6 +894,13 @@ impl Game {
         //    the kill is quick. Hurt or overextended heroes are the usual prey.
         let reach = if ganking { 1300. } else if early { 950. } else { 1150. };
         let leash = if early && !ganking { 950. } else { 1400. };
+        // while laning, never chase past our own wave
+        let front = if early && !ganking {
+            self.lane_front(team, self.inner.ex[i].lane)
+        } else {
+            None
+        };
+        let teamwork = self.difficulty_of(i).teamwork();
         let mut prey: Option<(usize, f32)> = None;
         for t in 0..10 {
             let u = &self.units[t];
@@ -531,20 +925,37 @@ impl Game {
             if margin * aggr < need {
                 continue;
             }
+            let nearly_dead = margin > 2. && u.hp < 0.3 * u.max_hp;
+            if let Some(f) = front {
+                let lane = self.inner.ex[i].lane;
+                if Self::lane_project(team, lane, u.pos).0 > f + 350. && !nearly_dead {
+                    continue;
+                }
+            }
             if let Some(s) = self.under_enemy_tower(team, u.pos) {
                 // a dive needs the tower busy with creeps, health to spare and a
-                // quick kill; while laning only on a hero already nearly dead
+                // quick kill; while laning only on a hero already nearly dead,
+                // and before the late game only with an ally diving too
                 let busy = self.inner.ex[s].target.is_some_and(|x| x.0 >= FIRST_MINION);
                 let sure = if early {
                     margin > 2. && u.hp < 0.35 * u.max_hp
                 } else {
                     margin > 1.6
                 };
-                if !(busy && hpf > 0.6 && sure) {
+                let numbers = self.time > LATE_DEFENCE
+                    || self.allies_near(team, u.pos, 900.) >= 2
+                    || (nearly_dead && u.hp < 0.2 * u.max_hp);
+                if !(busy && hpf > 0.6 && sure && numbers) {
                     continue;
                 }
             }
-            let key = margin - u.pos.distance(pos) / 2000.;
+            // the farmed enemy cores first, and whoever our allies already hit
+            let focus = if teamwork {
+                0.15 * self.attackers_on(t, team).min(3) as f32
+            } else {
+                0.
+            };
+            let key = margin * self.kill_value(t) + focus - u.pos.distance(pos) / 2000.;
             if prey.map_or(true, |b| key > b.1) {
                 prey = Some((t, key));
             }
@@ -576,25 +987,40 @@ impl Game {
                 return;
             }
         }
-        // On a gank: walk at the target past the wave and other heroes.
+        // On a gank: walk at the target past the wave and other heroes. A
+        // laner already there waits for the rotation to arrive before it jumps.
         if let Some(Task::Gank(t)) = task {
             let tp = self.units[t].pos;
-            if pos.distance(tp) > 700. {
+            let coming = (0..10).any(|j| {
+                j != i
+                    && self.units[j].team == team
+                    && self.alive(j)
+                    && matches!(self.inner.ex[j].task, Some((Task::Gank(k), _)) if k == t)
+                    && self.units[j].pos.distance(tp) > 1100.
+            });
+            if coming && pos.distance(tp) < 1000. && teamwork {
+                // hold the lane meanwhile (falls through to the laning below)
+            } else if pos.distance(tp) > 700. {
                 self.inner.ex[i].order = Order::Move(self.route(i, tp));
                 return;
-            }
-            // there, with no clean kill on offer: still fight unless out-burst
-            if danger < hp && self.under_enemy_tower(team, tp).is_none() {
+            } else if danger < hp && self.under_enemy_tower(team, tp).is_none() {
+                // there, with no clean kill on offer: still fight unless out-burst
                 self.ai_spells(i, t);
                 if self.inner.ex[i].casting.is_none() && self.inner.ex[i].channel <= 0. {
                     self.inner.ex[i].order = Order::Attack(t, self.units[t].id);
                 }
                 return;
+            } else {
+                self.inner.ex[i].task = None;
             }
-            self.inner.ex[i].task = None;
         }
-        // To a ward spot: walk there and plant.
+        // To a ward spot: walk there and plant (only a bot holding a Watchlight
+        // gets the task).
         if let Some(Task::Ward(_)) = task {
+            if self.units[i].items[WATCHLIGHT] == 0 {
+                self.inner.ex[i].task = None;
+                return;
+            }
             if pos.distance(anchor) <= WARD_RANGE - 60. {
                 self.plant_by(i, anchor);
                 self.inner.ex[i].task = None;
@@ -650,7 +1076,8 @@ impl Game {
             _ => {}
         }
         let farm = self.farm_order(i, early);
-        let urgent = farm.is_some_and(|(_, now)| now);
+        let urgent = farm.is_some_and(|(_, now, _)| now);
+        self.inner.ex[i].watch = None;
         // 3. Right-clicked in lane: hit back when the trade is even, else step
         //    out of the attacker's reach (a last hit about to drop can wait for
         //    a healthy hero).
@@ -670,7 +1097,7 @@ impl Game {
             }
         }
         // 4. Last hits and denies come first while laning.
-        if let Some((Order::Attack(m, id), true)) = farm {
+        if let Some((Order::Attack(m, id), true, _)) = farm {
             self.inner.ex[i].order = Order::Attack(m, id);
             return;
         }
@@ -709,8 +1136,8 @@ impl Game {
         if task.is_none() && !early {
             let hot = self.heroes_near(team, anchor, 1200.) >= 2
                 && self.heroes_near(team, anchor, 1200.) > self.allies_near(team, anchor, 1200.);
-            let idle = farm.is_none() || matches!(farm, Some((Order::Hold, _)));
-            if (idle || hot) && self.is_core(i) {
+            let idle = farm.is_none() || matches!(farm, Some((Order::Hold, _, _)));
+            if (idle || hot) && self.inner.ex[i].role.is_core() {
                 if let Some(k) = self.jungle_pick(i) {
                     self.inner.ex[i].task = Some((Task::Jungle(k), self.time + 30.));
                     if self.ai_jungle(i, k) {
@@ -724,7 +1151,8 @@ impl Game {
             && self
                 .nearest(i, 900., |u| matches!(u.kind, Kind::Hero(_)))
                 .is_some();
-        if let Some((o, _)) = farm {
+        if let Some((o, _, watch)) = farm {
+            self.inner.ex[i].watch = watch.map(|j| self.tag(j));
             if let Order::Attack(m, _) = o {
                 let mp = self.units[m].pos;
                 let enemy = self.units[m].team != team;
@@ -795,6 +1223,19 @@ impl Game {
     fn plan_team(&mut self, team: usize) {
         let et = 1 - team;
         let now = self.time;
+        // remember where the enemy heroes in sight stand; the fallen rise at
+        // their fountain, or where they fell holding the Ember (both public)
+        for j in 0..10 {
+            if self.units[j].team != et {
+                continue;
+            }
+            if !self.alive(j) {
+                let rise = self.inner.ex[j].ember_spot.unwrap_or(fountain(et));
+                self.inner.bot_seen[team][j] = (rise, now);
+            } else if !self.hidden(j, team) {
+                self.inner.bot_seen[team][j] = (self.units[j].pos, now);
+            }
+        }
         // drop lapsed or pointless tasks
         for j in 0..10 {
             if self.units[j].team != team {
@@ -832,6 +1273,7 @@ impl Game {
         self.plan_boss(team);
         self.plan_pulls(team);
         if self.laning() {
+            self.plan_gank(team);
             return;
         }
         // Defence: the most threatened structure that a fight can still save.
@@ -865,7 +1307,8 @@ impl Game {
                 continue;
             }
             // From `LATE_DEFENCE` (35 minutes) only the core pulls the team back:
-            // late games are won by pushing, and guarding every tower stalls them.
+            // late games are won by pushing, and guarding every tower stalls them
+            // (the inner towers and the core still weigh more before that).
             if !core && now > LATE_DEFENCE {
                 continue;
             }
@@ -886,11 +1329,15 @@ impl Game {
             });
             // a lost cause is not worth feeding, except the core itself
             if core || ours.len() + 1 >= heroes {
-                // creeps alone at the core need one hero to clear them, not five
+                // creeps alone at the core need one hero to clear them, not five;
+                // a push on the high ground gets one defender more than a lane tower
+                let inner = self.inner.ex[s].wp == 1;
                 let n = if heroes == 0 {
                     1
                 } else if core {
                     ours.len()
+                } else if inner {
+                    heroes + 2
                 } else {
                     heroes + 1
                 }
@@ -902,6 +1349,7 @@ impl Game {
                 }
             }
         }
+        self.plan_waves(team);
         // Numbers after a won fight: everyone healthy pushes the closest
         // enemy structure that can be hit (the core once it is open). An open core
         // is worth it at a one-hero edge: up on its plateau the defenders hold the
@@ -909,12 +1357,16 @@ impl Game {
         let up = |t: usize| (0..10).filter(|&j| self.units[j].team == t && self.alive(j)).count();
         let edge = if self.targetable(core_index(et), team) { 1 } else { 2 };
         if self.time > GROUP_TIME && up(team) >= up(et) + edge {
+            // (a Tharvok attempt or an Ember pick-up under way goes on)
             let ours: Vec<usize> = (0..10)
                 .filter(|&j| {
                     self.units[j].team == team
                         && self.free_bot(j)
                         && self.units[j].hp > 0.5 * self.units[j].max_hp
-                        && !matches!(self.inner.ex[j].task, Some((Task::Defend(_), _)))
+                        && !matches!(
+                            self.inner.ex[j].task,
+                            Some((Task::Defend(_) | Task::Boss | Task::Pick(_), _))
+                        )
                 })
                 .collect();
             if ours.len() >= 2 {
@@ -935,12 +1387,121 @@ impl Game {
                 }
             }
         }
-        // Ganks: every 15 s or so, a chance to send help at a lone enemy hero.
-        if now < 240. || now < self.inner.gank_t[team] {
+        self.plan_gank(team);
+    }
+
+    /// A wave crashing into one of our towers with nobody there to meet it
+    /// (three enemy lane creeps in sight within 900, no allied defender within
+    /// 1300; a jungler, puller or boss group nearby does not count): the nearest
+    /// bot farming the jungle or between waves goes to clear
+    /// it, so nobody farms camps while a lane crashes.
+    fn plan_waves(&mut self, team: usize) {
+        let now = self.time;
+        for s in STRUCT0..FIRST_MINION {
+            if self.units[s].team != team || !self.alive(s) || self.units[s].kind != Kind::Tower {
+                continue;
+            }
+            let sp = self.units[s].pos;
+            let creeps = (FIRST_MINION..self.units.len())
+                .filter(|&m| {
+                    let u = &self.units[m];
+                    u.team != team
+                        && self.alive(m)
+                        && is_minion(u.kind)
+                        && self.inner.ex[m].owner.is_none()
+                        && !self.hidden(m, team)
+                        && u.pos.distance(sp) < 900.
+                })
+                .count();
+            let met = (0..10).any(|j| {
+                self.units[j].team == team
+                    && self.alive(j)
+                    && self.units[j].pos.distance(sp) < 1300.
+                    && !matches!(
+                        self.inner.ex[j].task,
+                        Some((Task::Jungle(_) | Task::Pull { .. } | Task::Boss, _))
+                    )
+            }) || (0..10).any(|j| {
+                self.units[j].team == team
+                    && matches!(self.inner.ex[j].task, Some((Task::Defend(x), _)) if x == s)
+            });
+            if creeps < 3 || met {
+                continue;
+            }
+            let pick = (0..10)
+                .filter(|&j| {
+                    self.units[j].team == team
+                        && self.free_bot(j)
+                        && !self.laning_for(j)
+                        && self.units[j].hp > 0.4 * self.units[j].max_hp
+                        && matches!(self.inner.ex[j].task, None | Some((Task::Jungle(_), _)))
+                        && self.units[j].pos.distance(sp) < 4500.
+                })
+                .min_by(|&a, &b| {
+                    let d = |j: usize| self.units[j].pos.distance(sp);
+                    d(a).total_cmp(&d(b))
+                });
+            if let Some(j) = pick {
+                self.inner.ex[j].task = Some((Task::Defend(s), now + 12.));
+            }
+        }
+    }
+
+    /// Bot `j` may leave its lane to gank now: the roamer from the second
+    /// minute and a half, the mid and the support from the fourth, everyone
+    /// once the laning is over (the carry only to a fight close by).
+    fn can_rotate(&self, j: usize, d: f32) -> bool {
+        let t = self.time;
+        match self.inner.ex[j].role {
+            Role::Roamer => t > 150.,
+            Role::Mid | Role::Support => t > 240.,
+            Role::Offlane => !self.laning_for(j),
+            Role::Carry => !self.laning_for(j) && d < 2000.,
+        }
+    }
+
+    /// How exposed enemy hero `t` is to a gank by `team`: far from its own
+    /// towers, alone, hurt, and on our side of the map. Above 1 is worth a
+    /// rotation.
+    fn overextension(&self, t: usize, team: usize) -> f32 {
+        let et = 1 - team;
+        let tp = self.units[t].pos;
+        let cover = (STRUCT0..FIRST_MINION)
+            .filter(|&s| self.units[s].team == et && self.alive(s))
+            .map(|s| self.units[s].pos.distance(tp))
+            .fold(tp.distance(fountain(et)), f32::min);
+        let depth = ((cover - 900.) / 1200.).clamp(0., 1.5);
+        let friends = (0..10)
+            .filter(|&k| {
+                k != t
+                    && self.units[k].team == et
+                    && self.alive(k)
+                    && !self.hidden(k, team)
+                    && self.units[k].pos.distance(tp) < 1300.
+            })
+            .count();
+        let alone = if friends == 0 { 0.6 } else { 0. };
+        let hurt = 1. - self.units[t].hp / self.units[t].max_hp;
+        let ours = if tp.distance(fountain(team)) < tp.distance(fountain(et)) {
+            0.3
+        } else {
+            0.
+        };
+        depth + alone + hurt + ours
+    }
+
+    /// Ganks and rotations: every 12-22 s, a chance (by difficulty) to send up
+    /// to two rested bots from elsewhere at the most overextended enemy hero in
+    /// sight when they and the allies already there can kill it. The allies in
+    /// that lane get the gank too and wait for the rotation before they jump.
+    fn plan_gank(&mut self, team: usize) {
+        let et = 1 - team;
+        let now = self.time;
+        if now < 150. || now < self.inner.gank_t[team] {
             return;
         }
         self.inner.gank_t[team] = now + 12. + 10. * self.rand();
-        if self.rand() < 0.35 {
+        if self.rand() > self.inner.difficulty[team].gank_chance() {
             return;
         }
         let mut best: Option<(usize, Vec<usize>, f32)> = None;
@@ -950,11 +1511,10 @@ impl Game {
                 continue;
             }
             let tp = u.pos;
-            if self.under_enemy_tower(team, tp).is_some()
-                || tp.distance(fountain(et)) < 1500.
-            {
+            if self.under_enemy_tower(team, tp).is_some() || tp.distance(fountain(et)) < 1500. {
                 continue;
             }
+            let over = self.overextension(t, team);
             let friends = (0..10)
                 .filter(|&k| {
                     k != t
@@ -964,7 +1524,7 @@ impl Game {
                         && self.units[k].pos.distance(tp) < 1300.
                 })
                 .count();
-            if friends > 0 {
+            if over < 1. || friends > 1 {
                 continue;
             }
             // allies already there, plus up to two healthy bots from elsewhere
@@ -984,6 +1544,7 @@ impl Game {
                         && self.inner.ex[j].task.is_none()
                         && d >= 900.
                         && d < 3400.
+                        && self.can_rotate(j, d)
                         && self.units[j].hp > 0.6 * self.units[j].max_hp
                         && self.units[j].mana > 0.4 * self.units[j].max_mana
                 })
@@ -997,12 +1558,22 @@ impl Game {
             }
             dmg += helpers.iter().map(|&j| self.threat(j, t)).sum::<f32>();
             let margin = 0.8 * dmg / self.units[t].hp.max(1.);
-            if margin > 1.2 && best.as_ref().map_or(true, |b| margin > b.2) {
-                best = Some((t, helpers, margin));
+            let key = margin * over;
+            if margin > 1.2 + 0.5 * friends as f32 && best.as_ref().map_or(true, |b| key > b.2) {
+                best = Some((t, helpers, key));
             }
         }
         if let Some((t, helpers, _)) = best {
-            for j in helpers {
+            let tp = self.units[t].pos;
+            let lane: Vec<usize> = (0..10)
+                .filter(|&j| {
+                    self.units[j].team == team
+                        && self.free_bot(j)
+                        && self.inner.ex[j].task.is_none()
+                        && self.units[j].pos.distance(tp) < 1300.
+                })
+                .collect();
+            for j in helpers.into_iter().chain(lane) {
                 self.inner.ex[j].task = Some((Task::Gank(t), now + 25.));
             }
         }
@@ -1072,13 +1643,18 @@ impl Game {
 
     // ------------------------------------------------------------ Watchlights
 
-    /// The bot that buys and plants its team's Watchlights: the team's last support
-    /// among its bots (the player buys their own).
+    /// The bot that buys and plants its team's Watchlights: the team's hard
+    /// support among its bots, else its roamer (the player buys their own).
     fn ward_carrier(&self, i: usize) -> bool {
         let team = self.units[i].team;
+        let duty = |j: usize| match self.inner.ex[j].role {
+            Role::Support => 2,
+            Role::Roamer => 1,
+            _ => 0,
+        };
         (0..10)
             .filter(|&j| self.units[j].team == team && (j != 0 || self.inner.autopilot))
-            .max_by_key(|&j| self.farm_rank(j))
+            .max_by_key(|&j| (duty(j), j))
             == Some(i)
     }
 
@@ -1152,6 +1728,8 @@ impl Game {
                 }
             }
         }
+        // nobody holds one: the carrier buys them wherever it stands and the
+        // courier brings them out (`bot_shop`), so no trip home for them
         if let Some((j, k, _)) = best {
             self.inner.ex[j].task = Some((Task::Ward(k), now + 35.));
         }
@@ -1159,47 +1737,18 @@ impl Game {
 
     // ------------------------------------------------------------ the jungle and the boss
 
-    /// How much hero `i` wants farm: the carries (marksman, assassin, berserker,
-    /// Haldor) 2, the nukers and fighters 1 (Kessa and Yselle too: core or support
-    /// as the draw falls), the supports (Wenna among them) 0.
-    fn farm_want(&self, i: usize) -> usize {
-        match self.hero_kind(i) {
-            Some(0 | 4 | 7 | 11) => 2,
-            Some(1 | 3 | 5 | 9 | 10 | 12) => 1,
-            _ => 0,
-        }
-    }
-
-    /// Hero `i`'s farm priority on its team, 0 first: the heroes that want farm
-    /// most, then the lower unit. Every team fields two cores, an offlaner and two
-    /// supports whatever it drew, so no side farms the jungle more for its draw alone.
-    fn farm_rank(&self, i: usize) -> usize {
-        let team = self.units[i].team;
-        let key = |j: usize| (std::cmp::Reverse(self.farm_want(j)), j);
-        (0..10)
-            .filter(|&j| j != i && self.units[j].team == team && key(j) < key(i))
-            .count()
-    }
-
-    /// Hero `i` plays a core (its team's first two): it farms the jungle when its
-    /// lane runs dry, and takes the Tide Ember first.
-    fn is_core(&self, i: usize) -> bool {
-        self.farm_rank(i) < 2
-    }
-
-    /// Hero `i` plays a support (its team's last two): it pulls and stacks while
-    /// laning.
-    fn is_support(&self, i: usize) -> bool {
-        self.farm_rank(i) >= 3
-    }
-
-    /// Who should carry the Ember: cores first, then the richest.
+    /// Who should carry the Ember: the carry, then the mid, then the richest.
     fn carry_key(&self, i: usize) -> f32 {
         let worth = self.units[i].gold as f32
             + (0..SHOP.len())
                 .map(|k| (self.units[i].items[k] * SHOP[k].2) as f32)
                 .sum::<f32>();
-        worth + if self.is_core(i) { 1e5 } else { 0. }
+        worth
+            + match self.inner.ex[i].role {
+                Role::Carry => 2e5,
+                Role::Mid => 1e5,
+                _ => 0.,
+            }
     }
 
     /// The camp of its own jungle bot `i` should farm next, if any: one it can
@@ -1368,8 +1917,10 @@ impl Game {
     }
 
     /// Take Tharvok: gather at the pit's edge on our side, then strike together
-    /// once most of the group is there (or he already fights one of us). False when
-    /// the attempt is over (he is down, or nowhere to be seen at the pit).
+    /// once most of the group is there (or he already fights one of us). Enemy
+    /// heroes in sight at the pit come first: the group fights them over him and
+    /// turns back to him only to take the last hit when he is nearly down. False
+    /// when the attempt is over (he is down, or nowhere to be seen at the pit).
     fn ai_boss(&mut self, i: usize) -> bool {
         let team = self.units[i].team;
         let pos = self.units[i].pos;
@@ -1386,6 +1937,36 @@ impl Game {
             .iter()
             .filter(|&&j| self.units[j].pos.distance(BOSS_PIT) < 1000.)
             .count();
+        // a fight over him: the enemy hero at the pit our side already hits, else
+        // the most hurt one
+        let foe = (0..10)
+            .filter(|&t| {
+                self.units[t].team != team
+                    && self.alive(t)
+                    && !self.hidden(t, team)
+                    && self.units[t].pos.distance(BOSS_PIT) < 1100.
+                    && self.units[t].pos.distance(pos) < 1300.
+            })
+            .min_by(|&a, &b| {
+                let key =
+                    |t: usize| self.units[t].hp - 300. * self.attackers_on(t, team).min(3) as f32;
+                key(a).total_cmp(&key(b))
+            });
+        let last_hit = boss.is_some_and(|b| {
+            self.units[b].hp < 0.12 * self.units[b].max_hp
+                && self.units[b].pos.distance(pos) < self.units[i].range + 300.
+        });
+        if let (Some(t), false) = (foe, last_hit) {
+            if here + 1 >= group.len().min(3) || self.units[t].pos.distance(pos) < 700. {
+                self.ai_spells(i, t);
+                if self.inner.ex[i].casting.is_none() && self.inner.ex[i].channel <= 0. {
+                    self.inner.ex[i].order = Order::Attack(t, self.units[t].id);
+                }
+            } else {
+                self.inner.ex[i].order = Order::Move(self.route(i, gather));
+            }
+            return true;
+        }
         let Some(b) = boss else {
             if pos.distance(BOSS_PIT) > 900. {
                 self.inner.ex[i].order = Order::Move(self.route(i, gather));
@@ -1418,8 +1999,9 @@ impl Game {
     }
 
     /// Send a hero to each ground item `team` sees near its heroes: the Tide Ember to
-    /// the core near it (cores first, then the richest; never one already holding
-    /// one), a Deep Pearl to whoever stands nearest.
+    /// the core near it (`carry_key`: the carry, the mid, then the richest; never one
+    /// already holding one, and a core on its way home only from close by), a Deep
+    /// Pearl to whoever stands nearest.
     fn plan_pickups(&mut self, team: usize) {
         let now = self.time;
         let drops: Vec<Drop> = self.inner.drops.clone();
@@ -1436,9 +2018,15 @@ impl Game {
             }
             let cands: Vec<usize> = (0..10)
                 .filter(|&j| {
+                    let dist = self.units[j].pos.distance(d.pos);
+                    let homeward_core = d.item == TIDE_EMBER
+                        && (j != 0 || self.inner.autopilot)
+                        && self.alive(j)
+                        && self.inner.ex[j].role.is_core()
+                        && dist < 900.;
                     self.units[j].team == team
-                        && self.free_bot(j)
-                        && self.units[j].pos.distance(d.pos) < 2200.
+                        && (self.free_bot(j) || homeward_core)
+                        && dist < 2200.
                         && !(d.item == TIDE_EMBER && self.inner.ex[j].ember > 0.)
                 })
                 .collect();
@@ -1459,15 +2047,21 @@ impl Game {
         }
     }
 
-    /// From about 15:00, a team that is ahead, or has four or more heroes up and
-    /// within reach of the pit, goes for Tharvok together while it believes him up
-    /// (seen there, or his return window has opened since he fell). It calls the
-    /// attempt off when enemies seen near the pit outnumber it.
+    /// Tharvok, from about 15:00 (`BOT_BOSS_TIME`), while the team believes him
+    /// up (seen there, or his return window has opened since he fell). It goes
+    /// when that is safe: three or more healthy bots free, strong enough to take
+    /// him (`boss_fight_ok`), and at least two more of them than enemy heroes that
+    /// could reach the pit in time (`boss_clear`; one more when the team leads on
+    /// kills or towers). Enemies seen at the pit make it a fight over him: the
+    /// team goes in when its heroes up match theirs. An attempt is called off when
+    /// he is gone, when the enemies seen near the pit outnumber the group there by
+    /// two, or when under three of the team's heroes are left.
     fn plan_boss(&mut self, team: usize) {
         let now = self.time;
         let et = 1 - team;
         let (up, at) = self.boss_known(team);
         let maybe = up || now >= at + BOSS_RESPAWN.0;
+        let up_n = [0, 1].map(|t| (0..10).filter(|&j| self.units[j].team == t && self.alive(j)).count());
         let group: Vec<usize> = (0..10)
             .filter(|&j| {
                 self.units[j].team == team && matches!(self.inner.ex[j].task, Some((Task::Boss, _)))
@@ -1476,51 +2070,84 @@ impl Game {
         if !group.is_empty() {
             let ours = self.allies_near(team, BOSS_PIT, 1400.);
             let foes = self.heroes_near(team, BOSS_PIT, 1600.);
-            let alive = (0..10).filter(|&j| self.units[j].team == team && self.alive(j)).count();
-            if !maybe || foes > ours + 1 || alive < 3 {
+            if !maybe || foes > ours + 1 || up_n[team] < 3 {
                 for j in group {
                     self.inner.ex[j].task = None;
                 }
             }
             return;
         }
-        if now < BOT_BOSS_TIME || !maybe || now < self.inner.boss_t[team] {
+        if self.laning() || !maybe || now < self.inner.boss_t[team] {
             return;
         }
-        self.inner.boss_t[team] = now + 15.;
-        let up_n = |t: usize| (0..10).filter(|&j| self.units[j].team == t && self.alive(j)).count();
-        let towers = |t: usize| {
-            (STRUCT0..FIRST_MINION)
-                .filter(|&s| self.units[s].team == t && self.alive(s))
-                .count()
-        };
-        let ahead = self.score[team] >= self.score[et] + 4 || towers(team) >= towers(et) + 2;
-        let near = (0..10)
-            .filter(|&j| {
-                self.units[j].team == team
-                    && self.alive(j)
-                    && self.units[j].pos.distance(BOSS_PIT) < 3200.
-            })
-            .count();
-        let ready = (ahead && up_n(team) >= 3 && up_n(team) + 1 >= up_n(et))
-            || (up_n(team) >= 4 && near >= 4 && up_n(team) >= up_n(et));
-        if !ready {
+        self.inner.boss_t[team] = now + 3.;
+        let foes_at = self.heroes_near(team, BOSS_PIT, 1000.);
+        let contest = foes_at >= 2;
+        if now < BOT_BOSS_TIME && !contest {
             return;
         }
         let go: Vec<usize> = (0..10)
             .filter(|&j| {
                 self.units[j].team == team
                     && self.free_bot(j)
-                    && self.units[j].hp > 0.55 * self.units[j].max_hp
+                    && self.units[j].hp > if contest { 0.45 } else { 0.55 } * self.units[j].max_hp
                     && !matches!(self.inner.ex[j].task, Some((Task::Defend(_), _)))
             })
             .collect();
-        if go.len() < 3 {
+        let ready = if contest {
+            go.len() >= foes_at && up_n[team] >= up_n[et]
+        } else {
+            let towers = |t: usize| {
+                (STRUCT0..FIRST_MINION)
+                    .filter(|&s| self.units[s].team == t && self.alive(s))
+                    .count()
+            };
+            let ahead = self.score[team] >= self.score[et] + 4 || towers(team) >= towers(et) + 2;
+            let threats = (0..10)
+                .filter(|&j| self.units[j].team == et && self.alive(j) && !self.boss_clear(team, j))
+                .count();
+            go.len() >= 3
+                && go.len() + usize::from(ahead) >= threats + 2
+                && self.boss_fight_ok(team, &go)
+        };
+        if !ready {
             return;
         }
         for j in go {
-            self.inner.ex[j].task = Some((Task::Boss, now + 50.));
+            self.inner.ex[j].task = Some((Task::Boss, now + if contest { 30. } else { 50. }));
         }
+    }
+
+    /// Enemy hero `j` is out of a fight at the pit as far as `team` knows: last
+    /// seen far enough away that it could not walk there (at `HERO_WALK`) within
+    /// `BOSS_CLEAR` of it since. A hero never seen counts as near.
+    fn boss_clear(&self, team: usize, j: usize) -> bool {
+        let (p, t) = self.inner.bot_seen[team][j];
+        p.distance(BOSS_PIT) - HERO_WALK * (self.time - t) > BOSS_CLEAR
+    }
+
+    /// Whether `group` can take Tharvok without feeding him heroes: its attacks
+    /// (after his armour) and ready spells (after his hide) bring down the health
+    /// `team` believes he has within `BOSS_TTK`, and its health outlasts what he
+    /// deals back meanwhile (his attacks, and his shockwave through two of them).
+    fn boss_fight_ok(&self, team: usize, group: &[usize]) -> bool {
+        let m = self.time / 60.;
+        let hp = self
+            .boss_unit()
+            .filter(|&b| !self.hidden(b, team))
+            .map_or(BOSS_HP.0 + BOSS_HP.1 * m, |b| self.units[b].hp);
+        let armor = self.boss_armor();
+        let cut = 1. - 0.06 * armor / (1. + 0.06 * armor);
+        let (mut rate, mut burst, mut pool) = (0., 0., 0.);
+        for &j in group {
+            rate += self.attack_damage(j) / self.period(j) * cut;
+            burst += self.spell_burst(j) * BOSS_SPELL_TAKEN;
+            pool += self.units[j].hp;
+        }
+        let ttk = (hp - burst).max(0.) / rate.max(1.);
+        let hits = (BOSS_DAMAGE.0 + BOSS_DAMAGE.1 * m) / base_period(Kind::Boss);
+        let waves = 2. * (BOSS_WAVE.2 + BOSS_WAVE.3 * m) / BOSS_WAVE.0;
+        ttk <= BOSS_TTK && pool > 1.25 * ttk * (hits + waves)
     }
 
     /// While laning, now and then a support pulls its side's small camp into its
@@ -1543,7 +2170,7 @@ impl Game {
             .filter(|&j| {
                 self.units[j].team == team
                     && self.free_bot(j)
-                    && self.is_support(j)
+                    && self.inner.ex[j].role.is_support()
                     && self.inner.ex[j].task.is_none()
                     && self.units[j].hp > 0.6 * self.units[j].max_hp
             })
@@ -1715,7 +2342,7 @@ impl Game {
         let behind = self.score[et] >= self.score[team] + 5;
         let me = &self.units[i];
         let caught = me.deaths >= me.kills + 3;
-        let support = matches!(h, 2 | 6 | 13);
+        let support = self.inner.ex[i].role.is_support();
         let diver = matches!(h, 3 | 4 | 7 | 10);
         let held_down = self.held_down(i);
         if held == 1 {
@@ -1754,19 +2381,46 @@ impl Game {
         }
     }
 
-    /// Damage hero `i`'s ready spells would deal to one enemy hero now (an AI
-    /// estimate from `SPELL_HIT`, ability power included).
+    /// Damage hero `i`'s ready spells would deal to one enemy hero now (`spell_hit`).
     fn spell_burst(&self, i: usize) -> f32 {
-        let h = self.hero_kind(i).unwrap_or(0) % SPELL_HIT.len();
-        let ap = self.ap(i);
         (0..4)
             .filter(|&k| self.ready(i, k))
-            .map(|k| {
-                let (base, per) = SPELL_HIT[h][k];
-                if base <= 0. {
-                    0.
-                } else {
-                    base + per * (self.rank(i, k) as f32 - 1.) + 0.8 * ap
+            .map(|k| self.spell_hit(i, k))
+            .sum()
+    }
+
+    /// Damage hero `i`'s spell `slot` would deal one enemy hero, read from the
+    /// kit (`kit::ability`) at its learned rank with its ability power and attack
+    /// damage: hits in full, lasting damage (burning ground, poison, a pulsing
+    /// channel) over `FIGHT_WINDOW` at most, bonus attack damage over the attacks
+    /// in that window. 0 for spells that do not hurt, or not learned.
+    fn spell_hit(&self, i: usize, slot: usize) -> f32 {
+        use crate::kit::Probe;
+        let rank = self.rank(i, slot);
+        let Some(h) = self.hero_kind(i).filter(|_| rank > 0) else {
+            return 0.;
+        };
+        let ab = crate::kit::ability(h, slot);
+        let (ap, atk) = (self.ap(i), self.attack_damage(i));
+        let window = |p: Probe| {
+            ab.stats
+                .iter()
+                .find(|s| s.probe == p)
+                .map_or(FIGHT_WINDOW, |s| s.at(rank, ap, atk))
+                .min(FIGHT_WINDOW)
+        };
+        ab.stats
+            .iter()
+            .map(|s| {
+                let v = s.at(rank, ap, atk);
+                match s.probe {
+                    Probe::Hit | Probe::MarkBase | Probe::Ambush => v,
+                    Probe::ZonePulse => v * (window(Probe::ZoneTime) / ZONE_PULSE).floor().max(1.),
+                    Probe::ZoneRate => v * window(Probe::ZoneTime),
+                    Probe::DotRate => v * window(Probe::Root),
+                    Probe::VenomRate => v * window(Probe::Venom),
+                    Probe::RageDamage => v * FIGHT_WINDOW / self.period(i),
+                    _ => 0.,
                 }
             })
             .sum()
@@ -1827,6 +2481,174 @@ impl Game {
             })
             .map(|j| self.threat(j, i))
             .sum()
+    }
+
+    /// Fighting strength of `team`'s heroes within `r` of `c` against hero `vs`
+    /// (enemies: only those `viewer` sees): their health summed times their
+    /// two-second damage on `vs` summed (Lanchester's square law: numbers count
+    /// twice). Heroes running home are out of it.
+    fn side_strength(&self, team: usize, viewer: usize, c: Vec2, r: f32, vs: usize) -> f32 {
+        let (mut hp, mut dmg) = (0., 0.);
+        for j in 0..10 {
+            let u = &self.units[j];
+            if u.team != team
+                || !self.alive(j)
+                || u.pos.distance(c) > r
+                || (team != viewer && self.hidden(j, viewer))
+                || (team == viewer && self.inner.ex[j].retreat)
+            {
+                continue;
+            }
+            hp += u.hp + self.inner.ex[j].shield;
+            dmg += self.threat(j, vs);
+        }
+        hp * dmg
+    }
+
+    /// The fight around bot `i` is lost: two or more enemy heroes in sight there
+    /// and their side clearly the stronger (`side_strength`).
+    fn fight_lost(&self, i: usize) -> bool {
+        let team = self.units[i].team;
+        let pos = self.units[i].pos;
+        if self.heroes_near(team, pos, 1100.) < 2 {
+            return false;
+        }
+        // their strength against us, ours against the nearest of them
+        let Some(foe) = self.nearest(i, 1100., |u| matches!(u.kind, Kind::Hero(_))) else {
+            return false;
+        };
+        let theirs = self.side_strength(1 - team, team, pos, 1100., i);
+        let ours = self.side_strength(team, team, pos, 1100., foe);
+        theirs > 1.7 * ours
+    }
+
+    /// How far along `lane` (from `team`'s base) `team`'s foremost lane creep
+    /// stands, if any.
+    fn lane_front(&self, team: usize, lane: usize) -> Option<f32> {
+        (FIRST_MINION..self.units.len())
+            .filter(|&j| {
+                self.units[j].team == team
+                    && self.alive(j)
+                    && self.inner.ex[j].lane == lane
+                    && self.inner.ex[j].owner.is_none()
+            })
+            .map(|j| Self::lane_project(team, lane, self.units[j].pos).0)
+            .max_by(|a, b| a.total_cmp(b))
+    }
+
+    /// How many of `team`'s heroes are hitting `t` right now (focus fire).
+    fn attackers_on(&self, t: usize, team: usize) -> usize {
+        (0..10)
+            .filter(|&j| {
+                let e = &self.inner.ex[j];
+                self.units[j].team == team
+                    && self.alive(j)
+                    && (matches!(e.order, Order::Attack(k, _) if k == t)
+                        || e.swing.is_some_and(|s| s.tgt.0 == t))
+            })
+            .count()
+    }
+
+    /// Worth of killing enemy hero `t` first: its carries and mid (the farmed
+    /// damage) a little above the rest.
+    fn kill_value(&self, t: usize) -> f32 {
+        match self.inner.ex[t].role {
+            Role::Carry => 1.2,
+            Role::Mid => 1.15,
+            _ => 1.,
+        }
+    }
+
+    /// The visible enemy hero within `r` of bot `i` that most needs disabling:
+    /// one channelling, then the most damage it could deal our side, farmed
+    /// carries and casters first; never one already held for a while.
+    fn threat_target(&self, i: usize, r: f32) -> Option<usize> {
+        let team = self.units[i].team;
+        let pos = self.units[i].pos;
+        (0..10)
+            .filter(|&t| {
+                let e = &self.inner.ex[t];
+                self.units[t].team != team
+                    && self.alive(t)
+                    && !self.hidden(t, team)
+                    && self.units[t].pos.distance(pos) < r
+                    && e.stun.max(e.root) < 0.6
+            })
+            .max_by(|&a, &b| {
+                let score = |t: usize| {
+                    let channel = if self.inner.ex[t].channel > 0. {
+                        5000.
+                    } else {
+                        0.
+                    };
+                    (self.threat(t, i) + channel) * self.kill_value(t)
+                };
+                score(a).total_cmp(&score(b))
+            })
+    }
+
+    /// Where an area of radius `rad` cast within `r` of bot `i` hits the most
+    /// visible enemy heroes: (aim point, heroes hit). Each candidate is the
+    /// centre of a hero and the heroes around it.
+    fn best_clump(&self, i: usize, r: f32, rad: f32) -> Option<(Vec2, usize)> {
+        let team = self.units[i].team;
+        let pos = self.units[i].pos;
+        let foes: Vec<usize> = (0..10)
+            .filter(|&t| {
+                self.units[t].team != team
+                    && self.alive(t)
+                    && !self.hidden(t, team)
+                    && self.units[t].pos.distance(pos) < r + 0.5 * rad
+            })
+            .collect();
+        let mut best: Option<(Vec2, usize, f32)> = None;
+        for &a in &foes {
+            let pa = self.units[a].pos;
+            let near: Vec<usize> = foes
+                .iter()
+                .copied()
+                .filter(|&b| self.units[b].pos.distance(pa) <= 1.6 * rad)
+                .collect();
+            let c = near.iter().map(|&b| self.units[b].pos).sum::<Vec2>() / near.len() as f32;
+            let c = if c.distance(pos) > r { pa } else { c };
+            let hit = foes
+                .iter()
+                .filter(|&&b| self.units[b].pos.distance(c) <= 0.85 * rad)
+                .count();
+            let hurt: f32 = foes
+                .iter()
+                .filter(|&&b| self.units[b].pos.distance(c) <= 0.85 * rad)
+                .map(|&b| 1. - self.units[b].hp / self.units[b].max_hp)
+                .sum();
+            if best.map_or(true, |(_, n, h)| hit > n || (hit == n && hurt > h)) {
+                best = Some((c, hit, hurt));
+            }
+        }
+        best.map(|(c, n, _)| (c, n))
+    }
+
+    /// A lane wave worth farming for bot `i` with nothing else to do: the
+    /// visible enemy lane creep nearest our base on our half of the map, with no
+    /// enemy hero in sight near it and clear of enemy towers.
+    fn farm_spot(&self, i: usize) -> Option<Vec2> {
+        let team = self.units[i].team;
+        let pos = self.units[i].pos;
+        let home = fountain(team);
+        let away = fountain(1 - team);
+        (FIRST_MINION..self.units.len())
+            .filter(|&j| {
+                let u = &self.units[j];
+                u.team != team
+                    && self.alive(j)
+                    && self.inner.ex[j].owner.is_none()
+                    && !self.hidden(j, team)
+                    && u.pos.distance(home) < u.pos.distance(away) + 400.
+                    && u.pos.distance(pos) < 3200.
+                    && self.under_enemy_tower(team, u.pos).is_none()
+                    && self.heroes_near(team, u.pos, 1000.) == 0
+            })
+            .map(|j| self.units[j].pos)
+            .min_by(|a, b| a.distance(pos).total_cmp(&b.distance(pos)))
     }
 
     /// The enemy hero worth harassing now: in reach of a poke or a short step,
@@ -1983,8 +2805,10 @@ impl Game {
             .count()
     }
 
-    /// Fight spells against hero `t`: disables, nukes, buffs and, when a clump
-    /// or a kill is on offer, the ultimate.
+    /// Fight spells against hero `t`: disables on the enemy that most needs
+    /// one (a channel first), areas where they catch two heroes or more (else
+    /// on `t`), nukes and buffs, and the ultimate when a clump or a kill is on
+    /// offer.
     fn ai_spells(&mut self, i: usize, t: usize) {
         let pos = self.units[i].pos;
         let tp = self.units[t].pos;
@@ -2005,8 +2829,14 @@ impl Game {
             let held = e.stun.max(e.root) > 0.6;
             let aim = match self.bot_use(i, slot) {
                 Nuke(r) | Line(r) | Jump(r) => (d < r && worth).then_some(tp),
-                Disable(r) => (d < r && !held && worth).then_some(tp),
-                Area(r, rad) => (d < r + 0.4 * rad && worth && !(ult && held)).then_some(tp),
+                Disable(r) => match self.threat_target(i, r) {
+                    Some(h) if h != t => Some(self.units[h].pos),
+                    _ => (d < r && !held && worth).then_some(tp),
+                },
+                Area(r, rad) => match self.best_clump(i, r, rad) {
+                    Some((c, n)) if n >= 2 => Some(c),
+                    _ => (d < r + 0.4 * rad && worth && !(ult && held)).then_some(tp),
+                },
                 Around(rad) => {
                     let n = self.heroes_near(team, pos, 0.9 * rad);
                     (d < 0.85 * rad && (!ult || n >= 2 || tf < 0.5)).then_some(pos)
@@ -2026,12 +2856,17 @@ impl Game {
                 Vanish => (hpf > 0.5 && tf < 0.45 && d > 400. && d < 900.).then_some(pos),
                 Summon => (d < 900.).then_some(tp),
                 Bind(r) => (d < r && tf < 0.75).then_some(tp),
-                Channel(r, _) => (d < r
-                    && (clustered >= 2 || tf < 0.5)
-                    && hpf > 0.45
-                    && self.heroes_near(team, pos, 320.) == 0)
-                    .then_some(tp),
-                Artillery(r, _) => (d < r && worth).then_some(tp),
+                Channel(r, rad) => {
+                    let safe = hpf > 0.45 && self.heroes_near(team, pos, 320.) == 0;
+                    match self.best_clump(i, r, rad) {
+                        Some((c, n)) if n >= 2 && safe => Some(c),
+                        _ => (d < r && (clustered >= 2 || tf < 0.5) && safe).then_some(tp),
+                    }
+                }
+                Artillery(r, rad) => match self.best_clump(i, r, rad) {
+                    Some((c, n)) if n >= 2 => Some(c),
+                    _ => (d < r && worth).then_some(tp),
+                },
                 Cone(len) => (d < 0.9 * len).then_some(tp),
                 Hush(rad) => (d < 0.85 * rad).then_some(pos),
                 // glide in on a weakened hero or a clump with help on hand
@@ -2294,47 +3129,100 @@ impl Game {
 
     /// Seconds until a basic attack `i` starts now would hurt `j`: walking into
     /// range (or waiting for the attack cooldown), the attack point and the
-    /// projectile's flight.
+    /// projectile's flight, counted in whole ticks as the sim plays them.
     fn time_to_hit(&self, i: usize, j: usize) -> f32 {
         let d = self.units[i].pos.distance(self.units[j].pos);
         let reach = self.attack_reach(i, j);
         let walk = (d - reach).max(0.) / self.speed(i).max(1.);
         let (point, _) = self.swing_times(i);
         let speed = attack_profile(self.units[i].kind).2;
-        let flight = if speed > 0. { d.min(reach) / speed } else { 0. };
-        walk.max(self.inner.ex[i].atk_cd.max(0.)) + point + flight
+        whole_ticks(walk.max(self.inner.ex[i].atk_cd.max(0.)) + point)
+            + flight_time(d.min(reach), speed)
     }
 
     /// Health `j` should have left after `t` seconds of the projectiles in flight
-    /// and the creep and tower attacks aimed at it. Heroes are not predicted.
+    /// that reach it by then and the creep and tower hits that land by then:
+    /// each attacker's swing in progress at its attack point (plus the flight of
+    /// a ranged shot), then one hit per attack period. Heroes are not predicted.
     pub fn predicted_hp(&self, j: usize, t: f32) -> f32 {
+        self.hp_after(j, t, false)
+    }
+
+    /// `predicted_hp` from only the hits that cannot miss: an attack from lower
+    /// ground than `j` misses one time in four (`UPHILL_MISS`), so a last hit that
+    /// counts on one landing is no sure kill.
+    fn sure_hp(&self, j: usize, t: f32) -> f32 {
+        self.hp_after(j, t, true)
+    }
+
+    fn hp_after(&self, j: usize, t: f32, sure: bool) -> f32 {
         let tag = self.tag(j);
+        let jp = self.units[j].pos;
+        let tier = crate::layout::tier_at(jp);
+        let may_miss = |k: usize| sure && k < self.units.len() && self.tier(k) < tier;
         let mut hp = self.units[j].hp;
         for p in &self.inner.projectiles {
-            if p.tgt == j && p.tgt_id == tag.1 {
+            // in flight already: it moves from the next tick on
+            if p.tgt == j
+                && p.tgt_id == tag.1
+                && flight_time(p.pos.distance(jp), p.speed) + TICK <= t
+                && !may_miss(p.src)
+            {
                 hp -= p.damage;
             }
         }
         for k in STRUCT0..self.units.len() {
-            if !self.alive(k) || self.inner.ex[k].target != Some(tag) {
+            if !self.alive(k) || self.inner.ex[k].target != Some(tag) || may_miss(k) {
                 continue;
             }
             let mut d = self.units[k].damage;
             if is_struct(self.units[k].kind) && is_minion(self.units[j].kind) {
                 d *= 0.6;
             }
-            hp -= d * t / self.period(k);
+            let (point, _) = self.swing_times(k);
+            let speed = attack_profile(self.units[k].kind).2;
+            let dist = self.units[k].pos.distance(jp);
+            let flight = flight_time(dist, speed);
+            let e = &self.inner.ex[k];
+            let first = match e.swing {
+                Some(s) if s.tgt == tag && !s.released => whole_ticks(point - s.t) + flight,
+                _ => {
+                    let walk = (dist - self.attack_reach(k, j)).max(0.) / self.speed(k).max(1.);
+                    whole_ticks(walk.max(e.atk_cd.max(0.)) + point) + flight
+                }
+            };
+            if first <= t {
+                hp -= d * (1. + ((t - first) / self.period(k)).floor());
+            }
         }
         hp
     }
 
+    /// Support `i` leaves enemy creep `j` to an allied core (carry, mid or
+    /// offlaner) near enough to take it.
+    fn leave_to_core(&self, i: usize, j: usize) -> bool {
+        if !self.inner.ex[i].role.is_support() {
+            return false;
+        }
+        let team = self.units[i].team;
+        let cp = self.units[j].pos;
+        (0..10).any(|k| {
+            k != i
+                && self.units[k].team == team
+                && self.alive(k)
+                && !self.inner.ex[k].role.is_support()
+                && !self.inner.ex[k].retreat
+                && self.units[k].pos.distance(cp) < self.units[k].range + 350.
+        })
+    }
+
     /// Last hit, deny, or (after laning) push the weakest enemy creep in reach.
     /// While laning, wait in range of a creep that is about to drop instead of
-    /// pushing the wave.
-    fn farm_order(&self, i: usize, early: bool) -> Option<(Order, bool)> {
+    /// pushing the wave; the third value is that creep, to watch for the moment
+    /// to swing (`watch_last_hit`).
+    fn farm_order(&self, i: usize, early: bool) -> Option<(Order, bool, Option<usize>)> {
         let team = self.units[i].team;
         let pos = self.units[i].pos;
-        let dmg = self.attack_damage(i);
         let scan = if early {
             self.units[i].range + 260.
         } else {
@@ -2380,12 +3268,19 @@ impl Game {
             {
                 continue;
             }
-            if self.predicted_hp(j, 0.) <= 0. {
-                continue; // already doomed by projectiles in flight
-            }
             let t = self.time_to_hit(i, j);
-            let hp = self.predicted_hp(j, t);
-            if hp <= dmg && (enemy || self.deniable(i, j)) {
+            let hp = self.predicted_hp(j, t + 0.5 * TICK);
+            if hp <= 0. {
+                continue; // dead before our hit could land
+            }
+            // a support leaves a lane creep to the core beside it
+            if enemy && early && self.leave_to_core(i, j) {
+                continue;
+            }
+            let dmg = self.hit_guess(i, j);
+            // a sure kill, as in `last_hit_now`
+            let sure = self.sure_hp(j, t - 1.5 * TICK) <= dmg;
+            if sure && (enemy || self.deniable(i, j)) {
                 let slot = if enemy { &mut kill } else { &mut deny };
                 // towers first, then ranged creeps (more gold), then the weakest
                 let key = hp
@@ -2394,7 +3289,7 @@ impl Game {
                 if better(*slot, key) {
                     *slot = Some((j, key));
                 }
-            } else if self.predicted_hp(j, t + 2.) <= dmg && better(soon, hp) {
+            } else if self.predicted_hp(j, t + 1.5) <= dmg && better(soon, hp) {
                 soon = Some((j, hp));
             }
             if enemy && better(weakest, u.hp) {
@@ -2402,10 +3297,10 @@ impl Game {
             }
         }
         if let Some((j, _)) = kill.or(deny) {
-            return Some((Order::Attack(j, self.units[j].id), true));
+            return Some((Order::Attack(j, self.units[j].id), true, None));
         }
         if !early {
-            return weakest.map(|(j, _)| (Order::Attack(j, self.units[j].id), false));
+            return weakest.map(|(j, _)| (Order::Attack(j, self.units[j].id), false, None));
         }
         let (j, _) = soon?;
         let cp = self.units[j].pos;
@@ -2417,6 +3312,7 @@ impl Game {
                 Order::Hold
             },
             false,
+            Some(j),
         ))
     }
 
@@ -2433,6 +3329,14 @@ impl Game {
                 break;
             }
         }
+    }
+
+    /// Hero `i` keeps dying: three deaths more than kills, or its team five
+    /// kills down and it has died at least twice.
+    fn behind(&self, i: usize) -> bool {
+        let u = &self.units[i];
+        let team = u.team;
+        u.deaths >= u.kills + 3 || (self.score[1 - team] >= self.score[team] + 5 && u.deaths >= 2)
     }
 
     /// Dead bots shop and decide on buyback: when enemy heroes threaten the base,
@@ -2479,6 +3383,314 @@ mod laning_tests {
                 .count();
         }
         (g, tower_hits)
+    }
+
+    /// A lane creep with wave-one stats that walks the middle lane.
+    fn lab_creep(g: &mut Game, team: usize, kind: Kind, pos: Vec2) -> usize {
+        let i = g.push(team, kind, pos);
+        let (hp, dmg, range) = if kind == Kind::Melee {
+            (420., 17., 70.)
+        } else {
+            (290., 25., 420.)
+        };
+        let u = &mut g.units[i];
+        (u.max_hp, u.hp, u.damage, u.range) = (hp, hp, dmg, range);
+        g.inner.ex[i].lane = 1;
+        g.inner.ex[i].wp = 1;
+        i
+    }
+
+    /// Bot `b` alone halfway down its lane beside a creep fight: a frozen
+    /// melee creep of `victim_team` at 190 health, beaten on by two melee
+    /// creeps of the other side; the bot stands back on its own side. Every
+    /// other hero is frozen and no waves come.
+    fn creep_duel(
+        lineup: [usize; 10],
+        b: usize,
+        victim_team: usize,
+        d: Difficulty,
+        seed: u64,
+    ) -> (Game, usize) {
+        let mut g = Game::with_lineup(lineup, seed);
+        g.inner.autopilot = true;
+        g.deal_roles();
+        g.inner.next_wave = f32::INFINITY;
+        let team = g.units[b].team;
+        g.set_difficulty(team, d);
+        for k in (0..10).filter(|&k| k != b) {
+            g.inner.ex[k].stun = 1e6;
+        }
+        let lane = g.inner.ex[b].lane;
+        let len: f32 = (0..4)
+            .map(|k| lane_pt(team, lane, k).distance(lane_pt(team, lane, k + 1)))
+            .sum();
+        // on flat ground near the lane's middle: an attack up a cliff may miss
+        // (`UPHILL_MISS`), so the creeps and the bot's post (beside them, or back
+        // or up the lane within its range) share one height tier
+        let flat = |x: f32| {
+            let p = g.lane_point_at(team, lane, x);
+            let tier = crate::layout::tier_at(p);
+            let round = (0..24).all(|k| {
+                let a = k as f32 * std::f32::consts::TAU / 24.;
+                crate::layout::tier_at(p + Vec2::from_angle(a) * 200.) == tier
+            });
+            round
+                && (-16..=16).all(|k| crate::layout::tier_at(g.lane_point_at(team, lane, x + 45. * k as f32)) == tier)
+        };
+        let towers = |p: Vec2| g.under_enemy_tower(team, p).is_some() || g.under_enemy_tower(1 - team, p).is_some();
+        let along = (0..60)
+            .flat_map(|k| [0.5 * len + 40. * k as f32, 0.5 * len - 40. * k as f32])
+            .find(|&x| {
+                flat(x)
+                    && !towers(g.lane_point_at(team, lane, x))
+                    && !towers(g.lane_point_at(team, lane, x - 380.))
+            })
+            .expect("flat ground in the lane");
+        let at = g.lane_point_at(team, lane, along);
+        let back = g.lane_point_at(team, lane, along - 380.);
+        assert!(
+            g.under_enemy_tower(team, at).is_none() && g.under_enemy_tower(1 - team, at).is_none()
+        );
+        let dir = (at - back).normalize();
+        let side = vec2(-dir.y, dir.x);
+        let victim = lab_creep(&mut g, victim_team, Kind::Melee, at);
+        g.inner.ex[victim].stun = 1e6;
+        g.units[victim].hp = 190.;
+        // the hitters stand on their own side of the victim
+        let toward = if victim_team == team { 1. } else { -1. };
+        for k in [-1., 1.] {
+            lab_creep(
+                &mut g,
+                1 - victim_team,
+                Kind::Melee,
+                at + dir * 70. * toward + side * 45. * k,
+            );
+        }
+        // the creeps belong to the bot's lane, so its post is beside them
+        for c in FIRST_MINION..g.units.len() {
+            g.inner.ex[c].lane = lane;
+        }
+        g.units[b].pos = back + side * 60.;
+        g.inner.ex[b].order = Order::Hold;
+        (g, victim)
+    }
+
+    /// Play a creep duel out: whether `b` took the kill (a last hit or a deny),
+    /// and how many attacks it threw at the creep.
+    fn play_duel(mut g: Game, b: usize, victim: usize) -> (bool, usize) {
+        let tag = g.tag(victim);
+        let (cs, dn) = (g.units[b].cs, g.inner.ex[b].denies);
+        let seen = g.inner.cue_seq;
+        for _ in 0..30 * 25 {
+            g.step(1. / 30.);
+            if !g.valid(tag) || g.units[victim].hp <= 0. {
+                break;
+            }
+        }
+        let hits = g
+            .cues_since(seen)
+            .filter(|c| {
+                c.cue
+                    == Cue::AttackRelease {
+                        src: b,
+                        tgt: victim,
+                    }
+            })
+            .count();
+        (g.units[b].cs > cs || g.inner.ex[b].denies > dn, hits)
+    }
+
+    #[test]
+    fn bots_time_last_hits_and_denies_with_one_attack() {
+        let lineup = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+        let mut easy = 0;
+        for seed in [1u64, 2, 3] {
+            for b in 0..10 {
+                let team = b / 5;
+                for deny in [false, true] {
+                    let victim_team = if deny { team } else { 1 - team };
+                    let what = if deny { "deny" } else { "last hit" };
+                    // projectile flight and attack point timed to the tick: one
+                    // attack, thrown only once it is sure to kill
+                    for d in [Difficulty::Normal, Difficulty::Hard] {
+                        let (g, v) = creep_duel(lineup, b, victim_team, d, seed);
+                        let (got, hits) = play_duel(g, b, v);
+                        assert!(
+                            got && hits == 1,
+                            "{} ({d:?}, seed {seed}): {what} {got} after {hits} attacks",
+                            HEROES[b]
+                        );
+                    }
+                    let (g, v) = creep_duel(lineup, b, victim_team, Difficulty::Easy, seed);
+                    easy += play_duel(g, b, v).0 as usize;
+                }
+            }
+        }
+        // easy bots misjudge their own hit now and then
+        assert!((40..60).contains(&easy), "easy bots took {easy} of 60");
+    }
+
+    #[test]
+    fn hurt_laners_fall_back_to_their_tower_and_retreat_when_low() {
+        // a side laner whose post stands well up its lane (with a fresh wave still
+        // by our own tower there is nothing to fall back from)
+        let (mut g, i) = [75., 90., 105., 120.]
+            .into_iter()
+            .find_map(|t| {
+                let (g, _) = bots(31, t);
+                let i = (0..5).find(|&i| g.inner.ex[i].lane != 1)?;
+                let lane = g.inner.ex[i].lane;
+                let tower = g.units[tower_index(0, lane, 0)].pos;
+                (g.lane_anchor(i, lane).distance(tower) > 500.).then_some((g, i))
+            })
+            .expect("no side laner stood up its lane");
+        let lane = g.inner.ex[i].lane;
+        let tower = g.units[tower_index(0, lane, 0)].pos;
+        let post = g.lane_anchor(i, lane);
+        // the enemy laners stand frozen up the lane, in sight
+        let foes: Vec<usize> = (5..10).filter(|&j| g.inner.ex[j].lane == lane).collect();
+        let s = Game::lane_project(0, lane, post).0;
+        for (k, &j) in foes.iter().enumerate() {
+            g.units[j].hp = g.units[j].max_hp;
+            g.units[j].pos = g.lane_point_at(0, lane, s + 350. + 80. * k as f32);
+            g.inner.ex[j].stun = 1e6;
+        }
+        g.update_sight();
+        assert!(foes.iter().all(|&j| !g.hidden(j, 0)));
+        // under half health with enemy heroes in sight: the post moves back under
+        // our outer tower
+        g.units[i].hp = 0.45 * g.units[i].max_hp;
+        let back = g.lane_anchor(i, lane);
+        assert!(
+            back.distance(tower) < 260. && back.distance(tower) < post.distance(tower),
+            "hurt post {:.0} from the tower (healthy post {:.0})",
+            back.distance(tower),
+            post.distance(tower)
+        );
+        // lower still: it turns for home and keeps going
+        g.units[i].hp = 0.25 * g.units[i].max_hp;
+        g.inner.ex[i].retreat = false;
+        g.inner.ex[i].task = None;
+        let home = fountain(0);
+        let from = g.units[i].pos.distance(home);
+        g.ai(i);
+        assert!(g.inner.ex[i].retreat, "a laner at a quarter health stayed");
+        assert!(matches!(g.inner.ex[i].order, Order::Move(_)));
+        for _ in 0..90 {
+            g.step(1. / 30.);
+        }
+        let to = g.units[i].pos.distance(home);
+        assert!(
+            g.alive(i) && to < from - 500.,
+            "retreated only {:.0}",
+            from - to
+        );
+    }
+
+    #[test]
+    fn bots_keep_busy_and_think_within_budget() {
+        // two full all-bot matches, each played twice: the same seed plays the
+        // same match, no bot idles long, and no tick holds more decisions than
+        // the budget
+        for (hero, seed) in [(3, 99u64), (8, 2016)] {
+            let a = bot_report::play(Game::with_seed(hero, seed), seed);
+            let b = bot_report::play(Game::with_seed(hero, seed), seed);
+            assert_eq!(
+                (a.time, a.winner, a.score, a.lh, a.dn),
+                (b.time, b.winner, b.score, b.lh, b.dn),
+                "seed {seed} played two different matches"
+            );
+            let idle = a.idle.iter().sum::<u32>() as f32 / a.alive.iter().sum::<u32>() as f32;
+            let run = a.idle_run.iter().cloned().fold(0., f32::max);
+            assert!(
+                idle < 0.03,
+                "seed {seed}: bots idle {:.1}% of the time",
+                100. * idle
+            );
+            assert!(run < 40., "seed {seed}: a bot stood idle {run:.0} s");
+            assert!(a.calls_max as usize <= THINK_BUDGET);
+            // the budget is tens of µs: this only catches a blow-up
+            let worst = a.think_us.iter().cloned().fold(0., f32::max);
+            assert!(worst < 2000., "bot thinking took {worst:.0} µs in one tick");
+        }
+    }
+
+    #[test]
+    fn roles_fit_the_heroes_and_face_across_the_map() {
+        use Role::*;
+        // Veyra carries, Mordren offlanes, Aethra supports, Grothak roams, Sable mids
+        assert_eq!(
+            assign_roles([0, 1, 2, 3, 4], false),
+            [Carry, Offlane, Support, Roamer, Mid]
+        );
+        // a player who must go mid keeps it, and Sable carries instead
+        assert_eq!(
+            assign_roles([0, 1, 2, 3, 4], true),
+            [Mid, Offlane, Support, Roamer, Carry]
+        );
+        assert_eq!(
+            assign_roles([5, 6, 7, 8, 9], false),
+            [Mid, Support, Carry, Roamer, Offlane]
+        );
+        // any lineup gets every role once, and each carry meets the other offlane
+        for seed in 0..40u64 {
+            let mut g = Game::with_seed(seed as usize % 10, seed);
+            g.inner.autopilot = true;
+            g.deal_roles();
+            for team in 0..2 {
+                let mut roles: Vec<usize> = (team * 5..team * 5 + 5)
+                    .map(|i| g.inner.ex[i].role as usize)
+                    .collect();
+                roles.sort();
+                assert_eq!(roles, [0, 1, 2, 3, 4], "seed {seed}");
+                for i in team * 5..team * 5 + 5 {
+                    assert_eq!(g.inner.ex[i].lane, g.inner.ex[i].role.lane(team));
+                }
+            }
+        }
+        for team in 0..2 {
+            assert_eq!(Carry.lane(team), Offlane.lane(1 - team));
+            assert_eq!(Support.lane(team), Roamer.lane(1 - team));
+            assert_eq!(Mid.lane(team), 1);
+        }
+    }
+
+    #[test]
+    fn difficulty_changes_judgement_not_stats() {
+        let stats = |g: &Game| -> Vec<(f32, f32, f32, f32, f32)> {
+            (0..10)
+                .map(|i| {
+                    let u = &g.units[i];
+                    (u.max_hp, u.max_mana, u.damage, u.range, g.speed(i))
+                })
+                .collect()
+        };
+        let mut g = Game::with_seed(4, 12);
+        let before = stats(&g);
+        g.set_difficulty(0, Difficulty::Hard);
+        g.set_difficulty(1, Difficulty::Easy);
+        assert_eq!(stats(&g), before);
+        // harder bots react sooner, watch last hits more closely, misjudge them
+        // less and gank more
+        let [e, n, h] = [Difficulty::Easy, Difficulty::Normal, Difficulty::Hard];
+        assert!(e.think_period() > n.think_period() && n.think_period() > h.think_period());
+        assert!(e.last_hit_error() > n.last_hit_error() && n.last_hit_error() > h.last_hit_error());
+        assert!(e.gank_chance() < n.gank_chance() && n.gank_chance() < h.gank_chance());
+        assert!(!e.teamwork() && n.teamwork() && h.teamwork());
+        // and play a sharper match: hard beats easy from either side
+        let mut hard_wins = 0;
+        for (k, seed) in [41u64, 42, 43, 44].into_iter().enumerate() {
+            let hard = k % 2;
+            let mut g = Game::with_seed(k, seed);
+            g.set_difficulty(hard, Difficulty::Hard);
+            g.set_difficulty(1 - hard, Difficulty::Easy);
+            let m = bot_report::play(g, seed);
+            hard_wins += (m.winner == Some(hard)) as usize;
+        }
+        assert!(
+            hard_wins >= 3,
+            "hard bots won {hard_wins} of 4 against easy ones"
+        );
     }
 
     #[test]
@@ -2612,8 +3824,14 @@ mod laning_tests {
         let (mut g, _) = bots(11, 70.);
         g.inner.autopilot = false;
         g.time = 700.;
-        // the Gloamwell stays down, so only the towers drive the plan
+        // the Gloamwell stays down and no creep wave crashes on a tower (`plan_waves`),
+        // so only the raiders drive the plan
         g.inner.shrine.next = f32::INFINITY;
+        for m in FIRST_MINION..g.units.len() {
+            if is_minion(g.units[m].kind) {
+                g.units[m].hp = 0.;
+            }
+        }
         let tower = tower_index(0, 0, 0);
         let tp = g.units[tower].pos;
         for i in 0..10 {
@@ -2637,7 +3855,11 @@ mod laning_tests {
             g.inner.ex[i].task = None;
         }
         g.plan_team(0);
-        assert!((1..5).all(|j| g.inner.ex[j].task.is_none()), "late tower defence");
+        assert!(
+            (1..5).all(|j| g.inner.ex[j].task.is_none()),
+            "late tower defence: {:?}",
+            (1..5).map(|j| g.inner.ex[j].task).collect::<Vec<_>>()
+        );
         // ...but a raid on the open core pulls every bot home
         let core = core_index(0);
         g.units[tower_index(0, 2, 0)].hp = 0.;
@@ -2689,5 +3911,177 @@ mod laning_tests {
             "bot chased the player under the player's tower ({closest:.0})"
         );
         assert!(g.alive(me), "player could not withdraw");
+    }
+
+    /// An all-bot match stopped at 70 s and moved to sim time `t`: every hero at
+    /// full health in its fountain with no task, no lane creeps or waves, the
+    /// Gloamwell down.
+    fn planner_lab(t: f32) -> Game {
+        let (mut g, _) = bots(11, 70.);
+        g.time = t;
+        g.inner.shrine.next = f32::INFINITY;
+        g.inner.next_wave = f32::INFINITY;
+        for m in FIRST_MINION..g.units.len() {
+            if is_minion(g.units[m].kind) {
+                g.units[m].hp = 0.;
+            }
+        }
+        for i in 0..10 {
+            g.units[i].hp = g.units[i].max_hp;
+            g.inner.ex[i].retreat = false;
+            g.inner.ex[i].task = None;
+            g.units[i].pos = fountain(g.units[i].team);
+        }
+        g
+    }
+
+    fn on_boss(g: &Game, team: usize) -> usize {
+        (team * 5..team * 5 + 5)
+            .filter(|&j| matches!(g.inner.ex[j].task, Some((Task::Boss, _))))
+            .count()
+    }
+
+    #[test]
+    fn bots_take_tharvok_when_it_is_safe_and_fight_over_him() {
+        let mut g = planner_lab(BOT_BOSS_TIME + 120.);
+        assert!(g.boss_unit().is_some(), "Tharvok stands in his pit");
+        // Dawn's five, strong enough for him, wait at their real gathering spot
+        let wait = BOSS_PIT + (fountain(0) - BOSS_PIT).normalize() * 650.;
+        for i in 0..5 {
+            let u = &mut g.units[i];
+            (u.max_hp, u.hp, u.damage) = (2200., 2200., 150.);
+            u.pos = wait + vec2(60. * i as f32 - 120., 0.);
+        }
+        assert!(g.boss_fight_ok(0, &[0, 1, 2, 3, 4]));
+        assert!(!g.boss_fight_ok(0, &[0, 1]), "two of them can't take him in time");
+        // the whole Dusk side unseen: it could be anywhere, so no attempt
+        g.update_sight();
+        g.plan_team(0);
+        assert_eq!(on_boss(&g, 0), 0, "went with all five enemies unaccounted for");
+        // three of them dead, the other two seen a moment ago in the far lane
+        for j in 5..8 {
+            g.units[j].hp = 0.;
+        }
+        let far = lane_pt(1, 0, 2);
+        assert!(far.distance(BOSS_PIT) > BOSS_CLEAR + 1000.);
+        for j in 8..10 {
+            g.units[j].pos = far;
+            g.inner.bot_seen[0][j] = (far, g.time - 1.);
+        }
+        g.update_sight();
+        g.inner.boss_t[0] = 0.;
+        g.plan_team(0);
+        assert_eq!(on_boss(&g, 0), 5, "safe, yet no attempt");
+        assert!((5..10).all(|j| !g.boss_clear(1, j)), "Dusk never saw Dawn");
+        // Dusk at the pit instead, with Dawn in sight of it: a fight over him
+        for i in 0..10 {
+            g.inner.ex[i].task = None;
+            g.units[i].hp = g.units[i].max_hp;
+        }
+        for (k, j) in (5..8).enumerate() {
+            g.units[j].pos = BOSS_PIT + vec2(10. * k as f32 - 10., 0.);
+        }
+        g.update_sight();
+        assert!(g.heroes_near(0, BOSS_PIT, 1000.) >= 2, "Dawn can't see the pit");
+        g.inner.boss_t[0] = 0.;
+        g.plan_team(0);
+        assert_eq!(on_boss(&g, 0), 5, "Dawn left Dusk to Tharvok");
+    }
+
+    #[test]
+    fn the_tide_ember_goes_to_a_core() {
+        let mut g = planner_lab(BOT_BOSS_TIME + 200.);
+        let carry = (0..5).find(|&j| g.inner.ex[j].role == Role::Carry).unwrap();
+        let support = (0..5).find(|&j| g.inner.ex[j].role == Role::Support).unwrap();
+        let at = BOSS_PIT + (fountain(0) - BOSS_PIT).normalize() * 300.;
+        let fade = g.time + EMBER_LIFE;
+        g.inner.drops.push(Drop {
+            id: 41,
+            item: TIDE_EMBER,
+            pos: at,
+            fade,
+        });
+        g.units[support].pos = at + vec2(-150., 0.);
+        g.units[carry].pos = at + vec2(-700., 300.);
+        g.update_sight();
+        assert!(g.sees(0, at));
+        g.plan_team(0);
+        assert_eq!(g.inner.ex[carry].task.map(|t| t.0), Some(Task::Pick(41)));
+        assert_eq!(g.inner.ex[support].task, None);
+        // hurt and on its way home, the carry still takes it from close by
+        g.inner.ex[carry].task = None;
+        g.inner.ex[carry].retreat = true;
+        g.units[carry].hp = 0.25 * g.units[carry].max_hp;
+        g.units[carry].pos = at + vec2(-500., 0.);
+        g.plan_team(0);
+        assert_eq!(g.inner.ex[carry].task.map(|t| t.0), Some(Task::Pick(41)));
+        for _ in 0..80 {
+            g.step(0.1);
+            if g.inner.ex[carry].ember > 0. {
+                break;
+            }
+        }
+        assert!(g.inner.ex[carry].ember > 0., "the carry walked past the Ember");
+        assert_eq!(g.inner.relics[..2], [1, 1], "an Ember taken, by a core");
+    }
+
+    #[test]
+    fn a_jungling_core_meets_a_wave_crashing_into_an_unguarded_tower() {
+        let mut g = planner_lab(LANING_END + 300.);
+        let core = (0..5).find(|&j| g.inner.ex[j].role == Role::Mid).unwrap();
+        let tower = tower_index(0, 2, 0);
+        let tp = g.units[tower].pos;
+        // the mid farms the Dawn camp nearest that tower
+        let k = (0..g.inner.camps.len())
+            .filter(|&k| g.inner.camps[k].side == 0)
+            .min_by(|&a, &b| {
+                let d = |k: usize| g.inner.camps[k].pos.distance(tp);
+                d(a).total_cmp(&d(b))
+            })
+            .unwrap();
+        g.units[core].pos = g.inner.camps[k].pos;
+        g.inner.ex[core].task = Some((Task::Jungle(k), g.time + 30.));
+        // three Dusk creeps at the tower, on the lane in front of it
+        let (s, _) = Game::lane_project(0, 2, tp);
+        let front = g.lane_point_at(0, 2, s + 250.);
+        let mut wave = vec![];
+        for n in 0..3 {
+            let c = lab_creep(&mut g, 1, Kind::Melee, front + vec2(0., 40. * n as f32 - 40.));
+            g.inner.ex[c].lane = 2;
+            wave.push(g.tag(c));
+        }
+        g.update_sight();
+        g.plan_team(0);
+        assert_eq!(g.inner.ex[core].task.map(|t| t.0), Some(Task::Defend(tower)));
+        let mut met = false;
+        for _ in 0..400 {
+            g.step(0.1);
+            let left = wave.iter().any(|&t| g.valid(t) && g.alive(t.0));
+            met |= left && g.units[core].pos.distance(tp) < 900.;
+            if !left {
+                break;
+            }
+        }
+        assert!(met, "the mid never came to the crashing wave");
+    }
+
+    #[test]
+    fn bot_spell_estimates_read_the_kit() {
+        let mut g = Game::with_lineup([0, 5, 6, 7, 8, 1, 2, 3, 4, 9], 3);
+        let (veyra, pyra) = (0, 1);
+        g.inner.ex[veyra].ranks = [2, 0, 1, 1];
+        g.inner.ex[pyra].ranks = [1, 2, 1, 0];
+        let (ap, atk) = (g.ap(veyra), g.attack_damage(veyra));
+        // a hit in full: Veyra's line at rank 2, with half her attack damage on top
+        assert!((g.spell_hit(veyra, 0) - (170. + 0.9 * ap + 0.5 * atk)).abs() < 1e-3);
+        // a spell that does no harm, and one not learned
+        assert_eq!(g.spell_hit(veyra, 2), 0.);
+        assert_eq!(g.spell_hit(veyra, 1), 0.);
+        // a pulsing channel: the four half-second pulses of the two seconds counted
+        assert!((g.spell_hit(veyra, 3) - 4. * (75. + 0.25 * ap)).abs() < 1e-3);
+        // burning ground: two seconds of Pyra's rank-2 burn (52 a second since the
+        // balance pass)
+        let ap = g.ap(pyra);
+        assert!((g.spell_hit(pyra, 1) - 2. * (52. + 0.2 * ap)).abs() < 1e-3);
     }
 }

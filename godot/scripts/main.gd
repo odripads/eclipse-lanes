@@ -2,6 +2,7 @@ extends Node
 ## App shell: builds the battlefield once, then switches between the hero select and
 ## matches. Command-line (after `--`):
 ##   --hero N --play         skip the menu and start a match
+##   --difficulty easy|normal|hard   how sharply the enemy bots play (default normal)
 ##   --shoot DIR             scripted autopilot match, writes screenshots to DIR
 ##   --fps                   measure frame rate in a midlane fight and quit
 ##   --hitch FILE            record every frame's time over a real-time autopilot match
@@ -55,6 +56,7 @@ func _ready() -> void:
 		return
 	menu = Menu.new()
 	add_child(menu)
+	menu.difficulty = _difficulty_arg()
 	menu.setup(world, audio)
 	menu.play.connect(start_battle)
 	if args.has("play"):
@@ -136,8 +138,14 @@ func start_battle(hero: int, practice: bool, seed := -1) -> Battle:
 	battle.loading_hold = 0.0 if _harness() or args.has("smoke") else LOADING_HOLD
 	add_child(battle)
 	battle.start(world, audio, hero, practice, seed)
+	# the enemy bots play at the menu's (or --difficulty's) level; allies stay normal
+	battle.bridge.set_difficulty(1, menu.difficulty if menu else _difficulty_arg())
 	battle.leave.connect(_on_leave.bind(hero, practice))
 	return battle
+
+func _difficulty_arg() -> int:
+	var d := String(args.get("difficulty", "normal")).to_lower()
+	return {"easy": 0, "0": 0, "hard": 2, "2": 2}.get(d, 1)
 
 func _on_leave(restart: bool, hero: int, practice: bool) -> void:
 	if restart:

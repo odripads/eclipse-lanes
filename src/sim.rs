@@ -937,6 +937,8 @@ const CREEP_SIEGE: f32 = 0.35;
 const STALL_TIME: f32 = 2100.;
 /// Respawn times start climbing steeply after this (see `hero_death`).
 const LATE_RESPAWN: f32 = 2400.;
+/// Most full bot decisions (`ai`, or a dead bot's shopping) in one tick.
+const THINK_BUDGET: usize = 3;
 const STRUCT0: usize = 10; // towers/cores start index
 const FIRST_MINION: usize = 24;
 const LANE_OF_SLOT: [usize; 5] = [1, 0, 0, 2, 2];
@@ -1133,8 +1135,6 @@ pub struct Ex {
     pub assists: usize,
     /// Heroes: sim time from which buyback is available again.
     pub buyback_at: f32,
-    /// Bots: items of the opening shop plan bought so far.
-    pub shop_step: usize,
     /// Heroes: seconds until each active item (`ACTIVE_ITEMS` order) is ready.
     pub item_cd: [f32; ACTIVES],
     /// Item effects on heroes: Stoneshell blocks `block` from each hit while
@@ -1151,6 +1151,14 @@ pub struct Ex {
     pub bash_cd: f32,
     /// Bots: a team assignment (gank, defence, push, jungle, boss) and the sim time it lapses.
     pub task: Option<(Task, f32)>,
+    /// Heroes: lane role, dealt per team at the start (`deal_roles`).
+    pub role: Role,
+    /// Bots: the creep (index, id) a bot stands ready to last-hit or deny; it
+    /// swings between decisions the moment the hit would land in time
+    /// (`watch_last_hit`).
+    pub watch: Option<(usize, usize)>,
+    /// Bots: sim time until which a bot gives ground from a fight its side is losing.
+    pub disengage: f32,
     /// How this unit walks to its current goal round trees and cliffs (see `waypoint`).
     pub plan: Plan,
     /// Sim time until which this unit is revealed to each team (it attacked or cast
@@ -1577,6 +1585,15 @@ pub struct State {
     /// Watchlights each team planted, and each team's that enemies broke.
     pub wards_planted: [usize; 2],
     pub wards_broken: [usize; 2],
+    /// How sharply each team's bots play (see `Difficulty`).
+    pub difficulty: [Difficulty; 2],
+    /// The match seed: bots derive their small timing errors from it (`Game::jitter`).
+    pub seed: u64,
+    /// The autopilot setting the lane roles were last dealt for (`deal_roles`).
+    pub roles_for: Option<bool>,
+    /// Bots' memory, per team, of where each hero of the other side was last
+    /// seen and when (the team planner keeps it; `Game::boss_clear`).
+    pub bot_seen: [[(Vec2, f32); 10]; 2],
     /// The jungle camps (`CAMPS` order).
     pub camps: Vec<Camp>,
     /// Tharvok, the river boss.
@@ -1927,6 +1944,10 @@ impl Game {
                 ward_restock: [WARD_STOCK.2; 2],
                 wards_planted: [0; 2],
                 wards_broken: [0; 2],
+                difficulty: [Difficulty::Normal; 2],
+                seed,
+                roles_for: None,
+                bot_seen: [[(Vec2::ZERO, f32::NEG_INFINITY); 10]; 2],
                 camps: CAMPS
                     .iter()
                     .enumerate()
@@ -1975,6 +1996,8 @@ impl Game {
                 g.inner.ex[i].points = 1;
                 let a = 0.85 + 0.4 * g.rand();
                 g.inner.ex[i].aggr = a;
+                // bots think in turn, a couple a tick, rather than all ten at once
+                g.inner.ex[i].ai_t = (team * 5 + slot) as f32 * 0.025;
             }
         }
         // heroes 0..5 team 0, 5..10 team 1
@@ -2000,6 +2023,9 @@ impl Game {
             u.range = 650.;
         }
         debug_assert_eq!(g.units.len(), FIRST_MINION);
+        // the two team planners run half a second apart
+        g.inner.plan_t = [0., 0.5];
+        g.deal_roles();
         // Tharvok is in his pit from the start (everyone knows it)
         g.spawn_boss();
         g.spawn_couriers();
@@ -5666,28 +5692,46 @@ impl Game {
         // A fixed iteration order gives Dawn first strike on simultaneous attacks.
         // Use the match RNG to settle ties reproducibly on each simulation tick.
         let reverse = self.rand() < 0.5;
+        // lane roles follow the autopilot setting chosen before the first second
+        if self.time < 1. && self.inner.roles_for != Some(self.inner.autopilot) {
+            self.deal_roles();
+        }
+        #[cfg(test)]
+        let think0 = think_clock::now();
         for team in 0..2 {
             if self.time >= self.inner.plan_t[team] {
                 self.inner.plan_t[team] = self.time + 1.;
                 self.plan_team(team);
             }
         }
+        // Think budget: at most `THINK_BUDGET` full bot decisions a tick. A bot
+        // over it decides on the next tick (its timer stays due); the cheap
+        // last-hit watch runs in between.
+        let mut budget = THINK_BUDGET;
         for j in 0..10 {
             let i = if reverse { (j + 5) % 10 } else { j };
             if i == 0 && !self.inner.autopilot {
                 continue;
             }
             self.inner.ex[i].ai_t -= dt;
-            if self.inner.ex[i].ai_t <= 0. {
+            if self.inner.ex[i].ai_t <= 0. && budget > 0 {
+                budget -= 1;
+                #[cfg(test)]
+                think_clock::CALLS.with(|c| c.set(c.get() + 1));
                 if self.alive(i) {
-                    self.inner.ex[i].ai_t = 0.25;
+                    let next = self.inner.ex[i].ai_t + self.think_period(i);
+                    self.inner.ex[i].ai_t = next.max(dt);
                     self.ai(i);
                 } else {
                     self.inner.ex[i].ai_t = 1.;
                     self.bot_dead(i);
                 }
+            } else if self.alive(i) {
+                self.watch_last_hit(i);
             }
         }
+        #[cfg(test)]
+        think_clock::NS.with(|c| c.set(c.get() + think_clock::now().saturating_sub(think0)));
         for j in 0..self.units.len() {
             // Preserve class priority and rotate which side acts first within each class.
             let i = if !reverse {
@@ -6795,7 +6839,7 @@ impl Game {
             TIDE_EMBER => {
                 self.inner.ex[i].ember = d.fade;
                 self.inner.relics[0] += 1;
-                if matches!(self.hero_kind(i), Some(0 | 4 | 5 | 7 | 9)) {
+                if self.inner.ex[i].role.is_core() {
                     self.inner.relics[1] += 1;
                 }
             }
@@ -6871,6 +6915,53 @@ impl Game {
 
 include!("economy.rs");
 include!("bot_items.rs");
+
+/// Test-only profiling of the bots' brains: CPU nanoseconds this thread spent in
+/// the team planners and bot decisions, and how many bot decisions ran. The
+/// self-play report takes both after every tick to budget think time. Nothing in
+/// the simulation reads them.
+#[cfg(test)]
+pub(crate) mod think_clock {
+    use std::cell::Cell;
+    thread_local! {
+        pub static NS: Cell<u64> = const { Cell::new(0) };
+        pub static CALLS: Cell<u32> = const { Cell::new(0) };
+    }
+    /// CPU time this thread has used (ns), so other processes on a busy machine
+    /// do not count; wall time where that clock is missing.
+    pub fn now() -> u64 {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            #[repr(C)]
+            struct Timespec {
+                sec: i64,
+                nsec: i64,
+            }
+            extern "C" {
+                fn clock_gettime(clock: i32, tp: *mut Timespec) -> i32;
+            }
+            #[cfg(target_os = "macos")]
+            const THREAD_CPU: i32 = 16; // CLOCK_THREAD_CPUTIME_ID
+            #[cfg(target_os = "linux")]
+            const THREAD_CPU: i32 = 3;
+            let mut t = Timespec { sec: 0, nsec: 0 };
+            // SAFETY: clock_gettime only writes the timespec we pass.
+            if unsafe { clock_gettime(THREAD_CPU, &mut t) } == 0 {
+                return t.sec as u64 * 1_000_000_000 + t.nsec as u64;
+            }
+        }
+        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        START
+            .get_or_init(std::time::Instant::now)
+            .elapsed()
+            .as_nanos() as u64
+    }
+    /// (nanoseconds, decisions) since the last call.
+    pub fn take() -> (u64, u32) {
+        (NS.with(|c| c.replace(0)), CALLS.with(|c| c.replace(0)))
+    }
+}
+
 include!("laning.rs");
 include!("selfplay.rs");
 

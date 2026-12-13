@@ -48,13 +48,25 @@ impl Game {
             .find(|&k| !self.bot_has(i, k))
     }
 
-    /// The first completed item of bot `i`'s build it doesn't have yet.
+    /// The first completed item of bot `i`'s build it doesn't have yet. A bot
+    /// that keeps dying (`behind`) gets its build's health item first (Galeborne
+    /// Greaves or Cairnstone Mantle, whichever comes first; the Mantle if neither).
     pub(crate) fn bot_next_goal(&self, i: usize) -> Option<usize> {
-        self.bot_build(i)
+        let build = self.bot_build(i);
+        let mut upgrades = build
             .into_iter()
             .flatten()
-            .filter(|&k| ITEMS[k].category == Category::Upgrade)
-            .find(|&k| !self.bot_has(i, k))
+            .filter(|&k| ITEMS[k].category == Category::Upgrade);
+        if self.behind(i) {
+            let health = upgrades
+                .clone()
+                .find(|&k| k == GALEBORNE_GREAVES || k == CAIRNSTONE_MANTLE)
+                .unwrap_or(CAIRNSTONE_MANTLE);
+            if !self.bot_has(i, health) {
+                return Some(health);
+            }
+        }
+        upgrades.find(|&k| !self.bot_has(i, k))
     }
 
     /// Gold bot `i` keeps back: after 15 minutes, enough to buy back.
