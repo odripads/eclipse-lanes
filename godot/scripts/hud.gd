@@ -554,13 +554,57 @@ func _kill_feed() -> void:
 		var e: Array = ev[k]
 		if now - float(e[0]) > 7.0 or shown >= 4:
 			break
-		var age := now - float(e[0])
-		var a := 1.0 - smoothstep(6.0, 7.0, age)
+		# opaque rows, names in their team's colour; a row fades only in its last 0.6 s
+		var a := 1.0 - smoothstep(6.4, 7.0, now - float(e[0]))
 		var r := Rect2(_vp.x - 470, y, 456, 34)
-		Ui.panel(root, r, Color(Defs.INK, 0.9 * a), Color(Defs.SOFT, 0.3 * a), 4, 1, false)
-		Ui.fit(root, String(e[1]), r.get_center().x, r.position.y + 23, 17, Color(Defs.LIGHT, a), 440)
+		var fr: Array = _feed_runs(String(e[1]))
+		var runs: Array = fr[0]
+		var accent := Defs.SOFT
+		for run in runs:
+			if run[2]:
+				accent = run[1]
+				break
+		Ui.panel(root, r, Color(Defs.INK, 0.97 * a), Color(accent, 0.55 * a), 4, 1, false)
+		root.draw_rect(Rect2(r.position.x + 1, r.position.y + 1, 4, r.size.y - 2), Color(accent, a))
+		if float(fr[1]) > 430.0:
+			Ui.fit(root, String(e[1]), r.get_center().x, r.position.y + 23, 17, Color(Defs.LIGHT, a), 430)
+		else:
+			var x := r.get_center().x - float(fr[1]) * 0.5
+			for run in runs:
+				Ui.text(root, run[0], Vector2(x, r.position.y + 23), 17, Color(run[1], a), Ui.bold() if run[2] else null, HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
+				x += float(run[3])
 		y += 39
 		shown += 1
+
+static var _feed_re: RegEx
+var _feed_cache := {}   # kill-feed line -> [runs, total width]
+
+## A kill-feed line as runs of [text, colour, bold, width]: "Veyra (Dawn) slew Grimjaw
+## (Dusk)" shows the two names bold in their team colours around a plain "slew"; a bare
+## "Dawn" or "Dusk" is coloured too.
+func _feed_runs(text: String) -> Array:
+	if _feed_cache.has(text):
+		return _feed_cache[text]
+	if _feed_re == null:
+		_feed_re = RegEx.create_from_string("([A-Z][A-Za-z']*) \\((Dawn|Dusk)\\)|\\b(Dawn|Dusk)\\b")
+	var runs: Array = []
+	var at := 0
+	for m in _feed_re.search_all(text):
+		if m.get_start() > at:
+			runs.append([text.substr(at, m.get_start() - at), Defs.LIGHT, false])
+		var named := m.get_string(1) != ""
+		var side := m.get_string(2) if named else m.get_string(3)
+		runs.append([m.get_string(1) if named else side, Defs.TEAM[0 if side == "Dawn" else 1].lightened(0.15), true])
+		at = m.get_end()
+	if at < text.length():
+		runs.append([text.substr(at), Defs.LIGHT, false])
+	var total := 0.0
+	for run in runs:
+		run.append(Ui.width_of(run[0], 17, Ui.bold() if run[2] else null))
+		total += run[3]
+	var out := [runs, total]
+	_feed_cache[text] = out
+	return out
 
 func _minimap() -> void:
 	var r := _map_rect()
@@ -1127,22 +1171,22 @@ func _death_recap(st: Dictionary) -> void:
 	var r := Rect2(cx - 290, 250, 580, 150 + rows * 32)
 	Ui.frame(root, r)
 	Ui.mid(root, "Respawning in %d" % ceili(float(st["respawn"])), cx, r.position.y + 50, 32, Defs.GOLD, Ui.display())
-	Ui.mid(root, "Final hit: %s    •    Last 8 seconds" % last, cx, r.position.y + 82, 17, Defs.LIGHT)
+	Ui.mid(root, "Final hit: %s    •    Last 8 seconds" % last.replace("minions", "creeps"), cx, r.position.y + 82, 17, Defs.LIGHT)
 	var top := 1.0
 	if rows > 0:
 		top = maxf(sources[order[0]], 1.0)
 	for k in rows:
 		var y := r.position.y + 112 + k * 32
-		Ui.text(root, order[k], Vector2(r.position.x + 30, y + 4), 17, Defs.LIGHT)
+		Ui.text(root, String(order[k]).replace("minions", "creeps"), Vector2(r.position.x + 30, y + 4), 17, Defs.LIGHT)
 		Ui.bar(root, Rect2(r.position.x + 230, y - 10, 230, 10), sources[order[k]] / top, Defs.TEAM[1])
 		Ui.right(root, "%d" % sources[order[k]], r.end.x - 30, y + 4, 17, Defs.LIGHT, Ui.bold())
 	var tip := "Use your escape, then H to walk home and heal."
-	match last:
+	match last.replace("minions", "creeps"):
 		"Tower", "Core":
-			tip = "Let minions draw fire before you move in."
+			tip = "Let your creeps draw fire before you move in."
 		"Fountain":
 			tip = "Stay outside the red circle at the enemy base."
-		"Melee minions", "Ranged minions":
+		"Melee creeps", "Ranged creeps":
 			tip = "Wait for your wave before crossing the river."
 	Ui.mid(root, tip, cx, r.end.y - 18, 16, Defs.SOFT)
 
@@ -1213,7 +1257,7 @@ func _modal(st: Dictionary) -> void:
 				root.draw_rect(ir, Color(0.06, 0.09, 0.12))
 			root.draw_rect(ir, Color(Defs.GOLD_DEEP, 0.7), false, 1.5)
 		_button(Rect2(cx - 300, r.end.y - 120, 280, 62), "Rematch", "btn_rematch", true)
-		_button(Rect2(cx + 20, r.end.y - 120, 280, 62), "Choose champion", "btn_menu", false)
+		_button(Rect2(cx + 20, r.end.y - 120, 280, 62), "Choose hero", "btn_menu", false)
 		return
 	var lines := [
 		["Left-click", "Select and inspect a unit   •   Casts an aimed spell"],
@@ -1235,7 +1279,7 @@ func _modal(st: Dictionary) -> void:
 		Ui.text(root, lines[j][1], Vector2(r.position.x + 330, y), 19, Defs.LIGHT)
 	_button(Rect2(cx - 300, r.end.y - 196, 600, 62), "Resume", "btn_resume", true)
 	_button(Rect2(cx - 300, r.end.y - 116, 290, 58), "Restart", "btn_rematch", false)
-	_button(Rect2(cx + 10, r.end.y - 116, 290, 58), "Choose champion", "btn_menu", false)
+	_button(Rect2(cx + 10, r.end.y - 116, 290, 58), "Choose hero", "btn_menu", false)
 
 func _button(r: Rect2, label: String, key: String, primary: bool, size := 22) -> void:
 	rects[key] = r

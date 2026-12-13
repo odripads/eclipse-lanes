@@ -1,5 +1,5 @@
 extends Node
-## App shell: builds the battlefield once, then switches between the champion select and
+## App shell: builds the battlefield once, then switches between the hero select and
 ## matches. Command-line (after `--`):
 ##   --hero N --play         skip the menu and start a match
 ##   --shoot DIR             scripted autopilot match, writes screenshots to DIR

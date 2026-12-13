@@ -1,8 +1,8 @@
 class_name Menu
 extends Node3D
-## Title and champion select over the live battlefield: a slow aerial drift across the
-## vale, the selected champion idling full-body in a lit 3D portrait, all ten champions
-## on cards (art rendered from each champion's own 3D model at start-up), practice toggle,
+## Title and hero select over the live battlefield: a slow aerial drift across the
+## vale, the selected hero idling full-body in a lit 3D portrait, all ten heroes
+## on cards (art rendered from each hero's own 3D model at start-up), practice toggle,
 ## Enter to start.
 
 signal play(hero: int, practice: bool)
@@ -47,7 +47,7 @@ func setup(w: World, a: Sfx) -> void:
 	if audio:
 		audio.set_scene("menu")
 
-## Card art: a head-and-shoulders render of each champion's model (forge or placeholder),
+## Card art: a head-and-shoulders render of each hero's model (forge or placeholder),
 ## so all ten cards match. Cards show a monogram until their render is ready.
 func _render_cards() -> void:
 	if DisplayServer.get_name() == "headless":
@@ -160,8 +160,8 @@ func _draw_ui() -> void:
 	var cx := vp.x * 0.5
 	Ui.mid(root, "ECLIPSE", cx, 128, 104, Defs.LIGHT, Ui.display(), 6)
 	Ui.mid(root, "T H E    S U N D E R E D    V A L E", cx, 176, 20, Defs.GOLD, Ui.bold(), 3)
-	Ui.mid(root, "Choose your champion", cx, 224, 24, Defs.LIGHT, null, 3)
-	# selected champion: full-body portrait on the left, kit on the right
+	Ui.mid(root, "Choose your hero", cx, 224, 24, Defs.LIGHT, null, 3)
+	# selected hero: full-body portrait on the left, kit on the right
 	var pr := Rect2(cx - 660, 250, 420, 570)
 	var glow := Defs.ACCENT[hero]
 	root.draw_circle(pr.get_center() + Vector2(0, 160), 170, Color(glow, 0.12))
@@ -184,9 +184,9 @@ func _draw_ui() -> void:
 			Ui.text(root, String(spells[i][1]), Vector2(ic.end.x + 18, y + 48), 17, Defs.SOFT)
 			Ui.right(root, "%d mana  •  %.0fs" % [float(spells[i][2]), float(spells[i][3])], info.end.x - 36, y + 22, 15, Color8(140, 190, 255))
 	else:
-		Ui.text(root, "Previewed champion", info.position + Vector2(36, 180), 26, Defs.LIGHT, Ui.display())
-		Ui.text(root, "This champion's kit is still being forged in the simulation.", info.position + Vector2(36, 222), 19, Defs.SOFT)
-		Ui.text(root, "Pick another champion to play today.", info.position + Vector2(36, 252), 19, Defs.SOFT)
+		Ui.text(root, "Previewed hero", info.position + Vector2(36, 180), 26, Defs.LIGHT, Ui.display())
+		Ui.text(root, "This hero's kit is still being forged in the simulation.", info.position + Vector2(36, 222), 19, Defs.SOFT)
+		Ui.text(root, "Pick another hero to play today.", info.position + Vector2(36, 252), 19, Defs.SOFT)
 	# start + practice
 	var sr := Rect2(info.end.x - 380, info.end.y + 24, 380, 70)
 	_rects["start"] = sr
@@ -203,7 +203,7 @@ func _draw_ui() -> void:
 		root.draw_rect(box.grow(-5), Defs.GOLD)
 	Ui.text(root, "Practice pace", pq.position + Vector2(62, 34), 20, Defs.LIGHT, Ui.bold())
 	Ui.text(root, "Slower, gentler bots  •  P", pq.position + Vector2(62, 56), 14, Defs.SOFT)
-	# champion cards
+	# hero cards
 	var cw := 150.0
 	var gap := 12.0
 	var total := cw * 10 + gap * 9
@@ -225,7 +225,7 @@ func _draw_ui() -> void:
 		if _cards[i]:
 			root.draw_texture_rect(_cards[i], art, false, Color(1, 1, 1, 1.0 if playable else 0.4))
 		else:
-			# heraldic monogram for champions without card art yet
+			# heraldic monogram for heroes without card art yet
 			root.draw_circle(art.get_center(), 46, Color(acc, 0.22))
 			root.draw_arc(art.get_center(), 46, 0, TAU, 48, Color(acc, 0.8), 2.0, true)
 			Ui.mid(root, Defs.HEROES[i].substr(0, 1), art.get_center().x, art.get_center().y + 22, 60, Color(acc.lightened(0.3), 0.85), Ui.display())

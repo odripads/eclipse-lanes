@@ -152,7 +152,7 @@ func _new(hero: int, seed: int) -> Battle:
 # ------------------------------------------------------------------ screenshots
 
 func _shoot() -> void:
-	# champion select
+	# hero select
 	var menu := Menu.new()
 	main.add_child(menu)
 	menu.setup(main.world, main.audio)

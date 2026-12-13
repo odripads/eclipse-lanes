@@ -285,6 +285,28 @@ static func glyph(ci: CanvasItem, kind: String, c: Vector2, s: float, g: Color, 
 			ci.draw_circle(P.call(-0.16, -0.1), s * 0.11, Color(0, 0, 0, 0.75))
 			ci.draw_circle(P.call(0.16, -0.1), s * 0.11, Color(0, 0, 0, 0.75))
 			ci.draw_arc(c, s * 0.68, 0, TAU, 32, soft, 2.0, true)
+		"thorns":
+			# Wrath of the Grove: a ring of hooked thorns bursting outwards
+			ci.draw_arc(c, s * 0.3, 0, TAU, 24, g, 3.0, true)
+			for k in 8:
+				var d := Vector2.from_angle(TAU * k / 8.0 + PI / 8.0)
+				var base: Vector2 = c + d * s * 0.3
+				var tip: Vector2 = c + d.rotated(0.38) * s * 0.7
+				var n := d.orthogonal() * s * 0.09
+				ci.draw_colored_polygon(PackedVector2Array([base + n, base - n, tip]), g if k % 2 == 0 else soft)
+			ci.draw_circle(c, s * 0.13, soft)
+		"wraiths":
+			# Wraith Swarm: three hooded spirits trailing wisps round a centre
+			ci.draw_arc(c, s * 0.52, 0, TAU, 32, soft, 2.0, true)
+			for k in 3:
+				var d := Vector2.from_angle(TAU * k / 3.0 - PI * 0.5)
+				var head: Vector2 = c + d * s * 0.36
+				var tail: Vector2 = head - d.orthogonal() * s * 0.5 - d * s * 0.08
+				ci.draw_colored_polygon(PackedVector2Array([head + d * s * 0.15, head - d * s * 0.15, tail]), soft)
+				ci.draw_circle(head, s * 0.15, g)
+				var eye := d.orthogonal() * s * 0.05
+				ci.draw_circle(head + eye - d * s * 0.02, s * 0.035, Color(0, 0, 0, 0.8))
+				ci.draw_circle(head - eye - d * s * 0.02, s * 0.035, Color(0, 0, 0, 0.8))
 		"cone":
 			ci.draw_colored_polygon(PackedVector2Array([P.call(-0.55, 0.05), P.call(0.55, -0.55), P.call(0.55, 0.65)]), soft)
 			for k in 3:
