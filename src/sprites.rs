@@ -309,16 +309,24 @@ varying highp vec2 uv;
 uniform sampler2D Texture;
 uniform highp vec2 stepUV;
 uniform lowp vec4 rim;
+uniform lowp float flash;
+uniform lowp float fade;
 void main() {
     lowp vec4 sprite = texture2D(Texture, uv);
     highp vec2 x = vec2(stepUV.x, 0.);
     highp vec2 y = vec2(0., stepUV.y);
     lowp float edge = max(max(texture2D(Texture, uv+x).a, texture2D(Texture, uv-x).a),
                           max(texture2D(Texture, uv+y).a, texture2D(Texture, uv-y).a));
-    gl_FragColor = vec4(mix(rim.rgb, sprite.rgb, sprite.a), max(sprite.a, rim.a*edge));
+    lowp vec3 body = mix(sprite.rgb, vec3(1.0, 0.97, 0.9), flash);
+    gl_FragColor = vec4(mix(rim.rgb, body, sprite.a), max(sprite.a, rim.a*edge) * fade);
 }"#,
     },MaterialParams {
-        uniforms:vec![UniformDesc::new("stepUV",UniformType::Float2),UniformDesc::new("rim",UniformType::Float4)],
+        uniforms:vec![
+            UniformDesc::new("stepUV",UniformType::Float2),
+            UniformDesc::new("rim",UniformType::Float4),
+            UniformDesc::new("flash",UniformType::Float1),
+            UniformDesc::new("fade",UniformType::Float1),
+        ],
         pipeline_params:PipelineParams {
             color_blend:Some(BlendState::new(Equation::Add, BlendFactor::Value(BlendValue::SourceAlpha),BlendFactor::OneMinusValue(BlendValue::SourceAlpha))),
             ..Default::default()
@@ -355,10 +363,22 @@ fn ground(u: &Unit, r: f32, ring: bool) {
     }
 }
 
-/// Draw `u` from its forge atlas. `attack`/`cast` are animation phases in 0..1 (negative when
-/// inactive) and `release` the phase fraction where the sim releases the attack. Returns false
-/// when no atlas exists for this unit (caller falls back to procedural drawing).
-pub fn unit(g:&Game, i:usize, time: f32, cast_at: Option<f32>, rim: Option<Color>) -> bool {
+/// How a unit is drawn beyond its animation.
+#[derive(Clone, Copy, Default)]
+pub struct Look {
+    /// Outline colour (hover, selection, the player's hero).
+    pub rim: Option<Color>,
+    /// Hit flash, 0..1 toward white.
+    pub flash: f32,
+    /// Seconds into the death animation, overriding the tracked time (the closing shot).
+    pub dead_for: Option<f32>,
+}
+
+/// Draw unit `i` from its forge atlas, animated from the sim's attack and cast phases.
+/// Returns false when no atlas exists for this unit (caller falls back to procedural
+/// drawing).
+pub fn unit(g:&Game, i:usize, time: f32, cast_at: Option<f32>, look: Look) -> bool {
+    let rim = look.rim;
     let u=&g.units[i];
     let summon=g.summon_owner(i).is_some();
     let name = atlas_name(u,summon);
@@ -376,6 +396,7 @@ pub fn unit(g:&Game, i:usize, time: f32, cast_at: Option<f32>, rim: Option<Color
         };
     }
     let (moving, walked, dead) = track(u);
+    let dead = look.dead_for.or(dead);
     let structure = matches!(u.kind, Kind::Tower | Kind::Core);
     if dead.is_some_and(|t| t > 2.5) && !structure {
         return true;
@@ -419,19 +440,24 @@ pub fn unit(g:&Game, i:usize, time: f32, cast_at: Option<f32>, rim: Option<Color
                 (2.5 - t).clamp(0., 1.)
             }
         });
-        let draw = || a.draw(frame, direction8(u.facing), u.pos, vs, WHITE.with_alpha(fade));
-        if let Some(c) = rim.filter(|_|dead.is_none()) {
+        let draw = |tint: Color| a.draw(frame, direction8(u.facing), u.pos, vs, tint);
+        let rim = rim.filter(|_| dead.is_none());
+        let flash = if dead.is_none() { look.flash } else { 0. };
+        if rim.is_some() || flash > 0. {
             OUTLINE.with(|mat| {
                 if let Some(mat) = mat {
+                    let c = rim.unwrap_or(Color::new(0., 0., 0., 0.));
                     let d = 3. / (vs * a.scale);
                     mat.set_uniform("stepUV", vec2(d / a.tex.width(), d / a.tex.height()));
                     mat.set_uniform("rim", vec4(c.r,c.g,c.b,c.a));
+                    mat.set_uniform("flash", flash);
+                    mat.set_uniform("fade", fade);
                     gl_use_material(mat);
-                    draw();
+                    draw(WHITE);
                     gl_use_default_material();
-                } else { draw(); }
+                } else { draw(WHITE.with_alpha(fade)); }
             });
-        } else { draw(); }
+        } else { draw(WHITE.with_alpha(fade)); }
     }).is_some()
 }
 

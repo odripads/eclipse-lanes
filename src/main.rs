@@ -8,13 +8,13 @@ mod terrain;
 mod art;
 mod fx;
 mod hud;
+mod smoke;
 mod sound;
 mod sprites;
 mod ui;
 use ui::{GOLD, *};
 const MAP: Rect = Rect::new(16., 675., 209., 209.);
-const STORE: Rect = Rect::new(986., 115., 438., 554.);
-const BAG: Rect = Rect::new(1188., 796., 235., 80.);
+const BAG: Rect = Rect::new(1180., 776., 236., 46.);
 const PAUSE: Rect = Rect::new(1300., 15., 123., 45.);
 const KEYS: [KeyCode; 4] = [KeyCode::Q, KeyCode::W, KeyCode::E, KeyCode::R];
 // Macroquad flips the Y scale internally for window cameras. Positive zoom
@@ -78,6 +78,12 @@ struct Match {
     cast_seen: u64,
     /// Recent basic-attack impacts: (time, where, direction of the blow, melee).
     sparks: Vec<(f32, Vec2, Vec2, bool)>,
+    /// Smoke captures: hold the sim still.
+    frozen: bool,
+    /// Seconds since a core fell (the closing shot plays before the report).
+    ending: f32,
+    /// Client-side presentation state: kill feed, popups, flashes (`hud::Juice`).
+    juice: hud::Juice,
 }
 impl Match {
     fn new(hero: usize, practice: bool) -> Self {
@@ -105,6 +111,9 @@ impl Match {
             cast_at: Vec::new(),
             cast_seen: 0,
             sparks: Vec::new(),
+            frozen: false,
+            ending: 0.,
+            juice: hud::Juice::default(),
         }
     }
     fn toast(&mut self, s: &str) {
@@ -113,14 +122,19 @@ impl Match {
     }
     fn camera(&self) -> Camera2D {
         let dim = vec2(1440., 900.) * self.zoom;
+        let cam = self.cam + self.juice.offset(self.clock());
         view_camera(Rect::new(
-            self.cam.x - dim.x / 2.,
-            self.cam.y - dim.y / 2.,
+            cam.x - dim.x / 2.,
+            cam.y - dim.y / 2.,
             dim.x,
             dim.y,
         ))
     }
     fn tick(&mut self, dt: f32, ui: &Ui, a: &sound::Audio) {
+        if self.g.winner.is_some() {
+            self.closing(dt);
+            return;
+        }
         let m = ui.mouse;
         let left = is_mouse_button_pressed(MouseButton::Left);
         let right = is_mouse_button_pressed(MouseButton::Right);
@@ -208,6 +222,7 @@ impl Match {
         }
         self.cam = self.cam.clamp(margin, max);
         let over = self.on_hud(m) || recenter;
+        self.hud_input(ui, a);
         if self.shop {
             let shift = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
             let keys = [
@@ -366,6 +381,7 @@ impl Match {
         let now = self.g.time;
         self.sparks.retain(|s| now - s.0 < 0.3);
         self.cast_seen = self.g.inner.cue_seq;
+        self.juice.update(&self.g, self.cam);
         self.ping -= dt;
         self.hit -= dt;
     }
@@ -425,7 +441,7 @@ impl Match {
             }
             let ex = &g.inner.ex[i];
             if v.hp <= 0. {
-                sprites::unit(g,i,g.time,None,None);
+                sprites::unit(g, i, self.clock(), None, self.look(i, None));
                 continue;
             }
             self.status_under(i);
@@ -456,8 +472,7 @@ impl Match {
                     draw_circle(point.x, point.y, 5., WHITE);
                 }
             }
-            let rim = self.highlighted(i,hover);
-            if !sprites::unit(g,i,g.time,self.cast_at.get(i).copied(),rim) {
+            if !sprites::unit(g, i, self.clock(), self.cast_at.get(i).copied(), self.look(i, hover)) {
                 art::unit(v, g.time, v.id == u.id, g.attack_phase(i));
             }
             self.status_over(i);
@@ -531,6 +546,7 @@ impl Match {
         if self.ping > 0. {
             draw_circle_lines(self.mark.x, self.mark.y, 8. + self.ping * 50., 3., GOLD);
         }
+        self.world_fx(ui);
         self.draw_plates(ui,&plates,hover);
     }
 }
@@ -551,14 +567,10 @@ async fn main() {
     let mut practice = true;
     let mut game: Option<Match> = None;
     let screen = view_camera(Rect::new(0., 0., 1440., 900.));
-    let smoke = std::env::var_os("ECLIPSE_SMOKE").is_some();
-    if smoke {
-        // ECLIPSE_SMOKE_HERO picks the player's hero for the smoke screenshots.
-        if let Some(h) = std::env::var("ECLIPSE_SMOKE_HERO").ok().and_then(|v| v.parse().ok()) {
-            hero = h;
-        }
+    let mut smoke = smoke::Smoke::from_env();
+    if let Some(h) = smoke.as_ref().and_then(|s| s.hero) {
+        hero = h;
     }
-    let mut frame = 0;
     let mut fullscreen = false;
     loop {
         let dt = get_frame_time().min(0.15);
@@ -566,6 +578,9 @@ async fn main() {
             mouse_position().0 * 1440. / screen_width(),
             mouse_position().1 * 900. / screen_height(),
         );
+        if let Some(m) = smoke.as_ref().and_then(|s| s.mouse) {
+            ui.mouse = m;
+        }
         clear_background(Color::from_hex(0x0a1720));
         set_camera(&screen);
         if is_key_pressed(KeyCode::F) {
@@ -585,13 +600,13 @@ async fn main() {
                     s.paused = !s.paused;
                 }
             }
-            if !s.paused && s.g.winner.is_none() {
+            if !s.paused && !s.frozen && !s.finished() {
                 s.tick(dt, &ui, &a);
             }
             s.world(&ui);
             set_camera(&screen);
             s.hud(&ui, &a);
-            if s.paused || s.g.winner.is_some() {
+            if s.paused || s.finished() {
                 match s.overlay(&ui) {
                     1 => s.paused = false,
                     2 => {
@@ -611,68 +626,15 @@ async fn main() {
             if is_key_pressed(KeyCode::Escape) {
                 break;
             }
-            if ui.menu(&mut hero, get_time() as f32, &mut practice) || (smoke && frame == 4) {
+            if ui.menu(&mut hero, get_time() as f32, &mut practice) {
                 game = Some(Match::new(hero, practice));
                 a.match_start();
             }
         }
-        if smoke {
-            if [3, 8, 14, 20, 26, 30].contains(&frame) {
-                let path = std::env::temp_dir().join(format!("vale-{frame}.png"));
-                get_screen_data().export_png(path.to_str().unwrap());
-            }
-            if frame == 8 {
-                let s = game.as_mut().unwrap();
-                s.g.inner.autopilot = true;
-                // ECLIPSE_SMOKE_STEPS picks the moment of the lane screenshot (30 steps = 1 s).
-                let steps = std::env::var("ECLIPSE_SMOKE_STEPS")
-                    .ok()
-                    .and_then(|v| v.parse().ok())
-                    .unwrap_or(1200);
-                for _ in 0..steps {
-                    s.g.step(1. / 30.);
-                }
-                s.cam = s.g.units[0].pos;
-            }
-            if frame == 14 {
-                let s = game.as_mut().unwrap();
-                s.g = Game::new(0);
-                s.g.inner.practice = true;
-                let tower = sim::tower_pos(1, 1, 0);
-                s.g.units[0].pos = tower + vec2(-320., 320.);
-                s.cam = s.g.units[0].pos;
-                s.g.step(0.1);
-            }
-            if frame == 20 {
-                let s = game.as_mut().unwrap();
-                assert!(s.g.structure_lock().is_some());
-                for _ in 0..400 {
-                    s.g.step(1. / 30.);
-                    if s.g.units[0].hp <= 0. {
-                        break;
-                    }
-                }
-                assert!(!s.g.inner.hits.is_empty());
-                assert!(s.g.units[0].hp <= 0.);
-                s.paused = false;
-            }
-            if frame == 26 {
-                let s = game.as_mut().unwrap();
-                s.g.inner.autopilot = true;
-                s.g.inner.practice = false;
-                // matches run 12 to 25 minutes; allow up to 30
-                for _ in 0..54000 {
-                    if s.g.winner.is_some() {
-                        break;
-                    }
-                    s.g.step(1. / 30.);
-                }
-                assert!(s.g.winner.is_some());
-            }
-            if frame == 30 {
+        if let Some(sm) = smoke.as_mut() {
+            if sm.after_frame(&mut game, &ui, hero) {
                 break;
             }
-            frame += 1;
         }
         next_frame().await;
     }

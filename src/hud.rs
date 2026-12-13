@@ -1,187 +1,446 @@
+//! Screen-space HUD: top bar with both rosters, the hero console (portrait, stats,
+//! abilities, inventory, commands), the shop, the death recap with buyback, the
+//! scoreboard and the pause / match report. Layout is in the 1440 x 900 UI space.
 use super::*;
 mod field;
-pub use field::preload;
+mod icons;
+mod juice;
+mod spells;
+pub use juice::Juice;
+pub use spells::spell_fx;
+use spells::*;
+
+/// Build the HUD's textures (fog, minimap, icon atlas) behind the loading card.
+pub fn preload() {
+    field::preload();
+    icons::preload();
+}
+
+// ---------------------------------------------------------------- layout
+
+/// The console along the bottom of the screen.
+const CONSOLE: Rect = Rect::new(236., 764., 1188., 130.);
+/// Shop panel columns: upgrades on the left, the armory on the right.
+const SHOP_X: [f32; 2] = [640., 1032.];
+const SHOP_TOP: f32 = 66.;
+const ROW_H: f32 = 66.;
+const ROW_W: f32 = 384.;
+
+/// Shop column and row of `SHOP[i]`: base items (and any outright buys the sim
+/// adds) in the armory, upgrades with a recipe in the upgrades column.
+fn shop_cell(i: usize) -> (usize, usize) {
+    if Game::recipe(i).is_some() {
+        (0, (0..i).filter(|&k| Game::recipe(k).is_some()).count())
+    } else {
+        (1, (0..i).filter(|&k| Game::recipe(k).is_none()).count())
+    }
+}
+
+fn shop_rows() -> usize {
+    (0..SHOP.len()).map(|i| shop_cell(i).1 + 1).max().unwrap_or(6)
+}
+
+/// The open shop's panel.
+pub fn store() -> Rect {
+    Rect::new(SHOP_X[0] - 8., SHOP_TOP, ROW_W * 2. + 24., 70. + shop_rows() as f32 * ROW_H + 40.)
+}
+
 /// Shop row `i` (`sim::SHOP` order: six base items, then six upgrades).
 pub fn row(i: usize) -> Rect {
-    Rect::new(1000., 195. + i as f32 * 38., 410., 35.)
+    let (col, r) = shop_cell(i);
+    Rect::new(SHOP_X[col], SHOP_TOP + 62. + r as f32 * ROW_H, ROW_W, ROW_H - 6.)
 }
+
 /// Ability box for slot `i` (Q W E R).
 pub fn ability(i: usize) -> Rect {
-    Rect::new(596. + 141. * i as f32, 789., 132., 86.)
+    Rect::new(612. + 92. * i as f32, 778., 80., 80.)
 }
+
 /// "+" learn badge on the top right of ability box `i`; clicking it spends a point.
 pub fn learn_badge(i: usize) -> Rect {
     let r = ability(i);
-    Rect::new(r.right() - 30., r.y - 14., 26., 26.)
+    Rect::new(r.right() - 22., r.y - 12., 26., 26.)
 }
+
+/// Inventory slot `k` (0..6), three by two.
+fn slot(k: usize) -> Rect {
+    Rect::new(990. + (k % 3) as f32 * 60., 778. + (k / 3) as f32 * 48., 56., 44.)
+}
+
+/// Gold and the shop toggle.
+pub fn bag() -> Rect {
+    BAG
+}
+
+/// Command buttons: stop, hold position, walk home.
+fn command(k: usize) -> Rect {
+    Rect::new(1180. + k as f32 * 80., 830., 76., 54.)
+}
+
+/// Roster tile `k` of `team` in the top bar.
+fn tile(team: usize, k: usize) -> Rect {
+    let x = if team == 0 { 292. + k as f32 * 56. } else { 868. + k as f32 * 56. };
+    Rect::new(x, 6., 52., 44.)
+}
+
+/// The death recap: left of the shop when it is open, else centred.
+fn recap(shop: bool, h: f32) -> Rect {
+    if shop {
+        Rect::new(40., 150., 520., h)
+    } else {
+        Rect::new(464., 210., 512., h)
+    }
+}
+
 fn clock(t: f32) -> String {
     format!("{:02}:{:02}", t as i32 / 60, t as i32 % 60)
 }
-fn rune(p: Vec2, i: usize, c: Color) {
-    let at = |j: f32, r: f32| p + Vec2::from_angle(j) * r;
-    for j in 0..(i + 3) {
-        let a = j as f32 * std::f32::consts::TAU / (i + 3) as f32 - 1.571;
-        let v = at(a, 18.);
-        draw_triangle(at(a - 0.8, 6.), v, at(a + 0.8, 6.), c);
-        diamond(v, 2.5, c);
-    }
-    diamond(p, 5., INK);
-    diamond(p, 2., LIGHT);
+
+/// The inventory as slots: each held copy takes one, in `SHOP` order.
+fn inventory(u: &Unit) -> Vec<usize> {
+    u.items
+        .iter()
+        .enumerate()
+        .flat_map(|(k, &n)| std::iter::repeat_n(k, n))
+        .take(sim::MAX_ITEMS)
+        .collect()
 }
+
+/// Hero units of `team`, in unit order.
+fn roster(g: &Game, team: usize) -> Vec<usize> {
+    (0..10).filter(|&i| g.units[i].team == team).collect()
+}
+
+/// A darkening clock sweep over `r`, `left` of the way round (cooldowns).
+fn sweep(r: Rect, left: f32, c: Color) {
+    if left <= 0. {
+        return;
+    }
+    let p = r.center();
+    let rad = r.w.max(r.h);
+    let n = 40;
+    let start = -std::f32::consts::FRAC_PI_2;
+    let span = std::f32::consts::TAU * left.min(1.);
+    // fan of thin wedges, clipped to the box
+    let clip = |q: Vec2| q.clamp(r.point(), r.point() + r.size());
+    for k in 0..n {
+        let a0 = start + span * k as f32 / n as f32;
+        let a1 = start + span * (k + 1) as f32 / n as f32;
+        let q0 = clip(p + Vec2::from_angle(a0) * rad);
+        let q1 = clip(p + Vec2::from_angle(a1) * rad);
+        draw_triangle(p, q0, q1, c);
+    }
+}
+
+/// Gold coin glyph.
+fn coin(p: Vec2, r: f32) {
+    draw_circle(p.x, p.y, r, color_u8!(150, 108, 40, 255));
+    draw_circle(p.x - r * 0.08, p.y - r * 0.08, r * 0.8, GOLD);
+    draw_circle_lines(p.x, p.y, r * 0.55, 1.5, color_u8!(150, 108, 40, 255));
+}
+
+/// Hero portrait cropped from the forge atlas, in a team-coloured frame.
+fn bust_frame(h: usize, r: Rect, c: Color, dim: bool) {
+    draw_rectangle(r.x - 2., r.y - 2., r.w + 4., r.h + 4., c);
+    draw_rectangle(r.x, r.y, r.w, r.h, Color::from_hex(0x101c26));
+    if !sprites::bust(h, r) {
+        portrait(h, r.center(), r.w / 104.);
+    }
+    if dim {
+        draw_rectangle(r.x, r.y, r.w, r.h, Color::new(0.02, 0.03, 0.05, 0.72));
+    }
+}
+
 impl Match {
-    pub fn on_hud(&self,m:Vec2)->bool {
-        (self.shop && STORE.contains(m)) || m.y<64. || m.y>774. || BAG.contains(m)
-            || (!self.shop && !self.follow && Rect::new(607.,73.,226.,42.).contains(m))
-            || (0..4).any(|i| learn_badge(i).contains(m) && self.g.can_learn(0,i))
+    /// The pointer is over HUD chrome: world clicks don't go through.
+    pub fn on_hud(&self, m: Vec2) -> bool {
+        let g = &self.g;
+        (self.shop && store().contains(m))
+            || m.y < 56.
+            || CONSOLE.contains(m)
+            || MAP.contains(m)
+            || bag().contains(m)
+            || (!self.shop && !self.follow && Rect::new(607., 73., 226., 42.).contains(m))
+            || (0..4).any(|i| learn_badge(i).contains(m) && g.can_learn(0, i))
+            || self.recap_rect().is_some_and(|r| r.contains(m))
             || is_key_down(KeyCode::Tab)
     }
-    pub fn issue_order(&mut self,pick:Option<usize>,target:Vec2,attack:bool) {
-        self.selected=pick.map(|i|self.g.units[i].id);
-        let mut p=target;
-        if let Some(i)=pick {
-            let u=&self.g.units[i];
-            if u.team!=0 && self.g.invulnerable(i) {
-                self.toast(if u.kind==Kind::Core {"Protected    •    Destroy any inner tower first"} else {"Protected    •    Break this lane’s outer tower first"});
+
+    pub fn issue_order(&mut self, pick: Option<usize>, target: Vec2, attack: bool) {
+        self.selected = pick.map(|i| self.g.units[i].id);
+        let mut p = target;
+        if let Some(i) = pick {
+            let u = &self.g.units[i];
+            if u.team != 0 && self.g.invulnerable(i) {
+                self.toast(if u.kind == Kind::Core {
+                    "Protected    •    Destroy one inner tower first"
+                } else {
+                    "Protected    •    Break this lane’s outer tower first"
+                });
                 return;
             }
-            if u.team!=0 || self.g.deniable(0,i) { p=u.pos; }
+            if u.team != 0 || self.g.deniable(0, i) {
+                p = u.pos;
+            }
         }
-        self.mark=p;
-        self.g.order(p.clamp(Vec2::ZERO,Vec2::splat(SIZE)),attack);
+        self.mark = p;
+        self.g.order(p.clamp(Vec2::ZERO, Vec2::splat(SIZE)), attack);
     }
+
+    /// The death recap's panel and buyback button (None while alive).
+    fn recap_rect(&self) -> Option<Rect> {
+        if self.g.units[0].hp > 0. || self.g.winner.is_some() {
+            return None;
+        }
+        let n = self.recap_sources().len().min(4);
+        let r = recap(self.shop, 153. + n as f32 * 29.);
+        Some(Rect::new(r.x, r.y, r.w, r.h + 50.))
+    }
+
+    fn buyback_button(&self) -> Option<Rect> {
+        self.recap_rect().map(|r| Rect::new(r.x + 60., r.bottom() - 40., r.w - 120., 38.))
+    }
+
+    fn recap_sources(&self) -> Vec<(&'static str, f32)> {
+        let mut sources: Vec<(&str, f32)> = vec![];
+        for hit in &self.g.inner.hits {
+            if let Some(entry) = sources.iter_mut().find(|e| e.0 == hit.source) {
+                entry.1 += hit.amount;
+            } else {
+                sources.push((hit.source, hit.amount));
+            }
+        }
+        sources.sort_by(|a, b| b.1.total_cmp(&a.1));
+        sources
+    }
+
+    /// Clicks on HUD controls that act: inventory sells, buyback, commands, the
+    /// roster (look at a hero). Shop rows, learn badges and the shop toggle are
+    /// handled by the match's input.
+    pub fn hud_input(&mut self, ui: &Ui, a: &sound::Audio) {
+        let m = ui.mouse;
+        let left = is_mouse_button_pressed(MouseButton::Left);
+        let right = is_mouse_button_pressed(MouseButton::Right);
+        if !left && !right {
+            return;
+        }
+        let items = inventory(&self.g.units[0]);
+        for (k, &item) in items.iter().enumerate() {
+            if right && slot(k).contains(m) {
+                if self.g.sell(item) {
+                    a.ui("buy");
+                    self.toast(&format!("Sold {} for {} gold", SHOP[item].0, Game::sell_value(item)));
+                } else {
+                    self.toast("Return to base to sell");
+                }
+                return;
+            }
+        }
+        if left && self.buyback_button().is_some_and(|b| b.contains(m)) {
+            if self.g.buyback() {
+                a.ui("buy");
+                self.toast("Bought back");
+            } else if self.g.buyback_cooldown(0) > 0. {
+                self.toast("Buyback is cooling down");
+            } else {
+                self.toast(&format!("Buyback needs {} gold", self.g.buyback_cost(0)));
+            }
+            return;
+        }
+        if left {
+            for k in 0..3 {
+                if command(k).contains(m) {
+                    a.ui("ui_click");
+                    match k {
+                        0 => self.g.stop(),
+                        1 => self.g.hold(),
+                        _ => {
+                            self.g.walk_home();
+                            self.toast("Returning to base");
+                        }
+                    }
+                    return;
+                }
+            }
+            for team in 0..2 {
+                for (k, i) in roster(&self.g, team).into_iter().enumerate() {
+                    let u = &self.g.units[i];
+                    if tile(team, k).contains(m) && u.hp > 0. && !self.g.hidden(i, 0) {
+                        self.cam = u.pos;
+                        self.follow = i == 0;
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
     pub fn hud(&self, ui: &Ui, a: &sound::Audio) {
+        let g = &self.g;
+        if self.ending > 0. {
+            self.top_bar(ui);
+            self.screen_fx(ui);
+            return;
+        }
+        self.minimap();
+        self.top_bar(ui);
+        if a.muted() {
+            ui.text("Muted   [M]", 22., 84., 18., LIGHT);
+        }
+        if g.inner.practice {
+            ui.text("Practice", 22., if a.muted() { 106. } else { 84. }, 18., GOLD);
+        }
+        if !self.follow {
+            ui.button(Rect::new(607., 73., 226., 42.), "Space   Follow hero", false);
+        }
+        self.console(ui);
+        if self.shop {
+            self.store(ui);
+        }
+        self.recap(ui);
+        self.alerts(ui);
+        self.screen_fx(ui);
+    }
+
+    fn top_bar(&self, ui: &Ui) {
+        let g = &self.g;
+        let u = &g.units[0];
+        let ex = &g.inner.ex[0];
+        panel(Rect::new(14., 12., 268., 40.), INK, SOFT.with_alpha(0.4));
+        ui.mid(
+            &format!(
+                "{} / {} / {}    •    {} / {} LH / DN",
+                u.kills, u.deaths, ex.assists, u.cs, ex.denies
+            ),
+            148.,
+            39.,
+            17.,
+            LIGHT,
+        );
+        // score and clock
+        panel(Rect::new(578., 0., 284., 58.), INK, GOLD);
+        ui.mid(&g.score[0].to_string(), 626., 40., 32., TEAM[0]);
+        ui.mid(&clock(g.time), 720., 34., 26., LIGHT);
+        ui.mid("Dawn  ·  Dusk", 720., 51., 12., SOFT);
+        ui.mid(&g.score[1].to_string(), 814., 40., 32., TEAM[1]);
+        for team in 0..2 {
+            for (k, i) in roster(g, team).into_iter().enumerate() {
+                let v = &g.units[i];
+                let r = tile(team, k);
+                let Some(h) = g.hero_of(i) else { continue };
+                let dead = v.hp <= 0.;
+                let frame = if i == 0 { GOLD } else { TEAM[team] };
+                bust_frame(h, r, frame.with_alpha(if dead { 0.5 } else { 1. }), dead);
+                if dead {
+                    ui.mid(&format!("{:.0}", v.respawn.ceil()), r.center().x, r.y + 30., 22., LIGHT);
+                }
+                // allies show health; enemies only whether they are alive
+                let bar_r = Rect::new(r.x, r.bottom() + 2., r.w, 4.);
+                if team == 0 && !dead {
+                    bar(bar_r, v.hp / v.max_hp, TEAM[0]);
+                } else {
+                    draw_rectangle(bar_r.x, bar_r.y, bar_r.w, bar_r.h, if dead { INK } else { TEAM[team].with_alpha(0.75) });
+                }
+                if !dead {
+                    let lv = vec2(r.right() - 8., r.y + 8.);
+                    draw_circle(lv.x, lv.y, 8., INK);
+                    ui.mid(&v.level.to_string(), lv.x, lv.y + 4.5, 12., LIGHT);
+                }
+            }
+        }
+        ui.button(PAUSE, "II   Esc", false);
+    }
+
+    fn console(&self, ui: &Ui) {
         let g = &self.g;
         let u = &g.units[0];
         let m = ui.mouse;
-        self.minimap();
-        if !self.shop {
-            for (i, (_, message)) in g
-                .inner
-                .events
-                .iter()
-                .rev()
-                .take_while(|(t, _)| g.time - t < 6.)
-                .take(3)
-                .enumerate()
-            {
-                let y = 78. + i as f32 * 34.;
-                panel(Rect::new(1040., y, 382., 31.), INK, SOFT.with_alpha(0.3));
-                ui.fit(message, 1231., y + 22., 17., LIGHT, 370.);
-            }
+        let hero = self.hero;
+        let it = Game::item_stats(&u.items);
+        let ex = &g.inner.ex[0];
+        panel(CONSOLE, INK, GOLD);
+        // portrait and level
+        let pr = Rect::new(248., 776., 100., 100.);
+        bust_frame(hero, pr, ACC[hero], u.hp <= 0.);
+        let lv = vec2(pr.right() - 4., pr.bottom() - 4.);
+        draw_circle(lv.x, lv.y, 16., INK);
+        draw_circle_lines(lv.x, lv.y, 16., 2., GOLD);
+        ui.mid(&u.level.to_string(), lv.x, lv.y + 7., 20., LIGHT);
+        if u.hp <= 0. {
+            ui.mid(&format!("{:.0}", u.respawn.ceil()), pr.center().x, pr.center().y + 12., 34., LIGHT);
         }
-        panel(Rect::new(562., 0., 316., 62.), INK, GOLD);
-        ui.mid(&g.score[0].to_string(), 610., 41., 30., TEAM[0]);
-        ui.mid(&clock(g.time), 720., 40., 24., LIGHT);
-        ui.mid(&g.score[1].to_string(), 830., 41., 30., TEAM[1]);
-        ui.button(PAUSE, "Esc   II", false);
-        panel(Rect::new(15., 15., 275., 45.), INK, SOFT.with_alpha(0.4));
-        ui.mid(
-            &format!(
-                "{} / {}    •    {} / {} CS    •    Tab",
-                u.kills, u.deaths, u.cs, g.inner.ex[0].denies
-            ),
-            152.,
-            45.,
-            19.,
-            LIGHT,
-        );
-        if g.inner.practice {
-            ui.text("Practice", 307., 44., 19., GOLD);
-        }
-        if a.muted() {
-            ui.text("Muted   [M]", 25., 86., 19., LIGHT);
-        }
-        if !self.follow {
-            ui.button(
-                Rect::new(607., 73., 226., 42.),
-                "Space   Follow hero",
-                false,
-            );
-        }
-        panel(Rect::new(242., 779., 926., 106.), INK, GOLD);
-        bar(
-            Rect::new(350., 877., 223., 4.),
-            g.xp(0) / Game::xp_needed(u.level),
-            GOLD,
-        );
-        portrait(self.hero, vec2(296., 832.), 0.88);
-        self.status_chips(ui);
-        ui.text(
-            &format!("{}   •   Lv {}", HEROES[self.hero], u.level),
-            349.,
-            809.,
-            21.,
-            LIGHT,
-        );
-        for (i, (v, max, c)) in [
-            (u.hp, u.max_hp, Color::from_hex(0x278f74)),
-            (u.mana, u.max_mana, Color::from_hex(0x3769af)),
+        // name, bars, stats
+        ui.title(HEROES[hero], 360. + 52., 798., 24., LIGHT);
+        ui.text(&sim::ROLES[hero].to_uppercase(), 476., 797., 12., ACC[hero]);
+        for (k, (v, max, c, h)) in [
+            (u.hp, u.max_hp, Color::from_hex(0x2c9a62), 20.),
+            (u.mana, u.max_mana, Color::from_hex(0x3769c9), 14.),
         ]
         .into_iter()
         .enumerate()
         {
-            let y = 818. + i as f32 * 28.;
-            bar(Rect::new(350., y, 223., 23.), v / max.max(1.), c);
-            ui.mid(
-                &format!("{:.0} / {:.0}", v.max(0.), max),
-                461.,
-                y + 18.,
-                17.,
-                WHITE,
-            );
+            let y = 806. + k as f32 * 25.;
+            bar(Rect::new(360., y, 236., h), v / max.max(1.), c);
+            ui.mid(&format!("{:.0} / {:.0}", v.max(0.), max), 478., y + h * 0.5 + 6., if k == 0 { 16. } else { 13. }, WHITE);
         }
-        let points = g.skill_points(0);
-        if points > 0 {
-            panel(Rect::new(690., 742., 370., 29.), INK, GOLD.with_alpha(0.5));
-            ui.mid(
-                &format!(
-                    "{points} skill point{}    •    Ctrl + Q W E R or click +",
-                    if points > 1 { "s" } else { "" }
-                ),
-                875.,
-                763.,
-                17.,
-                GOLD,
-            );
+        bar(Rect::new(360., 848., 236., 4.), g.xp(0) / Game::xp_needed(u.level), GOLD);
+        let attack_speed = if ex.haste > 0. { 1. + ex.haste_as } else { 1. };
+        let lifesteal = it.lifesteal + if ex.frenzy > 0. { ex.lifesteal } else { 0. };
+        let stats = [
+            ("DMG", format!("{:.0}", g.attack_damage(0))),
+            ("AS", format!("{:.0}%", attack_speed * 100.)),
+            ("MS", format!("{:.0}", g.speed(0))),
+            ("RNG", format!("{:.0}", u.range)),
+            ("AP", format!("{:.0}", it.power)),
+            ("CDR", format!("{:.0}%", it.cooldown.min(0.4) * 100.)),
+            ("LS", format!("{:.0}%", lifesteal * 100.)),
+            ("ARM", format!("{:.0}", if ex.armor_t > 0. { ex.armor } else { 0. })),
+        ];
+        for (k, (label, value)) in stats.iter().enumerate() {
+            let x = 360. + (k % 4) as f32 * 60.;
+            let y = 870. + (k / 4) as f32 * 17.;
+            ui.text(label, x, y, 10., SOFT);
+            ui.mid(value, x + 42., y, 13., LIGHT);
         }
-        for (i, (name, desc, cost, cd)) in SPELLS[self.hero].iter().enumerate() {
+        // abilities
+        let cdr = 1. - it.cooldown.min(0.4);
+        let mut tooltip = None;
+        for (i, (name, desc, cost, cd)) in SPELLS[hero].iter().enumerate() {
             let r = ability(i);
             let rank = g.rank(0, i);
             let learnable = g.can_learn(0, i);
             let ready = u.cd[i] <= 0. && rank > 0 && u.mana >= *cost;
-            let c = if ready { ACC[self.hero] } else { SOFT };
-            panel(r, Color::from_hex(0x182838), c.with_alpha(0.6));
-            ui.text(["Q", "W", "E", "R"][i], r.x + 9., 813., 18., c);
-            ui.text(&format!("{cost:.0}"), r.x + 94., 813., 15., SKYBLUE);
-            let x = r.center().x;
-            if rank == 0 {
+            let dim = if rank == 0 { 0.32 } else if ready { 1. } else { 0.62 };
+            icons::ability(hero, i, r, dim);
+            sweep(r, u.cd[i] / (cd * cdr).max(0.1), Color::new(0.01, 0.02, 0.04, 0.62));
+            let edge = if ready { ACC[hero] } else { SOFT.with_alpha(0.5) };
+            draw_rectangle_lines(r.x, r.y, r.w, r.h, 2., edge);
+            draw_rectangle(r.x + 2., r.y + 2., 18., 18., INK.with_alpha(0.8));
+            ui.mid(["Q", "W", "E", "R"][i], r.x + 11., r.y + 16., 14., if ready { LIGHT } else { SOFT });
+            let mana_short = rank > 0 && u.mana < *cost;
+            ui.text(&format!("{cost:.0}"), r.right() - 26., r.bottom() - 5., 13., if mana_short { TEAM[1] } else { SKYBLUE });
+            if rank > 0 && u.cd[i] > 0. {
+                let t = if u.cd[i] < 10. { format!("{:.1}", u.cd[i]) } else { format!("{:.0}", u.cd[i]) };
+                ui.mid(&t, r.center().x + 1., r.center().y + 11., 26., BLACK);
+                ui.mid(&t, r.center().x, r.center().y + 10., 26., LIGHT);
+            } else if rank == 0 && !learnable {
                 let need = Game::rank_level(i, 0);
-                let label = if learnable {
-                    "Learn".to_string()
-                } else if u.level < need {
-                    format!("Lv {need}")
-                } else {
-                    "Not learned".to_string()
-                };
-                ui.mid(&label, x, 836., 18., if learnable { GOLD } else { SOFT });
-            } else if u.cd[i] > 0. {
-                ui.mid(&format!("{:.1}", u.cd[i]), x, 833., 23., LIGHT);
-            } else {
-                rune(vec2(x, 819.), i, c);
-            }
-            ui.fit(name, x, 863., 18., c, 120.);
-            // rank pips under the box
-            let max = sim::MAX_RANK[i];
-            for k in 0..max {
-                let px = x + (k as f32 - (max as f32 - 1.) / 2.) * 19.;
-                let pip = Rect::new(px - 7., 877., 14., 5.);
-                if k < rank {
-                    draw_rectangle(pip.x, pip.y, pip.w, pip.h, ACC[self.hero]);
-                } else {
-                    draw_rectangle(pip.x, pip.y, pip.w, pip.h, INK);
-                    draw_rectangle_lines(pip.x, pip.y, pip.w, pip.h, 1., SOFT.with_alpha(0.7));
+                if u.level < need {
+                    ui.mid(&format!("Lv {need}"), r.center().x, r.center().y + 8., 18., SOFT);
                 }
             }
+            // rank pips
+            let max = sim::MAX_RANK[i];
+            for k in 0..max {
+                let px = r.center().x + (k as f32 - (max as f32 - 1.) / 2.) * 16.;
+                let pip = Rect::new(px - 6., r.bottom() + 4., 12., 4.);
+                if k < rank {
+                    draw_rectangle(pip.x, pip.y, pip.w, pip.h, ACC[hero]);
+                } else {
+                    draw_rectangle(pip.x, pip.y, pip.w, pip.h, Color::from_hex(0x22313c));
+                }
+            }
+            ui.fit(name, r.center().x, r.bottom() + 22., 12., if rank > 0 { LIGHT } else { SOFT }, 88.);
             if learnable {
                 let b = learn_badge(i);
                 let pulse = 0.75 + 0.25 * (g.time * 5.).sin();
@@ -189,153 +448,233 @@ impl Match {
                 ui.mid("+", b.center().x, b.y + 21., 26., INK);
             }
             if r.contains(m) {
-                panel(Rect::new(403., 671., 745., 94.), INK, GOLD);
-                ui.mid(
-                    &format!(
-                        "{name}    /    Rank {rank} of {max}    /    {cost:.0} mana    /    {cd:.1}s cooldown"
-                    ),
-                    775.,
-                    705.,
-                    21.,
-                    GOLD,
-                );
-                ui.fit(desc, 775., 742., 20., LIGHT, 720.);
+                tooltip = Some((i, *name, *desc, *cost, cd * cdr, rank, max));
             }
         }
-        panel(BAG, INK, GOLD);
-        ui.mid(&format!("{} gold", u.gold), 1305., 828., 24., GOLD);
-        ui.mid(
-            if self.shop {
-                "Close   [B]"
-            } else {
-                "Shop   [B]"
-            },
-            1305.,
-            859.,
-            19.,
-            LIGHT,
-        );
-        if self.shop {
-            panel(STORE, INK, GOLD);
-            ui.title("Armory", 1205., 161., 31., GOLD);
-            ui.mid(
-                if g.can_shop(0) {
-                    "1 – 6 buy  •  Shift: upgrades  •  Right-click sells"
-                } else {
-                    "Near base only    /    H to walk home"
-                },
-                1205.,
-                184.,
-                16.,
-                SOFT,
-            );
-            for (i, (name, desc, _)) in SHOP.iter().enumerate() {
-                let r = row(i);
-                let cost = g.price(0, i).0;
-                let col = if u.gold >= cost { GOLD } else { SOFT };
-                let hot = r.contains(m);
-                panel(
-                    r,
-                    if hot { Color::from_hex(0x253a48) } else { INK },
-                    col.with_alpha(0.6),
-                );
-                let key = if i < sim::BASE_ITEMS {
-                    format!("{}", i + 1)
-                } else {
-                    format!("Shift {}", i + 1 - sim::BASE_ITEMS)
-                };
-                let held = if u.items[i] > 0 {
-                    format!("   ×{}", u.items[i])
-                } else {
-                    String::new()
-                };
-                ui.text(&format!("{key}   {name}{held}"), 1012., r.y + 24., 17., LIGHT);
-                ui.mid(&format!("{cost} g"), 1372., r.y + 24., 16., col);
-                if hot {
-                    // full description (an upgrade's names its recipe) under the panel
-                    panel(Rect::new(1000., 655., 410., 40.), INK, GOLD);
-                    ui.fit(desc, 1205., 681., 15., LIGHT, 396.);
+        // inventory
+        let items = inventory(u);
+        let mut item_tip = None;
+        for k in 0..sim::MAX_ITEMS {
+            let r = slot(k);
+            draw_rectangle(r.x, r.y, r.w, r.h, Color::from_hex(0x0d1820));
+            draw_rectangle_lines(r.x, r.y, r.w, r.h, 1.5, SOFT.with_alpha(0.25));
+            if let Some(&item) = items.get(k) {
+                icons::item(item, r, 1.);
+                if r.contains(m) {
+                    item_tip = Some(item);
                 }
             }
+        }
+        // gold, shop, commands
+        let b = bag();
+        let hot = b.contains(m);
+        panel(b, if hot { Color::from_hex(0x1c2e3a) } else { INK }, GOLD.with_alpha(0.8));
+        coin(vec2(b.x + 22., b.center().y), 11.);
+        ui.text(&u.gold.to_string(), b.x + 40., b.center().y + 9., 24., GOLD);
+        ui.mid(if self.shop { "Close  B" } else { "Shop  B" }, b.right() - 50., b.center().y + 7., 17., LIGHT);
+        let order = ex.order;
+        for (k, (key, label)) in [("S", "Stop"), ("D", "Hold"), ("H", "Home")].iter().enumerate() {
+            let r = command(k);
+            let active = match k {
+                1 => order == sim::Order::HoldPosition,
+                2 => matches!(order, sim::Order::Move(p) if p == sim::fountain(0)),
+                _ => false,
+            };
+            let hot = r.contains(m);
+            panel(
+                r,
+                if active {
+                    Color::from_hex(0x2a3b2c)
+                } else if hot {
+                    Color::from_hex(0x1c2e3a)
+                } else {
+                    Color::from_hex(0x101c26)
+                },
+                if active { GOLD } else { SOFT.with_alpha(0.45) },
+            );
+            ui.mid(key, r.center().x, r.y + 24., 20., if active { GOLD } else { LIGHT });
+            ui.mid(label, r.center().x, r.y + 44., 13., SOFT);
+        }
+        self.status_chips(ui);
+        if let Some((i, name, desc, cost, cd, rank, max)) = tooltip {
+            let r = Rect::new(470., 628., 700., 128.);
+            panel(r, INK, GOLD);
+            icons::ability(hero, i, Rect::new(r.x + 12., r.y + 12., 52., 52.), 1.);
+            ui.title(name, r.x + 76. + 140., r.y + 34., 22., GOLD);
+            ui.text(&format!("Rank {rank} of {max}"), r.x + 76., r.y + 58., 15., SOFT);
+            ui.text(&format!("{cost:.0} mana"), r.right() - 250., r.y + 58., 15., SKYBLUE);
+            ui.text(&format!("{cd:.1}s cooldown"), r.right() - 150., r.y + 58., 15., LIGHT);
+            ui.fit(desc, r.center().x, r.y + 96., 16., LIGHT, r.w - 28.);
+            let key = ["Q", "W", "E", "R"][i];
+            ui.mid(&format!("{key} cast    •    Ctrl + {key} learn"), r.center().x, r.y + 118., 13., SOFT);
+        } else if let Some(item) = item_tip {
+            let r = Rect::new(780., 680., 400., 78.);
+            panel(r, INK, GOLD);
+            icons::item(item, Rect::new(r.x + 10., r.y + 10., 44., 44.), 1.);
+            ui.text(SHOP[item].0, r.x + 66., r.y + 28., 18., GOLD);
+            ui.fit(SHOP[item].1, r.x + 66. + 160., r.y + 50., 14., LIGHT, 320.);
+            ui.text(
+                &format!("Right-click at the fountain to sell for {} gold", Game::sell_value(item)),
+                r.x + 66.,
+                r.y + 70.,
+                12.,
+                SOFT,
+            );
+        }
+    }
+
+    fn store(&self, ui: &Ui) {
+        let g = &self.g;
+        let u = &g.units[0];
+        let m = ui.mouse;
+        let shop = g.can_shop(0);
+        let p = store();
+        panel(p, INK, GOLD);
+        for (col, title) in ["Upgrades", "Armory"].into_iter().enumerate() {
+            let x = SHOP_X[col];
+            ui.title(title, x + 70., SHOP_TOP + 40., 30., GOLD);
+            ui.text(if col == 0 { "Shift + 1 – 6" } else { "1 – 6" }, x + 150., SHOP_TOP + 38., 15., SOFT);
+        }
+        ui.text(
+            if shop { "Right-click sells" } else { "Return to your fountain to buy" },
+            SHOP_X[1] + 214.,
+            SHOP_TOP + 38.,
+            15.,
+            if shop { SOFT } else { TEAM[1] },
+        );
+        let owned = u.items;
+        for i in 0..SHOP.len() {
+            let r = row(i);
+            let (name, desc, _) = SHOP[i];
+            let (cost, _) = g.price(0, i);
+            let can = g.can_buy(0, i);
+            let hot = r.contains(m);
+            panel(
+                r,
+                if hot { Color::from_hex(0x1f3341) } else { Color::from_hex(0x0f1b25) },
+                if can { GOLD.with_alpha(if hot { 1. } else { 0.55 }) } else { SOFT.with_alpha(0.25) },
+            );
+            let icon = Rect::new(r.x + 8., r.y + 8., 44., 44.);
+            icons::item(i, icon, if can || owned[i] > 0 { 1. } else { 0.55 });
+            let (col, k) = shop_cell(i);
+            if k < 6 {
+                draw_rectangle(icon.x, icon.y, 14., 14., INK.with_alpha(0.85));
+                ui.mid(&(k + 1).to_string(), icon.x + 7., icon.y + 12., 12., if col == 0 { GOLD } else { LIGHT });
+            }
+            if owned[i] > 0 {
+                ui.text(&format!("×{}", owned[i]), icon.right() - 18., icon.bottom() - 2., 13., LIGHT);
+            }
+            ui.text(name, r.x + 62., r.y + 22., 17., if can { LIGHT } else { SOFT });
+            ui.text(&format!("{cost} g"), r.right() - 64., r.y + 22., 16., if u.gold >= cost { GOLD } else { SOFT });
+            // the stat line, without the recipe the row draws itself
+            let stat = desc.split("  (").next().unwrap_or(desc);
+            ui.text(stat, r.x + 62., r.y + 39., 12., SOFT);
+            if let Some((parts, gold)) = Game::recipe(i) {
+                let mut have = owned;
+                for (j, c) in parts.iter().enumerate() {
+                    let got = have[*c] > 0;
+                    if got {
+                        have[*c] -= 1;
+                    }
+                    let q = Rect::new(r.x + 62. + j as f32 * 26., r.y + 44., 18., 18.);
+                    icons::item(*c, q, if got { 1. } else { 0.45 });
+                    let pip = vec2(q.right(), q.y);
+                    draw_circle(pip.x, pip.y, 4.5, INK);
+                    draw_circle(pip.x, pip.y, 3.2, if got { TEAM[0] } else { TEAM[1] });
+                }
+                ui.text(&format!("+ {gold} g recipe"), r.x + 62. + 56., r.y + 58., 12., GOLD.with_alpha(0.8));
+            }
+        }
+        let foot = Rect::new(p.x + 12., p.bottom() - 34., p.w - 24., 26.);
+        ui.mid(
+            &format!(
+                "{} of {} slots used    •    Selling refunds half    •    Upgrades use the parts you hold",
+                g.held(0),
+                sim::MAX_ITEMS
+            ),
+            foot.center().x,
+            foot.y + 18.,
+            14.,
+            SOFT,
+        );
+    }
+
+    fn recap(&self, ui: &Ui) {
+        let g = &self.g;
+        let u = &g.units[0];
+        let Some(full) = self.recap_rect() else { return };
+        let sources = self.recap_sources();
+        let r = Rect::new(full.x, full.y, full.w, full.h - 50.);
+        let cx = r.center().x;
+        panel(r, INK, GOLD);
+        let last = g.inner.hits.last().map_or("Unknown", |h| h.source);
+        ui.title(&format!("Respawning in {:.0}s", u.respawn.ceil()), cx, r.y + 40., 28., GOLD);
+        ui.mid(&format!("Final hit: {last}    •    Last 8 seconds"), cx, r.y + 73., 17., LIGHT);
+        for (i, (name, dmg)) in sources.iter().take(4).enumerate() {
+            let y = r.y + 109. + i as f32 * 29.;
+            ui.text(name, r.x + 26., y, 17., LIGHT);
+            bar(Rect::new(r.x + 190., y - 12., 208., 9.), dmg / sources[0].1, TEAM[1]);
+            ui.mid(&format!("{dmg:.0}"), r.right() - 58., y, 17., LIGHT);
+        }
+        ui.fit(
+            match last {
+                "Tower" | "Core" => "Let creeps draw fire before you move in.",
+                "Fountain" => "Stay out of the inner ring at the enemy fountain.",
+                "Melee creeps" | "Ranged creeps" => "Wait for your wave before crossing the river.",
+                _ => "Use E to escape, then H to walk home and heal.",
+            },
+            cx,
+            r.bottom() - 18.,
+            16.,
+            SOFT,
+            r.w - 30.,
+        );
+        let b = self.buyback_button().unwrap();
+        let cost = g.buyback_cost(0);
+        let wait = g.buyback_cooldown(0);
+        let ready = g.can_buyback(0);
+        let hot = ready && b.contains(ui.mouse);
+        panel(
+            b,
+            if hot {
+                GOLD
+            } else if ready {
+                Color::from_hex(0x2a2414)
+            } else {
+                INK
+            },
+            if ready { GOLD } else { SOFT.with_alpha(0.5) },
+        );
+        ui.mid(
+            &if wait > 0. {
+                format!("Buyback ready in {:.0}s", wait.ceil())
+            } else if ready {
+                format!("Buy back now   •   Y or click   •   {cost} gold")
+            } else {
+                format!("Buyback costs {cost} gold    •    you have {}", u.gold)
+            },
+            b.center().x,
+            b.y + 25.,
+            17.,
+            if hot {
+                INK
+            } else if ready {
+                GOLD
+            } else {
+                SOFT
+            },
+        );
+    }
+
+    fn alerts(&self, ui: &Ui) {
+        let g = &self.g;
+        let u = &g.units[0];
+        if u.hp <= 0. {
+            return;
         }
         let fountain = u.pos.distance(sim::fountain(1)) <= sim::FOUNTAIN_BURN_RADIUS;
         let lock = g.structure_lock();
-        if u.hp <= 0. {
-            let hits = &g.inner.hits;
-            let mut sources: Vec<(&str, f32)> = vec![];
-            for hit in hits {
-                if let Some(entry) = sources.iter_mut().find(|e| e.0 == hit.source) {
-                    entry.1 += hit.amount;
-                } else {
-                    sources.push((hit.source, hit.amount));
-                }
-            }
-            sources.sort_by(|a, b| b.1.total_cmp(&a.1));
-            let last = hits.last().map_or("Unknown", |h| h.source);
-            let h = 153. + sources.len().min(4) as f32 * 29.;
-            panel(Rect::new(464., 220., 512., h), INK, GOLD);
-            // buyback offer under the recap
-            let cost = g.buyback_cost(0);
-            let wait = g.buyback_cooldown(0);
-            let ready = g.can_buyback(0);
-            panel(
-                Rect::new(544., 232. + h, 352., 36.),
-                INK,
-                if ready { GOLD } else { SOFT },
-            );
-            ui.mid(
-                &if wait > 0. {
-                    format!("Buyback ready in {:.0}s", wait.ceil())
-                } else if ready {
-                    format!("Buy back now   [Y]   {cost} gold")
-                } else {
-                    format!("Buyback costs {cost} gold")
-                },
-                720.,
-                256. + h,
-                17.,
-                if ready { GOLD } else { SOFT },
-            );
-            ui.mid(
-                &format!("Respawning in {:.0}s", u.respawn.ceil()),
-                720.,
-                260.,
-                29.,
-                GOLD,
-            );
-            ui.mid(
-                &format!("Final hit: {last}    •    Last 8 seconds"),
-                720.,
-                293.,
-                18.,
-                LIGHT,
-            );
-            for (i, (name, dmg)) in sources.iter().take(4).enumerate() {
-                let y = 329. + i as f32 * 29.;
-                ui.text(name, 490., y, 18., LIGHT);
-                bar(
-                    Rect::new(654., y - 12., 208., 9.),
-                    dmg / sources[0].1,
-                    TEAM[1],
-                );
-                ui.mid(&format!("{dmg:.0}"), 918., y, 18., LIGHT);
-            }
-            ui.fit(
-                match last {
-                    "Tower" | "Core" => "Let creeps draw fire before you move in.",
-                    "Fountain" => "Stay out of the inner ring at the enemy fountain.",
-                    "Melee creeps" | "Ranged creeps" => {
-                        "Wait for your wave before crossing the river."
-                    }
-                    _ => "Use E to escape, then H to walk home and heal.",
-                },
-                720.,
-                220. + h - 21.,
-                18.,
-                SOFT,
-                483.,
-            );
-        } else if fountain || lock.is_some() || u.hp / u.max_hp < 0.3 {
+        if fountain || lock.is_some() || u.hp / u.max_hp < 0.3 {
             let warning = if fountain {
                 "Enemy fountain    •    Leave the red zone"
             } else if let Some(i) = lock {
@@ -347,815 +686,131 @@ impl Match {
             } else {
                 "Low health    •    H to walk home"
             };
-            panel(Rect::new(495., 670., 450., 48.), INK, TEAM[1]);
-            ui.mid(warning, 720., 701., 21., LIGHT);
-            draw_rectangle_lines(
-                0.,
-                0.,
-                1440.,
-                900.,
-                15.,
-                TEAM[1].with_alpha(0.42 + 0.18 * (g.time * 6.).sin()),
-            );
+            panel(Rect::new(495., 690., 450., 44.), INK, TEAM[1]);
+            ui.mid(warning, 720., 719., 20., LIGHT);
+            draw_rectangle_lines(0., 0., 1440., 900., 14., TEAM[1].with_alpha(0.38 + 0.16 * (g.time * 6.).sin()));
         } else if self.until > g.time || g.time < 12. {
-            panel(Rect::new(334., 126., 640., 46.), INK, SOFT);
+            // Under the top bar, clear of plates; under the shop while it is open.
+            let r = if self.shop {
+                let s = store();
+                Rect::new(s.center().x - 300., s.bottom() + 10., 600., 38.)
+            } else {
+                Rect::new(420., if self.follow { 62. } else { 122. }, 600., 38.)
+            };
+            panel(r, INK.with_alpha(0.86), SOFT);
             ui.fit(
                 if self.until > g.time {
                     &self.msg
                 } else {
                     "Wait for your wave    •    Stay behind it    •    H to walk home"
                 },
-                654.,
-                156.,
-                20.,
+                r.center().x,
+                r.y + 26.,
+                18.,
                 LIGHT,
-                622.,
+                584.,
             );
         }
     }
-    pub fn scores(&self, ui: &Ui) {
-        panel(Rect::new(353., 123., 734., 627.), INK, GOLD);
-        ui.title("Battle report", 720., 179., 35., GOLD);
-        for (j, s) in ["Hero", "Level", "Kills", "Deaths", "CS", "Gold"]
-            .iter()
-            .enumerate()
-        {
-            ui.mid(s, [491., 636., 729., 812., 917., 1006.][j], 222., 18., SOFT);
+
+    /// Both teams: hero, level, K / D / A, LH / DN, gold and items.
+    fn table(&self, ui: &Ui, top: f32) {
+        let g = &self.g;
+        let cols = [("Lv", 676.), ("K / D / A", 760.), ("LH / DN", 862.), ("Gold", 948.), ("Items", 1090.)];
+        for (s, x) in cols {
+            ui.mid(s, x, top, 15., SOFT);
         }
-        for (i, u) in self.g.units.iter().take(10).enumerate() {
-            let y = 271. + i as f32 * 47. + if i >= 5 { 16. } else { 0. };
-            if let Kind::Hero(h) = u.kind {
-                ui.text(
-                    &format!("{}{}", HEROES[h], if i == 0 { "   (you)" } else { "" }),
-                    389.,
-                    y,
-                    21.,
-                    TEAM[u.team],
-                );
-                for (j, v) in [u.level, u.kills, u.deaths, u.cs, u.gold]
-                    .iter()
-                    .enumerate()
-                {
-                    ui.mid(
-                        &v.to_string(),
-                        [636., 729., 812., 917., 1006.][j],
-                        y,
-                        20.,
-                        LIGHT,
-                    );
+        for team in 0..2 {
+            let y0 = top + 18. + team as f32 * 262.;
+            let ids = roster(g, team);
+            let kills: usize = ids.iter().map(|&i| g.units[i].kills).sum();
+            draw_rectangle(366., y0, 708., 26., TEAM[team].with_alpha(0.16));
+            ui.text(["Dawn", "Dusk"][team], 378., y0 + 19., 17., TEAM[team]);
+            ui.text(&format!("{kills} kills"), 470., y0 + 19., 14., SOFT);
+            for (k, &i) in ids.iter().enumerate() {
+                let u = &g.units[i];
+                let ex = &g.inner.ex[i];
+                let y = y0 + 30. + k as f32 * 46.;
+                if i == 0 {
+                    draw_rectangle(366., y, 708., 44., GOLD.with_alpha(0.08));
+                }
+                let Some(h) = g.hero_of(i) else { continue };
+                bust_frame(h, Rect::new(372., y + 3., 38., 38.), TEAM[team], u.hp <= 0.);
+                ui.text(HEROES[h], 422., y + 21., 18., if i == 0 { GOLD } else { LIGHT });
+                ui.text(sim::ROLES[h], 422., y + 38., 12., SOFT);
+                if u.hp <= 0. {
+                    ui.text(&format!("{:.0}s", u.respawn.ceil()), 560., y + 28., 15., TEAM[1]);
+                }
+                ui.mid(&u.level.to_string(), 676., y + 28., 18., LIGHT);
+                ui.mid(&format!("{} / {} / {}", u.kills, u.deaths, ex.assists), 760., y + 28., 18., LIGHT);
+                ui.mid(&format!("{} / {}", u.cs, ex.denies), 862., y + 28., 18., LIGHT);
+                ui.mid(&u.gold.to_string(), 948., y + 28., 18., GOLD);
+                for (n, item) in inventory(u).into_iter().enumerate() {
+                    icons::item(item, Rect::new(996. + n as f32 * 32., y + 8., 28., 28.), 1.);
                 }
             }
         }
     }
+
+    pub fn scores(&self, ui: &Ui) {
+        panel(Rect::new(352., 96., 736., 640.), INK, GOLD);
+        ui.title("Battle report", 720., 140., 32., GOLD);
+        ui.mid(&clock(self.g.time), 720., 164., 16., SOFT);
+        self.table(ui, 190.);
+    }
+
     pub fn overlay(&self, ui: &Ui) -> usize {
-        draw_rectangle(0., 0., 1440., 900., BLACK.with_alpha(0.58));
-        panel(Rect::new(354., 112., 732., 665.), INK, GOLD);
-        let done = self.g.winner.is_some();
-        ui.title(
-            match self.g.winner {
-                Some(0) => "Victory",
-                Some(_) => "Defeat",
-                None => "Paused",
-            },
-            720.,
-            206.,
-            55.,
-            GOLD,
-        );
-        if done {
-            let u = &self.g.units[0];
+        draw_rectangle(0., 0., 1440., 900., BLACK.with_alpha(0.62));
+        if self.g.winner.is_some() {
+            let won = self.g.winner == Some(self.g.units[0].team);
+            panel(Rect::new(352., 40., 736., 820.), INK, GOLD);
+            ui.title(if won { "Victory" } else { "Defeat" }, 720., 110., 58., if won { GOLD } else { TEAM[1] });
             ui.mid(
-                &format!(
-                    "{}   •   {} to {}",
-                    clock(self.g.time),
-                    self.g.score[0],
-                    self.g.score[1]
-                ),
+                &format!("{}   •   Dawn {}  –  {} Dusk", clock(self.g.time), self.g.score[0], self.g.score[1]),
                 720.,
-                281.,
-                28.,
+                146.,
+                21.,
                 LIGHT,
             );
-            portrait(self.hero, vec2(720., 388.), 1.45);
-            ui.mid(
-                &format!(
-                    "{}   /   Level {}   /   {} kills   /   {} deaths   /   {} CS",
-                    HEROES[self.hero], u.level, u.kills, u.deaths, u.cs
-                ),
-                720.,
-                517.,
-                23.,
-                LIGHT,
-            );
-        } else {
-            for (j, (k, v)) in [
-                ("Click or right-click", "Move or focus an enemy"),
-                ("A   /   S   /   D", "Attack-move to cursor   /   Stop   /   Hold"),
-                ("Q W E R", "Cast toward cursor   •   Ctrl + key to learn"),
-                ("B  /  H  /  Tab", "Shop  /  Walk home  /  Hold for scores"),
-                ("Arrows   /   Space", "Pan camera   /   Follow hero"),
-                ("Shift + drag", "Move the camera freely"),
-                ("Minimap", "Click to look, right-click to move"),
-                ("Scroll   /   Option", "Zoom   /   Show attack range"),
-                ("M  /  F  /  Esc", "Audio  /  Fullscreen  /  Resume"),
-            ]
-            .iter()
-            .enumerate()
-            {
-                let y = 250. + 35. * j as f32;
-                ui.text(k, 415., y, 20., GOLD);
-                ui.text(v, 632., y, 20., LIGHT);
+            self.table(ui, 186.);
+            if ui.button(Rect::new(450., 778., 256., 58.), "Rematch", true) {
+                return 2;
             }
-            if ui.button(Rect::new(450., 573., 540., 62.), "Resume", true) {
-                return 1;
+            if ui.button(Rect::new(725., 778., 265., 58.), "Choose hero", false) {
+                return 3;
             }
+            return 0;
         }
-        if ui.button(Rect::new(450., 660., 256., 58.), "Rematch", done) {
+        panel(Rect::new(354., 112., 732., 665.), INK, GOLD);
+        ui.title("Paused", 720., 196., 55., GOLD);
+        for (j, (k, v)) in [
+            ("Click or right-click", "Move or focus an enemy"),
+            ("A   /   S   /   D", "Attack-move to cursor   /   Stop   /   Hold position"),
+            ("Q W E R", "Cast toward cursor   •   Ctrl + key to learn"),
+            ("B  /  H  /  Tab", "Shop  /  Walk home  /  Hold for scores"),
+            ("Y", "Buy back while dead   •   Or click the recap's button"),
+            ("Arrows   /   Space", "Pan camera   /   Follow hero"),
+            ("Shift + drag", "Move the camera freely"),
+            ("Minimap", "Click to look, right-click to move"),
+            ("Scroll   /   Option", "Zoom   /   Show attack range"),
+            ("M  /  F  /  Esc", "Audio  /  Fullscreen  /  Resume"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let y = 246. + 31. * j as f32;
+            ui.text(k, 415., y, 19., GOLD);
+            ui.text(v, 632., y, 19., LIGHT);
+        }
+        if ui.button(Rect::new(450., 573., 540., 62.), "Resume", true) {
+            return 1;
+        }
+        if ui.button(Rect::new(450., 660., 256., 58.), "Rematch", false) {
             return 2;
         }
         if ui.button(Rect::new(725., 660., 265., 58.), "Choose hero", false) {
             return 3;
         }
         0
-    }
-}
-
-// ---------------------------------------------------------------- spell visuals
-
-const STUN_C: Color = color_u8!(255, 222, 96, 255);
-const ROOT_C: Color = color_u8!(122, 204, 92, 255);
-const SILENCE_C: Color = color_u8!(194, 126, 255, 255);
-const SLOW_C: Color = color_u8!(150, 186, 255, 255);
-const POISON_C: Color = color_u8!(150, 232, 96, 255);
-const FIRE_C: Color = color_u8!(255, 132, 48, 255);
-const EMBER_C: Color = color_u8!(255, 214, 120, 255);
-const BLOOD_C: Color = color_u8!(236, 58, 58, 255);
-const STONE_C: Color = color_u8!(178, 142, 104, 255);
-const FROST_C: Color = color_u8!(176, 228, 255, 255);
-const SOUL_C: Color = color_u8!(112, 236, 204, 255);
-const SMOKE_C: Color = color_u8!(96, 84, 120, 255);
-
-/// Stable pseudo-random number in 0..1 for decoration `k`.
-fn noise(k: usize) -> f32 {
-    ((k as f32 * 12.9898 + 4.1).sin() * 43_758.547)
-        .fract()
-        .abs()
-}
-
-fn line(a: Vec2, b: Vec2, w: f32, c: Color) {
-    draw_line(a.x, a.y, b.x, b.y, w, c);
-}
-
-/// Arc of a circle around `p` from angle `from`, sweeping `sweep` radians.
-fn arc(p: Vec2, r: f32, from: f32, sweep: f32, w: f32, c: Color) {
-    let n = ((sweep.abs() * r / 12.).ceil() as usize).clamp(3, 64);
-    for k in 0..n {
-        let a = from + sweep * k as f32 / n as f32;
-        let b = from + sweep * (k + 1) as f32 / n as f32;
-        line(
-            p + Vec2::from_angle(a) * r,
-            p + Vec2::from_angle(b) * r,
-            w,
-            c,
-        );
-    }
-}
-
-fn flame(p: Vec2, h: f32, t: f32, alpha: f32) {
-    let flick = 0.8 + 0.2 * (t * 13.).sin();
-    let h = h * flick;
-    for (c, k) in [(FIRE_C, 1.), (EMBER_C, 0.6), (WHITE, 0.25)] {
-        let w = h * 0.36 * k;
-        draw_triangle(
-            p + vec2(-w, 0.),
-            p + vec2(w, 0.),
-            p + vec2((t * 7.).sin() * 3., -h * k),
-            c.with_alpha(alpha * 0.85),
-        );
-        draw_circle(p.x, p.y, w, c.with_alpha(alpha * 0.85));
-    }
-}
-
-fn star(p: Vec2, r: f32, c: Color) {
-    for k in 0..4 {
-        let a = Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_4 * 2.);
-        draw_triangle(p + a * r, p + a.perp() * r * 0.3, p - a.perp() * r * 0.3, c);
-    }
-}
-
-/// Quick visual for a spell `Fx` of kind 7 or above (see `contract::Fx`).
-pub fn spell_fx(e: &Fx, time: f32) {
-    let t = (1. - e.life / e.duration).clamp(0., 1.);
-    let fade = 1. - t;
-    let (to, r) = (e.to, e.radius);
-    match e.kind {
-        7 => {
-            for k in 0..5 {
-                let a = time * 5. + k as f32 * 1.257;
-                star(
-                    to - vec2(0., 60.) + Vec2::from_angle(a) * vec2(30., 10.),
-                    7.,
-                    STUN_C.with_alpha(fade),
-                );
-            }
-        }
-        8 => {
-            for k in 0..9 {
-                let a = k as f32 * 0.698;
-                let base = to + Vec2::from_angle(a) * r * 0.8;
-                let tip = base + vec2(0., -28. * (0.4 + t)) + Vec2::from_angle(a) * 6.;
-                line(base, tip, 4., ROOT_C.with_alpha(fade));
-                draw_circle(tip.x, tip.y, 3., ROOT_C.with_alpha(fade));
-            }
-        }
-        9 => {
-            let p = to - vec2(0., 80.);
-            draw_circle_lines(p.x, p.y, 16. + 10. * t, 3., SILENCE_C.with_alpha(fade));
-            line(
-                p + vec2(-11., -11.),
-                p + vec2(11., 11.),
-                3.,
-                SILENCE_C.with_alpha(fade),
-            );
-            arc(
-                to,
-                42. + 20. * t,
-                time * 3.,
-                4.5,
-                3.,
-                SILENCE_C.with_alpha(fade * 0.7),
-            );
-        }
-        10 => {
-            let rr = r * (0.35 + 0.65 * t.sqrt());
-            draw_circle(to.x, to.y, rr, FIRE_C.with_alpha(0.32 * fade));
-            draw_circle(to.x, to.y, rr * 0.6, EMBER_C.with_alpha(0.35 * fade));
-            draw_circle_lines(to.x, to.y, rr, 5., FIRE_C.with_alpha(fade));
-            for k in 0..12 {
-                let a = k as f32 * 0.5236 + noise(k);
-                let p = to + Vec2::from_angle(a) * rr * (0.5 + 0.5 * noise(k + 9));
-                draw_circle(p.x, p.y - 30. * t, 6. * fade, EMBER_C.with_alpha(fade));
-            }
-        }
-        11 => {
-            draw_circle(
-                to.x,
-                to.y,
-                r * (0.5 + 0.5 * t),
-                ROOT_C.with_alpha(0.12 * fade),
-            );
-            draw_circle_lines(to.x, to.y, r * (0.5 + 0.5 * t), 3., ROOT_C.with_alpha(fade));
-            for k in 0..14 {
-                let a = k as f32 * 0.449 + t;
-                let p = to + Vec2::from_angle(a) * r * (0.2 + 0.75 * noise(k)) - vec2(0., 50. * t);
-                draw_ellipse(p.x, p.y, 7., 3.5, a, ROOT_C.with_alpha(fade));
-            }
-        }
-        12 => {
-            draw_rectangle(
-                to.x - 22.,
-                to.y - 160. * fade,
-                44.,
-                160. * fade,
-                ROOT_C.with_alpha(0.22 * fade),
-            );
-            draw_circle_lines(to.x, to.y, 30. + 40. * t, 4., ROOT_C.with_alpha(fade));
-            for k in 0..8 {
-                let a = k as f32 * 0.785;
-                let p = to + Vec2::from_angle(a) * (20. + 50. * t);
-                draw_ellipse(p.x, p.y, 8., 4., a, ROOT_C.with_alpha(fade));
-            }
-        }
-        13 => {
-            let dir = (to - e.from).normalize_or(Vec2::X);
-            let reach = r * (0.3 + 0.7 * t);
-            for k in 0..10 {
-                let a0 = -0.5236 + 1.0472 * k as f32 / 10.;
-                let a1 = -0.5236 + 1.0472 * (k + 1) as f32 / 10.;
-                draw_triangle(
-                    e.from,
-                    e.from + dir.rotate(Vec2::from_angle(a0)) * reach,
-                    e.from + dir.rotate(Vec2::from_angle(a1)) * reach,
-                    EMBER_C.with_alpha(0.22 * fade),
-                );
-            }
-            for k in 0..9 {
-                let a = -0.5 + noise(k);
-                let p =
-                    e.from + dir.rotate(Vec2::from_angle(a)) * reach * (0.6 + 0.4 * noise(k + 3));
-                draw_circle(p.x, p.y, 5., LIGHT.with_alpha(fade));
-            }
-        }
-        14 => {
-            for k in 0..9 {
-                let a = k as f32 * 0.698 + noise(k);
-                let p = to + Vec2::from_angle(a) * (r * 0.4 + 40. * t) - vec2(0., 30. + 30. * t);
-                draw_circle(p.x, p.y, 16. + 14. * t, SMOKE_C.with_alpha(0.45 * fade));
-            }
-        }
-        15 => {
-            if r <= 0. {
-                let p = to - vec2(0., 95.);
-                draw_circle_lines(p.x, p.y, 26. - 10. * t, 3., BLOOD_C.with_alpha(fade));
-            } else {
-                let rr = r * (0.3 + 0.7 * t);
-                draw_circle(to.x, to.y, rr, BLOOD_C.with_alpha(0.25 * fade));
-                draw_circle_lines(to.x, to.y, rr, 6., BLOOD_C.with_alpha(fade));
-                for k in 0..8 {
-                    let a = Vec2::from_angle(k as f32 * 0.785);
-                    line(
-                        to + a * rr * 0.4,
-                        to + a * rr * 1.1,
-                        4.,
-                        BLOOD_C.with_alpha(fade),
-                    );
-                }
-            }
-        }
-        16 => {
-            // a delayed strike: the inner disc fills until it lands
-            draw_circle(to.x, to.y, r * t, FIRE_C.with_alpha(0.16));
-            arc(
-                to,
-                r,
-                time * 1.5,
-                std::f32::consts::TAU,
-                3.,
-                FIRE_C.with_alpha(0.85),
-            );
-            for k in 0..4 {
-                let a = time * 1.5 + k as f32 * 1.5708;
-                line(
-                    to + Vec2::from_angle(a) * r * 0.82,
-                    to + Vec2::from_angle(a) * r * 1.08,
-                    4.,
-                    FIRE_C,
-                );
-            }
-        }
-        17 => {
-            for k in 0..8 {
-                let a = k as f32 * 0.785 + noise(k);
-                let p = to + Vec2::from_angle(a) * 28. * t - vec2(0., 40. - 30. * t);
-                draw_circle(p.x, p.y, 5. * fade + 1., POISON_C.with_alpha(fade));
-            }
-        }
-        18 => {
-            let rr = r * (0.3 + 0.7 * t);
-            draw_circle_lines(to.x, to.y, rr, 7. * fade + 1., STONE_C.with_alpha(fade));
-            draw_circle(to.x, to.y, rr, STONE_C.with_alpha(0.1 * fade));
-            for k in 0..10 {
-                let a = k as f32 * 0.628 + noise(k);
-                let p = to + Vec2::from_angle(a) * rr * (0.7 + 0.3 * noise(k + 5));
-                draw_poly(
-                    p.x,
-                    p.y - 16. * (t * (1. - t)) * 4.,
-                    5,
-                    6. + 4. * noise(k),
-                    a * 57.,
-                    STONE_C.with_alpha(fade),
-                );
-            }
-        }
-        19 => {
-            let n = 10;
-            for k in 0..n {
-                let f = k as f32 / n as f32;
-                let p = e.from.lerp(to, f) + vec2(0., (f * 12. + time * 9.).sin() * 10. - 40.);
-                draw_circle(
-                    p.x,
-                    p.y,
-                    7. * fade,
-                    SOUL_C.with_alpha(fade * (0.3 + 0.7 * f)),
-                );
-            }
-        }
-        20 => {
-            let rr = r * (0.4 + 0.6 * t);
-            draw_circle(to.x, to.y, rr, FROST_C.with_alpha(0.18 * fade));
-            draw_circle_lines(to.x, to.y, rr, 4., FROST_C.with_alpha(fade));
-            for k in 0..8 {
-                let p = to + Vec2::from_angle(k as f32 * 0.785) * rr * 0.7;
-                for j in 0..3 {
-                    let d = Vec2::from_angle(j as f32 * 1.047) * 9.;
-                    line(p - d, p + d, 2., FROST_C.with_alpha(fade));
-                }
-            }
-        }
-        21 => {
-            for k in 0..6 {
-                let f = k as f32 / 6.;
-                let p = e.from.lerp(to, f) - vec2(0., 40.);
-                draw_circle(
-                    p.x,
-                    p.y,
-                    16. * fade * (0.4 + 0.6 * f),
-                    LIGHT.with_alpha(0.25 * fade),
-                );
-            }
-            line(
-                e.from - vec2(0., 40.),
-                to - vec2(0., 40.),
-                4. * fade,
-                LIGHT.with_alpha(0.5 * fade),
-            );
-        }
-        _ => {
-            draw_circle_lines(
-                to.x,
-                to.y,
-                r.max(20.) * (0.5 + 0.5 * t),
-                3.,
-                LIGHT.with_alpha(fade),
-            );
-        }
-    }
-}
-
-impl Match {
-    /// Lasting spell areas, drawn on the ground under the units.
-    pub fn spell_ground(&self) {
-        let g = &self.g;
-        let time = g.time;
-        for (zi, z) in g.inner.zones.iter().enumerate() {
-            let fade = (z.left / 0.4).min(1.);
-            let p = z.pos;
-            let seed = zi * 31;
-            match z.kind {
-                10 if z.to.distance(z.pos) > 1. => {
-                    let n = (z.to.distance(z.pos) / 45.).ceil().max(1.) as usize;
-                    for k in 0..=n {
-                        let q = z.pos.lerp(z.to, k as f32 / n as f32);
-                        flame(q, 34., time + k as f32 * 0.7, fade);
-                    }
-                }
-                10 => {
-                    draw_circle(p.x, p.y, z.r, FIRE_C.with_alpha(0.13 * fade));
-                    draw_circle_lines(p.x, p.y, z.r, 3., FIRE_C.with_alpha(0.55 * fade));
-                    for k in 0..12 {
-                        let a = noise(seed + k) * std::f32::consts::TAU;
-                        let q = p + Vec2::from_angle(a) * z.r * noise(seed + k + 50).sqrt() * 0.9;
-                        flame(q, 30., time + k as f32, fade);
-                    }
-                }
-                11 => {
-                    draw_circle(p.x, p.y, z.r, ROOT_C.with_alpha(0.06 * fade));
-                    arc(
-                        p,
-                        z.r,
-                        time * 0.4,
-                        std::f32::consts::TAU,
-                        3.,
-                        ROOT_C.with_alpha(0.5 * fade),
-                    );
-                    for k in 0..10 {
-                        let a = time * 0.6 + k as f32 * 0.628;
-                        let q = p + Vec2::from_angle(a) * z.r * (0.55 + 0.4 * noise(k));
-                        draw_ellipse(q.x, q.y - 20., 9., 4., a, ROOT_C.with_alpha(0.8 * fade));
-                    }
-                }
-                19 => {
-                    draw_circle(p.x, p.y, z.r, SOUL_C.with_alpha(0.05 * fade));
-                    draw_circle_lines(p.x, p.y, z.r, 2., SOUL_C.with_alpha(0.4 * fade));
-                    for k in 0..7 {
-                        let a = time * (1. + 0.3 * noise(k)) + k as f32 * 0.898;
-                        let q = p + Vec2::from_angle(a) * z.r * (0.35 + 0.55 * noise(k + 7))
-                            - vec2(0., 45.);
-                        for j in 0..5 {
-                            let tail = q - Vec2::from_angle(a).perp() * j as f32 * 7.;
-                            draw_circle(
-                                tail.x,
-                                tail.y,
-                                8. - j as f32 * 1.4,
-                                SOUL_C.with_alpha(fade * (0.8 - j as f32 * 0.15)),
-                            );
-                        }
-                    }
-                }
-                20 => {
-                    draw_circle(p.x, p.y, z.r, FROST_C.with_alpha(0.13 * fade));
-                    draw_circle_lines(p.x, p.y, z.r, 3., FROST_C.with_alpha(0.6 * fade));
-                    for k in 0..10 {
-                        let a = noise(seed + k) * std::f32::consts::TAU;
-                        let q = p + Vec2::from_angle(a) * z.r * noise(seed + k + 20).sqrt() * 0.85;
-                        for j in 0..3 {
-                            let d = Vec2::from_angle(j as f32 * 1.047 + time * 0.5) * 8.;
-                            line(q - d, q + d, 2., FROST_C.with_alpha(0.8 * fade));
-                        }
-                    }
-                }
-                22 => {
-                    arc(
-                        p,
-                        z.r,
-                        time * 9.,
-                        std::f32::consts::TAU,
-                        2.,
-                        BLOOD_C.with_alpha(0.35 * fade),
-                    );
-                    for k in 0..3 {
-                        let a = time * 14. + k as f32 * 2.094;
-                        let d = Vec2::from_angle(a);
-                        line(
-                            p + d * 40. - vec2(0., 30.),
-                            p + d * z.r * 0.9 - vec2(0., 30.),
-                            6.,
-                            LIGHT.with_alpha(0.75 * fade),
-                        );
-                        arc(
-                            p - vec2(0., 30.),
-                            z.r * 0.8,
-                            a - 0.6,
-                            0.6,
-                            5.,
-                            BLOOD_C.with_alpha(0.6 * fade),
-                        );
-                    }
-                }
-                23 => {
-                    let c = ACC[0];
-                    draw_circle(p.x, p.y, z.r, c.with_alpha(0.06 * fade));
-                    arc(
-                        p,
-                        z.r,
-                        -time,
-                        std::f32::consts::TAU,
-                        3.,
-                        c.with_alpha(0.6 * fade),
-                    );
-                    for k in 0..16 {
-                        let a = noise(seed + k) * std::f32::consts::TAU;
-                        let q = p + Vec2::from_angle(a) * z.r * noise(seed + k + 40).sqrt() * 0.9;
-                        let f = (time * 2.4 + noise(k + 3)).fract();
-                        let top = q - vec2(-20. * (1. - f), 130. * (1. - f));
-                        line(top, top + vec2(-5., 24.), 3., LIGHT.with_alpha(fade * 0.9));
-                        if f > 0.85 {
-                            draw_circle_lines(
-                                q.x,
-                                q.y,
-                                6. + 30. * (f - 0.85),
-                                2.,
-                                c.with_alpha(fade),
-                            );
-                        }
-                    }
-                }
-                _ => {
-                    draw_circle_lines(p.x, p.y, z.r, 2., LIGHT.with_alpha(0.4 * fade));
-                }
-            }
-        }
-    }
-
-    /// Ability missiles in flight.
-    pub fn spell_missiles(&self) {
-        let g = &self.g;
-        for m in &g.inner.missiles {
-            let goal = m
-                .tgt
-                .and_then(|(j, id)| g.units.get(j).filter(|u| u.id == id).map(|u| u.pos))
-                .unwrap_or(m.to);
-            let dir = (goal - m.pos).normalize_or(Vec2::X);
-            let p = m.pos - vec2(0., 42.);
-            match m.kind {
-                18 => {
-                    for k in 1..5 {
-                        let q = p - dir * k as f32 * 14.;
-                        draw_circle(q.x, q.y + 4., 12. - k as f32 * 2., STONE_C.with_alpha(0.25));
-                    }
-                    draw_poly(
-                        p.x,
-                        p.y,
-                        7,
-                        19.,
-                        g.time * 400.,
-                        Color::from_rgba(98, 78, 60, 255),
-                    );
-                    draw_poly(p.x - 3., p.y - 3., 6, 14., g.time * 400., STONE_C);
-                }
-                19 => {
-                    for k in 0..8 {
-                        let q = p - dir * k as f32 * 11.
-                            + dir.perp() * (g.time * 20. + k as f32).sin() * 5.;
-                        draw_circle(
-                            q.x,
-                            q.y,
-                            10. - k as f32,
-                            SOUL_C.with_alpha(0.8 - k as f32 * 0.09),
-                        );
-                    }
-                    draw_circle(p.x, p.y, 5., WHITE);
-                }
-                _ => {
-                    for k in 0..7 {
-                        let q = p - dir * k as f32 * 12.;
-                        draw_circle(
-                            q.x,
-                            q.y,
-                            15. - k as f32 * 1.8,
-                            FIRE_C.with_alpha(0.75 - k as f32 * 0.1),
-                        );
-                    }
-                    draw_circle(p.x, p.y, 10., EMBER_C);
-                    draw_circle(p.x, p.y, 5., WHITE);
-                }
-            }
-        }
-    }
-
-    /// Status rings at a unit's feet (drawn before its body).
-    pub fn status_under(&self, i: usize) {
-        let g = &self.g;
-        let (v, ex) = (&g.units[i], &g.inner.ex[i]);
-        let p = v.pos;
-        let ring =
-            |c: Color, r: f32, w: f32| draw_ellipse_lines(p.x, p.y + 1., r, r * 0.42, 0., w, c);
-        if ex.shield > 0. {
-            ring(SKYBLUE, 44., 3.);
-        }
-        if ex.haste > 0. {
-            ring(GOLD, 40., 2.);
-        }
-        if ex.slow > 0. && ex.rage <= 0. {
-            ring(SLOW_C, 37., 2.);
-        }
-        if ex.armor_t > 0. {
-            ring(STONE_C, 48., 5.);
-        }
-        if ex.root > 0. {
-            for k in 0..8 {
-                let a = k as f32 * 0.785 + 0.2;
-                let base = p + Vec2::from_angle(a) * vec2(30., 13.);
-                line(base, base + vec2(a.cos() * 4., -22.), 4., ROOT_C);
-            }
-            ring(ROOT_C, 32., 3.);
-        }
-        if ex.rage > 0. {
-            let pulse = 0.5 + 0.3 * (g.time * 8.).sin();
-            draw_ellipse(
-                p.x,
-                p.y + 1.,
-                52.,
-                22.,
-                0.,
-                BLOOD_C.with_alpha(0.18 * pulse),
-            );
-            ring(BLOOD_C, 52., 4.);
-        } else if ex.frenzy > 0. {
-            ring(
-                BLOOD_C.with_alpha(0.6 + 0.3 * (g.time * 10.).sin()),
-                42.,
-                3.,
-            );
-        }
-    }
-
-    /// Status marks above a unit (drawn after its body).
-    pub fn status_over(&self, i: usize) {
-        let g = &self.g;
-        let (v, ex) = (&g.units[i], &g.inner.ex[i]);
-        let head = v.pos
-            - vec2(
-                0.,
-                if matches!(v.kind, Kind::Hero(_)) {
-                    118.
-                } else {
-                    60.
-                },
-            );
-        if ex.stun > 0. && ex.stun < 1e5 {
-            for k in 0..4 {
-                let a = g.time * 5. + k as f32 * 1.571;
-                star(head + Vec2::from_angle(a) * vec2(26., 8.), 6., STUN_C);
-            }
-        }
-        if ex.silence > 0. {
-            let q = head - vec2(0., 16.);
-            draw_circle_lines(q.x, q.y, 11., 3., SILENCE_C);
-            line(q + vec2(-8., -8.), q + vec2(8., 8.), 3., SILENCE_C);
-        }
-        if ex.mark > 0. {
-            let q = head - vec2(0., 30.);
-            let spin = g.time * 2.;
-            draw_circle_lines(q.x, q.y, 15., 3., BLOOD_C);
-            for k in 0..4 {
-                let d = Vec2::from_angle(spin + k as f32 * 1.571);
-                line(q + d * 8., q + d * 21., 3., BLOOD_C);
-            }
-            arc(
-                q,
-                24.,
-                -1.571,
-                std::f32::consts::TAU * (ex.mark / 3.).min(1.),
-                3.,
-                BLOOD_C.with_alpha(0.7),
-            );
-        }
-        if ex.venom > 0. {
-            let f = (g.time * 2.).fract();
-            let q = v.pos + vec2(18., -40. + 30. * f);
-            draw_circle(q.x, q.y, 4. * (1. - f) + 1., POISON_C);
-        }
-        if ex.dot > 0. {
-            for k in 0..3 {
-                let f = (g.time * 1.5 + k as f32 * 0.33).fract();
-                let q = v.pos + vec2(-16. + 16. * k as f32, -30. - 50. * f);
-                draw_circle(q.x, q.y, 4. * (1. - f) + 1., POISON_C.with_alpha(1. - f));
-            }
-        }
-        if ex.invis > 0. {
-            // only allies ever see this: a smoky veil around the body
-            for k in 0..6 {
-                let a = g.time * 1.4 + k as f32 * 1.047;
-                let q = v.pos - vec2(0., 50.) + Vec2::from_angle(a) * vec2(30., 40.);
-                draw_circle(q.x, q.y, 16., SMOKE_C.with_alpha(0.35));
-            }
-        }
-        if ex.channel > 0. {
-            let q = head - vec2(0., 22.);
-            draw_circle_lines(q.x, q.y, 18., 2., LIGHT.with_alpha(0.4));
-            arc(
-                q,
-                18.,
-                -1.571,
-                std::f32::consts::TAU * (ex.channel / 3.05).min(1.),
-                4.,
-                ACC[0],
-            );
-        }
-    }
-
-    /// Short status word shown in place of a hero's name tag.
-    pub fn status_word(&self, i: usize) -> Option<&'static str> {
-        let ex = &self.g.inner.ex[i];
-        if ex.stun > 0. && ex.knock_t <= 0. {
-            Some("STUNNED")
-        } else if ex.silence > 0. {
-            Some("SILENCED")
-        } else if ex.root > 0. {
-            Some("ROOTED")
-        } else if ex.channel > 0. {
-            Some("CHANNELLING")
-        } else {
-            None
-        }
-    }
-
-    /// The player's active effects as chips above the hero panel, and the
-    /// channel bar.
-    fn status_chips(&self, ui: &Ui) {
-        let g = &self.g;
-        let ex = &g.inner.ex[0];
-        if g.units[0].hp <= 0. {
-            return;
-        }
-        let mut chips: Vec<(String, Color)> = vec![];
-        let mut add = |on: bool, s: String, c: Color| {
-            if on {
-                chips.push((s, c));
-            }
-        };
-        add(ex.stun > 0., format!("Stunned {:.1}", ex.stun), STUN_C);
-        add(
-            ex.silence > 0.,
-            format!("Silenced {:.1}", ex.silence),
-            SILENCE_C,
-        );
-        add(ex.root > 0., format!("Rooted {:.1}", ex.root), ROOT_C);
-        add(
-            ex.slow > 0. && ex.rage <= 0.,
-            format!("Slowed {:.0}%", ex.slow_pct * 100.),
-            SLOW_C,
-        );
-        add(ex.dot > 0., format!("Poisoned {:.1}", ex.dot), POISON_C);
-        add(ex.mark > 0., format!("Marked {:.1}", ex.mark), BLOOD_C);
-        add(ex.shield > 0., format!("Shield {:.0}", ex.shield), SKYBLUE);
-        add(ex.haste > 0., format!("Haste {:.1}", ex.haste), GOLD);
-        add(ex.armor_t > 0., format!("Armour +{:.0}", ex.armor), STONE_C);
-        add(ex.invis > 0., format!("Hidden {:.1}", ex.invis), SILENCE_C);
-        add(ex.venom > 0., format!("Venom {:.1}", ex.venom), POISON_C);
-        add(ex.frenzy > 0., format!("Frenzy {:.1}", ex.frenzy), BLOOD_C);
-        add(ex.rage > 0., format!("Red Tempest {:.1}", ex.rage), BLOOD_C);
-        add(ex.spin > 0., format!("Whirlwind {:.1}", ex.spin), LIGHT);
-        for (k, (s, c)) in chips.iter().take(8).enumerate() {
-            let r = Rect::new(
-                246. + (k % 4) as f32 * 109.,
-                744. - (k / 4) as f32 * 32.,
-                104.,
-                27.,
-            );
-            panel(r, INK, c.with_alpha(0.8));
-            ui.fit(s, r.center().x, r.y + 19., 15., *c, 98.);
-        }
-        if ex.channel > 0. {
-            let name = SPELLS[self.hero][ex.channel_slot.min(3)].0;
-            panel(Rect::new(580., 622., 280., 40.), INK, ACC[self.hero]);
-            ui.mid(&format!("Channelling {name}"), 720., 640., 16., LIGHT);
-            bar(
-                Rect::new(596., 648., 248., 6.),
-                ex.channel / 3.05,
-                ACC[self.hero],
-            );
-        }
     }
 }
