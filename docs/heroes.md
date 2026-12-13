@@ -272,8 +272,10 @@ draws them (see `contract::Fx`).
   + 0.7 ATK to every enemy in it.
 - **W Sidestep** (50 / 13 s) – dash 300/350/400/450 toward the cursor, shedding slows.
 - **E Whetted Edge** (passive) – every enemy creep he kills whets the glaive one notch, every enemy
-  hero he kills or helps kill five. Each notch adds 0.7/0.95/1.2/1.4 attack damage. Dying dulls a
-  quarter of the notches. Notches only count once the passive is learned (bots take it first).
+  hero he kills or helps kill five, up to 150. Each notch adds 0.7/0.95/1.2/1.4 attack damage.
+  Dying dulls a quarter of the notches. Notches only count once the passive is learned (bots take
+  it first). Bots end matches with 25–150 notches; the cap stops a farming player's glaive at
+  +105/143/180/210.
 - **R Unbound Edge** (100 / 50 s) – for 8 s: +40% attack speed, and his attacks cleave: 50/65/80%
   of their damage to the other enemies within 225 of the target.
 - **Identity:** the hard carry. Weak early (low base damage, no disable), he grows with every last
@@ -352,29 +354,29 @@ Seeded bot-vs-bot matches (`cargo test --release balance_roster -- --nocapture`;
 `ECLIPSE_ROSTER=800` for more). With fourteen heroes each one plays in about ten matches of
 fourteen. 800 matches: all decided, Dawn 388 / Dusk 412, length 637–1594 s (average 993 s, about
 17 minutes; p10 804 s, p90 1206 s). Towers have 3600 / 4600 HP (outer / inner) and cores 8000.
-The Gloamwell rises 7.8 times a match; Dawn claims it 3.75 times and Dusk 3.83, 2.9 claims a
-match are fought over, and both sides claim it in 95% of matches. Bots use the Charm 19.6, the
+The Gloamwell rises 7.8 times a match; Dawn claims it 3.76 times and Dusk 3.81, 2.9 claims a
+match are fought over, and both sides claim it in 95% of matches. Bots use the Charm 19.5, the
 Shard 6.3 and the Lantern 3.8 times a match.
 
 | Hero | Matches | Win % | Damage / match | Kills / match | Deaths / match | Casts / match | Charm / Shard / Lantern held % |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Veyra | 576 | 48.4 | 85252 | 5.0 | 4.2 | 84 | 72 / 0 / 9 |
-| Mordren | 555 | 57.5 | 50618 | 5.6 | 4.2 | 74 | 53 / 0 / 12 |
-| Aethra | 569 | 48.5 | 72372 | 4.2 | 5.1 | 107 | 68 / 0 / 14 |
-| Grothak | 550 | 52.7 | 35525 | 3.2 | 5.2 | 68 | 44 / 24 / 0 |
-| Sable | 586 | 54.1 | 42341 | 9.0 | 3.1 | 52 | 77 / 20 / 0 |
-| Pyra | 582 | 47.1 | 92753 | 4.2 | 5.2 | 100 | 70 / 0 / 8 |
-| Thorne | 570 | 46.0 | 27045 | 3.2 | 4.9 | 62 | 44 / 0 / 18 |
-| Grimjaw | 560 | 51.1 | 59051 | 5.6 | 3.2 | 56 | 68 / 22 / 0 |
-| Morwen | 572 | 48.1 | 49258 | 3.6 | 5.4 | 86 | 50 / 1 / 12 |
-| Brannoc | 582 | 44.2 | 59131 | 3.4 | 4.5 | 73 | 48 / 1 / 8 |
-| Kessa | 575 | 53.0 | 56810 | 5.1 | 4.2 | 87 | 48 / 34 / 0 |
-| Haldor | 538 | 48.1 | 64910 | 5.5 | 3.8 | 52 | 69 / 0 / 11 |
-| Yselle | 580 | 49.1 | 51123 | 2.6 | 5.6 | 83 | 47 / 1 / 8 |
-| Wenna | 605 | 52.2 | 42562 | 2.2 | 3.9 | 76 | 38 / 0 / 22 |
+| Veyra | 576 | 48.1 | 85094 | 5.0 | 4.2 | 84 | 72 / 0 / 9 |
+| Mordren | 555 | 57.7 | 50507 | 5.6 | 4.2 | 74 | 53 / 0 / 12 |
+| Aethra | 569 | 48.7 | 72362 | 4.2 | 5.1 | 107 | 69 / 0 / 14 |
+| Grothak | 550 | 52.5 | 35493 | 3.2 | 5.2 | 68 | 44 / 24 / 0 |
+| Sable | 586 | 54.1 | 42247 | 9.0 | 3.1 | 52 | 77 / 20 / 0 |
+| Pyra | 582 | 47.3 | 92602 | 4.2 | 5.2 | 100 | 70 / 0 / 8 |
+| Thorne | 570 | 45.8 | 27021 | 3.2 | 4.8 | 62 | 44 / 0 / 18 |
+| Grimjaw | 560 | 50.9 | 58985 | 5.6 | 3.2 | 56 | 68 / 22 / 0 |
+| Morwen | 572 | 48.1 | 49169 | 3.6 | 5.4 | 86 | 50 / 1 / 12 |
+| Brannoc | 582 | 44.5 | 59048 | 3.4 | 4.6 | 73 | 48 / 1 / 8 |
+| Kessa | 575 | 53.2 | 56714 | 5.1 | 4.1 | 87 | 48 / 34 / 0 |
+| Haldor | 538 | 48.1 | 64774 | 5.5 | 3.8 | 52 | 69 / 0 / 11 |
+| Yselle | 580 | 49.1 | 51069 | 2.6 | 5.6 | 82 | 47 / 1 / 9 |
+| Wenna | 605 | 52.1 | 42485 | 2.2 | 3.9 | 76 | 38 / 0 / 22 |
 
-Over 800 matches the spread is 44.2 (Brannoc) to 57.5% (Mordren); the default 400-match run has
-Kessa 51.7, Haldor 49.8, Yselle 47.7 and Wenna 54.0, every hero within 44.9–60.1% and Dawn at 47%.
+Over 800 matches the spread is 44.5 (Brannoc) to 57.7% (Mordren); the default 400-match run has
+Kessa 52.1, Haldor 50.2, Yselle 47.3 and Wenna 53.7, every hero within 45.2–60.1% and Dawn at 47%.
 The last ten-hero table (800 matches) ran from 44.8 (Aethra) to 56.5% (Sable).
 
 The four newest heroes took seven tuning passes of 400–560 matches. Bots last-hit little (8–50
@@ -384,7 +386,8 @@ quarter of them rather than a third. Yselle and Wenna came in too fragile and ga
 little of both. A win-rate table by ally and enemy then showed Kessa crushing the ranged casters
 (Pyra, Morwen and Brannoc won 38–40% against her) and lifting Sable to 68% when the two shared a
 team, which put Sable at 62.9–64.5% overall; a shorter Shrike Cry silence and a softer Skyfall
-brought Kessa to 53% and Sable back to 54%.
+brought Kessa to 53% and Sable back to 54%. Last, the glaive stopped at 150 notches, the top of
+what bots reach, so the cap moved every win rate by under half a point.
 
 Damage counts everything (creeps and structures too), so casters with area farming spells lead
 it. At 400 matches one hero's win rate carries about ±3% noise (each plays about 285 of them);

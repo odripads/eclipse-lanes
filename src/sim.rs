@@ -289,7 +289,7 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 14] = [
         ),
         (
             "Whetted Edge",
-            "Passive: each kill whets the glaive for lasting attack damage",
+            "Passive: kills whet the glaive, up to 150 notches of attack damage",
             0.,
             0.,
         ),
@@ -428,11 +428,13 @@ pub const SKYFALL_TIME: f32 = 1.;
 pub const SKYFALL_RANGE: f32 = 1600.;
 pub const SKYFALL_RADIUS: f32 = 260.;
 /// Whetted Edge: notches per creep and per hero takedown, attack damage per
-/// notch at each rank, and the share of the notches a death keeps.
+/// notch at each rank, the share of the notches a death keeps, and the most the
+/// glaive holds (bots end matches with 25-150; a farming player would not stop).
 pub const EDGE_CREEP: f32 = 1.;
 pub const EDGE_HERO: f32 = 5.;
 pub const EDGE_PER_NOTCH: [f32; 4] = [0.7, 0.95, 1.2, 1.4];
 pub const EDGE_KEPT: f32 = 0.75;
+pub const EDGE_MAX: f32 = 150.;
 /// Unbound Edge: how far around the target an attack cleaves.
 pub const CLEAVE_RADIUS: f32 = 225.;
 /// Glass walls: length of Glass Wall, half thickness of every wall, and the
@@ -1714,7 +1716,8 @@ impl Game {
     /// Whetted Edge: hero `i` whets its glaive by `n` notches (if it has learned it).
     fn whet(&mut self, i: usize, n: f32) {
         if i < 10 && self.hero_kind(i).is_some_and(|h| is_passive(h, 2)) && self.inner.ex[i].ranks[2] > 0 {
-            self.inner.ex[i].edge += n;
+            let e = &mut self.inner.ex[i];
+            e.edge = (e.edge + n).min(EDGE_MAX);
         }
     }
 
@@ -6735,6 +6738,13 @@ mod tests {
         g.units[0].hp = 1.;
         g.damage(6, 0, 100., false);
         assert_eq!(g.inner.ex[0].edge, 30.);
+        // the glaive holds at most EDGE_MAX notches
+        let (mut g, e) = lab(11);
+        g.inner.ex[0].ranks[2] = 1;
+        g.inner.ex[0].edge = EDGE_MAX - 2.;
+        g.units[e].hp = 1.;
+        g.damage(0, e, 50., false);
+        assert_eq!(g.inner.ex[0].edge, EDGE_MAX);
     }
 
     #[test]
