@@ -180,7 +180,9 @@ func _load() -> void:
 	for team in 2:
 		for h in in_match:
 			names.append([Models.name_for(Defs.K_HERO, h, team), team])
-		for k in [Defs.K_MELEE, Defs.K_RANGED, Defs.K_TOWER, Defs.K_CORE, Defs.K_COURIER]:
+		# Watchlights too: their glow and additive halo compiled when the first ward was
+		# planted (a 388 ms frame at 2:20 in a seed-7 hitch run)
+		for k in [Defs.K_MELEE, Defs.K_RANGED, Defs.K_TOWER, Defs.K_CORE, Defs.K_COURIER, Defs.K_WARD]:
 			names.append([Models.name_for(k, -1, team), team])
 	names.append([Models.summon_name(6), 0])
 	names.append(["rubble", 0])
