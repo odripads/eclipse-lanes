@@ -483,8 +483,10 @@ func _canopy() -> void:
 		if not hulls.has(mesh):
 			var faces := mesh.get_faces()
 			var top := PackedVector3Array()
+			# the crown: a forged tree's mesh says where it starts (Forest.bake)
+			var from: float = mesh.get_meta("canopy_from", 2.0)
 			for f in range(0, faces.size(), 3):
-				if faces[f].y >= 2.0 and faces[f + 1].y >= 2.0 and faces[f + 2].y >= 2.0:
+				if faces[f].y >= from and faces[f + 1].y >= from and faces[f + 2].y >= from:
 					top.append_array([faces[f], faces[f + 1], faces[f + 2]])
 			var tm := TriangleMesh.new()
 			tm.create_from_faces(top)

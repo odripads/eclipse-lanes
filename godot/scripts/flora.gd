@@ -65,9 +65,10 @@ class CanopyFade:
 			var mm := mmi.multimesh
 			var xforms: Array = mmi.get_meta("xforms")
 			var box := mm.mesh.get_aabb()
-			var width := maxf(box.size.x, box.size.z) * 0.5
-			# the canopy (with a little trunk) spans the upper 80% of the tree
-			var lo := box.position.y + box.size.y * 0.2
+			# a forged tree's mesh knows its crown (Forest.bake); a procedural canopy (with a
+			# little trunk) spans the upper 80% of the tree
+			var width: float = mm.mesh.get_meta("canopy_radius", maxf(box.size.x, box.size.z) * 0.5)
+			var lo: float = mm.mesh.get_meta("canopy_from", box.position.y + box.size.y * 0.2)
 			var hi := box.end.y
 			for i in mm.instance_count:
 				var xform: Transform3D = xforms[i]

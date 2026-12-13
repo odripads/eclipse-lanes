@@ -10,8 +10,12 @@ uniform vec3 tint : source_color = vec3(1.0);
 // shrubs near the ground).
 uniform float sway_from = 1.2;
 uniform float canopy_from = 2.0;
-uniform bool textured = false;
-uniform sampler2D leaf_albedo : source_color, filter_linear_mipmap, repeat_enable;
+// Forged trees (Forest.bake) carry their own painted colour: they take less of the leafy
+// noise and hue shift, and a backlight in their own leaf colour.
+uniform float leafy = 1.0;
+uniform float hue_amount = 1.0;
+uniform float saturation = 1.0;
+uniform vec3 backlight_tint = vec3(0.25, 0.32, 0.1);
 
 varying float hue;
 #ifdef CANOPY_FADE
@@ -54,14 +58,16 @@ void fragment() {
 		}
 	}
 #endif
-	vec3 c = textured ? texture(leaf_albedo, UV).rgb : COLOR.rgb;
+	vec3 c = COLOR.rgb;
 	float leaf = texture(leaf_noise, lpos.xz * 0.35 + lpos.y * 0.21).r;
-	c *= mix(1.0, 0.78 + 0.45 * leaf, canopy);
+	c *= mix(1.0, 0.78 + 0.45 * leaf, canopy * leafy);
 	// per-tree hue variety: autumn-gold or deeper green
-	c = mix(c, c * vec3(1.25, 1.05, 0.6), clamp(hue - 0.75, 0.0, 1.0) * 2.0 * canopy);
-	c = mix(c, c * vec3(0.8, 0.95, 0.9), clamp(0.25 - hue, 0.0, 1.0) * 2.0 * canopy);
+	float shift = 2.0 * canopy * hue_amount;
+	c = mix(c, c * vec3(1.25, 1.05, 0.6), clamp(hue - 0.75, 0.0, 1.0) * shift);
+	c = mix(c, c * vec3(0.8, 0.95, 0.9), clamp(0.25 - hue, 0.0, 1.0) * shift);
+	c = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, saturation);
 	ALBEDO = c * tint;
 	ROUGHNESS = 0.85;
 	SPECULAR = 0.2;
-	BACKLIGHT = vec3(0.25, 0.32, 0.1) * canopy;
+	BACKLIGHT = backlight_tint * canopy;
 }
