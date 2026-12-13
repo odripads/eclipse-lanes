@@ -82,7 +82,7 @@ const E_STRIDE := 12
 const C_STRIDE := 8
 enum Cue { ATTACK_START, ATTACK_RELEASE, ATTACK_HIT, CAST, DEATH, BOUNTY, DENY, LEVEL_UP,
 	FIRST_BLOOD, MULTI_KILL, STREAK, TOWER_FALL, TOWER_UNDER_ATTACK, VICTORY, LEARN, RESPAWN,
-	SPELL_IMPACT, CAST_START }
+	SPELL_IMPACT, CAST_START, STREAK_BROKEN }
 # --- travelling spells (MISSILE_STRIDE): x, y, to x, to y, team, kind, hero, slot, speed, src
 const M_STRIDE := 10
 # --- lasting areas (ZONE_STRIDE): x, y, to x, to y, radius, team, kind, left, src, follow,

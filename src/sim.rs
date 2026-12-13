@@ -782,6 +782,11 @@ pub enum Cue {
         killer: usize,
         n: usize,
     },
+    /// Hero `victim` died on a streak of `n` (3 or more) kills, which is now over.
+    StreakBroken {
+        victim: usize,
+        n: usize,
+    },
     TowerFall {
         team: usize,
     },
@@ -3149,6 +3154,15 @@ impl Game {
                 ["Dawn", "Dusk"][vt]
             ));
         }
+        if streak >= 3 {
+            self.cue(
+                vp,
+                Cue::StreakBroken {
+                    victim: v,
+                    n: streak.min(10),
+                },
+            );
+        }
         for j in 0..10 {
             if Some(j) != credit
                 && self.units[j].team == et
@@ -5015,6 +5029,9 @@ mod tests {
         }));
         assert_eq!(g.units[0].gold, 70);
         assert_eq!(g.inner.ex[0].streak, 0);
+        assert!(cues(&g).contains(&Cue::StreakBroken { victim: 0, n: 4 }));
+        // a death off a streak, or on one under three kills, breaks nothing
+        assert!(!cues(&g).iter().any(|c| matches!(c, Cue::StreakBroken { victim, .. } if *victim != 0)));
         // towers: under attack (throttled), fall, victory
         let tower = tower_index(1, 0, 0);
         let before = g.inner.cue_seq;

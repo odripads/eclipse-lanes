@@ -53,6 +53,7 @@ fn cue_code(c: &Cue) -> (f32, f32, f32) {
         Cue::Respawn { unit } => (15., unit as f32, -1.),
         Cue::SpellImpact { src, slot } => (16., src as f32, slot as f32),
         Cue::CastStart { src, slot } => (17., src as f32, slot as f32),
+        Cue::StreakBroken { victim, n } => (18., victim as f32, n as f32),
     }
 }
 
