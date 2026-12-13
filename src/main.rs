@@ -12,8 +12,10 @@ mod smoke;
 mod sound;
 mod sprites;
 mod ui;
+use hud::Layer;
 use ui::{GOLD, *};
 const MAP: Rect = Rect::new(16., 675., 209., 209.);
+const FOLLOW: Rect = Rect::new(607., 73., 226., 42.);
 const BAG: Rect = Rect::new(1180., 776., 236., 46.);
 const PAUSE: Rect = Rect::new(1300., 15., 123., 45.);
 const KEYS: [KeyCode; 4] = [KeyCode::Q, KeyCode::W, KeyCode::E, KeyCode::R];
@@ -87,7 +89,10 @@ struct Match {
 }
 impl Match {
     fn new(hero: usize, practice: bool) -> Self {
-        let mut g = Game::with_seed(hero, (get_time() * 1_000_000.) as u64);
+        Self::with_seed(hero, practice, (get_time() * 1_000_000.) as u64)
+    }
+    fn with_seed(hero: usize, practice: bool, seed: u64) -> Self {
+        let mut g = Game::with_seed(hero, seed);
         g.inner.practice = practice;
         Self {
             g,
@@ -130,6 +135,13 @@ impl Match {
             dim.y,
         ))
     }
+    fn pointer_target(&self, layer: Layer, m: Vec2) -> Vec2 {
+        if layer == Layer::Minimap {
+            (m - MAP.point()) * SIZE / MAP.w
+        } else {
+            self.cam + (m - vec2(720., 450.)) * self.zoom
+        }
+    }
     fn tick(&mut self, dt: f32, ui: &Ui, a: &sound::Audio) {
         if self.g.winner.is_some() {
             self.closing(dt);
@@ -141,21 +153,19 @@ impl Match {
         if is_key_pressed(KeyCode::B) {
             self.shop = !self.shop;
         }
-        if left && BAG.contains(m) {
-            self.shop = !self.shop;
+        let scores = is_key_down(KeyCode::Tab);
+        let layer = self.pointer_layer(m, scores);
+        let on_map = layer == Layer::Minimap;
+        let target = self.pointer_target(layer, m);
+        let recenter = layer == Layer::Hud && left && FOLLOW.contains(m) && !self.follow;
+        let attack = is_key_pressed(KeyCode::A);
+        let drag = is_key_down(KeyCode::LeftShift);
+        if right || (left && !(drag && layer == Layer::World)) || (attack && layer == Layer::World) {
+            self.pointer_press(layer, m, right, |name| a.ui(name), |s, pick, point| {
+                s.issue_order(pick, point, attack && layer == Layer::World);
+                s.ping = 0.46;
+            });
         }
-        let on_map = MAP.contains(m);
-        let map_point = (m - MAP.point()) * SIZE / MAP.w;
-        // Resolve clicks in the view the player actually saw before moving it.
-        let target = if on_map {
-            map_point
-        } else {
-            self.cam + (m - vec2(720., 450.)) * self.zoom
-        };
-        let pick = if left || right || is_key_pressed(KeyCode::A) {
-            self.pick(&self.plates(),m)
-        } else { None };
-        let recenter = !self.shop && left && Rect::new(607., 73., 226., 42.).contains(m) && !self.follow;
         let delta = self.previous.replace(m).map_or(Vec2::ZERO, |prev| m - prev);
         let axis = |k| if is_key_down(k) { 1. } else { 0. };
         let mut pan = vec2(
@@ -188,10 +198,10 @@ impl Match {
             self.edge_time = 0.;
         }
         if on_map && is_mouse_button_down(MouseButton::Left) {
-            self.cam = map_point;
+            self.cam = target;
             self.follow = false;
-        } else if is_mouse_button_down(MouseButton::Middle)
-            || is_key_down(KeyCode::LeftShift) && is_mouse_button_down(MouseButton::Left)
+        } else if !scores && (is_mouse_button_down(MouseButton::Middle)
+            || drag && layer == Layer::World && is_mouse_button_down(MouseButton::Left))
         {
             self.cam -= delta * self.zoom;
             self.follow = false;
@@ -221,9 +231,7 @@ impl Match {
             }
         }
         self.cam = self.cam.clamp(margin, max);
-        let over = self.on_hud(m) || recenter;
-        self.hud_input(ui, a);
-        if self.shop {
+        if self.shop && !scores {
             let shift = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
             let keys = [
                 KeyCode::Key1,
@@ -239,34 +247,8 @@ impl Match {
                 let pressed = sim::active_slot(i).is_none()
                     && is_key_pressed(key)
                     && shift == (i >= sim::BASE_ITEMS);
-                if right && hud::row(i).contains(m) {
-                    // right-click sells one for half its price
-                    if self.g.sell(i) {
-                        a.ui("buy");
-                        self.toast(&format!("Sold {} for {} gold", SHOP[i].0, Game::sell_value(i)));
-                    } else {
-                        self.toast(if !self.g.can_shop(0) {
-                            "Return to base to sell"
-                        } else {
-                            "Nothing to sell"
-                        });
-                    }
-                } else if (left && hud::row(i).contains(m)) || pressed {
-                    if self.g.buy(i) {
-                        a.ui("buy");
-                        self.toast(SHOP[i].0)
-                    } else {
-                        let need = self.g.price(0, i).0;
-                        self.toast(&if !self.g.can_shop(0) {
-                            "Return to base to shop    •    Press H to walk home".to_string()
-                        } else if sim::active_slot(i).is_some() && self.g.units[0].items[i] > 0 {
-                            format!("You already carry the {}", SHOP[i].0)
-                        } else if self.g.units[0].gold >= need {
-                            "All six slots are full    •    Right-click an item to sell".to_string()
-                        } else {
-                            format!("Not enough gold    •    {need} needed")
-                        });
-                    }
+                if pressed {
+                    self.trade(i, false, |name| a.ui(name));
                 }
             }
         }
@@ -283,7 +265,7 @@ impl Match {
         // Ctrl + Q W E R (or a click on a "+" badge) spends a skill point.
         let ctrl = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
         for (i, key) in KEYS.iter().enumerate() {
-            let click = left && hud::learn_badge(i).contains(m) && self.g.can_learn(0, i);
+            let click = layer == Layer::Hud && left && hud::learn_badge(i).contains(m) && self.g.can_learn(0, i);
             if (ctrl && is_key_pressed(*key)) || click {
                 let rank = self.g.rank(0, i);
                 if self.g.learn(i) {
@@ -321,12 +303,7 @@ impl Match {
                 });
             }
         }
-        if !over {
-            let attack = is_key_pressed(KeyCode::A);
-            if right || (left && !on_map && !is_key_down(KeyCode::LeftShift)) || attack {
-                self.issue_order(pick,target,attack);
-                self.ping = 0.46;
-            }
+        if layer == Layer::World {
             if is_key_pressed(KeyCode::S) {
                 self.g.stop();
             }
@@ -651,7 +628,8 @@ async fn main() {
         }
         if let Some(s) = game.as_mut() {
             if is_key_pressed(KeyCode::Escape)
-                || (is_mouse_button_pressed(MouseButton::Left) && PAUSE.contains(ui.mouse))
+                || (!s.paused && !s.finished() && !is_key_down(KeyCode::Tab)
+                    && is_mouse_button_pressed(MouseButton::Left) && PAUSE.contains(ui.mouse))
             {
                 if s.shop {
                     s.shop = false;
@@ -697,4 +675,42 @@ async fn main() {
         }
         next_frame().await;
     }
+}
+
+#[test]
+fn tab_blocks_both_shop_buttons_and_minimap_sends_one_move() {
+    let mut s = Match::with_seed(0, false, 7);
+    s.shop = true; // B is open. Both buying and selling the Cleaver must be possible.
+    let cleaver = 6;
+    let at = vec2(800., 160.);
+    assert!(hud::row(cleaver).contains(at));
+    assert_eq!(SHOP[cleaver].2, 1350);
+    s.g.units[0].gold = 2700;
+    s.g.units[0].items[cleaver] = 1;
+    let wallet = |s: &Match| (s.g.units[0].gold, s.g.units[0].items);
+    let initial = wallet(&s);
+    let mut orders = Vec::new();
+    let mut press = |s: &mut Match, m, tab, right| {
+        s.pointer_press(s.pointer_layer(m, tab), m, right, |_| {}, |s, pick, point| {
+            orders.push((pick, point));
+            s.issue_order(pick, point, false);
+        });
+    };
+    for right in [false, true] {
+        press(&mut s, at, true, right);
+        assert_eq!(wallet(&s), initial);
+    }
+    // Same row with Tab released is live in both directions.
+    press(&mut s, at, false, false);
+    assert_eq!((s.g.units[0].gold, s.g.units[0].items[cleaver]), (1350, 2));
+    press(&mut s, at, false, true);
+    assert_eq!(s.g.units[0].items, initial.1);
+    assert_eq!(s.g.units[0].gold, 1350 + Game::sell_value(cleaver));
+
+    let map = MAP.center();
+    press(&mut s, map, true, true);
+    press(&mut s, map, false, false);
+    press(&mut s, map, false, true);
+    assert_eq!(orders, [(None, Vec2::splat(SIZE * 0.5))]);
+    assert!(matches!(s.g.inner.ex[0].order, sim::Order::Move(_)));
 }

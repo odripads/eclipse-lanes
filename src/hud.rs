@@ -169,19 +169,40 @@ fn bust_frame(h: usize, r: Rect, c: Color, dim: bool) {
     }
 }
 
+/// One owner per press, in reverse draw order. The minimap owns its ground
+/// orders even though it also blocks picking units in the world behind it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layer {
+    Scores,
+    Recap,
+    Shop,
+    Hud,
+    Minimap,
+    World,
+}
+
 impl Match {
-    /// The pointer is over HUD chrome: world clicks don't go through.
+    pub fn pointer_layer(&self, m: Vec2, scores: bool) -> Layer {
+        if scores {
+            Layer::Scores
+        } else if self.recap_rect().is_some_and(|r| r.contains(m)) {
+            Layer::Recap
+        } else if self.shop && store().contains(m) {
+            Layer::Shop
+        } else if m.y < 58. || PAUSE.contains(m) || CONSOLE.contains(m)
+            || (!self.follow && FOLLOW.contains(m))
+            || (0..4).any(|i| learn_badge(i).contains(m) && self.g.can_learn(0, i))
+        {
+            Layer::Hud
+        } else if MAP.contains(m) {
+            Layer::Minimap
+        } else {
+            Layer::World
+        }
+    }
+
     pub fn on_hud(&self, m: Vec2) -> bool {
-        let g = &self.g;
-        (self.shop && store().contains(m))
-            || m.y < 56.
-            || CONSOLE.contains(m)
-            || MAP.contains(m)
-            || bag().contains(m)
-            || (!self.shop && !self.follow && Rect::new(607., 73., 226., 42.).contains(m))
-            || (0..4).any(|i| learn_badge(i).contains(m) && g.can_learn(0, i))
-            || self.recap_rect().is_some_and(|r| r.contains(m))
-            || is_key_down(KeyCode::Tab)
+        self.pointer_layer(m, is_key_down(KeyCode::Tab)) != Layer::World
     }
 
     pub fn issue_order(&mut self, pick: Option<usize>, target: Vec2, attack: bool) {
@@ -232,43 +253,94 @@ impl Match {
         sources
     }
 
-    /// Clicks on HUD controls that act: inventory sells, buyback, commands, the
-    /// roster (look at a hero). Shop rows, learn badges and the shop toggle are
-    /// handled by the match's input.
-    pub fn hud_input(&mut self, ui: &Ui, a: &sound::Audio) {
-        let m = ui.mouse;
-        let left = is_mouse_button_pressed(MouseButton::Left);
-        let right = is_mouse_button_pressed(MouseButton::Right);
-        if !left && !right {
-            return;
+    /// Shop hotkeys use the same transaction as a click on a visible row.
+    pub fn trade(&mut self, i: usize, sell: bool, sound: impl Fn(&'static str)) {
+        if sell {
+            if self.g.sell(i) {
+                sound("buy");
+                self.toast(&format!("Sold {} for {} gold", SHOP[i].0, Game::sell_value(i)));
+            } else {
+                self.toast(if self.g.can_shop(0) { "Nothing to sell" } else { "Return to base to sell" });
+            }
+        } else if self.g.buy(i) {
+            sound("buy");
+            self.toast(SHOP[i].0);
+        } else {
+            let need = self.g.price(0, i).0;
+            self.toast(&if !self.g.can_shop(0) {
+                "Return to base to shop    •    Press H to walk home".to_string()
+            } else if sim::active_slot(i).is_some() && self.g.units[0].items[i] > 0 {
+                format!("You already carry the {}", SHOP[i].0)
+            } else if self.g.units[0].gold >= need {
+                "All six slots are full    •    Right-click an item to sell".to_string()
+            } else {
+                format!("Not enough gold    •    {need} needed")
+            });
         }
-        let items = inventory(&self.g.units[0]);
-        for (k, &item) in items.iter().enumerate() {
-            if right && slot(k).contains(m) {
-                if self.g.sell(item) {
-                    a.ui("buy");
-                    self.toast(&format!("Sold {} for {} gold", SHOP[item].0, Game::sell_value(item)));
-                } else {
-                    self.toast("Return to base to sell");
+    }
+
+    /// The caller supplies the view the player clicked, before the camera pans.
+    /// A single press can issue at most one order, including over the minimap.
+    pub fn pointer_press(
+        &mut self,
+        layer: Layer,
+        m: Vec2,
+        right: bool,
+        sound: impl Fn(&'static str),
+        order: impl FnOnce(&mut Self, Option<usize>, Vec2),
+    ) {
+        let left = !right;
+        match layer {
+            Layer::Scores => return,
+            Layer::Recap => {
+                if left && self.buyback_button().is_some_and(|b| b.contains(m)) {
+                    if self.g.buyback() {
+                        sound("buy");
+                        self.toast("Bought back");
+                    } else if self.g.buyback_cooldown(0) > 0. {
+                        self.toast("Buyback is cooling down");
+                    } else {
+                        self.toast(&format!("Buyback needs {} gold", self.g.buyback_cost(0)));
+                    }
                 }
                 return;
             }
-        }
-        if left && self.buyback_button().is_some_and(|b| b.contains(m)) {
-            if self.g.buyback() {
-                a.ui("buy");
-                self.toast("Bought back");
-            } else if self.g.buyback_cooldown(0) > 0. {
-                self.toast("Buyback is cooling down");
-            } else {
-                self.toast(&format!("Buyback needs {} gold", self.g.buyback_cost(0)));
+            Layer::Shop => {
+                if let Some(i) = (0..SHOP.len()).find(|&i| row(i).contains(m)) {
+                    self.trade(i, right, sound);
+                }
+                return;
             }
+            Layer::Minimap => {
+                if right {
+                    order(self, None, self.pointer_target(layer, m));
+                }
+                return;
+            }
+            Layer::World => {
+                let target = self.pointer_target(layer, m);
+                let pick = self.pick(&self.plates(), m);
+                order(self, pick, target);
+                return;
+            }
+            Layer::Hud => {}
+        }
+        if left && BAG.contains(m) {
+            self.shop = !self.shop;
             return;
+        }
+        if right {
+            for (k, item) in inventory(&self.g.units[0]).into_iter().enumerate() {
+                if slot(k).contains(m) {
+                    self.trade(item, true, sound);
+                    return;
+                }
+            }
         }
         if left {
             for k in 0..3 {
                 if command(k).contains(m) {
-                    a.ui("ui_click");
+                    sound("ui_click");
                     match k {
                         0 => self.g.stop(),
                         1 => self.g.hold(),
@@ -309,7 +381,7 @@ impl Match {
             ui.text("Practice", 22., if a.muted() { 106. } else { 84. }, 18., GOLD);
         }
         if !self.follow {
-            ui.button(Rect::new(607., 73., 226., 42.), "Space   Follow hero", false);
+            ui.button(FOLLOW, "Space   Follow hero", false);
         }
         self.console(ui);
         if self.shop {
