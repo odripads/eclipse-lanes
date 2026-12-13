@@ -238,27 +238,31 @@ func _std_xform(d: PackedFloat32Array, b: int) -> Transform3D:
 
 # ------------------------------------------------------------------ environment
 
+## Light: a low, warm key sun and a cool sky fill, so forms model in broad warm and cool
+## masses (shadows read blue-grey, lit ground amber) instead of one flat, even green. The
+## grade stays near neutral: the earthy ground and foliage are desaturated in their own
+## materials, so team colours, faces and spell light keep their full saturation.
 func _build_env() -> void:
 	env = WorldEnvironment.new()
 	var e := Environment.new()
 	var sky := Sky.new()
 	var psm := ProceduralSkyMaterial.new()
-	psm.sky_top_color = Color(0.25, 0.45, 0.78)
-	psm.sky_horizon_color = Color(0.72, 0.8, 0.86)
-	psm.ground_horizon_color = Color(0.55, 0.6, 0.55)
-	psm.ground_bottom_color = Color(0.18, 0.22, 0.16)
+	psm.sky_top_color = Color(0.2, 0.34, 0.62)
+	psm.sky_horizon_color = Color(0.6, 0.67, 0.78)
+	psm.ground_horizon_color = Color(0.44, 0.45, 0.43)
+	psm.ground_bottom_color = Color(0.14, 0.15, 0.14)
 	psm.sun_angle_max = 20.0
 	sky.sky_material = psm
 	e.background_mode = Environment.BG_SKY
 	e.sky = sky
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	e.ambient_light_sky_contribution = 0.75
-	e.ambient_light_color = Color(0.55, 0.6, 0.7)
-	e.ambient_light_energy = 0.85
+	e.ambient_light_sky_contribution = 0.6
+	e.ambient_light_color = Color(0.46, 0.55, 0.74)
+	e.ambient_light_energy = 0.78
 	e.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	e.tonemap_exposure = 1.0
-	e.tonemap_white = 5.0
+	e.tonemap_white = 5.5
 	e.ssao_enabled = true
 	e.ssao_radius = 1.4
 	e.ssao_intensity = 1.8
@@ -278,21 +282,21 @@ func _build_env() -> void:
 	e.set_glow_level(4, 0.2)
 	e.fog_enabled = true
 	e.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-	e.fog_light_color = Color(0.72, 0.78, 0.84)
+	e.fog_light_color = Color(0.66, 0.68, 0.74)
 	e.fog_light_energy = 0.8
 	e.fog_density = 0.0035
 	e.fog_sky_affect = 0.0
 	e.fog_aerial_perspective = 0.25
 	e.adjustment_enabled = true
 	e.adjustment_brightness = 1.02
-	e.adjustment_contrast = 1.08
-	e.adjustment_saturation = 1.12
+	e.adjustment_contrast = 1.06
+	e.adjustment_saturation = 1.0
 	env.environment = e
 	add_child(env)
 
 	sun = DirectionalLight3D.new()
-	sun.light_color = Color(1.0, 0.92, 0.78)
-	sun.light_energy = 1.35
+	sun.light_color = Color(1.0, 0.84, 0.64)
+	sun.light_energy = 1.6
 	sun.shadow_enabled = true
 	sun.shadow_bias = 0.04
 	sun.shadow_normal_bias = 1.2
@@ -303,7 +307,8 @@ func _build_env() -> void:
 	sun.directional_shadow_blend_splits = true
 	sun.light_angular_distance = 0.0  # PCSS is too costly on integrated GPUs; blur instead
 	add_child(sun)
-	sun.basis = Basis.looking_at(Vector3(0.42, -0.78, 0.46).normalized(), Vector3.UP)
+	# about 38 degrees above the horizon (was 51): longer shadows group into broad shade
+	sun.basis = Basis.looking_at(Vector3(0.53, -0.62, 0.58).normalized(), Vector3.UP)
 
 # ------------------------------------------------------------------ terrain & water
 
