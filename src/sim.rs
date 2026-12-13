@@ -1010,6 +1010,8 @@ pub struct Ex {
     /// skill (slam, mend, shockwave), and the last time its target stood in reach.
     pub threats: Vec<((usize, usize), f32)>,
     pub skill_cd: f32,
+    /// Slam or shockwave winding up at a fixed point (centre, seconds left).
+    pub neutral_cast: Option<(Vec2, f32)>,
     pub engaged_at: f32,
     /// Bots: a pull or stack in progress: 0 walk to the camp, 1 strike it, 2 lead it away.
     pub pull_phase: u8,
@@ -5584,6 +5586,7 @@ impl Game {
         self.interrupt(i);
         let e = &mut self.inner.ex[i];
         e.reset = true;
+        e.neutral_cast = None;
         e.target = None;
         e.threats.clear();
     }
@@ -5627,6 +5630,7 @@ impl Game {
         }
         let Some(t) = self.inner.ex[i].target.filter(|&t| self.neutral_can_hit(i, t)) else {
             self.inner.ex[i].target = None;
+            self.inner.ex[i].neutral_cast = None;
             self.interrupt(i);
             if pos.distance(home) > 40. {
                 self.start_reset(i);
@@ -5647,8 +5651,17 @@ impl Game {
             self.start_reset(i);
             return;
         }
+        if let Some((center, left)) = self.inner.ex[i].neutral_cast {
+            if left > dt + 1e-5 {
+                self.inner.ex[i].neutral_cast = Some((center, left - dt));
+            } else {
+                self.inner.ex[i].neutral_cast = None;
+                self.release_neutral_skill(i, center);
+            }
+            return;
+        }
         self.neutral_skill(i, t.0);
-        if !self.alive(i) || self.winner.is_some() {
+        if self.inner.ex[i].neutral_cast.is_some() {
             return;
         }
         if boss {
@@ -5673,6 +5686,26 @@ impl Game {
             .collect()
     }
 
+    fn release_neutral_skill(&mut self, i: usize, pos: Vec2) {
+        let boss = self.units[i].kind == Kind::Boss;
+        let (_, radius, base, per, slow, duration) = BOSS_WAVE;
+        let (_, slam_radius, slam_damage, stun) = WARDEN_SLAM;
+        let (r, dmg) = if boss {
+            (radius, base + per * self.time / 60.)
+        } else {
+            (slam_radius, slam_damage)
+        };
+        self.fx(pos, pos, r, NEUTRAL, if boss { 0.7 } else { 0.5 }, 18);
+        for j in self.jungle_victims(pos, r) {
+            self.damage(i, j, dmg, true);
+            if boss {
+                self.slow(j, duration, slow);
+            } else {
+                self.stun(j, stun);
+            }
+        }
+    }
+
     /// Creature skills, used while fighting `t`: the Stone Warden's slam, the
     /// Hollow Shaman's mend, Tharvok's shockwave.
     fn neutral_skill(&mut self, i: usize, t: usize) {
@@ -5681,18 +5714,24 @@ impl Game {
         }
         let pos = self.units[i].pos;
         match self.units[i].kind {
-            Kind::Neutral(WARDEN) => {
-                let (cd, r, dmg, stun) = WARDEN_SLAM;
-                if self.units[t].pos.distance(pos) > r + radius(self.units[t].kind) {
-                    return;
-                }
+            Kind::Neutral(WARDEN) | Kind::Boss => {
+                // Release frames in neutral_warden.cast and boss_tharvok.shockwave.
+                let (cd, r, delay, skill) = if self.units[i].kind == Kind::Boss {
+                    if self.jungle_victims(pos, BOSS_WAVE.1).is_empty() {
+                        return;
+                    }
+                    (BOSS_WAVE.0, BOSS_WAVE.1, 0.5, 2)
+                } else {
+                    if self.units[t].pos.distance(pos) > WARDEN_SLAM.1 + radius(self.units[t].kind) {
+                        return;
+                    }
+                    (WARDEN_SLAM.0, WARDEN_SLAM.1, 8. / 14., 0)
+                };
+                self.interrupt(i);
                 self.inner.ex[i].skill_cd = cd;
-                self.fx(pos, pos, r, NEUTRAL, 0.5, 18);
-                self.cue(pos, Cue::NeutralSkill { src: i, skill: 0 });
-                for j in self.jungle_victims(pos, r) {
-                    self.damage(i, j, dmg, true);
-                    self.stun(j, stun);
-                }
+                self.inner.ex[i].neutral_cast = Some((pos, delay));
+                self.fx(pos, pos, r, NEUTRAL, delay, 16);
+                self.cue(pos, Cue::NeutralSkill { src: i, skill });
             }
             Kind::Neutral(SHAMAN) => {
                 let (cd, frac) = SHAMAN_MEND;
@@ -5717,21 +5756,6 @@ impl Game {
                     let mp = self.units[m].pos;
                     self.fx(pos, mp, 30., NEUTRAL, 0.6, 5);
                     self.cue(mp, Cue::NeutralSkill { src: i, skill: 1 });
-                }
-            }
-            Kind::Boss => {
-                let (cd, r, base, per, slow, st) = BOSS_WAVE;
-                let hit = self.jungle_victims(pos, r);
-                if hit.is_empty() {
-                    return;
-                }
-                self.inner.ex[i].skill_cd = cd;
-                let dmg = base + per * self.time / 60.;
-                self.fx(pos, pos, r, NEUTRAL, 0.7, 18);
-                self.cue(pos, Cue::NeutralSkill { src: i, skill: 2 });
-                for j in hit {
-                    self.damage(i, j, dmg, true);
-                    self.slow(j, st, slow);
                 }
             }
             _ => {}
@@ -5778,6 +5802,7 @@ impl Game {
         };
         let team = hero.map_or(self.units[killer].team, |h| self.units[h].team);
         let e = &mut self.inner.ex[v];
+        e.neutral_cast = None;
         e.target = None;
         e.threats.clear();
         match self.units[v].kind {
@@ -9192,6 +9217,46 @@ mod tests {
         assert_eq!(c.farmed, [0, 0]);
         // the creeps' kills still teach the hero standing near
         assert!(g.xp(0) + g.units[0].level as f32 * 1000. > xp0, "no experience from the pull");
+    }
+
+    #[test]
+    fn jungle_windups_resample_victims_at_release_and_cancel_on_reset_or_death() {
+        for (boss, ticks) in [(true, 15), (false, 18)] {
+            for action in ["stay", "escape", "reset", "die"] {
+                let mut g = quiet(0);
+                let i = g.boss_unit().unwrap();
+                let r = if boss {
+                    BOSS_WAVE.1
+                } else {
+                    g.units[i].kind = Kind::Neutral(WARDEN);
+                    WARDEN_SLAM.1
+                };
+                let dir = -Vec2::ONE.normalize();
+                g.units[0].pos = BOSS_PIT + dir * (r - 30.);
+                g.inner.ex[i].skill_cd = 0.;
+                g.damage(0, i, 10., false);
+                g.step(1. / 30.);
+                let hp = g.units[0].hp;
+                assert_eq!(hp, g.units[0].max_hp);
+                assert!(g.inner.ex[i].neutral_cast.is_some());
+                assert!(g.effects.iter().any(|f| f.kind == 16 && f.radius == r));
+                match action {
+                    "escape" => g.inner.ex[0].order = Order::Move(BOSS_PIT + dir * 520.),
+                    "reset" => g.start_reset(i),
+                    "die" => slay(&mut g, 0, i),
+                    _ => {}
+                }
+                let hp = g.units[0].hp; // slaying the boss can level up the hero
+                advance(&mut g, (ticks - 1) as f32 / 30.);
+                assert_eq!(g.units[0].hp, hp);
+                assert_eq!((g.inner.ex[0].slow, g.inner.ex[0].stun), (0., 0.));
+                g.step(1. / 30.);
+                assert!(g.inner.ex[i].neutral_cast.is_none());
+                assert_eq!(g.units[0].hp < hp, action == "stay", "{boss} {action}");
+                assert_eq!(g.inner.ex[0].slow > 0., boss && action == "stay");
+                assert_eq!(g.inner.ex[0].stun > 0., !boss && action == "stay");
+            }
+        }
     }
 
     #[test]

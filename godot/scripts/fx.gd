@@ -1127,7 +1127,7 @@ func _spell_kind(kind: int, team: int, a: Vector3, b: Vector3, r: float, duratio
 			add_child(shrink)
 			shrink.global_position = b
 			_live.append([shrink, 0.0, duration, "close_ring", r * 2.0])
-			if duration > 0.55:
+			if duration > 0.55 and team != Defs.NEUTRAL:
 				_falling(b, duration, hero, slot)
 		17:  # poison splash
 			burst("hit", b + up, Defs.POISON_C, 28, 0.4)

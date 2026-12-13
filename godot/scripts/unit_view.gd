@@ -354,11 +354,8 @@ func cast_release() -> void:
 func cast_now() -> void:
 	cast_release()
 
-## Cue NEUTRAL_SKILL (and Tharvok's roar): a creature's skill goes off now. Its clip
-## (`which`: "cast", or Tharvok's "slam", "shockwave" and "roar"; "cast" for a borrowed
-## body without them) plays from just before its release frame to the end, ahead of the
-## attack swing until it ends.
-func skill(which: String) -> void:
+## Slam and shockwave start on the warning. Instant skills skip to their impact.
+func skill(which: String, telegraphed := false) -> void:
 	if not alive or anim == null:
 		return
 	if not anim.has_animation(_clip(which)):
@@ -368,9 +365,10 @@ func skill(which: String) -> void:
 		return
 	var rel := _release_time(which)
 	var len := anim.get_animation(clip).length
-	_play(which, 0.06, 1.2)
-	anim.seek(clampf(rel - 0.12, 0.0, len), true)
-	skill_until = _time + maxf(len - anim.current_animation_position, 0.1) / 1.2 * 0.9
+	var speed := 1.0 if telegraphed else 1.2
+	_play(which, 0.06, speed)
+	anim.seek(0.0 if telegraphed else clampf(rel - 0.12, 0.0, len), true)
+	skill_until = _time + maxf(len - anim.current_animation_position, 0.1) / speed * 0.9
 
 ## Wind-up `t` seconds into a `point`-second cast point: the clip's start..release frames
 ## span the cast point, so the release frame lands as the spell goes off. A cancelled

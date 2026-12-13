@@ -910,7 +910,7 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 				# shockwave, 3 his bash (his slam)
 				var nv := units.view(a)
 				if nv != null:
-					nv.skill(["cast", "cast", "shockwave", "slam"][clampi(x, 0, 3)])
+					nv.skill(["cast", "cast", "shockwave", "slam"][clampi(x, 0, 3)], x == 0 or x == 2)
 				# the shockwave and the slams shake the ground near the camera
 				if (x == 2 or x == 0) and pos.distance_to(rig.focus) < 1400.0:
 					rig.shake(0.3 if x == 2 else 0.12)
