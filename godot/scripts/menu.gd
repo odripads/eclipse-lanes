@@ -67,6 +67,7 @@ func setup(w: World, a: Sfx) -> void:
 	root = Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	root.draw.connect(_draw_ui)
 	layer.add_child(root)
 	Art.request(Art.MENU)
@@ -448,9 +449,14 @@ func _draw_select(vp: Vector2) -> void:
 		for i in 4:
 			var y := 350.0 + i * 94.0
 			var ic := Rect2(x, y, 60, 60)
-			Ui.spell_icon(root, ic, hero, i, true)
-			root.draw_rect(ic, Defs.GOLD_DEEP, false, 1.5)
-			Ui.text(root, ["Q", "W", "E", "R"][i], ic.position + Vector2(4, 16), 14, Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+			# the painted icon in its gold frame (ornate on the ultimate), the hotkey on a dark cap;
+			# the frame reaches 12 px past the icon at most, clear of the name 18 px to its right
+			root.draw_rect(ic.grow(1), Color(0, 0, 0, 0.9))
+			Icons.draw_spell(root, ic, hero, i)
+			Icons.draw_frame(root, ic, i == 3)
+			var key := Rect2(ic.position + Vector2(2, 2), Vector2(17, 17))
+			root.draw_rect(key, Color(0.02, 0.03, 0.04, 0.84))
+			Ui.mid(root, ["Q", "W", "E", "R"][i], key.get_center().x, key.end.y - 3.5, 13, Defs.LIGHT, Ui.bold())
 			var tx := ic.end.x + 18.0
 			var spell := String(spells[i][0])
 			Art.say(root, said, spell, Vector2(tx, y + 23), 23, Defs.LIGHT, Ui.bold(), 2)

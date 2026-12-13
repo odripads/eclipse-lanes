@@ -149,6 +149,7 @@ func _load() -> void:
 	Art.request(Art.MENU)
 	await get_tree().process_frame
 	var t0 := Time.get_ticks_msec()
+	Icons.load_all()
 	if audio:
 		audio.preload_all(hero)
 	card.progress = 0.15
@@ -198,6 +199,8 @@ func _load() -> void:
 	# the Gloamwell's marker, in view once so its material compiles behind the card
 	_shrine_mark.visible = true
 	_shrine_mark.global_position = world.at(at.x, at.y)
+	# the procedural icons (items, glyphs, effects) render into one atlas behind the card
+	Icons.start_bake(self)
 	var heads := _start_heads()
 	shop_open = true
 	scoreboard = true
@@ -207,6 +210,7 @@ func _load() -> void:
 		await get_tree().process_frame
 		card.progress = 0.7 + 0.05 * k
 	_keep_heads(heads)
+	Icons.finish_bake()
 	shop_open = false
 	scoreboard = false
 	hud.end_warm_text()
@@ -370,6 +374,8 @@ func _begin_finale() -> void:
 	aim_slot = -1
 	attack_armed = false
 	select(-1)
+	if paused:
+		set_paused(false)
 	if shop_open:
 		toggle_shop()
 	scoreboard = false
@@ -693,7 +699,9 @@ func aim_at(slot: int, screen: Vector2) -> Dictionary:
 func use_item(slot: int, screen: Vector2) -> void:
 	var target := rig.sim_at(screen) if rig else (me_pos() if cur.size() > Defs.U_Y else Vector2.ZERO)
 	if bridge.use_item(slot, target.x, target.y):
+		hud.press_item(slot)
 		return
+	hud.fail_item(slot)
 	if audio:
 		audio.ui("error")
 	var k: int = SimBridge.active_items()[slot]
@@ -713,7 +721,9 @@ func cast(slot: int, screen: Vector2) -> void:
 	var plan := aim_at(slot, screen)
 	var target: Vector2 = plan["at"]
 	if bridge.cast(slot, target.x, target.y):
+		hud.press_slot(slot)
 		return
+	hud.fail_slot(slot)
 	if audio:
 		audio.ui("error")
 	var cd: PackedFloat32Array = stats["cd"]

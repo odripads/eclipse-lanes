@@ -44,6 +44,13 @@ cp ../assets/models/*.glb ../assets/models/*.json assets/game/models/ 2>/dev/nul
 # without them stays silent.
 mkdir -p assets/game/vo
 cp ../assets/vo/*.ogg assets/game/vo/ 2>/dev/null || true
+# Icons: painted ability sheets, item icon overrides and the baked HUD chrome
+# (assets/icons/README.md). icons.gd loads them as images, so Godot doesn't import them.
+rm -rf assets/game/icons
+mkdir -p assets/game/icons
+cp -R ../assets/icons/. assets/game/icons/
+find assets/game/icons -name '._*' -type f -delete
+touch assets/game/icons/.gdignore
 
 # First run (or new assets): let Godot import everything once, headless.
 "$GODOT" --headless --path . --import >/dev/null 2>&1 || "$GODOT" --headless --path . --editor --quit >/dev/null 2>&1 || true

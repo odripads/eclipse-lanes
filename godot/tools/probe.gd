@@ -58,6 +58,11 @@ extends SceneTree
 ##           and has 15+ tips that fit on one line; every text drawn straight onto the art
 ##           (title, hero select with each hero's splash, loading) clears a contrast
 ##           floor against the painting and scrims under it
+##   icons   every hero's painted ability sheet and the HUD chrome load; each (hero, slot)
+##           draws the painting of its own quadrant (fingerprints from tools/slice_icons.gd);
+##           item tiers follow the recipes; the ability buttons, their frames and the effect
+##           row fit the console; tooltip icons and glyphs stay inside their panels, clear of
+##           the text (checked with the tooltips)
 
 var fails := 0
 
@@ -102,6 +107,7 @@ func _run() -> void:
 	_counterplay()
 	await _art()
 	_jungle()
+	_icons()
 	_freeze()
 	print("PROBE done: %d failed" % fails)
 	quit(1 if fails > 0 else 0)
@@ -1306,6 +1312,19 @@ func _tooltip_bounds(tip: Hud.Tooltip, vp: Vector2, label: String, bad: PackedSt
 			if boxes[j].intersects(box):
 				bad.append("%s collision '%s' / '%s'" % [label, tip.runs[j].text, run.text])
 		boxes.append(box)
+	# the header icon and the glyphs beside numbers: inside the panel, clear of every run
+	var art: Array = []
+	if tip.icon.size.x > 0.0:
+		art.append(["icon", Rect2(tip.panel.position + tip.icon.position, tip.icon.size)])
+	for mk in tip.marks:
+		var mr: Rect2 = mk.rect
+		art.append([mk.kind, Rect2(tip.panel.position + mr.position, mr.size)])
+	for a in art:
+		if not tip.panel.grow(-8).encloses(a[1]):
+			bad.append("%s %s %s outside %s" % [label, a[0], a[1], tip.panel])
+		for j in boxes.size():
+			if boxes[j].intersects(a[1]):
+				bad.append("%s %s over '%s'" % [label, a[0], tip.runs[j].text])
 
 func _tooltips() -> void:
 	var bad := PackedStringArray()
@@ -1330,12 +1349,197 @@ func _tooltips() -> void:
 					if rank > 0:
 						g.test_ready(slot, rank)
 					var n := g.ability_numbers(slot)
-					_tooltip_bounds(Hud.spell_tooltip(n, slot, vp), vp, "%s rank %d %d%%" % [n.name, n.rank, cdr], bad)
+					_tooltip_bounds(Hud.spell_tooltip(n, slot, vp, h), vp, "%s rank %d %d%%" % [n.name, n.rank, cdr], bad)
 				checked += 1
 	var real_fonts := Ui.body() != ThemeDB.fallback_font and (Ui.display() as FontVariation).base_font != ThemeDB.fallback_font
 	_check("tooltips", real_fonts and shop.size() == 15 and checked == 8 * SimBridge.playable_heroes() and bad.is_empty(),
 		"%d items (sale on/off), %d spells (all ranks) at 0%% and 40%% CDR, game fonts %s, %d layout errors %s" % [
 			shop.size(), checked / 2, real_fonts, bad.size(), "; ".join(bad.slice(0, 5))])
+
+## A 4x4 grid of mean colours over `r` of `img` (as tools/slice_icons.gd fingerprints a
+## source cell), as 0..255 floats.
+static func _fingerprint(img: Image, r: Rect2i) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	var step := Vector2(r.size) / 4.0
+	for gy in 4:
+		for gx in 4:
+			var sum := Vector3.ZERO
+			var n := 0
+			for y in range(r.position.y + int(gy * step.y), r.position.y + int((gy + 1) * step.y)):
+				for x in range(r.position.x + int(gx * step.x), r.position.x + int((gx + 1) * step.x)):
+					var c := img.get_pixel(x, y)
+					sum += Vector3(c.r, c.g, c.b)
+					n += 1
+			var m := sum / maxf(n, 1) * 255.0
+			out.append_array([m.x, m.y, m.z])
+	return out
+
+static func _rms(a: PackedFloat32Array, hexes: Array) -> float:
+	var s := 0.0
+	for k in 16:
+		var c := Color.html(String(hexes[k]))
+		var want := Vector3(c.r, c.g, c.b) * 255.0
+		var d := Vector3(a[k * 3], a[k * 3 + 1], a[k * 3 + 2]) - want
+		s += d.length_squared()
+	return sqrt(s / 48.0)
+
+func _icons() -> void:
+	Icons.load_all()
+	# every hero's painted sheet (and its greyed copy) loads at 256 px
+	var missing := PackedStringArray()
+	for h in Defs.HEROES.size():
+		var tex := Icons.spell_sheet(h)
+		if tex == null or Icons.spell_sheet(h, true) == null or tex.get_width() != 256 or tex.get_height() != 256:
+			missing.append(Defs.HEROES[h])
+	var chrome := PackedStringArray()
+	for n in ["bevel_gold", "ornate_gold", "bevel", "glow", "ring", "sheen", "slot_empty", "sweep"]:
+		if Icons.ui(n) == null:
+			chrome.append(n)
+	var sweep := Icons.ui("sweep")
+	_check("icons", missing.is_empty() and chrome.is_empty() and sweep != null and sweep.get_width() == 1024,
+		"painted sheets for %s; missing sheets %s, missing chrome %s" % [", ".join(Icons.painted_heroes()), missing, chrome])
+	# each (hero, slot) draws its own quadrant: the region the HUD samples (spell_region)
+	# matches that slot's source painting, and no other slot of the hero comes closer
+	var prints: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(Icons.DIR + "spells/fingerprints.json"))
+	var wrong := PackedStringArray()
+	var worst := 0.0
+	var pairs := 0
+	for h in Defs.HEROES.size():
+		var name := Defs.HEROES[h].to_lower()
+		var img := Image.load_from_file(Icons.DIR + "spells/%s.png" % name)
+		var fp: Array = prints.get(name, []) if prints else []
+		if img == null or fp.size() != 4:
+			wrong.append("%s: no sheet or fingerprints" % name)
+			continue
+		for slot in 4:
+			var reg := Rect2i(Icons.spell_region(slot).grow(1.0))
+			var got := _fingerprint(img, reg)
+			var best := -1
+			var best_d := INF
+			for s in 4:
+				var d := _rms(got, fp[s])
+				if d < best_d:
+					best_d = d
+					best = s
+			var own := _rms(got, fp[slot])
+			worst = maxf(worst, own)
+			pairs += 1
+			if best != slot or own > 8.0:
+				wrong.append("%s %s: nearest painting is %s (own %.1f)" % [name, Hud.SLOT_NAMES[slot], Hud.SLOT_NAMES[best], own])
+	_check("icons", wrong.is_empty() and pairs == 4 * Defs.HEROES.size(),
+		"%d (hero, slot) pairs draw their own quadrant: worst colour distance to its source %.1f of 255%s" % [
+			pairs, worst, "" if wrong.is_empty() else ": " + "; ".join(wrong.slice(0, 6))])
+	# item tiers follow the recipes: components basic, recipe outputs upgraded, actives active
+	var tiers := PackedStringArray()
+	var ups := {}
+	for rec: Array in SimBridge.recipes():
+		ups[int(rec[0])] = true
+	var act := SimBridge.active_items()
+	for k in SimBridge.shop().size():
+		var t := Icons.item_tier(k)
+		var want_ok := (t == Icons.Tier.ACTIVE) if act.has(k) else ((t != Icons.Tier.BASIC and t != Icons.Tier.ACTIVE) if ups.has(k) else t == Icons.Tier.BASIC)
+		if not want_ok:
+			tiers.append("%s %s" % [SimBridge.shop()[k][0], Icons.TIER_NAMES[t]])
+	var named := PackedStringArray()
+	for k in SimBridge.shop().size():
+		named.append("%s %s" % [SimBridge.shop()[k][0], Icons.TIER_NAMES[Icons.item_tier(k)]])
+	_check("icons", tiers.is_empty(), "item tiers: %s%s" % [", ".join(named), "" if tiers.is_empty() else "; wrong: " + ", ".join(tiers)])
+	# the console: four ability buttons with their frames (bevel band 5 px, the ultimate's
+	# corner studs ~11 px), apart, inside the console, clear of the stat grid and the
+	# inventory; the effect row and the skill prompt above the console clear of the gold bag
+	var clash := PackedStringArray()
+	for vp in [Vector2(1920, 1080), Vector2(1920, 1200), Vector2(2560, 1080)]:
+		var con := Hud.console_rect(vp)
+		var inv := Rect2(con.end.x - 222 - 2, con.position.y + 14, 214, 140)
+		var bag := Rect2(con.end.x - 222 - 2, con.position.y + 16 - 56, 212, 40)
+		var grid_end := con.position.x + 190 + 3 * 80 + 33 + 44
+		var outer: Array[Rect2] = []
+		for i in 4:
+			var r := Hud.ability_rect(vp, i)
+			var o := r.grow(11.0 if i == 3 else 5.0)
+			outer.append(o)
+			if not con.encloses(o) or o.intersects(inv) or o.position.x < grid_end:
+				clash.append("%s %s at %s" % [vp, Hud.SLOT_NAMES[i], o])
+		for i in 3:
+			if outer[i].intersects(outer[i + 1]):
+				clash.append("%s %s / %s" % [vp, Hud.SLOT_NAMES[i], Hud.SLOT_NAMES[i + 1]])
+		if Hud.ability_rect(vp, 3).size.x <= Hud.ability_rect(vp, 0).size.x:
+			clash.append("ultimate not larger")
+		var row := Rect2(Hud.status_origin(vp), Vector2(Hud.ability_rect(vp, 3).end.x - Hud.status_origin(vp).x, Hud.STATUS_SIZE))
+		if row.end.y > con.position.y - 4 or row.intersects(bag) or row.intersects(Rect2(bag.position.x, bag.position.y - 40, bag.size.x, 32)):
+			clash.append("%s effect row %s" % [vp, row])
+	# status tooltips, laid out like the others
+	var bad := PackedStringArray()
+	var vp0 := Vector2(1920, 1080)
+	for s: Array in Icons.STATUS:
+		var at := Rect2(Hud.status_origin(vp0), Vector2(Hud.STATUS_SIZE, Hud.STATUS_SIZE))
+		_tooltip_bounds(Hud.status_tooltip(s, 3.5, {"armor": 8.0, "slow_pct": 0.3}, at, vp0), vp0, String(s[1]), bad)
+	_check("icons", clash.is_empty() and bad.is_empty(),
+		"ability buttons %s / %s px with frames fit the console beside the stats and inventory at 3 aspects; effect row clear of the gold bag; %d effect tooltips laid out%s" % [
+			Hud.ABILITY_SIZE, Hud.ULT_SIZE, Icons.STATUS.size(), "" if clash.is_empty() and bad.is_empty() else ": " + "; ".join((clash + bad).slice(0, 6))])
+	# Tharvok's relics: their own tier, effect rows showing the relic (fed from hero_state()
+	# by Hud.effects), times from the sim, tooltips laid out like the others, and chip icons
+	# inside their chips left of the text, above the gold bag (with or without the Favor)
+	var rel := PackedStringArray()
+	if Icons.TIER_NAMES.size() != Icons.TIER_COLS.size() or Icons.TIER_NAMES[Icons.Tier.RELIC] != "Relic" \
+			or Icons.RELICS.size() != SimBridge.drop_names().size():
+		rel.append("relic tier or names")
+	for key in ["ember", "pearl_t"]:
+		var row := Icons.status_row(key)
+		if row.is_empty() or not String(row[5]).begins_with("relic:") or not bool(row[2]):
+			rel.append("effect row %s %s" % [key, row])
+	var times := Hud.relic_times()
+	if times.size() != 3 or times[0] < 60.0 or times[1] <= 0.0 or times[2] <= 0.0:
+		rel.append("relic times %s" % times)
+	var fx := Hud.effects({"status": {"stun": 1.0}, "ember": 120.0, "pearl_heal": 2.5})
+	if float(fx.get("ember", 0.0)) != 120.0 or float(fx.get("pearl_t", 0.0)) != 2.5 or float(fx.get("stun", 0.0)) != 1.0:
+		rel.append("effects() %s" % fx)
+	var held := {"ember": 200.0, "pearls": 2, "pearl_ready": false, "pearl_heal": 2.0}
+	for name in Icons.RELICS:
+		_tooltip_bounds(Hud.relic_tooltip(name, held, vp0), vp0, "%s tooltip" % name, rel)
+	var bag0 := Rect2(Hud.console_rect(vp0).end.x - 224, Hud.console_rect(vp0).position.y - 40, 212, 40)
+	for up in [40.0, 80.0]:
+		for w in [212.0, 103.0]:
+			var chip := Rect2(bag0.position.x, bag0.position.y - up, w, 32)
+			var ic := Hud.relic_icon_rect(chip)
+			if not chip.grow(-2.0).encloses(ic.grow(1.5)) or ic.end.x + 1.5 > chip.position.x + Hud.RELIC_TEXT_X - 3.0:
+				rel.append("chip %s icon %s" % [chip, ic])
+	# the minimap's jungle: every camp's emblem and the pit's inside the minimap, apart from
+	# each other and from the towers' keeps (about 7 px round)
+	var g := SimBridge.new()
+	g.new_match(0, false, 7)
+	var j := g.jungle()
+	var mr := Hud.map_rect(vp0)
+	var spots: Array = []
+	var camps: PackedFloat32Array = j["camps"]
+	for b in range(0, camps.size(), 5):
+		var kind := clampi(int(camps[b + 2]), 0, 3)
+		spots.append([mr.position + Vector2(camps[b], camps[b + 1]) / Defs.SIZE * mr.size, Hud.MM_CAMP_R[kind] + 2.5, "camp %d" % (b / 5)])
+	spots.append([mr.position + (j["pit"] as Vector2) / Defs.SIZE * mr.size, Hud.MM_PIT_R + 2.5, "pit"])
+	var keeps: Array = []
+	var u := g.units()
+	for i in u.size() / Defs.U_STRIDE:
+		var row := i * Defs.U_STRIDE
+		if int(u[row + Defs.U_KIND]) == Defs.K_TOWER:
+			keeps.append(mr.position + Vector2(u[row + Defs.U_X], u[row + Defs.U_Y]) / Defs.SIZE * mr.size)
+	var closest := INF
+	for a in spots.size():
+		var sa: Array = spots[a]
+		if not mr.grow(-1.0).encloses(Rect2(sa[0] - Vector2.ONE * sa[1], Vector2.ONE * sa[1] * 2.0)):
+			rel.append("%s outside the minimap" % sa[2])
+		for k in keeps:
+			if (sa[0] as Vector2).distance_to(k) < float(sa[1]) + 7.0:
+				rel.append("%s over a tower" % sa[2])
+		for b2 in range(a + 1, spots.size()):
+			var sb: Array = spots[b2]
+			var gap := (sa[0] as Vector2).distance_to(sb[0]) - float(sa[1]) - float(sb[1])
+			closest = minf(closest, gap)
+			if gap < 2.0:
+				rel.append("%s / %s overlap" % [sa[2], sb[2]])
+	_check("icons", rel.is_empty(),
+		"relics: tier %s, effect rows %s, times %s, tooltips and chips laid out; minimap: %d camp emblems and the pit, closest gap %.0f px, clear of %d towers%s" % [
+			Icons.TIER_NAMES[Icons.Tier.RELIC], Icons.RELICS, times, camps.size() / 5, closest, keeps.size(),
+			"" if rel.is_empty() else ": " + "; ".join(rel.slice(0, 6))])
 
 func _numbers() -> void:
 	var dt := 1.0 / 30.0
@@ -1855,8 +2059,20 @@ func _danger_info() -> void:
 	var shown := []
 	for r in rows:
 		shown.append("%s %s%s" % [String(r[0]).strip_edges(), r[1], (" -> " + r[2]) if r[2] != "" else ""])
-	_check("danger", fav_ok, "Frost Lance with %.0f s of Favor: %s (one more row than without: %d -> %d)" % [
-		float(n["favor"]), ", ".join(shown), (before["rows"] as Array).size(), rows.size()])
+	# the drawn tooltip (painted icon, header of mana, cooldown and reach): the aim rows still
+	# lead its header, and the Damage row and its Favor row sit in the body, inside the panel
+	var vp1 := Vector2(1920, 1080)
+	var drawn := Hud.spell_tooltip(n, 0, vp1, 2)
+	var texts := []
+	for run in drawn.runs:
+		texts.append(String(run.text).strip_edges())
+	var tip_bad := PackedStringArray()
+	_tooltip_bounds(drawn, vp1, "Frost Lance with Favor", tip_bad)
+	var drawn_ok: bool = int(tip["lead"]) == int(before["lead"]) and texts.has("Damage") and texts.has("with Favor") \
+		and tip_bad.is_empty()
+	_check("danger", fav_ok and drawn_ok, "Frost Lance with %.0f s of Favor: %s (one more row than without: %d -> %d); drawn: %d aim rows in the header, Damage and with Favor in the body%s" % [
+		float(n["favor"]), ", ".join(shown), (before["rows"] as Array).size(), rows.size(), int(tip["lead"]),
+		"" if tip_bad.is_empty() else ": " + "; ".join(tip_bad)])
 	# the shrine meter: claiming, contested, a hidden enemy, the reward
 	g = SimBridge.new()
 	g.new_match(2, false, 7)
