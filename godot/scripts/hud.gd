@@ -189,7 +189,7 @@ func blocks_edge_pan() -> bool:
 # ------------------------------------------------------------------ input
 
 func _input(e: InputEvent) -> void:
-	if battle == null or not battle.input_enabled:
+	if battle == null or not battle.input_enabled or battle.loading:
 		return
 	if e is InputEventMouseMotion and _drag_map:
 		if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
@@ -626,7 +626,8 @@ func _warning(st: Dictionary) -> String:
 	if float(st["hp"]) <= 0.0 or _end != 0:
 		return ""
 	var me := battle.me_pos()
-	if me.distance_to(SimBridge.fountain(1)) <= SimBridge.fountain_radius():
+	# the enemy fountain burns only within its burn radius (its 550 heal ring is harmless)
+	if me.distance_to(SimBridge.fountain(1)) <= SimBridge.fountain_burn_radius():
 		return "Enemy fountain    •    Leave the red zone"
 	if battle.last_lock >= 0:
 		var k := int(battle.cur[battle.last_lock * Defs.U_STRIDE + Defs.U_KIND])
@@ -781,6 +782,11 @@ func _feed_runs(text: String) -> Array:
 	_feed_cache[text] = out
 	return out
 
+## The radius the minimap draws round team `t`'s fountain for a player of `me_team`:
+## the healing ring for our own, the burn radius (the zone that hurts) for the enemy's.
+static func minimap_fountain_radius(t: int, me_team: int) -> float:
+	return SimBridge.fountain_radius() if t == me_team else SimBridge.fountain_burn_radius()
+
 func _minimap() -> void:
 	var r := _map_rect()
 	rects["minimap"] = r
@@ -790,10 +796,16 @@ func _minimap() -> void:
 	else:
 		root.draw_rect(r, Color(0.12, 0.2, 0.12))
 	Fog.minimap(root, r)  # fog of war over the map (fog.gd)
-	# fountains
+	# fountains: our healing ring faintly; the enemy's burning ring, the one that hurts
+	var me_team := int(battle.cur[Defs.U_TEAM]) if not battle.cur.is_empty() else 0
 	for t in 2:
 		var f := _to_map(SimBridge.fountain(t))
-		root.draw_circle(f, SimBridge.fountain_radius() / Defs.SIZE * r.size.x, Color(Defs.TEAM[t], 0.18))
+		var fr := minimap_fountain_radius(t, me_team) / Defs.SIZE * r.size.x
+		if t == me_team:
+			root.draw_circle(f, fr, Color(Defs.TEAM[t], 0.18))
+		else:
+			root.draw_circle(f, fr, Color(Defs.TEAM[t], 0.35))
+			root.draw_arc(f, fr, 0, TAU, 24, Color(Defs.TEAM[t].lightened(0.3), 0.9), 1.5, true)
 	_mm_shrine()
 	var cur := battle.cur
 	var st := Defs.U_STRIDE
@@ -1153,6 +1165,7 @@ static func ability_tip(n: Dictionary) -> Dictionary:
 			rows.append(["Reach", "%d" % roundi(float(n["range"])), "", "60° cone"])
 	if radius > 0.0 and (aim == "point" or aim == "self" or (aim == "dash" and radius > 60.0)):
 		rows.append(["Area", "%d" % roundi(radius), "", "radius"])
+	var lead := rows.size()
 	for st in n["stats"]:
 		var now := float(st[2])
 		var nxt := float(st[3])
@@ -1166,7 +1179,17 @@ static func ability_tip(n: Dictionary) -> Dictionary:
 		if float(st[5]) > 0.0:
 			scale.append("+%d%% ATK" % roundi(float(st[5]) * 100.0))
 		rows.append([String(st[0]), now_s, next_s, "  ".join(scale)])
-	return {"head": head, "rows": rows}
+		# while the Gloamwell's Favor lasts, a favored damage row is followed by the same
+		# numbers with the Favor: base and boosted side by side, never blended
+		var favor := float(n.get("favor", 0.0))
+		if favor > 0.0 and st.size() > 6 and bool(st[6]) and now >= 0.0:
+			var k := 1.0 + float(n.get("favor_damage", 0.0))
+			var fav_now := tip_value(now * k, st[1])
+			var fav_next := tip_value(nxt * k, st[1]) if nxt >= 0.0 else ""
+			if fav_next == fav_now:
+				fav_next = ""
+			rows.append(["   with Favor", fav_now, fav_next, "+%d%%, %d s left" % [roundi(float(n["favor_damage"]) * 100.0), ceili(favor)]])
+	return {"head": head, "rows": rows, "lead": lead}
 
 ## The effects on the player as a row of icons above the health bar (debuffs first): the
 ## painting of the ability behind it or its glyph, a sweep for the time gone, a
@@ -1572,7 +1595,7 @@ static func spell_tooltip(n: Dictionary, slot: int, vp: Vector2, hero := -1) -> 
 	layout.line(n.name, 24, Defs.GOLD, Ui.display())
 	layout.line("Rank %d of %d%s" % [int(n["rank"]), int(n["max_rank"]), "    •    Ultimate" if slot == 3 else ""], 15, Defs.SOFT)
 	var rows: Array = tip.rows
-	var lead := rows.size() - (n["stats"] as Array).size()
+	var lead := int(tip["lead"])
 	var x := layout.stat(0.0, "mana", "%d" % roundi(float(n["mana"])), MANA_C)
 	x = layout.stat(x, "cooldown", secs(float(n["cooldown"])), Defs.LIGHT)
 	if float(n["cdr"]) > 0.0:
@@ -1592,13 +1615,14 @@ static func spell_tooltip(n: Dictionary, slot: int, vp: Vector2, hero := -1) -> 
 	layout.y += 6
 	listed.append_array(rows.slice(lead))
 	for row in listed:
-		layout.put(row[0], 15, Defs.SOFT, Ui.body())
-		layout.put(row[1], 16, stat_colour(row[0]), Ui.bold(), 190)
+		var favored := String(row[0]).strip_edges() == "with Favor"
+		layout.put(row[0], 15, Color(Battle.SHRINE_COL, 0.85) if favored else Defs.SOFT, Ui.body())
+		layout.put(row[1], 16, Battle.SHRINE_COL if favored else stat_colour(row[0]), Ui.bold(), 190)
 		if row[2] != "":
 			layout.put("→ " + row[2], 16, BUFFED, Ui.body(), 280)
 		var sx := 410.0
 		for part in String(row[3]).split("  ", false):
-			var col := AP_C if part.ends_with(" AP") else (ATK_C if part.ends_with(" ATK") else Color(Defs.GOLD, 0.85))
+			var col := AP_C if part.ends_with(" AP") else (ATK_C if part.ends_with(" ATK") else (Color(Battle.SHRINE_COL, 0.85) if favored else Color(Defs.GOLD, 0.85)))
 			layout.put(part, 14, col, Ui.body(), sx)
 			sx += Ui.width_of(part, 14) + 10.0
 		layout.y += Ui.bold().get_height(16) + 3
@@ -2029,6 +2053,7 @@ func _modal() -> void:
 	root.draw_rect(Rect2(Vector2.ZERO, _vp), Color(0, 0, 0, 0.58 * a))
 	var cx := _vp.x * 0.5
 	if _end != 0:
+		_results_backdrop(a)
 		var report := Rect2(cx - 520, _vp.y * 0.5 - 424, 1040, 848)
 		Ui.frame(root, report)
 		var title := "Victory" if _end == 1 else "Defeat"
@@ -2063,6 +2088,24 @@ func _modal() -> void:
 	_button(Rect2(cx - 300, r.end.y - 196, 600, 62), "Resume", "btn_resume", true)
 	_button(Rect2(cx - 300, r.end.y - 116, 290, 58), "Restart", "btn_rematch", false)
 	_button(Rect2(cx + 10, r.end.y - 116, 290, 58), "Choose hero", "btn_menu", false)
+
+## Behind the final report, fading in with it: the painted vale (Battle requested it on a
+## worker thread while loading; nothing waits if it isn't there), dimmed, and washed in
+## the winning side's colour from that side's edge (Dawn holds the west, Dusk the east).
+func _results_backdrop(a: float) -> void:
+	var full := Rect2(Vector2.ZERO, _vp)
+	var tex := Art.peek(Art.MENU)
+	if tex:
+		Art.cover(root, tex, full, 1.0, Vector2(0.5, 0.5), Color(0.42, 0.42, 0.46, a))
+	var win := battle.bridge.winner()
+	if win < 0:
+		return
+	var tint := Defs.TEAM[win]
+	if win == 0:
+		Art.band(root, full, 0, 0.0, _vp.x * 0.7, tint, 0.3 * a, 0.0)
+	else:
+		Art.band(root, full, 0, _vp.x * 0.3, _vp.x, tint, 0.0, 0.3 * a)
+	Art.vignette(root, full, 0.7 * a)
 
 func _button(r: Rect2, label: String, key: String, primary: bool, size := 22) -> void:
 	rects[key] = r

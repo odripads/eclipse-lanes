@@ -50,13 +50,40 @@ var _rage_k := 1.0
 var _spin := 0.0
 
 static var _ring_tex: Texture2D
+static var _hero_ring_tex: Texture2D
+static var _hero_glow_tex: Texture2D
 static var _sel_tex: Texture2D
 static var _hover_tex: Texture2D
+static var _outline_mats: Array[ShaderMaterial] = []
 
 static func ring_texture() -> Texture2D:
 	if _ring_tex == null:
 		_ring_tex = _make_ring(128, 0.78, 0.94, 0.22)
 	return _ring_tex
+
+## Heroes stand on a bolder ring than creeps: a wider band and a fuller disc.
+static func hero_ring_texture() -> Texture2D:
+	if _hero_ring_tex == null:
+		_hero_ring_tex = _make_ring(128, 0.7, 0.95, 0.3)
+	return _hero_ring_tex
+
+## The hero ring's glow: the band alone, premultiplied (decal emission adds its RGB and
+## ignores alpha, so a white texture would light the decal's whole square).
+static func hero_ring_glow_texture() -> Texture2D:
+	if _hero_glow_tex == null:
+		_hero_glow_tex = _make_ring(128, 0.7, 0.95, 0.0, false, true)
+	return _hero_glow_tex
+
+## The hero silhouette pass for `team` (outline.gdshader), shared by every hero view.
+static func outline_material(team: int) -> ShaderMaterial:
+	if _outline_mats.is_empty():
+		var sh: Shader = load("res://shaders/outline.gdshader")
+		for t in 2:
+			var m := ShaderMaterial.new()
+			m.shader = sh
+			m.set_shader_parameter("color", Defs.TEAM[t].darkened(0.38))
+			_outline_mats.append(m)
+	return _outline_mats[team]
 
 static func select_texture() -> Texture2D:
 	if _sel_tex == null:
@@ -68,8 +95,9 @@ static func hover_texture() -> Texture2D:
 		_hover_tex = _make_ring(128, 0.7, 0.96, 0.1, true)
 	return _hover_tex
 
-## Soft ring (inner..outer radius as fractions), optional faint fill and dashed segments.
-static func _make_ring(n: int, inner: float, outer: float, fill: float, dashed := false) -> Texture2D:
+## Soft ring (inner..outer radius as fractions), optional faint fill and dashed segments;
+## `premultiplied` puts the coverage in RGB too (for decal emission).
+static func _make_ring(n: int, inner: float, outer: float, fill: float, dashed := false, premultiplied := false) -> Texture2D:
 	var img := Image.create(n, n, true, Image.FORMAT_RGBA8)
 	for y in n:
 		for x in n:
@@ -80,7 +108,7 @@ static func _make_ring(n: int, inner: float, outer: float, fill: float, dashed :
 				var ang := atan2(d.y, d.x)
 				a *= 0.35 + 0.65 * smoothstep(-0.2, 0.2, sin(ang * 8.0))
 			a = maxf(a, fill * (1.0 - smoothstep(inner - 0.1, inner, r)) * (0.4 + 0.6 * r))
-			img.set_pixel(x, y, Color(1, 1, 1, a))
+			img.set_pixel(x, y, Color(a, a, a, a) if premultiplied else Color(1, 1, 1, a))
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 
@@ -118,6 +146,7 @@ func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -
 	Models.dress(model, reg_name, team)
 	if kind == Defs.K_HERO:
 		_apply_hero_rim()
+		_set_outline(true)
 	# heights from the dressed model's real bounds (bars, projectiles and popups anchor here)
 	var box := Portrait._bounds(model)
 	var top := box.end.y if box.size.y > 0.3 else 2.0
@@ -142,7 +171,12 @@ func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -
 		_play("idle", 0.0)
 	var r := sim_radius(row, base)
 	if kind == Defs.K_HERO:
-		ring = make_decal(ring_texture(), r * S * 2.0 * 2.1, Defs.TEAM[team] * Color(1, 1, 1, 0.95))
+		ring = make_decal(hero_ring_texture(), r * S * 2.0 * 2.2, Defs.TEAM[team] * Color(1, 1, 1, 0.95))
+		# a little self-light, so the ring still reads under tree shade and in the fog's dusk
+		ring.texture_emission = hero_ring_glow_texture()
+		ring.emission_energy = 0.55
+		# flat ground only: not stretched up river banks and slopes
+		ring.normal_fade = 0.55
 		add_child(ring)
 	elif kind == Defs.K_MELEE or kind == Defs.K_RANGED:
 		ring = make_decal(ring_texture(), r * S * 2.0 * 2.0, Defs.TEAM[team] * Color(1, 1, 1, 0.45))
@@ -182,6 +216,29 @@ func _apply_hero_rim() -> void:
 			mat.emission_enabled = true
 			mat.emission = Defs.TEAM[team].darkened(0.35)
 			mat.emission_energy_multiplier = 0.14
+
+## The team-coloured silhouette on every mesh of a hero's model (per instance: the
+## portraits draw the same shared materials without it). Off while the hero lies dead.
+func _set_outline(on: bool) -> void:
+	var m: Material = outline_material(team) if on else null
+	for mi in model.find_children("*", "MeshInstance3D", true, false):
+		var mesh := mi as MeshInstance3D
+		if on and mesh.mesh and not mesh.mesh.has_meta("outline_ready"):
+			# the hull needs the smoothed-normal copy (Models.outline_mesh); keep the
+			# dressed surface materials across the swap
+			var keep: Array[Material] = []
+			for si in mesh.get_surface_override_material_count():
+				keep.append(mesh.get_surface_override_material(si))
+			mesh.mesh = Models.outline_mesh(mesh.mesh)
+			for si in mini(keep.size(), mesh.get_surface_override_material_count()):
+				mesh.set_surface_override_material(si, keep[si])
+		mesh.material_overlay = m
+
+func _notification(what: int) -> void:
+	# drop the silhouette before the model goes: at quit the shared outline material can be
+	# freed while a hero's render instance (on the cached hull mesh) still points at it
+	if what == NOTIFICATION_PREDELETE and kind == Defs.K_HERO and is_instance_valid(model):
+		_set_outline(false)
 
 ## Height of the floating focus crystal above a tower or core (projectiles start here).
 func crystal_height() -> float:
@@ -390,6 +447,8 @@ func _die() -> void:
 	if kind == Defs.K_TOWER or kind == Defs.K_CORE:
 		return
 	_play("death", 0.08)
+	if kind == Defs.K_HERO:
+		_set_outline(false)
 	if ring:
 		ring.visible = false
 	if hover_ring:
@@ -405,6 +464,8 @@ func _revive(pos: Vector2) -> void:
 	visible = true
 	model.position.y = 0.0
 	position = world.at(pos.x, pos.y)
+	if kind == Defs.K_HERO:
+		_set_outline(true)
 	if ring:
 		ring.visible = true
 	if hover_ring:
@@ -526,16 +587,45 @@ func _drive_forge_structure(cur: PackedFloat32Array, b: int, dt: float) -> void:
 
 ## Status looks beyond the basic four (created on first use): root, silence, channel,
 ## death mark, poison, rage, frenzy, stone skin, venom; invisibility, spin and rage size.
+## Status looks, most urgent first. At most `STATUS_MAX` show at once, so a hero under
+## many effects keeps a readable silhouette instead of a pile of overlapping glows
+## (the frame's tag pill and strips still say everything).
+const STATUS_PRIORITY := ["stun", "root", "silence", "mark", "channel", "slow", "poison",
+	"venom", "rage", "frenzy", "armor", "shield", "haste"]
+const STATUS_MAX := 3
+
+func _status_wanted(key: String) -> bool:
+	match key:
+		"stun": return flags & Defs.F_STUN != 0
+		"root": return flags & Defs.F_ROOT != 0
+		"silence": return flags & Defs.F_SILENCE != 0
+		"mark": return flags & Defs.F_MARK != 0
+		"channel": return flags & Defs.F_CHANNEL != 0
+		"slow": return flags & Defs.F_SLOW != 0
+		"poison": return flags & Defs.F_DOT != 0 and flags & Defs.F_ROOT == 0
+		"venom": return flags & Defs.F_VENOM != 0
+		"rage": return flags & Defs.F_RAGE != 0
+		"frenzy": return flags & Defs.F_FRENZY != 0 and flags & Defs.F_RAGE == 0
+		"armor": return flags & Defs.F_ARMOR != 0
+		"shield": return flags & Defs.F_SHIELD != 0
+		"haste": return flags & Defs.F_HASTE != 0
+	return false
+
+## How many status looks are showing now (the probe checks the cap).
+func status_shown() -> int:
+	var k := 0
+	for key in status:
+		if (status[key] as Node3D).visible:
+			k += 1
+	return k
+
 func _status_more(dt: float) -> void:
-	_status("root", flags & Defs.F_ROOT != 0)
-	_status("silence", flags & Defs.F_SILENCE != 0)
-	_status("channel", flags & Defs.F_CHANNEL != 0)
-	_status("mark", flags & Defs.F_MARK != 0)
-	_status("poison", flags & Defs.F_DOT != 0 and flags & Defs.F_ROOT == 0)
-	_status("rage", flags & Defs.F_RAGE != 0)
-	_status("frenzy", flags & Defs.F_FRENZY != 0 and flags & Defs.F_RAGE == 0)
-	_status("armor", flags & Defs.F_ARMOR != 0)
-	_status("venom", flags & Defs.F_VENOM != 0)
+	var shown := 0
+	for key in STATUS_PRIORITY:
+		var on := shown < STATUS_MAX and _status_wanted(key)
+		if on:
+			shown += 1
+		_status(key, on)
 	if status.has("armor") and status["armor"].visible:
 		status["armor"].rotation.y += dt * 1.6
 	if status.has("silence") and status["silence"].visible:
@@ -562,13 +652,9 @@ func _status_more(dt: float) -> void:
 		model.rotation.z = sin(_time * 7.0) * (0.07 if moving else 0.02)
 		model.rotation.x = 0.25 * maxf(0.0, sin(last_phase * PI)) if last_phase >= 0.0 else 0.0
 
-## Shield bubble, stun stars, haste wisps, slow frost, then the rest (created on first use).
+## Status looks (created on first use, capped by priority in `_status_more`).
 func _status_visuals(dt: float) -> void:
-	_status("shield", flags & Defs.F_SHIELD != 0)
 	_status_more(dt)
-	_status("stun", flags & Defs.F_STUN != 0)
-	_status("haste", flags & Defs.F_HASTE != 0)
-	_status("slow", flags & Defs.F_SLOW != 0)
 	if status.has("stun") and status["stun"].visible:
 		status["stun"].rotation.y += dt * 4.0
 	if select_ring:

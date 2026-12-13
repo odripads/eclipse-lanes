@@ -48,3 +48,6 @@ From [Poly Haven](https://polyhaven.com), CC0 1.0 ([licence](https://polyhaven.c
 - Sound effects, announcer and music: generated for Eclipse with ElevenLabs on the project
   owner's plan (see `../assets/sfx/README.md`).
 - Champion card art: `../assets/heroes/`.
+- Key art (title screen, loading screen, the ten hero splashes): generated for Eclipse with
+  ElevenLabs image generation on the project owner's plan (see `../assets/CREDITS.md`),
+  copied to `assets/game/art/` and imported lossless (no VRAM compression).

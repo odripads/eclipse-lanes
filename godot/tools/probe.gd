@@ -45,6 +45,12 @@ extends SceneTree
 ##   items   the active items' shop rows (shop 12-14) sit in the Armory clear of the console
 ##           and buy one copy each; Z/X/C use them with cooldowns in hero_state(); the
 ##           Gloamwell rises on schedule with public cues and the shrine() state the HUD reads
+##   art     the painted key art: all 12 textures load (at once and on worker threads) at
+##           1280x720, imported lossless; the menu keeps the 3D world off and frees the
+##           splashes when a match starts; the loading screen holds and skips as stated
+##           and has 15+ tips that fit on one line; every text drawn straight onto the art
+##           (title, hero select with each of the ten splashes, loading) clears a contrast
+##           floor against the painting and scrims under it
 ##   icons   every hero's painted ability sheet and the HUD chrome load; each (hero, slot)
 ##           draws the painting of its own quadrant (fingerprints from tools/slice_icons.gd);
 ##           item tiers follow the recipes; the ability buttons, their frames and the effect
@@ -84,12 +90,17 @@ func _run() -> void:
 	_core_rule()
 	_numbers()
 	_tooltips()
-	_icons()
 	await _audio()
 	await _overlay_priority()
 	_freeze()
 	_fog()
 	_items()
+	_escapes()
+	_danger_info()
+	_counterplay()
+	await _art()
+	_icons()
+	_freeze()
 	print("PROBE done: %d failed" % fails)
 	quit(1 if fails > 0 else 0)
 
@@ -1561,10 +1572,67 @@ func _audio() -> void:
 	_check("audio", in_match.size() == 3 and at_menu.is_empty() and not sfx._announcer.playing and sfx._voice == ["vo_welcome"],
 		"scene changes: in the match %s, at the menu %s (announcer playing %s), a new match %s" % [
 			in_match, at_menu, sfx._announcer.playing, sfx._voice])
+	# Round 4, P2-10: counterplay by ear and ducking. A foe beside the camera: its pin
+	# count passes a third, two thirds, then pins; a bind on it breaks with time left;
+	# the same rows unseen make no sound; a big event ducks incidental hits.
+	sfx.listener = Vector2(1000, 1000)
+	var st := SimBridge.COUNTER_STRIDE
+	var cur := PackedFloat32Array()
+	cur.resize(10 * Defs.U_STRIDE)
+	var foe := 5
+	cur[foe * Defs.U_STRIDE + Defs.U_X] = 1000.0
+	cur[foe * Defs.U_STRIDE + Defs.U_Y] = 1000.0
+	var row := func(pin: float, bind: float, seen: bool) -> PackedFloat32Array:
+		var c := PackedFloat32Array()
+		c.resize(10 * st)
+		c[foe * st] = pin
+		c[foe * st + 1] = bind
+		c[foe * st + 3] = -1.0
+		c[foe * st + 5] = 1.0 if seen else 0.0
+		return c
+	var heard := func() -> Array: return sfx._last.keys()
+	sfx._last.clear()
+	sfx.counterplay(row.call(0.6, 0.0, true), cur)
+	var third: Array = heard.call()
+	sfx.counterplay(row.call(1.1, 0.0, true), cur)
+	var two: Array = heard.call()
+	cur[foe * Defs.U_STRIDE + Defs.U_FLAGS] = Defs.F_STUN
+	sfx.counterplay(row.call(0.0, 0.0, true), cur)
+	var pinned: Array = heard.call()
+	var ducked := sfx.duck_gain()
+	cur[foe * Defs.U_STRIDE + Defs.U_FLAGS] = 0
+	sfx.counterplay(row.call(0.0, 3.0, true), cur)
+	sfx.counterplay(row.call(0.0, 0.0, true), cur)
+	var snapped: Array = heard.call()
+	sfx._last.clear()
+	sfx.counterplay(row.call(0.0, 3.0, false), cur)
+	sfx.counterplay(row.call(0.9, 0.0, false), cur)
+	var unseen: Array = heard.call()
+	_check("audio", third == ["boulder@0.55"] and two.has("boulder@0.7") and pinned.has(Sfx.PIN_SFX)
+			and ducked < 0.5 and snapped.has(Sfx.BIND_BREAK_SFX[0]) and snapped.has(Sfx.BIND_BREAK_SFX[1])
+			and unseen.is_empty(),
+		"counterplay by ear: a third %s, two thirds %s, the pin %s (incidental gain then %.2f), a broken bind %s, unseen rows %s" % [
+			third, two, pinned, ducked, snapped, unseen])
+	# the Gloamwell claim is its own sound, not a spell's
+	var claim := PackedFloat32Array()
+	claim.resize(Defs.C_STRIDE)
+	claim[0] = Defs.Cue.SHRINE_CLAIM
+	claim[4] = -1
+	claim[5] = 0
+	sfx._last.clear()
+	sfx._duck_until = 0.0
+	sfx.react(claim, cur)
+	var claimed: Array = heard.call()
+	var claim_duck := sfx.duck_gain()
+	_check("audio", claimed.has(Sfx.CLAIM_OURS[0]) and claimed.has(Sfx.CLAIM_OURS[1]) and not claimed.has("heal")
+			and claim_duck < 0.5,
+		"Gloamwell claimed by Dawn: %s (incidental gain %.2f)" % [claimed, claim_duck])
 	# stop the music match_start began before freeing the node (a player freed while
 	# playing leaves its stream to the audio server at exit)
 	for p in sfx._loops.values():
 		(p as AudioStreamPlayer).stop()
+	for p in sfx._pool:
+		p.stop()
 	sfx._announcer.stop()
 	await process_frame
 	sfx.free()
@@ -1715,3 +1783,556 @@ func _items() -> void:
 			and bool(after.get("active", false)) and int(after["spot"]) == 0 and absf(at - 120.0) < 0.1,
 		"the Gloamwell rises at %.1f s with a public cue (spot %d): before active %s next %.1f s, then active %s at (%.0f, %.0f)" % [
 			at, rose, before["active"], before["next"], after.get("active", false), after.get("x", 0.0), after.get("y", 0.0)])
+
+# ------------------------------------------------------------------ round 4: escapes
+
+## Round 4, P0-1 and P0-2. The critic's seed-7 retreat: Aethra orders Frost Lance out
+## of range, then steps away with the Wayglass Shard; six seconds without input must see
+## no walk back and no Frost Lance spent. Then the critic's Blink sweep (29 midlane
+## origins x 72 aims, 900 out) at every rank, and the Shard (item_landing): no preview
+## past the reach, and a real cast or step lands on the preview.
+static func _hero_at(g: SimBridge) -> Vector2:
+	var a := g.units()
+	return Vector2(a[Defs.U_X], a[Defs.U_Y])
+
+func _escape_match() -> SimBridge:
+	var g := SimBridge.new()
+	g.new_match(2, false, 7)
+	g.test_quiet()
+	g.test_ready(2, 4)
+	g.test_ready(0, 1)
+	g.test_gold(5000)
+	g.buy(13)
+	return g
+
+func _escapes() -> void:
+	var g := _escape_match()
+	g.test_place(0, 2200.0, 2600.0)
+	g.hold()
+	var queued := g.cast(0, 3150.0, 1650.0)
+	var stepped := g.use_item(1, 1500.0, 3300.0)
+	var landed := _hero_at(g)
+	var drift := 0.0
+	for t in 180:
+		g.tick()
+		drift = maxf(drift, _hero_at(g).distance_to(landed))
+	var qcd := float((g.hero_state(0)["cd"] as Array)[0])
+	_check("escape", queued and stepped and drift < 0.01 and qcd == 0.0,
+		"seed 7: Frost Lance queued %s, Shard step %s to (%.0f, %.0f); 6 s without input: moved %.2f, Q cooldown %.2f" % [
+			queued, stepped, landed.x, landed.y, drift, qcd])
+	# the Blink sweep, ranks 1-4, and the Shard: preview never past the reach
+	var reaches := SimBridge.ability(2, 2)["reach"] as PackedFloat32Array
+	var worst := 0.0
+	var over := 0
+	var n := 0
+	var mismatched := 0
+	var tried := 0
+	var unsettled := 0
+	var lines := []
+	for rank in [1, 2, 3, 4, 5]:
+		var shard: bool = rank == 5
+		var reach := 550.0 if shard else reaches[rank - 1]
+		g = _escape_match()
+		if not shard:
+			g.test_ready(2, rank)
+		for x in range(1000, 3850, 100):
+			var origin := Vector2(x, 4800 - x)
+			g.test_place(0, origin.x, origin.y)
+			if origin.distance_to(g.item_landing(origin.x, origin.y)) > 0.1:
+				continue
+			for i in 72:
+				var aim := origin + Vector2.RIGHT.rotated(TAU * i / 72.0) * 900.0
+				var dest: Vector2 = g.item_landing(aim.x, aim.y) if shard else g.aim_plan(2, aim.x, aim.y)["dest"]
+				var d := origin.distance_to(dest)
+				n += 1
+				worst = maxf(worst, d - reach)
+				if d > reach + 0.01:
+					over += 1
+				# every sixth aim: really cast (or step) and compare. Let the hero settle
+				# first (an origin on a tower's footprint is shoved off it), then preview
+				# from where it stands and cast at once.
+				if i % 6 == 0:
+					var ok := false
+					g.test_place(0, origin.x, origin.y)
+					var rest := _hero_at(g)
+					for t in 60:
+						g.fast_forward(1)
+						var now := _hero_at(g)
+						if now == rest:
+							break
+						rest = now
+					g.fast_forward(1)
+					if _hero_at(g) != rest:
+						unsettled += 1
+						continue
+					tried += 1
+					g.test_cooldowns_clear()
+					if shard:
+						dest = g.item_landing(aim.x, aim.y)
+						ok = g.use_item(1, aim.x, aim.y)
+					else:
+						g.test_ready(2, rank)
+						dest = g.aim_plan(2, aim.x, aim.y)["dest"]
+						ok = g.cast(2, aim.x, aim.y)
+						for t in 5:
+							g.tick()
+					var at := _hero_at(g)
+					if not ok or at.distance_to(dest) > 0.5:
+						mismatched += 1
+						if lines.size() < 3:
+							lines.append("%s r%d (%.0f, %.0f)->(%.0f, %.0f): preview (%.0f, %.0f) landed (%.0f, %.0f)" % [
+								"Shard" if shard else "Blink", mini(rank, 4), origin.x, origin.y, aim.x, aim.y, dest.x, dest.y, at.x, at.y])
+					g.test_place(0, origin.x, origin.y)
+	_check("escape", n > 8000 and over == 0 and mismatched == 0 and tried > 1500,
+		"Blink ranks 1-4 and the Shard, %d midlane aims 900 out: %d previews past reach (worst %+.3f), %d of %d casts from rest off their preview (%d skipped: hero still shoved) %s" % [
+			n, over, worst, mismatched, tried, unsettled, lines])
+
+# ------------------------------------------------------------------ round 4: danger and damage info
+
+## A Battle with a HUD that runs no frames of its own (the critic's hud_checks set-up).
+func _still_battle(hero: int, seed: int) -> Battle:
+	var b := Battle.new()
+	b.set_process(false)
+	b.set_process_unhandled_input(false)
+	b.bridge.new_match(hero, false, seed)
+	b.bridge.test_quiet()
+	var hud := Hud.new()
+	hud.set_process(false)
+	hud.battle = b
+	b.hud = hud
+	b.add_child(hud)
+	root.add_child(b)
+	return b
+
+## Claim the Gloamwell for Dawn with the player (it rises at 2:00 in the north river).
+static func _claim_shrine(g: SimBridge) -> void:
+	g.fast_forward(30 * 121)
+	var sh := g.shrine()
+	g.test_place(0, float(sh["x"]), float(sh["y"]))
+	g.fast_forward(95)
+
+## Round 4, P1-5. The enemy fountain warning and minimap use the burn radius (250), not
+## the 550 healing ring: at 249 the warning names the fountain; at 251 and 450, under
+## the Dusk core's lock, it names the core; unlocked, nothing. Tooltips keep the base
+## damage and add a "with Favor" row while the Favor lasts; the Gloamwell's world meter
+## names the claim, the contest and the reward, and a hidden enemy in the ring reveals
+## nothing.
+func _danger_info() -> void:
+	var b := _still_battle(2, 7)
+	var f := SimBridge.fountain(1)
+	var u := b.bridge.units()
+	var core := -1
+	for k in range(10, u.size() / Defs.U_STRIDE):
+		if int(u[k * Defs.U_STRIDE + Defs.U_KIND]) == Defs.K_CORE and int(u[k * Defs.U_STRIDE + Defs.U_TEAM]) == 1:
+			core = k
+	var cp := Vector2(u[core * Defs.U_STRIDE + Defs.U_X], u[core * Defs.U_STRIDE + Defs.U_Y])
+	var got := []
+	var ok := core >= 0
+	for d in [249, 251, 450]:
+		for lock in [core, -1]:
+			var p := f + f.direction_to(cp) * float(d)
+			b.bridge.test_place(0, p.x, p.y)
+			b.cur = b.bridge.units()
+			b.stats = b.bridge.hero_state(0)
+			b.last_lock = lock
+			var w: String = b.hud._warning(b.stats)
+			var want := "Enemy fountain" if d < 250 else ("Core targeting you" if lock >= 0 else "")
+			ok = ok and (w.begins_with(want) if want != "" else w == "")
+			got.append("%d%s: '%s'" % [d, " locked" if lock >= 0 else "", w.get_slice("    ", 0)])
+	b.last_lock = -1
+	var mm_ok := Hud.minimap_fountain_radius(1, 0) == SimBridge.fountain_burn_radius() \
+		and Hud.minimap_fountain_radius(0, 0) == SimBridge.fountain_radius()
+	_check("danger", ok and mm_ok, "enemy fountain warning (burn %.0f): %s; minimap rings: enemy %.0f, ours %.0f" % [
+		SimBridge.fountain_burn_radius(), ", ".join(got), Hud.minimap_fountain_radius(1, 0), Hud.minimap_fountain_radius(0, 0)])
+	b.queue_free()
+	# Favor: base and boosted numbers side by side
+	var g := SimBridge.new()
+	g.new_match(2, false, 7)
+	g.test_quiet()
+	g.test_ready(0, 1)
+	var before: Dictionary = Hud.ability_tip(g.ability_numbers(0))
+	_claim_shrine(g)
+	g.test_ready(0, 1)
+	var n: Dictionary = g.ability_numbers(0)
+	var tip: Dictionary = Hud.ability_tip(n)
+	var rows: Array = tip["rows"]
+	var dmg_row := -1
+	for k in rows.size():
+		if rows[k][0] == "Damage":
+			dmg_row = k
+	var fav_ok: bool = float(n["favor"]) > 0.0 and dmg_row >= 0 and dmg_row + 1 < rows.size() \
+		and String(rows[dmg_row + 1][0]).strip_edges() == "with Favor" \
+		and rows[dmg_row][1] == "%d" % roundi(95.0 + 1.1 * float(n["ap"])) \
+		and rows[dmg_row + 1][1] == "%d" % roundi((95.0 + 1.1 * float(n["ap"])) * 1.15) \
+		and (before["rows"] as Array).size() == rows.size() - 1
+	var shown := []
+	for r in rows:
+		shown.append("%s %s%s" % [String(r[0]).strip_edges(), r[1], (" -> " + r[2]) if r[2] != "" else ""])
+	# the drawn tooltip (painted icon, header of mana, cooldown and reach): the aim rows still
+	# lead its header, and the Damage row and its Favor row sit in the body, inside the panel
+	var vp1 := Vector2(1920, 1080)
+	var drawn := Hud.spell_tooltip(n, 0, vp1, 2)
+	var texts := []
+	for run in drawn.runs:
+		texts.append(String(run.text).strip_edges())
+	var tip_bad := PackedStringArray()
+	_tooltip_bounds(drawn, vp1, "Frost Lance with Favor", tip_bad)
+	var drawn_ok: bool = int(tip["lead"]) == int(before["lead"]) and texts.has("Damage") and texts.has("with Favor") \
+		and tip_bad.is_empty()
+	_check("danger", fav_ok and drawn_ok, "Frost Lance with %.0f s of Favor: %s (one more row than without: %d -> %d); drawn: %d aim rows in the header, Damage and with Favor in the body%s" % [
+		float(n["favor"]), ", ".join(shown), (before["rows"] as Array).size(), rows.size(), int(tip["lead"]),
+		"" if tip_bad.is_empty() else ": " + "; ".join(tip_bad)])
+	# the shrine meter: claiming, contested, a hidden enemy, the reward
+	g = SimBridge.new()
+	g.new_match(2, false, 7)
+	g.test_quiet()
+	g.fast_forward(30 * 121)
+	var sh := g.shrine()
+	var at := Vector2(float(sh["x"]), float(sh["y"]))
+	g.test_place(0, at.x, at.y)
+	g.fast_forward(40)
+	var claiming := Overlay.shrine_text(g.shrine())
+	var foe := 5
+	g.test_place(foe, at.x + 120.0, at.y)
+	g.fast_forward(2)
+	var contested := Overlay.shrine_text(g.shrine())
+	var c_flag := bool(g.shrine()["contested"])
+	# the same enemy, invisible (Sable's Smoke Veil, hero 4 of Dusk if dealt, else any
+	# enemy hidden by moving it out of sight): it must not show as a contest
+	g.test_place(foe, at.x + 1400.0, at.y + 1400.0)
+	g.fast_forward(2)
+	var away := g.shrine()
+	_check("danger", claiming[0].begins_with("Dawn claiming") and claiming[1] == "Favor: +15% spell damage  •  +20 speed  •  60 s"
+			and contested[0].begins_with("Contested") and c_flag and not bool(away["contested"]),
+		"Gloamwell meter: '%s' / '%s'; an enemy steps in: '%s' (contested %s); it leaves: contested %s" % [
+			claiming[0], claiming[1], contested[0], c_flag, away["contested"]])
+
+## Round 4, P1-6. Stoneweight's count and Nightbound's leash, as Dawn may know them.
+##   pin     the foe's pin strip fills without falling back towards the pin and leaves
+##           the moment it pins
+##   shield  a shield has a strip of its own, shown at full health
+##   leash   our Sable's bind shows its ring round her and the step pips on the foe
+##   hidden  an enemy Sable binding the player: seen, her ring and tether show; hidden,
+##           no binder, no ring, and standing in the Gloamwell she is no contest
+##   glow    at most three status looks show on one hero, the most urgent first
+func _counterplay() -> void:
+	var world := _light_world()
+	root.add_child(world)
+	var layer := UnitLayer.new()
+	layer.world = world
+	root.add_child(layer)
+	var fx := Fx.new()
+	root.add_child(fx)
+	fx.setup(world, layer)
+	var foe := 5
+	# Stoneweight (Grothak's R) under a rooted enemy hero
+	var b := _still_battle(3, 7)
+	var g := b.bridge
+	var ov := Overlay.new()
+	ov.battle = b
+	var at := Vector2(2200, 2600)
+	g.test_place(0, at.x, at.y)
+	g.test_place(foe, at.x + 250.0, at.y)
+	g.test_status(foe, "root", 1e6)
+	g.test_ready(3, 1)
+	var cast := g.cast(3, at.x + 250.0, at.y)
+	var last := 0.0
+	var peak := 0.0
+	var rose := 0
+	var fell := false
+	var strip := false
+	var pinned := false
+	for t in 150:
+		g.tick()
+		b.cur = g.units()
+		b.counter = g.counterplay()
+		if int(b.cur[foe * Defs.U_STRIDE + Defs.U_FLAGS]) & Defs.F_STUN != 0:
+			pinned = true
+			break
+		var f := ov.pin_frac(foe)
+		strip = strip or ov.hero_strips(foe).has("pin")
+		fell = fell or f + 1e-4 < last
+		rose += 1 if f > last else 0
+		peak = maxf(peak, f)
+		last = f
+	var after := ov.pin_frac(foe)
+	var gone := not ov.hero_strips(foe).has("pin")
+	_check("counterplay", cast and pinned and strip and not fell and peak > 0.8 and rose > 20 and after == 0.0 and gone,
+		"Stoneweight: cast %s, pinned %s; strip shown %s, rose %d times to %.2f of %.1f s, fell back %s; after the pin %.2f, strip gone %s" % [
+			cast, pinned, strip, rose, peak, SimBridge.pin_time(), fell, after, gone])
+	# a shield gets its own strip, at full health too
+	g.test_hp(0, b.cur[Defs.U_MHP])
+	g.test_status(0, "shield", 120.0)
+	b.cur = g.units()
+	var full := b.cur[Defs.U_HP] >= b.cur[Defs.U_MHP] - 0.5
+	var sh := ov.hero_strips(0)
+	_check("counterplay", full and sh.has("shield"), "a 120 shield at full health (%s): strips %s" % [full, sh])
+	# our Sable binds a foe: ring round her, pips on the foe
+	b = _still_battle(4, 7)
+	g = b.bridge
+	ov.battle = b
+	g.test_place(0, at.x, at.y)
+	g.test_place(foe, at.x + 200.0, at.y)
+	g.test_ready(3, 1)
+	var bound := g.cast(3, at.x + 200.0, at.y)
+	for t in 30:
+		g.tick()
+		if g.counterplay()[foe * SimBridge.COUNTER_STRIDE + 1] > 0.0:
+			break
+	b.cur = g.units()
+	b.counter = g.counterplay()
+	layer.update(b.cur, b.cur, 1.0, 0.0)
+	fx.update(0.0, PackedFloat32Array(), 1.0, b.cur, g, false, b.counter)
+	var o := foe * SimBridge.COUNTER_STRIDE
+	var ours := [b.counter[o + 1], int(b.counter[o + 2]), int(b.counter[o + 3]), ov.bind_steps(foe), fx.binds_shown()]
+	_check("counterplay", bound and ours[0] > 0.0 and ours[1] == 3 and ours[2] == 0 and ours[3] == 3 and ours[4] == 1,
+		"our Sable binds unit %d: %.1f s left, %d steps, binder %d, pips %d, leash rings %d" % ([foe] + ours))
+	# an enemy Sable binds the player
+	var seed := -1
+	var sable := -1
+	for sd in range(1, 80):
+		var probe := SimBridge.new()
+		probe.new_match(0, false, sd)
+		for i in range(5, 10):
+			if probe.hero_of(i) == 4:
+				seed = sd
+				sable = i
+		if sable >= 0:
+			break
+	if sable < 0:
+		_check("counterplay", false, "no seed in 1-79 deals Dusk a Sable")
+		ov.free()
+		return
+	b = _still_battle(0, seed)
+	g = b.bridge
+	ov.battle = b
+	g.test_place(0, at.x, at.y)
+	g.test_place(sable, at.x + 200.0, at.y)
+	var by_foe := g.test_cast(sable, 3, at.x, at.y)
+	for t in 30:
+		g.tick()
+		if g.counterplay()[1] > 0.0:
+			break
+	b.cur = g.units()
+	b.counter = g.counterplay()
+	layer.update(b.cur, b.cur, 1.0, 0.0)
+	fx.update(0.0, PackedFloat32Array(), 1.0, b.cur, g, false, b.counter)
+	var seen := [b.counter[1], int(b.counter[2]), int(b.counter[3]), b.counter[4], fx.binds_shown()]
+	g.test_status(sable, "invis", 3.0)
+	b.cur = g.units()
+	b.counter = g.counterplay()
+	layer.update(b.cur, b.cur, 1.0, 0.0)
+	fx.update(0.0, PackedFloat32Array(), 1.0, b.cur, g, false, b.counter)
+	var hid_flag := int(b.cur[sable * Defs.U_STRIDE + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0
+	var srow := b.counter.slice(sable * SimBridge.COUNTER_STRIDE, (sable + 1) * SimBridge.COUNTER_STRIDE)
+	var hid := [b.counter[1], int(b.counter[3]), b.counter[4], fx.binds_shown(), srow[5]]
+	_check("counterplay", by_foe and seen[0] > 0.0 and seen[2] == sable and seen[3] > 0.0 and seen[4] == 1
+			and hid_flag and hid[0] > 0.0 and hid[1] == -1 and hid[2] == 0.0 and hid[3] == 0 and hid[4] == 0.0,
+		"Dusk's Sable (unit %d, seed %d) binds the player: seen %.1f s, %d steps, binder %d at %.0f, rings %d; hidden (%s): %.1f s, binder %d at %.0f, rings %d, her row valid %.0f" % ([sable, seed] + seen + [hid_flag] + hid))
+	# hidden in the Gloamwell: no contest
+	g.fast_forward(30 * 121)
+	var shr := g.shrine()
+	var c := Vector2(float(shr["x"]), float(shr["y"]))
+	g.test_place(0, c.x, c.y)
+	g.test_place(sable, c.x + 120.0, c.y)
+	g.test_status(sable, "invis", 0.0)
+	var vis_contest := bool(g.shrine()["contested"])
+	g.test_status(sable, "invis", 3.0)
+	var hid_contest := bool(g.shrine()["contested"])
+	_check("counterplay", vis_contest and not hid_contest,
+		"the Sable 120 from the Gloamwell's heart: seen, contested %s; hidden, contested %s" % [vis_contest, hid_contest])
+	# glow: a hero stunned, rooted, silenced, shielded and slowed shows three looks
+	g.test_status(0, "stun", 2.0)
+	g.test_status(0, "root", 2.0)
+	g.test_status(0, "silence", 2.0)
+	g.test_status(0, "shield", 200.0)
+	b.cur = g.units()
+	layer.update(b.cur, b.cur, 1.0, 0.0)
+	var me := layer.view(0)
+	if me:
+		me._status_visuals(0.0)
+	var looks := me.status_shown() if me else -1
+	var top := me != null and me.status.has("stun") and (me.status["stun"] as Node3D).visible \
+		and me.status.has("root") and (me.status["root"] as Node3D).visible \
+		and not (me.status.has("shield") and (me.status["shield"] as Node3D).visible)
+	_check("counterplay", looks == UnitView.STATUS_MAX and top,
+		"stunned, rooted, silenced and shielded: %d looks (cap %d), stun and root shown, shield bubble left to its strip: %s" % [
+			looks, UnitView.STATUS_MAX, top])
+	ov.free()
+# ------------------------------------------------------------------ art: key art screens
+
+func _art() -> void:
+	_freeze()
+	# every texture loads at once, at 1280x720, imported lossless (never VRAM-compressed)
+	var bad := PackedStringArray()
+	for n in Art.names():
+		var p := Art.path(n)
+		var t: Texture2D = load(p) as Texture2D if ResourceLoader.exists(p) else null
+		var cfg := ConfigFile.new()
+		var mode := -1
+		if cfg.load(p + ".import") == OK:
+			mode = int(cfg.get_value("params", "compress/mode", -1))
+		if t == null or t.get_size() != Vector2(1280, 720) or mode != 0:
+			bad.append("%s (%s, compress mode %d)" % [n, "missing" if t == null else str(t.get_size()), mode])
+	_check("art", bad.is_empty(), "12 textures load at 1280x720 with compress mode 0 (lossless): %s" % [
+		"all of %s" % ", ".join(Art.names()) if bad.is_empty() else ", ".join(bad)])
+	# and on ResourceLoader's worker threads, as the menu asks for them
+	Art.clear()
+	var t0 := Time.get_ticks_msec()
+	for n in Art.names():
+		Art.request(n)
+	var waiting: Array = Array(Art.names())
+	while not waiting.is_empty() and Time.get_ticks_msec() - t0 < 15000:
+		waiting = waiting.filter(func(n): return Art.peek(n) == null)
+		await process_frame
+	var sized := Array(Art.names()).filter(func(n): return Art.peek(n) != null and Art.peek(n).get_size() == Vector2(1280, 720))
+	_check("art", waiting.is_empty() and sized.size() == 12,
+		"threaded loads: %d of 12 ready at 1280x720 after %d ms (still loading: %s)" % [
+			sized.size(), Time.get_ticks_msec() - t0, waiting])
+	# the menu: 3D off behind the art, the splashes freed when a match starts, back after
+	Art.clear()
+	var menu := Menu.new()
+	root.add_child(menu)
+	menu.setup(null, null)
+	var splashes := range(10).map(func(h): return Art.splash(h))
+	var held_menu := Array(Art.held())
+	var off_3d := root.disable_3d
+	menu.activate(false)
+	var held_match := Array(Art.held())
+	var on_3d := not root.disable_3d
+	menu.activate(true)
+	var held_back := Array(Art.held())
+	var all_in := func(held: Array) -> bool: return splashes.all(func(s): return held.has(s))
+	_check("art", all_in.call(held_menu) and off_3d and on_3d and splashes.all(func(s): return not held_match.has(s))
+			and all_in.call(held_back) and menu.screen == Menu.Screen.SELECT and held_match.has(Art.MENU),
+		"menu: 3D off behind it %s, on for the match %s; splashes held in the menu %s, after a match starts %s (menu art kept %s), back at hero select %s" % [
+			off_3d, on_3d, all_in.call(held_menu), splashes.filter(func(s): return held_match.has(s)),
+			held_match.has(Art.MENU), all_in.call(held_back)])
+	# the loading screen: it waits for the load, holds `hold` seconds, and a key ends the hold
+	var ls := LoadingScreen.new()
+	root.add_child(ls)
+	ls.setup(3, true, 2.0)
+	ls.progress = 0.6
+	var steps := func(seconds: float) -> void:
+		for k in int(seconds * 10.0):
+			ls._process(0.1)
+	steps.call(1.0)
+	var mid_load := ls.finished()
+	ls.progress = 1.0
+	steps.call(0.6)
+	var held := ls.finished()
+	steps.call(1.0)
+	var after_hold := ls.finished()
+	var ls2 := LoadingScreen.new()
+	root.add_child(ls2)
+	ls2.setup(3, true, 30.0)
+	ls2.progress = 1.0
+	for k in 15:
+		ls2._process(0.1)
+	var before_key := ls2.finished()
+	var key := InputEventKey.new()
+	key.pressed = true
+	key.physical_keycode = KEY_SPACE
+	ls2._input(key)
+	var quick := LoadingScreen.new()
+	root.add_child(quick)
+	quick.setup(3, true, 0.0)
+	quick.progress = 1.0
+	_check("art", not mid_load and not held and after_hold and not before_key and ls2.finished() and quick.finished(),
+		"loading screen: done mid-load %s, 1.6 s in with a 2 s hold %s, at 2.6 s %s; a 30 s hold %s until a key, then %s; no hold (harness) %s at once" % [
+			mid_load, held, after_hold, before_key, ls2.finished(), quick.finished()])
+	# 15+ tips, each on one line in the band (23 px, between the TIP label and the margin)
+	var long := LoadingScreen.TIPS.filter(func(s): return Ui.width_of(s, 23) > 1920.0 - 240.0 - 64.0)
+	_check("art", LoadingScreen.TIPS.size() >= 15 and long.is_empty(),
+		"%d loading tips, %d too wide for one line %s" % [LoadingScreen.TIPS.size(), long.size(), long])
+	# contrast of every text drawn straight onto the art, against the painting and scrims:
+	# at 16:9 (1920x1080, the layout a 720p or a 1080p window shows) and at 1920x1248 (an
+	# M2 Air's fullscreen, where the canvas grows taller and the art crops differently)
+	var report := []
+	var failed := 0
+	var drawn := true
+	for size: Vector2i in [Vector2i(1920, 1080), Vector2i(1920, 1248)]:
+		var view := SubViewport.new()
+		view.size = size
+		root.add_child(view)
+		var m2 := Menu.new()
+		view.add_child(m2)
+		m2.setup(null, null)
+		var l2 := LoadingScreen.new()
+		view.add_child(l2)
+		l2.setup(3, true, 0.0)
+		var vp := Vector2(size)
+		await process_frame
+		await process_frame
+		var screens := [
+			["title", Art.MENU, m2.said.duplicate(), Menu.title_scrims(vp), [Vector2(0.2, 0.35), Vector2(0.8, 0.65)], [1.01, 1.03]],
+			["loading", Art.LOADING, l2.said.duplicate(), LoadingScreen.scrims(vp), [Vector2(0.5, 0.4)], [1.0, 1.02]]]
+		m2.show_select()
+		for h in 10:
+			m2._select(h)
+			await process_frame
+			await process_frame
+			screens.append(["select %s" % Art.splash(h), Art.splash(h), m2.said.duplicate(), Menu.select_scrims(vp),
+				[Menu.SPLASH_FOCUS], [1.01, 1.03]])
+		var lines := []
+		for sc in screens:
+			var img := Image.new()
+			img.load_jpg_from_buffer(FileAccess.get_file_as_bytes(Art.path(sc[1])))
+			var margin := 99.0
+			var low := ""
+			var below := []
+			for box in sc[2]:
+				var c := 99.0
+				for focus in sc[4]:
+					for zoom in sc[5]:
+						c = minf(c, _contrast(img, vp, zoom, focus, sc[3], box[0], box[1]))
+				var need := 3.0 if int(box[2]) >= 24 else 4.5
+				if c < need:
+					below.append("\"%s\" %.1f:1" % [String(box[4]).left(24), c])
+				if c / need < margin:
+					margin = c / need
+					low = "%.1f:1 (%d px \"%s\")" % [c, int(box[2]), String(box[4]).left(24)]
+			failed += below.size()
+			# title: the name, the tagline and the key hint (its buttons sit on panels)
+			drawn = drawn and (sc[2] as Array).size() >= 3
+			lines.append("%s %d texts, lowest %s%s" % [sc[0], (sc[2] as Array).size(), low,
+				"" if below.is_empty() else ", below the floor: " + ", ".join(below)])
+		report.append("%dx%d: %s" % [size.x, size.y, "; ".join(lines)])
+		m2.activate(false)
+		view.queue_free()
+		await process_frame
+	_check("art", failed == 0 and drawn,
+		"text contrast over the art (WCAG floor 4.5:1, 3:1 from 24 px; 90th-percentile background, outlines ignored): %s" % [
+			" | ".join(report)])
+	for n in [ls, ls2, quick]:
+		n.queue_free()
+	menu.activate(false)
+	menu.queue_free()
+	await process_frame
+	Art.clear()
+
+## Contrast of `col` text against the art under `box` (screen coordinates in a `vp`
+## screen): the painting as `Art.cover` draws it at `zoom` and `focus`, darkened by the
+## screen's `scrims`, its 90th-percentile luminance (the bright patches behind the text).
+func _contrast(img: Image, vp: Vector2, zoom: float, focus: Vector2, scrims: Array, box: Rect2, col: Color) -> float:
+	var src := Art.cover_region(Vector2(img.get_size()), Rect2(Vector2.ZERO, vp), zoom, focus)
+	var lums := PackedFloat32Array()
+	var step := 3.0
+	var y := box.position.y + 1.0
+	while y < box.end.y:
+		var x := box.position.x + 1.0
+		while x < box.end.x:
+			var tp := src.position + Vector2(x, y) / vp * src.size
+			var c := img.get_pixel(clampi(int(tp.x), 0, img.get_width() - 1), clampi(int(tp.y), 0, img.get_height() - 1))
+			for s in scrims:
+				var a := Art.band_alpha(x if int(s[0]) == 0 else y, s[1], s[2], s[4], s[5])
+				c = c.lerp(Color(s[3], 1.0), a)
+			lums.append(c.srgb_to_linear().get_luminance())
+			x += step
+		y += step
+	if lums.is_empty():
+		return 99.0
+	lums.sort()
+	var bg := lums[mini(lums.size() - 1, int(lums.size() * 0.9))]
+	var fg := Color(col, 1.0).srgb_to_linear().get_luminance()
+	return (maxf(bg, fg) + 0.05) / (minf(bg, fg) + 0.05)

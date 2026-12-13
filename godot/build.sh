@@ -34,6 +34,9 @@ cp ../assets/music/*.ogg assets/game/music/
 cp ../assets/display.ttf assets/game/fonts/cinzel.ttf
 cp ../assets/body.ttf assets/game/fonts/manrope.ttf
 cp ../assets/heroes/*.png assets/game/heroes/ 2>/dev/null || true
+# Painted key art (menu, loading, hero splashes): imported lossless, never VRAM-compressed.
+mkdir -p assets/game/art
+cp ../assets/art/*.jpg assets/game/art/
 # Forge models (tools/forge): every assets/models/<name>.glb replaces its placeholder.
 mkdir -p assets/game/models
 cp ../assets/models/*.glb ../assets/models/*.json assets/game/models/ 2>/dev/null || true

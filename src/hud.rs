@@ -39,6 +39,40 @@ pub fn spell_icon(hero: usize, slot: usize, r: Rect) {
 /// The Gloamwell's colour (river shrine, its Favor).
 pub const SHRINE_C: Color = Color::new(0.59, 0.93, 0.84, 1.);
 
+/// The Gloamwell's two lines as Dawn sees it: what is happening (claiming, contested,
+/// or how to claim it), and the Favor it gives.
+pub fn shrine_lines(g: &Game) -> (String, String) {
+    let sh = &g.inner.shrine;
+    let at = g.shrine_target();
+    let seen = g.sees(0, at);
+    let inside = |t: usize| {
+        (0..10).any(|j| {
+            g.units[j].team == t
+                && g.units[j].hp > 0.
+                && g.units[j].pos.distance(at) <= sim::SHRINE_RADIUS
+                && !g.hidden(j, 0)
+        })
+    };
+    let need = sim::SHRINE_CLAIM;
+    let theirs = if seen { sh.claim[1] } else { 0. };
+    let state = if sh.active && inside(0) && inside(1) {
+        "Contested  •  claim frozen".to_string()
+    } else if sh.claim[0] > 0. && sh.claim[0] >= theirs {
+        format!("Dawn claiming  {:.1} of {need:.0} s", sh.claim[0].min(need))
+    } else if theirs > 0. {
+        format!("Dusk claiming  {:.1} of {need:.0} s", theirs.min(need))
+    } else {
+        format!("Gloamwell  •  stand inside {need:.0} s, no enemy hero near")
+    };
+    let reward = format!(
+        "Favor: +{:.0}% spell damage  •  +{:.0} speed  •  {:.0} s",
+        sim::FAVOR_DAMAGE * 100.,
+        sim::FAVOR_SPEED,
+        sim::FAVOR_TIME
+    );
+    (state, reward)
+}
+
 /// The console along the bottom of the screen.
 const CONSOLE: Rect = Rect::new(236., 764., 1188., 130.);
 /// Shop panel columns: upgrades on the left, the armory on the right.
@@ -408,6 +442,7 @@ impl Match {
         if !self.follow {
             ui.button(FOLLOW, "Space   Follow hero", false);
         }
+        self.shrine_meter(ui);
         self.console(ui);
         if self.shop {
             self.store(ui);
@@ -780,6 +815,29 @@ impl Match {
                 SOFT
             },
         );
+    }
+
+    /// The Gloamwell while it stands, over its ring in the world: the claim building
+    /// (ours, and the enemy's while we see the ring) as arcs, what is happening, and
+    /// what it gives (the Godot client's overlay `_shrine_meter`).
+    fn shrine_meter(&self, ui: &Ui) {
+        let g = &self.g;
+        let sh = &g.inner.shrine;
+        if !sh.active {
+            return;
+        }
+        let p = vec2(720., 450.) + (g.shrine_target() - self.cam) / self.zoom - vec2(0., 70. / self.zoom);
+        if p.x < -80. || p.x > 1520. || p.y < 130. || p.y > 700. {
+            return;
+        }
+        draw_circle(p.x, p.y, 21., INK.with_alpha(0.85));
+        arc(p, 17., 0., std::f32::consts::TAU, 3., SHRINE_C.with_alpha(0.35));
+        for (t, frac) in self.shrine_claims() {
+            arc(p, 17. - 4. * t as f32, -1.571, std::f32::consts::TAU * frac.min(1.), 3.5, TEAM[t]);
+        }
+        let (state, reward) = shrine_lines(g);
+        ui.mid(&state, p.x, p.y + 40., 15., SHRINE_C);
+        ui.mid(&reward, p.x, p.y + 57., 13., LIGHT);
     }
 
     fn alerts(&self, ui: &Ui) {

@@ -1,6 +1,7 @@
 extends SceneTree
 ## HUD screenshots: a seeded match frozen mid-lane with the console set to show every
-## button state at once, then the shop, a spell and an item tooltip, and the hero select.
+## button state at once, then the shop, a spell and an item tooltip, and the title screen
+## (where the menu has one) and the hero select.
 ## Each still is taken at 1920x1080 and again rendered natively at 1280x720. Windowed only
 ## (from inside godot/, in the usual unfocused, off-screen window):
 ##   godot --path godot --resolution 1280x720 --position 30000,30000 -s tools/hudshot.gd -- --dir OUT [--hero 0] [--seed 7]
@@ -46,6 +47,15 @@ func _run() -> void:
 	if not menu.cards_done:
 		await menu.cards_ready
 	await _wait(0.8)
+	# menus with a title screen: shoot it, then the hero select once its splash is in
+	if menu.has_method("show_select"):
+		await _both("title")
+		menu.show_select()
+		var waited := 0.0
+		while menu.has_method("splash_settled") and not menu.splash_settled() and waited < 6.0:
+			await _wait(0.1)
+			waited += 0.1
+		await _wait(0.3)
 	await _both("menu")
 	menu.queue_free()
 	await _wait(0.2)

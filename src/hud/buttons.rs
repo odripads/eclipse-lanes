@@ -652,7 +652,19 @@ impl Match {
             y += 21.;
         }
         let key = KEYS[i];
-        ui.mid(&format!("{key} cast    •    Ctrl + {key} learn"), r.center().x, r.bottom() - 10., 13., SOFT);
+        // while our team holds the Gloamwell's Favor, the footer says what it adds to this spell
+        let favor = g.inner.shrine.favor[u.team];
+        if favor > 0. && a.stats.iter().any(|s| s.probe.favored()) {
+            ui.mid(
+                &format!("Gloamwell's Favor: this spell's damage +{:.0}% for {:.0} s", sim::FAVOR_DAMAGE * 100., favor.ceil()),
+                r.center().x,
+                r.bottom() - 10.,
+                13.,
+                SHRINE_C,
+            );
+        } else {
+            ui.mid(&format!("{key} cast    •    Ctrl + {key} learn"), r.center().x, r.bottom() - 10., 13., SOFT);
+        }
     }
 
     /// Item `k`'s tooltip: its icon in its tier's frame, name, tier, what it gives (and

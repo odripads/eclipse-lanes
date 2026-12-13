@@ -16,6 +16,8 @@ var audio: Sfx
 var menu: Menu
 var battle: Battle
 var args := {}
+## Seconds the loading screen stays up at least, once loaded (a key or click skips it).
+const LOADING_HOLD := 2.5
 
 func _ready() -> void:
 	# Build after the first frame: a shader created while the engine is still starting
@@ -23,6 +25,9 @@ func _ready() -> void:
 	# of type ...DummyShader were leaked at exit".
 	await get_tree().process_frame
 	args = _parse(OS.get_cmdline_user_args())
+	# the title's backdrop and the loading screen load on worker threads while the world builds
+	Art.request(Art.MENU)
+	Art.request(Art.LOADING)
 	# painted ability icons and the HUD chrome, for the hero select and every match
 	Icons.load_all()
 	if _harness() and DisplayServer.get_name() != "headless":
@@ -124,6 +129,8 @@ func start_battle(hero: int, practice: bool, seed := -1) -> Battle:
 	if menu:
 		menu.activate(false)
 	battle = Battle.new()
+	# in play the loading screen stays up a moment so its art and tip register
+	battle.loading_hold = 0.0 if _harness() or args.has("smoke") else LOADING_HOLD
 	add_child(battle)
 	battle.start(world, audio, hero, practice, seed)
 	battle.leave.connect(_on_leave.bind(hero, practice))
@@ -154,6 +161,7 @@ func _exit_tree() -> void:
 	UnitView._ring_tex = null
 	UnitView._sel_tex = null
 	Landmarks._ward_tex.clear()
+	Art.clear()
 
 func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventKey and e.pressed and not e.echo:
@@ -168,5 +176,6 @@ func _unhandled_input(e: InputEvent) -> void:
 				var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
 				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
 			KEY_ESCAPE:
-				if battle == null and menu and menu.visible:
+				# hero select goes back to the title (menu.gd); Esc on the title quits
+				if battle == null and menu and menu.visible and menu.screen == Menu.Screen.TITLE:
 					get_tree().quit()

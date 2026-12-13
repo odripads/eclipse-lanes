@@ -6,3 +6,5 @@ license = "MIT"
 
 [dependencies]
 macroquad = { version = "0.4", features = ["audio"] }
+# macroquad decodes PNG and TGA only; the painted key art (assets/art) is JPEG.
+image = { version = "0.24", default-features = false, features = ["jpeg"] }
