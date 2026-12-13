@@ -2,7 +2,7 @@
 //!
 //! The C++ forge (`tools/forge`) bakes every unit, structure and prop into an atlas
 //! `assets/units/<name>.png` plus a manifest `<name>.txt` (format in tools/forge/README.md).
-//! `build.rs` embeds all of them; atlases are decoded lazily on first use.
+//! `build.rs` embeds all of them; atlases are decoded once behind the loading card.
 //! Heroes without a forge atlas fall back to the older KayKit bakes in assets/heroes.
 use crate::contract::*;
 use macroquad::prelude::*;
@@ -32,8 +32,19 @@ struct Atlas {
 
 impl Atlas {
     fn parse(manifest: &str, png: &[u8]) -> Option<Self> {
+        // The bakes have very dark midtones, especially on the backs of
+        // heroes. Lift them once on upload, keeping transparency untouched.
+        let mut image = Image::from_file_with_format(png, Some(ImageFormat::Png)).ok()?;
+        let lift: [u8; 256] = std::array::from_fn(|i| {
+            ((i as f32 / 255.).powf(0.66) * 255.).round() as u8
+        });
+        for pixel in image.get_image_data_mut() {
+            if pixel[3] != 0 {
+                for c in &mut pixel[..3] { *c = lift[*c as usize]; }
+            }
+        }
         let mut a = Atlas {
-            tex: Texture2D::from_file_with_format(png, Some(ImageFormat::Png)),
+            tex: Texture2D::from_image(&image),
             cell: 128.,
             anchor: vec2(64., 100.),
             scale: 1.,
@@ -178,10 +189,11 @@ pub fn preload() {
         with_atlas(e.0, |_| ());
     }
     LEGACY.with(|_| ());
-}
-
-pub fn has(name: &str) -> bool {
-    EMBEDDED.iter().any(|e| e.0 == name)
+    OUTLINE.with(|_| ());
+    crate::terrain::fill_forest(eclipse_lanes::layout::forest_fill().iter().map(|f| {
+        (f.pos, 62. * f.scale, f.rot.to_bits(), f.variant as u8)
+    }));
+    crate::terrain::ensure_ground();
 }
 
 /// Direction index (0 = up, clockwise) for a screen-space facing vector.
@@ -224,18 +236,6 @@ fn track(u: &Unit) -> (bool, f32, Option<f32>) {
     })
 }
 
-/// On-screen size multiplier per unit kind. Classic lane combat reads best when a hero stands
-/// about a third of a ranged attack tall, and creeps a little smaller.
-/// Forge atlases already carry each character's true height (Grothak 2.6 m, a creep 1.4 m),
-/// so they need less boost than the small legacy sheets.
-fn forge_scale(kind: Kind) -> f32 {
-    match kind {
-        Kind::Hero(_) => 1.3,
-        Kind::Melee | Kind::Ranged => 1.15,
-        Kind::Tower | Kind::Core => 1.,
-    }
-}
-
 pub fn visual_scale(kind: Kind) -> f32 {
     match kind {
         Kind::Hero(_) => 1.6,
@@ -244,15 +244,90 @@ pub fn visual_scale(kind: Kind) -> f32 {
     }
 }
 
-pub fn atlas_name(u: &Unit) -> String {
-    let side = if u.team == 0 { "dawn" } else { "dusk" };
-    match u.kind {
-        Kind::Hero(h) => format!("hero{h}"),
-        Kind::Melee => format!("creep_{side}_melee"),
-        Kind::Ranged => format!("creep_{side}_ranged"),
-        Kind::Tower => format!("tower_{side}"),
-        Kind::Core => format!("core_{side}"),
+const HERO_ATLAS: [&str; 10] = [
+    "hero0", "hero1", "hero2", "hero3", "hero4", "hero5", "hero6", "hero7", "hero8", "hero9"
+];
+
+/// Sprite scale and height above the ground anchor, measured on the standing
+/// frame. The larger weapons and the stairs on the cores extend below the feet.
+pub fn size(kind: Kind, summon: bool) -> (f32, f32) {
+    if summon { return (1.22, 87.); }
+    match kind {
+        Kind::Hero(h) => {
+            let scale = match h { 3 => 1.15, 7 => 1.26, 9 => 1.74, _ => 1.48 };
+            (scale, [67.,65.,71.,91.,60.,71.,69.,72.,62.,47.][h] * scale)
+        }
+        Kind::Tower => (0.80, 182.),
+        Kind::Core => (0.74, 158.),
+        Kind::Melee | Kind::Ranged => (1.03, 49.),
     }
+}
+
+fn atlas_name(u: &Unit, summon: bool) -> &'static str {
+    if summon { return "summon_treant"; }
+    match u.kind {
+        Kind::Hero(h) => HERO_ATLAS[h],
+        Kind::Melee => ["creep_dawn_melee", "creep_dusk_melee"][u.team],
+        Kind::Ranged => ["creep_dawn_ranged", "creep_dusk_ranged"][u.team],
+        Kind::Tower => ["tower_dawn", "tower_dusk"][u.team],
+        Kind::Core => ["core_dawn", "core_dusk"][u.team],
+    }
+}
+
+/// Use an actual facing camera crop of each hero, including in the tiny roster.
+pub fn bust(h: usize, r: Rect) -> bool {
+    with_atlas(HERO_ATLAS[h], |a| {
+        let (cx, top, edge) = [
+            (94.,46.,52.), (96.,43.,56.), (96.,53.,54.), (96.,62.,66.),
+            (93.,61.,48.), (96.,48.,57.), (95.,62.,59.), (92.,72.,53.),
+            (96.,68.,53.), (96.,59.,56.),
+        ][h];
+        draw_texture_ex(&a.tex,r.x,r.y,WHITE,DrawTextureParams{
+            dest_size:Some(r.size()),
+            source:Some(Rect::new(cx-edge*0.5, a.dir(4).0 as f32 * a.cell+top, edge,edge)),
+            ..Default::default()
+        });
+    }).is_some()
+}
+
+// A two-pixel silhouette traced directly from the current animated frame.
+// This costs one extra material switch only on the highlighted units.
+fn outline() -> Option<Material> {
+    use macroquad::miniquad::*;
+    load_material(ShaderSource::Glsl {
+        vertex: r#"#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+uniform mat4 Model, Projection;
+varying highp vec2 uv;
+void main() {
+    gl_Position = Projection * Model * vec4(position, 1.);
+    uv = texcoord;
+}"#,
+        fragment: r#"#version 100
+varying highp vec2 uv;
+uniform sampler2D Texture;
+uniform highp vec2 stepUV;
+uniform lowp vec4 rim;
+void main() {
+    lowp vec4 sprite = texture2D(Texture, uv);
+    highp vec2 x = vec2(stepUV.x, 0.);
+    highp vec2 y = vec2(0., stepUV.y);
+    lowp float edge = max(max(texture2D(Texture, uv+x).a, texture2D(Texture, uv-x).a),
+                          max(texture2D(Texture, uv+y).a, texture2D(Texture, uv-y).a));
+    gl_FragColor = vec4(mix(rim.rgb, sprite.rgb, sprite.a), max(sprite.a, rim.a*edge));
+}"#,
+    },MaterialParams {
+        uniforms:vec![UniformDesc::new("stepUV",UniformType::Float2),UniformDesc::new("rim",UniformType::Float4)],
+        pipeline_params:PipelineParams {
+            color_blend:Some(BlendState::new(Equation::Add, BlendFactor::Value(BlendValue::SourceAlpha),BlendFactor::OneMinusValue(BlendValue::SourceAlpha))),
+            ..Default::default()
+        }, ..Default::default()
+    }).ok()
+}
+
+thread_local! {
+    static OUTLINE: Option<Material> = outline();
 }
 
 /// Ground contact shadow and team ring for a unit of the given footprint.
@@ -266,11 +341,7 @@ fn ground(u: &Unit, r: f32, ring: bool) {
         Color::from_rgba(8, 14, 18, 120),
     );
     if ring {
-        let c = if u.team == 0 {
-            Color::from_rgba(33, 205, 190, 255)
-        } else {
-            Color::from_rgba(238, 77, 86, 255)
-        };
+        let c = if u.id == 0 {crate::GOLD} else {crate::TEAM[u.team]};
         draw_ellipse(u.pos.x, u.pos.y + 1., r, r * 0.42, 0., c.with_alpha(0.14));
         draw_ellipse_lines(
             u.pos.x,
@@ -287,9 +358,15 @@ fn ground(u: &Unit, r: f32, ring: bool) {
 /// Draw `u` from its forge atlas. `attack`/`cast` are animation phases in 0..1 (negative when
 /// inactive) and `release` the phase fraction where the sim releases the attack. Returns false
 /// when no atlas exists for this unit (caller falls back to procedural drawing).
-pub fn unit(u: &Unit, time: f32, attack: f32, release: f32, cast: f32) -> bool {
-    let name = atlas_name(u);
-    if !has(&name) {
+pub fn unit(g:&Game, i:usize, time: f32, cast_at: Option<f32>, rim: Option<Color>) -> bool {
+    let u=&g.units[i];
+    let summon=g.summon_owner(i).is_some();
+    let name = atlas_name(u,summon);
+    let attack=g.attack_phase(i);
+    let release=g.attack_release(i);
+    let cast=g.cast_phase(i).map(|(_,elapsed,point)|0.45*elapsed/point.max(0.01))
+        .or_else(||cast_at.map(|t|0.45 + (g.time-t)*2.).filter(|t| *t < 1.));
+    if !EMBEDDED.iter().any(|e| e.0 == name) {
         return match u.kind {
             Kind::Hero(h) if u.hp > 0. => {
                 legacy_hero(u, h, time, attack);
@@ -303,18 +380,18 @@ pub fn unit(u: &Unit, time: f32, attack: f32, release: f32, cast: f32) -> bool {
     if dead.is_some_and(|t| t > 2.5) && !structure {
         return true;
     }
-    let vs = forge_scale(u.kind);
-    with_atlas(&name, |a| {
+    let vs = size(u.kind, summon).0;
+    with_atlas(name, |a| {
         let pick = |n: &str| a.anims.get(n).or_else(|| a.anims.get("idle"));
         let frame = if let Some(t) = dead {
             let Some(an) = a.anims.get(if structure { "destroyed" } else { "death" }) else {
                 return;
             };
             a.frame_at(an, t)
+        } else if let (Some(t),Some(an)) = (cast,a.anims.get("cast")) {
+            a.frame_phase(an,t,0.45)
         } else if attack >= 0. && a.anims.contains_key("attack") {
             a.frame_phase(&a.anims["attack"], attack, release)
-        } else if cast >= 0. && a.anims.contains_key("cast") {
-            a.frame_phase(&a.anims["cast"], cast, 0.45)
         } else if moving && a.anims.contains_key("run") {
             let an = &a.anims["run"];
             // Advance by distance so feet don't slide: ~330 units/s at the baked fps.
@@ -327,11 +404,13 @@ pub fn unit(u: &Unit, time: f32, attack: f32, release: f32, cast: f32) -> bool {
         // footprint by unit kind, not atlas cell size (cells grow to fit big swings)
         let foot = match u.kind {
             Kind::Hero(_) => 24. * vs,
-            Kind::Melee | Kind::Ranged => 16. * vs,
-            Kind::Tower | Kind::Core => a.cell * a.scale * vs * 0.24,
+            _ if summon => 32.,
+            Kind::Melee | Kind::Ranged => 18. * vs,
+            Kind::Tower => 66.,
+            Kind::Core => 111.,
         };
         if dead.is_none() {
-            ground(u, foot.max(14.), matches!(u.kind, Kind::Hero(_)));
+            ground(u, foot, matches!(u.kind, Kind::Hero(_)) || summon);
         }
         let fade = dead.map_or(1., |t| {
             if structure {
@@ -340,29 +419,55 @@ pub fn unit(u: &Unit, time: f32, attack: f32, release: f32, cast: f32) -> bool {
                 (2.5 - t).clamp(0., 1.)
             }
         });
-        a.draw(
-            frame,
-            direction8(u.facing),
-            u.pos,
-            vs,
-            WHITE.with_alpha(fade),
-        );
-    })
-    .is_some()
+        let draw = || a.draw(frame, direction8(u.facing), u.pos, vs, WHITE.with_alpha(fade));
+        if let Some(c) = rim.filter(|_|dead.is_none()) {
+            OUTLINE.with(|mat| {
+                if let Some(mat) = mat {
+                    let d = 3. / (vs * a.scale);
+                    mat.set_uniform("stepUV", vec2(d / a.tex.width(), d / a.tex.height()));
+                    mat.set_uniform("rim", vec4(c.r,c.g,c.b,c.a));
+                    gl_use_material(mat);
+                    draw();
+                    gl_use_default_material();
+                } else { draw(); }
+            });
+        } else { draw(); }
+    }).is_some()
 }
 
-#[allow(dead_code)] // wired up once forge props land
-/// Static scenery prop from an atlas (`variant` picks a frame of its idle anim).
-pub fn prop(name: &str, at: Vec2, variant: usize, size: f32) -> bool {
-    with_atlas(name, |a| {
-        let Some(an) = a.anims.get("idle") else {
-            return;
-        };
-        a.draw(an.first + variant % an.count, 4, at, size, WHITE);
-    })
-    .is_some()
+/// Weight the canopy by overlap in projected screen space, including a tree
+/// rooted well south of a unit. The rim fades gradually as the unit moves.
+fn cover(tree: Vec2, size: f32, p: Vec2, height: f32) -> f32 {
+    let d = tree - p;
+    if d.y < 0. { return 0.; }
+    let x = (d.x.abs() - height * 0.26).max(0.);
+    let y = (size * 126. - d.y).clamp(0., height) + d.y - size * 126.;
+    let r = vec2(x, y).length() / (size * 89.);
+    ((1.25 - r) * 2.2).clamp(0., 1.)
 }
 
+pub fn scenery(prop: &crate::terrain::Prop, g: &Game, units: &[(usize, &Unit)]) {
+    let Some((name, at, variant, size)) = prop.sprite() else {
+        return crate::terrain::draw_prop(prop, g.time);
+    };
+    let tree = name.starts_with("tree");
+    let mut opacity = 1f32;
+    if tree {
+        for &(i,u) in units {
+            if u.pos.y > at.y { break; }
+            if u.hp <= 0. || (u.pos.x-at.x).abs()>180. || at.y-u.pos.y>310. { continue; }
+            let height = self::size(u.kind, g.summon_owner(i).is_some()).1;
+            opacity = opacity.min(1. - 0.87 * cover(at, size, u.pos, height));
+        }
+    }
+    let drawn = with_atlas(name, |a| {
+        let idle = &a.anims["idle"];
+        let v = (variant.wrapping_mul(2654435761) >> 8) % idle.count;
+        let light = 0.86 + v as f32 * 0.009;
+        a.draw(idle.first + v,4,at,size,Color::new(light, light, light, opacity));
+    });
+    if drawn.is_none() { crate::terrain::draw_prop(prop,g.time); }
+}
 // ---------------------------------------------------------------- legacy KayKit heroes
 // 160px cells, 12 columns; frame k, direction d at column k % 12, row (k / 12) * 8 + d.
 // Frames: 0..4 idle, 4..14 run, 14..24 attack.

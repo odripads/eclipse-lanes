@@ -65,6 +65,7 @@ struct Match {
     edge_time: f32,
     warning: bool,
     shop: bool,
+    selected: Option<usize>,
     paused: bool,
     mark: Vec2,
     ping: f32,
@@ -93,6 +94,7 @@ impl Match {
             edge_time: 0.,
             warning: false,
             shop: false,
+            selected: None,
             paused: false,
             mark: Vec2::ZERO,
             ping: 0.,
@@ -136,7 +138,10 @@ impl Match {
         } else {
             self.cam + (m - vec2(720., 450.)) * self.zoom
         };
-        let recenter = left && Rect::new(607., 73., 226., 42.).contains(m) && !self.follow;
+        let pick = if left || right || is_key_pressed(KeyCode::A) {
+            self.pick(&self.plates(),m)
+        } else { None };
+        let recenter = !self.shop && left && Rect::new(607., 73., 226., 42.).contains(m) && !self.follow;
         let delta = self.previous.replace(m).map_or(Vec2::ZERO, |prev| m - prev);
         let axis = |k| if is_key_down(k) { 1. } else { 0. };
         let mut pan = vec2(
@@ -202,11 +207,7 @@ impl Match {
             }
         }
         self.cam = self.cam.clamp(margin, max);
-        let over = (self.shop && STORE.contains(m))
-            || PAUSE.contains(m)
-            || recenter
-            || BAG.contains(m)
-            || (!on_map && m.y > 774.);
+        let over = self.on_hud(m) || recenter;
         if self.shop {
             let shift = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
             let keys = [
@@ -289,19 +290,7 @@ impl Match {
         if !over {
             let attack = is_key_pressed(KeyCode::A);
             if right || (left && !on_map && !is_key_down(KeyCode::LeftShift)) || attack {
-                let blocked = self.g.units.iter().enumerate().any(|(i, v)| {
-                    v.team == 1
-                        && v.hp > 0.
-                        && self.g.invulnerable(i)
-                        && v.pos.distance(target) < sim::radius(v.kind) + 35.
-                });
-                if blocked {
-                    self.toast("Protected    •    Break the preceding tower first");
-                } else {
-                    self.g
-                        .order(target.clamp(Vec2::ZERO, Vec2::splat(SIZE)), attack);
-                }
-                self.mark = target;
+                self.issue_order(pick,target,attack);
                 self.ping = 0.46;
             }
             if is_key_pressed(KeyCode::S) {
@@ -380,31 +369,6 @@ impl Match {
         self.ping -= dt;
         self.hit -= dt;
     }
-    /// Darken the ground Dawn can't see (the sim's sight grid); enemies there aren't drawn.
-    fn fog(&self) {
-        let sight = &self.g.inner.sight;
-        let c = vision::CELL;
-        let half = vec2(1440., 900.) * self.zoom * 0.5 + Vec2::splat(c);
-        let lo = ((self.cam - half) / c).floor().max(Vec2::ZERO);
-        let hi = ((self.cam + half) / c).ceil().min(Vec2::splat(vision::N as f32));
-        let (x0, x1) = (lo.x as usize, hi.x as usize);
-        let shade = Color::new(0.02, 0.03, 0.07, 0.45);
-        for j in lo.y as usize..hi.y as usize {
-            // one rectangle per run of fogged cells
-            let mut i = x0;
-            while i < x1 {
-                if sight.cell(0, i, j) {
-                    i += 1;
-                    continue;
-                }
-                let run = i;
-                while i < x1 && !sight.cell(0, i, j) {
-                    i += 1;
-                }
-                draw_rectangle(run as f32 * c, j as f32 * c, (i - run) as f32 * c, c, shade);
-            }
-        }
-    }
     fn world(&self, ui: &Ui) {
         set_camera(&self.camera());
         let g = &self.g;
@@ -430,14 +394,15 @@ impl Match {
         if is_key_down(KeyCode::LeftAlt) && u.hp > 0. {
             draw_circle_lines(u.pos.x, u.pos.y, u.range, 2., LIGHT.with_alpha(0.55));
         }
+        let plates = self.plates();
+        let hover = self.pick(&plates,ui.mouse);
         let mut units: Vec<_> = g
             .units
             .iter()
             .enumerate()
             .filter(|&(i, u)| {
                 // Dead units stay in the list while their sprite plays a death/rubble anim.
-                (u.hp > 0. || sprites::has(&sprites::atlas_name(u)))
-                    && (u.pos.x - self.cam.x).abs() < 1260.
+                (u.pos.x - self.cam.x).abs() < 1260.
                     && (u.pos.y - self.cam.y).abs() < 900.
                     // invisible enemies are not drawn at all
                     && !g.hidden(i, 0)
@@ -455,12 +420,12 @@ impl Match {
         let mut next_prop = 0;
         for &(i, v) in &units {
             while next_prop < props.len() && props[next_prop].y <= v.pos.y {
-                terrain::draw_prop(&props[next_prop], g.time);
+                sprites::scenery(&props[next_prop],g,&units);
                 next_prop += 1;
             }
             let ex = &g.inner.ex[i];
             if v.hp <= 0. {
-                sprites::unit(v, g.time, -1., 0.4, -1.);
+                sprites::unit(g,i,g.time,None,None);
                 continue;
             }
             self.status_under(i);
@@ -491,31 +456,14 @@ impl Match {
                     draw_circle(point.x, point.y, 5., WHITE);
                 }
             }
-            if v.team == 1 && v.pos.distance(mouse) < 44. {
-                draw_circle_lines(v.pos.x, v.pos.y, 34., 3., TEAM[1]);
-            }
-            let cast = self.cast_at.get(i).map_or(-1., |&t| (g.time - t) / 0.55);
-            let cast = if (0. ..1.).contains(&cast) { cast } else { -1. };
-            if v.id == u.id && v.hp > 0. {
-                draw_ellipse_lines(
-                    v.pos.x,
-                    v.pos.y + 1.,
-                    46.,
-                    19.,
-                    0.,
-                    2.,
-                    GOLD.with_alpha(0.9),
-                );
-            }
-            if g.summon_owner(i).is_some() {
-                self.draw_summon(i);
-            } else if !sprites::unit(v, g.time, g.attack_phase(i), g.attack_release(i), cast) {
+            let rim = self.highlighted(i,hover);
+            if !sprites::unit(g,i,g.time,self.cast_at.get(i).copied(),rim) {
                 art::unit(v, g.time, v.id == u.id, g.attack_phase(i));
             }
             self.status_over(i);
         }
         for p in &props[next_prop..] {
-            terrain::draw_prop(p, g.time);
+            sprites::scenery(p,g,&units);
         }
         for p in &g.inner.projectiles {
             fx::projectile(p, g.time);
@@ -561,37 +509,6 @@ impl Match {
             }
         }
         self.fog();
-        for (idx, v) in units {
-            if v.hp <= 0. {
-                continue;
-            }
-            let (w, h, y) = match v.kind {
-                Kind::Hero(_) => (76., 7., 138.),
-                Kind::Tower => (88., 8., 143.),
-                Kind::Core => (110., 9., 130.),
-                _ => (40., 5., 66.),
-            };
-            let p = v.pos - vec2(w / 2., y);
-            bar(
-                Rect::new(p.x, p.y, w, h),
-                v.hp / v.max_hp,
-                if v.id == u.id { GOLD } else { TEAM[v.team] },
-            );
-            if g.invulnerable(idx) {
-                diamond(p - vec2(10., -4.), 6., GOLD);
-            }
-            if let Kind::Hero(i) = v.kind {
-                let name = if let Some(word) = self.status_word(idx) {
-                    word.into()
-                } else if idx == 0 {
-                    format!("YOU  {}", v.level)
-                } else {
-                    format!("{}  {}", HEROES[i], v.level)
-                };
-                ui.mid(&name, v.pos.x + 1., p.y - 4., 16., BLACK);
-                ui.mid(&name, v.pos.x, p.y - 5., 16., LIGHT);
-            }
-        }
         if u.hp > 0. {
             for hit in g
                 .inner
@@ -614,6 +531,7 @@ impl Match {
         if self.ping > 0. {
             draw_circle_lines(self.mark.x, self.mark.y, 8. + self.ping * 50., 3., GOLD);
         }
+        self.draw_plates(ui,&plates,hover);
     }
 }
 #[macroquad::main(config)]
@@ -626,6 +544,7 @@ async fn main() {
     ui.mid("Entering the Vale…", 720., 450., 34., LIGHT);
     next_frame().await;
     sprites::preload();
+    hud::preload();
     let a = sound::Audio::new().await;
     a.set_scene(sound::Scene::Menu);
     let mut hero = 0usize;

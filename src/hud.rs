@@ -1,4 +1,6 @@
 use super::*;
+mod field;
+pub use field::preload;
 /// Shop row `i` (`sim::SHOP` order: six base items, then six upgrades).
 pub fn row(i: usize) -> Rect {
     Rect::new(1000., 195. + i as f32 * 38., 410., 35.)
@@ -27,58 +29,25 @@ fn rune(p: Vec2, i: usize, c: Color) {
     diamond(p, 2., LIGHT);
 }
 impl Match {
-    fn minimap(&self) {
-        panel(MAP, Color::from_hex(0x132d30), GOLD);
-        let map = |p: Vec2| MAP.point() + p * MAP.w / SIZE;
-        draw_line(
-            MAP.x,
-            MAP.y,
-            MAP.right(),
-            MAP.bottom(),
-            9.,
-            Color::from_hex(0x235368),
-        );
-        for l in LANES {
-            for pair in l.windows(2) {
-                let (a, b) = (map(pair[0]), map(pair[1]));
-                draw_line(a.x, a.y, b.x, b.y, 5., Color::from_hex(0x58605a));
+    pub fn on_hud(&self,m:Vec2)->bool {
+        (self.shop && STORE.contains(m)) || m.y<64. || m.y>774. || BAG.contains(m)
+            || (!self.shop && !self.follow && Rect::new(607.,73.,226.,42.).contains(m))
+            || (0..4).any(|i| learn_badge(i).contains(m) && self.g.can_learn(0,i))
+            || is_key_down(KeyCode::Tab)
+    }
+    pub fn issue_order(&mut self,pick:Option<usize>,target:Vec2,attack:bool) {
+        self.selected=pick.map(|i|self.g.units[i].id);
+        let mut p=target;
+        if let Some(i)=pick {
+            let u=&self.g.units[i];
+            if u.team!=0 && self.g.invulnerable(i) {
+                self.toast(if u.kind==Kind::Core {"Protected    •    Destroy any inner tower first"} else {"Protected    •    Break this lane’s outer tower first"});
+                return;
             }
+            if u.team!=0 || self.g.deniable(0,i) { p=u.pos; }
         }
-        for (_, u) in self
-            .g
-            .units
-            .iter()
-            .enumerate()
-            .rev()
-            .filter(|(i, u)| u.hp > 0. && !self.g.hidden(*i, 0))
-        {
-            let p = map(u.pos);
-            let c = TEAM[u.team];
-            match u.kind {
-                Kind::Hero(_) => {
-                    draw_circle(p.x, p.y, 5., INK);
-                    draw_circle(p.x, p.y, 4., c);
-                }
-                Kind::Core => diamond(p, 8., c),
-                Kind::Tower => draw_rectangle(p.x - 3., p.y - 3., 6., 6., c),
-                _ => draw_circle(p.x, p.y, 1.6, c),
-            }
-        }
-        let me = &self.g.units[0];
-        if me.hp > 0. {
-            diamond(map(me.pos), 6., GOLD);
-        }
-        let d = vec2(1440., 900.) * self.zoom / 2.;
-        let p = map(self.cam - d).max(MAP.point());
-        let end = map(self.cam + d).min(MAP.point() + MAP.size());
-        draw_rectangle_lines(
-            p.x,
-            p.y,
-            end.x - p.x,
-            end.y - p.y,
-            2.,
-            LIGHT.with_alpha(0.8),
-        );
+        self.mark=p;
+        self.g.order(p.clamp(Vec2::ZERO,Vec2::splat(SIZE)),attack);
     }
     pub fn hud(&self, ui: &Ui, a: &sound::Audio) {
         let g = &self.g;
@@ -992,57 +961,6 @@ impl Match {
                 }
             }
         }
-    }
-
-    /// Summoned guardian (a walking treant), in place of a creep body.
-    pub fn draw_summon(&self, i: usize) {
-        let g = &self.g;
-        let v = &g.units[i];
-        let life = (g.inner.ex[i].expire - g.time).max(0.);
-        let a = (life / 1.5).min(1.);
-        let sway = (g.time * 3. + i as f32).sin() * 3.;
-        let p = v.pos;
-        draw_ellipse(
-            p.x + 6.,
-            p.y + 4.,
-            36.,
-            13.,
-            0.,
-            Color::from_rgba(8, 14, 18, 110),
-        );
-        draw_ellipse_lines(
-            p.x,
-            p.y + 1.,
-            34.,
-            13.,
-            0.,
-            2.5,
-            TEAM[v.team].with_alpha(0.8 * a),
-        );
-        let bark = Color::from_rgba(104, 74, 46, 255).with_alpha(a);
-        draw_rectangle(p.x - 9., p.y - 58., 18., 58., bark);
-        line(p + vec2(-8., -40.), p + vec2(-30. + sway, -62.), 7., bark);
-        line(p + vec2(8., -44.), p + vec2(28. + sway, -70.), 7., bark);
-        line(p + vec2(-5., 0.), p + vec2(-16., 6.), 6., bark);
-        line(p + vec2(5., 0.), p + vec2(16., 6.), 6., bark);
-        for (k, (x, y, r)) in [
-            (0., -82., 30.),
-            (-26., -66., 20.),
-            (26., -72., 22.),
-            (4., -104., 18.),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let c = if k % 2 == 0 {
-                ROOT_C
-            } else {
-                Color::from_rgba(78, 160, 70, 255)
-            };
-            draw_circle(p.x + x + sway, p.y + y, r, c.with_alpha(a));
-        }
-        draw_circle(p.x - 4., p.y - 44., 2.5, EMBER_C.with_alpha(a));
-        draw_circle(p.x + 4., p.y - 44., 2.5, EMBER_C.with_alpha(a));
     }
 
     /// Status rings at a unit's feet (drawn before its body).
