@@ -1,9 +1,13 @@
-# Sound effects and announcer
+# Sound effects, voices and announcer
 
-Generated for Eclipse with ElevenLabs (text-to-sound v3 for effects, eleven_v4 speech with the
-library voice "Atlas – The Epic Voice" for the announcer), on the project owner's ElevenLabs plan.
-Each clip was trimmed of leading/trailing silence, peak-normalised to -1 dBFS and stored as
-16-bit mono 32 kHz WAV.
+All generated for Eclipse with ElevenLabs on the project owner's ElevenLabs plan:
+`eleven_text_to_sound_v3` (and the earlier text-to-sound v3 batch) for effects and ambience,
+`eleven_v4` speech with ElevenLabs library voices for the announcer and the heroes, and
+`eleven_music_v2_5` for the music in `../music/`.
+
+## First batch (WAV)
+
+Trimmed of leading/trailing silence, peak-normalised to -1 dBFS, 16-bit mono 32 kHz WAV.
 
 - Combat: `sword_hit_a/b`, `claw_hit_a/b`, `bow_shot`, `arrow_hit`, `magic_cast`, `magic_hit`,
   `cannon_shot`, `fire_mote`, `tower_shot`, `hero_death`, `creep_death_a/b`, `tower_fall`.
@@ -12,14 +16,45 @@ Each clip was trimmed of leading/trailing silence, peak-normalised to -1 dBFS an
   `boulder`, `inferno`, `artillery`, `poison`.
 - Economy/UI: `coins`, `deny`, `level_up`, `buy`, `ui_click`, `error`, `alarm`, `horn`.
 - Ambience: `forest_ambience` (20 s loop).
-- Announcer (`vo_*`): first blood, multi-kills (double, triple, massacre, annihilation),
-  streaks (bloodlust → total eclipse), streak broken, towers, victory/defeat, welcome, battle start,
-  "You have fallen", "Enemy slain".
+- Announcer (`vo_*`, voice "Atlas – The Epic Voice"): first blood, multi-kills (double, triple,
+  massacre, annihilation), streaks (bloodlust → total eclipse), streak broken, towers,
+  victory/defeat, welcome, battle start, "You have fallen", "Enemy slain", core exposed.
+
+## Second batch (OGG Vorbis, 32 kHz mono)
+
+Effects are trimmed, faded and peak-normalised to -1.5 dBFS. Sounds that repeat keep their
+best 2-3 takes as `<name>_1..3.ogg` (a random take plays each time, never the same one twice
+in a row); one-off sounds and loops keep one take as `<name>.ogg`.
+
+- River boss Tharvok: `tharvok_roar`, `tharvok_slam_1-3`, `tharvok_shockwave_1-2`,
+  `tharvok_bite_1-3`, `tharvok_death_1-3`, `tharvok_pit_amb` (loop).
+- Tide Ember and Deep Pearl: `ember_pickup_1-2`, `ember_revive_1-2`, `ember_fade_1-2`, `pearl_1-2`.
+- Gloamwell: `gloamwell_rise_1-2`, `gloamwell_claim_1-2`, `favor_1-2`.
+- Active items: `charm_1-2`, `wayglass_1-2`, `lantern_1-2`. Watchlight wards: `ward_plant_1-2`,
+  `ward_destroy_1-2`.
+- Ultimates: `stoneweight_build_1-2`, `stoneweight_crack_1-2` (Grothak), `nightbound_bind_1-2`,
+  `nightbound_break_1-2` (Sable).
+- Jungle creatures: `imp_`, `lynx_`, `warden_`, `sprite_`, `drake_attack_1-3` and `_death_1-3`,
+  `shaman_cast_1-3`, `shaman_death_1-3`; `camp_respawn_1-2`.
+- Combat and match: `crit_1-3`, `stun_bash_1-3`, `miss_1-3` (uphill miss), `tower_hit_1-3`,
+  `bounty_1-3` (hero-kill gold), `respawn_1-2`, `match_countdown`, `ping_1-2`,
+  `ui_shop_open_1-2`, `ui_hover_1-2`.
+- Ambience loops (the last 2 s blended into the first for a seamless seam, level-matched to
+  `forest_ambience`): `river_amb`, `highground_amb`, `tharvok_pit_amb`.
+- Announcer lines (Atlas): `vo_boss_slain_dawn`, `vo_boss_slain_dusk`, `vo_ember_claimed`,
+  `vo_ember_revive`, `vo_ember_fades`, `vo_boss_respawn`, `vo_gloamwell_rises`,
+  `vo_gloamwell_dawn`, `vo_gloamwell_dusk`, `vo_wilds_awaken`, `vo_highground_siege`,
+  `vo_ally_fallen`, `vo_denied`, `vo_comeback`, `vo_thirty_seconds`, `vo_choose_hero`.
+- Hero voices, `voice/<hero>/<line>.ogg` for veyra, mordren, aethra, grothak, sable, pyra,
+  thorne, grimjaw, morwen and brannoc (one library voice each), 24 lines: `spawn1-2`,
+  `move1-2`, `attack`, `kill1-2`, `ult1-2`, `death`, `respawn`, `level`, `notready`, `nomana`,
+  `buy`, `lowhp`, `deny`, `laugh`, `thanks`, `boss`, `ember`, `taunt`, `firstblood`, `win`.
+  Loudness-normalised to -16 LUFS, peaks at -1 dBFS or below.
 
 ## Music
 
-`assets/music/menu.ogg` (champion select theme) and `assets/music/battle.ogg` (quiet in-match
-loop) are 90 s instrumental tracks from ElevenLabs Music, faded at the ends, peak-normalised and
-stored as 44.1 kHz stereo OGG Vorbis.
+`assets/music/*.ogg`: 44.1 kHz stereo OGG Vorbis at about 85-105 kbps, leading and trailing
+silence trimmed, loudness-matched (median level about -19 dBFS), peaks at -1 dBFS.
 
-`src/sound.rs` maps simulation cues to these clips and switches the looped layers per scene.
+`src/sound.rs` (2D client) and `godot/scripts/sfx.gd` (3D client) map simulation cues to these
+clips, pick the music for the game phase and speak the player's hero lines.
