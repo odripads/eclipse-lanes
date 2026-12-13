@@ -27,7 +27,9 @@ const POOL_LOW := 12
 ## Jungle views parked per creature: every camp stacked once (two full sets) plus a few
 ## still dying: imps, lynxes, shamans, wardens, sprites, drakes; and the boss.
 const NEUTRAL_PREWARM: Array[int] = [14, 18, 10, 6, 10, 10]
-const NEUTRAL_LOW := 3
+## Refill a creature's pool below one full set of it (sim CAMP_UNITS over CAMPS): on a
+## minute mark every camp of a kind may fill at once.
+const NEUTRAL_LOW: Array[int] = [6, 8, 4, 2, 4, 4]
 ## Spawning views stops for the frame once it has taken this long (µs); the rest of a
 ## wave gets its views over the next frame or two. Heroes are never held back.
 const SPAWN_BUDGET_US := 1500
@@ -96,23 +98,34 @@ func _take(cur: PackedFloat32Array, i: int, b: int) -> UnitView:
 	v.reuse(i, cur, b)
 	return v
 
-## Keep every pool above POOL_LOW, one new view per frame at most (and only in frames
-## that spawned no views).
+## Keep every pool at its low mark (POOL_LOW, NEUTRAL_LOW, one boss), one new view per
+## frame at most (and only in frames that spawned no views), for the pool that is
+## shortest of its mark, so a lane pool can't starve the creatures' or the other way.
 func _refill() -> void:
+	var best := ""
+	var best_short := 0.0
 	for key: String in _pool:
 		var parts := key.split("|")
 		var kind := int(parts[0])
-		var low := POOL_LOW if kind == Defs.K_MELEE or kind == Defs.K_RANGED else NEUTRAL_LOW
-		if kind == Defs.K_BOSS:
+		var low := POOL_LOW
+		if kind == Defs.K_NEUTRAL:
+			low = NEUTRAL_LOW[clampi(int(parts[1].substr(1)), 0, NEUTRAL_LOW.size() - 1)]
+		elif kind == Defs.K_BOSS:
 			low = 1
-		if (_pool[key] as Array).size() < low:
-			var t0 := Perf.start()
-			if kind == Defs.K_NEUTRAL:
-				_park(_make_parked(kind, Defs.NEUTRAL, int(parts[1].substr(1))))
-			else:
-				_park(_make_parked(kind, int(parts[1])))
-			Perf.add_since("units/spawn", t0)
-			return
+		var short := 1.0 - float((_pool[key] as Array).size()) / low
+		if short > best_short:
+			best = key
+			best_short = short
+	if best == "":
+		return
+	var parts := best.split("|")
+	var kind := int(parts[0])
+	var t0 := Perf.start()
+	if kind == Defs.K_NEUTRAL:
+		_park(_make_parked(kind, Defs.NEUTRAL, int(parts[1].substr(1))))
+	else:
+		_park(_make_parked(kind, int(parts[1])))
+	Perf.add_since("units/spawn", t0)
 
 func update(prev: PackedFloat32Array, cur: PackedFloat32Array, alpha: float, dt: float) -> void:
 	var st := Defs.U_STRIDE
