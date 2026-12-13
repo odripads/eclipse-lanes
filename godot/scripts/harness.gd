@@ -321,6 +321,7 @@ func _fps() -> void:
 	print("FPS midlane %dx%d: avg %.1f fps (%.2f ms), 1%% low %.1f fps, %d frames" % [size.x, size.y, lane["fps"], lane["ms"], lane["low1"], lane["frames"]])
 	print("CPU script: battle %.2f ms, bars %.2f ms, hud %.2f ms" % [b.cpu_ms, b.overlay.cpu_ms, b.hud.cpu_ms])
 	print("SYNC attack release: mean %.3f s, max %.3f s over %d releases" % [b.sync_err_sum / maxf(b.sync_err_n, 1), b.sync_err_max, b.sync_err_n])
+	print("SYNC cast release: mean %.3f s, max %.3f s over %d wound-up casts" % [b.cast_err_sum / maxf(b.cast_err_n, 1), b.cast_err_max, b.cast_err_n])
 	if _until(b, func(bb): return not _heroes_fighting(bb).is_empty(), 1500.0, 10):
 		var g := _heroes_fighting(b)
 		var c := Vector2.ZERO
@@ -455,6 +456,9 @@ func _hitch() -> void:
 	var lines: Array[String] = []
 	for r in runs:
 		lines.append_array(_hitch_summary(r[0], r[1]))
+	lines.append("SYNC attack release: mean %.3f s, max %.3f s over %d releases; cast release: mean %.3f s, max %.3f s over %d wound-up casts" % [
+		b.sync_err_sum / maxf(b.sync_err_n, 1), b.sync_err_max, b.sync_err_n,
+		b.cast_err_sum / maxf(b.cast_err_n, 1), b.cast_err_max, b.cast_err_n])
 	for l in lines:
 		print(l)
 	var f := FileAccess.open(path, FileAccess.WRITE)
@@ -662,4 +666,6 @@ func _smoke() -> int:
 	print("SMOKE %s winner=%d time=%s score=%s frames=%d views=%d wall=%.1fs" % [
 		"OK" if w >= 0 else "FAIL", w, Defs.clock(b.bridge.time()), b.bridge.score(), frames,
 		b.units.views.size(), (Time.get_ticks_msec() - t0) / 1000.0])
+	print("SMOKE sync: attack release mean %.3f s over %d; cast release mean %.3f s, max %.3f s over %d wound-up casts" % [
+		b.sync_err_sum / maxf(b.sync_err_n, 1), b.sync_err_n, b.cast_err_sum / maxf(b.cast_err_n, 1), b.cast_err_max, b.cast_err_n])
 	return 0 if w >= 0 else 1

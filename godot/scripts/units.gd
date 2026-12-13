@@ -10,6 +10,8 @@ var _gone := {}            # ids whose views finished dying
 var hovered := -1
 ## The unit selected for the inspect panel (its ring turns gold), else -1.
 var selected := -1
+## SimBridge.cast_phases() this frame: the ten heroes' spell wind-ups (3 floats each).
+var cast_phases := PackedFloat32Array()
 ## Parked creep views by "kind|team", reused for new spawns (see prewarm).
 var _pool := {}
 ## Creep views kept parked per kind and team; a frame tops a short pool up by one view.
@@ -108,6 +110,9 @@ func update(prev: PackedFloat32Array, cur: PackedFloat32Array, alpha: float, dt:
 			pp = Vector2(prev[b + Defs.U_X], prev[b + Defs.U_Y])
 		if pp.distance_to(cp) > 250.0:
 			pp = cp
+		if i < 10:
+			var k := i * 3
+			v.windup = Vector3(cast_phases[k], cast_phases[k + 1], cast_phases[k + 2]) if cast_phases.size() >= k + 3 else Vector3(-1, 0, 0)
 		v.drive(cur, b, pp.lerp(cp, alpha), pp.distance_to(cp) / Defs.TICK, dt)
 		v.set_hover(i == hovered, i == selected)
 	for id in views.keys():

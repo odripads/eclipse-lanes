@@ -54,6 +54,10 @@ var _wave_seen := 0
 var sync_err_sum := 0.0
 var sync_err_n := 0
 var sync_err_max := 0.0
+## Same for spells: cast clip position vs its release frame when the spell goes off.
+var cast_err_sum := 0.0
+var cast_err_n := 0
+var cast_err_max := 0.0
 
 func start(w: World, a: Sfx, h: int, practice: bool, seed := -1) -> void:
 	world = w
@@ -234,6 +238,7 @@ func _frame(dt: float) -> void:
 	var udt := dt if running else 0.0
 	_check_selection()
 	units.hovered = _hover_index()
+	units.cast_phases = bridge.cast_phases()
 	units.selected = selected
 	var tu := Perf.start()
 	units.update(prev, cur, alpha, udt)
@@ -592,10 +597,19 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 			Defs.Cue.ATTACK_HIT:
 				_hit(a, x, pos)
 			Defs.Cue.CAST_START:
-				# the wind-up plays through the spell's cast point; CAST marks it going off
+				# the wind-up follows the sim's cast point (cast_phases); CAST releases it
 				var v := units.view(a)
 				if v:
-					v.cast_now()
+					v.cast_begin()
+			Defs.Cue.CAST:
+				var v := units.view(a)
+				if v:
+					if v.state == "cast" and v.anim and v.anim.is_playing():
+						var err := absf(v.anim.current_animation_position - v._release_time("cast"))
+						cast_err_sum += err
+						cast_err_n += 1
+						cast_err_max = maxf(cast_err_max, err)
+					v.cast_release()
 			Defs.Cue.BOUNTY:
 				if a == 0:
 					overlay.popup("+%d" % x, world.at(pos.x, pos.y, 2.6), Defs.GOLD)
