@@ -59,8 +59,8 @@ const PLACEHOLDERS := {
 	"core_dawn": {"file": "hex/building_castle_green.gltf", "scale": 2.5, "structure": true},
 	"core_dusk": {"file": "hex/building_castle_red.gltf", "scale": 2.5, "structure": true},
 	"rubble": {"file": "hex/building_destroyed.gltf", "scale": 2.6, "structure": true},
-	# Thorne's Grove Sentinel: a walking tree built from the forest's own mesh (no skeleton)
-	"summon_treant": {"procedural": "treant", "scale": 1.0},
+	# Thorne's Grove Sentinel: forge auto-loads the rigged model; sticks are only a missing-file fallback.
+	"summon_treant": {"file": "summon_treant.glb", "procedural": "treant", "scale": 1.0},
 }
 
 const DEFAULT_CLIPS := {"idle": "Idle", "run": "Running_A", "death": "Death_A", "victory": "Cheer"}

@@ -1,0 +1,16 @@
+{
+  "name": "summon_treant",
+  "clips": [
+    {"name": "idle", "duration": 1.5, "loop": true, "release": null, "sprite_frames": 12, "sprite_fps": 8},
+    {"name": "run", "duration": 0.8571429, "loop": true, "release": null, "sprite_frames": 12, "sprite_fps": 14},
+    {"name": "attack", "duration": 0.9375, "loop": false, "release": 0.5, "sprite_frames": 16, "sprite_fps": 16},
+    {"name": "cast", "duration": 0.9285714, "loop": false, "release": 0.5, "sprite_frames": 14, "sprite_fps": 14},
+    {"name": "death", "duration": 1.25, "loop": false, "release": null, "sprite_frames": 16, "sprite_fps": 12}
+  ],
+  "height": 2.2,
+  "scale": 0.941229,
+  "triangles": 4352,
+  "bones": 29,
+  "materials": ["body", "team"],
+  "team_default": [0.1843137, 0.3333333, 0.7215686]
+}
