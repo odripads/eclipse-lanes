@@ -21,7 +21,9 @@ var unpooled := 0
 var unpooled_by := {}
 ## Creep views kept parked per kind and team; a frame tops a short pool up by one view.
 const POOL_PREWARM := {Defs.K_MELEE: 30, Defs.K_RANGED: 20}
-const POOL_LOW := 8
+## Refill below this: one team's biggest wave lands at once (after 8:00, 4 melee in each
+## of 3 lanes), so a pool holding fewer could run dry when the next one spawns.
+const POOL_LOW := 12
 ## Jungle views parked per creature: every camp stacked once (two full sets) plus a few
 ## still dying: imps, lynxes, shamans, wardens, sprites, drakes; and the boss.
 const NEUTRAL_PREWARM: Array[int] = [14, 18, 10, 6, 10, 10]

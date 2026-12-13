@@ -311,6 +311,9 @@ func _aim_and_hidden_target() -> void:
 			var o := j * st
 			if u[o + Defs.U_HP] <= 0.0 or int(u[o + Defs.U_TEAM]) != 1 or int(u[o + Defs.U_KIND]) > Defs.K_RANGED:
 				continue
+			# a creep in the fog can't be clicked (nor taken by the spell): aim only at seen ones
+			if int(u[o + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0:
+				continue
 			var cp := Vector2(u[o + Defs.U_X], u[o + Defs.U_Y])
 			if me.distance_to(cp) > 690.0:
 				continue
@@ -1549,7 +1552,7 @@ func _fog() -> void:
 			# levelling up where Dawn saw it (the cue's spot), it says fog, not invisibility,
 			# so it only counts while the hero still stands where Dawn sees
 			var at := Vector2(u[a * Defs.U_STRIDE + Defs.U_X], u[a * Defs.U_STRIDE + Defs.U_Y])
-			var invisible := int(u[a * Defs.U_STRIDE + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0 and sees.call(at)
+			var invisible: bool = int(u[a * Defs.U_STRIDE + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0 and sees.call(at)
 			var fogged: bool = not sees.call(p) or (key == "level" and invisible)
 			# a hero's death in the fog may arrive only as news (no position to show)
 			if fogged and not (key == "hero" and c[b + Defs.C_NEWS] == 1.0):
@@ -2214,14 +2217,15 @@ func _jungle() -> void:
 		var sp := Models.spec(name)
 		if sp.is_empty() or not sp.has("scene"):
 			missing.append(name)
-		elif bool(sp.get("forge", false)):
+		elif Models.is_forge(name):
+			# (a borrowed body is a forge creep's, so spec "forge" can't tell them apart)
 			forged.append(name)
 	# Tharvok's forge model: uncapped (4.6 m authored, about 7.4 m drawn, never the lane
 	# creeps' 2.3 m), his attack is his bite, his skills have clips of their own
 	var bs := Models.spec(Defs.BOSS_MODEL)
 	var boss_ok := true
 	var boss_note := "borrowed body"
-	if bool(bs.get("forge", false)):
+	if Models.is_forge(Defs.BOSS_MODEL):
 		var tall := float(bs["height"]) * (bs["scale"] as Vector3).y * Models.CHARACTER_SCALE
 		var cl: Dictionary = bs["clips"]
 		boss_ok = tall > 6.0 and cl["attack"] == "bite" and cl["shockwave"] == "shockwave" and cl["slam"] == "slam" \
