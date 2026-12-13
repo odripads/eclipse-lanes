@@ -41,7 +41,7 @@ impl Maps {
         if self.last == sight.bits[0] { return; }
         self.last.clone_from(&sight.bits[0]);
         for (k,p) in self.pixels.get_image_data_mut().iter_mut().enumerate() {
-            *p = [5,10,26,if sight.cell(0, k%vision::N, k/vision::N) {0} else {163}];
+            *p = [5,10,26,if sight.cell(0, k%vision::N, k/vision::N) {0} else {138}];
         }
         self.fog.update(&self.pixels);
     }
@@ -51,6 +51,32 @@ pub fn preload() { MAPS.with(|_| ()); }
 
 fn stretch(tex:&Texture2D, r:Rect) {
     draw_texture_ex(tex,r.x,r.y,WHITE,DrawTextureParams {dest_size:Some(r.size()),..Default::default()});
+}
+
+/// A soft, dark seam along the map boundary (fading both ways), so the
+/// edge of the ground never reads as a hard, straight line.
+fn map_edge() {
+    const IN: f32 = 190.;
+    const OUT: f32 = 150.;
+    let seam = Color::from_rgba(18, 31, 28, 225);
+    let clear = seam.with_alpha(0.);
+    let (s, a, b) = (SIZE, IN, OUT);
+    let mut vertices = Vec::with_capacity(32);
+    let mut indices = Vec::with_capacity(48);
+    let mut quad = |q: [(f32, f32); 4]| {
+        let base = vertices.len() as u16;
+        for (k, &(x, y)) in q.iter().enumerate() {
+            vertices.push(Vertex::new(x, y, 0., 0., 0., if k < 2 { seam } else { clear }));
+        }
+        indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    };
+    for d in [a, -b] {
+        quad([(0., 0.), (s, 0.), (s, d), (0., d)]);
+        quad([(0., s), (s, s), (s, s - d), (0., s - d)]);
+        quad([(0., 0.), (0., s), (d, s), (d, 0.)]);
+        quad([(s, 0.), (s, s), (s - d, s), (s - d, 0.)]);
+    }
+    draw_mesh(&Mesh { vertices, indices, texture: None });
 }
 
 #[derive(Debug)]
@@ -91,6 +117,7 @@ impl Match {
             maps.update(&self.g.inner.sight);
             stretch(&maps.fog,Rect::new(0.,0.,SIZE,SIZE));
         });
+        map_edge();
     }
 
     pub(super) fn minimap(&self) {

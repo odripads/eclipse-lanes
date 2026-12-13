@@ -477,6 +477,9 @@ pub fn scenery(prop: &crate::terrain::Prop, g: &Game, units: &[(usize, &Unit)]) 
         return crate::terrain::draw_prop(prop, g.time);
     };
     let tree = name.starts_with("tree");
+    // Forest trees a touch smaller than baked, so heroes read at Dota-like
+    // proportions (trees about twice a hero's height).
+    let size = if tree { size * 0.86 } else { size };
     let mut opacity = 1f32;
     if tree {
         for &(i,u) in units {
@@ -489,7 +492,7 @@ pub fn scenery(prop: &crate::terrain::Prop, g: &Game, units: &[(usize, &Unit)]) 
     let drawn = with_atlas(name, |a| {
         let idle = &a.anims["idle"];
         let v = (variant.wrapping_mul(2654435761) >> 8) % idle.count;
-        let light = 0.86 + v as f32 * 0.009;
+        let light = 0.97 + v as f32 * 0.006;
         a.draw(idle.first + v,4,at,size,Color::new(light, light, light, opacity));
     });
     if drawn.is_none() { crate::terrain::draw_prop(prop,g.time); }
