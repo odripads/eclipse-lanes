@@ -30,12 +30,12 @@ release frame marked), `cast` (spell gesture, release frame marked), `death` (fa
 | 1 | Mordren | Vanguard | 620 (+86) | 49 (+3.3) | 160 | 320 | 260 (+25) | 0.90 s | 0.35 / 0.35 | melee | 103% |
 | 2 | Aethra | Arcanist | 470 (+76) | 40 (+3) | 500 | 325 | 420 (+45) | 0.90 s | 0.45 / 0.35 | 900 | 95% |
 | 3 | Grothak | Initiator | 700 (+96) | 58 (+3.8) | 150 | 310 | 280 (+28) | 1.05 s | 0.50 / 0.45 | melee | 97% |
-| 4 | Sable | Assassin | 640 (+100) | 63 (+6.2) | 150 | 350 | 260 (+26) | 0.68 s | 0.25 / 0.30 | melee | 100% |
+| 4 | Sable | Assassin | 640 (+100) | 63 (+6.2) | 150 | 350 | 260 (+26) | 0.68 s | 0.25 / 0.30 | melee | 103% |
 | 5 | Pyra | Nuker | 575 (+90) | 43 (+3.2) | 575 | 320 | 440 (+48) | 0.95 s | 0.40 / 0.45 | 1000 | 100% |
 | 6 | Thorne | Warden | 630 (+98) | 52 (+3.8) | 550 | 320 | 400 (+42) | 0.95 s | 0.40 / 0.40 | 950 | 90% |
 | 7 | Grimjaw | Berserker | 780 (+120) | 72 (+6.6) | 155 | 340 | 230 (+22) | 0.80 s | 0.35 / 0.35 | melee | 92% |
-| 8 | Morwen | Hexer | 555 (+87) | 44 (+3.3) | 550 | 315 | 420 (+45) | 0.95 s | 0.45 / 0.40 | 900 | 86% |
-| 9 | Brannoc | Artillery | 640 (+97) | 52 (+4.2) | 575 | 305 | 300 (+32) | 1.00 s | 0.45 / 0.45 | 850 | 91% |
+| 8 | Morwen | Hexer | 555 (+87) | 44 (+3.3) | 550 | 315 | 420 (+45) | 0.95 s | 0.45 / 0.40 | 900 | 85% |
+| 9 | Brannoc | Artillery | 640 (+97) | 52 (+4.2) | 575 | 305 | 300 (+32) | 1.00 s | 0.45 / 0.45 | 850 | 90% |
 <!-- /base-table -->
 
 "Damage taken" is a hidden sturdiness multiplier for the melee frames. Attack point and backswing
@@ -292,16 +292,21 @@ Smoke Veil to close a gap, Grove Sentinel when sieging, Big Bertha across the ma
 ## Balance
 
 Seeded bot-vs-bot matches (`cargo test --release balance_roster -- --nocapture`; set
-`ECLIPSE_ROSTER=800` for more). 800 matches with the jungle and Tharvok: all decided, Dawn 386 /
-Dusk 414, length 664–1659 s (average 1068 s, about 18 minutes; p10 871 s, p90 1268 s). Towers have
-3600 / 4600 HP (outer / inner) and cores 8000. The Gloamwell rises 8.4 times a match; each side
-claims it about 4.1 times, 3.3 claims a match are fought over, and both sides claim it in 96% of
-matches. Bots use the Charm 14.4, the Shard 9.5 and the Lantern 6.6 times a match.
+`ECLIPSE_ROSTER=800` for more). 800 matches with the jungle, Tharvok and round 4's bots: all
+decided, Dawn 420 / Dusk 380, length 664–1708 s (average 1067 s, about 18 minutes; p10 864 s,
+p90 1269 s). Towers have 3600 / 4600 HP (outer / inner) and cores 8000. The Gloamwell rises 8.4
+times a match; each side claims it about 4.1 times, 3.4 claims a match are fought over, and both
+sides claim it in 96% of matches. Bots use the Charm 19.2, the Shard 8.8 and the Lantern 5.9
+times a match. A bot that keeps being held (three roots or silences, or two and two deaths right
+after a disable) buys the Charm at once, and one with a pressing need takes a second active item
+ahead of an upgrade it can't yet afford: at 8:00 1111 of 8000 heroes hold an active item, at the
+end 359 hold two. Of 47 hero deaths a match, 31 come within 3 s of a disable (most after stuns,
+which the Charm doesn't wash off).
 
-The jungle: heroes last-hit 253 creatures a match (lane creeps and towers kill 25 more, mostly
-pulled camps); bots pull 2.8 times and stack 0.25 times a match (1.0 stacks counting every
+The jungle: heroes last-hit 255 creatures a match (lane creeps and towers kill 26 more, mostly
+pulled camps); bots pull 2.8 times and stack 0.26 times a match (1.1 stacks counting every
 source). Tharvok falls 0.63 times a match, in 63% of matches; the first kill comes at 16:03
-(p10 15:26, p90 17:45). An Ember is taken 0.60 times a match, 88% by a core, and burns (raises
+(p10 15:26, p90 17:41). An Ember is taken 0.59 times a match, 88% by a core, and burns (raises
 its holder) 0.30 times. Few matches last long enough for his second fall, so Deep Pearls are rare.
 
 Every team fields two cores (its first two by farm priority: the carries Veyra, Sable and Grimjaw,
@@ -310,22 +315,25 @@ Cores farm the jungle once the laning stage is over and take the Ember; supports
 
 | Hero | Win % | Damage / match | Kills / match | Deaths / match | Casts / match | Charm / Shard / Lantern held % | Jungle last hits / match |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Veyra | 53.2 | 118594 | 5.1 | 3.5 | 103 | 58 / 0 / 16 | 60.8 |
-| Mordren | 54.8 | 63116 | 5.5 | 4.9 | 78 | 26 / 0 / 17 | 17.7 |
-| Aethra | 45.4 | 78976 | 4.0 | 6.0 | 113 | 54 / 0 / 25 | 6.9 |
-| Grothak | 48.9 | 44329 | 3.2 | 5.9 | 74 | 21 / 32 / 0 | 11.8 |
-| Sable | 56.1 | 75067 | 9.3 | 3.0 | 54 | 59 / 31 / 0 | 52.0 |
-| Pyra | 48.0 | 107266 | 4.2 | 5.5 | 116 | 64 / 0 / 14 | 22.8 |
-| Thorne | 49.8 | 34340 | 3.3 | 5.6 | 67 | 18 / 0 / 20 | 5.3 |
-| Grimjaw | 52.5 | 92857 | 6.2 | 3.0 | 65 | 58 / 32 / 0 | 54.0 |
-| Morwen | 45.8 | 54422 | 3.5 | 6.1 | 93 | 33 / 1 / 17 | 4.8 |
-| Brannoc | 45.6 | 72637 | 3.4 | 4.4 | 84 | 28 / 0 / 18 | 16.5 |
+| Veyra | 54.0 | 117467 | 5.2 | 3.4 | 103 | 66 / 4 / 14 | 61.6 |
+| Mordren | 53.0 | 62246 | 5.2 | 4.8 | 79 | 48 / 6 / 12 | 18.5 |
+| Aethra | 47.4 | 78563 | 3.9 | 5.7 | 113 | 66 / 6 / 19 | 7.0 |
+| Grothak | 46.4 | 43672 | 3.0 | 6.0 | 73 | 37 / 23 / 0 | 11.8 |
+| Sable | 53.4 | 72767 | 9.0 | 3.3 | 52 | 70 / 29 / 0 | 50.8 |
+| Pyra | 47.8 | 106372 | 4.3 | 5.6 | 115 | 70 / 6 / 12 | 22.5 |
+| Thorne | 48.2 | 34058 | 3.1 | 5.6 | 66 | 25 / 1 / 21 | 5.6 |
+| Grimjaw | 53.5 | 92766 | 6.0 | 2.8 | 67 | 68 / 28 / 0 | 54.9 |
+| Morwen | 46.5 | 55900 | 3.5 | 5.7 | 94 | 43 / 4 / 16 | 5.2 |
+| Brannoc | 49.9 | 73908 | 3.5 | 4.1 | 85 | 44 / 2 / 16 | 17.1 |
 
-Over 800 matches the spread is 45.4 (Aethra) to 56.1% (Sable). The jungle first pushed the
-farming carries up (Sable 62%) and the supports down; the fixed two-core split per team and small
-sturdiness changes (Sable, Mordren and Grimjaw take more damage; Aethra, Pyra, Morwen and Brannoc
-less) brought them back. The table before the jungle (800 matches) ran from 44.8 (Aethra) to
-56.5% (Sable).
+Over 800 matches the spread is 46.4 (Grothak) to 54.0% (Veyra). The jungle and round 4's bots
+(the early cleanse, the second active item) together lifted the farming carries (Veyra 59%) and
+sank the supports (Morwen 42%, Brannoc 44%). Where both passes had changed the same hero, one
+change was kept (Mordren −20 HP, Pyra +20 HP, Brannoc +20 HP and +5 speed), and a retune followed:
+Veyra hits for 48 and takes 104% damage, Mordren 103%, Sable 103%; Thorne 90%, Morwen 85% and
+Brannoc 90% (the base-stat table has every value). The jungle's own table (800 matches, before
+round 4) ran 45.4 (Aethra) to 56.1% (Sable); round 4's without the jungle 45.2 (Morwen) to 55.0%
+(Mordren).
 Damage counts everything (creeps and structures too), so casters with area farming spells lead
 it. At 400 matches one hero's win rate carries about ±2.5% noise; the test fails if any hero
 leaves 35–65% or a side leaves 43–57%.
