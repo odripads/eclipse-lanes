@@ -32,11 +32,11 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 10] = [
     [
         (
             "Crescent Cleave",
-            "Hit all nearby enemies, heal 15% of the damage",
+            "Hit all nearby enemies, heal 10% of the damage",
             40.,
             5.,
         ),
-        ("Bulwark", "Absorb 150 to 390 damage for 4s", 50., 14.),
+        ("Bulwark", "Absorb 120 to 330 damage for 4s", 50., 14.),
         (
             "Charge",
             "Dash to a point and stun enemies where you land",
@@ -53,7 +53,7 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 10] = [
     [
         (
             "Frost Lance",
-            "Blast an area: damage and 35% slow for 2s",
+            "Blast an area: damage and 25% slow for 1.5s",
             60.,
             5.,
         ),
@@ -184,7 +184,7 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 10] = [
         ),
         (
             "Blood Rage",
-            "+30 to 75% attack speed and lifesteal for 5s",
+            "+50 to 95% attack speed and 30 to 45% lifesteal for 5s",
             50.,
             14.,
         ),
@@ -4989,6 +4989,68 @@ mod tests {
             hit(4),
             hit(1)
         );
+    }
+
+    /// The numbers in a description, in order ("+50 to 95% ... 5s" -> [50, 95, 5]).
+    fn numbers(s: &str) -> Vec<f32> {
+        s.split(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .filter_map(|w| w.trim_matches('.').parse().ok())
+            .collect()
+    }
+
+    /// Fire hero 0's ability `slot` at learned rank `rank` (no items, so no ability
+    /// power) on a foe 150 away; returns the game and the foe.
+    fn fire_at_rank(hero: usize, slot: usize, rank: usize) -> (Game, usize) {
+        let (mut g, e) = lab(hero);
+        g.units[e].pos = g.units[0].pos + vec2(150., 0.);
+        g.inner.ex[0].ranks[slot] = rank;
+        assert_eq!(g.ap(0), 0.);
+        let p = g.units[e].pos;
+        assert!(g.fire(0, slot, p, Some(e).filter(|_| is_unit_target(hero, slot))));
+        (g, e)
+    }
+
+    /// Tooltips say what the spells do: each checked description's numbers are
+    /// measured off `fire` at ranks 1 and 4, so changing either alone fails here.
+    #[test]
+    fn tooltips_match_what_the_spells_do() {
+        let desc = |h: usize, s: usize| numbers(SPELLS[h][s].1);
+        let close = |a: f32, b: f32| (a - b).abs() < 1e-3;
+
+        // Mordren Q: heals the stated share of the damage dealt
+        let n = desc(1, 0);
+        let (mut g, e) = lab(1);
+        g.units[e].pos = g.units[0].pos + vec2(150., 0.);
+        g.units[0].hp = 100.;
+        let foe = g.units[e].hp;
+        assert!(g.fire(0, 0, g.units[e].pos, None));
+        let dealt = foe - g.units[e].hp;
+        let healed = g.units[0].hp - 100.;
+        assert!(dealt > 0. && close(healed / dealt * 100., n[0]), "Q heals {healed} of {dealt}, says {n:?}");
+
+        // Mordren W: shield from the low to the high number, lasting the stated time
+        let n = desc(1, 1);
+        for (rank, want) in [(1, n[0]), (4, n[1])] {
+            let (g, _) = fire_at_rank(1, 1, rank);
+            assert!(close(g.inner.ex[0].shield, want), "W rank {rank}: shield {}, says {n:?}", g.inner.ex[0].shield);
+            assert!(close(g.inner.ex[0].shield_t, n[2]));
+        }
+
+        // Aethra Q: the stated slow for the stated time
+        let n = desc(2, 0);
+        let (g, e) = fire_at_rank(2, 0, 1);
+        assert!(close(g.inner.ex[e].slow_pct * 100., n[0]), "Q slows {}, says {n:?}", g.inner.ex[e].slow_pct);
+        assert!(close(g.inner.ex[e].slow, n[1]), "Q slows for {}, says {n:?}", g.inner.ex[e].slow);
+
+        // Grimjaw W: attack speed and lifesteal from rank 1 to rank 4, for the stated time
+        let n = desc(7, 1);
+        for (rank, attack, steal) in [(1, n[0], n[2]), (4, n[1], n[3])] {
+            let (g, _) = fire_at_rank(7, 1, rank);
+            let x = &g.inner.ex[0];
+            assert!(close(x.haste_as * 100., attack), "W rank {rank}: +{} attack speed, says {n:?}", x.haste_as);
+            assert!(close(x.lifesteal * 100., steal), "W rank {rank}: {} lifesteal, says {n:?}", x.lifesteal);
+            assert!(close(x.haste, n[4]) && close(x.frenzy, n[4]));
+        }
     }
 
     #[test]

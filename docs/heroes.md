@@ -88,13 +88,13 @@ Lasting areas are `inner.zones`, travelling spells `inner.missiles`, delayed str
   left arm, longsword. Palette: steel grey, dark blue tabard, gold trim.
 - **Attack:** sword slash. Range 160.
 - **Q Crescent Cleave** (40 / 5 s) – every enemy within 270 takes 100/155/210/265 + 0.8 AP
-  + 0.5 ATK; heals 15% of the damage dealt.
-- **W Bulwark** (50 / 14 s) – absorb 150/230/310/390 + 1.2 AP damage for 4 s.
+  + 0.5 ATK; heals 10% of the damage dealt.
+- **W Bulwark** (50 / 14 s) – absorb 120/190/260/330 + 1.2 AP damage for 4 s.
 - **E Charge** (50 / 12 s) – leap up to 450, then 80/130/180/230 + 0.6 AP and a 0.8/1/1.2/1.4 s stun
   within 170 of the landing.
 - **R Earthsplitter** (120 / 70 s) – quake within 380: 300/450/600 + 1.4 AP and a 1.25/1.5/1.75 s
   stun.
-- *Changed from the draft:* Q is a full circle (simpler to aim for bots and players) and heals 15%,
+- *Changed from the draft:* Q is a full circle (simpler to aim for bots and players) and heals 10%,
   not 30%; E range 450 and radius 170; R numbers raised, stun shortened.
 
 ## 2 · Aethra, the Star Arcanist — ranged, intelligence caster/support
@@ -102,10 +102,10 @@ Lasting areas are `inner.zones`, travelling spells `inner.missiles`, delayed str
   glowing staff topped with a crystal. Palette: deep violet, midnight blue, gold buckles,
   white-cyan glow.
 - **Attack:** magic bolt (projectile 900). Range 500.
-- **Q Frost Lance** (60 / 5 s) – blast 150 radius up to 800 away: 120/180/240/300 + 1.1 AP and
-  35% slow for 2 s.
+- **Q Frost Lance** (60 / 5 s) – blast 150 radius up to 800 away: 95/155/215/275 + 1.1 AP and
+  25% slow for 1.5 s.
 - **W Mending Light** (70 / 15 s) – heals herself and allied heroes within 500 for
-  100/155/210/265 + AP.
+  65/105/145/185 + AP.
 - **E Blink** (60 / 13 s) – teleport 400/450/500/550 toward the cursor.
 - **R Starfall** (150 / 75 s) – after 0.8 s a meteor hits a 320 radius up to 900 away:
   420/630/840 + 2 AP.
