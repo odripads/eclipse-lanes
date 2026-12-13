@@ -10,6 +10,8 @@ A small offline 5v5 MOBA built in Rust and Macroquad. Pick one of fourteen heroe
 
 Choose **Veyra** (click a card or press 1–9, 0) and press **Enter**. Your base is in the southwest. Wait for the first wave at eight seconds, then follow it up the diagonal lane. Press **A** over the ground ahead to advance and attack nearby enemies. Aim **Q** through a line of creeps, use **W** for speed, and save **E** to escape. **R** unlocks at level six.
 
+Each base stands on a high-ground plateau with a ramp down to every lane, the river runs through low ground, and a few jungle ledges rise above the lanes. You see only your own height or lower: high ground stays dark until one of your team stands up there or a Watchlight looks over it, and an attack from below misses one time in four. Attacking or casting down from the high ground reveals you for about a second. Buy a **Watchlight** at the shop (75 gold, from a team stock that refills one every 90 seconds), hold **T** and release over the ground within 500 to plant it: for six minutes it sees 1600 around over cliffs and trees. Enemies see it only when one of their heroes comes close, and two hits break it.
+
 Break both towers in one lane to expose the enemy core. Gold diamonds mark protected buildings. Stay behind your creeps near towers and out of the inner fountain ring at the enemy base, which burns heroes. Destroy the core to win. A red targeting line and alert sound warn you before a tower fires. Move out of range to break its lock. If you die, the recap lists the final hit and the largest sources of damage in the last eight seconds. Kill credit can go to a hero who helped the tower.
 
 | Key | Hero | Q | W | E | R |
@@ -33,9 +35,9 @@ The kits use stuns, roots, silences, slows, knockback, invisibility, a summon, d
 
 ## The jungle and the Undertide
 
-Each side's jungle holds five neutral camps: a small pull camp of Mire Imps beside the bottom lane, two medium camps (Ridge Lynxes and a Hollow Shaman that mends them), a large camp (a Stone Warden that slams and stuns, with two Shard Sprites) and an elder camp of two Elder Drakes whose fire splashes and slows. Camps fill at 0:30, then on every minute mark when their spawn box is empty, so drawing a camp out just before the minute stacks a second set. Creatures fight back when struck, chase a little, then walk home and heal; lead them into your lane creeps to pull a wave. Towers ignore them unless they strike the tower's own heroes.
+Each side's jungle holds five neutral camps: a small pull camp of Mire Imps beside the bottom lane, two medium camps (Ridge Lynxes and a Hollow Shaman that mends them), a large camp (a Stone Warden that slams and stuns, with two Shard Sprites) and an elder camp of two Elder Drakes whose fire splashes and slows. Camps fill at 0:30, then on every minute mark when their spawn box is empty (a Watchlight standing in the box keeps it empty, so a ward can block a camp), so drawing a camp out just before the minute stacks a second set. Creatures fight back when struck, chase a little, then walk home and heal; lead them into your lane creeps to pull a wave. Towers ignore them unless they strike the tower's own heroes.
 
-Tharvok, the Undertide, waits in a pit in the southeast river. He grows tougher every minute, bashes, sends out shockwaves and returns to his pit when drawn too far. His fall is announced to both teams. He drops the **Tide Ember** (its carrier rises where they fell five seconds after their next death; it fades unused after five minutes), and from his second fall a **Deep Pearl** too (V heals to full over five seconds; any blow breaks it). He returns 8 to 11 minutes later. The minimap marks his pit with his face and each camp with its creatures' face, greyed while your team believes the camp empty: you only learn whether he is up by looking. Bot supports pull and stack, cores farm the jungle once the laning stage is over, and a team that is ahead or gathered takes him from about 15 minutes.
+Tharvok, the Undertide, waits in a pit in the southeast river: a basin of low ground the river runs through, with a gentle bank down into it from each side's jungle. From the rim you see down into the pit, but not up out of it, and his blows up at heroes on the rim miss one time in four, as anyone's do uphill. He grows tougher every minute, bashes, sends out shockwaves and returns to his pit when drawn too far. His fall is announced to both teams. He drops the **Tide Ember** (its carrier rises where they fell five seconds after their next death; it fades unused after five minutes), and from his second fall a **Deep Pearl** too (V heals to full over five seconds; any blow breaks it). He returns 8 to 11 minutes later. The minimap marks his pit with his face and each camp with its creatures' face, greyed while your team believes the camp empty: you only learn whether he is up by looking. Bot supports pull and stack, cores farm the jungle once the laning stage is over, and a team that is ahead or gathered takes him from about 15 minutes.
 
 ## Controls
 
@@ -46,6 +48,7 @@ Tharvok, the Undertide, waits in a pit in the southeast river. He grows tougher 
 | Q W E R | Quick-cast at cursor or activate a self ability; out of range, the hero walks into range first |
 | Ctrl + Q W E R or click + | Learn a skill rank |
 | H | Walk back to your fountain to heal |
+| T | Hold to show the Watchlight's planting range, release (or left click) to plant one at the cursor; right click cancels |
 | Right click on a Tide Ember or Deep Pearl | Walk over and pick it up |
 | V | Drink a Deep Pearl |
 | B then 1–6 | Open the shop and buy an upgrade |
@@ -73,7 +76,7 @@ On macOS, `sh scripts/package-mac.sh` creates a locally signed app and ZIP under
 
 ## Scope
 
-Version 0.1 has three lanes, fourteen hero kits, six stackable items, fog of war (each team sees only what its heroes, creeps and buildings see, and groves block sight) and rule-based bots that play every kit with only their own team's vision. Each match deals ten of the fourteen heroes, so no hero appears twice. Every hero has a forged sprite and portrait; the older heroes without painted ability sheets use procedural glyphs. Groves, cliffs and deep water block movement: units path round them. It also has ten neutral camps and a river boss (see above). Online play is future work.
+Version 0.1 has three lanes, fourteen hero kits, six stackable items with upgrades, three active items, the Watchlight ward, three height tiers (river, lanes and jungle, base and ledge plateaus; cliffs block movement and sight, ramps cross them), fog of war (each team sees only what its heroes, creeps, buildings and wards see; groves and higher ground block sight) and rule-based bots that play every kit with only their own team's vision. Each match deals ten of the fourteen heroes, so no hero appears twice. Every hero has a forged sprite and portrait; the four newest have no painted ability sheets yet and use procedural glyphs. Groves, cliffs and deep water block movement: units path round them. It also has ten neutral camps and a river boss (see above). Online play is future work.
 
 The simulation runs at 30 ticks per second independently of the renderer. Units are pre-rendered 3D sprites. Sound effects, the announcer and the music were generated for the game with ElevenLabs (see [assets/sfx](assets/sfx/README.md)). See [Contributing](CONTRIBUTING.md) for the code guide and test commands.
 

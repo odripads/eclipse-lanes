@@ -47,7 +47,7 @@ const GLYPHS: [[&str; 4]; 14] = [
 ];
 
 /// Item colours in `SHOP` order; the later ones cover items the sim may add.
-const ITEM_COLS: [Color; 15] = [
+const ITEM_COLS: [Color; 16] = [
     color_u8!(255, 140, 80, 255),
     color_u8!(140, 180, 220, 255),
     color_u8!(170, 150, 255, 255),
@@ -65,6 +65,8 @@ const ITEM_COLS: [Color; 15] = [
     color_u8!(110, 220, 230, 255),
     color_u8!(200, 170, 255, 255),
     color_u8!(255, 196, 110, 255),
+    // the Watchlight (15)
+    color_u8!(250, 226, 150, 255),
 ];
 const GOLD_DEEP: Color = color_u8!(176, 132, 62, 255);
 const BLOOD: Color = color_u8!(236, 58, 58, 255);
@@ -1090,6 +1092,16 @@ fn item_art(r: Rect, k: usize) {
         12 => droplet(c, s, col),
         13 => wayglass(&p, s, col),
         14 => lantern(&p, c, s, col),
+        15 => {
+            // Watchlight: a staff crowned with a watching eye (matches Godot ui.gd)
+            let w = (s / 24.).max(1.);
+            active_ring(c, s, col);
+            seg(p(0., 0.62), p(0., -0.1), 2.4 * w, darken(col, 0.35));
+            seg(p(-0.22, -0.08), p(0.22, -0.08), 1.6 * w, darken(col, 0.2));
+            fill(&[p(-0.42, -0.42), p(0., -0.66), p(0.42, -0.42), p(0., -0.18)], lighten(col, 0.3));
+            disc(p(0., -0.42), s * 0.13, darken(col, 0.6));
+            disc(p(-0.04, -0.46), s * 0.04, Color::new(1., 1., 1., 0.9));
+        }
         _ => {
             // items the sim adds later: a faceted charm in the item's colour
             orb(c, s * 0.85, col, true, false);

@@ -433,6 +433,8 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 				# Clearwater Charm, Wayglass Shard, Hearthward Lantern
 				var item_sfx: String = ["heal", "blink", "shield"][clampi(x, 0, 2)]
 				play(item_sfx, 0.5 * v * (1.2 if a == 0 else 1.0), 0.05, pan)
+			Defs.Cue.PLANT:
+				play("shield@1.35", 0.3 * v * (1.3 if a == 0 else 1.0), 0.05, pan)
 			Defs.Cue.SHRINE_RISE:
 				# public news, heard wherever the camera is
 				play("quake", 0.3, 1.0)

@@ -34,6 +34,13 @@ uniform vec3 plaza_tint : source_color = vec3(0.84, 0.8, 0.72);
 // broad patches of light and shade, not noise.
 uniform float grain = 0.5;
 uniform float water_level = -0.34;
+// the height tiers' cliffs over the playable square (MapGen.cliff_bytes): r face, g the
+// shadowed ground at a cliff's foot, b the lip along its top, a high ground
+uniform sampler2D cliff_map : filter_linear, repeat_disable;
+uniform float map_m = 96.0;
+uniform float tier_low = -0.8;
+uniform float tier_high = 1.92;
+uniform vec3 lip_green : source_color = vec3(0.16, 0.3, 0.08);
 
 varying vec3 wpos;
 varying vec3 wnrm;
@@ -58,6 +65,9 @@ void fragment() {
 	vec2 dy = dFdy(p);
 	vec4 sp = texture(splat, UV);
 	vec4 ax = texture(aux, UV);
+	vec2 cuv = p / map_m;
+	vec4 cm = texture(cliff_map, cuv);
+	cm *= step(0.0, cuv.x) * step(0.0, cuv.y) * step(cuv.x, 1.0) * step(cuv.y, 1.0);
 	float macro = texture(macro_noise, p * 0.012).r;
 	float macro2 = texture(macro_noise, p * 0.05 + vec2(0.3, 0.7)).r;
 
@@ -76,6 +86,10 @@ void fragment() {
 	// forest floor: deep shade and leaf litter, the dark mass that frames the lanes
 	col = mix(col, mix(litter, grass_dark, 0.4) * (0.6 + 0.4 * gl), smoothstep(0.15, 0.8, ax.r) * 0.8);
 	vec3 n = texture(grass_nrm, ug).rgb;
+	// high ground: a touch warmer and brighter than the lanes below it
+	col *= mix(vec3(1.0), vec3(1.07, 1.05, 0.95), cm.a);
+	// the lip of a cliff: a rim of dense, darker foliage
+	col = mix(col, lip_green * (0.75 + 0.55 * gl) * (0.85 + 0.3 * macro2), cm.b * smoothstep(0.25, 0.6, macro2 + 0.3) * 0.75);
 
 	float wd = 0.0;
 	float ws = 0.0;
@@ -112,7 +126,9 @@ void fragment() {
 		n = mix(n, textureGrad(plaza_nrm, uz, dx * 0.28, dy * 0.28).rgb, wpz);
 	}
 	// --- cliff rock: biplanar (top and the dominant side), not full triplanar
-	if (sp.b > 0.02) {
+	// the tier cliffs come from the finer cliff map; the hills from the splat's slope rock
+	float rockw = max(sp.b, smoothstep(0.55, 0.9, cm.r));
+	if (rockw > 0.02) {
 		vec3 an = abs(wnrm);
 		vec2 side = an.x > an.z ? wpos.zy : wpos.xy;
 		vec2 sdx = an.x > an.z ? dFdx(wpos.zy) : dFdx(wpos.xy);
@@ -123,12 +139,21 @@ void fragment() {
 			+ textureGrad(cliff_tex, side * 0.18, sdx * 0.18, sdy * 0.18).rgb * wsd) / (wy + wsd);
 		float rl = luma(rk);
 		vec3 rock = mix(rock_dark, rock_light, smoothstep(0.1, 0.7, rl));
+		// strata: thin layers of lighter and darker stone, now and then a warm ochre bed
+		float bed = wpos.y * 15.0 + macro * 2.4 + rl * 1.5;
+		rock *= 0.84 + 0.26 * smoothstep(-0.35, 0.35, sin(bed));
+		rock = mix(rock, rock * vec3(1.16, 1.0, 0.78), smoothstep(0.55, 0.95, sin(wpos.y * 4.1 + macro2 * 3.0)) * 0.55);
+		// a tier cliff darkens toward its foot (damp, in the shade of the plateau)
+		float up = wpos.y >= 0.0 ? wpos.y / tier_high : (wpos.y - tier_low) / -tier_low;
+		rock *= mix(1.0, mix(0.52, 1.06, smoothstep(0.0, 0.85, up)), cm.r);
 		rock = mix(rock, grass_dark * 1.3, smoothstep(0.75, 0.95, wnrm.y) * 0.5);
-		wr = hblend(sp.b, rl, 3.0);
+		wr = hblend(rockw, rl, 3.0);
 		col = mix(col, rock, wr);
 		n = mix(n, vec3(0.5, 0.5, 1.0), wr * 0.6);
 	}
 
+	// the ground at a cliff's foot lies in its shade
+	col *= 1.0 - 0.3 * cm.g * (1.0 - wr);
 	// wet darkening at the shoreline, darkest in a seam right at the waterline
 	float wet = smoothstep(water_level + 0.35, water_level, wpos.y) * ax.b;
 	float seam = smoothstep(water_level + 0.09, water_level + 0.015, wpos.y) * (1.0 - under) * ax.b;

@@ -36,6 +36,9 @@ pub fn spell_icon(hero: usize, slot: usize, r: Rect) {
 
 // ---------------------------------------------------------------- layout
 
+/// A Watchlight's colour (its planting ring).
+pub const WARD_C: Color = Color::new(0.98, 0.84, 0.45, 1.);
+
 /// The Gloamwell's colour (river shrine, its Favor).
 pub const SHRINE_C: Color = Color::new(0.59, 0.93, 0.84, 1.);
 /// Tharvok's river teal, the Tide Ember's flame and the Deep Pearl's sheen.
@@ -175,12 +178,13 @@ fn clock(t: f32) -> String {
     format!("{:02}:{:02}", t as i32 / 60, t as i32 % 60)
 }
 
-/// The inventory as slots: each held copy takes one, in `SHOP` order.
+/// The inventory as slots: each held copy takes one, in `SHOP` order, except that
+/// Watchlights stack in one slot.
 fn inventory(u: &Unit) -> Vec<usize> {
     u.items
         .iter()
         .enumerate()
-        .flat_map(|(k, &n)| std::iter::repeat_n(k, n))
+        .flat_map(|(k, &n)| std::iter::repeat_n(k, if k == sim::WATCHLIGHT { n.min(1) } else { n }))
         .take(sim::MAX_ITEMS)
         .collect()
 }
@@ -339,6 +343,10 @@ impl Match {
             let need = self.g.price(0, i).0;
             self.toast(&if !self.g.can_shop(0) {
                 "Return to base to shop    •    Press H to walk home".to_string()
+            } else if i == sim::WATCHLIGHT && self.g.ward_stock(0) == 0 {
+                format!("No Watchlights in stock    •    One more in {:.0} s", self.g.ward_restock_in(0))
+            } else if i == sim::WATCHLIGHT && self.g.units[0].items[i] >= sim::WARD_CARRY {
+                format!("You carry the most Watchlights ({})", sim::WARD_CARRY)
             } else if sim::active_slot(i).is_some() && self.g.units[0].items[i] > 0 {
                 format!("You already carry the {}", SHOP[i].0)
             } else if self.g.units[0].gold >= need {
@@ -694,9 +702,28 @@ impl Match {
             }
             ui.text(name, r.x + 62., r.y + 22., 17., if can { LIGHT } else { SOFT });
             ui.text(&format!("{cost} g"), r.right() - 64., r.y + 22., 16., if u.gold >= cost { GOLD } else { UNAFFORD_C });
-            // the stat line, without the recipe the row draws itself
-            let stat = desc.split("  (").next().unwrap_or(desc);
-            ui.text(stat, r.x + 62., r.y + 39., 12., SOFT);
+            if i == sim::WATCHLIGHT {
+                // short use line, the team's stock and its next restock, the carry limit
+                let line = format!(
+                    "T plants within {:.0}: sees {:.0} round for {:.0} min",
+                    sim::WARD_RANGE,
+                    eclipse_lanes::vision::WARD_SIGHT,
+                    sim::WARD_LIFE / 60.
+                );
+                ui.text(&line, r.x + 62., r.y + 39., 12., SOFT);
+                let stock = g.ward_stock(0);
+                let line = if stock < sim::WARD_STOCK.1 {
+                    format!("Team stock {stock} / {}  •  next in {:.0} s", sim::WARD_STOCK.1, g.ward_restock_in(0))
+                } else {
+                    format!("Team stock {stock} / {}", sim::WARD_STOCK.1)
+                };
+                ui.text(&line, r.x + 62., r.y + 55., 12., if stock > 0 { GOLD.with_alpha(0.85) } else { TEAM[1] });
+                ui.text(&format!("carry {}", sim::WARD_CARRY), r.right() - 58., r.y + 55., 12., SOFT);
+            } else {
+                // the stat line, without the recipe the row draws itself
+                let stat = desc.split("  (").next().unwrap_or(desc);
+                ui.text(stat, r.x + 62., r.y + 39., 12., SOFT);
+            }
             if let Some((parts, gold)) = Game::recipe(i) {
                 let mut have = owned;
                 for (j, c) in parts.iter().enumerate() {

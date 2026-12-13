@@ -411,7 +411,8 @@ static func inspect_rect(vp: Vector2) -> Rect2:
 	return Rect2(m.position.x - 8, m.position.y - 8 - 12 - 172, m.size.x + 16, 172)
 ## The shop: the Armory panel with the base item rows ("shop_panel", "shop_row0".."shop_row5")
 ## and the active item rows under them ("shop_row12".."shop_row14"), and, to its left, the
-## Upgrades panel with one row per upgrade ("upgrade_panel", "shop_row6".."shop_row11").
+## Upgrades panel with one row per upgrade ("upgrade_panel", "shop_row6".."shop_row11"),
+## and under that the Wards panel with the Watchlight's row ("shop_wards", "shop_row15").
 ## Row keys are shop() indices, so a click on any row buys the same way (right-click or
 ## double-click).
 ## Active items in the Armory: heading height, then one row step each.
@@ -442,6 +443,10 @@ static func shop_rects(vp: Vector2) -> Dictionary:
 	out["upgrade_panel"] = u
 	for i in n:
 		out["shop_row%d" % (base + i)] = Rect2(u.position.x + 16, u.position.y + 72 + i * 88, uw - 32, 80)
+	# the Watchlight: its own small panel under the Upgrades
+	var wp := Rect2(u.position.x, u.end.y + 12, uw, 62 + ACTIVE_STEP + 10)
+	out["shop_wards"] = wp
+	out["shop_row%d" % SimBridge.ward_item()] = Rect2(wp.position.x + 16, wp.position.y + 62, uw - 32, ACTIVE_STEP)
 	return out
 
 ## Projected unit bars stay below this screen y: the top HUD (score, clock, hero
@@ -851,6 +856,12 @@ func _minimap() -> void:
 			_mm_creeps.append(i)
 		elif kind == Defs.K_HERO:
 			_mm_heroes.append(i)
+		elif kind == Defs.K_WARD:
+			# a ward: a small eye diamond in the team's colour
+			var wp := _to_map(Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y]))
+			var wc: Color = Defs.TEAM[int(cur[b + Defs.U_TEAM])].lightened(0.35)
+			root.draw_colored_polygon(PackedVector2Array([wp + Vector2(0, -5), wp + Vector2(4, 0), wp + Vector2(0, 5), wp + Vector2(-4, 0)]), Color(0, 0, 0, 0.85))
+			root.draw_colored_polygon(PackedVector2Array([wp + Vector2(0, -3.5), wp + Vector2(2.6, 0), wp + Vector2(0, 3.5), wp + Vector2(-2.6, 0)]), wc)
 	for i in _mm_creeps:
 		var b := i * st
 		var p := _to_map(Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y]))
@@ -1068,6 +1079,8 @@ func _unit_title(u: Dictionary, kind: int, team: int, mine: bool) -> Array:
 			return ["%s %s tower" % [side, "outer" if int(u["tier"]) == 0 else "inner"], "Ally" if mine else "Enemy"]
 		Defs.K_CORE:
 			return ["%s core" % side, "Defend it" if mine else "Destroy it to win"]
+		Defs.K_WARD:
+			return ["%s Watchlight" % side, "%d s left" % ceili(float(u.get("ward_life", 0.0))) if mine else "Enemy ward    •    Attack it"]
 		Defs.K_NEUTRAL:
 			var camp: String = u.get("camp", "")
 			return [u.get("name", "Wild creature"), "%s    •    %d gold" % [camp if camp != "" else "Jungle", int(u.get("bounty", 0))]]
@@ -1090,6 +1103,8 @@ static func _emblem(kind: int, owner: int) -> String:
 			return "orb"
 		Defs.K_RANGED:
 			return "arrow"
+		Defs.K_WARD:
+			return "orb"
 		Defs.K_NEUTRAL:
 			return "thorns"
 	return "fist"
@@ -1751,11 +1766,13 @@ static func item_tooltip(it: Array, k: int, can_sell: bool, vp: Vector2) -> Tool
 	layout.place(Vector2(console.end.x - 120, console.position.y - 90), vp)
 	return layout
 
-## Item counts (one per shop() entry) as the inventory's slots: one shop index per item held.
+## Item counts (one per shop() entry) as the inventory's slots: one shop index per item
+## held, except Watchlights, whose stack fills a single slot.
 static func inventory_slots(counts: PackedInt32Array) -> Array:
 	var slots: Array = []
+	var ward := SimBridge.ward_item()
 	for k in counts.size():
-		for c in counts[k]:
+		for c in (mini(counts[k], 1) if k == ward else counts[k]):
 			slots.append(k)
 	return slots
 
@@ -1801,7 +1818,8 @@ func _items(st: Dictionary, x: float, y: float) -> void:
 ## Inventory slot `s` holding item `k` on rect `base`: the icon in a bevel tinted by the
 ## item's tier, lifted on hover. A passive item catches a slow sheen now and then; an
 ## active one shows its key, its cooldown sweep and seconds, a flash when it is ready
-## again and a red flash when a use is refused. A sale armed on it pulses red.
+## again and a red flash when a use is refused; a stack of Watchlights shows T and how
+## many. A sale armed on it pulses red.
 func _item_slot(st: Dictionary, s: int, k: int, base: Rect2) -> void:
 	var j := actives().find(k)
 	var lift: float = _inv_lift[s]
@@ -1815,7 +1833,15 @@ func _item_slot(st: Dictionary, s: int, k: int, base: Rect2) -> void:
 		Icons.draw_glow(root, r, Color(Icons.tier_colour(k), 0.3 * lift), 1.16)
 	root.draw_rect(r.grow(2), Color(0, 0, 0, 0.9))
 	Icons.draw_item(root, r, k)
-	if j < 0:
+	if k == SimBridge.ward_item():
+		Icons.draw_bevel(root, r, Icons.tier_colour(k).lightened(0.2 * lift))
+		var key := Rect2(r.position + Vector2(2, 2), Vector2(17, 17))
+		root.draw_rect(key, Color(0.02, 0.03, 0.04, 0.84))
+		root.draw_rect(key, Color(Defs.GOLD, 0.55), false, 1.0)
+		Ui.mid(root, "T", key.get_center().x, key.end.y - 4, 13, Defs.LIGHT, Ui.bold())
+		var counts: PackedInt32Array = st["items"]
+		Ui.right(root, "%d" % counts[k], r.end.x - 5, r.end.y - 5, 17, Color.WHITE, Ui.bold(), 3)
+	elif j < 0:
 		# a slow sheen crossing the icon every few seconds, each slot in its own time
 		var ph := fmod(_t * 0.42 + s * 0.37, 3.2)
 		if ph < 1.0:
@@ -1842,7 +1868,7 @@ func _item_slot(st: Dictionary, s: int, k: int, base: Rect2) -> void:
 			Icons.draw_ring(root, r, Color(Defs.GOLD.lightened(0.25), rt), 1.0 + (1.0 - rt) * 0.4)
 		if fail > 0.0:
 			Icons.draw_ring(root, r, Color(FAIL_C, fail), 1.05)
-	if j < 0:
+	if j < 0 and k != SimBridge.ward_item():
 		Icons.draw_bevel(root, r, Icons.tier_colour(k).lightened(0.2 * lift))
 	# charges, for items that keep them (hero_state "item_charges", one per shop index)
 	var charges: PackedInt32Array = st.get("item_charges", PackedInt32Array())
@@ -2054,7 +2080,39 @@ func _shop_panel(st: Dictionary) -> void:
 		if counts[i] > 0:
 			Ui.right(root, "owned × %d" % counts[i], row.end.x - 16, row.position.y + 60, 14, Defs.TEAM[0])
 	_active_rows(st, lay, m)
+	_ward_row(st, lay, m)
 	_upgrade_panel(st, lay, m)
+
+## The Watchlight row: price, the team's stock and its next restock, how many you carry.
+func _ward_row(st: Dictionary, lay: Dictionary, m: Vector2) -> void:
+	var k := SimBridge.ward_item()
+	if not lay.has("shop_row%d" % k) or k >= battle.shop_items.size():
+		return
+	var info := battle.bridge.ward_info()
+	var counts: PackedInt32Array = st["items"]
+	var it: Array = battle.shop_items[k]
+	var row: Rect2 = lay["shop_row%d" % k]
+	var stock := int(info["stock"])
+	var afford := int(st["gold"]) >= int(it[2]) and stock > 0 and counts[k] < int(info["carry"])
+	var panel: Rect2 = lay["shop_wards"]
+	Ui.frame(root, panel)
+	Ui.text(root, "Wards", panel.position + Vector2(24, 44), 30, Defs.GOLD, Ui.display())
+	var restock := float(info["restock"])
+	var stock_line := "Team stock %d / %d" % [stock, int(info["stock_max"])]
+	if restock > 0.0:
+		stock_line += "    •    next in %d s" % ceili(restock)
+	Ui.right(root, stock_line, panel.end.x - 24, panel.position.y + 42, 15, Defs.SOFT if stock > 0 else Defs.TEAM[1].lightened(0.3))
+	_shop_row_back(row, k, row.has_point(m), afford)
+	var ic := Rect2(row.position + Vector2(4, 3), Vector2(row.size.y - 6, row.size.y - 6))
+	Ui.item_icon(root, ic, k)
+	root.draw_rect(ic, Defs.GOLD_DEEP, false, 1.0)
+	Ui.text(root, "T", ic.position + Vector2(3, 13), 13, Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
+	var tx := ic.end.x + 12
+	Ui.text(root, String(it[0]), Vector2(tx, row.position.y + 16), 17, Defs.LIGHT, Ui.bold())
+	Ui.text(root, "Plant within %d: sees %d around for %d min" % [int(info["range"]), int(info["sight"]), int(float(info["life"]) / 60.0)],
+		Vector2(tx, row.position.y + 31), 14, Defs.SOFT)
+	Ui.right(root, "%d g" % int(it[2]), row.end.x - 12, row.position.y + 16, 17, Defs.GOLD if afford else Color(Defs.SOFT, 0.6), Ui.bold())
+	Ui.right(root, "carried %d / %d" % [counts[k], int(info["carry"])], row.end.x - 12, row.position.y + 31, 14, Defs.TEAM[0] if counts[k] > 0 else Defs.SOFT)
 
 ## The active item rows under the Armory's: one copy each, used with Z, X and C.
 func _active_rows(st: Dictionary, lay: Dictionary, m: Vector2) -> void:

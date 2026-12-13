@@ -41,9 +41,14 @@ const TIPS: Array[String] = [
 	"Tharvok grows stronger every minute. He rises again 8 to 11 minutes after he falls.",
 	"Die holding the Tide Ember and you rise where you fell 5 seconds later. It fades 5 minutes after Tharvok falls.",
 	"Tharvok's second fall also leaves a Deep Pearl. Drink it on V to heal to full over 5 seconds; damage breaks it.",
-	# Features landing alongside this one; phrased generally until their numbers settle.
-	"Take the high ground before a fight. Winning one from below is hard.",
-	"Watchlight wards light up the fog around them. Place them where enemies walk.",
+	# The tiers and the Watchlight (UPHILL_MISS, HIGH_GROUND_REVEAL, WARD_LIFE, WARD_STOCK
+	# in src/sim.rs, WARD_SIGHT in src/vision.rs).
+	"You can't see up onto higher ground, and attacks from below miss one time in four.",
+	"Attacking down from high ground shows you to the enemy below for a second.",
+	"Hold T to aim a Watchlight, release to plant it. It sees over cliffs and trees for 6 minutes.",
+	"The shop holds a few Watchlights per team and restocks one every 90 seconds.",
+	"A Watchlight standing in a camp's spawn box stops the camp from filling.",
+	"Tharvok's pit is low ground: watch it from the rim, where his blows up at you can miss.",
 ]
 ## Seconds each tip stays up, and its fade in and out.
 const TIP_TIME := 6.0

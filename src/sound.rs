@@ -504,6 +504,11 @@ impl Audio {
                     let name = ["heal", "blink", "shield"][slot.min(2)];
                     self.play(name, 0.5 * v * mine, 0.05)
                 }
+                // a Watchlight planted (louder when it is yours)
+                Cue::Plant { src } => {
+                    let mine = if src == me { 1.3 } else { 1. };
+                    self.play("shield", 0.3 * v * mine, 0.05)
+                }
                 // the Gloamwell: public news, heard wherever the camera is
                 Cue::ShrineRise { .. } => self.play("quake", 0.3, 1.),
                 Cue::ShrineClaim { team } => {

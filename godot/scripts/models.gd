@@ -88,6 +88,9 @@ const PLACEHOLDERS := {
 	"rubble": {"file": "hex/building_destroyed.gltf", "scale": 2.6, "structure": true},
 	# Thorne's Grove Sentinel: forge auto-loads the rigged model; sticks are only a missing-file fallback.
 	"summon_treant": {"file": "summon_treant.glb", "procedural": "treant", "scale": 1.0},
+	# the Watchlight: built in code (`_ward`), a lantern of the team's colour on a staff
+	"ward_dawn": {"file": "", "procedural": "ward", "scale": 1.0},
+	"ward_dusk": {"file": "", "procedural": "ward", "scale": 1.0},
 }
 
 const DEFAULT_CLIPS := {"idle": "Idle", "run": "Running_A", "death": "Death_A", "victory": "Cheer"}
@@ -129,6 +132,7 @@ static func name_for(kind: int, hero: int, team: int) -> String:
 		Defs.K_MELEE: return "creep_%s_melee" % side
 		Defs.K_RANGED: return "creep_%s_ranged" % side
 		Defs.K_TOWER: return "tower_%s" % side
+		Defs.K_WARD: return "ward_%s" % side
 		_: return "core_%s" % side
 
 ## Registry name for a summoned unit, by its owner's hero id.
@@ -229,6 +233,8 @@ static func instantiate(name: String) -> Node3D:
 	var s := spec(name)
 	if s.get("procedural", "") == "treant":
 		return _treant()
+	if s.get("procedural", "") == "ward":
+		return _ward(1 if name.ends_with("dusk") else 0)
 	var path: String = s["scene"]
 	if path.is_empty():
 		return Node3D.new()
@@ -280,6 +286,82 @@ static func _treant() -> Node3D:
 		arm.position = Vector3(side * 0.45, 1.15, 0.1)
 		arm.rotation = Vector3(0.5, 0, side * 0.9)
 		root.add_child(arm)
+	return root
+
+static var _ward_mats := {}
+
+## A Watchlight, about 1.6 m tall: a dark staff on a stone foot, an iron crossbar and a
+## crystal of the team's colour that glows (emissive, no light: wards are many and cheap).
+## Meshes and materials are shared by every ward of a team.
+static func _ward(team: int) -> Node3D:
+	if not _ward_mats.has(team):
+		var wood := StandardMaterial3D.new()
+		wood.albedo_color = Color(0.24, 0.17, 0.11)
+		wood.roughness = 0.92
+		var stone := StandardMaterial3D.new()
+		stone.albedo_color = Color(0.42, 0.4, 0.37)
+		stone.roughness = 1.0
+		var iron := StandardMaterial3D.new()
+		iron.albedo_color = Color(0.2, 0.2, 0.22)
+		iron.metallic = 0.5
+		iron.roughness = 0.5
+		var glow := StandardMaterial3D.new()
+		var tc: Color = Defs.TEAM[team]
+		glow.albedo_color = tc.lightened(0.25)
+		glow.emission_enabled = true
+		glow.emission = tc.lightened(0.1)
+		glow.emission_energy_multiplier = 2.6
+		glow.rim_enabled = true
+		glow.rim = 0.8
+		var halo := StandardMaterial3D.new()
+		halo.albedo_color = Color(tc.lightened(0.3), 0.22)
+		halo.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		halo.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		halo.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		halo.cull_mode = BaseMaterial3D.CULL_DISABLED
+		var foot := CylinderMesh.new()
+		foot.top_radius = 0.16
+		foot.bottom_radius = 0.24
+		foot.height = 0.16
+		foot.radial_segments = 7
+		var staff := CylinderMesh.new()
+		staff.top_radius = 0.035
+		staff.bottom_radius = 0.05
+		staff.height = 1.3
+		staff.radial_segments = 6
+		var bar := BoxMesh.new()
+		bar.size = Vector3(0.34, 0.04, 0.04)
+		# two four-sided cones tip to tip: an octahedral crystal
+		var gem := CylinderMesh.new()
+		gem.top_radius = 0.0
+		gem.bottom_radius = 0.13
+		gem.height = 0.24
+		gem.radial_segments = 4
+		gem.rings = 1
+		var orb := SphereMesh.new()
+		orb.radius = 0.24
+		orb.height = 0.48
+		orb.radial_segments = 10
+		orb.rings = 5
+		_ward_mats[team] = {"wood": wood, "stone": stone, "iron": iron, "glow": glow, "halo": halo,
+			"foot": foot, "staff": staff, "bar": bar, "gem": gem, "orb": orb}
+	var m: Dictionary = _ward_mats[team]
+	var root := Node3D.new()
+	var parts := [["foot", "stone", Vector3(0, 0.08, 0), Vector3.ZERO],
+		["staff", "wood", Vector3(0, 0.8, 0), Vector3.ZERO],
+		["bar", "iron", Vector3(0, 1.38, 0), Vector3.ZERO],
+		["gem", "glow", Vector3(0, 1.6, 0), Vector3.ZERO],
+		["gem", "glow", Vector3(0, 1.36, 0), Vector3(PI, 0, 0)],
+		["orb", "halo", Vector3(0, 1.48, 0), Vector3.ZERO]]
+	for p: Array in parts:
+		var mi := MeshInstance3D.new()
+		mi.mesh = m[p[0]]
+		mi.material_override = m[p[1]]
+		mi.position = p[2]
+		mi.rotation = p[3]
+		if p[1] == "halo":
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(mi)
 	return root
 
 static var _outline_meshes := {}

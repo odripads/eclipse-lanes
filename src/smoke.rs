@@ -30,7 +30,7 @@ const SOAK_FRAMES: usize = 600;
 /// Scenes in order; each one sets up the match and names its capture.
 const SCENES: &[&str] = &[
     "menu", "base", "shop", "lane", "hud", "shrine", "lineup", "tower", "recap", "teamfight",
-    "scores", "core-falls", "victory", "soak",
+    "scores", "core-falls", "victory", "tiers", "soak",
 ];
 
 fn env<T: std::str::FromStr>(name: &str) -> Option<T> {
@@ -209,6 +209,26 @@ impl Smoke {
                 eprintln!("SMOKE painted icons for {:?}", hud::painted_heroes());
             }
             "lineup" => *game = Some(self.lineup(fresh(5))),
+            "tiers" => {
+                // a jungle ledge (its cliff, ramp and pale lip) over the river's low ground,
+                // a Watchlight planted below it, and the player aiming another
+                let mut s = fresh(7);
+                let r = eclipse_lanes::layout::tiers::ramps()[6];
+                let foot = r.c + r.dir * (r.half_len + 110.);
+                let top = r.c - r.dir * (r.half_len + 90.);
+                s.g.units[0].pos = foot;
+                s.g.units[0].items[sim::WATCHLIGHT] = 2;
+                s.g.plant(foot + vec2(-40., 120.));
+                for _ in 0..4 {
+                    s.g.step(1. / 30.);
+                }
+                s.g.update_sight();
+                s.ward_aim = true;
+                s.cam = r.c + vec2(-60., 60.);
+                s.follow = false;
+                self.mouse = Some((top - s.cam) / s.zoom + vec2(720., 450.));
+                *game = Some(s);
+            }
             "shrine" => {
                 // the Gloamwell's first rising, with Dawn halfway through claiming it
                 let mut s = fresh(13);

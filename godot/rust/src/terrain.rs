@@ -6,6 +6,7 @@
 //! sim units past every map edge so the camera never sees the void.
 use crate::layout2d::{self, Layout};
 use eclipse_lanes::contract::{BASES, LANES, SIZE};
+use eclipse_lanes::layout::tiers::{self, FACE};
 use glam::{vec2, Vec2};
 use godot::prelude::*;
 use std::sync::OnceLock;
@@ -156,9 +157,77 @@ const HEIGHT_X: f32 = 1.6;
 /// River bed depth (metres): units wade knee-deep where they cross off the bridges.
 const BED: f32 = -0.8;
 
-/// Bridge half-length along the crossing and half-width, in sim units.
-pub const BRIDGE_HALF_LEN: f32 = 128.;
-pub const BRIDGE_HALF_W: f32 = 62.;
+/// Bridge half-length along the crossing and half-width, in sim units: the sim's decks
+/// (`tiers`), so the drawn bridge is the mid ground the sim lets units cross on.
+pub const BRIDGE_HALF_LEN: f32 = tiers::BRIDGE_HALF_LEN;
+pub const BRIDGE_HALF_W: f32 = tiers::BRIDGE_HALF_W;
+/// How high (metres) sand bars rise off the river bed where the drawn channel is shallow.
+const BAR: f32 = 0.58;
+
+/// 0..1: on a ramp (1 on its surface, fading `pad` sim units beyond its ends and sides).
+fn ramp_mask(p: Vec2, pad: f32) -> f32 {
+    tiers::ramps()
+        .iter()
+        .map(|r| {
+            let (t, w) = r.local(p);
+            smoothstep(r.half_len + pad, r.half_len, t.abs())
+                * smoothstep(r.half_w + pad, r.half_w, w.abs())
+        })
+        .fold(0., f32::max)
+}
+
+/// 0..1: inside one of the river's round basins (`tiers::basins`: Tharvok's pit, the
+/// Gloamwell's pools), fading over `pad` sim units out past its edge (`wobble` shifts it).
+fn basin_mask(p: Vec2, pad: f32, wobble: f32) -> f32 {
+    tiers::basins()
+        .iter()
+        .map(|&(c, r)| smoothstep(r + pad, r - 50f32.min(pad + 40.), p.distance(c) + wobble))
+        .fold(0., f32::max)
+}
+
+/// 0..1: in the river's low ground (1 below its banks' cliffs or on a gentle bank).
+fn low_ground(p: Vec2) -> f32 {
+    let ls = tiers::low_sd(p);
+    smoothstep(FACE, -FACE, ls).max(tiers::river_soft(p) * smoothstep(60., -20., ls))
+}
+
+/// The cliff map's texel at `p` (RGBA, 0..1): the cliff face, the shadowed ground at a
+/// cliff's foot, the lip along a cliff's top, and the high ground itself.
+fn cliff_texel(p: Vec2) -> [f32; 4] {
+    let hs = tiers::high_sd(p);
+    let ls = tiers::low_sd(p);
+    let steep = 1. - tiers::river_soft(p);
+    let ramp = ramp_mask(p, 18.);
+    let face = tiers::face_weight(p);
+    // the foot: just off a plateau's edge, or in the river under a bank
+    let foot = (smoothstep(FACE * 0.2, FACE, hs) * smoothstep(FACE + 58., FACE, hs))
+        .max(smoothstep(-FACE * 0.2, -FACE, ls) * smoothstep(-FACE - 40., -FACE, ls) * steep);
+    // the lip: just behind the top edge (on the plateau, or on the bank above the river)
+    let lip = (smoothstep(-FACE * 0.2, -FACE, hs) * smoothstep(-FACE - 30., -FACE, hs))
+        .max(smoothstep(FACE * 0.2, FACE, ls) * smoothstep(FACE + 26., FACE, ls) * steep);
+    let high = smoothstep(FACE, -FACE, hs);
+    [face, foot * (1. - ramp), lip * (1. - ramp), high]
+}
+
+/// Rows `0..h` of a `w`-wide grid filled by `f(i, j)` on every core (terrain heights and
+/// maps are built once at load: this keeps that well under a second).
+fn par_rows<T: Send + Copy + Default>(w: usize, h: usize, f: impl Fn(usize, usize) -> T + Sync) -> Vec<T> {
+    let mut out = vec![T::default(); w * h];
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 16);
+    let rows = h.div_ceil(threads).max(1);
+    std::thread::scope(|sc| {
+        for (k, chunk) in out.chunks_mut(rows * w).enumerate() {
+            let f = &f;
+            sc.spawn(move || {
+                for (n, v) in chunk.iter_mut().enumerate() {
+                    let (i, j) = (n % w, k * rows + n / w);
+                    *v = f(i, j);
+                }
+            });
+        }
+    });
+    out
+}
 /// Deck height at the ends (metres); the stone mid bridge arches higher in the middle.
 pub const DECK: f32 = 0.1;
 
@@ -184,19 +253,27 @@ fn height(p: Vec2) -> f32 {
     let lane_d = lane_distance(p);
     let river_d = river_distance(p);
     let edge = edge_distance(p);
-    // the 2D layout: plateaus, base plazas and the cliff band along the map edge
+    // the sim's height tiers (`tiers::height`: river, lanes and jungle, high ground, with
+    // their cliff faces and ramps) and the cliff band along the map edge
     let mut h = layout2d::elevation_at(p) * SCALE * HEIGHT_X;
     // hills beyond the playable square
     let rim = smoothstep(60., -420., edge + fbm(p * 0.003, 3, 5) * 120.);
-    h = h.max(rim * (3.2 + 2.4 * vnoise(p * 0.0021, 9)));
-    // gentle rolling ground away from lanes and the river
+    h += (h.max(3.2 + 2.4 * vnoise(p * 0.0021, 9)) - h) * rim;
+    // gentle rolling ground away from lanes and the river; none on cliff faces and ramps,
+    // so tier edges stay crisp and ramps even
     let open = smoothstep(120., 420., lane_d).min(smoothstep(140., 420., river_d));
-    let bumps = fbm(p * 0.0011, 4, 3) * 0.3 + fbm(p * 0.006, 3, 4) * 0.08;
+    let bumps = fbm(p * 0.0011, 4, 3) * 0.22 + fbm(p * 0.006, 3, 4) * 0.06;
     let lane_w = smoothstep(200., 90., lane_d);
-    h += bumps * (0.2 + 0.8 * open) * (1. - 0.9 * lane_w);
+    // Tharvok's pit and the Gloamwell's pools keep flat floors (the river's channel cuts
+    // through them as elsewhere)
+    let basin = basin_mask(p, 60., 0.);
+    let crisp = (1. - smoothstep(0.0, 0.6, tiers::face_weight(p))) * (1. - ramp_mask(p, 40.)) * (1. - basin);
+    h += bumps * (0.2 + 0.8 * open) * (1. - 0.9 * lane_w) * crisp;
     h -= lane_w * 0.04;
-    // the river channel
-    h + (BED - h) * channel(p)
+    // the river bed (the low tier, BED deep): sand bars rise where the drawn channel is
+    // shallow, on the inside of its bends and under the banks
+    debug_assert!((tiers::TIER_H[0] * SCALE * HEIGHT_X - BED).abs() < 1e-3);
+    h + low_ground(p) * (1. - channel(p)) * BAR
 }
 
 /// Splat weights at `p`: lane and trail dirt, river sand, base stone.
@@ -207,47 +284,57 @@ fn weights(p: Vec2) -> [f32; 3] {
     // camp footpaths: narrower and fainter; the clearings get a worn patch
     let camp = layout2d::camp_dist(p);
     let trail = trail.max(smoothstep(34., 14., camp + n * 12.) * 0.6);
-    let dirt = lane.max(trail);
-    let sand = smoothstep(170., 115., river_distance(p) + n * 30.) * (1. - 0.6 * dirt);
+    // ramps are worn paths
+    let ramp = ramp_mask(p, 10. + n * 8.) * 0.9;
+    let dirt = lane.max(trail).max(ramp);
+    // sand in the river and on its gentle banks; cliff banks keep grass up to the lip;
+    // Tharvok's pit and the Gloamwell's pools are sandy floors all over
+    let basin = basin_mask(p, 10., n * 20.);
+    let sand = smoothstep(170., 115., river_distance(p) + n * 30.).max(basin) * (1. - 0.6 * dirt) * low_ground(p);
     let plaza = smoothstep(330., 270., base_distance(p) + n * 24.);
     [dirt, sand, plaza]
 }
 
-/// The generated battlefield. Call `build()` once, then read the arrays.
-#[derive(GodotClass)]
-#[class(base=RefCounted, init)]
-pub struct MapGen {
-    res: usize,
-    heights: Vec<f32>,
-    normals: Vec<Vector3>,
-    splat_res: usize,
-    splat: Vec<u8>,
-    aux: Vec<u8>,
-    trees: Vec<f32>,
-    rim_trees: Vec<f32>,
-    rocks: Vec<f32>,
-    shrubs: Vec<f32>,
-    grass: Vec<f32>,
-    flowers: Vec<f32>,
-    props: Vec<f32>,
-    base: Base<RefCounted>,
+/// Grid line `i` of `res` along either axis, in sim units: a tenth of the lines on each
+/// side span the skirt beyond the map (coarse, under the hill forest), the rest the
+/// playable square (fine, so cliff faces and ramps keep their shape).
+fn axis(res: usize, i: usize) -> f32 {
+    let k = res / 10;
+    let inner = res - 2 * k;
+    if i <= k {
+        -EXT + i as f32 * EXT / k as f32
+    } else if i <= k + inner {
+        (i - k) as f32 * SIZE / inner as f32
+    } else {
+        SIZE + (i - k - inner) as f32 * EXT / k as f32
+    }
 }
 
-impl MapGen {
-    fn extent() -> (f32, f32) {
-        (-EXT, SIZE + 2. * EXT)
-    }
-    /// Sim point of grid vertex (i, j).
-    fn grid_point(&self, i: usize, j: usize) -> Vec2 {
-        let (o, s) = Self::extent();
-        let step = s / self.res as f32;
-        vec2(o + i as f32 * step, o + j as f32 * step)
-    }
+/// The inverse of `axis`: the fractional grid line at sim coordinate `x`.
+fn axis_inv(res: usize, x: f32) -> f32 {
+    let k = (res / 10) as f32;
+    let inner = res as f32 - 2. * k;
+    let g = if x < 0. {
+        (x + EXT) / EXT * k
+    } else if x <= SIZE {
+        k + x / SIZE * inner
+    } else {
+        k + inner + (x - SIZE) / EXT * k
+    };
+    g.clamp(0., res as f32 - 1e-3)
+}
+
+/// The height grid, readable from worker threads (`MapGen` itself holds a Godot object).
+#[derive(Clone, Copy)]
+struct Field<'a> {
+    res: usize,
+    heights: &'a [f32],
+}
+
+impl Field<'_> {
     fn h_at(&self, p: Vec2) -> f32 {
-        let (o, s) = Self::extent();
         let n = self.res;
-        let g = (p - Vec2::splat(o)) / s * n as f32;
-        let g = g.clamp(Vec2::ZERO, Vec2::splat(n as f32 - 1e-3));
+        let g = vec2(axis_inv(n, p.x), axis_inv(n, p.y));
         let (i, j) = (g.x as usize, g.y as usize);
         let (fx, fy) = (g.x - i as f32, g.y - j as f32);
         let w = n + 1;
@@ -268,6 +355,50 @@ impl MapGen {
         let dy = (self.h_at(p + vec2(0., e)) - self.h_at(p - vec2(0., e))) / (2. * e * SCALE);
         (dx * dx + dy * dy).sqrt()
     }
+}
+
+/// Cliff-map texels per side, over the playable square.
+const CLIFF_RES: usize = 1024;
+
+/// The generated battlefield. Call `build()` once, then read the arrays.
+#[derive(GodotClass)]
+#[class(base=RefCounted, init)]
+pub struct MapGen {
+    res: usize,
+    heights: Vec<f32>,
+    normals: Vec<Vector3>,
+    splat_res: usize,
+    splat: Vec<u8>,
+    aux: Vec<u8>,
+    cliff_res: usize,
+    cliff: Vec<u8>,
+    trees: Vec<f32>,
+    rim_trees: Vec<f32>,
+    rocks: Vec<f32>,
+    shrubs: Vec<f32>,
+    grass: Vec<f32>,
+    flowers: Vec<f32>,
+    props: Vec<f32>,
+    base: Base<RefCounted>,
+}
+
+impl MapGen {
+    fn extent() -> (f32, f32) {
+        (-EXT, SIZE + 2. * EXT)
+    }
+    /// Sim point of grid vertex (i, j).
+    fn grid_point(&self, i: usize, j: usize) -> Vec2 {
+        vec2(axis(self.res, i), axis(self.res, j))
+    }
+    fn field(&self) -> Field<'_> {
+        Field { res: self.res, heights: &self.heights }
+    }
+    fn h_at(&self, p: Vec2) -> f32 {
+        self.field().h_at(p)
+    }
+    fn slope_at(&self, p: Vec2) -> f32 {
+        self.field().slope_at(p)
+    }
     fn push_inst(out: &mut Vec<f32>, p: Vec2, y: f32, scale: f32, rot: f32, variant: f32) {
         out.extend_from_slice(&[p.x * SCALE, y, p.y * SCALE, scale, rot, variant]);
     }
@@ -275,24 +406,17 @@ impl MapGen {
     fn build_grid(&mut self) {
         let n = self.res;
         let w = n + 1;
-        self.heights = vec![0.; w * w];
-        for j in 0..w {
-            for i in 0..w {
-                self.heights[j * w + i] = height(self.grid_point(i, j));
-            }
-        }
-        let (_, s) = Self::extent();
-        let step = s / n as f32 * SCALE;
+        self.heights = par_rows(w, w, |i, j| height(vec2(axis(n, i), axis(n, j))));
         self.normals = vec![Vector3::UP; w * w];
         for j in 0..w {
             for i in 0..w {
                 let h = |a: usize, b: usize| self.heights[b * w + a];
-                let l = h(i.saturating_sub(1), j);
-                let r = h((i + 1).min(n), j);
-                let u = h(i, j.saturating_sub(1));
-                let d = h(i, (j + 1).min(n));
-                let nx = (l - r) / (2. * step);
-                let nz = (u - d) / (2. * step);
+                let (i0, i1) = (i.saturating_sub(1), (i + 1).min(n));
+                let (j0, j1) = (j.saturating_sub(1), (j + 1).min(n));
+                let dx = (axis(n, i1) - axis(n, i0)) * SCALE;
+                let dz = (axis(n, j1) - axis(n, j0)) * SCALE;
+                let nx = (h(i0, j) - h(i1, j)) / dx;
+                let nz = (h(i, j0) - h(i, j1)) / dz;
                 self.normals[j * w + i] = Vector3::new(nx, 1., nz).normalized();
             }
         }
@@ -366,14 +490,15 @@ impl MapGen {
                 Self::push_inst(&mut self.rim_trees, p, y, scale, hash(gx, gy, 86) * tau, variant);
             }
         }
-        // 3. boulders on cliff faces and river banks
+        // 3. boulders on the hills and the cliff band along the map edge (the tier cliffs
+        //    inside get their own dressing, step 6)
         let step = 95.;
         let cells = (s / step) as i32;
         for gy in 0..cells {
             for gx in 0..cells {
                 let jit = vec2(hash(gx, gy, 21), hash(gx, gy, 22)) - Vec2::splat(0.5);
                 let p = vec2(o, o) + (vec2(gx as f32, gy as f32) + Vec2::splat(0.5) + jit) * step;
-                if edge_distance(p) < -900. {
+                if edge_distance(p) < -900. || edge_distance(p) > 140. {
                     continue;
                 }
                 let lane_d = lane_distance(p);
@@ -476,6 +601,8 @@ impl MapGen {
                 let r = hash(gx, gy, 43);
                 if !open
                     || r > 0.62
+                    || tiers::high_sd(p).abs() < tiers::CLIFF_HALF + 12.
+                    || tiers::low_sd(p).abs() < tiers::CLIFF_HALF + 12.
                     || lane_distance(p) < 104.
                     || deck_height(p).is_some()
                     || structures.iter().any(|t| t.distance(p) < 200.)
@@ -497,6 +624,53 @@ impl MapGen {
                     (2. + (hash(gx, gy, 47) * 2.).floor(), 0.4 + 0.4 * hash(gx, gy, 46))
                 };
                 Self::push_inst(&mut self.props, p, y - 0.03, scale, rot, variant);
+            }
+        }
+        // 6. the tier cliffs: tumbled rocks along each foot and bushes along each lip, so a
+        //    plateau reads as a rampart. All inside the band the sim's grid closes beside a
+        //    face, never on a ramp, a bridge, a gentle bank or a tower's footprint.
+        let step = 26.;
+        let cells = (SIZE / step) as i32;
+        for gy in 0..cells {
+            for gx in 0..cells {
+                let jit = vec2(hash(gx, gy, 91), hash(gx, gy, 92)) - Vec2::splat(0.5);
+                let p = (vec2(gx as f32, gy as f32) + Vec2::splat(0.5) + jit * 0.9) * step;
+                let (hs, ls) = (tiers::high_sd(p), tiers::low_sd(p));
+                let soft = tiers::river_soft(p);
+                // where along the cliff band: <0 above the face, >0 below it
+                let (side, steep) = if hs.abs() < FACE + 20. {
+                    (hs, true)
+                } else if ls.abs() < FACE + 20. && soft < 0.05 {
+                    (-ls, false)
+                } else {
+                    continue;
+                };
+                if edge_distance(p) < 120.
+                    || ramp_mask(p, 46.) > 0.
+                    || deck_height(p).is_some()
+                    || structures.iter().any(|t| t.distance(p) < 150.)
+                    || near_trunk(p, 20.)
+                {
+                    continue;
+                }
+                let r = hash(gx, gy, 93);
+                let rot = hash(gx, gy, 94) * tau;
+                let y = self.h_at(p);
+                if side > FACE + 2. && side < FACE + 17. && r < if steep { 0.55 } else { 0.4 } {
+                    // the foot: a rock half sunk in the ground (or the river)
+                    let scale = 0.3 + 0.38 * hash(gx, gy, 95) * (0.6 + 0.4 * hash(gx, gy, 96));
+                    let variant = (hash(gx, gy, 97) * 3.).floor();
+                    Self::push_inst(&mut self.rocks, p, y - 0.1 * scale, scale, rot, variant);
+                } else if side < -FACE - 3. && side > -FACE - 18. && r < 0.5 && y > WATER + 0.1 {
+                    // the lip: shrubs, now and then a rock
+                    let k = hash(gx, gy, 98);
+                    let (variant, scale) = if k < 0.82 {
+                        (0., 0.55 + 0.4 * hash(gx, gy, 95))
+                    } else {
+                        (2. + (hash(gx, gy, 97) * 2.).floor(), 0.35 + 0.3 * hash(gx, gy, 95))
+                    };
+                    Self::push_inst(&mut self.props, p, y - 0.03, scale, rot, variant);
+                }
             }
         }
     }
@@ -528,31 +702,35 @@ impl MapGen {
                 }
             }
         }
-        for j in 0..n {
-            for i in 0..n {
-                let p = vec2(o + (i as f32 + 0.5) * texel, o + (j as f32 + 0.5) * texel);
-                let [dirt, sand, plaza] = weights(p);
-                let slope = self.slope_at(p);
-                let rock = smoothstep(0.42, 0.85, slope + fbm(p * 0.02, 2, 51) * 0.12);
-                let k = (j * n + i) * 4;
-                self.splat[k] = (dirt * 255.) as u8;
-                self.splat[k + 1] = (sand * 255.) as u8;
-                self.splat[k + 2] = (rock * 255.) as u8;
-                self.splat[k + 3] = (plaza * 255.) as u8;
-                let meadow = 0.5 + 0.5 * fbm(p * 0.0025, 3, 61);
-                let wet = smoothstep(210., 120., river_distance(p));
-                // the river's deepest line, for the water's depth colour and the bed's shade
-                let deep = if wet > 0. {
-                    (1. - smoothstep(0., 90., thalweg_distance(p))) * channel(p)
-                } else {
-                    0.
-                };
-                self.aux[k] = (shade[j * n + i] * 255.) as u8;
-                self.aux[k + 1] = (meadow * 255.) as u8;
-                self.aux[k + 2] = (wet * 255.) as u8;
-                self.aux[k + 3] = (deep * 255.) as u8;
-            }
+        let field = self.field();
+        let px = par_rows(n, n, |i, j| {
+            let p = vec2(o + (i as f32 + 0.5) * texel, o + (j as f32 + 0.5) * texel);
+            let [dirt, sand, plaza] = weights(p);
+            // bare rock on steep ground: cliff faces and the hills, never a ramp
+            let slope = field.slope_at(p);
+            let rock = smoothstep(0.42, 0.85, slope + fbm(p * 0.02, 2, 51) * 0.12) * (1. - ramp_mask(p, 16.));
+            let meadow = 0.5 + 0.5 * fbm(p * 0.0025, 3, 61);
+            let wet = smoothstep(210., 120., river_distance(p));
+            // the river's deepest line, for the water's depth colour and the bed's shade
+            let deep = if wet > 0. {
+                (1. - smoothstep(0., 90., thalweg_distance(p))) * channel(p)
+            } else {
+                0.
+            };
+            let b = |v: f32| (v.clamp(0., 1.) * 255.) as u8;
+            [b(dirt), b(sand), b(rock), b(plaza), b(shade[j * n + i]), b(meadow), b(wet), b(deep)]
+        });
+        for (k, t) in px.iter().enumerate() {
+            self.splat[k * 4..k * 4 + 4].copy_from_slice(&t[..4]);
+            self.aux[k * 4..k * 4 + 4].copy_from_slice(&t[4..]);
         }
+        // the cliff map over the playable square
+        let m = self.cliff_res;
+        let px = par_rows(m, m, |i, j| {
+            let p = (vec2(i as f32, j as f32) + Vec2::splat(0.5)) * (SIZE / m as f32);
+            cliff_texel(p).map(|v| (v.clamp(0., 1.) * 255.) as u8)
+        });
+        self.cliff = px.concat();
     }
 }
 
@@ -561,8 +739,9 @@ impl MapGen {
     /// Generate heights, splat maps and scatter. `res` = terrain cells per side.
     #[func]
     fn build(&mut self, res: i64, splat_res: i64) {
-        self.res = res.clamp(32, 1024) as usize;
+        self.res = res.clamp(40, 1280) as usize;
         self.splat_res = splat_res.clamp(64, 4096) as usize;
+        self.cliff_res = CLIFF_RES;
         self.build_grid();
         self.build_scatter();
         self.build_splat();
@@ -664,11 +843,13 @@ impl MapGen {
     /// 0..1 across the whole terrain square (for the splat maps).
     #[func]
     fn uvs(&self) -> PackedVector2Array {
+        let (o, s) = Self::extent();
         let w = self.res + 1;
         let mut v = Vec::with_capacity(w * w);
         for j in 0..w {
             for i in 0..w {
-                v.push(Vector2::new(i as f32 / self.res as f32, j as f32 / self.res as f32));
+                let p = (self.grid_point(i, j) - Vec2::splat(o)) / s;
+                v.push(Vector2::new(p.x, p.y));
             }
         }
         PackedVector2Array::from(v)
@@ -704,6 +885,63 @@ impl MapGen {
     #[func]
     fn splat_size(&self) -> i64 {
         self.splat_res as i64
+    }
+    /// RGBA8 over the playable square (`cliff_size()` texels a side): cliff face, the
+    /// shadowed foot of a cliff, the lip along its top, and the high ground.
+    #[func]
+    fn cliff_bytes(&self) -> PackedByteArray {
+        PackedByteArray::from(self.cliff.as_slice())
+    }
+    #[func]
+    fn cliff_size(&self) -> i64 {
+        self.cliff_res as i64
+    }
+    /// The sim's height tier (0 river, 1 lanes and jungle, 2 high ground) at sim (x, y).
+    #[func]
+    fn tier(x: f32, y: f32) -> i64 {
+        tiers::tier_at(vec2(x, y)) as i64
+    }
+    /// The tiers' ground heights in metres: river bed, lanes and jungle, high ground.
+    #[func]
+    fn tier_heights() -> PackedFloat32Array {
+        tiers::TIER_H.iter().map(|h| h * SCALE * HEIGHT_X).collect()
+    }
+    /// The sim's ramps, 7 floats each: the top and foot of its centre line (x, y pairs,
+    /// sim units), its half width, and the heights (m) of the tiers at its foot and top.
+    #[func]
+    fn ramps() -> PackedFloat32Array {
+        let m = SCALE * HEIGHT_X;
+        tiers::ramps()
+            .iter()
+            .flat_map(|r| {
+                let (top, foot) = (r.c - r.dir * r.half_len, r.c + r.dir * r.half_len);
+                [top.x, top.y, foot.x, foot.y, r.half_w,
+                 tiers::TIER_H[r.lower as usize] * m, tiers::TIER_H[r.upper as usize] * m]
+            })
+            .collect()
+    }
+    /// Probe points just clear of the tier cliffs (outside the band the sim's grid closes
+    /// beside a face), on a `step`-unit grid, 3 floats each: x, y and the sim's tier
+    /// there. None near a ramp, a bridge, a gentle river bank or the map's edge.
+    #[func]
+    fn cliff_edge_points(step: f32) -> PackedFloat32Array {
+        let step = step.max(8.);
+        let n = (SIZE / step) as usize;
+        let band = |d: f32| ((tiers::CLIFF_HALF + 4.)..=(tiers::CLIFF_HALF + 16.)).contains(&d.abs());
+        let mut out = vec![];
+        for j in 0..n {
+            for i in 0..n {
+                let p = (vec2(i as f32, j as f32) + Vec2::splat(0.5)) * step;
+                let (hs, ls) = (tiers::high_sd(p), tiers::low_sd(p));
+                let near = band(hs) && ls.abs() > 60.
+                    || band(ls) && hs.abs() > 60. && tiers::river_soft(p) == 0.;
+                if !near || edge_distance(p) < 200. || ramp_mask(p, 60.) > 0. || deck_height(p).is_some() {
+                    continue;
+                }
+                out.extend_from_slice(&[p.x, p.y, tiers::tier_at(p) as f32]);
+            }
+        }
+        PackedFloat32Array::from(out.as_slice())
     }
 
     /// Instances, 6 floats each: x, y, z (metres), scale, rotation, variant.

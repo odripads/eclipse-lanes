@@ -93,7 +93,7 @@ func _build_ground(camps: PackedFloat32Array, pit: Vector2) -> void:
 	rim.global_position = world.at(pit.x, pit.y, 0.5)
 
 ## Stones: three or four at each camp's edge (five for an elder camp), and a broken ring of
-## boulders round the pit with gaps on the river's two ways in. One multimesh per rock
+## boulders round the pit with gaps on the river's two ways in and its two banks down. One multimesh per rock
 ## shape, drawn with the map's own rock material, so there is no new pipeline.
 func _build_stones(camps: PackedFloat32Array, pit: Vector2) -> void:
 	var a := Forest.bake("rock_a", World.ROCK_TRIS, 0)
@@ -115,12 +115,13 @@ func _build_stones(camps: PackedFloat32Array, pit: Vector2) -> void:
 			var p := c + Vector2(cos(ang), sin(ang)) * r
 			var size := (0.55 + 0.4 * _hash(k, s + 3)) * (1.25 if hard else 1.0) * size_k
 			xf[s % 2].append(_stone(p, size, h * TAU))
-	# the pit: a ring of boulders, open toward both ends of the river (the diagonal)
+	# the pit: a ring of boulders on its rim, open toward both ends of the river (the
+	# diagonal) and at the gentle way down from each side's jungle (across it)
 	var leash := SimBridge.boss_leash()
 	for s in 22:
 		var ang := TAU * s / 22.0
-		var way := Vector2(cos(ang), sin(ang)).dot(Vector2(1, 1).normalized())
-		if absf(way) > 0.9:
+		var dir := Vector2(cos(ang), sin(ang))
+		if absf(dir.dot(Vector2(1, 1).normalized())) > 0.9 or absf(dir.dot(Vector2(-1, 1).normalized())) > 0.88:
 			continue
 		var r := leash * (1.02 + 0.12 * _hash(91, s))
 		var p := pit + Vector2(cos(ang), sin(ang)) * r

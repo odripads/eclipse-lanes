@@ -10,6 +10,10 @@
 
 include!("terrain.rs");
 
+#[path = "tiers.rs"]
+pub mod tiers;
+pub use tiers::{tier_at, HIGH, LOW, MID};
+
 /// Map layout in sim units.
 pub struct Layout {
     /// River centre line.
@@ -46,7 +50,7 @@ pub fn layout() -> Layout {
     Layout {
         river: RIVER.to_vec(),
         trails: TRAILS.iter().map(|t| t.to_vec()).collect(),
-        plateaus: PLATEAUS.iter().map(|p| (p.center, p.radii, p.height)).collect(),
+        plateaus: PLATEAUS.iter().map(|p| (p.center, p.radii, tiers::TIER_H[2])).collect(),
         bridges: vec![LANES[0][2], LANES[1][2], LANES[2][2]],
         landmarks: (0..LANES.len())
             .flat_map(|lane| [1, 3].map(|node| (landmark_position(lane, node), lane, node)))
@@ -61,12 +65,19 @@ pub fn lay() -> &'static Layout {
     L.get_or_init(layout)
 }
 
-/// Ground height (sim units) at `p`: jungle plateaus, raised base plazas and the map rim.
+/// Ground height (2D elevation units) at `p`: the height tiers (river, lanes and jungle,
+/// base and ledge plateaus, their cliffs and ramps; see `tiers`) and the map rim.
 pub fn elevation_at(p: Vec2) -> f32 {
     elevation(p)
 }
 
 /// Distance to the nearest jungle trail.
+/// The four jungle trails, as waypoints from a lane into the jungle: Dawn's top
+/// and bottom, then Dusk's top and bottom (`terrain.rs`).
+pub fn trails() -> [&'static [Vec2]; 4] {
+    TRAILS
+}
+
 pub fn trail_dist(p: Vec2) -> f32 {
     trail_distance(p)
 }
@@ -174,7 +185,10 @@ fn build_fill() -> Vec<Filler> {
             {
                 continue;
             }
-            if structures.iter().any(|t| t.distance(p) < 260.) || hash(gx, gy, 13) < 0.3 {
+            if structures.iter().any(|t| t.distance(p) < 260.)
+                || hash(gx, gy, 13) < 0.3
+                || !tiers::keep_scenery(p)
+            {
                 continue;
             }
             let r = hash(gx, gy, 14);

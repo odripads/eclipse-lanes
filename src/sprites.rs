@@ -240,7 +240,7 @@ pub fn visual_scale(kind: Kind) -> f32 {
     match kind {
         Kind::Hero(_) => 1.6,
         Kind::Melee | Kind::Ranged => 1.3,
-        Kind::Tower | Kind::Core => 1.,
+        Kind::Tower | Kind::Core | Kind::Ward => 1.,
         Kind::Neutral(_) | Kind::Boss => 1.3 * wild(kind).map_or(1., |w| w.0),
     }
 }
@@ -276,6 +276,7 @@ pub fn size(kind: Kind, summon: bool) -> (f32, f32) {
         Kind::Tower => (0.80, 182.),
         Kind::Core => (0.74, 158.),
         Kind::Melee | Kind::Ranged => (1.03, 49.),
+        Kind::Ward => (1., 44.),
         Kind::Neutral(_) | Kind::Boss => {
             let w = wild(kind).map_or(1., |w| w.0);
             (1.03 * w, 49. * w)
@@ -291,6 +292,8 @@ fn atlas_name(u: &Unit, summon: bool) -> &'static str {
         Kind::Ranged => ["creep_dawn_ranged", "creep_dusk_ranged"][u.team],
         Kind::Tower => ["tower_dawn", "tower_dusk"][u.team],
         Kind::Core => ["core_dawn", "core_dusk"][u.team],
+        // drawn by `art::ward`
+        Kind::Ward => "ward",
         Kind::Neutral(n) if eclipse_lanes::sim::NEUTRALS[n].missile > 0. => "creep_dusk_ranged",
         Kind::Neutral(_) => "creep_dusk_melee",
         Kind::Boss => "creep_dawn_melee",
@@ -484,6 +487,7 @@ pub fn unit(g:&Game, i:usize, time: f32, cast_at: Option<f32>, look: Look) -> bo
             Kind::Melee | Kind::Ranged | Kind::Neutral(_) | Kind::Boss => 18. * vs,
             Kind::Tower => 66.,
             Kind::Core => 111.,
+            Kind::Ward => 12.,
         };
         if dead.is_none() {
             ground(u, foot, matches!(u.kind, Kind::Hero(_)) || summon);

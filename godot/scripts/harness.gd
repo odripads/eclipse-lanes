@@ -499,6 +499,23 @@ func _shoot() -> void:
 	await _wait(0.3)
 	await _snap("05_scoreboard")
 	b.scoreboard = false
+	# the height tiers: Dusk's bottom-lane ramp up onto its base plateau (its cliffs face
+	# the camera; Dawn's face away), a jungle ledge's cliff and ramp (both fogged darker
+	# while no one of Dawn's stands up there), a river cliff bank
+	var rp := MapGen.ramps()
+	var ramp_at := func(r: int, toward_top: float) -> Vector2:
+		var top := Vector2(rp[r * 7], rp[r * 7 + 1])
+		var foot := Vector2(rp[r * 7 + 2], rp[r * 7 + 3])
+		return foot.lerp(top, toward_top)
+	_look(b, ramp_at.call(5, 0.5), 0.85)
+	await _wait(1.2)
+	await _snap("12_ramp")
+	_look(b, ramp_at.call(6, 0.9), 0.85)
+	await _wait(1.2)
+	await _snap("13_ledge")
+	_look(b, Vector2(1200, 1104), 0.85)
+	await _wait(1.2)
+	await _snap("14_river_bank")
 	# the stone mid bridge at ~1:50, beside the 2D client's docs/shots/2d-midbridge.png
 	var mb := MapGen.bridges()
 	var mid := Vector2(mb[2], mb[3])
@@ -697,6 +714,9 @@ func _ablate(b: Battle) -> void:
 	var t_nonormal: ShaderMaterial = tvar.call([["NORMAL_MAP = n;", ""], ["NORMAL_MAP_DEPTH = 0.8;", ""]])
 	var t_nolayers: ShaderMaterial = tvar.call([["if (sp.r > 0.02)", "if (false)"], ["if (sp.g > 0.02)", "if (false)"],
 		["if (sp.a > 0.02)", "if (false)"], ["if (sp.b > 0.02)", "if (false)"]])
+	# the height tiers' cliff work: the cliff map's lip, foot and plateau tints, strata
+	var t_nocliff: ShaderMaterial = tvar.call([["vec4 cm = texture(cliff_map, cuv);", "vec4 cm = vec4(0.0);"],
+		["rock *= 0.84 + 0.26 * smoothstep(-0.35, 0.35, sin(bed));", ""]])
 	var t_flat: ShaderMaterial = tvar.call([["float gl = luma(texture(grass_tex, ug).rgb);", "float gl = 0.5;"],
 		["vec3 n = texture(grass_nrm, ug).rgb;", "vec3 n = vec3(0.5, 0.5, 1.0);"]])
 	# terrain textures with mipmaps (the imports have none), and uncompressed (RGBA8, as
@@ -723,6 +743,7 @@ func _ablate(b: Battle) -> void:
 		if with_buried.has(mesh_key.call(c.multimesh.mesh)):
 			canopies.append([c.multimesh, c.multimesh.mesh, with_buried[mesh_key.call(c.multimesh.mesh)]])
 	var whole := _whole_terrain(w)
+	var whole_lo := _whole_terrain(w, 320)
 	var split_mode := w.sun.directional_shadow_mode
 	var ssaa := get_viewport().screen_space_aa
 	var scaling := get_viewport().scaling_3d_mode
@@ -763,10 +784,15 @@ func _ablate(b: Battle) -> void:
 		["terrain in %d chunks (one mesh)" % w.terrain_chunks.size(), func(on):
 			w.terrain.visible = on
 			whole.visible = not on],
+		["terrain mesh: %d chunks (one 320 grid)" % w.terrain_chunks.size(), func(on):
+			w.terrain.visible = on
+			whole_lo.visible = not on],
 		["terrain shader (plain mat)", func(on): w.set_terrain_material(w.terrain_mat if on else StandardMaterial3D.new())],
 		["terrain normal map", func(on): w.set_terrain_material(w.terrain_mat if on else t_nonormal)],
 		["terrain dirt/sand/plaza/cliff layers", func(on): w.set_terrain_material(w.terrain_mat if on else t_nolayers)],
 		["terrain grass albedo+normal fetch", func(on): w.set_terrain_material(w.terrain_mat if on else t_flat)],
+		["terrain cliff map and strata", func(on): w.set_terrain_material(w.terrain_mat if on else t_nocliff)],
+		["fog of war pass", func(on): if Fog.current != null: Fog.current.visible = on],
 		["terrain textures' missing mipmaps", func(on): w.set_terrain_material(w.terrain_mat if on else t_mips)],
 		["terrain texture compression (BC1/BC5)", func(on): w.set_terrain_material(w.terrain_mat if on else t_raw)],
 		["units", func(on): b.units.visible = on],
@@ -812,14 +838,19 @@ func _ablate(b: Battle) -> void:
 			saves[reps / 2], spread])
 
 ## The terrain as the single mesh it was before chunking (hidden): the chunks' reference.
-func _whole_terrain(w: World) -> MeshInstance3D:
+## `res` > 0 builds it from a fresh MapGen at that grid size instead of the world's.
+func _whole_terrain(w: World, res := 0) -> MeshInstance3D:
+	var mg := w.mg
+	if res > 0:
+		mg = MapGen.new()
+		mg.build(res, 1024)
 	var whole := MeshInstance3D.new()
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
-	arr[Mesh.ARRAY_VERTEX] = w.mg.vertices()
-	arr[Mesh.ARRAY_NORMAL] = w.mg.normals()
-	arr[Mesh.ARRAY_TEX_UV] = w.mg.uvs()
-	arr[Mesh.ARRAY_INDEX] = w.mg.indices()
+	arr[Mesh.ARRAY_VERTEX] = mg.vertices()
+	arr[Mesh.ARRAY_NORMAL] = mg.normals()
+	arr[Mesh.ARRAY_TEX_UV] = mg.uvs()
+	arr[Mesh.ARRAY_INDEX] = mg.indices()
 	whole.mesh = ArrayMesh.new()
 	(whole.mesh as ArrayMesh).add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 	whole.material_override = w.terrain_mat

@@ -65,6 +65,8 @@ const BOSS_MODEL := "boss_tharvok"
 const DROP_EMBER := 0
 const DROP_PEARL := 1
 const DROP_NAMES: Array[String] = ["Tide Ember", "Deep Pearl"]
+## A planted Watchlight (ward): enemies see it only up close (F_HIDDEN otherwise).
+const K_WARD := 7
 
 const F_INVULN := 1
 const F_STUN := 2
@@ -113,7 +115,9 @@ enum Cue { ATTACK_START, ATTACK_RELEASE, ATTACK_HIT, CAST, DEATH, BOUNTY, DENY, 
 	# Tide Ember saving its holder (a = hero, b = killer), the rise, an unused Ember
 	# fading, a Deep Pearl drunk and a Pearl broken by a blow (a = hero)
 	NEUTRAL_SKILL, BOSS_SLAIN, PICKUP, EMBER_SAVE, EMBER_REVIVE, EMBER_FADE, PEARL_USE,
-	PEARL_BREAK }
+	PEARL_BREAK,
+	# a blow that misses uphill (a = src, b = tgt) and a Watchlight planted (a = src)
+	MISS, PLANT }
 # --- travelling spells (MISSILE_STRIDE): x, y, to x, to y, team, kind, hero, slot, speed, src
 const M_STRIDE := 10
 # --- lasting areas (ZONE_STRIDE): x, y, to x, to y, radius, team, kind, left, src, follow,

@@ -180,7 +180,7 @@ impl Feedback {
             self.item_fail[s] = (self.item_fail[s] - dt * 2.4).max(0.);
             self.item_press[s] = (self.item_press[s] - dt * 6.).max(0.);
         }
-        let held = u.items.iter().sum::<usize>().min(sim::MAX_ITEMS);
+        let held = inventory(u).len().min(sim::MAX_ITEMS);
         for k in 0..6 {
             let hot = if k < held && slot(k).contains(mouse) { 1. } else { 0. };
             self.slot_lift[k] = ease(self.slot_lift[k], hot, dt * 9.);
@@ -440,6 +440,16 @@ impl Match {
         }
         draw_rectangle(r.x - 2., r.y - 2., r.w + 4., r.h + 4., Color::new(0., 0., 0., 0.9));
         icons::item(k, r, 1.);
+        if k == sim::WATCHLIGHT {
+            paint::bevel(r, icons::lighten(tc, 0.2 * lift));
+            let key = Rect::new(r.x + 2., r.y + 2., 16., 16.);
+            draw_rectangle(key.x, key.y, key.w, key.h, Color::new(0.02, 0.03, 0.04, 0.84));
+            draw_rectangle_lines(key.x, key.y, key.w, key.h, 1., GOLD.with_alpha(0.55));
+            ui.mid("T", key.center().x, key.bottom() - 3.5, 12., WARD_C);
+            let n = format!("×{}", g.units[0].items[k]);
+            outlined(ui, &n, r.right() - 14., r.bottom() - 4., 14., LIGHT, false);
+            return;
+        }
         let Some(j) = j else {
             // a slow sheen crossing the icon every few seconds, each slot in its own time
             let ph = (now * 0.42 + s as f32 * 0.37) % 3.2;

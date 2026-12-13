@@ -1,7 +1,7 @@
 use macroquad::prelude::*;
 pub const SIZE: f32 = 4800.;
 /// Entries in `sim::SHOP` (the length of `Unit::items`).
-pub const ITEM_KINDS: usize = 15;
+pub const ITEM_KINDS: usize = 16;
 pub const BASES: [Vec2; 2] = [vec2(320., 4480.), vec2(4480., 320.)];
 /// How far behind its core, toward its corner, each team's fountain stands: clear
 /// of the core's plinth, on a terrace of its own (`terrain.rs`).
@@ -46,6 +46,9 @@ pub enum Kind {
     Ranged,
     Tower,
     Core,
+    /// A planted Watchlight (`sim::WATCHLIGHT`): a hidden eye that only heroes can
+    /// break, a hit at a time.
+    Ward,
     /// A jungle creep, `sim::NEUTRALS[n]` (team `NEUTRAL`).
     Neutral(usize),
     /// Tharvok, the Undertide: the river boss (team `NEUTRAL`).

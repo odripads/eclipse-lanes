@@ -174,6 +174,8 @@ func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -
 			bar_lift = top + 0.35
 		Defs.K_CORE:
 			bar_lift = top + 0.45
+		Defs.K_WARD:
+			bar_lift = top + 0.25
 	anim = model.find_child("AnimationPlayer", true, false) as AnimationPlayer
 	if anim:
 		for loop in ["idle", "run"]:
@@ -193,6 +195,8 @@ func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -
 	elif kind == Defs.K_MELEE or kind == Defs.K_RANGED or kind == Defs.K_NEUTRAL:
 		ring = make_decal(ring_texture(), r * S * 2.0 * 2.0, Defs.TEAM[team] * Color(1, 1, 1, 0.45))
 		add_child(ring)
+	elif kind == Defs.K_WARD:
+		ring = make_decal(ring_texture(), r * S * 2.0 * 3.0, Defs.TEAM[team] * Color(1.2, 1.2, 1.2, 0.7))
 	elif kind == Defs.K_BOSS:
 		ring = make_decal(ring_texture(), r * S * 2.0 * 1.7, Defs.BOSS_C * Color(1, 1, 1, 0.5))
 		add_child(ring)
