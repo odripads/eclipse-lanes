@@ -361,9 +361,10 @@ would be dealt). After: this branch.
 
 Last hits per 10 minutes over the whole match: carry 53.5, mid 41.4, offlaner 21.7, supports
 about 15. Wins by side vary with the seed set: 120 more matches from seed 7777 went Dawn 64 /
-Dusk 56, and the 800-match roster run below is the side-balance figure. Kills fell by a third
-because bots no longer chase past their wave or dive alone, and a lost fight backs off together
-instead of feeding one by one; about two kills a minute remains a bloody public match.
+Dusk 56, and the 800-match roster run below is the side-balance figure. Kills fell by a third,
+most likely from the new caution (no chasing past the wave, no lone dives, a losing side backing
+off together; not measured one by one). About two kills a minute is still a bloody public match.
+If matches should be bloodier, the main knob is the 1.7× margin in `fight_lost`.
 
 ## Balance
 
