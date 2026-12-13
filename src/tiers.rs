@@ -1,7 +1,8 @@
 //! Height tiers: the battlefield's high ground and low ground, shared by the sim (walking,
 //! sight, uphill misses) and both clients (terrain heights, cliff faces, shading).
 //!
-//! - **Low** (`LOW`): the river, and Tharvok's pit, a round basin the river runs through.
+//! - **Low** (`LOW`): the river and the round basins it runs through (`basins()`):
+//!   Tharvok's pit and a pool at each Gloamwell spot.
 //! - **Mid** (`MID`): lanes and jungle.
 //! - **High** (`HIGH`): both bases, each on a plateau with a ramp where every lane climbs
 //!   to it (the inner towers and the core stand up top), and the jungle plateaus. Two of
@@ -10,8 +11,8 @@
 //! Tiers meet at **cliffs**, which no one walks up or down (the walkability grid closes a
 //! band `CLIFF_HALF` wide either side of every tier edge), and at **ramps**, walkable
 //! slopes: the base and ledge ramps (`ramps()`), and the river banks near each bridge and
-//! at each Gloamwell spot, where each camp footpath meets the river, and either side of
-//! Tharvok's pit (`river_ramps()`), where the bank slopes gently into the water.
+//! all round each Gloamwell pool, where each camp footpath meets the river, and either
+//! side of Tharvok's pit (`river_ramps()`), where the bank slopes gently into the water.
 //! Bridges carry the lanes over the river at mid height.
 //!
 //! Each tier edge is the zero line of a signed distance (negative inside): `high_sd` for
@@ -51,6 +52,16 @@ const PLATEAU_RIVER_CLEAR: f32 = 155.;
 const PLATEAU_CAMP_CLEAR: f32 = 72.;
 /// Radius of Tharvok's pit, the low-ground basin round `sim::BOSS_PIT`.
 pub const PIT_R: f32 = 360.;
+/// Radius of the low-ground pool round each Gloamwell spot: its whole ring
+/// (`sim::SHRINE_RADIUS`) lies on one tier, so all who contest it see each other.
+pub const POOL_R: f32 = crate::sim::SHRINE_RADIUS + 20.;
+
+/// The round basins of low ground the river runs through, (centre, radius): Tharvok's
+/// pit, then the Gloamwell's two pools.
+pub fn basins() -> [(Vec2, f32); 3] {
+    let s = crate::sim::SHRINE_SPOTS;
+    [(crate::sim::BOSS_PIT, PIT_R), (s[0], POOL_R), (s[1], POOL_R)]
+}
 
 /// A walkable slope from `hi` (height at the top) down to `lo`, centred on `c`, running
 /// down along `dir` for `half_len` either side of `c`, `half_w` wide either side.
@@ -206,13 +217,14 @@ pub fn ledge_plateaus() -> [usize; 4] {
 
 /// Where the river's banks slope gently into the water instead of dropping as cliffs:
 /// (centre, radius). Each bridge's crossing (both banks, both sides of the deck), each
-/// Gloamwell spot, the near bank where each camp footpath runs into the river, and the
+/// Gloamwell pool (all round), the near bank where each camp footpath runs into the river, and the
 /// rim of Tharvok's pit on each side's jungle (the river runs on through the pit too).
 pub fn river_ramps() -> &'static [(Vec2, f32)] {
     static R: OnceLock<Vec<(Vec2, f32)>> = OnceLock::new();
     R.get_or_init(|| {
         let mut v: Vec<(Vec2, f32)> = (0..3).map(|l| (LANES[l][2], 300.)).collect();
-        v.extend(crate::sim::SHRINE_SPOTS.iter().map(|&s| (s, 215.)));
+        // the Gloamwell's pools slope gently all round
+        v.extend(crate::sim::SHRINE_SPOTS.iter().map(|&s| (s, POOL_R + 80.)));
         // Dawn's: the footpath's last stretch, stepped back from the centre line to its bank
         let mut dawn: Vec<(Vec2, f32)> = camp_path_river_ends()
             .iter()
@@ -296,8 +308,8 @@ pub fn low_sd(p: Vec2) -> f32 {
     let f = fold(p);
     let n = (noise(f.x * 0.021, f.y * 0.021, 709) - 0.5) * 16.;
     let river = path_distance(p, &RIVER) - RIVER_HALF;
-    let pit = p.distance(crate::sim::BOSS_PIT) - PIT_R;
-    river.min(pit) - n
+    let basin = basins().iter().map(|&(c, r)| p.distance(c) - r).fold(f32::MAX, f32::min);
+    river.min(basin) - n
 }
 
 /// The tier at `p`, worked out exactly (the sim reads the baked grid, `tier_at`).
@@ -517,6 +529,22 @@ mod tests {
             let a = k as f32 * 2.399;
             let p = pit + vec2(a.cos(), a.sin()) * (PIT_R - CLIFF_HALF - 10.) * ((k as f32 + 0.5) / 1200.).sqrt();
             assert!(tier_exact(p) == LOW && !cliff_exact(p), "the pit at {p:?}");
+        }
+        // each Gloamwell ring lies wholly in its pool, with no cliff in or round it
+        for s in crate::sim::SHRINE_SPOTS {
+            for k in 0..600 {
+                let a = k as f32 * 2.399;
+                let p = s + vec2(a.cos(), a.sin()) * crate::sim::SHRINE_RADIUS * ((k as f32 + 0.5) / 600.).sqrt();
+                assert!(tier_exact(p) == LOW && !cliff_exact(p), "the Gloamwell ring at {p:?}");
+            }
+            // its bank is gentle all round (where the river's own banks run on, they
+            // keep their cliffs)
+            for k in 0..64 {
+                let a = k as f32 / 64. * std::f32::consts::TAU;
+                let p = s + vec2(a.cos(), a.sin()) * (POOL_R + 40.);
+                let river_bank = (path_distance(p, &RIVER) - RIVER_HALF).abs() < CLIFF_HALF + 16.;
+                assert!(river_bank || !cliff_exact(p), "the Gloamwell pool's bank at {p:?}");
+            }
         }
         for side in [vec2(-1., 1.), vec2(1., -1.)] {
             // from the pit's floor straight out through its rim to the jungle: no cliff

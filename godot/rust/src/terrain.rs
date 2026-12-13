@@ -176,6 +176,15 @@ fn ramp_mask(p: Vec2, pad: f32) -> f32 {
         .fold(0., f32::max)
 }
 
+/// 0..1: inside one of the river's round basins (`tiers::basins`: Tharvok's pit, the
+/// Gloamwell's pools), fading over `pad` sim units out past its edge (`wobble` shifts it).
+fn basin_mask(p: Vec2, pad: f32, wobble: f32) -> f32 {
+    tiers::basins()
+        .iter()
+        .map(|&(c, r)| smoothstep(r + pad, r - 50f32.min(pad + 40.), p.distance(c) + wobble))
+        .fold(0., f32::max)
+}
+
 /// 0..1: in the river's low ground (1 below its banks' cliffs or on a gentle bank).
 fn low_ground(p: Vec2) -> f32 {
     let ls = tiers::low_sd(p);
@@ -255,9 +264,10 @@ fn height(p: Vec2) -> f32 {
     let open = smoothstep(120., 420., lane_d).min(smoothstep(140., 420., river_d));
     let bumps = fbm(p * 0.0011, 4, 3) * 0.22 + fbm(p * 0.006, 3, 4) * 0.06;
     let lane_w = smoothstep(200., 90., lane_d);
-    // Tharvok's pit keeps a flat floor (its river channel cuts through as elsewhere)
-    let pit = smoothstep(tiers::PIT_R + 60., tiers::PIT_R, p.distance(eclipse_lanes::sim::BOSS_PIT));
-    let crisp = (1. - smoothstep(0.0, 0.6, tiers::face_weight(p))) * (1. - ramp_mask(p, 40.)) * (1. - pit);
+    // Tharvok's pit and the Gloamwell's pools keep flat floors (the river's channel cuts
+    // through them as elsewhere)
+    let basin = basin_mask(p, 60., 0.);
+    let crisp = (1. - smoothstep(0.0, 0.6, tiers::face_weight(p))) * (1. - ramp_mask(p, 40.)) * (1. - basin);
     h += bumps * (0.2 + 0.8 * open) * (1. - 0.9 * lane_w) * crisp;
     h -= lane_w * 0.04;
     // the river bed (the low tier, BED deep): sand bars rise where the drawn channel is
@@ -278,9 +288,9 @@ fn weights(p: Vec2) -> [f32; 3] {
     let ramp = ramp_mask(p, 10. + n * 8.) * 0.9;
     let dirt = lane.max(trail).max(ramp);
     // sand in the river and on its gentle banks; cliff banks keep grass up to the lip;
-    // Tharvok's pit is a sandy floor all over
-    let pit = smoothstep(tiers::PIT_R + 10., tiers::PIT_R - 50., p.distance(eclipse_lanes::sim::BOSS_PIT) + n * 20.);
-    let sand = smoothstep(170., 115., river_distance(p) + n * 30.).max(pit) * (1. - 0.6 * dirt) * low_ground(p);
+    // Tharvok's pit and the Gloamwell's pools are sandy floors all over
+    let basin = basin_mask(p, 10., n * 20.);
+    let sand = smoothstep(170., 115., river_distance(p) + n * 30.).max(basin) * (1. - 0.6 * dirt) * low_ground(p);
     let plaza = smoothstep(330., 270., base_distance(p) + n * 24.);
     [dirt, sand, plaza]
 }
