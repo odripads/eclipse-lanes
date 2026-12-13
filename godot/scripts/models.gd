@@ -322,7 +322,7 @@ static func dress(root: Node3D, name: String, team: int) -> void:
 						if is_team:
 							bm.emission_enabled = true
 							bm.emission = STRUCTURE_CRYSTAL[team].lightened(0.1)
-							bm.emission_energy_multiplier = 0.9
+							bm.emission_energy_multiplier = 0.65
 					if not s["structure"]:
 						# the forge paints for its own sprite lighting: lift characters a
 						# little and rim them so they separate from the ground from above
