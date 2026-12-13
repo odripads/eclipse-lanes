@@ -1171,7 +1171,7 @@ static func ability_tip(n: Dictionary) -> Dictionary:
 ## The effects on the player as a row of icons above the health bar (debuffs first): the
 ## painting of the ability behind it or its glyph, a sweep for the time gone, a
 ## green-gold (buff) or red (debuff) border and the seconds left (a shield: its strength);
-## hovering one names it. Then the channel bar (the 2D client's hud.rs status_icons).
+## hovering one names it. Then the channel bar (the 2D client's src/hud/buttons.rs status_icons).
 func _status_row(st: Dictionary) -> void:
 	if float(st["hp"]) <= 0.0 or not st.has("status"):
 		return

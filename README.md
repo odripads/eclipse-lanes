@@ -25,7 +25,7 @@ Break both towers in one lane to expose the enemy core. Gold diamonds mark prote
 | 9 | Morwen · hexer | Soul Drain | Hex | Grave Chill | Wraith Swarm |
 | 0 | Brannoc · artillery | Scatter Shot (knockback) | Clockwork Grenade | Rocket Boots | Big Bertha |
 
-The kits use stuns, roots, silences, slows, knockback, invisibility, a summon, damage over time, lifesteal, channels, auras, delayed strikes and map-wide artillery. Your active effects show as chips above your portrait, and rings and icons mark them on every unit. [docs/heroes.md](docs/heroes.md) lists every number. Hover a spell to see its effect, mana cost and cooldown. Earn gold from last hits, kills, assists, towers and passive income. You share experience with nearby allies. Buy up to six upgrades at home or while waiting to respawn.
+The kits use stuns, roots, silences, slows, knockback, invisibility, a summon, damage over time, lifesteal, channels, auras, delayed strikes and map-wide artillery. Your active effects show as icons above the console, each sweeping round as its time runs out, and rings and icons mark them on every unit. [docs/heroes.md](docs/heroes.md) lists every number. Hover a spell to see its effect, mana cost, cooldown and reach, and its numbers at this rank and the next. Earn gold from last hits, kills, assists, towers and passive income. You share experience with nearby allies. Buy up to six upgrades at home or while waiting to respawn.
 
 ## Controls
 

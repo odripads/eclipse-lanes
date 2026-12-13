@@ -20,7 +20,7 @@ extends SceneTree
 ##   sheen.png        a diagonal white band, 192 x 64: a 64 px window slid across it sweeps
 ##                    a passive item's sheen.
 ##   slot_empty.png   an empty inventory slot: a recessed slate square with a faint star.
-## Sizes and insets are mirrored in icons.gd and src/hud/icons.rs.
+## Sizes and insets are mirrored in icons.gd and src/hud/paint.rs.
 
 const SWEEP_CELL := 64
 const SWEEP_FRAMES := 256
