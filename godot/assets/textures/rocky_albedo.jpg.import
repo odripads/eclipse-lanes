@@ -3,19 +3,20 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bicqk4x5x61pp"
-path="res://.godot/imported/rocky_albedo.jpg-66685f22c18e63f244e8316d209c227e.ctex"
+path.s3tc="res://.godot/imported/rocky_albedo.jpg-66685f22c18e63f244e8316d209c227e.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://assets/textures/rocky_albedo.jpg"
-dest_files=["res://.godot/imported/rocky_albedo.jpg-66685f22c18e63f244e8316d209c227e.ctex"]
+dest_files=["res://.godot/imported/rocky_albedo.jpg-66685f22c18e63f244e8316d209c227e.s3tc.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/high_quality_mode=0
 compress/lossy_quality=0.7

@@ -3,50 +3,198 @@ class_name Flora
 ## poplars, boulders, grass tufts and flowers. Colours are baked into vertex colours
 ## (painted light from above, dark undersides); shaders add wind and texture.
 
+## Trees whose canopy hides a unit fade to a see-through dither.
+##
+## Each unit is a vertical span (shins to chest) seen along the ray to the camera; each
+## canopy is a vertical cylinder. A tree fades when the ray ribbon passes through its
+## canopy, which, under the ~56° camera, catches canopies up to several metres south of
+## the unit (toward the camera), not only the ones over it. Trees sit in a 2 m grid and
+## each unit walks only the cells along its ray. The player's hero also fades every
+## canopy close round it.
+##
+## The dither needs a `discard`, which costs every draw that carries it its early depth
+## test, so trees draw with the opaque foliage material and only a MultiMesh chunk that
+## holds a fading tree switches to the fading twin, and back once its trees are solid.
 class CanopyFade:
 	extends Node
 
-	const CELL_SIZE := 8.0
-	const QUERY_RADIUS := 3.2
+	const CELL := 2.0
 	const FADE_AMOUNT := 0.9
+	## Air round a unit's body for the ray test; the player's hero gets more, and also
+	## fades every canopy within this much of it.
+	const MARGIN := 0.3
+	const PLAYER_MARGIN := 0.8
+	## Units are seen from their shins to their chest.
+	const LOW := 0.3
 
 	var world: World
-	var cells := {}
-	var records: Array = []
+	## Per tree: canopy centre, footprint radius, half height; its chunk and instance.
+	var cx := PackedFloat32Array()
+	var cy := PackedFloat32Array()
+	var cz := PackedFloat32Array()
+	var cr := PackedFloat32Array()
+	var ch := PackedFloat32Array()
+	var chunk_of := PackedInt32Array()
+	var inst := PackedInt32Array()
+	## Grid of trees (compressed rows): cell k holds cell_ids[cell_start[k] .. cell_start[k + 1]).
+	var gx0 := 0.0
+	var gz0 := 0.0
+	var gw := 0
+	var gd := 0
+	var cell_start := PackedInt32Array()
+	var cell_ids := PackedInt32Array()
+	## Largest canopy radius, and tallest canopy top above its tree's ground (metres).
+	var max_r := 0.0
+	var max_top := 0.0
+	## [node, opaque material, fading material, trees fading in it]
+	var chunks: Array = []
 	var active := {}
 	var next := {}
+	var warming := false
 	var last_us := 0
 	var max_us := 0
 
-	func setup(w: World, trees: Array) -> void:
+	## `fade_of` maps each tree material to its fading twin (foliage_fade.gdshader).
+	func setup(w: World, trees: Array, fade_of: Dictionary) -> void:
 		world = w
 		process_priority = 10
 		for node in trees:
-			var mm := (node as MultiMeshInstance3D).multimesh
+			var mmi := node as MultiMeshInstance3D
+			var chunk := chunks.size()
+			chunks.append([mmi, mmi.material_override, fade_of.get(mmi.material_override, mmi.material_override), 0])
+			var mm := mmi.multimesh
+			var xforms: Array = mmi.get_meta("xforms")
 			var box := mm.mesh.get_aabb()
+			var width := maxf(box.size.x, box.size.z) * 0.5
+			# the canopy (with a little trunk) spans the upper 80% of the tree
+			var lo := box.position.y + box.size.y * 0.2
+			var hi := box.end.y
 			for i in mm.instance_count:
-				var xform := mm.get_instance_transform(i)
-				var width := maxf(box.size.x, box.size.z) * 0.5
+				var xform: Transform3D = xforms[i]
+				var sy := xform.basis.y.length()
 				var radius := width * maxf(xform.basis.x.length(), xform.basis.z.length()) + 0.35
-				var centre := xform.origin + Vector3(0, (box.position.y + box.size.y * 0.65) * xform.basis.y.length(), 0)
-				var id := records.size()
-				records.append([mm, i, centre, radius])
-				var key := _cell(centre)
-				if not cells.has(key):
-					cells[key] = PackedInt32Array()
-				cells[key].append(id)
+				cx.append(xform.origin.x)
+				cy.append(xform.origin.y + (lo + hi) * 0.5 * sy)
+				cz.append(xform.origin.z)
+				cr.append(radius)
+				ch.append((hi - lo) * 0.5 * sy)
+				chunk_of.append(chunk)
+				inst.append(i)
+				max_r = maxf(max_r, radius)
+				max_top = maxf(max_top, hi * sy)
+		var n := cx.size()
+		if n == 0:
+			return
+		var x1 := -INF
+		var z1 := -INF
+		gx0 = INF
+		gz0 = INF
+		for id in n:
+			gx0 = minf(gx0, cx[id])
+			gz0 = minf(gz0, cz[id])
+			x1 = maxf(x1, cx[id])
+			z1 = maxf(z1, cz[id])
+		gw = int((x1 - gx0) / CELL) + 1
+		gd = int((z1 - gz0) / CELL) + 1
+		var counts := PackedInt32Array()
+		counts.resize(gw * gd + 1)
+		var cell := PackedInt32Array()
+		cell.resize(n)
+		for id in n:
+			var k := int((cz[id] - gz0) / CELL) * gw + int((cx[id] - gx0) / CELL)
+			cell[id] = k
+			counts[k + 1] += 1
+		for k in gw * gd:
+			counts[k + 1] += counts[k]
+		cell_start = counts.duplicate()
+		cell_ids.resize(n)
+		for id in n:
+			cell_ids[counts[cell[id]]] = id
+			counts[cell[id]] += 1
 
-	func _cell(p: Vector3) -> Vector2i:
-		return Vector2i(floori(p.x / CELL_SIZE), floori(p.z / CELL_SIZE))
+	## Every chunk on its fading material (true) or back to opaque (false): the match's
+	## loading phase draws the fading twins once so their pipelines are ready before play.
+	func warm(on: bool) -> void:
+		for c: Array in chunks:
+			(c[0] as MultiMeshInstance3D).material_override = c[2] if on or c[3] > 0 else c[1]
+
+	## A tree started (+1) or stopped (-1) fading: swap its chunk's material when the
+	## chunk's count of fading trees leaves or reaches zero.
+	func _count(id: int, delta: int) -> void:
+		var c: Array = chunks[chunk_of[id]]
+		var was: int = c[3]
+		c[3] = was + delta
+		if was == 0 and delta > 0:
+			(c[0] as MultiMeshInstance3D).material_override = c[2]
+		elif c[3] == 0:
+			(c[0] as MultiMeshInstance3D).material_override = c[1]
 
 	func _clear() -> void:
+		if warming:
+			warming = false
+			warm(false)
 		for id in active:
-			var r: Array = records[id]
-			var mm: MultiMesh = r[0]
-			var c := mm.get_instance_custom_data(r[1])
-			c.g = 0.0
-			mm.set_instance_custom_data(r[1], c)
+			_put(id, 0.0)
+			_count(id, -1)
 		active.clear()
+
+	func _put(id: int, amount: float) -> void:
+		var mm := (chunks[chunk_of[id]][0] as MultiMeshInstance3D).multimesh
+		var c := mm.get_instance_custom_data(inst[id])
+		c.g = amount
+		mm.set_instance_custom_data(inst[id], c)
+
+	## Add to `out` (id -> true) every tree whose canopy hides the unit standing at `feet`,
+	## seen from its shins up to `chest`, from the camera at `eye`. `player` widens the
+	## margin and also takes every canopy close round the unit.
+	func covering(feet: Vector3, chest: float, eye: Vector3, player: bool, out: Dictionary) -> void:
+		if cell_ids.is_empty():
+			return
+		var margin := PLAYER_MARGIN if player else MARGIN
+		var uy := feet.y + LOW
+		var rise := chest - LOW            # height of the unit's span above its shins
+		var dx := eye.x - feet.x
+		var dy := eye.y - uy
+		var dz := eye.z - feet.z
+		var flat := dx * dx + dz * dz
+		if dy <= 0.1 or flat < 0.0001:
+			return
+		# past this point along the ray even the shins' ray clears the tallest canopy
+		var t_end := minf(1.0, (feet.y + max_top + 1.0 - uy) / dy)
+		var ex := feet.x + dx * t_end
+		var ez := feet.z + dz * t_end
+		var pad := max_r + margin
+		var ax := clampi(int((minf(feet.x, ex) - pad - gx0) / CELL), 0, gw - 1)
+		var bx := clampi(int((maxf(feet.x, ex) + pad - gx0) / CELL), 0, gw - 1)
+		var az := clampi(int((minf(feet.z, ez) - pad - gz0) / CELL), 0, gd - 1)
+		var bz := clampi(int((maxf(feet.z, ez) + pad - gz0) / CELL), 0, gd - 1)
+		for gz in range(az, bz + 1):
+			var row := gz * gw
+			for k in range(row + ax, row + bx + 1):
+				for j in range(cell_start[k], cell_start[k + 1]):
+					var id := cell_ids[j]
+					var px := cx[id] - feet.x
+					var pz := cz[id] - feet.z
+					var r := cr[id] + margin
+					if player and px * px + pz * pz < r * r:
+						out[id] = true
+						continue
+					# stretch of the ray (in t) that is inside the canopy's footprint
+					var tc := (px * dx + pz * dz) / flat
+					var qx := px - dx * tc
+					var qz := pz - dz * tc
+					var off := r * r - qx * qx - qz * qz
+					if off <= 0.0:
+						continue
+					var half := sqrt(off / flat)
+					var t0 := maxf(tc - half, 0.0)
+					var t1 := minf(tc + half, 1.0)
+					if t0 > t1:
+						continue
+					# the ribbon (shins to chest) rises with t: it meets the canopy if its
+					# lowest point there is under the canopy top and its highest above the bottom
+					if uy + dy * t0 <= cy[id] + ch[id] and uy + dy * t1 + rise >= cy[id] - ch[id]:
+						out[id] = true
 
 	func _process(dt: float) -> void:
 		var started := Time.get_ticks_usec()
@@ -56,8 +204,16 @@ class CanopyFade:
 		if battle == null or battle.units == null or battle.rig == null:
 			_clear()
 			return
+		# the match's loading phase draws everything once: draw the forest on its fading
+		# materials then, so a canopy fade never compiles a pipeline mid-match
+		var loading: bool = battle.get("loading") == true
+		if loading != warming:
+			warming = loading
+			warm(loading)
+		if loading:
+			return
 		var cam := battle.rig.cam as Camera3D
-		var cam_xz := Vector2(cam.global_position.x, cam.global_position.z)
+		var eye := cam.global_position
 		var screen := get_viewport().get_visible_rect().grow(80.0)
 		var views: Array = battle.units.by_index
 		for view: UnitView in views:
@@ -67,33 +223,12 @@ class CanopyFade:
 			if not player and not view.is_visible_in_tree():
 				continue
 			var feet := (view as Node3D).global_position
-			var unit := feet + Vector3.UP * minf(view.height * 0.55, 1.6)
+			var chest := minf(view.height * 0.55, 1.6)
 			if not player:
-				if cam.is_position_behind(unit) or not screen.has_point(cam.unproject_position(unit)):
+				var at := feet + Vector3.UP * chest
+				if cam.is_position_behind(at) or not screen.has_point(cam.unproject_position(at)):
 					continue
-			var unit_xz := Vector2(unit.x, unit.z)
-			var ray := unit_xz - cam_xz
-			var ray_len := maxf(ray.length_squared(), 0.001)
-			var lo := _cell(unit - Vector3(QUERY_RADIUS, 0, QUERY_RADIUS))
-			var hi := _cell(unit + Vector3(QUERY_RADIUS, 0, QUERY_RADIUS))
-			for cx in range(lo.x, hi.x + 1):
-				for cz in range(lo.y, hi.y + 1):
-					var key := Vector2i(cx, cz)
-					if not cells.has(key):
-						continue
-					var ids: PackedInt32Array = cells[key]
-					for id in ids:
-						var r: Array = records[id]
-						var centre: Vector3 = r[2]
-						var radius: float = r[3] + (0.8 if player else 0.25)
-						var delta := Vector2(centre.x, centre.z) - unit_xz
-						if delta.length_squared() > radius * radius:
-							continue
-						var t := clampf((Vector2(centre.x, centre.z) - cam_xz).dot(ray) / ray_len, 0.0, 1.0)
-						var ray_y := lerpf(cam.global_position.y, unit.y, t)
-						var between := t > 0.01 and t < 0.995 and absf(ray_y - centre.y) < radius + 1.2
-						if player or between or delta.length_squared() < radius * radius * 0.7:
-							next[id] = true
+			covering(feet, chest, eye, player, next)
 		for id in next:
 			_write(id, move_toward(float(active.get(id, 0.0)), FADE_AMOUNT, dt * 7.0))
 		for id in active.keys():
@@ -104,17 +239,17 @@ class CanopyFade:
 		Perf.add_since("canopy", mark)
 
 	func _write(id: int, amount: float) -> void:
-		var r: Array = records[id]
-		var mm: MultiMesh = r[0]
-		var c := mm.get_instance_custom_data(r[1])
-		if is_equal_approx(c.g, amount):
+		var was := float(active.get(id, 0.0))
+		if is_equal_approx(was, amount):
 			return
-		c.g = amount
-		mm.set_instance_custom_data(r[1], c)
+		_put(id, amount if amount > 0.001 else 0.0)
 		if amount > 0.001:
+			if not active.has(id):
+				_count(id, 1)
 			active[id] = amount
-		else:
+		elif active.has(id):
 			active.erase(id)
+			_count(id, -1)
 
 static func _ico(sub: int) -> Array:
 	var t := (1.0 + sqrt(5.0)) / 2.0
@@ -189,28 +324,72 @@ static func _v(st: SurfaceTool, p: Vector3, n: Vector3, c: Color) -> void:
 	st.set_normal(n)
 	st.add_vertex(p)
 
-## A lumpy canopy puff. Normals bend toward `center` for soft, blobby painted shading.
-static func _puff(st: SurfaceTool, ico: Array, at: Vector3, r: Vector3, center: Vector3, top: float, bottom: float,
-		dark: Color, mid: Color, light: Color, seed: int) -> void:
+## Lumpy canopy puffs. Normals bend toward `center` for soft, blobby painted shading.
+## Faces share their corners (the normal and colour at a corner depend on its position
+## only): COLOR.a = 0 marks them, and the foliage shader adds back a quarter of each face's
+## own normal for the faceted painted look, so a puff costs a third of the vertices.
+## Faces lying wholly inside another puff of the same canopy are left out: nothing outside
+## the canopy can see them, nor do they change its shadow. `specs` holds [at, r, seed] per puff.
+## Harness ablation only: build canopies with their buried faces, to measure what leaving them out saves.
+static var keep_buried := false
+
+static func _puffs(st: SurfaceTool, ico: Array, specs: Array, center: Vector3, top: float, bottom: float,
+		dark: Color, mid: Color, light: Color) -> void:
+	var shells: Array = []
+	for sp: Array in specs:
+		shells.append(_shell(ico, sp[0], sp[1], sp[2]))
+	for i in shells.size():
+		var pts: Array[Vector3] = shells[i][2]
+		for tri in ico[1]:
+			var a: Vector3 = pts[tri[0]]
+			var b: Vector3 = pts[tri[1]]
+			var c: Vector3 = pts[tri[2]]
+			if not keep_buried and _buried([a, b, c], shells, i):
+				continue
+			for p: Vector3 in [a, c, b]:
+				var sph := (p - center).normalized()
+				var hgt := clampf((p.y - bottom) / maxf(top - bottom, 0.01), 0.0, 1.0)
+				var lit := clampf(0.55 * hgt + 0.45 * (sph.y * 0.5 + 0.5), 0.0, 1.0)
+				var col := dark.lerp(mid, smoothstep(0.0, 0.55, lit)).lerp(light, smoothstep(0.55, 1.0, lit))
+				col.a = 0.0
+				_v(st, p, sph, col)
+
+## A puff's shell: [at, r, corner positions, inner radius]. The inner radius (in the puff's
+## unit-sphere space, scaled by r) is the nearest any face plane comes to the centre, so the
+## ball inside it touches no face and lies wholly within the closed, star-shaped puff.
+static func _shell(ico: Array, at: Vector3, r: Vector3, seed: int) -> Array:
 	var verts: Array = ico[0]
-	var faces: Array = ico[1]
+	var unit: Array[Vector3] = []
 	var pts: Array[Vector3] = []
 	for i in verts.size():
 		var d: Vector3 = verts[i]
 		var bump := 0.82 + 0.36 * _hash(i + seed * 131, seed)
+		unit.append(d * bump)
 		pts.append(at + Vector3(d.x * r.x, d.y * r.y, d.z * r.z) * bump)
-	for tri in faces:
-		var a: Vector3 = pts[tri[0]]
-		var b: Vector3 = pts[tri[1]]
-		var c: Vector3 = pts[tri[2]]
-		var fn := (b - a).cross(c - a).normalized()
-		for p: Vector3 in [a, c, b]:
-			var sph := (p - center).normalized()
-			var n := (sph * 0.75 + fn * 0.25).normalized()
-			var hgt := clampf((p.y - bottom) / maxf(top - bottom, 0.01), 0.0, 1.0)
-			var lit := clampf(0.55 * hgt + 0.45 * (sph.y * 0.5 + 0.5), 0.0, 1.0)
-			var col := dark.lerp(mid, smoothstep(0.0, 0.55, lit)).lerp(light, smoothstep(0.55, 1.0, lit))
-			_v(st, p, n, col)
+	var inner := INF
+	for tri in ico[1]:
+		var a: Vector3 = unit[tri[0]]
+		var n := (unit[tri[1]] - a).cross(unit[tri[2]] - a).normalized()
+		inner = minf(inner, absf(n.dot(a)))
+	return [at, r, pts, inner * 0.98]
+
+## Whether a face (its corners) lies inside the inner ball of some shell other than `own`:
+## the ball is convex, so holding all three corners means holding the whole face.
+static func _buried(corners: Array, shells: Array, own: int) -> bool:
+	for j in shells.size():
+		if j == own:
+			continue
+		var at: Vector3 = shells[j][0]
+		var r: Vector3 = shells[j][1]
+		var inner: float = shells[j][3]
+		var inside := true
+		for p: Vector3 in corners:
+			if ((p - at) / r).length() >= inner:
+				inside = false
+				break
+		if inside:
+			return true
+	return false
 
 static func broadleaf(seed: int) -> ArrayMesh:
 	var st := SurfaceTool.new()
@@ -223,14 +402,15 @@ static func broadleaf(seed: int) -> ArrayMesh:
 	var mid := Color(0.2, 0.42, 0.12)
 	var light := Color(0.52, 0.66, 0.2)
 	var n := 6 + int(_hash(seed, 3) * 3)
-	_puff(st, ico, center + Vector3(0, 0.35, 0), Vector3(1.25, 1.05, 1.25), center, 5.3, 2.3, dark, mid, light, seed)
+	var specs := [[center + Vector3(0, 0.35, 0), Vector3(1.25, 1.05, 1.25), seed]]
 	for k in n:
 		var a := TAU * k / n + _hash(seed, k + 10) * 0.6
 		var rr := 1.05 + 0.25 * _hash(seed, k + 20)
 		var y := -0.25 + 0.75 * _hash(seed, k + 30)
 		var at := center + Vector3(cos(a) * rr, y, sin(a) * rr)
 		var s := 0.8 + 0.3 * _hash(seed, k + 40)
-		_puff(st, ico, at, Vector3(s, s * 0.85, s), center, 5.3, 2.3, dark, mid, light, seed + k + 1)
+		specs.append([at, Vector3(s, s * 0.85, s), seed + k + 1])
+	_puffs(st, ico, specs, center, 5.3, 2.3, dark, mid, light)
 	st.index()
 	return st.commit()
 
@@ -280,9 +460,9 @@ static func poplar(seed: int) -> ArrayMesh:
 	var mid := Color(0.38, 0.5, 0.12)
 	var light := Color(0.78, 0.74, 0.28)
 	var center := Vector3(0, 4.2, 0)
-	_puff(st, ico, Vector3(0, 3.3, 0), Vector3(1.0, 1.1, 1.0), center, 6.6, 2.2, dark, mid, light, seed)
-	_puff(st, ico, Vector3(0.15, 4.5, 0.05), Vector3(0.85, 1.2, 0.85), center, 6.6, 2.2, dark, mid, light, seed + 3)
-	_puff(st, ico, Vector3(-0.1, 5.7, 0), Vector3(0.55, 0.9, 0.55), center, 6.6, 2.2, dark, mid, light, seed + 5)
+	_puffs(st, ico, [[Vector3(0, 3.3, 0), Vector3(1.0, 1.1, 1.0), seed],
+		[Vector3(0.15, 4.5, 0.05), Vector3(0.85, 1.2, 0.85), seed + 3],
+		[Vector3(-0.1, 5.7, 0), Vector3(0.55, 0.9, 0.55), seed + 5]], center, 6.6, 2.2, dark, mid, light)
 	st.index()
 	return st.commit()
 
@@ -296,13 +476,13 @@ static func bush(seed: int, berries := false) -> ArrayMesh:
 	var light := Color(0.46, 0.6, 0.18)
 	var center := Vector3(0, 0.35, 0)
 	var n := 4 + int(_hash(seed, 3) * 3)
-	_puff(st, ico, Vector3(0, 0.42, 0), Vector3(0.55, 0.42, 0.55), center, 0.95, -0.05, dark, mid, light, seed)
+	var specs := [[Vector3(0, 0.42, 0), Vector3(0.55, 0.42, 0.55), seed]]
 	for k in n:
 		var a := TAU * k / n + _hash(seed, k + 10) * 0.8
 		var rr := 0.32 + 0.18 * _hash(seed, k + 20)
 		var s := 0.3 + 0.16 * _hash(seed, k + 40)
-		_puff(st, ico, Vector3(cos(a) * rr, 0.22 + 0.15 * _hash(seed, k + 30), sin(a) * rr), Vector3(s, s * 0.8, s),
-			center, 0.95, -0.05, dark, mid, light, seed + k + 1)
+		specs.append([Vector3(cos(a) * rr, 0.22 + 0.15 * _hash(seed, k + 30), sin(a) * rr), Vector3(s, s * 0.8, s), seed + k + 1])
+	_puffs(st, ico, specs, center, 0.95, -0.05, dark, mid, light)
 	if berries:
 		var fruit := Color(0.75, 0.12, 0.16) if seed % 2 == 0 else Color(0.35, 0.3, 0.85)
 		for k in 9:

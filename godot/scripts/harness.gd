@@ -16,6 +16,9 @@ func run(m: Node, a: Dictionary) -> void:
 		code = await _smoke()
 	elif a.has("hitch"):
 		await _hitch()
+	elif a.has("variants"):
+		# launched as --fps --variants DIR (main.gd starts the harness for --fps)
+		await _variants()
 	elif a.has("fps"):
 		await _fps()
 	else:
@@ -308,10 +311,16 @@ func _measure(seconds: float) -> Dictionary:
 func _fps() -> void:
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
-	var b: Battle = await _new(0, int(args.get("seed", "7")))
-	_advance(b, 30 * 62)
-	b.rig.follow = false
-	_look(b, _hotspot(b), 1.0)
+	var b: Battle = await _new(int(args.get("hero", "0")), int(args.get("seed", "7")))
+	# --follow: the camera stays on the hero, as in the hitch run (--at SECONDS of game
+	# time, default 90), instead of the midlane fight at 1:02
+	if args.has("follow"):
+		_advance(b, int(30 * float(args.get("at", "90"))))
+		b.rig.follow = true
+	else:
+		_advance(b, 30 * 62)
+		b.rig.follow = false
+		_look(b, _hotspot(b), 1.0)
 	await _wait(2.0)
 	var size := get_viewport().get_texture().get_size()
 	if args.has("ablate"):
@@ -353,6 +362,7 @@ func _ablate(b: Battle) -> void:
 	old_cam.far = b.rig.cam.far
 	var cam_xf := b.rig.cam.global_transform
 	var foc := cam_xf.origin - cam_xf.basis.z * CameraRig.DIST * b.rig.zoom
+	b.rig.follow = false
 	var pitch := CameraRig.pitch_at(b.rig.zoom)
 	old_cam.global_transform = Transform3D(Basis(), foc + Vector3(0, sin(pitch), cos(pitch)) * 26.0 * b.rig.zoom).looking_at(foc, Vector3.UP)
 	b.rig.cam.make_current()
@@ -365,7 +375,78 @@ func _ablate(b: Battle) -> void:
 			if not groups.has(key):
 				groups[key] = []
 			groups[key].append(c)
+	var count := func(list: Array) -> String:
+		var inst := 0
+		var tris := 0
+		for c: MultiMeshInstance3D in list:
+			inst += c.multimesh.instance_count
+			tris += c.multimesh.instance_count * c.multimesh.mesh.get_faces().size() / 3
+		return "%d chunks, %d instances, %dk tris" % [list.size(), inst, tris / 1000]
+	print("ABLATE trees: %s; shrubs: %s; rocks: %s; grass and flowers: %s; shadow proxies: %s" % [count.call(w.tree_nodes),
+		count.call(w.shrub_nodes), count.call(w.rock_nodes), count.call(w.grass_nodes), count.call(w.shadow_proxies)])
+	var casting := func(list: Array, on: bool) -> void:
+		for c: GeometryInstance3D in list:
+			if not c.has_meta("cast"):
+				c.set_meta("cast", c.cast_shadow)
+			c.cast_shadow = c.get_meta("cast") if on else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var showing := func(list: Array, on: bool) -> void:
+		for c: Node3D in list:
+			c.visible = on
+	# terrain shader variants, made from its source with one part cut
+	var tcode: String = w.terrain_mat.shader.code
+	var tvar := func(cuts: Array) -> ShaderMaterial:
+		var code := tcode
+		for c: Array in cuts:
+			code = code.replace(c[0], c[1])
+		var m := w.terrain_mat.duplicate() as ShaderMaterial
+		var sh := Shader.new()
+		sh.code = code
+		m.shader = sh
+		return m
+	var t_nonormal: ShaderMaterial = tvar.call([["NORMAL_MAP = n;", ""], ["NORMAL_MAP_DEPTH = 0.8;", ""]])
+	var t_nolayers: ShaderMaterial = tvar.call([["if (sp.r > 0.02)", "if (false)"], ["if (sp.g > 0.02)", "if (false)"],
+		["if (sp.a > 0.02)", "if (false)"], ["if (sp.b > 0.02)", "if (false)"]])
+	var t_flat: ShaderMaterial = tvar.call([["float gl = luma(texture(grass_tex, ug).rgb);", "float gl = 0.5;"],
+		["vec3 n = texture(grass_nrm, ug).rgb;", "vec3 n = vec3(0.5, 0.5, 1.0);"]])
+	# terrain textures with mipmaps (the imports have none), and uncompressed (RGBA8, as
+	# imported before the BC1/BC5 switch): a minified fetch from either thrashes the cache
+	var t_mips := _terrain_variant(w, true, true)
+	var t_raw := _terrain_variant(w, false, false)
+	# the canopies again with their buried faces (Flora._puffs), matched to the meshes in use
+	# by vertex and index counts
+	var with_buried := {}
+	var builds := func() -> Array:
+		return [Flora.broadleaf(1), Flora.broadleaf(7), Flora.poplar(5), Flora.bush(2), Flora.bush(5),
+			Flora.bush(8, true), Flora.bush(11, true)]
+	var mesh_key := func(m: Mesh) -> String:
+		var arr := m.surface_get_arrays(0)
+		return "%d/%d" % [(arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size(), (arr[Mesh.ARRAY_INDEX] as PackedInt32Array).size()]
+	var culled: Array = builds.call()
+	Flora.keep_buried = true
+	var full: Array = builds.call()
+	Flora.keep_buried = false
+	for k in culled.size():
+		with_buried[mesh_key.call(culled[k])] = full[k]
+	var canopies := []
+	for c: MultiMeshInstance3D in w.tree_nodes + w.shrub_nodes:
+		if with_buried.has(mesh_key.call(c.multimesh.mesh)):
+			canopies.append([c.multimesh, c.multimesh.mesh, with_buried[mesh_key.call(c.multimesh.mesh)]])
+	var whole := _whole_terrain(w)
+	var split_mode := w.sun.directional_shadow_mode
+	var ssaa := get_viewport().screen_space_aa
+	var scaling := get_viewport().scaling_3d_mode
+	var bicubic := w.quality == "high"  # set_quality's glow upscale
 	var steps := [
+		["opaque trees (all on fade twin)", func(on): w.canopy_fade.warm(not on)],
+		["tree shadow casting", func(on): casting.call(w.tree_nodes + w.shadow_proxies, on)],
+		["shrub shadow casting", func(on): casting.call(w.shrub_nodes, on)],
+		["rock shadow casting", func(on): casting.call(w.rock_nodes, on)],
+		["trees", func(on): showing.call(w.tree_nodes + w.shadow_proxies, on)],
+		["shrubs", func(on): showing.call(w.shrub_nodes, on)],
+		["rocks", func(on): showing.call(w.rock_nodes, on)],
+		["grass and flowers", func(on): showing.call(w.grass_nodes, on)],
+		["2 shadow splits (1 split)", func(on): w.sun.directional_shadow_mode = split_mode if on else DirectionalLight3D.SHADOW_ORTHOGONAL],
+		["fxaa", func(on): get_viewport().screen_space_aa = ssaa if on else Viewport.SCREEN_SPACE_AA_DISABLED],
 		["sun shadows", func(on): w.sun.shadow_enabled = on],
 		["ssao", func(on): e.ssao_enabled = on],
 		["glow", func(on): e.glow_enabled = on],
@@ -383,19 +464,141 @@ func _ablate(b: Battle) -> void:
 			else:
 				old_cam.make_current()],
 		["water", func(on): w.water.visible = on],
+		["water's material (refracting one)", func(on): w.water.material_override = w.water_mats[0] if on else w.water_mats[1]],
 		["terrain", func(on): w.terrain.visible = on],
-		["terrain shadow casting", func(on): w.terrain.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if on else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF],
-		["terrain shader (plain mat)", func(on): w.terrain.material_override = w.terrain_mat if on else StandardMaterial3D.new()],
+		["terrain shadow casting", func(on): casting.call(w.terrain_chunks, on)],
+		["terrain in %d chunks (one mesh)" % w.terrain_chunks.size(), func(on):
+			w.terrain.visible = on
+			whole.visible = not on],
+		["terrain shader (plain mat)", func(on): w.set_terrain_material(w.terrain_mat if on else StandardMaterial3D.new())],
+		["terrain normal map", func(on): w.set_terrain_material(w.terrain_mat if on else t_nonormal)],
+		["terrain dirt/sand/plaza/cliff layers", func(on): w.set_terrain_material(w.terrain_mat if on else t_nolayers)],
+		["terrain grass albedo+normal fetch", func(on): w.set_terrain_material(w.terrain_mat if on else t_flat)],
+		["terrain textures' missing mipmaps", func(on): w.set_terrain_material(w.terrain_mat if on else t_mips)],
+		["terrain texture compression (BC1/BC5)", func(on): w.set_terrain_material(w.terrain_mat if on else t_raw)],
 		["units", func(on): b.units.visible = on],
+		["buried canopy faces culled (%d chunks)" % canopies.size(), func(on):
+			for cm: Array in canopies:
+				(cm[0] as MultiMesh).mesh = cm[1] if on else cm[2]],
+		["shadow split blending", func(on): w.sun.directional_shadow_blend_splits = on],
+		["shadow distance 62 m (50 m)", func(on): w.sun.directional_shadow_max_distance = 62.0 if on else 50.0],
+		["glow upscale as shipped (flipped)", func(on): RenderingServer.environment_glow_set_use_bicubic_upscale(bicubic == on)],
+		["visibility-range fades", func(on):
+			for c in w.get_children():
+				if c is GeometryInstance3D and (c as GeometryInstance3D).visibility_range_end > 0.0:
+					(c as GeometryInstance3D).visibility_range_fade_mode = (GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+						if on else GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED)],
+		["MetalFX upscale (bilinear)", func(on): get_viewport().scaling_3d_mode = scaling if on else Viewport.SCALING_3D_MODE_BILINEAR],
+		["debanding", func(on): get_viewport().use_debanding = on],
 	]
 	for key in groups:
 		var list: Array = groups[key]
 		steps.append([key + " x%d chunks" % list.size(), func(on): for c in list: c.visible = on])
+	# --steps a,b: only the steps whose name contains one of these; --repeat N: N paired
+	# measurements per step, reporting the median saving (a busy machine spikes single ones)
+	var only: PackedStringArray = String(args.get("steps", "")).split(",", false)
+	var reps := maxi(1, int(args.get("repeat", "1")))
+	# paired: the fight keeps moving, so each step is measured against a fresh base
 	for st in steps:
-		st[1].call(false)
-		var t: float = await gpu.call()
-		st[1].call(true)
-		print("ABLATE without %-28s gpu %.2f ms" % [st[0], t])
+		if not only.is_empty() and not Array(only).any(func(o: String) -> bool: return String(st[0]).contains(o)):
+			continue
+		var saves: Array[float] = []
+		var with_sum := 0.0
+		var t_sum := 0.0
+		for r in reps:
+			var with_it: float = await gpu.call()
+			st[1].call(false)
+			var t: float = await gpu.call()
+			st[1].call(true)
+			saves.append(with_it - t)
+			with_sum += with_it
+			t_sum += t
+		saves.sort()
+		var spread := "" if reps == 1 else "  [%s]" % ", ".join(saves.map(func(x: float) -> String: return "%+.2f" % x))
+		print("ABLATE without %-34s gpu %.2f ms  (with %.2f, saves %+.2f)%s" % [st[0], t_sum / reps, with_sum / reps,
+			saves[reps / 2], spread])
+
+## The terrain as the single mesh it was before chunking (hidden): the chunks' reference.
+func _whole_terrain(w: World) -> MeshInstance3D:
+	var whole := MeshInstance3D.new()
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = w.mg.vertices()
+	arr[Mesh.ARRAY_NORMAL] = w.mg.normals()
+	arr[Mesh.ARRAY_TEX_UV] = w.mg.uvs()
+	arr[Mesh.ARRAY_INDEX] = w.mg.indices()
+	whole.mesh = ArrayMesh.new()
+	(whole.mesh as ArrayMesh).add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	whole.material_override = w.terrain_mat
+	whole.layers = w.terrain_chunks[0].layers
+	whole.visible = false
+	w.add_child(whole)
+	return whole
+
+## The terrain material with its textures rebuilt: with or without mipmaps, block-compressed
+## as imported (BC1 albedo, BC5 normals) or raw RGBA8.
+func _terrain_variant(w: World, mipmaps: bool, compressed: bool) -> ShaderMaterial:
+	var m := w.terrain_mat.duplicate() as ShaderMaterial
+	for k: String in ["grass_tex", "grass_nrm", "dirt_tex", "dirt_nrm", "cliff_tex", "cliff_nrm", "plaza_tex",
+			"plaza_nrm", "pebble_tex", "pebble_nrm"]:
+		var img := (w.terrain_mat.get_shader_parameter(k) as Texture2D).get_image()
+		img.decompress()
+		if mipmaps:
+			img.generate_mipmaps()
+		if compressed:
+			img.compress(Image.COMPRESS_S3TC,
+				Image.COMPRESS_SOURCE_NORMAL if k.ends_with("_nrm") else Image.COMPRESS_SOURCE_SRGB)
+		m.set_shader_parameter(k, ImageTexture.create_from_image(img))
+	return m
+
+## --fps --variants DIR: the same paused moments (the base at 0:25, the hero's lane at 1:30, the
+## midlane fight) shot once per rendering variant, for side-by-side comparison. "asis" is shot
+## first and last: the control for what changes between two snaps anyway (shader time runs on).
+func _variants() -> void:
+	dir = String(args["variants"])
+	DirAccess.make_dir_recursive_absolute(dir)
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	var w: World = main.world
+	var mips := _terrain_variant(w, true, true)
+	var raw := _terrain_variant(w, false, false)
+	var terrain := func(m: Material, on: bool) -> void: w.set_terrain_material(m if on else w.terrain_mat)
+	var whole := _whole_terrain(w)
+	# [name, func(on)]: on applies the variant, off restores the shipped setting
+	var variants := [
+		["asis", func(_on): pass],
+		["mips", func(on): terrain.call(mips, on)],
+		["raw", func(on): terrain.call(raw, on)],
+		["glow_bicubic", func(on): RenderingServer.environment_glow_set_use_bicubic_upscale(on or w.quality == "high")],
+		["no_split_blend", func(on): w.sun.directional_shadow_blend_splits = not on],
+		["terrain_whole", func(on):
+			w.terrain.visible = not on
+			whole.visible = on],
+		["asis2", func(_on): pass],
+	]
+	var only: PackedStringArray = String(args.get("only", "")).split(",", false)
+	var b: Battle = await _new(int(args.get("hero", "0")), int(args.get("seed", "7")))
+	var spots := [["base", 25.0, SimBridge.fountain(0).lerp(Vector2(2400, 2400), 0.18), 1.1],
+		["lane", 90.0, Vector2.ZERO, 1.0], ["midfight", 62.0, Vector2(-1, -1), 1.0]]
+	spots.sort_custom(func(x, y): return x[1] < y[1])
+	for sp: Array in spots:
+		_advance(b, maxi(0, int((float(sp[1]) - b.bridge.time()) * 30.0)))
+		var at: Vector2 = sp[2]
+		if at == Vector2.ZERO:
+			at = CameraRig.follow_point(b.me_pos(), 1.0)
+		elif at == Vector2(-1, -1):
+			at = _hotspot(b)
+		_look(b, at, sp[3])
+		await _wait(1.0)
+		get_tree().paused = true
+		await _frames(10)
+		for v: Array in variants:
+			if not only.is_empty() and not v[0].begins_with("asis") and not only.has(v[0]):
+				continue
+			v[1].call(true)
+			await _frames(10)
+			await _snap("%s_%s" % [sp[0], v[0]])
+			v[1].call(false)
+		get_tree().paused = false
 
 # ------------------------------------------------------------------ hitches
 
@@ -415,9 +618,9 @@ static func _pct(sorted: PackedFloat32Array, q: float) -> float:
 
 ## Frame-time recorder: plays an autopilot match in real time with the camera on the hero,
 ## as a player sees it, then jumps to the first teamfight (six heroes, else four) and
-## records that too, the camera kept on the fight. Every frame over 25 ms is logged with
-## what the client did in it (sim ticks, views spawned, models instantiated, cues, new
-## nodes, pipeline compiles, script time per section). Summary and spikes go to the file
+## records that too, the camera kept on the fight. Every frame over 25 ms, or that compiles
+## a pipeline, is logged with what the client did in it (sim ticks, views spawned, models
+## instantiated, cues, new nodes, pipeline compiles, script time per section). Summary and spikes go to the file
 ## given after --hitch; --teamfight SECONDS sets the fight window (default 30, 0 skips it).
 func _hitch() -> void:
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
@@ -479,11 +682,15 @@ func _hitch() -> void:
 func _record(b: Battle, seconds: float, track: Callable) -> Dictionary:
 	var vp_rid := get_viewport().get_viewport_rid()
 	var frames := PackedFloat32Array()
+	var gpus := PackedFloat32Array()
+	var stamps := PackedFloat32Array()
+	var compiles := 0
 	var spikes: Array[String] = []
 	var causes := {}
 	# worst time per script section over the whole run, and frames with any section > 4 ms
 	var section_max := {}
 	var cpu_max := {}
+	var cpu_sum := {}
 	var over4 := 0
 	var over4_cpu := 0
 	# frames over 33 ms whose main thread ran on a CPU for under 60% of the frame, with
@@ -518,7 +725,10 @@ func _record(b: Battle, seconds: float, track: Callable) -> Dictionary:
 		var d_nodes := nodes - nodes_prev
 		pc_prev = pc
 		nodes_prev = nodes
+		compiles += d_pc
 		frames.append(ms)
+		gpus.append(RenderingServer.viewport_get_measured_render_time_gpu(vp_rid))
+		stamps.append((now - start) / 1000000.0)
 		if track.is_valid() and frames.size() % 15 == 0:
 			track.call()
 		var us: Dictionary = p["usec"]
@@ -532,6 +742,7 @@ func _record(b: Battle, seconds: float, track: Callable) -> Dictionary:
 				section_max[k] = v
 			if c > int(cpu_max.get(k, 0)):
 				cpu_max[k] = c
+			cpu_sum[k] = int(cpu_sum.get(k, 0)) + c
 			# top-level script sections (the sim tick is Rust, sub-sections hold a "/" or ":")
 			var top := k != "sim" and not ("/" in k or ":" in k)
 			heavy = heavy or (top and v > 4000)
@@ -541,7 +752,7 @@ func _record(b: Battle, seconds: float, track: Callable) -> Dictionary:
 		var gpu_now := RenderingServer.viewport_get_measured_render_time_gpu(vp_rid)
 		var parked := has_cpu and ms > 33.3 and cpu_ms < ms * 0.6 and gpu_now < 25.0
 		preempted += int(parked)
-		if ms > 25.0 or heavy:
+		if ms > 25.0 or heavy or d_pc > 0:
 			var parts := []
 			var script_us := 0
 			for k in ["cues", "units", "fx", "hud", "bars"]:
@@ -570,9 +781,9 @@ func _record(b: Battle, seconds: float, track: Callable) -> Dictionary:
 			if tags.is_empty(): tags.append("other (render/OS)")
 			for t in tags:
 				causes[t] = int(causes.get(t, 0)) + 1
-	return {"frames": frames, "spikes": spikes, "causes": causes, "clock0": clock0,
+	return {"frames": frames, "gpus": gpus, "stamps": stamps, "compiles": compiles, "spikes": spikes, "causes": causes, "clock0": clock0,
 		"clock1": b.bridge.time(), "seconds": (Time.get_ticks_usec() - start) / 1000000.0,
-		"section_max": section_max, "over4": over4, "cpu_max": cpu_max, "over4_cpu": over4_cpu,
+		"section_max": section_max, "over4": over4, "cpu_max": cpu_max, "cpu_sum": cpu_sum, "over4_cpu": over4_cpu,
 		"preempted": preempted, "has_cpu": has_cpu}
 
 func _hitch_summary(label: String, r: Dictionary) -> Array[String]:
@@ -591,7 +802,32 @@ func _hitch_summary(label: String, r: Dictionary) -> Array[String]:
 		Defs.clock(r["clock0"]), Defs.clock(r["clock1"]), size.x, size.y, main.world.quality])
 	lines.append("HITCH %s frame ms: p50 %.1f  p90 %.1f  p99 %.1f  max %.1f  avg fps %.1f" % [label, _pct(sorted, 0.5), _pct(sorted, 0.9),
 		_pct(sorted, 0.99), sorted[sorted.size() - 1] if not sorted.is_empty() else 0.0, frames.size() / maxf(total_s, 0.001)])
-	lines.append("HITCH %s frames over 33 ms: %d, over 20 ms: %d" % [label, over33, over20])
+	lines.append("HITCH %s frames over 33 ms: %d, over 20 ms: %d; pipelines compiled: %d" % [label, over33, over20, r["compiles"]])
+	# GPU time per frame (the viewport's measured render time), overall and per 30 s of
+	# the run: a fanless laptop throttles under a long vsync-off run, so it drifts upward
+	var gpus: PackedFloat32Array = r["gpus"]
+	var stamps: PackedFloat32Array = r["stamps"]
+	var gs := gpus.duplicate()
+	gs.sort()
+	var gsum := 0.0
+	for g in gpus:
+		gsum += g
+	var windows := []
+	var w_sum := 0.0
+	var w_n := 0
+	var w_end := 30.0
+	for k in gpus.size():
+		if stamps[k] > w_end:
+			windows.append("%.1f" % (w_sum / maxf(w_n, 1)))
+			w_sum = 0.0
+			w_n = 0
+			w_end += 30.0
+		w_sum += gpus[k]
+		w_n += 1
+	if w_n > 0:
+		windows.append("%.1f" % (w_sum / w_n))
+	lines.append("HITCH %s gpu ms: avg %.1f  p50 %.1f  p90 %.1f  p99 %.1f  max %.1f; avg per 30 s: %s" % [label, gsum / maxf(gpus.size(), 1),
+		_pct(gs, 0.5), _pct(gs, 0.9), _pct(gs, 0.99), gs[gs.size() - 1] if not gs.is_empty() else 0.0, ", ".join(windows)])
 	if r["has_cpu"]:
 		lines.append("HITCH %s frames over 33 ms with the main thread parked by the OS (on a CPU under 60%% of the frame, GPU under 25 ms): %d" % [label, r["preempted"]])
 	var cl := []
@@ -610,6 +846,11 @@ func _hitch_summary(label: String, r: Dictionary) -> Array[String]:
 		for k: String in ["sim", "cues", "units", "fx", "hud", "bars", "canopy"]:
 			ctop.append("%s %.1f" % [k, int(cmax.get(k, 0)) / 1000.0])
 		lines.append("HITCH %s worst ms per section in any frame (main-thread CPU): %s; frames with a script section over 4 ms of CPU: %d" % [label, ", ".join(ctop), r["over4_cpu"]])
+		var csum: Dictionary = r["cpu_sum"]
+		var avg := []
+		for k: String in ["sim", "cues", "units", "fx", "hud", "bars", "canopy"]:
+			avg.append("%s %.2f" % [k, int(csum.get(k, 0)) / 1000.0 / maxf(frames.size(), 1)])
+		lines.append("HITCH %s average ms per frame per section (main-thread CPU): %s" % [label, ", ".join(avg)])
 	var subs := []
 	var keys := smax.keys()
 	keys.sort_custom(func(a, b): return int(smax[a]) > int(smax[b]))

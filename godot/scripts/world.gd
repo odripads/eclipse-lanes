@@ -15,9 +15,13 @@ const CROSSING_TREE_CLEARANCE := 245.0
 const NEAR_LANE_CANOPY := 0.84
 
 var mg: MapGen
-var terrain: MeshInstance3D
+## The ground: TERRAIN_CHUNKS x TERRAIN_CHUNKS meshes under one node, all drawn with terrain_mat.
+var terrain: Node3D
+var terrain_chunks: Array[MeshInstance3D] = []
 var terrain_mat: ShaderMaterial
 var water: MeshInstance3D
+## The river's materials: [balanced (alpha-blended, no screen copy), high (refracting)].
+var water_mats: Array = []
 var sun: DirectionalLight3D
 var env: WorldEnvironment
 var origin_m: float
@@ -25,6 +29,14 @@ var size_m: float
 var _noise_tex: ImageTexture
 ## Top-down render of the playable map (made once by render_minimap).
 var minimap: Texture2D
+## Scenery MultiMesh chunks by kind (perf ablation and LOD tuning read these).
+var tree_nodes: Array = []
+var shrub_nodes: Array = []
+var rock_nodes: Array = []
+var grass_nodes: Array = []
+## Shadow-only proxies that cast for detailed meshes (forge pines).
+var shadow_proxies: Array = []
+var canopy_fade: Flora.CanopyFade
 ## Shrine pieces that float and turn: [node, base height, phase].
 var _floaters: Array = []
 var _clock := 0.0
@@ -99,7 +111,10 @@ func set_quality(q: String) -> void:
 	RenderingServer.directional_shadow_atlas_set_size(4096 if high else 2048, true)
 	RenderingServer.directional_soft_shadow_filter_set_quality(
 		RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM if high else RenderingServer.SHADOW_QUALITY_SOFT_LOW)
-	(water.material_override as ShaderMaterial).set_shader_parameter("refract", high)
+	# the soft glow looks the same upscaled linearly, for 0.2 ms less than bicubic
+	RenderingServer.environment_glow_set_use_bicubic_upscale(high)
+	# refracting water samples the screen, which costs a screen copy every frame
+	water.material_override = water_mats[1] if high else water_mats[0]
 
 ## Ground height (m) under sim point (x, y).
 func height(x: float, y: float) -> float:
@@ -169,13 +184,19 @@ func _multimesh(data: PackedFloat32Array, meshes: Array, mat: Material, shadows:
 		mm.use_custom_data = custom
 		mm.mesh = meshes[key % 16]
 		mm.instance_count = ids.size()
+		# kept on the node: the canopy fade and shadow proxies read them (a headless
+		# renderer can't read instance transforms back)
+		var xforms: Array[Transform3D] = []
 		for k in ids.size():
 			var b: int = ids[k] * 6
-			mm.set_instance_transform(k, xform_of.call(data, b))
+			var xf: Transform3D = xform_of.call(data, b)
+			xforms.append(xf)
+			mm.set_instance_transform(k, xf)
 			if custom:
 				mm.set_instance_custom_data(k, Color(Flora._hash(ids[k], 77), 0, 0, 0))
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
+		mmi.set_meta("xforms", xforms)
 		if not own_material.has(key % 16):
 			mmi.material_override = variant_materials.get(key % 16, mat)
 
@@ -193,11 +214,12 @@ func _multimesh(data: PackedFloat32Array, meshes: Array, mat: Material, shadows:
 			pm.mesh = shadow_proxy[key % 16]
 			pm.instance_count = mm.instance_count
 			for k in mm.instance_count:
-				pm.set_instance_transform(k, mm.get_instance_transform(k))
+				pm.set_instance_transform(k, xforms[k])
 			proxy.multimesh = pm
 			proxy.material_override = mat
 			proxy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 			add_child(proxy)
+			shadow_proxies.append(proxy)
 		made.append(mmi)
 	return made
 
@@ -277,15 +299,44 @@ func _build_env() -> void:
 
 # ------------------------------------------------------------------ terrain & water
 
+## The ground grid is cut into this many pieces a side (the same vertices and triangles as
+## one mesh, borders shared) so the camera and each shadow cascade draw only what they reach:
+## one mesh meant all 205k triangles three times a frame.
+const TERRAIN_CHUNKS := 8
+
 func _build_terrain() -> void:
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = mg.vertices()
-	arrays[Mesh.ARRAY_NORMAL] = mg.normals()
-	arrays[Mesh.ARRAY_TEX_UV] = mg.uvs()
-	arrays[Mesh.ARRAY_INDEX] = mg.indices()
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var verts := mg.vertices()
+	var nrms := mg.normals()
+	var uvs := mg.uvs()
+	var side := int(round(sqrt(float(verts.size()))))  # vertices per grid row
+	var cells := side - 1
+	terrain = Node3D.new()
+	terrain.name = "Terrain"
+	add_child(terrain)
+	var meshes: Array[ArrayMesh] = []
+	for cj in TERRAIN_CHUNKS:
+		var j0 := cj * cells / TERRAIN_CHUNKS
+		var j1 := (cj + 1) * cells / TERRAIN_CHUNKS
+		for ci in TERRAIN_CHUNKS:
+			var i0 := ci * cells / TERRAIN_CHUNKS
+			var i1 := (ci + 1) * cells / TERRAIN_CHUNKS
+			var v := PackedVector3Array()
+			var nn := PackedVector3Array()
+			var uu := PackedVector2Array()
+			for j in range(j0, j1 + 1):
+				var a := j * side + i0
+				v.append_array(verts.slice(a, a + i1 - i0 + 1))
+				nn.append_array(nrms.slice(a, a + i1 - i0 + 1))
+				uu.append_array(uvs.slice(a, a + i1 - i0 + 1))
+			var arrays := []
+			arrays.resize(Mesh.ARRAY_MAX)
+			arrays[Mesh.ARRAY_VERTEX] = v
+			arrays[Mesh.ARRAY_NORMAL] = nn
+			arrays[Mesh.ARRAY_TEX_UV] = uu
+			arrays[Mesh.ARRAY_INDEX] = _grid_indices(i1 - i0, j1 - j0)
+			var mesh := ArrayMesh.new()
+			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+			meshes.append(mesh)
 	var n := mg.splat_size()
 	var splat := ImageTexture.create_from_image(Image.create_from_data(n, n, false, Image.FORMAT_RGBA8, mg.splat_bytes()))
 	var aux := ImageTexture.create_from_image(Image.create_from_data(n, n, false, Image.FORMAT_RGBA8, mg.aux_bytes()))
@@ -299,13 +350,39 @@ func _build_terrain() -> void:
 		mat.set_shader_parameter(k + "_tex", _tex("res://assets/textures/%s_albedo.jpg" % file))
 		mat.set_shader_parameter(k + "_nrm", _tex("res://assets/textures/%s_normal.jpg" % file))
 	mat.set_shader_parameter("water_level", MapGen.water_level())
-	terrain = MeshInstance3D.new()
-	terrain.mesh = mesh
-	terrain.material_override = mat
 	terrain_mat = mat
-	terrain.layers = 1 | DECAL_LAYER
-	terrain.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	add_child(terrain)
+	for mesh in meshes:
+		var chunk := MeshInstance3D.new()
+		chunk.mesh = mesh
+		chunk.material_override = mat
+		chunk.layers = 1 | DECAL_LAYER
+		chunk.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		terrain.add_child(chunk)
+		terrain_chunks.append(chunk)
+
+## Draw every terrain chunk with `m` (terrain_mat is the shipped one).
+func set_terrain_material(m: Material) -> void:
+	for c in terrain_chunks:
+		c.material_override = m
+
+## Triangles of a w x h cell grid with (w + 1) vertices a row, split as MapGen splits them
+## (a-b-d, a-d-c: clockwise front faces for Godot).
+static func _grid_indices(w: int, h: int) -> PackedInt32Array:
+	var idx := PackedInt32Array()
+	idx.resize(w * h * 6)
+	var k := 0
+	for j in h:
+		for i in w:
+			var a := j * (w + 1) + i
+			var c := a + w + 1
+			idx[k] = a
+			idx[k + 1] = a + 1
+			idx[k + 2] = c + 1
+			idx[k + 3] = a
+			idx[k + 4] = c + 1
+			idx[k + 5] = c
+			k += 6
+	return idx
 
 func _build_water() -> void:
 	var plane := PlaneMesh.new()
@@ -318,6 +395,9 @@ func _build_water() -> void:
 	mat.set_shader_parameter("ripple_a", _noise_texture(256, 0.03, 3, 7, true))
 	mat.set_shader_parameter("ripple_b", _noise_texture(256, 0.05, 2, 11, true))
 	mat.set_shader_parameter("foam_noise", _noise_texture(256, 0.04, 3, 13))
+	var clear := mat.duplicate() as ShaderMaterial
+	clear.shader = load("res://shaders/water_clear.gdshader")
+	water_mats = [clear, mat]
 	water.material_override = mat
 	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(water)
@@ -359,6 +439,7 @@ func _build_trees() -> void:
 		meshes.append(forge_pine)
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/foliage.gdshader")
+	var fade_shader: Shader = load("res://shaders/foliage_fade.gdshader")
 	var noise := _noise_texture(128, 0.09, 2, 21)
 	mat.set_shader_parameter("leaf_noise", noise)
 	mat.set_shader_parameter("tint", Color(0.78, 0.86, 0.74))
@@ -389,9 +470,16 @@ func _build_trees() -> void:
 		var basis := Basis(Vector3.UP, d[b + 4]).scaled(Vector3(s, s * tall, s))
 		return Transform3D(basis, Vector3(d[b], d[b + 1] - 0.15, d[b + 2]))
 	var trees := _multimesh(data, meshes, mat, true, variant, xform, true, 0.0, [], {5: meshes[2]}, variant_materials)
-	var canopy_fade := Flora.CanopyFade.new()
+	tree_nodes = trees
+	# each tree material's twin with the dithered see-through canopy, for trees that fade
+	var fade_of := {}
+	for m: ShaderMaterial in [mat] + variant_materials.values():
+		var twin := m.duplicate() as ShaderMaterial
+		twin.shader = fade_shader
+		fade_of[m] = twin
+	canopy_fade = Flora.CanopyFade.new()
 	add_child(canopy_fade)
-	canopy_fade.setup(self, trees)
+	canopy_fade.setup(self, trees, fade_of)
 
 func _open_tree_sightlines(data: PackedFloat32Array) -> void:
 	var crossings := MapGen.bridges()
@@ -430,7 +518,7 @@ func _build_rocks() -> void:
 	mat.shader = load("res://shaders/rock.gdshader")
 	mat.set_shader_parameter("rock_tex", _tex("res://assets/textures/cliff_albedo.jpg"))
 	var data := mg.scatter("rocks")
-	_multimesh(data, meshes, mat, true,
+	rock_nodes = _multimesh(data, meshes, mat, true,
 		func(v: float, _i: int) -> int: return int(v) % 3,
 		_std_xform)
 
@@ -441,21 +529,21 @@ func _build_shrubs() -> void:
 	mat.set_shader_parameter("tint", Color(0.82, 0.9, 0.76))
 	mat.set_shader_parameter("sway_from", 0.1)
 	mat.set_shader_parameter("canopy_from", 0.12)
-	_multimesh(mg.scatter("shrubs"), [Flora.bush(2), Flora.bush(5), Flora.bush(8, true), Flora.bush(11, true)], mat, true,
+	shrub_nodes = _multimesh(mg.scatter("shrubs"), [Flora.bush(2), Flora.bush(5), Flora.bush(8, true), Flora.bush(11, true)], mat, true,
 		func(v: float, _i: int) -> int: return int(v * 4.0) % 4,
 		_std_xform, true, 70.0)
 
 func _build_grass() -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/grass.gdshader")
-	_multimesh(mg.scatter("grass"), [Flora.grass_tuft(1, 9), Flora.grass_tuft(2, 6)], mat, false,
+	grass_nodes = _multimesh(mg.scatter("grass"), [Flora.grass_tuft(1, 9), Flora.grass_tuft(2, 6)], mat, false,
 		func(v: float, _i: int) -> int: return int(v) % 2,
 		_std_xform, false, 55.0)
 	var petals := [Color(0.95, 0.93, 0.85), Color(0.98, 0.8, 0.25), Color(0.7, 0.5, 0.95), Color(0.95, 0.45, 0.4)]
 	var flowers := []
 	for k in 4:
 		flowers.append(Flora.flower(k + 3, petals[k]))
-	_multimesh(mg.scatter("flowers"), flowers, mat, false,
+	grass_nodes += _multimesh(mg.scatter("flowers"), flowers, mat, false,
 		func(v: float, _i: int) -> int: return int(v) % 4,
 		_std_xform, false, 55.0)
 
