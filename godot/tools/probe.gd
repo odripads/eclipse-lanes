@@ -11,6 +11,9 @@ extends SceneTree
 ##   aim     a unit-target aim at a creep's centre takes that creep; heroes win near ties
 ##   camera  650 units all round the hero stay on screen and clear of the HUD at the
 ##           default zoom and fully zoomed out, at 16:9 and 16:10
+##   canopy  a tree whose canopy hides part of a hero (the player, or an enemy hero up
+##           the screen or off to the side) from the default camera fades, including trees
+##           2-3.5 m south of the hero; trees north of an enemy hero don't
 
 var fails := 0
 
@@ -28,6 +31,7 @@ func _run() -> void:
 	_hidden_pick()
 	_aim_and_hidden_target()
 	_camera()
+	_canopy()
 	print("PROBE done: %d failed" % fails)
 	quit(1 if fails > 0 else 0)
 
@@ -289,3 +293,96 @@ func _camera() -> void:
 			else:
 				_check("camera", worst > 0.0, line)
 		view.free()
+
+# ------------------------------------------------------------------ round 2: canopy fade
+
+## The canopy fade against an oracle: segments from a hero's shins, waist and chest to the
+## default camera, tested against the canopy triangles (local y >= 2 m, where the foliage
+## shader dithers) of the tree's real mesh. Heroes stand 2-3.5 m north of sampled trees
+## (the tree is south of them, toward the camera); the camera follows the player, or the
+## player stands 520 units south of (enemy up the screen) or 700 west of the hero.
+func _canopy() -> void:
+	var world := World.new()
+	root.add_child(world)
+	world.build()
+	var fade := world.canopy_fade
+	var hulls := {}
+	var hidden := func(id: int, feet: Vector3, chest: float, eye: Vector3) -> bool:
+		var mmi: MultiMeshInstance3D = fade.chunks[fade.chunk_of[id]][0]
+		var mesh := mmi.multimesh.mesh
+		if not hulls.has(mesh):
+			var faces := mesh.get_faces()
+			var top := PackedVector3Array()
+			for f in range(0, faces.size(), 3):
+				if faces[f].y >= 2.0 and faces[f + 1].y >= 2.0 and faces[f + 2].y >= 2.0:
+					top.append_array([faces[f], faces[f + 1], faces[f + 2]])
+			var tm := TriangleMesh.new()
+			tm.create_from_faces(top)
+			hulls[mesh] = tm
+		var inv := (mmi.get_meta("xforms")[fade.inst[id]] as Transform3D).affine_inverse()
+		for h: float in [0.3, 0.3 + (chest - 0.3) * 0.5, chest]:
+			var a := feet + Vector3.UP * h
+			if not (hulls[mesh] as TriangleMesh).intersect_segment(inv * a, inv * eye).is_empty():
+				return true
+		return false
+	# every 23rd tree inside the playable square
+	var trees := []
+	for id in fade.cx.size():
+		var sx: float = fade.cx[id] / Defs.S
+		var sy: float = fade.cz[id] / Defs.S
+		if id % 23 == 0 and sx > 300.0 and sx < Defs.SIZE - 300.0 and sy > 300.0 and sy < Defs.SIZE - 300.0:
+			trees.append(id)
+	var chest := minf(2.0 * 0.55, 1.6)
+	var cases := [["player", Vector2.ZERO], ["enemy hero up the screen", Vector2(0, 520)], ["enemy hero to the side", Vector2(-700, 0)]]
+	var calls := 0
+	var t0 := Time.get_ticks_usec()
+	for c: Array in cases:
+		var player: bool = c[0] == "player"
+		var by_d := []
+		var misses := 0
+		var hides_n := 0
+		var fades_n := 0
+		for d in [2.0, 2.5, 3.0, 3.5]:
+			var hides := 0
+			var fades := 0
+			for id: int in trees:
+				var hero := Vector2(fade.cx[id], fade.cz[id] - d) / Defs.S
+				var me: Vector2 = hero + c[1]
+				var focus := CameraRig.follow_point(me, 1.0)
+				var eye := CameraRig.view_at(world.at(focus.x, focus.y), 1.0).origin
+				var feet := world.at(hero.x, hero.y)
+				var out := {}
+				fade.covering(feet, chest, eye, player, out)
+				calls += 1
+				if hidden.call(id, feet, chest, eye):
+					hides += 1
+					if out.has(id):
+						fades += 1
+					else:
+						misses += 1
+			by_d.append("%.1f m: %d of %d" % [d, fades, hides])
+			hides_n += hides
+			fades_n += fades
+		_check("canopy", misses == 0 and hides_n > 0, "%s: trees 2-3.5 m south that hide the hero fade (%s; %d sampled trees per distance)" % [
+			c[0], ", ".join(by_d), trees.size()])
+	# an enemy hero's own back: canopies 2.5-3.5 m north of it (away from the camera) stay solid
+	var wrong := 0
+	var total := 0
+	for d in [2.5, 3.0, 3.5]:
+		for id: int in trees:
+			var hero := Vector2(fade.cx[id], fade.cz[id] + d) / Defs.S
+			var focus := CameraRig.follow_point(hero + Vector2(0, 520), 1.0)
+			var eye := CameraRig.view_at(world.at(focus.x, focus.y), 1.0).origin
+			var out := {}
+			fade.covering(world.at(hero.x, hero.y), chest, eye, false, out)
+			calls += 1
+			total += 1
+			if out.has(id) and not hidden.call(id, world.at(hero.x, hero.y), chest, eye):
+				wrong += 1
+	_check("canopy", wrong == 0, "enemy hero: trees 2.5-3.5 m north of it that don't hide it stay solid: %d of %d faded" % [wrong, total])
+	var us := Time.get_ticks_usec()
+	for k in 200:
+		var id: int = trees[k % trees.size()]
+		fade.covering(Vector3(fade.cx[id], fade.cy[id] - 2.0, fade.cz[id] - 2.5), chest, Vector3(fade.cx[id], 30, fade.cz[id] + 20), false, {})
+	print("PROBE canopy info  covering() %.1f us a unit (headless, 200 calls); %d checks run" % [(Time.get_ticks_usec() - us) / 200.0, calls])
+	world.free()
