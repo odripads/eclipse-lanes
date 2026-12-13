@@ -114,10 +114,12 @@ func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -
 			bar_lift = top + 0.45
 		Defs.K_MELEE, Defs.K_RANGED:
 			bar_lift = top + 0.2
+		# structures: just above the model (round 2: the bars used to float 2 m up into
+		# the trees and behind the top bar)
 		Defs.K_TOWER:
-			bar_lift = top + 1.9
+			bar_lift = top + 0.35
 		Defs.K_CORE:
-			bar_lift = top + 2.2
+			bar_lift = top + 0.45
 	anim = model.find_child("AnimationPlayer", true, false) as AnimationPlayer
 	if anim:
 		for loop in ["idle", "run"]:

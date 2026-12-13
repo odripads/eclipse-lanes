@@ -42,6 +42,8 @@ var _hero_tag := PackedInt32Array()
 var _hero_chan := PackedByteArray()
 var _hero_rect: Array[Rect2] = []
 var _hero_box: Array[Rect2] = []
+## The HUD's follow-hero button shows this frame (bars keep below it).
+var _follow_shown := false
 
 ## Disable and mark tags, most important first; drawn in a pill on the frame's top edge.
 const TAGS := ["STUNNED", "SILENCED", "ROOTED", "MARKED", "HIDDEN"]
@@ -119,6 +121,7 @@ func _draw_bars() -> void:
 	if _flash.size() < n:
 		_flash.resize(n)
 	var z := _zoom_k()
+	_follow_shown = battle.hud != null and battle.hud.follow_button_shown()
 	_hero_i.clear()
 	_hero_anchor.clear()
 	_hero_tag.clear()
@@ -155,7 +158,10 @@ func _draw_bars() -> void:
 		_hero_bar(_hero_i[k], _hero_rect[k], _hero_tag[k], me_team, dt)
 	_draw_popups(cam)
 
-## Screen point above unit `i`'s head, or x = -1e9 when it has no bar this frame.
+## Screen point above unit `i`'s head, or x = -1e9 when it has no bar this frame. Bars
+## never reach into the top HUD (score, clock, hero portraits) or the follow button: a
+## bar that would is pushed down to the safe line, and a unit standing under the top HUD
+## itself gets no bar.
 func _anchor(i: int, b: int, cam: Camera3D, vp: Vector2) -> Vector2:
 	var v: UnitView = battle.units.view(i)
 	if v == null or not v.alive or int(battle.cur[b + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0:
@@ -166,7 +172,23 @@ func _anchor(i: int, b: int, cam: Camera3D, vp: Vector2) -> Vector2:
 	var p := cam.unproject_position(head)
 	if p.x < -120 or p.y < -60 or p.x > vp.x + 120 or p.y > vp.y + 80:
 		return Vector2(-1e9, 0)
+	var lift := _bar_extent(int(battle.cur[b + Defs.U_KIND]))
+	var top := Hud.bar_safe_top(vp, p.x, _follow_shown)
+	if p.y - lift < top:
+		var feet := cam.unproject_position(v.global_position)
+		if feet.y < top + 8.0:
+			return Vector2(-1e9, 0)
+		p.y = minf(top + lift, feet.y)
 	return p
+
+## How far a unit's bar (with its label or tag pill) reaches above its anchor, in px.
+static func _bar_extent(kind: int) -> float:
+	match kind:
+		Defs.K_HERO:
+			return HERO_H + TAG_H + 4.0
+		Defs.K_TOWER, Defs.K_CORE:
+			return 26.0
+	return CREEP_H + 2.0
 
 ## Trailing damage chunk for unit `i`: the lost part lingers briefly, then drains.
 func _trail_of(i: int, id: int, frac: float, dt: float) -> float:
