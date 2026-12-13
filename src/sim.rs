@@ -6485,7 +6485,8 @@ mod tests {
     fn knockbacks_and_blinks_stop_at_the_trees() {
         let grid = nav::grid();
         // in the river where it runs north-west, the forest a few steps east
-        let river = vec2(1600., 1600.);
+        // (clear of the hidden shops' clearings)
+        let river = vec2(1300., 1300.);
         let (mut g, e) = lab(9);
         g.units[0].pos = river;
         g.units[e].pos = grid.nearest_open(river + vec2(60., 0.));
@@ -7182,6 +7183,125 @@ mod tests {
         g.damage(foe, near, 50., true);
         assert_eq!(g.units[near].hp, hp);
         assert!(g.inner.ex[near].shield < want);
+    }
+
+    // ------------------------------------------------------- shops, stash and courier
+
+    #[test]
+    fn shop_sites_are_open_and_clear() {
+        let grid = nav::grid();
+        let lay = crate::layout::lay();
+        let of = |kind: Site| -> Vec<Vec2> {
+            SHOP_SITES.iter().filter(|s| s.0 == kind).map(|s| s.1).collect()
+        };
+        let (side, hidden) = (of(Site::Side), of(Site::Hidden));
+        assert_eq!((side.len(), hidden.len()), (2, 2));
+        for &(site, p) in &SHOP_SITES {
+            // open ground at the stall and over most of its reach
+            assert!(grid.walkable(p), "{site:?} at {p:?} on closed ground");
+            let (mut open, mut all) = (0, 0);
+            for j in -24..=24 {
+                for i in -24..=24 {
+                    let q = p + vec2(i as f32, j as f32) * 15.;
+                    if q.distance(p) <= SITE_RADIUS {
+                        all += 1;
+                        open += grid.walkable(q) as usize;
+                    }
+                }
+            }
+            assert!(open * 2 > all, "{site:?} at {p:?}: {open} of {all} open");
+            // the stall's clearing: no tree, rock or shrub
+            assert!(
+                lay.props.iter().all(|&(q, ..)| q.distance(p) >= 180.),
+                "{site:?} at {p:?}: a prop in its clearing"
+            );
+            assert!(crate::layout::forest_fill()
+                .iter()
+                .filter(|f| f.inside)
+                .all(|f| f.pos.distance(p) >= 180.));
+            // clear of the towers, bases, the Gloamwell's spots, and far enough
+            // from the lab arena that no test fighting there stands in a shop
+            for k in 0..12 {
+                let t = tower_pos(k / 6, k / 2 % 3, k % 2);
+                assert!(t.distance(p) > 450., "{site:?} at {p:?} by a tower");
+            }
+            assert!(BASES.iter().all(|b| b.distance(p) > 1200.));
+            assert!(SHRINE_SPOTS.iter().all(|s| s.distance(p) > 250.));
+            assert!(ARENA.distance(p) > SITE_RADIUS + 150.);
+        }
+        // each side shop: on the river line, so both teams walk as far; its reach
+        // covers its side lane's bend; off the bridge deck
+        for &p in &side {
+            assert!((p.distance(fountain(0)) - p.distance(fountain(1))).abs() < 1.);
+            let bend = [LANES[0][2], LANES[2][2]]
+                .into_iter()
+                .min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)))
+                .unwrap();
+            let d = p.distance(bend);
+            assert!(d > 150. && d < SITE_RADIUS - 100., "side shop {p:?} {d:.0} from its bend");
+        }
+        assert!(side[0].distance(side[1]) > 4000., "both by one lane");
+        // the hidden shops: a mirrored pair deep in the jungle on flat ground
+        assert_eq!(hidden[0], vec2(hidden[1].y, hidden[1].x));
+        for &p in &hidden {
+            assert!(crate::layout::lane_dist(p) > 800.);
+            assert!(crate::layout::river_dist(p) > 200.);
+            // the stall (about 130 by 90) and the ground round it
+            let flat = (0..32).all(|k| {
+                let a = k as f32 * std::f32::consts::TAU / 32.;
+                (1..=4).all(|r| {
+                    let q = p + vec2(a.cos(), a.sin()) * 40. * r as f32;
+                    crate::layout::elevation_at(q) == 0.
+                })
+            });
+            assert!(flat && crate::layout::elevation_at(p) == 0., "hidden shop {p:?} not on flat ground");
+            for &(c, radii, _) in &lay.plateaus {
+                assert!(((p - c) / radii).length() > 1.4, "hidden shop {p:?} by the plateau at {c:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn side_and_hidden_shops_sell_their_wares_in_person() {
+        let mut g = quiet(0);
+        g.units[0].gold = 10_000;
+        let site = |kind: Site| SHOP_SITES.iter().find(|s| s.0 == kind).unwrap().1;
+        // a hidden-only part is sold nowhere else, not even into the stash
+        assert_eq!(ITEMS[PENUMBRA_SILK].sold, AT_HIDDEN);
+        assert!(!g.can_buy(0, PENUMBRA_SILK));
+        assert_eq!(g.price_now(0, WRAITHSILK_CLOAK), None);
+        g.units[0].pos = site(Site::Side);
+        assert_eq!(g.shops_in_reach(0), AT_SIDE);
+        assert!(!g.can_buy(0, PENUMBRA_SILK));
+        // a side-shop ware lands in the inventory; a base-only item waits in the stash
+        assert!(ITEMS[SWIFT_BOOTS].sold & AT_SIDE != 0 && g.buy(SWIFT_BOOTS));
+        assert_eq!(g.units[0].items[SWIFT_BOOTS], 1);
+        assert_eq!(ITEMS[THIRST_FANG].sold, AT_BASE);
+        assert!(g.buy(THIRST_FANG));
+        assert_eq!(g.purse(0).stash[THIRST_FANG], 1);
+        // anything sells back at a side shop, for half
+        let gold = g.units[0].gold;
+        assert!(g.sell(SWIFT_BOOTS));
+        assert_eq!(g.units[0].gold, gold + Game::sell_value(SWIFT_BOOTS));
+        // the hidden shop: its rare part into the inventory; for a completed item
+        // the rest waits in the stash with the recipe paid, and it forms where
+        // the parts meet
+        g.units[0].pos = site(Site::Hidden);
+        assert_eq!(g.shops_in_reach(0), AT_HIDDEN);
+        assert!(g.buy(WRAITHSILK_CLOAK));
+        assert_eq!(g.units[0].items[PENUMBRA_SILK], 1);
+        assert_eq!(g.purse(0).stash[GALEFEATHER_SASH], 1);
+        assert_eq!(g.purse(0).recipes[WRAITHSILK_CLOAK], 1);
+        assert!(g.courier_deliver());
+        for _ in 0..60 * 30 {
+            g.step(1. / 30.);
+            if g.units[0].items[WRAITHSILK_CLOAK] == 1 {
+                break;
+            }
+        }
+        assert_eq!(g.units[0].items[WRAITHSILK_CLOAK], 1, "never formed");
+        assert_eq!(g.purse(0).recipes[WRAITHSILK_CLOAK], 0);
+        assert_eq!(g.units[0].items[PENUMBRA_SILK] + g.units[0].items[GALEFEATHER_SASH], 0);
     }
 
     #[test]

@@ -159,6 +159,10 @@ fn build_fill() -> Vec<Filler> {
             if near > 125. || near < 48. {
                 continue;
             }
+            // the shops' clearings stay open (`terrain.rs`)
+            if near_shop(p) {
+                continue;
+            }
             if lane_d < 122.
                 || river_dist(p) < 120.
                 || trail_distance(p) < 56.

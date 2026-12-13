@@ -708,17 +708,24 @@ pub enum Site {
 /// Reach of a side or hidden shop (the base shop's is `sim::SHOP_RADIUS`).
 pub const SITE_RADIUS: f32 = 360.;
 
-/// The shops away from the fountains: (kind, where). Both side shops stand on
-/// the river line at the side lanes' bends, inside the corner, so either team
-/// walks as far to them; the hidden shops are a mirrored pair, one in each
-/// team's jungle between its bottom (Dawn) or top (Dusk) camps and the river.
-/// Every spot is on open ground at the lanes' level, clear of the lanes, the
-/// river boss's pit and the jungle camps (`shop_sites_are_open_and_clear`).
+/// The shops away from the fountains: (kind, where).
+///
+/// The two side shops are barges moored on the river line just past the top and
+/// bottom lanes' bridges, toward the map corner: on the line itself, so either
+/// team walks exactly as far to them; within reach of the lane's bend but off the
+/// bridge deck; far from the river boss's pit (3700, 3700) in the bottom river.
+///
+/// The hidden shops are a mirrored pair (x and y swapped), one deep in each
+/// team's top jungle, about 1000 from every lane, between the river and its hard
+/// camp: on flat ground at the lanes' level, clear of the jungle plateaus and
+/// their cliffs, the river's low ground, the Gloamwell's banks and the camps and
+/// their footpaths. Trees keep a clearing round every site (`terrain.rs`).
+/// `shop_sites_are_open_and_clear` checks all of this that the map here knows.
 pub const SHOP_SITES: [(Site, Vec2); 4] = [
-    (Site::Side, vec2(800., 800.)),
-    (Site::Side, vec2(4000., 4000.)),
-    (Site::Hidden, vec2(3020., 3860.)),
-    (Site::Hidden, vec2(3860., 3020.)),
+    (Site::Side, vec2(360., 360.)),
+    (Site::Side, vec2(4440., 4440.)),
+    (Site::Hidden, vec2(1500., 1880.)),
+    (Site::Hidden, vec2(1880., 1500.)),
 ];
 
 /// The shops a client marks on the map: every site plus both fountains.
