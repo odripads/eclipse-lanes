@@ -215,6 +215,54 @@ static func _treant() -> Node3D:
 		root.add_child(arm)
 	return root
 
+static var _outline_meshes := {}
+
+## A copy of a skinned hero mesh whose tangents carry smoothed normals (every normal at a
+## corner's position averaged), for the hero outline (outline.gdshader): the hull pushes
+## out along them, so faceted forge models grow a closed shell instead of splitting at
+## their hard edges. Tangents are skinned with the mesh, so the shell follows the pose.
+## (The forge characters have no normal maps, so their shading never reads the tangents.)
+## Built once per source mesh while the match loads; the portraits keep the source.
+static func outline_mesh(src: Mesh) -> Mesh:
+	if _outline_meshes.has(src):
+		return _outline_meshes[src]
+	var am := src as ArrayMesh
+	if am == null or am.get_blend_shape_count() > 0:
+		src.set_meta("outline_ready", true)
+		_outline_meshes[src] = src
+		return src
+	var t0 := Time.get_ticks_usec()
+	var out := ArrayMesh.new()
+	for si in am.get_surface_count():
+		var arr := am.surface_get_arrays(si)
+		var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var n: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+		var keys: Array[Vector3i] = []
+		keys.resize(v.size())
+		var acc := {}
+		for i in v.size():
+			var k := Vector3i((v[i] * 2000.0).round())
+			keys[i] = k
+			acc[k] = acc.get(k, Vector3.ZERO) + n[i]
+		var tan := PackedFloat32Array()
+		tan.resize(v.size() * 4)
+		for i in v.size():
+			var d: Vector3 = acc[keys[i]]
+			d = d.normalized() if d.length_squared() > 1e-8 else n[i]
+			tan[i * 4] = d.x
+			tan[i * 4 + 1] = d.y
+			tan[i * 4 + 2] = d.z
+			tan[i * 4 + 3] = 1.0
+		arr[Mesh.ARRAY_TANGENT] = tan
+		var flags := am.surface_get_format(si) & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS
+		out.add_surface_from_arrays(am.surface_get_primitive_type(si), arr, [], {}, flags)
+		out.surface_set_material(si, am.surface_get_material(si))
+		out.surface_set_name(si, am.surface_get_name(si))
+	out.set_meta("outline_ready", true)
+	_outline_meshes[src] = out
+	print("outline mesh %s: %d us" % [src.resource_name, Time.get_ticks_usec() - t0])
+	return out
+
 ## Meshes inside a character that are weapons/props (hidden unless listed in "props").
 const PROP_NAMES := ["1H_Crossbow", "2H_Crossbow", "Knife", "Knife_Offhand", "Throwable",
 	"1H_Axe", "1H_Axe_Offhand", "2H_Axe", "Mug", "Barbarian_Round_Shield", "Barbarian_Hat",
