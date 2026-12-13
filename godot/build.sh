@@ -34,14 +34,16 @@ cp ../assets/music/*.ogg assets/game/music/
 cp ../assets/display.ttf assets/game/fonts/cinzel.ttf
 cp ../assets/body.ttf assets/game/fonts/manrope.ttf
 cp ../assets/heroes/*.png assets/game/heroes/ 2>/dev/null || true
+# Painted key art (menu, loading, hero splashes): imported lossless, never VRAM-compressed.
+mkdir -p assets/game/art
+cp ../assets/art/*.jpg assets/game/art/
 # Forge models (tools/forge): every assets/models/<name>.glb replaces its placeholder.
 mkdir -p assets/game/models
 cp ../assets/models/*.glb ../assets/models/*.json assets/game/models/ 2>/dev/null || true
-# Per-hero voice lines and splash art (optional): assets/vo/<hero>_<line>.ogg and
-# assets/splash/<hero>.png, names in docs/heroes.md. Heroes without them stay silent / use the model.
-mkdir -p assets/game/vo assets/game/splash
+# Per-hero voice lines: assets/vo/<hero>_<line>.ogg, names in docs/heroes.md. A hero
+# without them stays silent.
+mkdir -p assets/game/vo
 cp ../assets/vo/*.ogg assets/game/vo/ 2>/dev/null || true
-cp ../assets/splash/*.png assets/game/splash/ 2>/dev/null || true
 
 # First run (or new assets): let Godot import everything once, headless.
 "$GODOT" --headless --path . --import >/dev/null 2>&1 || "$GODOT" --headless --path . --editor --quit >/dev/null 2>&1 || true

@@ -740,6 +740,19 @@ impl Match {
             format!("{} Favor {:.0}s", ["Dawn", "Dusk"][1 - team], favor[1 - team].ceil()),
             TEAM[1 - team],
         );
+        // Tharvok's relics: the Tide Ember until it fades, the Deep Pearls (V) and a heal
+        let ember = ex.ember - g.time;
+        add(
+            ember > 0.,
+            format!("Tide Ember {}:{:02}", ember as u32 / 60, ember as u32 % 60),
+            TIDE_C,
+        );
+        add(
+            ex.pearls > 0,
+            format!("Deep Pearl{}  V", if ex.pearls > 1 { format!(" ×{}", ex.pearls) } else { String::new() }),
+            PEARL_C,
+        );
+        add(ex.pearl_t > 0., format!("Pearl heal {:.1}", ex.pearl_t), PEARL_C);
         for (k, (s, c)) in chips.iter().take(8).enumerate() {
             let r = Rect::new(
                 360. + (k % 4) as f32 * 109.,

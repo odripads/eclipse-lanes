@@ -12,11 +12,24 @@ var hovered := -1
 var selected := -1
 ## SimBridge.cast_phases() this frame: the ten heroes' spell wind-ups (3 floats each).
 var cast_phases := PackedFloat32Array()
-## Parked creep views by "kind|team", reused for new spawns (see prewarm).
+## Parked creep views by "kind|team" (jungle creatures by "5|n<index>", the boss by
+## "6|2"), reused for new spawns (see prewarm).
 var _pool := {}
+## Creep, creature or boss views built on the spot because their pool ran dry (the probe
+## expects none: a fresh view mid-fight is a hitch).
+var unpooled := 0
+var unpooled_by := {}
 ## Creep views kept parked per kind and team; a frame tops a short pool up by one view.
 const POOL_PREWARM := {Defs.K_MELEE: 30, Defs.K_RANGED: 20}
-const POOL_LOW := 8
+## Refill below this: one team's biggest wave lands at once (after 8:00, 4 melee in each
+## of 3 lanes), so a pool holding fewer could run dry when the next one spawns.
+const POOL_LOW := 12
+## Jungle views parked per creature: every camp stacked once (two full sets) plus a few
+## still dying: imps, lynxes, shamans, wardens, sprites, drakes; and the boss.
+const NEUTRAL_PREWARM: Array[int] = [14, 18, 10, 6, 10, 10]
+## Refill a creature's pool below one full set of it (sim CAMP_UNITS over CAMPS): on a
+## minute mark every camp of a kind may fill at once.
+const NEUTRAL_LOW: Array[int] = [6, 8, 4, 2, 4, 4]
 ## Spawning views stops for the frame once it has taken this long (µs); the rest of a
 ## wave gets its views over the next frame or two. Heroes are never held back.
 const SPAWN_BUDGET_US := 1500
@@ -27,35 +40,51 @@ func prewarm() -> void:
 		for kind: int in POOL_PREWARM:
 			for k in POOL_PREWARM[kind]:
 				_park(_make_parked(kind, team))
+	for n in NEUTRAL_PREWARM.size():
+		for k in NEUTRAL_PREWARM[n]:
+			_park(_make_parked(Defs.K_NEUTRAL, Defs.NEUTRAL, n))
+	_park(_make_parked(Defs.K_BOSS, Defs.NEUTRAL))
 
-func _make_parked(kind: int, team: int) -> UnitView:
+## Sim radius(Kind) of a parked view's unit (the jungle's from sim::NEUTRALS).
+const NEUTRAL_RADIUS: Array[float] = [17.0, 20.0, 18.0, 34.0, 16.0, 38.0]
+
+func _make_parked(kind: int, team: int, hero := -1) -> UnitView:
 	var row := PackedFloat32Array()
 	row.resize(Defs.U_STRIDE)
 	row[Defs.U_ID] = -1
 	row[Defs.U_KIND] = kind
-	row[Defs.U_HERO] = -1
+	row[Defs.U_HERO] = hero
 	row[Defs.U_TEAM] = team
 	row[Defs.U_OWNER] = -1
 	row[Defs.U_HP] = 1.0
 	row[Defs.U_MHP] = 1.0
-	row[Defs.U_RAD] = 18.0 if kind == Defs.K_MELEE else 16.0  # sim radius(Kind)
+	match kind:
+		Defs.K_MELEE: row[Defs.U_RAD] = 18.0
+		Defs.K_NEUTRAL: row[Defs.U_RAD] = NEUTRAL_RADIUS[clampi(hero, 0, 5)]
+		Defs.K_BOSS: row[Defs.U_RAD] = 64.0
+		_: row[Defs.U_RAD] = 16.0
 	row[Defs.U_FY] = 1.0
 	var v := UnitView.new()
 	add_child(v)
 	v.setup(world, -1, row, 0, false)
 	return v
 
+static func _key(kind: int, team: int, hero: int) -> String:
+	if kind == Defs.K_NEUTRAL:
+		return "%d|n%d" % [kind, hero]
+	return "%d|%d" % [kind, team]
+
 static func _pool_key(cur: PackedFloat32Array, b: int) -> String:
 	var kind := int(cur[b + Defs.U_KIND])
-	if kind != Defs.K_MELEE and kind != Defs.K_RANGED:
+	if kind != Defs.K_MELEE and kind != Defs.K_RANGED and kind != Defs.K_NEUTRAL and kind != Defs.K_BOSS:
 		return ""
 	if int(cur[b + Defs.U_FLAGS]) & Defs.F_SUMMON != 0:
 		return ""
-	return "%d|%d" % [kind, int(cur[b + Defs.U_TEAM])]
+	return _key(kind, int(cur[b + Defs.U_TEAM]), int(cur[b + Defs.U_HERO]))
 
 func _park(v: UnitView) -> void:
 	v.park()
-	var key := "%d|%d" % [v.kind, v.team]
+	var key := _key(v.kind, v.team, v.hero)
 	if not _pool.has(key):
 		_pool[key] = []
 	(_pool[key] as Array).append(v)
@@ -69,16 +98,34 @@ func _take(cur: PackedFloat32Array, i: int, b: int) -> UnitView:
 	v.reuse(i, cur, b)
 	return v
 
-## Keep every pool above POOL_LOW, one new view per frame at most (and only in frames
-## that spawned no views).
+## Keep every pool at its low mark (POOL_LOW, NEUTRAL_LOW, one boss), one new view per
+## frame at most (and only in frames that spawned no views), for the pool that is
+## shortest of its mark, so a lane pool can't starve the creatures' or the other way.
 func _refill() -> void:
+	var best := ""
+	var best_short := 0.0
 	for key: String in _pool:
-		if (_pool[key] as Array).size() < POOL_LOW:
-			var parts := key.split("|")
-			var t0 := Perf.start()
-			_park(_make_parked(int(parts[0]), int(parts[1])))
-			Perf.add_since("units/spawn", t0)
-			return
+		var parts := key.split("|")
+		var kind := int(parts[0])
+		var low := POOL_LOW
+		if kind == Defs.K_NEUTRAL:
+			low = NEUTRAL_LOW[clampi(int(parts[1].substr(1)), 0, NEUTRAL_LOW.size() - 1)]
+		elif kind == Defs.K_BOSS:
+			low = 1
+		var short := 1.0 - float((_pool[key] as Array).size()) / low
+		if short > best_short:
+			best = key
+			best_short = short
+	if best == "":
+		return
+	var parts := best.split("|")
+	var kind := int(parts[0])
+	var t0 := Perf.start()
+	if kind == Defs.K_NEUTRAL:
+		_park(_make_parked(kind, Defs.NEUTRAL, int(parts[1].substr(1))))
+	else:
+		_park(_make_parked(kind, int(parts[1])))
+	Perf.add_since("units/spawn", t0)
 
 func update(prev: PackedFloat32Array, cur: PackedFloat32Array, alpha: float, dt: float) -> void:
 	var st := Defs.U_STRIDE
@@ -96,6 +143,10 @@ func update(prev: PackedFloat32Array, cur: PackedFloat32Array, alpha: float, dt:
 			var t0 := Perf.start()
 			v = _take(cur, i, b)
 			if v == null:
+				var key := _pool_key(cur, b)
+				if key != "":
+					unpooled += 1
+					unpooled_by[key] = int(unpooled_by.get(key, 0)) + 1
 				v = UnitView.new()
 				add_child(v)
 				v.setup(world, i, cur, b, i == 0)
@@ -132,9 +183,10 @@ func update(prev: PackedFloat32Array, cur: PackedFloat32Array, alpha: float, dt:
 		_refill()
 
 static func _pool_key_of(v: UnitView) -> String:
-	if (v.kind != Defs.K_MELEE and v.kind != Defs.K_RANGED) or v.summon:
+	var pooled := v.kind == Defs.K_MELEE or v.kind == Defs.K_RANGED or v.kind == Defs.K_NEUTRAL or v.kind == Defs.K_BOSS
+	if not pooled or v.summon:
 		return ""
-	return "%d|%d" % [v.kind, v.team]
+	return _key(v.kind, v.team, v.hero)
 
 func view(i: int) -> UnitView:
 	if i < 0 or i >= by_index.size() or not is_instance_valid(by_index[i]):

@@ -14,12 +14,16 @@ uniform sampler2D foam_noise : filter_linear_mipmap, repeat_enable;
 uniform sampler2D aux : filter_linear, repeat_disable;
 uniform vec2 aux_origin = vec2(0.0);
 uniform float aux_size = 1.0;
-uniform vec3 shallow : source_color = vec3(0.36, 0.8, 0.74);
-uniform vec3 middle : source_color = vec3(0.12, 0.52, 0.54);
-uniform vec3 deep : source_color = vec3(0.03, 0.22, 0.3);
-uniform vec3 foam_color : source_color = vec3(0.92, 0.98, 0.95);
-uniform vec2 flow = vec2(0.045, 0.045);
-uniform float clarity = 0.55;
+// Muted, earthy river: green-grey shallows into deep slate teal, so the water frames the
+// lanes instead of outshining the units. Foam stays a thin, broken line at the banks.
+uniform vec3 shallow : source_color = vec3(0.32, 0.53, 0.5);
+uniform vec3 middle : source_color = vec3(0.12, 0.34, 0.37);
+uniform vec3 deep : source_color = vec3(0.04, 0.15, 0.2);
+uniform vec3 foam_color : source_color = vec3(0.74, 0.78, 0.74);
+uniform vec2 flow = vec2(0.036, 0.036);
+uniform float clarity = 0.45;
+// Strength of the lapping lines and drifting flecks (the bank line itself always shows).
+uniform float lapping = 0.35;
 
 varying vec3 wpos;
 
@@ -64,21 +68,22 @@ void fragment() {
 
 	float fn = texture(foam_noise, p * 0.35 + TIME * flow * 2.0).r;
 	float fn2 = texture(foam_noise, p * 0.9 - TIME * flow).r;
-	// a crisp line where the water meets banks, stones and legs, a little broken
-	float foam = 1.0 - smoothstep(0.02, 0.05 + 0.05 * fn, thick);
+	// a soft line where the water meets banks, stones and legs, broken by the noise
+	float foam = (1.0 - smoothstep(0.015, 0.04 + 0.04 * fn, thick)) * smoothstep(0.25, 0.6, fn + 0.2);
 	// and two lines lapping out from it and fading, half a cycle apart, in broken pieces
 	for (int k = 0; k < 2; k++) {
 		float ph = fract(TIME * 0.21 + float(k) * 0.5 + fn * 0.3);
 		float ring = 0.05 + 0.2 * ph;
 		float lap = 1.0 - smoothstep(0.012, 0.03, abs(thick - ring));
-		foam = max(foam, lap * (1.0 - ph) * smoothstep(0.3, 0.55, fn2 + 0.25 * (1.0 - ph)) * 0.85);
+		foam = max(foam, lap * (1.0 - ph) * smoothstep(0.3, 0.55, fn2 + 0.25 * (1.0 - ph)) * lapping);
 	}
-	foam += smoothstep(0.8, 0.93, fn2) * 0.1 * (1.0 - t);
-	foam = clamp(foam, 0.0, 1.0);
+	foam += smoothstep(0.82, 0.95, fn2) * 0.12 * lapping * (1.0 - t);
+	foam = clamp(foam, 0.0, 0.85);
 
-	ROUGHNESS = mix(0.05, 0.6, foam);
+	// a little rougher than glass: sun glints spread into a soft sheen
+	ROUGHNESS = mix(0.14, 0.6, foam);
 	METALLIC = 0.0;
-	SPECULAR = 0.65;
+	SPECULAR = 0.5;
 #ifdef REFRACT
 	ALBEDO = mix(body * (1.0 - transmit), foam_color, foam);
 	EMISSION = refr * body * 1.6 * transmit * (1.0 - foam);
