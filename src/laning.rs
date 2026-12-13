@@ -449,6 +449,7 @@ impl Game {
                 sp + (f - sp).normalize_or_zero() * 300.
             }
             Some(Task::Shrine) => self.shrine_target(),
+            Some(Task::Ward(k)) => WARD_SPOTS[k].pos(team),
             None => self.lane_anchor(i, lane),
         };
         let ganking = matches!(task, Some(Task::Gank(_)));
@@ -523,6 +524,13 @@ impl Game {
             self.inner.ex[i].order = Order::Move(self.route(i, away));
             return;
         }
+        // An enemy Watchlight in sight: break it while no enemy hero threatens.
+        if danger < 0.5 * hp {
+            if let Some(w) = self.enemy_ward_near(i, 600.) {
+                self.inner.ex[i].order = Order::Attack(w, self.units[w].id);
+                return;
+            }
+        }
         // On a gank: walk at the target past the wave and other heroes.
         if let Some(Task::Gank(t)) = task {
             let tp = self.units[t].pos;
@@ -539,6 +547,16 @@ impl Game {
                 return;
             }
             self.inner.ex[i].task = None;
+        }
+        // To a ward spot: walk there and plant.
+        if let Some(Task::Ward(_)) = task {
+            if pos.distance(anchor) <= WARD_RANGE - 60. {
+                self.plant_by(i, anchor);
+                self.inner.ex[i].task = None;
+            } else {
+                self.inner.ex[i].order = Order::Move(self.route(i, anchor));
+            }
+            return;
         }
         // To the Gloamwell: walk into its ring and hold it, fighting whoever comes.
         // While laning it is worth no death: outnumbered there, or facing burst
@@ -703,6 +721,12 @@ impl Game {
                     now < until && self.alive(j) && self.alive(s)
                 }
                 Some((Task::Shrine, until)) => now < until && self.alive(j) && self.shrine_live(),
+                Some((Task::Ward(k), until)) => {
+                    now < until
+                        && self.alive(j)
+                        && self.units[j].items[WATCHLIGHT] > 0
+                        && !self.ward_covered(team, k)
+                }
                 None => true,
             };
             if !keep {
@@ -710,6 +734,7 @@ impl Game {
             }
         }
         self.plan_shrine(team);
+        self.plan_wards(team);
         if self.laning() {
             return;
         }
@@ -942,6 +967,77 @@ impl Game {
         });
         for j in cands.into_iter().take(want - have) {
             self.inner.ex[j].task = Some((Task::Shrine, now + 40.));
+        }
+    }
+
+    // ------------------------------------------------------------ Watchlights
+
+    /// The bot that buys and plants its team's Watchlights: the second hero of
+    /// the bottom lane.
+    fn ward_carrier(&self, i: usize) -> bool {
+        i % 5 == 4 && (i != 0 || self.inner.autopilot)
+    }
+
+    /// A live ward of `team` stands near `WARD_SPOTS[k]`.
+    fn ward_covered(&self, team: usize, k: usize) -> bool {
+        let p = WARD_SPOTS[k].pos(team);
+        (FIRST_MINION..self.units.len()).any(|w| {
+            let u = &self.units[w];
+            u.kind == Kind::Ward && u.team == team && u.hp > 0. && u.pos.distance(p) < 700.
+        })
+    }
+
+    /// The nearest enemy ward that hero `i`'s team sees within `r`.
+    fn enemy_ward_near(&self, i: usize, r: f32) -> Option<usize> {
+        let team = self.units[i].team;
+        let pos = self.units[i].pos;
+        (FIRST_MINION..self.units.len())
+            .filter(|&w| {
+                self.units[w].kind == Kind::Ward
+                    && self.dewards(i, w)
+                    && !self.hidden(w, team)
+                    && self.units[w].pos.distance(pos) <= r
+            })
+            .min_by(|&a, &b| {
+                let d = |w: usize| self.units[w].pos.distance(pos);
+                d(a).total_cmp(&d(b))
+            })
+    }
+
+    /// Send one bot holding a Watchlight to the nearest spot worth a ward that no
+    /// live allied ward covers (`WARD_SPOTS`), one trip at a time per team.
+    fn plan_wards(&mut self, team: usize) {
+        let now = self.time;
+        let busy = (0..10).any(|j| {
+            self.units[j].team == team && matches!(self.inner.ex[j].task, Some((Task::Ward(_), _)))
+        });
+        if busy {
+            return;
+        }
+        let reach = if self.laning() { 1800. } else { 3000. };
+        let mut best: Option<(usize, usize, f32)> = None;
+        for j in 0..10 {
+            let u = &self.units[j];
+            if u.team != team
+                || !self.free_bot(j)
+                || self.inner.ex[j].task.is_some()
+                || u.items[WATCHLIGHT] == 0
+                || u.hp < 0.5 * u.max_hp
+            {
+                continue;
+            }
+            for (k, s) in WARD_SPOTS.iter().enumerate() {
+                if now < s.from || self.ward_covered(team, k) {
+                    continue;
+                }
+                let d = u.pos.distance(s.pos(team));
+                if d < reach && best.map_or(true, |b| d < b.2) {
+                    best = Some((j, k, d));
+                }
+            }
+        }
+        if let Some((j, k, _)) = best {
+            self.inner.ex[j].task = Some((Task::Ward(k), now + 35.));
         }
     }
 
@@ -1608,6 +1704,16 @@ impl Game {
     fn bot_shop_step(&mut self, i: usize) -> bool {
         let h = self.hero_kind(i).unwrap() % PLAN.len();
         let step = self.inner.ex[i].shop_step;
+        // the ward carrier keeps a Watchlight or two once its first item is in,
+        // leaving the last ones in the stock to the rest of the team
+        if self.ward_carrier(i)
+            && step >= 1
+            && self.units[i].items[WATCHLIGHT] < WARD_CARRY
+            && self.ward_stock(self.units[i].team) >= 2
+            && self.buy_by(i, WATCHLIGHT)
+        {
+            return true;
+        }
         if step < PLAN[h].len() {
             // from the fifth opening item on, this lineup's active item comes first
             if step >= 4 {
@@ -1712,7 +1818,7 @@ impl Game {
         }
         // an active item is never spare: it was bought for this lineup
         let spare = (0..SHOP.len())
-            .filter(|&k| active_slot(k).is_none())
+            .filter(|&k| active_slot(k).is_none() && k != WATCHLIGHT)
             .flat_map(|k| std::iter::repeat(k).take(free[k]))
             .collect();
         (target, spare)
@@ -1762,6 +1868,37 @@ mod laning_tests {
                 .count();
         }
         (g, tower_hits)
+    }
+
+    #[test]
+    fn bots_buy_watchlights_and_plant_them_at_the_ward_spots() {
+        let mut g = Game::with_seed(0, 11);
+        g.inner.autopilot = true;
+        let mut planted: [Vec<Vec2>; 2] = [vec![], vec![]];
+        let mut seen = g.inner.cue_seq;
+        while g.time < 720. && g.winner.is_none() {
+            g.step(0.1);
+            for c in g.cues_since(seen) {
+                if let Cue::Plant { src } = c.cue {
+                    planted[g.units[src].team].push(c.pos);
+                }
+            }
+            seen = g.inner.cue_seq;
+        }
+        eprintln!(
+            "wards by 12:00: planted {:?} {:?}, broken {:?}",
+            planted[0], planted[1], g.inner.wards_broken
+        );
+        for t in 0..2 {
+            assert!(planted[t].len() >= 2, "team {t} planted {} wards", planted[t].len());
+            let spots: Vec<Vec2> = WARD_SPOTS.iter().map(|s| s.pos(t)).collect();
+            for p in &planted[t] {
+                assert!(
+                    spots.iter().any(|s| s.distance(*p) < 80.),
+                    "team {t} warded {p}, off every spot"
+                );
+            }
+        }
     }
 
     #[test]

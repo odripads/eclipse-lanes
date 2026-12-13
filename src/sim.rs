@@ -331,8 +331,9 @@ pub const CAST_POINT: [[f32; 4]; 10] = [
 /// (name, short description, gold). `Unit::items[k]` counts copies of SHOP[k].
 /// The first `BASE_ITEMS` are bought outright; then come the upgrades, each made
 /// from two items plus recipe gold (see `RECIPES`), whose price here is the full
-/// price: both components plus the recipe. The last three are the active items
-/// (`ACTIVE_ITEMS`): bought outright, one copy each, used with a key.
+/// price: both components plus the recipe. Then come the three active items
+/// (`ACTIVE_ITEMS`): bought outright, one copy each, used with a key. Last is the
+/// Watchlight (`WATCHLIGHT`), a consumable ward from a limited team stock.
 pub const SHOP: [(&str, &str, usize); ITEM_KINDS] = [
     ("Ember Blade", "+16 attack damage", 400),
     ("Bastion Plate", "+220 max health", 450),
@@ -385,6 +386,11 @@ pub const SHOP: [(&str, &str, usize); ITEM_KINDS] = [
         "+200 max health, +100 mana. Use: you and allied heroes within 700 gain a 120 + 12 per level shield for 5 s (45 s cooldown)",
         1050,
     ),
+    (
+        "Watchlight",
+        "Plant within 500 (V): a hidden eye that sees 1600 around, high ground included, for 6 min. Stacks in one slot; limited team stock",
+        75,
+    ),
 ];
 
 /// The active items, as `SHOP` indices, in key order (Z, X, C on both clients).
@@ -406,6 +412,91 @@ pub const HEARTHWARD_SHIELD: (f32, f32, f32, f32) = (700., 120., 12., 5.);
 /// The active slot (0 Z, 1 X, 2 C) of `SHOP[k]`, if it is an active item.
 pub fn active_slot(k: usize) -> Option<usize> {
     ACTIVE_ITEMS.iter().position(|&a| a == k)
+}
+
+// ---------------------------------------------------------------- the Watchlight
+
+/// The Watchlight: a ward a hero plants (`Order::Plant`, key V) up to
+/// `WARD_RANGE` away. It stands `WARD_LIFE` seconds as a `Kind::Ward` unit and
+/// sees `vision::WARD_SIGHT` around from above (over cliffs and trees). Enemies
+/// cannot see it unless one of their heroes stands within `WARD_SPOT` of it or it
+/// is inside one of their towers' or core's `TRUE_SIGHT`; then only heroes can
+/// attack it, and each hit breaks one of its `WARD_HITS`.
+pub const WATCHLIGHT: usize = 15;
+pub const WARD_RANGE: f32 = 500.;
+pub const WARD_LIFE: f32 = 360.;
+pub const WARD_HITS: f32 = 2.;
+/// A hero carries at most this many (one inventory slot for the stack).
+pub const WARD_CARRY: usize = 2;
+/// Each team's shop stock: (at the start, at most, seconds per restock).
+pub const WARD_STOCK: (usize, usize, f32) = (2, 4, 90.);
+/// An enemy hero this close spots a ward.
+pub const WARD_SPOT: f32 = 200.;
+/// Towers and cores spot wards this close.
+pub const TRUE_SIGHT: f32 = 700.;
+/// Gold to the hero who breaks an enemy ward.
+pub const WARD_BOUNTY: usize = 40;
+
+/// Where a bot ward goes, relative to a landmark, so the spot moves with it.
+#[derive(Clone, Copy, Debug)]
+pub enum WardAt {
+    /// The Gloamwell's spot `SHRINE_SPOTS[.0]`.
+    Shrine(usize),
+    /// The river crossing of lane `.0` (`LANES[.0][2]`).
+    Bridge(usize),
+    /// The top of jungle ledge ramp `layout::tiers::ramps()[.0]`.
+    LedgeTop(usize),
+    /// Point `.1` of the jungle trail `layout::trails()[.0]`.
+    Trail(usize, usize),
+    /// A fixed point.
+    Point(Vec2),
+}
+
+/// A bot ward spot, from Dawn's side of the map (Dusk plants the mirror image):
+/// the landmark, an offset from it, and the match time from which it is worth a
+/// ward. Bots ward the spots that no live allied ward covers, nearest first. A new
+/// objective (a camp, a pit) gets wards by adding a line here.
+#[derive(Clone, Copy, Debug)]
+pub struct WardSpot {
+    pub at: WardAt,
+    pub offset: Vec2,
+    pub from: f32,
+}
+
+pub const WARD_SPOTS: [WardSpot; 9] = [
+    // the Gloamwell's two spots, on our bank, clear of the fight in its ring
+    WardSpot { at: WardAt::Shrine(0), offset: vec2(-230., 230.), from: 60. },
+    WardSpot { at: WardAt::Shrine(1), offset: vec2(-230., 230.), from: 60. },
+    // the river beside each crossing, a little upstream of the lane traffic
+    WardSpot { at: WardAt::Bridge(0), offset: vec2(300., 260.), from: 0. },
+    WardSpot { at: WardAt::Bridge(2), offset: vec2(-300., -260.), from: 0. },
+    WardSpot { at: WardAt::Bridge(1), offset: vec2(-330., -280.), from: 150. },
+    // the enemy's jungle: its two ledges and the middle of its trails
+    WardSpot { at: WardAt::LedgeTop(8), offset: vec2(0., 0.), from: 300. },
+    WardSpot { at: WardAt::LedgeTop(9), offset: vec2(0., 0.), from: 300. },
+    WardSpot { at: WardAt::Trail(2, 2), offset: vec2(0., 0.), from: 420. },
+    WardSpot { at: WardAt::Trail(3, 2), offset: vec2(0., 0.), from: 420. },
+];
+
+impl WardSpot {
+    /// Where team `team` plants this ward: on open ground.
+    pub fn pos(&self, team: usize) -> Vec2 {
+        let p = match self.at {
+            WardAt::Shrine(k) => SHRINE_SPOTS[k % SHRINE_SPOTS.len()],
+            WardAt::Bridge(l) => LANES[l % 3][2],
+            WardAt::LedgeTop(r) => {
+                let r = &crate::layout::tiers::ramps()[r];
+                r.c - r.dir * (r.half_len + 90.)
+            }
+            WardAt::Trail(t, k) => {
+                let t = crate::layout::trails()[t];
+                t[k.min(t.len() - 1)]
+            }
+            WardAt::Point(p) => p,
+        } + self.offset;
+        let p = if team == 0 { p } else { crate::layout::tiers::mirror(p) };
+        nav::grid().nearest_open(p.clamp(Vec2::splat(40.), Vec2::splat(SIZE - 40.)))
+    }
 }
 
 // ---------------------------------------------------------------- the Gloamwell
@@ -513,6 +604,7 @@ pub const ITEM_STATS: [ItemStats; ITEM_KINDS] = [
     stats(0., 150., 0., 0., 0., 0., 0.),
     stats(0., 0., 0., 0., 20., 0., 0.),
     stats(0., 200., 100., 0., 0., 0., 0.),
+    stats(0., 0., 0., 0., 0., 0., 0.),
 ];
 
 /// Selling an item refunds this fraction of its full price.
@@ -592,6 +684,8 @@ pub enum Order {
         p: Vec2,
         tgt: Option<(usize, usize)>,
     },
+    /// Plant a Watchlight at the point: walk until it is within `WARD_RANGE`.
+    Plant(Vec2),
 }
 
 /// A basic attack in progress: windup until the attack point, then backswing.
@@ -776,6 +870,8 @@ pub enum Task {
     Push(usize),
     /// Claim (or fight for) the Gloamwell in the river.
     Shrine,
+    /// Plant a Watchlight at `WARD_SPOTS[.0]`.
+    Ward(usize),
 }
 
 /// A delayed area strike (meteor, artillery shell). Lands after `t`.
@@ -953,6 +1049,10 @@ pub enum Cue {
         src: usize,
         slot: usize,
     },
+    /// Hero `src` planted a Watchlight at the cue position.
+    Plant {
+        src: usize,
+    },
     /// The Gloamwell rose at `SHRINE_SPOTS[spot]` (public news).
     ShrineRise {
         spot: usize,
@@ -1053,6 +1153,12 @@ pub struct State {
     pub hero_dmg_taken: [[f32; 2]; 2],
     /// Uses of each active item (`ACTIVE_ITEMS` order), both teams together.
     pub item_uses: [usize; 3],
+    /// Watchlights in each team's shop, and the sim time the next one comes in.
+    pub ward_stock: [usize; 2],
+    pub ward_restock: [f32; 2],
+    /// Watchlights each team planted, and each team's that enemies broke.
+    pub wards_planted: [usize; 2],
+    pub wards_broken: [usize; 2],
 }
 
 struct Base {
@@ -1139,6 +1245,7 @@ pub fn attack_profile(k: Kind) -> (f32, f32, f32) {
         Kind::Ranged => (0.45, 0.4, 900.),
         Kind::Tower => (0.25, 0.4, 750.),
         Kind::Core => (0.3, 0.5, 750.),
+        Kind::Ward => (0., 0., 0.),
     }
 }
 
@@ -1157,6 +1264,7 @@ pub fn radius(k: Kind) -> f32 {
         Kind::Ranged => 16.,
         Kind::Tower => 76.,
         Kind::Core => 160.,
+        Kind::Ward => 14.,
     }
 }
 
@@ -1171,6 +1279,8 @@ fn body(k: Kind) -> (f32, f32) {
         // (its front stairs are left open to walk up to)
         Kind::Tower => (72., 0.),
         Kind::Core => (150., 0.),
+        // wards stand among the units without shouldering anyone
+        Kind::Ward => (0., 0.),
     }
 }
 /// Largest sum of two body radii.
@@ -1299,6 +1409,10 @@ impl Game {
                 },
                 hero_dmg_taken: [[0.; 2]; 2],
                 item_uses: [0; 3],
+                ward_stock: [WARD_STOCK.0; 2],
+                ward_restock: [WARD_STOCK.2; 2],
+                wards_planted: [0; 2],
+                wards_broken: [0; 2],
             },
         };
         let picks = lineup(&mut g);
@@ -1395,8 +1509,8 @@ impl Game {
         let id = self.inner.next_id;
         self.inner.next_id += 1;
         let u = mk(id, team, kind, pos);
-        // reuse a dead creep slot when possible
-        if is_minion(kind) {
+        // reuse a dead creep (or ward) slot when possible
+        if is_minion(kind) || kind == Kind::Ward {
             if let Some(i) = (FIRST_MINION..self.units.len()).find(|&i| self.units[i].hp <= 0.) {
                 self.units[i] = u;
                 self.inner.ex[i] = Ex::default();
@@ -1511,11 +1625,27 @@ impl Game {
     pub fn hidden(&self, j: usize, team: usize) -> bool {
         let u = &self.units[j];
         let e = &self.inner.ex[j];
+        if u.kind == Kind::Ward {
+            return u.team != team && !self.ward_spotted(j, team);
+        }
         u.team != team
             && (e.invis > 0.
                 || (!is_struct(u.kind)
                     && e.revealed[team.min(1)] <= self.time
                     && !self.inner.sight.sees(team, u.pos)))
+    }
+
+    /// Enemy ward `j` is seen by `team`: in its sight, with one of its heroes
+    /// within `WARD_SPOT` or one of its towers or its core within `TRUE_SIGHT`.
+    fn ward_spotted(&self, j: usize, team: usize) -> bool {
+        let p = self.units[j].pos;
+        let near = |k: usize, r: f32| {
+            let u = &self.units[k];
+            u.team == team && u.hp > 0. && u.pos.distance(p) <= r
+        };
+        self.inner.sight.sees(team.min(1), p)
+            && ((0..10).any(|k| near(k, WARD_SPOT))
+                || (STRUCT0..FIRST_MINION).any(|k| near(k, TRUE_SIGHT)))
     }
 
     /// The height tier unit `i` stands on (`layout::tiers`).
@@ -1547,6 +1677,7 @@ impl Game {
                 Kind::Melee | Kind::Ranged => Eyes::Creep,
                 Kind::Tower => Eyes::Tower,
                 Kind::Core => Eyes::Core,
+                Kind::Ward => Eyes::Ward,
             };
             sight.light(u.team, u.pos, eyes);
             // revealed for attacking down from high ground: the team below sees it
@@ -1616,9 +1747,17 @@ impl Game {
         }
     }
 
+    /// An enemy unit `by_team` may hit with attacks and spells. Wards are left
+    /// out: only heroes break them, by attacking them (`dewards`).
     fn targetable(&self, j: usize, by_team: usize) -> bool {
         let u = &self.units[j];
-        u.hp > 0. && u.team != by_team && !self.invulnerable(j)
+        u.hp > 0. && u.team != by_team && u.kind != Kind::Ward && !self.invulnerable(j)
+    }
+
+    /// Hero `i` may attack enemy ward `j` (callers check that its team sees it).
+    pub fn dewards(&self, i: usize, j: usize) -> bool {
+        let (a, b) = (&self.units[i], &self.units[j]);
+        i < 10 && b.kind == Kind::Ward && b.team != a.team && b.hp > 0.
     }
 
     /// Hero `i` may deny allied creep or tower `j`: it is below `DENY_FRACTION` health.
@@ -1636,7 +1775,7 @@ impl Game {
 
     /// Unit `i` may basic-attack `j` (an enemy, or an ally it can deny).
     fn can_attack(&self, i: usize, j: usize) -> bool {
-        self.targetable(j, self.units[i].team) || self.deniable(i, j)
+        self.targetable(j, self.units[i].team) || self.deniable(i, j) || self.dewards(i, j)
     }
 
     fn edge(&self, i: usize, j: usize) -> f32 {
@@ -1727,7 +1866,7 @@ impl Game {
                 own(unit) || (sees && unit < self.units.len() && !self.hidden(unit, team))
             }
             Cue::Respawn { unit } => own(unit) || sees,
-            Cue::ItemUse { src, .. } => {
+            Cue::ItemUse { src, .. } | Cue::Plant { src } => {
                 own(src) || (sees && src < self.units.len() && !self.hidden(src, team))
             }
             Cue::TowerUnderAttack { team: t } => t == team || sees,
@@ -1910,6 +2049,82 @@ impl Game {
         }
         self.begin_cast(0, slot, p, target);
         true
+    }
+
+    /// Player V: plant a Watchlight at `p`, walking until it is within
+    /// `WARD_RANGE` first. Like a move order it cancels a cast point and ends a
+    /// channel. False without a Watchlight in the inventory.
+    pub fn plant(&mut self, p: Vec2) -> bool {
+        self.plant_by(0, p)
+    }
+
+    pub(crate) fn plant_by(&mut self, i: usize, p: Vec2) -> bool {
+        if i >= 10 || !self.alive(i) || self.winner.is_some() || self.units[i].items[WATCHLIGHT] == 0
+        {
+            return false;
+        }
+        self.cancel_cast(i);
+        self.break_channel(i);
+        self.interrupt(i);
+        let p = p.clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
+        self.inner.ex[i].order = Order::Plant(p);
+        self.inner.ex[i].target = None;
+        true
+    }
+
+    /// Hero `i` plants a Watchlight toward `p` (at most `WARD_RANGE` away, on the
+    /// nearest open ground).
+    fn plant_now(&mut self, i: usize, p: Vec2) {
+        let team = self.units[i].team;
+        let pos = self.units[i].pos;
+        let to = (pos + (p - pos).clamp_length_max(WARD_RANGE))
+            .clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
+        let at = nav::grid().nearest_open(to);
+        self.units[i].items[WATCHLIGHT] -= 1;
+        let w = self.push(team, Kind::Ward, at);
+        let u = &mut self.units[w];
+        u.hp = WARD_HITS;
+        u.max_hp = WARD_HITS;
+        u.facing = (at - pos).try_normalize().unwrap_or(vec2(1., 0.));
+        self.inner.ex[w].expire = self.time + WARD_LIFE;
+        self.inner.wards_planted[team] += 1;
+        self.cue(at, Cue::Plant { src: i });
+    }
+
+    /// Watchlights in `team`'s shop now.
+    pub fn ward_stock(&self, team: usize) -> usize {
+        self.inner.ward_stock[team.min(1)]
+    }
+
+    /// Seconds until `team`'s shop gets its next Watchlight (0 while it is full).
+    pub fn ward_restock_in(&self, team: usize) -> f32 {
+        if self.ward_stock(team) >= WARD_STOCK.1 {
+            0.
+        } else {
+            (self.inner.ward_restock[team.min(1)] - self.time).max(0.)
+        }
+    }
+
+    /// Seconds left on ward `i` (0 for anything else).
+    pub fn ward_life(&self, i: usize) -> f32 {
+        if self.units.get(i).is_some_and(|u| u.kind == Kind::Ward && u.hp > 0.) {
+            (self.inner.ex[i].expire - self.time).max(0.)
+        } else {
+            0.
+        }
+    }
+
+    /// The shops restock their Watchlights.
+    fn tick_ward_stock(&mut self) {
+        let (_, most, period) = WARD_STOCK;
+        for t in 0..2 {
+            if self.inner.ward_stock[t] >= most {
+                self.inner.ward_restock[t] = self.time + period;
+            } else if self.time >= self.inner.ward_restock[t] {
+                self.inner.ward_stock[t] += 1;
+                self.inner.ward_restock[t] = self.time + period;
+            }
+        }
     }
 
     /// Player H: walk back to the fountain. Like any move order it cancels a
@@ -2102,9 +2317,11 @@ impl Game {
         self.log(format!("{name} claims the Gloamwell"));
     }
 
-    /// Items hero `i` holds (each takes one of the `MAX_ITEMS` slots).
+    /// Inventory slots hero `i` fills (of `MAX_ITEMS`): one per item, and one for
+    /// a stack of Watchlights.
     pub fn held(&self, i: usize) -> usize {
-        self.units[i].items.iter().sum()
+        let items = &self.units[i].items;
+        items.iter().sum::<usize>() - items[WATCHLIGHT] + usize::from(items[WATCHLIGHT] > 0)
     }
 
     /// Recipe of upgrade `k`: (components, recipe gold); None for base items.
@@ -2144,6 +2361,14 @@ impl Game {
         if active_slot(k).is_some() && self.units[i].items[k] > 0 {
             return false;
         }
+        // Watchlights: from the team's stock, a stack of up to `WARD_CARRY`
+        if k == WATCHLIGHT {
+            let u = &self.units[i];
+            return u.gold >= SHOP[k].2
+                && self.ward_stock(u.team) > 0
+                && u.items[k] < WARD_CARRY
+                && (u.items[k] > 0 || self.held(i) < MAX_ITEMS);
+        }
         let (cost, used) = self.price(i, k);
         self.units[i].gold >= cost && self.held(i) + 1 - used <= MAX_ITEMS
     }
@@ -2153,6 +2378,10 @@ impl Game {
             return false;
         }
         let (cost, _) = self.price(i, k);
+        if k == WATCHLIGHT {
+            let t = self.units[i].team.min(1);
+            self.inner.ward_stock[t] -= 1;
+        }
         let u = &mut self.units[i];
         if let Some((parts, _)) = Self::recipe(k) {
             for c in parts {
@@ -3348,7 +3577,7 @@ impl Game {
                     bound.push(i);
                 }
             }
-            if e.owner.is_some() && self.time >= e.expire {
+            if (e.owner.is_some() || self.units[i].kind == Kind::Ward) && self.time >= e.expire {
                 self.unsummon(i);
             }
         }
@@ -3432,6 +3661,18 @@ impl Game {
     /// Apply damage, returns damage actually dealt to health/shield. Abilities only
     /// hurt enemies; basic attacks may also hit a deniable ally.
     fn damage(&mut self, src: usize, tgt: usize, amt: f32, ability: bool) -> f32 {
+        // a ward takes one hit per attack, from heroes only
+        if self.units[tgt].kind == Kind::Ward {
+            if ability || !self.dewards(src, tgt) {
+                return 0.;
+            }
+            self.units[tgt].hp -= 1.;
+            if self.units[tgt].hp <= 0. {
+                self.units[tgt].hp = 0.;
+                self.on_death(tgt, src);
+            }
+            return 1.;
+        }
         let st = self.units[src].team;
         let enemy = self.targetable(tgt, st);
         if !enemy && (ability || !self.deniable(src, tgt)) {
@@ -3507,6 +3748,7 @@ impl Game {
                 Kind::Ranged => "Ranged creeps",
                 Kind::Tower => "Tower",
                 Kind::Core => "Core",
+                Kind::Ward => "Watchlight",
             };
             self.record_hit(source, a.min(self.units[0].hp), self.units[src].pos);
         }
@@ -3602,6 +3844,12 @@ impl Game {
         }
         match self.units[v].kind {
             Kind::Hero(_) => self.hero_death(v, credit),
+            Kind::Ward => {
+                if hero_killer {
+                    self.inner.wards_broken[vt] += 1;
+                    self.bounty(killer, WARD_BOUNTY);
+                }
+            }
             Kind::Melee if self.inner.ex[v].owner.is_some() => {
                 if hero_killer {
                     self.bounty(killer, 25);
@@ -4100,7 +4348,9 @@ impl Game {
     /// Soft collision: push overlapping heroes and creeps apart (structures stay put).
     fn separate(&mut self) {
         let n = self.units.len();
-        let mut order: Vec<usize> = (0..n).filter(|&i| self.alive(i)).collect();
+        let mut order: Vec<usize> = (0..n)
+            .filter(|&i| self.alive(i) && self.units[i].kind != Kind::Ward)
+            .collect();
         order.sort_unstable_by(|&a, &b| {
             self.units[a]
                 .pos
@@ -4190,6 +4440,7 @@ impl Game {
         }
         self.timers(dt);
         self.tick_shrine(dt);
+        self.tick_ward_stock();
         // delayed abilities
         let mut k = 0;
         while k < self.inner.pending.len() && self.winner.is_none() {
@@ -4274,7 +4525,8 @@ impl Game {
                     }
                 }
                 Kind::Melee | Kind::Ranged => self.act_minion(i, dt),
-                _ => self.act_struct(i, dt),
+                Kind::Ward => {}
+                Kind::Tower | Kind::Core => self.act_struct(i, dt),
             }
             if self.alive(i) && self.winner.is_none() {
                 self.tick_swing(i, dt);
@@ -4570,6 +4822,23 @@ impl Game {
                     };
                     self.begin_cast(i, slot, p, target);
                 } else {
+                    self.move_to(i, aim, dt);
+                }
+            }
+            Order::Plant(p) => {
+                self.interrupt(i);
+                if self.units[i].items[WATCHLIGHT] == 0 {
+                    self.inner.ex[i].order = self.rest_order(i);
+                } else if self.units[i].pos.distance(p) <= WARD_RANGE
+                    || self.units[i].pos.distance(self.ground(p)) < 24.
+                {
+                    let e = &self.inner.ex[i];
+                    if e.stun <= 0. && e.knock_t <= 0. {
+                        self.inner.ex[i].order = self.rest_order(i);
+                        self.plant_now(i, p);
+                    }
+                } else {
+                    let aim = self.ground(p);
                     self.move_to(i, aim, dt);
                 }
             }
@@ -5526,6 +5795,152 @@ mod tests {
         assert!(m == 0 && h > 100, "flat: {m} misses of {}", m + h);
         let (m, h) = swing_tally(top, foot, 20.);
         assert!(m == 0 && h > 100, "downhill: {m} misses of {}", m + h);
+    }
+
+    // ------------------------------------------------------------ the Watchlight
+
+    /// The ward a Plant cue announced (the newest live ward of `team`).
+    fn newest_ward(g: &Game, team: usize) -> usize {
+        (FIRST_MINION..g.units.len())
+            .filter(|&w| g.units[w].kind == Kind::Ward && g.units[w].team == team && g.alive(w))
+            .max_by_key(|&w| g.units[w].id)
+            .expect("no ward")
+    }
+
+    #[test]
+    fn watchlights_come_from_a_team_stock_and_stack_in_one_slot() {
+        let mut g = quiet(0);
+        g.units[0].pos = fountain(0);
+        g.units[0].gold = 10_000;
+        // the bots (the ward carriers among them) stand in their fountains: no shopping
+        for i in 1..10 {
+            g.inner.ex[i].ai_t = f32::INFINITY;
+        }
+        assert_eq!(g.ward_stock(0), WARD_STOCK.0);
+        for k in 0..4 {
+            assert!(g.buy(k));
+        }
+        let held = g.held(0);
+        assert!(g.buy(WATCHLIGHT) && g.buy(WATCHLIGHT));
+        assert_eq!(g.units[0].items[WATCHLIGHT], 2);
+        assert_eq!(g.held(0), held + 1, "a stack of Watchlights takes one slot");
+        assert_eq!((g.ward_stock(0), g.ward_stock(1)), (0, WARD_STOCK.0), "the stock is per team");
+        assert!(!g.can_buy(0, WATCHLIGHT));
+        // the shop restocks one at a time, up to its cap
+        g.units[0].items[WATCHLIGHT] = 0;
+        assert!((g.ward_restock_in(0) - WARD_STOCK.2).abs() < 0.1);
+        steps(&mut g, WARD_STOCK.2 + 0.5);
+        assert_eq!(g.ward_stock(0), 1);
+        assert!(g.buy(WATCHLIGHT));
+        steps(&mut g, WARD_STOCK.2 * (WARD_STOCK.1 as f32 + 1.));
+        assert_eq!(g.ward_stock(0), WARD_STOCK.1);
+        assert_eq!(g.ward_restock_in(0), 0.);
+        // a full inventory still takes another Watchlight onto the stack
+        g.units[0].items = [0; ITEM_KINDS];
+        g.units[0].items[0] = MAX_ITEMS - 1;
+        g.units[0].items[WATCHLIGHT] = 1;
+        assert!(g.buy(WATCHLIGHT));
+        g.units[0].items[WATCHLIGHT] = 0;
+        g.units[0].items[0] = MAX_ITEMS;
+        assert!(!g.can_buy(0, WATCHLIGHT), "no slot for a new stack");
+    }
+
+    #[test]
+    fn a_watchlight_sees_up_onto_high_ground_for_six_minutes() {
+        let mut g = quiet(0);
+        let (foot, top) = ledge_spots();
+        g.units[5].pos = top;
+        g.units[0].pos = foot;
+        g.update_sight();
+        assert!(g.hidden(5, 0), "Dawn sees up onto the ledge without a ward");
+        // planting from out of range walks into range first
+        g.units[0].pos = foot + vec2(0., 750.);
+        assert!(!g.plant(foot), "planted without a Watchlight");
+        g.units[0].items[WATCHLIGHT] = 1;
+        assert!(g.plant(foot));
+        let seen = g.inner.cue_seq;
+        steps(&mut g, 3.);
+        assert!(
+            g.cues_since(seen).any(|c| matches!(c.cue, Cue::Plant { src: 0 })),
+            "never planted"
+        );
+        assert_eq!(g.units[0].items[WATCHLIGHT], 0);
+        assert!(g.units[0].pos.distance(foot) <= WARD_RANGE + 1.);
+        assert!(g.units[0].pos.distance(foot) > WARD_RANGE - 40., "walked further than needed");
+        let w = newest_ward(&g, 0);
+        assert!(g.units[w].pos.distance(foot) < 40.);
+        assert_eq!(crate::layout::tier_at(g.units[w].pos), crate::layout::MID);
+        // the planter leaves: the ward alone sees up onto the ledge
+        g.units[0].pos = fountain(0);
+        g.update_sight();
+        assert!(!g.hidden(5, 0) && g.sees(0, top), "a ward sees up");
+        assert!(g.hidden(w, 1), "Dusk sees the ward from the ledge");
+        // six minutes later it fades, and the ledge is dark again
+        let left = g.ward_life(w);
+        assert!(left > WARD_LIFE - 3.5 && left <= WARD_LIFE);
+        steps(&mut g, left - 1.);
+        assert!(g.alive(w) && g.ward_life(w) > 0.);
+        let seen = g.inner.cue_seq;
+        steps(&mut g, 2.);
+        assert!(!g.alive(w), "the ward outlived {WARD_LIFE} s");
+        assert!(g.cues_since(seen).any(|c| matches!(c.cue, Cue::Death { unit, .. } if unit == w)));
+        g.update_sight();
+        assert!(g.hidden(5, 0));
+    }
+
+    #[test]
+    fn enemies_see_a_watchlight_only_up_close_and_only_heroes_break_it() {
+        let mut g = quiet(0);
+        let spot = nav::grid().nearest_open(ARENA + vec2(400., 0.));
+        g.units[5].pos = spot;
+        g.units[5].items[WATCHLIGHT] = 1;
+        g.plant_now(5, spot);
+        g.units[5].pos = fountain(1);
+        let w = newest_ward(&g, 1);
+        let at = g.units[w].pos;
+        // a Dawn hero 600 away sees the spot but not the ward
+        g.units[0].pos = nav::grid().nearest_open(at + vec2(-600., 0.));
+        g.update_sight();
+        assert!(g.sees(0, at));
+        assert!(g.hidden(w, 0), "the ward shows from 600 away");
+        // creeps walk past it and spells never touch it
+        let c = creep(&mut g, 0, Kind::Melee, at + vec2(30., 0.));
+        g.inner.ex[c].stun = 0.;
+        steps(&mut g, 3.);
+        assert_eq!(g.units[w].hp, WARD_HITS);
+        assert!(!g.aoe_targets(0, at, 400.).contains(&w));
+        assert_eq!(g.damage(0, w, 500., true), 0.);
+        // up close the hero spots it and breaks it, a hit at a time
+        g.units[0].pos = nav::grid().nearest_open(at + vec2(-150., 0.));
+        g.update_sight();
+        assert!(!g.hidden(w, 0), "a hero beside the ward doesn't see it");
+        g.order(at, false);
+        assert!(matches!(g.inner.ex[0].order, Order::Attack(t, _) if t == w));
+        let seen = g.inner.cue_seq;
+        steps(&mut g, 6.);
+        let hits = g
+            .cues_since(seen)
+            .filter(|c| matches!(c.cue, Cue::AttackHit { src: 0, tgt } if tgt == w))
+            .count();
+        assert!(!g.alive(w), "two hits didn't break it");
+        assert_eq!(hits, WARD_HITS as usize);
+        assert!(g
+            .cues_since(seen)
+            .any(|c| matches!(c.cue, Cue::Bounty { src: 0, gold } if gold == WARD_BOUNTY)));
+        assert_eq!(g.inner.wards_broken, [0, 1]);
+        // a tower's true sight shows a ward planted near it, and it still doesn't shoot it
+        let tower = tower_index(0, 1, 0);
+        let near = nav::grid().nearest_open(g.units[tower].pos + vec2(250., -250.));
+        g.units[6].items[WATCHLIGHT] = 1;
+        g.units[6].pos = near;
+        g.plant_now(6, near);
+        g.units[6].pos = fountain(1);
+        g.units[0].pos = fountain(0);
+        let w = newest_ward(&g, 1);
+        g.update_sight();
+        assert!(!g.hidden(w, 0), "the tower doesn't spot the ward");
+        steps(&mut g, 5.);
+        assert!(g.alive(w), "the tower shot the ward");
     }
 
     #[test]
@@ -7153,8 +7568,12 @@ mod tests {
     fn fog_leaks_nothing_over_a_whole_match() {
         let mut g = Game::with_seed(8, 7);
         g.inner.autopilot = true;
+        // Dawn plants no Watchlights, so its fog has room for Dusk's creeps to die
+        // in; Dusk's wards are planted and broken in Dawn's fog
+        g.inner.ward_stock[0] = 0;
+        g.inner.ward_restock[0] = f32::INFINITY;
         let mut seen = g.inner.cue_seq;
-        let (mut fogged, mut leaked) = ([0usize; 4], [0usize; 4]);
+        let (mut fogged, mut leaked) = ([0usize; 5], [0usize; 5]);
         let mut fx_leaks = 0;
         let mut announced = 0;
         while g.winner.is_none() && g.time < 1500. {
@@ -7165,6 +7584,7 @@ mod tests {
                     Cue::Deny { src, .. } => (1, src),
                     Cue::Death { unit, .. } if unit >= FIRST_MINION => (2, unit),
                     Cue::Death { unit, .. } if unit < 10 => (3, unit),
+                    Cue::Plant { src } => (4, src),
                     _ => continue,
                 };
                 if g.units[unit].team != 1 || g.sees(0, c.pos) {
@@ -7189,10 +7609,10 @@ mod tests {
             }
         }
         eprintln!(
-            "fog over {:.0} s: fogged level-ups/denies/deaths/hero deaths {fogged:?}, leaked {leaked:?}, effects leaked {fx_leaks}, hero deaths announced {announced}",
+            "fog over {:.0} s: fogged level-ups/denies/deaths/hero deaths/ward plants {fogged:?}, leaked {leaked:?}, effects leaked {fx_leaks}, hero deaths announced {announced}",
             g.time
         );
-        assert_eq!(leaked, [0; 4]);
+        assert_eq!(leaked, [0; 5]);
         assert_eq!(fx_leaks, 0);
         assert!(
             fogged[0] > 0 && fogged[2] > 0,
@@ -7449,5 +7869,52 @@ mod tests {
             (rise.heard_by(0), rise.heard_by(1)),
             (Heard::Seen, Heard::Seen)
         );
+    }
+}
+
+/// How much of the map Watchlights light up: run with
+/// `cargo test --release ward_vision_report -- --ignored --nocapture` after tuning
+/// `vision::WARD_SIGHT` or the bots' warding.
+#[cfg(test)]
+mod ward_vision_report {
+    use super::*;
+    #[test]
+    #[ignore]
+    fn ward_vision_report() {
+        let mut out = vec![];
+        for seed in [7u64, 8, 9] {
+            let mut g = Game::with_seed(8, seed);
+            g.inner.autopilot = true;
+            let n = crate::vision::N;
+            let (mut seen, mut samples) = (0usize, 0usize);
+            let mut seq = g.inner.cue_seq;
+            let (mut fog_deaths, mut deaths) = (0, 0);
+            while g.winner.is_none() && g.time < 1200. {
+                g.step(0.5);
+                if g.time > 300. && (g.time * 2.) as usize % 20 == 0 {
+                    samples += 1;
+                    seen += (0..n * n).filter(|&k| g.inner.sight.cell(0, k % n, k / n)).count();
+                }
+                for c in g.cues_since(seq) {
+                    if let Cue::Death { unit, .. } = c.cue {
+                        if unit >= FIRST_MINION && g.units[unit].team == 1 && g.units[unit].kind != Kind::Ward {
+                            deaths += 1;
+                            if !g.sees(0, c.pos) {
+                                fog_deaths += 1;
+                            }
+                        }
+                    }
+                }
+                seq = g.inner.cue_seq;
+            }
+            out.push(format!(
+                "seed {seed}: Dawn sees {:.1}% of the map after 5:00; Dusk creep deaths in the fog {fog_deaths}/{deaths}; wards {:?} broken {:?}",
+                100. * seen as f32 / (samples * n * n).max(1) as f32,
+                g.inner.wards_planted, g.inner.wards_broken
+            ));
+        }
+        for l in out {
+            eprintln!("WARDS {l}");
+        }
     }
 }

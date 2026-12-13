@@ -72,6 +72,12 @@ pub fn elevation_at(p: Vec2) -> f32 {
 }
 
 /// Distance to the nearest jungle trail.
+/// The four jungle trails, as waypoints from a lane into the jungle: Dawn's top
+/// and bottom, then Dusk's top and bottom (`terrain.rs`).
+pub fn trails() -> [&'static [Vec2]; 4] {
+    TRAILS
+}
+
 pub fn trail_dist(p: Vec2) -> f32 {
     trail_distance(p)
 }

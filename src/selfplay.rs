@@ -120,12 +120,11 @@ mod selfplay {
         m.worth_mean = worth.iter().sum::<usize>() / 10;
         for i in 0..10 {
             let u = &g.units[i];
-            let n: usize = u.items.iter().sum();
-            if n >= MAX_ITEMS {
+            if g.held(i) >= MAX_ITEMS {
                 m.full_end += 1;
                 m.gold_on_full += u.gold;
             }
-            m.upgrades_end += u.items[BASE_ITEMS..].iter().sum::<usize>();
+            m.upgrades_end += u.items[BASE_ITEMS..WATCHLIGHT].iter().sum::<usize>();
             
         }
         

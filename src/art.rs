@@ -328,7 +328,23 @@ pub fn unit(u: &Unit, time: f32, selected: bool, _attack: f32) {
         Kind::Ranged => minion(u, time, true),
         Kind::Tower => tower(u, time),
         Kind::Core => core(u, time),
+        Kind::Ward => ward(u, time),
     }
+}
+
+/// A Watchlight: a lantern of the team's colour on a slim staff, its glow breathing.
+fn ward(u: &Unit, time: f32) {
+    let p = u.pos;
+    let glow = 0.5 + 0.5 * (time * 2.2 + u.id as f32).sin();
+    let accent = team_col(u.team);
+    shadow(u, 8.0, 3.5);
+    draw_ellipse(p.x, p.y + 1.0, 13.0 + 3.0 * glow, 5.5 + glow, 0.0, translucent(accent, 0.18));
+    draw_line(p.x, p.y, p.x, p.y - 34.0, 3.0, col(74, 58, 44));
+    draw_line(p.x - 6.0, p.y - 32.0, p.x + 6.0, p.y - 32.0, 2.0, col(96, 78, 58));
+    draw_circle(p.x, p.y - 40.0, 10.0 + 2.0 * glow, translucent(accent, 0.22));
+    diamond(vec2(p.x, p.y - 40.0), 5.5, 8.5, team_dark(u.team));
+    diamond(vec2(p.x, p.y - 41.0), 3.5, 6.0, accent);
+    draw_circle(p.x - 1.0, p.y - 43.0, 1.6, rgba(255, 255, 240, 220));
 }
 
 fn pp(p: Vec2, s: f32, x: f32, y: f32) -> Vec2 {
