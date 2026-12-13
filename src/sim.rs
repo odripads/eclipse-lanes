@@ -564,6 +564,8 @@ const CREEP_SIEGE: f32 = 0.35;
 const STALL_TIME: f32 = 840.;
 /// Respawn times start climbing steeply after this (see `hero_death`).
 const LATE_RESPAWN: f32 = 1500.;
+/// Most full bot decisions (`ai`, or a dead bot's shopping) in one tick.
+const THINK_BUDGET: usize = 3;
 const STRUCT0: usize = 10; // towers/cores start index
 const FIRST_MINION: usize = 24;
 const LANE_OF_SLOT: [usize; 5] = [1, 0, 0, 2, 2];
@@ -740,6 +742,14 @@ pub struct Ex {
     pub item_cd: [f32; 3],
     /// Bots: a team assignment (gank, defence, push) and the sim time it lapses.
     pub task: Option<(Task, f32)>,
+    /// Heroes: lane role, dealt per team at the start (`deal_roles`).
+    pub role: Role,
+    /// Bots: the creep (index, id) a bot stands ready to last-hit or deny; it
+    /// swings between decisions the moment the hit would land in time
+    /// (`watch_last_hit`).
+    pub watch: Option<(usize, usize)>,
+    /// Bots: sim time until which a bot gives ground from a fight its side is losing.
+    pub disengage: f32,
     /// How this unit walks to its current goal round trees and cliffs (see `waypoint`).
     pub plan: Plan,
 }
@@ -766,6 +776,8 @@ pub enum Task {
     Push(usize),
     /// Claim (or fight for) the Gloamwell in the river.
     Shrine,
+    /// Take the river boss, unit `.0` (see `Game::boss_take_score`).
+    Boss(usize),
 }
 
 /// A delayed area strike (meteor, artillery shell). Lands after `t`.
@@ -1037,6 +1049,12 @@ pub struct State {
     pub hero_dmg_taken: [[f32; 2]; 2],
     /// Uses of each active item (`ACTIVE_ITEMS` order), both teams together.
     pub item_uses: [usize; 3],
+    /// How sharply each team's bots play (see `Difficulty`).
+    pub difficulty: [Difficulty; 2],
+    /// The match seed: bots derive their small timing errors from it (`Game::jitter`).
+    pub seed: u64,
+    /// The autopilot setting the lane roles were last dealt for (`deal_roles`).
+    pub roles_for: Option<bool>,
 }
 
 struct Base {
@@ -1283,6 +1301,9 @@ impl Game {
                 },
                 hero_dmg_taken: [[0.; 2]; 2],
                 item_uses: [0; 3],
+                difficulty: [Difficulty::Normal; 2],
+                seed,
+                roles_for: None,
             },
         };
         let picks = lineup(&mut g);
@@ -1306,6 +1327,8 @@ impl Game {
                 g.inner.ex[i].points = 1;
                 let a = 0.85 + 0.4 * g.rand();
                 g.inner.ex[i].aggr = a;
+                // bots think in turn, a couple a tick, rather than all ten at once
+                g.inner.ex[i].ai_t = (team * 5 + slot) as f32 * 0.025;
             }
         }
         // heroes 0..5 team 0, 5..10 team 1
@@ -1331,6 +1354,9 @@ impl Game {
             u.range = 650.;
         }
         debug_assert_eq!(g.units.len(), FIRST_MINION);
+        // the two team planners run half a second apart
+        g.inner.plan_t = [0., 0.5];
+        g.deal_roles();
         g.update_sight();
         g
     }
@@ -4166,6 +4192,10 @@ impl Game {
         // A fixed iteration order gives Dawn first strike on simultaneous attacks.
         // Use the match RNG to settle ties reproducibly on each simulation tick.
         let reverse = self.rand() < 0.5;
+        // lane roles follow the autopilot setting chosen before the first second
+        if self.time < 1. && self.inner.roles_for != Some(self.inner.autopilot) {
+            self.deal_roles();
+        }
         #[cfg(test)]
         let think0 = think_clock::now();
         for team in 0..2 {
@@ -4174,22 +4204,30 @@ impl Game {
                 self.plan_team(team);
             }
         }
+        // Think budget: at most `THINK_BUDGET` full bot decisions a tick. A bot
+        // over it decides on the next tick (its timer stays due); the cheap
+        // last-hit watch runs in between.
+        let mut budget = THINK_BUDGET;
         for j in 0..10 {
             let i = if reverse { (j + 5) % 10 } else { j };
             if i == 0 && !self.inner.autopilot {
                 continue;
             }
             self.inner.ex[i].ai_t -= dt;
-            if self.inner.ex[i].ai_t <= 0. {
+            if self.inner.ex[i].ai_t <= 0. && budget > 0 {
+                budget -= 1;
                 #[cfg(test)]
                 think_clock::CALLS.with(|c| c.set(c.get() + 1));
                 if self.alive(i) {
-                    self.inner.ex[i].ai_t = 0.25;
+                    let next = self.inner.ex[i].ai_t + self.think_period(i);
+                    self.inner.ex[i].ai_t = next.max(dt);
                     self.ai(i);
                 } else {
                     self.inner.ex[i].ai_t = 1.;
                     self.bot_dead(i);
                 }
+            } else if self.alive(i) {
+                self.watch_last_hit(i);
             }
         }
         #[cfg(test)]
