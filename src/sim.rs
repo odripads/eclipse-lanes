@@ -776,7 +776,19 @@ pub struct Ex {
     /// position it attacks only what is already in reach and never gives chase,
     /// until the next order (see `relocate`).
     pub calm: bool,
+    /// Hero disables taken: stuns, roots and silences that landed on a free hero
+    /// (one that only lengthens a disable already on it is not counted), and of
+    /// them the roots and silences a Clearwater Charm washes off; when the last
+    /// landed; and deaths within `CC_DEATH_WINDOW` of one. Bots shop a cleanse on
+    /// these (`bot_active_pick`) and self-play reports them.
+    pub disables: u32,
+    pub washable: u32,
+    pub disabled_t: f32,
+    pub cc_deaths: u32,
 }
+
+/// A hero death this soon after a disable landed counts as a death after a disable.
+pub const CC_DEATH_WINDOW: f32 = 3.;
 
 /// A walking plan: the goal it was made for, when, where that goal is on open
 /// ground, and the corners still to walk through (none: straight at the goal).
@@ -1118,15 +1130,15 @@ const fn base(
 /// attack period, damage-taken multiplier.
 const HERO_BASE: [Base; 10] = [
     base(540., 85., 50., 4.5, 550., 330., 300., 35., 0.8, 1.),
-    base(640., 86., 49., 3.3, 160., 320., 260., 25., 0.9, 1.),
+    base(620., 86., 49., 3.3, 160., 320., 260., 25., 0.9, 1.),
     base(470., 76., 40., 3., 500., 325., 420., 45., 0.9, 1.),
     base(700., 96., 58., 3.8, 150., 310., 280., 28., 1.05, 0.97),
-    base(640., 100., 63., 6.2, 150., 350., 260., 26., 0.68, 0.97),
-    base(555., 88., 43., 3.2, 575., 320., 440., 48., 0.95, 1.),
+    base(640., 100., 63., 6.2, 150., 350., 260., 26., 0.68, 1.),
+    base(575., 90., 43., 3.2, 575., 320., 440., 48., 0.95, 1.),
     base(630., 98., 52., 3.8, 550., 320., 400., 42., 0.95, 0.92),
     base(780., 120., 72., 6.6, 155., 340., 230., 22., 0.8, 0.89),
     base(555., 87., 44., 3.3, 550., 315., 420., 45., 0.95, 0.94),
-    base(620., 97., 52., 4.2, 575., 300., 300., 32., 1.0, 1.),
+    base(640., 97., 52., 4.2, 575., 305., 300., 32., 1.0, 1.),
 ];
 
 fn hero_base(h: usize) -> &'static Base {
@@ -2928,20 +2940,36 @@ impl Game {
         }
     }
 
+    /// A disable is landing on unit `j` (a hero: counted in `Ex::disables`).
+    fn note_disable(&mut self, j: usize, washable: bool) {
+        if j >= 10 {
+            return;
+        }
+        let now = self.time;
+        let e = &mut self.inner.ex[j];
+        if e.stun <= 0. && e.root <= 0. && e.silence <= 0. {
+            e.disables += 1;
+            e.washable += washable as u32;
+        }
+        e.disabled_t = now;
+    }
+
     fn stun(&mut self, j: usize, t: f32) {
         if is_struct(self.units[j].kind) || !self.alive(j) {
             return;
         }
+        self.note_disable(j, false);
         self.inner.ex[j].stun = self.inner.ex[j].stun.max(t);
         self.interrupt(j);
         self.break_channel(j);
     }
 
     fn root(&mut self, j: usize, t: f32) {
-        let e = &mut self.inner.ex[j];
-        if is_struct(self.units[j].kind) || e.rage > 0. {
+        if is_struct(self.units[j].kind) || self.inner.ex[j].rage > 0. {
             return;
         }
+        self.note_disable(j, true);
+        let e = &mut self.inner.ex[j];
         e.root = e.root.max(t);
     }
 
@@ -2949,6 +2977,7 @@ impl Game {
         if is_struct(self.units[j].kind) {
             return;
         }
+        self.note_disable(j, true);
         self.inner.ex[j].silence = self.inner.ex[j].silence.max(t);
         self.break_channel(j);
     }
@@ -3701,6 +3730,12 @@ impl Game {
         let now = self.time;
         let lvl = self.units[v].level;
         let streak = self.inner.ex[v].streak;
+        if v < 10 {
+            let e = &mut self.inner.ex[v];
+            if e.disables > 0 && now - e.disabled_t <= CC_DEATH_WINDOW {
+                e.cc_deaths += 1;
+            }
+        }
         let u = &mut self.units[v];
         u.deaths += 1;
         // past 25 minutes a lost fight costs much longer, so late games close out
@@ -4817,8 +4852,22 @@ mod tests {
         (g, cues)
     }
 
-    fn run(hero: usize, seed: u64, limit: f32) -> Game {
-        run_counting(hero, seed, limit).0
+    /// `run`, also returning how many active items each hero held at 8:00.
+    fn run_sampled(hero: usize, seed: u64, limit: f32) -> (Game, [usize; 10]) {
+        let mut g = Game::with_seed(hero, seed);
+        g.inner.autopilot = true;
+        let mut at8 = [0; 10];
+        let mut sampled = false;
+        while g.winner.is_none() && g.time < limit {
+            g.step(0.1);
+            if !sampled && g.time >= 480. {
+                sampled = true;
+                for (i, n) in at8.iter_mut().enumerate() {
+                    *n = ACTIVE_ITEMS.iter().map(|&k| g.units[i].items[k]).sum();
+                }
+            }
+        }
+        (g, at8)
     }
 
     fn summary(g: &Game) -> String {
@@ -4936,19 +4985,28 @@ mod tests {
         actives_held: usize,
         /// Active items held at the end, per hero and item.
         active_by_hero: [[usize; 3]; 10],
+        /// Heroes holding 0, 1, 2 or 3 active items at 8:00 and at the end.
+        actives_at8: [usize; 4],
+        actives_end: [usize; 4],
+        /// Hero disables landed (and of them washable roots and silences), deaths,
+        /// and deaths within `CC_DEATH_WINDOW` of a disable.
+        disables: usize,
+        washable: usize,
+        hero_deaths: usize,
+        cc_deaths: usize,
     }
 
     /// Play `n` matches (player hero `k % 10`) on all cores.
     fn roster(n: usize, salt: u64) -> Roster {
         let threads = std::thread::available_parallelism().map_or(4, |c| c.get());
-        let games: Vec<Game> = std::thread::scope(|s| {
+        let games: Vec<(Game, [usize; 10])> = std::thread::scope(|s| {
             let jobs: Vec<_> = (0..threads)
                 .map(|t| {
                     s.spawn(move || {
                         (t..n)
                             .step_by(threads)
                             .map(|k| {
-                                let g = run(k % 10, k as u64 * 7919 + salt, MATCH_LIMIT);
+                                let (g, at8) = run_sampled(k % 10, k as u64 * 7919 + salt, MATCH_LIMIT);
                                 if g.winner.is_none() {
                                     println!(
                                         "undecided: hero {} seed {}",
@@ -4956,7 +5014,7 @@ mod tests {
                                         k as u64 * 7919 + salt
                                     );
                                 }
-                                g
+                                (g, at8)
                             })
                             .collect::<Vec<_>>()
                     })
@@ -4965,7 +5023,17 @@ mod tests {
             jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
         });
         let mut r = Roster::default();
-        for g in &games {
+        for (g, at8) in &games {
+            for i in 0..10 {
+                let e = &g.inner.ex[i];
+                r.actives_at8[at8[i].min(3)] += 1;
+                let end: usize = ACTIVE_ITEMS.iter().map(|&k| g.units[i].items[k]).sum();
+                r.actives_end[end.min(3)] += 1;
+                r.disables += e.disables as usize;
+                r.washable += e.washable as usize;
+                r.hero_deaths += g.units[i].deaths;
+                r.cc_deaths += e.cc_deaths as usize;
+            }
             r.games += 1;
             r.lengths.push(g.time);
             let sh = &g.inner.shrine;
@@ -5043,6 +5111,16 @@ mod tests {
             r.item_uses[0] as f32 / n,
             r.item_uses[1] as f32 / n,
             r.item_uses[2] as f32 / n,
+        );
+        println!(
+            "Heroes by 0/1/2/3 actives held: at 8:00 {:?}, at the end {:?}; per match: {:.1} hero disables ({:.1} roots and silences), {:.1} hero deaths, {:.1} of them within {:.0} s of a disable",
+            r.actives_at8,
+            r.actives_end,
+            r.disables as f32 / n,
+            r.washable as f32 / n,
+            r.hero_deaths as f32 / n,
+            r.cc_deaths as f32 / n,
+            CC_DEATH_WINDOW,
         );
         println!(
             "| Hero | Win % | Damage / match | Kills / match | Deaths / match | Casts / match | Charm / Shard / Lantern held % |"
@@ -6099,6 +6177,55 @@ mod tests {
         g.damage(5, 0, 1e6, true);
         g.units[0].gold = 10;
         assert!(!g.buyback());
+    }
+
+    /// P1-9: a bot that keeps being held buys its Charm at once, even mid-opening; a
+    /// second active comes only for a pressing need and only ahead of an upgrade it
+    /// can't afford yet; there is never a third.
+    #[test]
+    fn bots_cleanse_early_and_take_a_second_active_only_when_it_pays() {
+        let g0 = Game::with_seed(0, 3);
+        let bot = (1..10)
+            .find(|&i| g0.bot_active_pick(i).is_none() && !matches!(g0.hero_of(i), Some(2 | 6 | 3 | 4 | 7)))
+            .expect("a bot with no active item planned");
+        let setup = |washable: u32, cc_deaths: u32, gold: usize, step: usize| {
+            let mut g = Game::with_seed(0, 3);
+            let h = g.hero_of(bot).unwrap();
+            g.units[bot].pos = fountain(g.units[bot].team);
+            g.units[bot].gold = gold;
+            let e = &mut g.inner.ex[bot];
+            (e.washable, e.disables, e.cc_deaths) = (washable, washable, cc_deaths);
+            e.shop_step = step.min(PLAN[h].len());
+            g
+        };
+        // held twice: not yet; three times: the Charm before the second opening item
+        let mut g = setup(2, 0, 800, 1);
+        assert_eq!(g.bot_active_pick(bot), None);
+        let mut g3 = setup(3, 0, 800, 1);
+        g3.bot_shop(bot);
+        assert_eq!(g3.units[bot].items[CLEARWATER], 1, "no early Charm: {:?}", g3.units[bot].items);
+        g.bot_shop(bot);
+        assert_eq!(g.units[bot].items[CLEARWATER], 0);
+        // the Charm held, disables still killing it: the Shard, ahead of an upgrade it
+        // can't afford yet
+        let mut g = setup(3, 3, 900, 99);
+        g.units[bot].items[CLEARWATER] = 1;
+        assert_eq!(g.bot_active_pick(bot), Some(WAYGLASS));
+        g.bot_shop(bot);
+        assert_eq!(g.units[bot].items[WAYGLASS], 1, "no second active: {:?}", g.units[bot].items);
+        // ...but not when the upgrade is affordable now
+        let mut g = setup(3, 3, 5000, 99);
+        g.units[bot].items[CLEARWATER] = 1;
+        assert_eq!(g.bot_active_pick(bot), None, "a second active over an affordable upgrade");
+        // no pressing need: no second active, however rich
+        let mut g = setup(0, 0, 900, 99);
+        g.units[bot].items[CLEARWATER] = 1;
+        assert_eq!(g.bot_active_pick(bot), None);
+        // never a third
+        let mut g = setup(9, 9, 5000, 99);
+        g.units[bot].items[CLEARWATER] = 1;
+        g.units[bot].items[WAYGLASS] = 1;
+        assert_eq!(g.bot_active_pick(bot), None);
     }
 
     #[test]
