@@ -125,8 +125,10 @@ func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -
 	match kind:
 		Defs.K_HERO:
 			bar_lift = top + 0.45
-		Defs.K_MELEE, Defs.K_RANGED:
+		Defs.K_MELEE, Defs.K_RANGED, Defs.K_NEUTRAL:
 			bar_lift = top + 0.2
+		Defs.K_BOSS:
+			bar_lift = top + 0.4
 		# structures: just above the model (round 2: the bars used to float 2 m up into
 		# the trees and behind the top bar)
 		Defs.K_TOWER:
@@ -144,8 +146,11 @@ func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -
 	if kind == Defs.K_HERO:
 		ring = make_decal(ring_texture(), r * S * 2.0 * 2.1, Defs.TEAM[team] * Color(1, 1, 1, 0.95))
 		add_child(ring)
-	elif kind == Defs.K_MELEE or kind == Defs.K_RANGED:
+	elif kind == Defs.K_MELEE or kind == Defs.K_RANGED or kind == Defs.K_NEUTRAL:
 		ring = make_decal(ring_texture(), r * S * 2.0 * 2.0, Defs.TEAM[team] * Color(1, 1, 1, 0.45))
+		add_child(ring)
+	elif kind == Defs.K_BOSS:
+		ring = make_decal(ring_texture(), r * S * 2.0 * 1.7, Defs.BOSS_C * Color(1, 1, 1, 0.5))
 		add_child(ring)
 	if player:
 		select_ring = make_decal(select_texture(), r * S * 2.0 * 2.7, Defs.GOLD * Color(1.3, 1.2, 1, 0.95))

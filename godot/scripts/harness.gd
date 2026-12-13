@@ -164,6 +164,50 @@ func _tower_on_hero(b: Battle) -> int:
 			return i
 	return -1
 
+## A jungle creature Dawn sees that is fighting a Dawn hero (its target), or -1. Camps with
+## two or more creatures still standing come first.
+func _camp_fight(b: Battle) -> int:
+	var st := Defs.U_STRIDE
+	var best := -1
+	for i in range(10, b.cur.size() / st):
+		var o := i * st
+		if int(b.cur[o + Defs.U_KIND]) != Defs.K_NEUTRAL or b.cur[o + Defs.U_HP] <= 0.0:
+			continue
+		if int(b.cur[o + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0:
+			continue
+		var t := int(b.cur[o + Defs.U_TGT])
+		if t < 0 or t >= 10 or int(b.cur[t * st + Defs.U_TEAM]) != 0 or b.cur[t * st + Defs.U_HP] <= 0.0:
+			continue
+		var mates := 0
+		for j in range(10, b.cur.size() / st):
+			var q := j * st
+			if int(b.cur[q + Defs.U_KIND]) == Defs.K_NEUTRAL and b.cur[q + Defs.U_HP] > 0.0 and _pos(b, j).distance_to(_pos(b, i)) < 400.0:
+				mates += 1
+		if mates >= 2:
+			return i
+		best = i
+	return best
+
+## Tharvok while Dawn sees him fighting one of Dawn's heroes, or -1.
+func _boss_fight(b: Battle) -> int:
+	var st := Defs.U_STRIDE
+	for i in range(10, b.cur.size() / st):
+		var o := i * st
+		if int(b.cur[o + Defs.U_KIND]) != Defs.K_BOSS or b.cur[o + Defs.U_HP] <= 0.0:
+			continue
+		if int(b.cur[o + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0:
+			return -1
+		var t := int(b.cur[o + Defs.U_TGT])
+		if t >= 0 and t < 10 and int(b.cur[t * st + Defs.U_TEAM]) == 0:
+			return i
+		for h in 5:
+			if int(b.cur[h * st + Defs.U_TGT]) == i:
+				return i
+	return -1
+
+func _hero_name_of(b: Battle, i: int) -> String:
+	return Defs.HEROES[int(b.cur[i * Defs.U_STRIDE + Defs.U_HERO]) % 10]
+
 func _look(b: Battle, p: Vector2, zoom := 1.0) -> void:
 	b.rig.zoom = zoom
 	b.rig.zoom_goal = zoom
@@ -253,6 +297,19 @@ func _shoot() -> void:
 	_look(b, bc, 0.85)
 	await _wait(1.2)
 	await _snap("10_midbridge")
+	# the jungle: a Dawn hero fighting a camp (a creature in the inspect panel)
+	if _until(b, func(bb): return _camp_fight(bb) >= 0, 720.0, 6):
+		var cf := _camp_fight(b)
+		var hero_i := int(b.cur[cf * Defs.U_STRIDE + Defs.U_TGT])
+		_look(b, _pos(b, cf).lerp(_pos(b, hero_i), 0.4), 0.8)
+		b.select(cf)
+		await _wait(1.2)
+		if _camp_fight(b) >= 0:
+			b.select(_camp_fight(b))
+		await _snap("11_camp_fight")
+		print("shoot camp: %s on %s at %s" % [Defs.NEUTRAL_NAMES[clampi(int(b.cur[cf * Defs.U_STRIDE + Defs.U_HERO]), 0, 5)],
+			_hero_name_of(b, hero_i), Defs.clock(b.bridge.time())])
+		b.select(-1)
 	# tower dive
 	if _until(b, func(bb): return _tower_on_hero(bb) >= 0, 900.0, 6):
 		var t := _tower_on_hero(b)
@@ -324,6 +381,21 @@ func _shoot() -> void:
 		print("shoot teamfight: no clash around the player; framed %d of %d visible clash heroes" % [
 			_framed(b, _heroes_fighting(b)).size(), _heroes_fighting(b).size()])
 		b.select(-1)
+	# Tharvok in his pit, fought by Dawn if that happens by 25:00, else as Dawn last saw him
+	if _until(b, func(bb): return _boss_fight(bb) >= 0, 1500.0, 10):
+		var bi := _boss_fight(b)
+		_look(b, _pos(b, bi).lerp(SimBridge.fountain(0), 0.06), 1.0)
+		b.select(bi)
+		await _wait(1.2)
+		await _snap("12_tharvok")
+		print("shoot Tharvok: fought by Dawn at %s" % Defs.clock(b.bridge.time()))
+		b.select(-1)
+	else:
+		var pit: Vector2 = b.bridge.jungle()["pit"]
+		_look(b, pit, 1.0)
+		await _wait(1.0)
+		await _snap("12_tharvok")
+		print("shoot Tharvok: no Dawn fight by %s, the pit as Dawn knows it" % Defs.clock(b.bridge.time()))
 	# assault on a base: a core under attack
 	var core_hit := func(bb: Battle) -> bool:
 		var n := bb.cur.size() / Defs.U_STRIDE
@@ -1009,6 +1081,8 @@ func _smoke() -> int:
 			33:
 				b.minimap_click(Vector2(2400, 2400), MOUSE_BUTTON_LEFT)
 				b.rig.follow = true
+			35:
+				b.drink_pearl()
 	await _frames(3)
 	var w := b.bridge.winner()
 	var end_ok := await _smoke_ending(b) if w >= 0 else false
@@ -1017,6 +1091,9 @@ func _smoke() -> int:
 		b.units.views.size(), (Time.get_ticks_msec() - t0) / 1000.0])
 	print("SMOKE sync: attack release mean %.3f s over %d; cast release mean %.3f s, max %.3f s over %d wound-up casts" % [
 		b.sync_err_sum / maxf(b.sync_err_n, 1), b.sync_err_n, b.cast_err_sum / maxf(b.cast_err_n, 1), b.cast_err_max, b.cast_err_n])
+	var slain: PackedFloat32Array = b.jungle.get("slain", PackedFloat32Array())
+	print("SMOKE jungle: %d views built outside their pools; Tharvok slain %d times%s" % [
+		b.units.unpooled, slain.size() / 2, (" (first at %s)" % Defs.clock(slain[0])) if slain.size() > 0 else ""])
 	return 0 if w >= 0 and end_ok else 1
 
 ## The ending, watched frame by frame once a core has fallen: player input is off, the

@@ -40,6 +40,15 @@ const OTHER_SFX := ["tower_shot", "sword_hit_a", "sword_hit_b", "claw_hit_a", "c
 	"vo_tower_lost", "vo_tower_won", "vo_tower_attack", "vo_victory", "vo_defeat", "vo_battle",
 	"vo_core_ours", "vo_core_theirs",
 	"music_battle", "forest_ambience"]
+## The jungle's own clips, each with the existing clip it falls back to until it exists
+## (see _or): Tharvok's bash, shockwave and fall, the Tide Ember taken, burning and
+## raising its holder, the Deep Pearl drunk and broken, and the announcer's lines.
+const JUNGLE_SFX := {
+	"boss_bash": "claw_hit_a@0.6", "boss_shockwave": "quake@0.7", "boss_death": "roar@0.6",
+	"ember_pickup": "level_up@0.8", "ember_burn": "inferno@0.8", "ember_revive": "level_up@0.7",
+	"pearl_drink": "heal@0.9", "pearl_break": "deny@0.8",
+}
+const JUNGLE_VO := ["vo_tharvok_slain", "vo_ember_burns", "vo_ember_taken"]
 const SCENES := {
 	"silent": [],
 	"menu": [["music_menu", 0.42]],
@@ -113,9 +122,16 @@ func preload_all() -> void:
 	names.append_array(LANDING_SFX.values())
 	names.append_array(LAUNCH_SFX)
 	names.append_array(IMPACT_SFX)
+	names.append_array(JUNGLE_SFX.keys())
+	names.append_array(JUNGLE_SFX.values())
+	names.append_array(JUNGLE_VO)
 	for n in names:
 		if n != "":
 			_stream(_split(n)[0])
+
+## A jungle clip by name, or the existing clip it stands in for while it doesn't exist.
+func _or(name: String) -> String:
+	return name if _stream(name) != null else String(JUNGLE_SFX.get(name, name))
 
 ## Alternates between true and false per `family`, every call (a/b clip variants).
 func _flip(family: String) -> bool:
@@ -245,6 +261,13 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 						play("tower_shot", 0.5 * v, 0.1, pan)
 					Defs.K_RANGED:
 						play("magic_cast" if team_of.call(a) == 0 else "bow_shot", 0.12 * v, 0.12, pan)
+					Defs.K_NEUTRAL:
+						# the Hollow Shaman, Shard Sprite and Elder Drake shoot
+						var nk := int(cur[a * st + Defs.U_HERO])
+						if nk == 5:
+							play("fire_mote@0.8", 0.16 * v, 0.12, pan)
+						elif nk == 2 or nk == 4:
+							play("magic_cast@0.9", 0.12 * v, 0.12, pan)
 			Defs.Cue.ATTACK_HIT:
 				var boost := 1.3 if (a == 0 or x == 0) else 1.0
 				match kind_of.call(a):
@@ -257,6 +280,16 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 						play(name, 0.13 * v * boost, 0.09, pan)
 					Defs.K_TOWER, Defs.K_CORE:
 						play("magic_hit", 0.35 * v * boost, 0.1, pan)
+					Defs.K_NEUTRAL:
+						var nk := int(cur[a * st + Defs.U_HERO])
+						if nk == 0 or nk == 1 or nk == 3:
+							var even := _flip("wild")
+							var claw := "claw_hit_a" if even else "claw_hit_b"
+							play(claw + ("@0.8" if nk == 3 else ""), 0.14 * v * boost, 0.09, pan)
+						else:
+							play("magic_hit@1.2", 0.12 * v * boost, 0.1, pan)
+					Defs.K_BOSS:
+						play(_or("boss_bash"), 0.42 * v * boost, 0.1, pan)
 					_:
 						play("arrow_hit", 0.1 * v * boost, 0.1, pan)
 			Defs.Cue.CAST:
@@ -314,6 +347,40 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 				play("quake", 0.3, 1.0)
 			Defs.Cue.SHRINE_CLAIM:
 				play("heal" if x == my_team else "hex", 0.5, 1.0)
+			Defs.Cue.NEUTRAL_SKILL:
+				# 0 a Stone Warden's slam, 1 a Shaman's mend, 2 Tharvok's shockwave, 3 his bash
+				match x:
+					0:
+						play("quake@1.2", 0.35 * v, 0.3, pan)
+					1:
+						play("heal@1.2", 0.22 * v, 0.3, pan)
+					2:
+						play(_or("boss_shockwave"), 0.65 * v, 0.5, pan)
+					3:
+						play("quake@1.4", 0.4 * v, 0.3, pan)
+			Defs.Cue.BOSS_SLAIN:
+				# public news: heard wherever the camera is
+				play(_or("boss_death"), 0.7 * maxf(v, 0.45), 1.0, pan)
+				announce("vo_tharvok_slain")
+			Defs.Cue.PICKUP:
+				if x == Defs.DROP_EMBER:
+					play(_or("ember_pickup"), 0.5 * v, 0.5, pan)
+					if team_of.call(a) == my_team:
+						announce("vo_ember_taken")
+				else:
+					play("heal@1.3", 0.4 * v, 0.5, pan)
+			Defs.Cue.EMBER_SAVE:
+				play(_or("ember_burn"), 0.6 * maxf(v, 0.35), 0.5, pan)
+				announce("vo_ember_burns")
+			Defs.Cue.EMBER_REVIVE:
+				play(_or("ember_revive"), 0.6 * maxf(v, 0.35), 0.5, pan)
+			Defs.Cue.EMBER_FADE:
+				if a == 0:
+					play("hex@0.8", 0.4, 0.5)
+			Defs.Cue.PEARL_USE:
+				play(_or("pearl_drink"), 0.5 * v * (1.2 if a == 0 else 1.0), 0.3, pan)
+			Defs.Cue.PEARL_BREAK:
+				play(_or("pearl_break"), 0.5 * v * (1.2 if a == 0 else 1.0), 0.3, pan)
 			Defs.Cue.VICTORY:
 				set_scene("silent")
 				_voice.clear()

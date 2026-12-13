@@ -9,7 +9,21 @@ class_name Models
 ## `release` seconds. So a forge model swaps in by dropping its two files in place.
 const FORGE_DIR := "res://assets/game/models/"
 ## Team tints for forge `team` materials (the forge README and render.gd use these).
-const FORGE_TEAM: Array[Color] = [Color(0.12, 0.72, 0.68), Color(0.85, 0.16, 0.14)]
+const FORGE_TEAM: Array[Color] = [Color(0.12, 0.72, 0.68), Color(0.85, 0.16, 0.14), Color(0.78, 0.52, 0.2)]
+
+## Jungle creatures and the river boss until the forge delivers their own models
+## (`assets/models/neutral_*.glb`, `boss_tharvok.glb`): a lane creep's body, scaled to the
+## creature's size, its paint washed in the creature's colour ("tint") and its team parts
+## in "team" (ochre for the jungle, deep teal for the boss).
+const WILD_LOOKS := {
+	"neutral_imp": {"base": "creep_dusk_melee", "scale": 0.72, "tint": Color(0.92, 0.78, 0.52), "team": Color(0.62, 0.44, 0.2)},
+	"neutral_lynx": {"base": "creep_dawn_melee", "scale": 0.92, "tint": Color(1.0, 0.8, 0.52), "team": Color(0.82, 0.55, 0.22)},
+	"neutral_shaman": {"base": "creep_dusk_ranged", "scale": 0.92, "tint": Color(0.86, 0.95, 0.62), "team": Color(0.55, 0.62, 0.22)},
+	"neutral_warden": {"base": "creep_dusk_melee", "scale": 1.5, "tint": Color(0.8, 0.76, 0.66), "team": Color(0.55, 0.5, 0.42)},
+	"neutral_sprite": {"base": "creep_dawn_ranged", "scale": 0.78, "tint": Color(0.78, 0.92, 1.05), "team": Color(0.45, 0.72, 0.85)},
+	"neutral_drake": {"base": "creep_dusk_ranged", "scale": 1.55, "tint": Color(1.05, 0.62, 0.42), "team": Color(0.85, 0.32, 0.12)},
+	"boss_tharvok": {"base": "creep_dusk_melee", "scale": 3.2, "tint": Color(0.5, 0.78, 0.8), "team": Color(0.08, 0.42, 0.46)},
+}
 const P := "res://assets/models/placeholder/"
 const HEX := "res://assets/models/placeholder/hex/"
 
@@ -84,6 +98,8 @@ static var _cache := {}
 static func name_for(kind: int, hero: int, team: int) -> String:
 	var side := "dawn" if team == 0 else "dusk"
 	match kind:
+		Defs.K_NEUTRAL: return Defs.NEUTRAL_MODELS[clampi(hero, 0, Defs.NEUTRAL_MODELS.size() - 1)]
+		Defs.K_BOSS: return Defs.BOSS_MODEL
 		Defs.K_HERO: return "hero%d" % hero
 		Defs.K_MELEE: return "creep_%s_melee" % side
 		Defs.K_RANGED: return "creep_%s_ranged" % side
@@ -103,6 +119,17 @@ static func spec(name: String) -> Dictionary:
 		return _cache[name]
 	var s := {}
 	var forge := FORGE_DIR + name + ".glb"
+	if not ResourceLoader.exists(forge) and WILD_LOOKS.has(name):
+		# borrow a lane creep's body until the forge model lands
+		var look: Dictionary = WILD_LOOKS[name]
+		s = spec(look["base"]).duplicate(true)
+		s["scale"] = (s["scale"] as Vector3) * float(look["scale"])
+		s["tint"] = look["tint"]
+		s["wild_team"] = look["team"]
+		if s.has("height"):
+			s["height"] = float(s["height"]) * float(look["scale"])
+		_cache[name] = s
+		return s
 	if ResourceLoader.exists(forge):
 		var side := sidecar(name)
 		var release := {"attack": -1.0, "cast": -1.0}
@@ -252,7 +279,7 @@ static func dress(root: Node3D, name: String, team: int) -> void:
 				if fm is BaseMaterial3D:
 					var bm := fm as BaseMaterial3D
 					if is_team:
-						bm.albedo_color = FORGE_TEAM[team]
+						bm.albedo_color = s.get("wild_team", FORGE_TEAM[team])
 					if name == "core_dusk":
 						bm.albedo_color = FORGE_TEAM[team].lightened(0.12) if is_team else Color(1.32, 1.25, 1.3)
 						bm.rim_enabled = true
@@ -267,7 +294,7 @@ static func dress(root: Node3D, name: String, team: int) -> void:
 						# the forge paints for its own sprite lighting: lift characters a
 						# little and rim them so they separate from the ground from above
 						if not is_team:
-							bm.albedo_color = Color(1.18, 1.18, 1.18)
+							bm.albedo_color = Color(1.18, 1.18, 1.18) * tint
 						# glTF metallicFactor 1 x the painted metal mask reads near-black
 						# with only the sky to reflect: keep a sheen, not a mirror
 						bm.metallic = minf(bm.metallic, 0.35)
@@ -281,7 +308,7 @@ static func dress(root: Node3D, name: String, team: int) -> void:
 					var bm := mat as BaseMaterial3D
 					var c := bm.albedo_color * tint
 					if is_team:
-						c = c * Defs.TEAM[team].lerp(Color.WHITE, 0.15) * 1.25
+						c = c * (s["wild_team"] as Color if s.has("wild_team") else Defs.TEAM[team].lerp(Color.WHITE, 0.15)) * 1.25
 					bm.albedo_color = c
 					bm.roughness = 0.8
 					bm.metallic_specular = 0.25

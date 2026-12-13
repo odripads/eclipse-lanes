@@ -587,7 +587,13 @@ func _make_proj(look: String) -> Node3D:
 	add_child(root)
 	return root
 
+## Shots of the jungle's ranged creatures: the Hollow Shaman's marsh light, the Shard
+## Sprite's frost and the Elder Drake's fire (by sim::NEUTRALS index).
+const WILD_SHOT := {2: Color(0.78, 0.95, 0.45), 4: Color(0.65, 0.88, 1.0), 5: Color(1.0, 0.52, 0.2)}
+
 func _color_for(look: String, kind: int, hero: int, team: int) -> Color:
+	if kind == Defs.K_NEUTRAL:
+		return WILD_SHOT.get(hero, Color(0.95, 0.8, 0.5))
 	match look:
 		"bolt": return Defs.TEAM[team].lightened(0.25)
 		"hex": return Color(0.75, 0.45, 1.0)
@@ -678,6 +684,9 @@ static func _proj_look_of(kind: int, hero: int, team: int) -> int:
 			return 0 if team == 0 else 3
 		Defs.K_HERO:
 			return 0 if hero == 0 or hero == 6 or hero == 9 else 2
+		Defs.K_NEUTRAL:
+			# the Shard Sprite throws a bolt, the Shaman and the Drake an orb
+			return 1 if hero == 4 else 2
 	return 2
 
 ## Colour a projectile view (only when its colour changes, not every frame).

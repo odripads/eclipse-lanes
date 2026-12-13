@@ -139,7 +139,8 @@ func _draw_bars() -> void:
 	for i in range(10, n):
 		var b := i * st
 		var kind := int(cur[b + Defs.U_KIND])
-		var structure := kind == Defs.K_TOWER or kind == Defs.K_CORE
+		# structures and Tharvok get their own wide bars, outside the creep layout
+		var structure := kind == Defs.K_TOWER or kind == Defs.K_CORE or kind == Defs.K_BOSS
 		if structure:
 			continue
 		var p := _anchor(i, b, cam, vp)
@@ -159,7 +160,7 @@ func _draw_bars() -> void:
 	for i in range(10, n):
 		var b := i * st
 		var kind := int(cur[b + Defs.U_KIND])
-		if kind != Defs.K_TOWER and kind != Defs.K_CORE:
+		if kind != Defs.K_TOWER and kind != Defs.K_CORE and kind != Defs.K_BOSS:
 			continue
 		var p := _anchor(i, b, cam, vp)
 		if p.x > -1e8:
@@ -213,7 +214,7 @@ static func _bar_extent(kind: int) -> float:
 	match kind:
 		Defs.K_HERO:
 			return HERO_H + TAG_H + 4.0
-		Defs.K_TOWER, Defs.K_CORE:
+		Defs.K_TOWER, Defs.K_CORE, Defs.K_BOSS:
 			return 26.0
 	return CREEP_H + 2.0
 
@@ -291,6 +292,9 @@ func _small_bar(i: int, b: int, p: Vector2, kind: int, me_team: int, dt: float, 
 	elif kind == Defs.K_CORE:
 		w = 150.0 * z
 		h = 10.0
+	elif kind == Defs.K_BOSS:
+		w = 150.0 * z
+		h = 9.0
 	elif flags & Defs.F_SUMMON != 0:
 		w = 42.0 * z
 		h = 4.0
@@ -306,9 +310,14 @@ func _small_bar(i: int, b: int, p: Vector2, kind: int, me_team: int, dt: float, 
 		canvas.draw_rect(r.grow(2.0), edge, false, 2.0)
 	if ally and flags & Defs.F_DENY != 0:
 		canvas.draw_rect(r.grow(2.0), Color(1, 1, 1, 0.8), false, 1.0)
-	Ui.bar(canvas, r, frac, _hp_colour(i, ally).lightened(0.3 if hovered else 0.0), tr)
+	# the jungle's creatures and Tharvok in its own warm ochre, neither ally nor foe
+	var col := Defs.TEAM[Defs.NEUTRAL].darkened(0.1) if team == Defs.NEUTRAL else _hp_colour(i, ally)
+	Ui.bar(canvas, r, frac, col.lightened(0.3 if hovered else 0.0), tr)
 	if _flash[i] > 0.0:
 		canvas.draw_rect(r, Color(1, 1, 1, _flash[i] / 0.15 * 0.5))
+	if kind == Defs.K_BOSS:
+		_ticks(r, mhp, 1000.0)
+		Ui.mid(canvas, "Tharvok", p.x, r.position.y - 5.0, NAME_SIZE, Defs.BOSS_C.lightened(0.3), Ui.bold(), 3)
 	if kind == Defs.K_TOWER or kind == Defs.K_CORE:
 		_ticks(r, mhp, 500.0)
 		if flags & Defs.F_INVULN:
