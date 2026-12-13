@@ -1324,6 +1324,13 @@ pub struct Hit {
     pub amount: f32,
     pub origin: Vec2,
 }
+/// The private columns of a scoreboard row as known to the viewing team.
+pub struct ScoreIntel<'a> {
+    pub items: &'a [usize; ITEM_KINDS],
+    pub gold: Option<usize>,
+    pub dealt: Option<f32>,
+}
+
 pub struct State {
     pub practice: bool,
     pub hits: Vec<Hit>,
@@ -1339,6 +1346,8 @@ pub struct State {
     pub events: Vec<(f32, String)>,
     /// Total damage dealt to enemies per hero.
     pub dealt: [f32; 10],
+    /// Each hero has just one opposing team. Keep its last sighting even with Tab closed.
+    scouted_items: [[usize; ITEM_KINDS]; 10],
     pub casts: [usize; 10],
     /// Recent gameplay cues (bounded ring; see `Cue`).
     pub cues: std::collections::VecDeque<CueAt>,
@@ -1674,6 +1683,7 @@ impl Game {
                 next_id: 0,
                 events: vec![],
                 dealt: [0.; 10],
+                scouted_items: [[0; ITEM_KINDS]; 10],
                 casts: [0; 10],
                 cues: std::collections::VecDeque::new(),
                 cue_seq: 0,
@@ -1998,6 +2008,27 @@ impl Game {
             sight.light(u.team, u.pos, eyes);
         }
         self.learn_jungle();
+        self.scout_items();
+    }
+
+    fn scout_items(&mut self) {
+        for i in 0..10 {
+            let u = &self.units[i];
+            if self.alive(i) && !self.hidden(i, 1 - u.team) {
+                self.inner.scouted_items[i] = u.items;
+            }
+        }
+    }
+
+    pub fn score_intel(&self, i: usize, team: usize) -> ScoreIntel<'_> {
+        let u = &self.units[i];
+        let full = u.team == team || self.winner.is_some();
+        let seen = self.alive(i) && !self.hidden(i, team);
+        ScoreIntel {
+            items: if full || seen { &u.items } else { &self.inner.scouted_items[i] },
+            gold: full.then_some(u.gold),
+            dealt: full.then_some(self.inner.dealt[i]),
+        }
     }
 
     /// Owner of a summoned unit (None for heroes, creeps and structures).
@@ -4875,6 +4906,8 @@ impl Game {
         if self.winner.is_none() {
             self.separate();
             self.unstick();
+            // Heroes can cross an already-lit cell between sight map refreshes.
+            self.scout_items();
         }
     }
 
@@ -9277,6 +9310,44 @@ mod tests {
             let gold: usize = CAMP_UNITS[kind].iter().map(|&n| NEUTRALS[n].gold).sum();
             assert!((0.25 * wave..1.3 * wave).contains(&(gold as f32)), "camp kind {kind}: {gold}");
         }
+    }
+
+    #[test]
+    fn scoreboard_keeps_the_last_scouted_loadout_until_reveal_or_results() {
+        let mut g = quiet(0);
+        g.units[5].gold = 5000;
+        g.inner.dealt[5] = 123.;
+        assert!(g.buy_by(5, 0));
+        g.update_sight();
+        assert_eq!(g.score_intel(5, 0).items[0], 0);
+        assert_eq!(g.score_intel(5, 1).gold, Some(g.units[5].gold));
+        g.units[5].pos = ARENA;
+        g.update_sight();
+        assert_eq!(g.score_intel(5, 0).items[0], 1);
+        assert_eq!(g.score_intel(5, 0).gold, None);
+        assert_eq!(g.score_intel(5, 0).dealt, None);
+        g.units[5].pos = fountain(1);
+        g.update_sight();
+        assert!(g.buy_by(5, 1) && g.sell_by(5, 0));
+        g.update_sight();
+        let row = g.score_intel(5, 0);
+        assert_eq!(&row.items[..2], &[1, 0]);
+        g.units[5].pos = ARENA;
+        g.inner.ex[5].invis = 1.;
+        g.update_sight();
+        assert_eq!(g.score_intel(5, 0).items[0], 1);
+        g.inner.ex[5].invis = 0.;
+        g.update_sight();
+        assert_eq!(&g.score_intel(5, 0).items[..2], &[0, 1]);
+        g.units[5].hp = 0.;
+        assert!(g.buy_by(5, 0));
+        g.update_sight();
+        assert_eq!(g.score_intel(5, 0).items[0], 0);
+        g.winner = Some(0);
+        let row = g.score_intel(5, 0);
+        assert_eq!(row.items, &g.units[5].items);
+        assert_eq!(row.gold, Some(g.units[5].gold));
+        assert_eq!(row.dealt, Some(123.));
     }
 
     #[test]

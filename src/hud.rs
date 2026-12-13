@@ -176,8 +176,8 @@ fn clock(t: f32) -> String {
 }
 
 /// The inventory as slots: each held copy takes one, in `SHOP` order.
-fn inventory(u: &Unit) -> Vec<usize> {
-    u.items
+fn inventory(items: &[usize; ITEM_KINDS]) -> Vec<usize> {
+    items
         .iter()
         .enumerate()
         .flat_map(|(k, &n)| std::iter::repeat_n(k, n))
@@ -403,7 +403,7 @@ impl Match {
             return;
         }
         if right {
-            for (k, item) in inventory(&self.g.units[0]).into_iter().enumerate() {
+            for (k, item) in inventory(&self.g.units[0].items).into_iter().enumerate() {
                 if slot(k).contains(m) {
                     self.trade(item, true, sound);
                     return;
@@ -582,7 +582,7 @@ impl Match {
             }
         }
         // inventory
-        let items = inventory(u);
+        let items = inventory(&u.items);
         let mut item_tip = None;
         for k in 0..sim::MAX_ITEMS {
             match items.get(k) {
@@ -949,8 +949,10 @@ impl Match {
                 ui.mid(&u.level.to_string(), 604., y + 28., 18., LIGHT);
                 ui.mid(&format!("{} / {} / {}", u.kills, u.deaths, ex.assists), 684., y + 28., 18., LIGHT);
                 ui.mid(&format!("{} / {}", u.cs, ex.denies), 776., y + 28., 18., LIGHT);
-                ui.mid(&u.gold.to_string(), 852., y + 28., 18., GOLD);
-                for (n, item) in inventory(u).into_iter().enumerate() {
+                let intel = g.score_intel(i, g.units[0].team);
+                let gold = intel.gold.map_or_else(|| "—".into(), |n| n.to_string());
+                ui.mid(&gold, 852., y + 28., 18., GOLD);
+                for (n, item) in inventory(intel.items).into_iter().enumerate() {
                     let q = Rect::new(886. + n as f32 * 31., y + 8., 27., 27.);
                     icons::item(item, q, 1.);
                     draw_rectangle_lines(q.x, q.y, q.w, q.h, 1.5, icons::tier_color(item).with_alpha(0.8));
