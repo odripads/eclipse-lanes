@@ -5,7 +5,7 @@ extends SceneTree
 ##   godot --headless --path godot -s tools/probe.gd
 ##
 ## Prints one PROBE line per check and exits non-zero when any check fails.
-##   casts   every player cast reaches take_spawned() at once, tagged, and only once
+##   casts   every player cast reaches take_spawned() after its wind-up, tagged, and only once
 ##   shop    only an item row buys, and only on a right-click or a double-click
 ##   hidden  F_HIDDEN enemies can't be picked, hovered, targeted or seen on the minimap
 ##   aim     a unit-target aim at a creep's centre takes that creep; heroes win near ties
@@ -34,7 +34,10 @@ func _run() -> void:
 # ------------------------------------------------------------------ 1: player casts
 
 func _casts() -> void:
-	# the critic's trials: [hero, slot], cast at a point in front of the Dawn base
+	# the critic's trials: [hero, slot], cast at a point in front of the Dawn base.
+	# Spells have a cast point (wind-up), so the visual arrives on the tick the spell
+	# goes off: collect take_spawned() through the wind-up and require the cast's
+	# effect to arrive tagged with hero and slot, and each effect to arrive only once.
 	for trial in [[0, 0], [1, 0], [2, 0], [4, 1], [7, 2], [8, 2], [9, 1]]:
 		var h: int = trial[0]
 		var slot: int = trial[1]
@@ -42,22 +45,29 @@ func _casts() -> void:
 		g.new_match(h, false, 7)
 		g.learn(slot)
 		var cast := g.cast(slot, 480.0, 4200.0)
-		var now := g.take_spawned()
-		g.tick()
-		var next := g.take_spawned()
+		var batches: Array = [g.take_spawned()]
+		for t in 45:
+			g.tick()
+			batches.append(g.take_spawned())
+		var first_tick := -1
+		var first := PackedFloat32Array()
 		var dup := 0
-		for k in range(0, next.size(), Defs.E_STRIDE):
-			for j in range(0, now.size(), Defs.E_STRIDE):
-				var same := true
-				for f in [0, 2, 3, 4, 5, 8]:
-					same = same and is_equal_approx(next[k + f], now[j + f])
-				dup += int(same)
-		var n := now.size() / Defs.E_STRIDE
-		var tagged := n > 0 and int(now[9]) == h and int(now[10]) == slot and int(now[11]) == 0
-		_check("casts", cast and n > 0 and tagged and dup == 0,
-			"%s: cast=%s spawned at once=%d first kind=%d hero=%d slot=%d, repeated after the tick=%d" % [
-				SimBridge.spells(h)[slot][0], cast, n, int(now[0]) if n > 0 else -1,
-				int(now[9]) if n > 0 else -9, int(now[10]) if n > 0 else -9, dup])
+		var seen: Array = []
+		for bi in batches.size():
+			var b: PackedFloat32Array = batches[bi]
+			for k in range(0, b.size(), Defs.E_STRIDE):
+				var key := [b[k], b[k + 2], b[k + 3], b[k + 4], b[k + 5], b[k + 8]]
+				if key in seen:
+					dup += 1
+				seen.append(key)
+				if first_tick < 0 and int(b[k + 9]) == h and int(b[k + 10]) == slot:
+					first_tick = bi
+					first = b.slice(k, k + Defs.E_STRIDE)
+		var tagged := first.size() > 0 and int(first[11]) == 0
+		_check("casts", cast and tagged and dup == 0,
+			"%s: cast=%s tagged effect after %d ticks (%.2f s wind-up) kind=%d, repeated=%d" % [
+				SimBridge.spells(h)[slot][0], cast, first_tick, first_tick / 30.0,
+				int(first[0]) if first.size() > 0 else -1, dup])
 
 # ------------------------------------------------------------------ 2: shop clicks
 

@@ -588,13 +588,13 @@ func _hitch_summary(label: String, r: Dictionary) -> Array[String]:
 	lines.append("HITCH %s spike causes (frames over 25 ms, tags overlap): %s" % [label, ", ".join(cl) if not cl.is_empty() else "none"])
 	var smax: Dictionary = r["section_max"]
 	var top := []
-	for k: String in ["sim", "cues", "units", "fx", "hud", "bars"]:
+	for k: String in ["sim", "cues", "units", "fx", "hud", "bars", "canopy"]:
 		top.append("%s %.1f" % [k, int(smax.get(k, 0)) / 1000.0])
 	lines.append("HITCH %s worst ms per section in any frame (wall): %s; frames with a script section over 4 ms: %d" % [label, ", ".join(top), r["over4"]])
 	if r["has_cpu"]:
 		var cmax: Dictionary = r["cpu_max"]
 		var ctop := []
-		for k: String in ["sim", "cues", "units", "fx", "hud", "bars"]:
+		for k: String in ["sim", "cues", "units", "fx", "hud", "bars", "canopy"]:
 			ctop.append("%s %.1f" % [k, int(cmax.get(k, 0)) / 1000.0])
 		lines.append("HITCH %s worst ms per section in any frame (main-thread CPU): %s; frames with a script section over 4 ms of CPU: %d" % [label, ", ".join(ctop), r["over4_cpu"]])
 	var subs := []

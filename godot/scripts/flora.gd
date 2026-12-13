@@ -50,6 +50,7 @@ class CanopyFade:
 
 	func _process(dt: float) -> void:
 		var started := Time.get_ticks_usec()
+		var mark := Perf.start()
 		next.clear()
 		var battle = get_tree().current_scene.get("battle") if get_tree().current_scene else null
 		if battle == null or battle.units == null or battle.rig == null:
@@ -100,7 +101,7 @@ class CanopyFade:
 				_write(id, move_toward(float(active[id]), 0.0, dt * 7.0))
 		last_us = Time.get_ticks_usec() - started
 		max_us = maxi(max_us, last_us)
-		Perf.add("canopy", last_us)
+		Perf.add_since("canopy", mark)
 
 	func _write(id: int, amount: float) -> void:
 		var r: Array = records[id]
