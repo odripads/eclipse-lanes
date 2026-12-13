@@ -27,6 +27,10 @@ var yaw := 0.0
 var state := ""
 var cast_until := -1.0
 var cast_clip_t := 0.0
+## Heroes: the spell wind-up from SimBridge.cast_phases(), set by UnitLayer each frame:
+## x the slot (-1 when not winding up), y seconds into the cast point, z its length.
+var windup := Vector3(-1, 0, 0)
+var _cast_fresh := false
 var last_phase := -1.0
 var hover := false
 var is_player := false
@@ -114,10 +118,12 @@ func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -
 			bar_lift = top + 0.45
 		Defs.K_MELEE, Defs.K_RANGED:
 			bar_lift = top + 0.2
+		# structures: just above the model (round 2: the bars used to float 2 m up into
+		# the trees and behind the top bar)
 		Defs.K_TOWER:
-			bar_lift = top + 1.9
+			bar_lift = top + 0.35
 		Defs.K_CORE:
-			bar_lift = top + 2.2
+			bar_lift = top + 0.45
 	anim = model.find_child("AnimationPlayer", true, false) as AnimationPlayer
 	if anim:
 		for loop in ["idle", "run"]:
@@ -219,7 +225,18 @@ func _release_time(which: String) -> float:
 		r = anim.get_animation(clip).length * 0.4
 	return maxf(r, 0.05)
 
-func cast_now() -> void:
+## Cue CAST_START: a wind-up begins. The cast clip restarts from its first frame and is
+## then driven by `windup` (see _drive_windup), like attacks follow their swing phase.
+func cast_begin() -> void:
+	if not alive:
+		return
+	cast_until = -1.0
+	_cast_fresh = true
+
+## Cue CAST: the spell goes off. The clip plays its follow-through from the release frame
+## (an instant cast, with no wind-up, starts just before it).
+func cast_release() -> void:
+	_cast_fresh = false
 	if not alive or anim == null:
 		return
 	var clip := _clip("cast")
@@ -227,10 +244,36 @@ func cast_now() -> void:
 		return
 	var rel := _release_time("cast")
 	var len := anim.get_animation(clip).length
-	_play("cast", 0.06, 1.3)
-	cast_clip_t = maxf(rel - 0.18, 0.0)
-	anim.seek(cast_clip_t, true)
-	cast_until = _time + (len - cast_clip_t) / 1.3 * 0.85
+	if state != "cast" or not anim.is_playing():
+		_play("cast", 0.06, 1.3)
+		anim.seek(maxf(rel - 0.12, 0.0), true)
+	anim.speed_scale = 1.3
+	cast_clip_t = maxf(anim.current_animation_position, rel - 0.12)
+	cast_until = _time + maxf(len - cast_clip_t, 0.1) / 1.3 * 0.85
+
+## Kept for callers of the old API: an instant cast.
+func cast_now() -> void:
+	cast_release()
+
+## Wind-up `t` seconds into a `point`-second cast point: the clip's start..release frames
+## span the cast point, so the release frame lands as the spell goes off. A cancelled
+## cast simply stops being driven and drive() blends to idle or run.
+func _drive_windup(t: float, point: float) -> void:
+	var clip := _clip("cast")
+	if anim == null or not anim.has_animation(clip):
+		if state != "idle":
+			_play("idle", 0.18)
+		return
+	var rel := minf(_release_time("cast"), anim.get_animation(clip).length * 0.9)
+	var want := clampf(t / maxf(point, 0.01), 0.0, 1.0) * rel
+	anim.speed_scale = clampf(rel / maxf(point, 0.05), 0.3, 4.0)
+	if state != "cast" or _cast_fresh or not anim.is_playing():
+		_cast_fresh = false
+		state = "cast"
+		anim.play(clip, 0.06)
+		anim.seek(want, true)
+	elif absf(anim.current_animation_position - want) > 0.06:
+		anim.seek(want, true)
 
 ## Per-frame update from interpolated sim state.
 func drive(cur: PackedFloat32Array, b: int, pos: Vector2, speed: float, dt: float) -> void:
@@ -264,6 +307,8 @@ func drive(cur: PackedFloat32Array, b: int, pos: Vector2, speed: float, dt: floa
 	var phase := cur[b + Defs.U_PHASE]
 	if phase >= 0.0:
 		_drive_attack(cur, b, phase)
+	elif windup.x >= 0.0 and windup.z > 0.0:
+		_drive_windup(windup.y, windup.z)
 	elif _time < cast_until:
 		pass
 	elif speed > 25.0:
@@ -534,12 +579,21 @@ func _set_translucent(t: float) -> void:
 	for mi in model.find_children("*", "GeometryInstance3D", true, false):
 		(mi as GeometryInstance3D).transparency = t
 
-func set_hover(on: bool) -> void:
-	if on == hover:
+var picked := false
+
+## Hover brightens the unit's ring; the inspect panel's selection turns it gold.
+func set_hover(on: bool, sel := false) -> void:
+	if on == hover and sel == picked:
 		return
 	hover = on
+	picked = sel
 	if ring:
-		ring.modulate = (Defs.TEAM[team] * Color(1.4, 1.4, 1.4, 1.0)) if on else Defs.TEAM[team] * Color(1, 1, 1, 0.95 if kind == Defs.K_HERO else 0.45)
+		if sel:
+			ring.modulate = Defs.GOLD * Color(1.35, 1.25, 1.0, 1.0)
+		elif on:
+			ring.modulate = Defs.TEAM[team] * Color(1.4, 1.4, 1.4, 1.0)
+		else:
+			ring.modulate = Defs.TEAM[team] * Color(1, 1, 1, 0.95 if kind == Defs.K_HERO else 0.45)
 
 ## Screen anchor for bars and popups.
 func head() -> Vector3:

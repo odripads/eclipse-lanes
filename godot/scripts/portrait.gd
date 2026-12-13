@@ -12,6 +12,13 @@ var full := false
 var spin := 0.0
 var _name := ""
 
+## Still head-and-shoulders renders of the match's heroes for the HUD (top bar, inspect
+## panel), keyed hero * 2 + team. Battle fills it while a match loads; main clears it.
+static var heads := {}
+
+static func head(h: int, team: int) -> Texture2D:
+	return heads.get(h * 2 + team) as Texture2D
+
 func setup(px: Vector2i, full_body: bool) -> void:
 	size = px
 	full = full_body

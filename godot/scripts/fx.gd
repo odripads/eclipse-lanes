@@ -1000,11 +1000,12 @@ func spell(kind: int, team: int, from: Vector2, to: Vector2, radius: float, dura
 			_ring(b, r, Color(1.0, 0.55, 0.25, 0.9), duration, "area", false)
 			_ring(b, r, Color(1.0, 0.8, 0.4), duration, "ring", true)
 			var m := MeshInstance3D.new()
-			var sph := SphereMesh.new()
-			sph.radius = 0.8
-			sph.height = 1.6
-			m.mesh = sph
-			m.material_override = emissive(Color(1.0, 0.55, 0.2), 6.0)
+			m.mesh = _shared("meteor_mesh", func() -> Resource:
+				var sph := SphereMesh.new()
+				sph.radius = 0.8
+				sph.height = 1.6
+				return sph)
+			m.material_override = _shared("meteor_mat", func() -> Resource: return emissive(Color(1.0, 0.55, 0.2), 6.0))
 			add_child(m)
 			var sky := b + Vector3(-8, 26, -6)
 			m.global_position = sky
@@ -1131,22 +1132,26 @@ func _spell_kind(kind: int, team: int, a: Vector3, b: Vector3, r: float, duratio
 
 ## Something falling from the sky onto b over `life` seconds (Avalanche rocks, a shell).
 func _falling(b: Vector3, life: float, hero: int, slot: int) -> void:
+	# mesh and material are built once and shared (rebuilding the boulder on every
+	# Avalanche cast cost ~3 ms); nothing mutates them
 	var m := MeshInstance3D.new()
 	if hero == 3:
-		m.mesh = Flora.boulder(3)
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Defs.STONE_C.darkened(0.3)
-		mat.emission_enabled = true
-		mat.emission = Color(1.0, 0.5, 0.2)
-		mat.emission_energy_multiplier = 0.6
-		m.material_override = mat
+		m.mesh = _shared("falling_boulder_mesh", func() -> Resource: return Flora.boulder(3))
+		m.material_override = _shared("falling_boulder_mat", func() -> Resource:
+			var mat := StandardMaterial3D.new()
+			mat.albedo_color = Defs.STONE_C.darkened(0.3)
+			mat.emission_enabled = true
+			mat.emission = Color(1.0, 0.5, 0.2)
+			mat.emission_energy_multiplier = 0.6
+			return mat)
 		m.scale = Vector3.ONE * 1.6
 	else:
-		var sph := SphereMesh.new()
-		sph.radius = 0.35
-		sph.height = 0.7
-		m.mesh = sph
-		m.material_override = emissive(Color(1.0, 0.65, 0.3), 3.0)
+		m.mesh = _shared("falling_shell_mesh", func() -> Resource:
+			var sph := SphereMesh.new()
+			sph.radius = 0.35
+			sph.height = 0.7
+			return sph)
+		m.material_override = _shared("falling_shell_mat", func() -> Resource: return emissive(Color(1.0, 0.65, 0.3), 3.0))
 	add_child(m)
 	var sky := b + Vector3(-6, 24, -4)
 	m.global_position = sky

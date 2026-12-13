@@ -191,9 +191,9 @@ const SPELL_GLYPHS := [
 	["boulder", "shield", "quake", "meteor"],
 	["blink", "smoke", "drop", "eye"],
 	["orb", "flame", "chevrons", "ring"],
-	["vine", "heal", "tree", "vine"],
+	["vine", "heal", "tree", "thorns"],
 	["whirl", "flame", "charge", "fist"],
-	["skull", "eye", "frost", "skull"],
+	["skull", "eye", "frost", "wraiths"],
 	["cone", "orb", "chevrons", "meteor"],
 ]
 

@@ -8,7 +8,7 @@ client (`src/`), driven through a godot-rust GDExtension (`rust/`, class `SimBri
 
 ```sh
 sh godot/build.sh                 # Rust bridge (release), copies shared assets, imports
-godot --path godot                # play: champion select, then a match
+godot --path godot                # play: hero select, then a match
 godot --path godot -- --hero 3 --play         # skip the menu
 ```
 
@@ -20,12 +20,15 @@ or after new forge models land.
 
 | Input | Action |
 | --- | --- |
+| Left click | select a unit and inspect it (panel above the minimap); Esc clears |
 | Right click | move / attack the unit under the cursor |
 | A + left click | attack-move |
 | S / H | stop / walk home |
-| Q W E R | hold to aim, release to cast (quick cast); right click cancels |
+| Q W E R | hold to aim, release (or left click) to cast; right click cancels |
 | Ctrl + Q W E R | learn the ability |
 | B, then 1-6 (or right-click / double-click an item) | shop, buy |
+| Right click an inventory item, twice, at the shop | sell |
+| Y (or click the banner) while dead | buy back |
 | Tab (hold) | scoreboard |
 | Alt (hold) | attack range |
 | Space | centre on the hero and follow |
@@ -167,4 +170,7 @@ Hitch fixes:
 
 ## Credits
 
-See `assets/CREDITS.md`. Placeholder characters and buildings: KayKit (CC0).
+See [`assets/CREDITS.md`](assets/CREDITS.md) for this client's models, textures and
+procedural assets, and [`../assets/CREDITS.md`](../assets/CREDITS.md) for the assets shared with
+the 2D client (sound, announcer, music, fonts, forge models). Placeholder characters and
+buildings: KayKit (CC0).

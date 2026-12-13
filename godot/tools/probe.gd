@@ -6,11 +6,15 @@ extends SceneTree
 ##
 ## Prints one PROBE line per check and exits non-zero when any check fails.
 ##   casts   every player cast reaches take_spawned() after its wind-up, tagged, and only once
-##   shop    only an item row buys, and only on a right-click or a double-click
+##   shop    only an item row buys, and only on a right-click or a double-click; upgrade
+##           rows (shop 6-11) pick and buy the same way
 ##   hidden  F_HIDDEN enemies can't be picked, hovered, targeted or seen on the minimap
 ##   aim     a unit-target aim at a creep's centre takes that creep; heroes win near ties
 ##   camera  650 units all round the hero stay on screen and clear of the HUD at the
 ##           default zoom and fully zoomed out, at 16:9 and 16:10
+##   select  a left click selects (no order), Esc clears, a left click with a spell armed
+##           casts it; unit_info() for the inspect panel; hero_state() console stats;
+##           a right click on an inventory slot arms a sale and a second one sells
 
 var fails := 0
 
@@ -28,6 +32,7 @@ func _run() -> void:
 	_hidden_pick()
 	_aim_and_hidden_target()
 	_camera()
+	_select()
 	print("PROBE done: %d failed" % fails)
 	quit(1 if fails > 0 else 0)
 
@@ -126,6 +131,38 @@ func _shop() -> void:
 	_click(hud, row.call(2).get_center(), MOUSE_BUTTON_LEFT, true)
 	var g2: int = gold.call()
 	_check("shop", g2 == g1 - cost2, "double click on Focus Prism buys it once: gold %d -> %d (cost %d)" % [g1, g2, cost2])
+	# upgrades: their rows share the layout and the click rules. Galeborne Greaves uses the
+	# Swift Boots bought above, so it costs its full price minus the boots.
+	var up := 9
+	var waited := 0
+	while gold.call() < b.bridge.price(up) and waited < 40:
+		b.bridge.fast_forward(30 * 30)
+		waited += 1
+	var count := func(k: int) -> int: return (b.bridge.hero_state(0)["items"] as PackedInt32Array)[k]
+	var g3: int = gold.call()
+	var price: int = b.bridge.price(up)
+	_check("shop", hud.rects.has("shop_row%d" % up) and hud.rects.has("upgrade_panel") and price < int(b.shop_items[up][2]),
+		"upgrade rows share Hud.shop_rects: shop_row%d in layout, Galeborne Greaves costs %d of %d with Swift Boots held" % [up, price, int(b.shop_items[up][2])])
+	_click(hud, row.call(up).get_center())
+	_check("shop", gold.call() == g3 and hud._shop_pick == up and count.call(up) == 0,
+		"single left click on Galeborne Greaves picks the upgrade row without buying: gold %d -> %d, pick %d" % [g3, gold.call(), hud._shop_pick])
+	_click(hud, row.call(up).get_center(), MOUSE_BUTTON_RIGHT)
+	var g4: int = gold.call()
+	_check("shop", g4 == g3 - price and count.call(up) == 1 and count.call(3) == 0,
+		"right click on Galeborne Greaves buys the upgrade: gold %d -> %d (price %d), greaves %d, boots left %d" % [g3, g4, price, count.call(up), count.call(3)])
+	# sell the greaves back (half price) so the next upgrade is affordable before the
+	# idle player's match ends
+	b.sell(up)
+	var up2 := 8
+	while gold.call() < b.bridge.price(up2) and waited < 160:
+		b.bridge.fast_forward(30 * 30)
+		waited += 1
+	var g5: int = gold.call()
+	var price2: int = b.bridge.price(up2)
+	_click(hud, row.call(up2).get_center())
+	_click(hud, row.call(up2).get_center(), MOUSE_BUTTON_LEFT, true)
+	_check("shop", gold.call() == g5 - price2 and count.call(up2) == 1,
+		"double click on Duskglass Diadem (Focus Prism held) buys the upgrade once: gold %d -> %d (price %d)" % [g5, gold.call(), price2])
 	b.free()
 
 # ------------------------------------------------------------------ 3: hidden enemies
@@ -244,6 +281,139 @@ func _aim_and_hidden_target() -> void:
 		"aim at an enemy hero with an enemy creep within 120: %d of %d took the hero" % [tie_cases - tie_bad, tie_cases])
 	_check("hidden", hidden_bad == 0,
 		"aim at an F_HIDDEN enemy hero in reach: %d of %d aims targeted it (sim preview_target)" % [hidden_bad, hidden_cases])
+
+# ------------------------------------------------------------------ 6: select, inspect, sell
+
+func _key(b: Battle, key: Key) -> void:
+	var e := InputEventKey.new()
+	e.physical_keycode = key
+	e.pressed = true
+	b._unhandled_input(e)
+
+func _select() -> void:
+	var view := SubViewport.new()
+	view.size = Vector2i(1920, 1080)
+	root.add_child(view)
+	var cam := Camera3D.new()
+	view.add_child(cam)
+	cam.current = true
+	cam.fov = CameraRig.FOV
+	var b := Battle.new()
+	b.set_process(false)
+	b.set_process_unhandled_input(false)
+	b.bridge.new_match(0, false, 7)
+	b.bridge.learn(0)
+	b.cur = b.bridge.units()
+	b.stats = b.bridge.hero_state(0)
+	b.spells = SimBridge.spells(0)
+	b.shop_items = SimBridge.shop()
+	var hud := Hud.new()
+	hud.set_process(false)
+	hud.battle = b
+	hud.root = Control.new()
+	hud.add_child(hud.root)
+	b.hud = hud
+	b.add_child(hud)
+	var rig := CameraRig.new()
+	rig.cam = cam
+	b.rig = rig
+	var units := UnitLayer.new()
+	view.add_child(units)
+	b.units = units
+	root.add_child(b)
+	# the Dusk outer tower and inner tower of the first lane, the Dusk core, the Dawn core
+	var st := Defs.U_STRIDE
+	var n := b.cur.size() / st
+	var find := func(kind: int, team: int, tier: int) -> int:
+		for i in n:
+			if int(b.cur[i * st + Defs.U_KIND]) == kind and int(b.cur[i * st + Defs.U_TEAM]) == team \
+					and (tier < 0 or int(b.cur[i * st + Defs.U_TIER]) == tier):
+				return i
+		return -1
+	var outer: int = find.call(Defs.K_TOWER, 1, 0)
+	var inner: int = find.call(Defs.K_TOWER, 1, 1)
+	var core1: int = find.call(Defs.K_CORE, 1, -1)
+	var core0: int = find.call(Defs.K_CORE, 0, -1)
+	# stand-in views: the enemy tower right of the screen centre, our core left of it
+	var hero := Vector2(2400, 2400)
+	cam.global_transform = CameraRig.view_at(Defs.w(hero.x, hero.y + CameraRig.FOLLOW_OFFSET), 1.0)
+	units.by_index.resize(n)
+	var place := func(i: int, team: int, kind: int, dx: float) -> Vector2:
+		var v := UnitView.new()
+		v.team = team
+		v.kind = kind
+		v.alive = true
+		units.add_child(v)
+		units.by_index[i] = v
+		v.global_position = Defs.w(hero.x + dx, hero.y)
+		return cam.unproject_position(v.global_position + Vector3(0, 1.0, 0))
+	var at_enemy: Vector2 = place.call(outer, 1, Defs.K_TOWER, 260.0)
+	var at_ally: Vector2 = place.call(core0, 0, Defs.K_CORE, -260.0)
+	var me0 := Vector2(b.cur[Defs.U_X], b.cur[Defs.U_Y])
+	var left := func(at: Vector2) -> void:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_LEFT
+		e.pressed = true
+		e.position = at
+		e.global_position = at
+		b._unhandled_input(e)
+	left.call(at_enemy)
+	for t in 15:
+		b.bridge.tick()
+	b.cur = b.bridge.units()
+	var moved := Vector2(b.cur[Defs.U_X], b.cur[Defs.U_Y]).distance_to(me0)
+	_check("select", b.selected == outer and moved < 1.0 and int(b.cur[Defs.U_TGT]) < 0,
+		"left click on the enemy tower selects it without an order: selected %d (tower %d), hero moved %.0f, target %d" % [
+			b.selected, outer, moved, int(b.cur[Defs.U_TGT])])
+	_key(b, KEY_ESCAPE)
+	_check("select", b.selected == -1, "Esc clears the selection: selected %d" % b.selected)
+	left.call(at_enemy)
+	b.aim_slot = 0
+	left.call(at_ally)
+	for t in 20:
+		b.bridge.tick()
+	b.cur = b.bridge.units()
+	var cd: PackedFloat32Array = b.bridge.hero_state(0)["cd"]
+	_check("select", b.aim_slot == -1 and cd[0] > 0.0 and b.selected == outer,
+		"left click with Q armed casts it (selection kept): aim %d, Q cooldown %.1f, selected %d" % [b.aim_slot, cd[0], b.selected])
+	# the inspect panel's data
+	var ui_o: Dictionary = b.bridge.unit_info(outer)
+	var ui_i: Dictionary = b.bridge.unit_info(inner)
+	var ui_c: Dictionary = b.bridge.unit_info(core1)
+	var keys := ["kind", "team", "level", "hp", "max_hp", "mana", "max_mana", "damage", "range", "speed",
+		"attack_speed", "armor", "respawn", "tier", "owner", "invulnerable", "status"]
+	var missing := keys.filter(func(k): return not ui_o.has(k))
+	var title: Array = hud._unit_title(ui_o, Defs.K_TOWER, 1, false)
+	var state: Array = hud._unit_state(ui_i, Defs.K_TOWER, float(ui_i["hp"]))
+	_check("select", missing.is_empty() and not bool(ui_o["invulnerable"]) and bool(ui_i["invulnerable"])
+			and bool(ui_c["invulnerable"]) and String(title[0]) == "Dusk outer tower" and String(state[0]).begins_with("Protected"),
+		"unit_info: missing %s, outer protected %s, inner %s, core %s, title \"%s\", inner line \"%s\"" % [
+			missing, ui_o["invulnerable"], ui_i["invulnerable"], ui_c["invulnerable"], title[0], state[0]])
+	var hs: Dictionary = b.bridge.hero_state(0)
+	var tot: PackedFloat32Array = hs.get("cd_total", PackedFloat32Array())
+	var stat_keys := ["assists", "ap", "cdr", "lifesteal", "attack_speed", "armor", "cd_total"]
+	var stat_missing := stat_keys.filter(func(k): return not hs.has(k))
+	_check("select", stat_missing.is_empty() and tot.size() == 4 and absf(tot[0] - float(b.spells[0][3])) < 0.01,
+		"hero_state console stats: missing %s, Q cooldown total %.2f (base %.2f, no CDR)" % [
+			stat_missing, tot[0] if tot.size() > 0 else -1.0, float(b.spells[0][3])])
+	# inventory: right click arms the sale, a second one sells
+	b.bridge.fast_forward(30 * 200)
+	b.bridge.buy(0)
+	b.stats = b.bridge.hero_state(0)
+	var items: PackedInt32Array = b.stats["items"]
+	var g0 := int(b.stats["gold"])
+	hud.rects = {"inv0": Rect2(1500, 950, 62, 62)}
+	_click(hud, Vector2(1531, 981), MOUSE_BUTTON_RIGHT)
+	var after1: PackedInt32Array = b.bridge.hero_state(0)["items"]
+	var armed := hud._sell_slot == 0 and after1[0] == items[0]
+	_click(hud, Vector2(1531, 981), MOUSE_BUTTON_RIGHT)
+	var hs2: Dictionary = b.bridge.hero_state(0)
+	var after2: PackedInt32Array = hs2["items"]
+	_check("select", items[0] == 1 and armed and after2[0] == 0 and int(hs2["gold"]) == g0 + SimBridge.sell_value(0),
+		"right click on an inventory slot: held %d, first click armed %s (kept %d), second sold (left %d, gold %d -> %d, +%d)" % [
+			items[0], armed, after1[0], after2[0], g0, int(hs2["gold"]), SimBridge.sell_value(0)])
+	b.queue_free()
+	view.queue_free()
 
 # ------------------------------------------------------------------ 5: camera framing
 

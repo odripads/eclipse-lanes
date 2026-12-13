@@ -9,6 +9,8 @@ signal leave(restart: bool)
 const TICK := Defs.TICK
 const SLOT_KEYS := [KEY_Q, KEY_W, KEY_E, KEY_R]
 const SHOP_KEYS := [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6]
+## Kill-streak banners for 3..9+ kills, the announcer's words.
+const STREAK_NAMES := ["Bloodlust", "Relentless", "Untamed", "Merciless", "Ascendant", "Mythic", "Total Eclipse"]
 
 var bridge := SimBridge.new()
 var world: World
@@ -38,6 +40,10 @@ var stats := {}
 var spells: Array = []
 var shop_items: Array = []
 var last_lock := -1
+## The unit a left click selected for the inspect panel (-1: none) and its sim id, so the
+## selection drops when that unit dies and a new spawn takes its index.
+var selected := -1
+var selected_id := -1
 var ended := false
 var _was_alive := true
 ## True while the match loads (pools, warm-up); the sim waits.
@@ -48,6 +54,10 @@ var _wave_seen := 0
 var sync_err_sum := 0.0
 var sync_err_n := 0
 var sync_err_max := 0.0
+## Same for spells: cast clip position vs its release frame when the spell goes off.
+var cast_err_sum := 0.0
+var cast_err_n := 0
+var cast_err_max := 0.0
 
 func start(w: World, a: Sfx, h: int, practice: bool, seed := -1) -> void:
 	world = w
@@ -97,6 +107,8 @@ func _load() -> void:
 	card.add_child(c)
 	await get_tree().process_frame
 	var t0 := Time.get_ticks_msec()
+	if audio:
+		audio.preload_all()
 	units.prewarm()
 	# the opening board (heroes, towers, cores) gets its views now, not on the first frame
 	units.update(prev, cur, 1.0, 0.0)
@@ -122,11 +134,13 @@ func _load() -> void:
 		if ap and ap.get_animation_list().size() > 0:
 			ap.play(ap.get_animation_list()[0])
 	var made := fx.warm_up(at)
+	var heads := _start_heads()
 	shop_open = true
 	scoreboard = true
 	hud.warm_text()
 	for k in 4:
 		await get_tree().process_frame
+	_keep_heads(heads)
 	shop_open = false
 	scoreboard = false
 	hud.end_warm_text()
@@ -142,6 +156,33 @@ func _load() -> void:
 	if audio:
 		audio.match_start()
 	loaded.emit()
+
+## The ten heroes' faces for the HUD: one small Portrait viewport each, all rendering at
+## once behind the loading card; _keep_heads() stores the stills and frees them.
+func _start_heads() -> Array:
+	var ports: Array = []
+	if DisplayServer.get_name() == "headless":
+		return ports
+	for i in mini(10, cur.size() / Defs.U_STRIDE):
+		var b := i * Defs.U_STRIDE
+		var h := int(cur[b + Defs.U_HERO])
+		var team := int(cur[b + Defs.U_TEAM])
+		if Portrait.head(h, team) != null:
+			continue
+		var p := Portrait.new()
+		add_child(p)
+		p.setup(Vector2i(132, 100), false)
+		p.show_unit(Models.name_for(Defs.K_HERO, h, team), team)
+		ports.append([h * 2 + team, p])
+	return ports
+
+func _keep_heads(ports: Array) -> void:
+	for e in ports:
+		var p: Portrait = e[1]
+		var img := p.get_texture().get_image()
+		if img:
+			Portrait.heads[e[0]] = ImageTexture.create_from_image(img)
+		p.queue_free()
 
 func me_pos() -> Vector2:
 	return Vector2(cur[Defs.U_X], cur[Defs.U_Y])
@@ -195,7 +236,10 @@ func _frame(dt: float) -> void:
 	_handle_spawned(bridge.take_spawned())
 	Perf.add_since("cues", tc)
 	var udt := dt if running else 0.0
+	_check_selection()
 	units.hovered = _hover_index()
+	units.cast_phases = bridge.cast_phases()
+	units.selected = selected
 	var tu := Perf.start()
 	units.update(prev, cur, alpha, udt)
 	Perf.add_since("units", tu)
@@ -248,6 +292,8 @@ func _unhandled_input(e: InputEvent) -> void:
 				else:
 					command(mb.position, false)
 			MOUSE_BUTTON_LEFT:
+				# left click selects and inspects; with a spell armed it confirms the cast,
+				# after A it attack-moves. Right click gives orders.
 				if mb.shift_pressed:
 					return
 				if aim_slot >= 0:
@@ -256,7 +302,7 @@ func _unhandled_input(e: InputEvent) -> void:
 					attack_armed = false
 					command(mb.position, true)
 				else:
-					command(mb.position, false)
+					select_at(mb.position)
 		return
 	if not (e is InputEventKey):
 		return
@@ -308,11 +354,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		KEY_B:
 			toggle_shop()
 		KEY_Y:
-			if not me_alive():
-				if bridge.buyback():
-					hud.toast("Bought back")
-				else:
-					hud.toast("Buyback needs %d gold" % int(stats["buyback_cost"]) if float(stats["buyback_cd"]) <= 0.0 else "Buyback ready in %ds" % ceili(float(stats["buyback_cd"])))
+			try_buyback()
 		KEY_TAB:
 			scoreboard = true
 		KEY_ESCAPE:
@@ -321,8 +363,53 @@ func _unhandled_input(e: InputEvent) -> void:
 			elif aim_slot >= 0 or attack_armed:
 				aim_slot = -1
 				attack_armed = false
+			elif selected >= 0:
+				select(-1)
 			elif bridge.winner() < 0:
 				set_paused(not paused)
+
+## Left click at a screen point: select the unit drawn there for the inspect panel; the
+## ground or your own hero clears it (the console already shows your hero).
+func select_at(screen: Vector2) -> void:
+	select(units.pick(rig.cam, screen, cur, int(cur[Defs.U_TEAM])))
+
+func select(i: int) -> void:
+	if i <= 0 or i * Defs.U_STRIDE >= cur.size():
+		selected = -1
+		selected_id = -1
+		return
+	selected = i
+	selected_id = int(cur[i * Defs.U_STRIDE + Defs.U_ID])
+	if audio:
+		audio.ui("ui_click")
+
+## Drop the selection once its unit is gone: a new unit in its slot, a dead creep or
+## structure, or an enemy that turned invisible. Dead heroes stay selected (respawn timer).
+func _check_selection() -> void:
+	if selected < 0:
+		return
+	var b := selected * Defs.U_STRIDE
+	if b >= cur.size() or int(cur[b + Defs.U_ID]) != selected_id \
+			or int(cur[b + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0 \
+			or (selected >= 10 and cur[b + Defs.U_HP] <= 0.0):
+		selected = -1
+		selected_id = -1
+
+## Y or the death screen's banner: pay to come back now.
+func try_buyback() -> void:
+	if me_alive() or ended:
+		return
+	if bridge.buyback():
+		hud.toast("Bought back")
+		if audio:
+			audio.ui("buy")
+		return
+	if audio:
+		audio.ui("error")
+	if float(stats["buyback_cd"]) > 0.0:
+		hud.toast("Buyback ready in %ds" % ceili(float(stats["buyback_cd"])))
+	else:
+		hud.toast("Buyback needs %d gold" % int(stats["buyback_cost"]))
 
 func set_paused(on: bool) -> void:
 	paused = on
@@ -446,7 +533,7 @@ func sell(slot: int) -> void:
 	if bridge.sell(slot):
 		if audio:
 			audio.ui("buy")
-		hud.toast("Sold %s for %d gold" % [shop_items[slot][0], int(shop_items[slot][2]) / 2])
+		hud.toast("Sold %s for %d gold" % [shop_items[slot][0], SimBridge.sell_value(slot)])
 	else:
 		if audio:
 			audio.ui("error")
@@ -510,10 +597,19 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 			Defs.Cue.ATTACK_HIT:
 				_hit(a, x, pos)
 			Defs.Cue.CAST_START:
-				# the wind-up plays through the spell's cast point; CAST marks it going off
+				# the wind-up follows the sim's cast point (cast_phases); CAST releases it
 				var v := units.view(a)
 				if v:
-					v.cast_now()
+					v.cast_begin()
+			Defs.Cue.CAST:
+				var v := units.view(a)
+				if v:
+					if v.state == "cast" and v.anim and v.anim.is_playing():
+						var err := absf(v.anim.current_animation_position - v._release_time("cast"))
+						cast_err_sum += err
+						cast_err_n += 1
+						cast_err_max = maxf(cast_err_max, err)
+					v.cast_release()
 			Defs.Cue.BOUNTY:
 				if a == 0:
 					overlay.popup("+%d" % x, world.at(pos.x, pos.y, 2.6), Defs.GOLD)
@@ -532,12 +628,9 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 				var names := ["", "", "Double Kill", "Triple Kill", "Massacre", "Annihilation"]
 				hud.banner(names[clampi(x, 2, 5)], _hero_name(a), _team_of(a))
 			Defs.Cue.STREAK:
-				if x == 3:
-					hud.banner("Bloodlust", "%s · 3 kills in a row" % _hero_name(a), _team_of(a))
-				elif x >= 9:
-					hud.banner("Total Eclipse", "%s · %d kills in a row" % [_hero_name(a), x], _team_of(a))
-				elif x > 3:
-					hud.banner("%d Kill Streak" % x, _hero_name(a), _team_of(a))
+				# the banner names match the announcer's lines (vo_streak3 .. vo_streak9)
+				if x >= 3:
+					hud.banner(STREAK_NAMES[mini(x, 9) - 3], "%s · %d kills in a row" % [_hero_name(a), x], _team_of(a))
 			Defs.Cue.TOWER_FALL:
 				hud.banner("Tower Destroyed", "%s lost a tower" % Defs.TEAM_NAME[a], 1 - a)
 			Defs.Cue.TOWER_UNDER_ATTACK:
