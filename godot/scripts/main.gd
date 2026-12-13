@@ -6,6 +6,8 @@ extends Node
 ##   --fps                   measure frame rate in a midlane fight and quit
 ##   --hitch FILE            record every frame's time over a real-time autopilot match
 ##   --smoke                 headless: play a full autopilot match through the whole client
+##   --music-volume V        music level 0..1 (default 1)
+##   --sound                 keep the sound on in a harness run (hitch, fps)
 ##   --watch [--at S] [--seconds S]  spectate an autopilot match with sound, camera on the
 ##                           hero; --at skips ahead to game time S, --seconds quits after S
 ## Harness runs (shoot, fps, hitch) render 1920x1080 inside whatever window they get, so
@@ -42,7 +44,8 @@ func _ready() -> void:
 	world.set_quality(String(args.get("quality", "balanced")))
 	audio = Sfx.new()
 	add_child(audio)
-	if args.has("mute") or _harness() or args.has("smoke"):
+	audio.set_music_volume(float(args.get("music-volume", "1")))
+	if args.has("mute") or ((_harness() or args.has("smoke")) and not args.has("sound")):
 		audio.toggle_mute()
 	await world.render_minimap()
 	if _harness() or args.has("smoke"):

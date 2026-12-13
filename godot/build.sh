@@ -2,18 +2,20 @@
 # Build the GDExtension (Rust sim bridge), copy shared game assets, import the project.
 #   sh godot/build.sh            release build (default)
 #   sh godot/build.sh debug      faster compile, slower sim
+# An absolute CARGO_TARGET_DIR (e.g. on a roomier disk) is honoured.
 set -eu
 cd "$(dirname "$0")"
 export PATH="$HOME/.cargo/bin:$PATH"
 GODOT=${GODOT:-$(command -v godot || echo /Applications/Godot.app/Contents/MacOS/Godot)}
 PROFILE=${1:-release}
 
+TARGET=${CARGO_TARGET_DIR:-rust/target}
 if [ "$PROFILE" = "debug" ]; then
   (cd rust && cargo build)
-  OUT=rust/target/debug
+  OUT=$TARGET/debug
 else
   (cd rust && cargo build --release)
-  OUT=rust/target/release
+  OUT=$TARGET/release
 fi
 
 mkdir -p bin
@@ -28,8 +30,9 @@ case "$(uname -s)" in
 esac
 
 # Audio, music, fonts and forge models are shared with the 2D client: copy them in (git-ignored).
-mkdir -p assets/game/sfx assets/game/music assets/game/fonts assets/game/heroes
-cp ../assets/sfx/*.wav assets/game/sfx/
+mkdir -p assets/game/sfx/voice assets/game/music assets/game/fonts assets/game/heroes
+cp ../assets/sfx/*.wav ../assets/sfx/*.ogg assets/game/sfx/
+cp -R ../assets/sfx/voice/. assets/game/sfx/voice/
 cp ../assets/music/*.ogg assets/game/music/
 cp ../assets/display.ttf assets/game/fonts/cinzel.ttf
 cp ../assets/body.ttf assets/game/fonts/manrope.ttf

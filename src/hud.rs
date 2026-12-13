@@ -275,7 +275,8 @@ impl Match {
         self.pointer_layer(m, is_key_down(KeyCode::Tab)) != Layer::World
     }
 
-    pub fn issue_order(&mut self, pick: Option<usize>, target: Vec2, attack: bool) {
+    /// Order the player's hero to `target` (or unit `pick`); false when refused.
+    pub fn issue_order(&mut self, pick: Option<usize>, target: Vec2, attack: bool) -> bool {
         self.selected = pick.map(|i| self.g.units[i].id);
         let mut p = target;
         if let Some(i) = pick {
@@ -286,7 +287,7 @@ impl Match {
                 } else {
                     "Protected    •    Break this lane’s outer tower first"
                 });
-                return;
+                return false;
             }
             if u.team != 0 || self.g.deniable(0, i) {
                 p = u.pos;
@@ -294,6 +295,7 @@ impl Match {
         }
         self.mark = p;
         self.g.order(p.clamp(Vec2::ZERO, Vec2::splat(SIZE)), attack);
+        true
     }
 
     /// The death recap's panel and buyback button (None while alive).
@@ -333,7 +335,7 @@ impl Match {
                 self.toast(if self.g.can_shop(0) { "Nothing to sell" } else { "Return to base to sell" });
             }
         } else if self.g.buy(i) {
-            sound("buy");
+            sound("buy_item");
             self.toast(SHOP[i].0);
         } else {
             let need = self.g.price(0, i).0;
@@ -397,6 +399,9 @@ impl Match {
         }
         if left && BAG.contains(m) {
             self.shop = !self.shop;
+            if self.shop {
+                sound("ui_shop_open");
+            }
             return;
         }
         if right {
@@ -988,7 +993,7 @@ impl Match {
             ("A   /   S   /   D", "Attack-move to cursor   /   Stop   /   Hold position"),
             ("Q W E R", "Cast toward cursor   •   Ctrl + key to learn"),
             ("B  /  H  /  Tab", "Shop  /  Walk home  /  Hold for scores"),
-            ("Y", "Buy back while dead   •   Or click the recap's button"),
+            ("Y   /   T", "Buy back while dead   /   Taunt"),
             ("Arrows   /   Space", "Pan camera   /   Follow hero"),
             ("Shift + drag", "Move the camera freely"),
             ("Minimap", "Click to look, right-click to move"),

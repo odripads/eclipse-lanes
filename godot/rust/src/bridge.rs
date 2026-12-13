@@ -442,6 +442,11 @@ impl SimBridge {
     fn wave(&self) -> i64 {
         self.game().inner.wave as i64
     }
+    /// Sim time of the next lane wave (the opening horn while `wave()` is 0).
+    #[func]
+    fn next_wave(&self) -> f32 {
+        self.game().inner.next_wave
+    }
     #[func]
     fn unit_count(&self) -> i64 {
         self.game().units.len() as i64
@@ -1754,6 +1759,19 @@ impl SimBridge {
     fn bases() -> PackedFloat32Array {
         let b = eclipse_lanes::contract::BASES;
         PackedFloat32Array::from(&[b[0].x, b[0].y, b[1].x, b[1].y])
+    }
+    /// Where sim point (x, y) lies, for ambience and music: distance to the nearest lane
+    /// centre line, to the river centre line, and to each team's base centre.
+    #[func]
+    fn map_dists(x: f32, y: f32) -> PackedFloat32Array {
+        let p = vec2(x, y);
+        let b = eclipse_lanes::contract::BASES;
+        PackedFloat32Array::from(&[
+            eclipse_lanes::layout::lane_dist(p),
+            eclipse_lanes::layout::river_dist(p),
+            p.distance(b[0]),
+            p.distance(b[1]),
+        ])
     }
     #[func]
     fn max_items() -> i64 {

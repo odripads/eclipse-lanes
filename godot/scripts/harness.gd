@@ -31,6 +31,12 @@ func run(m: Node, a: Dictionary) -> void:
 			await _shoot()
 		if shot_failed:
 			code = 1
+	# (--sound) stop the audio and let the server drop its playbacks before quitting, or
+	# their streams are reported still in use at exit
+	if main.audio and not main.audio.muted:
+		main.audio.toggle_mute()  # muted, nothing starts again (music, ambience, lines)
+		main.audio.stop_all()
+		await get_tree().create_timer(0.25).timeout
 	get_tree().quit(code)
 
 # ------------------------------------------------------------------ helpers
@@ -1233,8 +1239,18 @@ func _smoke() -> int:
 	var t0 := Time.get_ticks_msec()
 	var b: Battle = main.start_battle(int(args.get("hero", "0")), false, int(args.get("seed", "11")))
 	b.bridge.set_autopilot(true)
+	# wait for the load with a deadline: a stalled load fails the smoke and says where it
+	# stopped (card progress) instead of leaving the run hanging
+	var lt := Time.get_ticks_msec()
+	var lf := Engine.get_process_frames()
+	while b.loading and Time.get_ticks_msec() - lt < 240000:
+		await get_tree().process_frame
 	if b.loading:
-		await b.loaded
+		var card = b._loading_screen
+		print("SMOKE FAIL: the match never finished loading in %d s (%d frames; card %s, progress %.2f, bar %.2f)" % [
+			(Time.get_ticks_msec() - lt) / 1000, Engine.get_process_frames() - lf,
+			"up" if card else "none", card.progress if card else -1.0, card._bar if card else -1.0])
+		return 1
 	b.fixed_step = 0.5
 	b.max_steps = 20
 	var frames := 0
@@ -1281,6 +1297,11 @@ func _smoke() -> int:
 		b.units.views.size(), (Time.get_ticks_msec() - t0) / 1000.0])
 	print("SMOKE sync: attack release mean %.3f s over %d; cast release mean %.3f s, max %.3f s over %d wound-up casts" % [
 		b.sync_err_sum / maxf(b.sync_err_n, 1), b.sync_err_n, b.cast_err_sum / maxf(b.cast_err_n, 1), b.cast_err_max, b.cast_err_n])
+	if b.audio and not b.audio.muted:
+		# (--sound) what the player would have heard: hero lines, announcer lines, music states
+		var keys: Array = b.audio.stats.keys()
+		keys.sort()
+		print("SMOKE audio: " + ", ".join(keys.map(func(k): return "%s %d" % [k, b.audio.stats[k]])))
 	var slain: PackedFloat32Array = b.jungle.get("slain", PackedFloat32Array())
 	print("SMOKE jungle: %d views built outside their pools %s; Tharvok slain %d times%s" % [
 		b.units.unpooled, b.units.unpooled_by, slain.size() / 2, (" (first at %s)" % Defs.clock(slain[0])) if slain.size() > 0 else ""])

@@ -156,6 +156,9 @@ impl Match {
         let right = is_mouse_button_pressed(MouseButton::Right);
         if is_key_pressed(KeyCode::B) {
             self.shop = !self.shop;
+            if self.shop {
+                a.ui("ui_shop_open");
+            }
         }
         let scores = is_key_down(KeyCode::Tab);
         let layer = self.pointer_layer(m, scores);
@@ -166,7 +169,11 @@ impl Match {
         let drag = is_key_down(KeyCode::LeftShift);
         if right || (left && !(drag && layer == Layer::World)) || (attack && layer == Layer::World) {
             self.pointer_press(layer, m, right, |name| a.ui(name), |s, pick, point| {
-                s.issue_order(pick, point, attack && layer == Layer::World);
+                let attack = attack && layer == Layer::World;
+                if s.issue_order(pick, point, attack) && s.g.units[0].hp > 0. {
+                    let enemy = pick.is_some_and(|i| s.g.units[i].team != 0);
+                    a.hero_order(attack || enemy);
+                }
                 s.ping = 0.46;
             });
         }
@@ -294,6 +301,10 @@ impl Match {
             self.g.walk_home();
             self.toast("Returning to base");
         }
+        // T: the hero's taunt line
+        if is_key_pressed(KeyCode::T) && self.g.units[0].hp > 0. {
+            a.hero_taunt();
+        }
         // V: drink a Deep Pearl (Tharvok's second drop): full health over five seconds
         if is_key_pressed(KeyCode::V) && self.g.inner.ex[0].pearls > 0 && self.g.units[0].hp > 0. {
             if self.g.use_pearl() {
@@ -345,8 +356,10 @@ impl Match {
                         } else if self.g.rank(0, i) == 0 {
                             "Not learned yet    •    Ctrl + key to learn"
                         } else if u.cd[i] > 0. {
+                            a.hero_refused(sound::Line::NotReady);
                             "On cooldown"
                         } else if u.mana < SPELLS[self.hero][i].2 {
+                            a.hero_refused(sound::Line::NoMana);
                             "Need more mana"
                         } else {
                             "No valid target in reach"
@@ -632,7 +645,7 @@ async fn main() {
     hud::preload();
     ui.art = keyart::KeyArt::load();
     let a = sound::Audio::new().await;
-    a.set_scene(sound::Scene::Menu);
+    a.enter_menu();
     let mut hero = 0usize;
     let mut practice = true;
     let mut game: Option<Match> = None;
@@ -685,11 +698,14 @@ async fn main() {
                     1 => s.paused = false,
                     2 => {
                         game = Some(Match::new(hero, practice));
-                        a.match_start();
+                        if a.voice_pending(hero) {
+                            loading_card(&ui, &screen).await;
+                        }
+                        a.match_start(hero).await;
                     }
                     3 => {
                         game = None;
-                        a.set_scene(sound::Scene::Menu);
+                        a.enter_menu();
                     }
                     _ => {}
                 }
@@ -702,9 +718,13 @@ async fn main() {
             }
             if ui.menu(&mut hero, get_time() as f32, &mut practice) {
                 game = Some(Match::new(hero, practice));
-                a.match_start();
+                if a.voice_pending(hero) {
+                    loading_card(&ui, &screen).await;
+                }
+                a.match_start(hero).await;
             }
         }
+        a.update();
         if let Some(sm) = smoke.as_mut() {
             if sm.after_frame(&mut game, &ui, hero) {
                 break;
@@ -712,6 +732,20 @@ async fn main() {
         }
         next_frame().await;
     }
+}
+
+/// One frame of the loading card, shown while the player's hero voice decodes: the
+/// menu's key art (already decoded), darkened, with the start-up card's caption.
+async fn loading_card(ui: &Ui, screen: &Camera2D) {
+    clear_background(Color::from_hex(0x0a1720));
+    set_camera(screen);
+    if let Some(t) = ui.art.menu.as_ref() {
+        keyart::cover(t, Rect::new(0., 0., 1440., 900.), vec2(0.5, 0.4), Color::new(0.45, 0.45, 0.5, 1.));
+        ui.mid("Preparing the Vale…", 720., 846., 34., LIGHT);
+    } else {
+        ui.mid("Preparing the Vale…", 720., 450., 34., LIGHT);
+    }
+    next_frame().await;
 }
 
 #[test]
