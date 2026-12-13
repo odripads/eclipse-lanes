@@ -26,6 +26,9 @@ extends SceneTree
 ##           chest or the health bar of an enemy creep, a deniable ally or an enemy hero in
 ##           attack reach picks that unit (never the other team), and the attack order
 ##           names it by sim id
+##   overlay (round 3) with the real HUD drawn, a click inside the death recap or the
+##           scoreboard never reaches a shop row under it (no gold spent); the recap moves
+##           clear of the shop panels while the shop is open
 
 var fails := 0
 
@@ -42,7 +45,8 @@ func _run() -> void:
 	var only := OS.get_environment("PROBE_ONLY")
 	if only != "":
 		for section in only.split(","):
-			call(section.strip_edges())
+			await call(section.strip_edges())
+		_freeze()
 		print("PROBE done: %d failed" % fails)
 		quit(1 if fails > 0 else 0)
 		return
@@ -55,10 +59,18 @@ func _run() -> void:
 	_canopy()
 	_aim_truth()
 	_deny_picks()
+	await _overlay_priority()
+	_freeze()
 	print("PROBE done: %d failed" % fails)
 	quit(1 if fails > 0 else 0)
 
 # ------------------------------------------------------------------ 1: player casts
+
+## Sections leave their nodes in the tree and don't run frames; before frames run (a
+## section that awaits them, or quitting) stop those nodes' own loops.
+func _freeze() -> void:
+	for n in root.get_children():
+		n.process_mode = Node.PROCESS_MODE_DISABLED
 
 func _casts() -> void:
 	# the critic's trials: [hero, slot], cast at a point in front of the Dawn base.
@@ -960,3 +972,137 @@ func _deny_picks() -> void:
 	layer.free()
 	vp.free()
 	world.free()
+
+# ------------------------------------------------------------------ round 3: overlay input
+
+## Right-click `at` on the HUD (and double-click it too, unless `once`): the gold spent.
+func _spend_at(hud: Hud, b: Battle, at: Vector2, once := false) -> int:
+	var g0 := int(b.bridge.hero_state(0)["gold"])
+	_click(hud, at, MOUSE_BUTTON_RIGHT)
+	if not once:
+		_click(hud, at, MOUSE_BUTTON_LEFT, true)
+	return g0 - int(b.bridge.hero_state(0)["gold"])
+
+## Draw the HUD for real (its rects come from the draw) and wait for it.
+func _draw_hud_now(hud: Hud, b: Battle) -> void:
+	b.stats = b.bridge.hero_state(0)
+	b.cur = b.bridge.units()
+	hud.root.queue_redraw()
+	await process_frame
+	await process_frame
+
+func _overlay_priority() -> void:
+	_freeze()
+	var view := SubViewport.new()
+	view.size = Vector2i(1920, 1080)
+	root.add_child(view)
+	var cam := Camera3D.new()
+	view.add_child(cam)
+	cam.current = true
+	cam.fov = CameraRig.FOV
+	var b := Battle.new()
+	b.set_process(false)
+	b.set_process_unhandled_input(false)
+	b.bridge.new_match(8, false, 7)
+	# the critic's case: rich enough for any upgrade, dead in the enemy fountain
+	var top := 0
+	for i in SimBridge.shop().size():
+		top = maxi(top, b.bridge.price(i))
+	b.bridge.fast_forward(30 * 600)
+	while int(b.bridge.hero_state(0)["gold"]) < top and b.bridge.winner() < 0 and b.bridge.time() < 1500.0:
+		b.bridge.fast_forward(30 * 30)
+	b.bridge.test_place(0, 4680.0, 120.0)
+	for t in 900:
+		if float(b.bridge.hero_state(0)["hp"]) <= 0.0:
+			break
+		b.bridge.tick()
+	b.cur = b.bridge.units()
+	b.stats = b.bridge.hero_state(0)
+	b.spells = SimBridge.spells(8)
+	b.shop_items = SimBridge.shop()
+	var hud := Hud.new()
+	hud.set_process(false)
+	hud.battle = b
+	hud.root = Control.new()
+	hud.root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hud.root.draw.connect(hud._draw_all)
+	hud.add_child(hud.root)
+	b.hud = hud
+	b.add_child(hud)
+	var rig := CameraRig.new()
+	rig.cam = cam
+	b.rig = rig
+	view.add_child(rig)
+	rig.set_process(false)
+	var units := UnitLayer.new()
+	view.add_child(units)
+	b.units = units
+	view.add_child(b)
+	# no game loop: the probe steps the sim and draws the HUD itself
+	b.set_process(false)
+	b.set_process_unhandled_input(false)
+	hud.set_process(false)
+	b.toggle_shop()
+	await _draw_hud_now(hud, b)
+	var st: Dictionary = b.stats
+	var dead := float(st["hp"]) <= 0.0 and float(st["respawn"]) > 3.0 and b.bridge.winner() < 0 \
+		and int(st["gold"]) >= top
+	var rows: Array = hud.rects.keys().filter(func(k): return String(k).begins_with("shop_row"))
+	var recap: Rect2 = hud.rects.get("recap", Rect2())
+	var clash: Array = []
+	for k in hud.rects:
+		var name := String(k)
+		if name != "recap" and (name.begins_with("shop") or name == "upgrade_panel" or name == "buyback_btn") \
+				and recap.intersects(hud.rects[k]):
+			clash.append(name)
+	_check("overlay", dead and b.shop_open and rows.size() == 12 and recap.size.x > 0.0 and clash.is_empty(),
+		"dead (respawn %.0f s, gold %d, every item affordable) with the shop open: the drawn recap %s overlaps %s" % [
+			float(st["respawn"]), int(st["gold"]), recap, clash if not clash.is_empty() else "no shop row, panel or the buyback button"])
+	var spent := 0
+	for at in [recap.get_center(), recap.position + Vector2(20, 20), recap.end - Vector2(20, 20)]:
+		spent += _spend_at(hud, b, at)
+	_check("overlay", spent == 0 and hud.hit_at(recap.get_center()) == "recap",
+		"clicks inside the recap: hit \"%s\", gold spent %d" % [hud.hit_at(recap.get_center()), spent])
+	# the critic's click: the recap where it was drawn before (centred), over the Upgrades
+	# panel. A blocking overlay keeps the row under it from buying.
+	var g0 := int(b.bridge.hero_state(0)["gold"])
+	var items0: PackedInt32Array = b.bridge.hero_state(0)["items"]
+	var old := Rect2(1920 * 0.5 - 290, 250, 580, 150 + 2 * 32)
+	hud._block("recap", old)
+	var critic := Vector2(1093, 362)
+	var under := ""
+	for k in rows:
+		if (hud.rects[k] as Rect2).has_point(critic):
+			under = k
+	var hit := hud.hit_at(critic)
+	spent = _spend_at(hud, b, critic)
+	_check("overlay", under != "" and hit == "recap" and spent == 0 and b.bridge.hero_state(0)["items"] == items0,
+		"the critic's right-click at %s inside a recap drawn over %s (%s, %d g): hit \"%s\", gold %d -> %d" % [
+			critic, under, b.shop_items[int(under.substr(8))][0] if under != "" else "-",
+			b.bridge.price(int(under.substr(8))) if under != "" else 0, hit, g0, int(b.bridge.hero_state(0)["gold"])])
+	# the scoreboard (Tab) over both shop panels: no row under it buys; with it closed the
+	# same points do (so the points really are on rows)
+	b.scoreboard = true
+	await _draw_hud_now(hud, b)
+	var board: Rect2 = hud.rects.get("scoreboard", Rect2())
+	var covered: Array = []
+	for k in rows:
+		var r: Rect2 = hud.rects[k]
+		var at := Vector2(clampf(r.get_center().x, board.position.x + 4, board.end.x - 4), r.get_center().y)
+		if r.has_point(at) and board.has_point(at):
+			covered.append([k, at])
+	spent = 0
+	var hits := {}
+	for c in covered:
+		hits[hud.hit_at(c[1])] = true
+		spent += _spend_at(hud, b, c[1])
+	_check("overlay", covered.size() >= 8 and spent == 0 and hits.keys() == ["scoreboard"],
+		"Tab scoreboard over %d shop rows: hits %s, gold spent %d" % [covered.size(), hits.keys(), spent])
+	b.scoreboard = false
+	await _draw_hud_now(hud, b)
+	var c0: Array = covered[0] if not covered.is_empty() else ["", Vector2.ZERO]
+	var price := b.bridge.price(int(String(c0[0]).substr(8))) if c0[0] != "" else 0
+	spent = _spend_at(hud, b, c0[1], true)
+	_check("overlay", c0[0] != "" and spent == price and price > 0,
+		"scoreboard closed: the same right-click on %s buys it (spent %d of %d)" % [c0[0], spent, price])
+	view.queue_free()

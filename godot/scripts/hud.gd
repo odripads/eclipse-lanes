@@ -18,6 +18,9 @@ var root: Control
 var portrait: Portrait
 var minimap_tex: Texture2D
 var rects := {}
+## Blocking overlays drawn this frame over other panels (death recap, scoreboard), in
+## draw order: [name, rect]. A click inside one goes to it and nothing underneath.
+var _blockers: Array = []
 var _toast := ""
 var _toast_t := 0.0
 var _banners: Array = []      # [title, subtitle, team, age]
@@ -263,9 +266,13 @@ func _top_hero_click(i: int, double: bool) -> void:
 		else:
 			battle.rig.jump(Vector2(battle.cur[b + Defs.U_X], battle.cur[b + Defs.U_Y]))
 
-## The HUD element under canvas point `m`: the smallest rect holding it (buttons drawn
-## later sit on top of their panels), else "".
+## The HUD element under canvas point `m`: a blocking overlay (death recap, scoreboard)
+## holding it, topmost first, so nothing under one takes the click; else the smallest
+## rect holding it (buttons drawn later sit on top of their panels); else "".
 func hit_at(m: Vector2) -> String:
+	for k in range(_blockers.size() - 1, -1, -1):
+		if (_blockers[k][1] as Rect2).has_point(m):
+			return _blockers[k][0]
 	var hit := ""
 	for k in rects:
 		if (rects[k] as Rect2).has_point(m):
@@ -275,6 +282,22 @@ func hit_at(m: Vector2) -> String:
 
 func _map_rect() -> Rect2:
 	return map_rect(_vp)
+
+## Register a blocking overlay drawn now (see hit_at).
+func _block(name: String, r: Rect2) -> void:
+	rects[name] = r
+	_blockers.append([name, r])
+
+## The death recap's panel for `rows` damage sources: centred, or with the shop open,
+## left of the Upgrades panel when it fits there (shopping while dead stays possible).
+static func recap_rect(vp: Vector2, rows: int, shop_open: bool) -> Rect2:
+	var r := Rect2(vp.x * 0.5 - 290, 250, 580, 150 + rows * 32)
+	if shop_open:
+		var up: Rect2 = shop_rects(vp)["upgrade_panel"]
+		var x := up.position.x - 16 - r.size.x
+		if x >= 14.0:
+			r.position.x = x
+	return r
 
 # ------------------------------------------------------------------ layout (shared with probes)
 
@@ -406,6 +429,7 @@ func _draw_hud() -> void:
 		return
 	_vp = root.get_viewport_rect().size
 	rects.clear()
+	_blockers.clear()
 	var st: Dictionary = battle.stats
 	_danger(st)
 	var t := Perf.start()
@@ -1177,8 +1201,9 @@ func _death_recap(st: Dictionary) -> void:
 		last = src
 	order.sort_custom(func(a, b): return sources[a] > sources[b])
 	var rows := mini(order.size(), 4)
-	var cx := _vp.x * 0.5
-	var r := Rect2(cx - 290, 250, 580, 150 + rows * 32)
+	var r := recap_rect(_vp, rows, _shop)
+	var cx := r.get_center().x
+	_block("recap", r)
 	Ui.frame(root, r)
 	Ui.mid(root, "Respawning in %d" % ceili(float(st["respawn"])), cx, r.position.y + 50, 32, Defs.GOLD, Ui.display())
 	Ui.mid(root, "Final hit: %s    •    Last 8 seconds" % last.replace("minions", "creeps"), cx, r.position.y + 82, 17, Defs.LIGHT)
@@ -1203,6 +1228,7 @@ func _death_recap(st: Dictionary) -> void:
 func _scoreboard() -> void:
 	var cx := _vp.x * 0.5
 	var r := Rect2(cx - 520, 130, 1040, 640)
+	_block("scoreboard", r)
 	Ui.frame(root, r)
 	Ui.mid(root, "Battle Report", cx, r.position.y + 56, 36, Defs.GOLD, Ui.display())
 	var cols := ["Hero", "Lv", "K", "D", "A", "LH", "DN", "Gold", "Damage", "Items"]
