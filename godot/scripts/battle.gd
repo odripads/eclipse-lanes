@@ -371,6 +371,8 @@ func _begin_finale() -> void:
 	aim_slot = -1
 	attack_armed = false
 	select(-1)
+	if paused:
+		set_paused(false)
 	if shop_open:
 		toggle_shop()
 	scoreboard = false
