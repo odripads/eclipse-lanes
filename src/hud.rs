@@ -20,6 +20,18 @@ pub fn preload() {
 
 /// The Gloamwell's colour (river shrine, its Favor).
 pub const SHRINE_C: Color = Color::new(0.59, 0.93, 0.84, 1.);
+/// The side and hidden shops' colours (their stalls and map marks; the 3D client's too).
+pub const SIDE_SHOP_C: Color = Color::new(0.31, 0.71, 0.63, 1.);
+pub const HIDDEN_SHOP_C: Color = Color::new(0.67, 0.47, 0.9, 1.);
+
+/// The colour a shop site is marked in.
+pub fn shop_colour(site: sim::Site) -> Color {
+    if site == sim::Site::Hidden {
+        HIDDEN_SHOP_C
+    } else {
+        SIDE_SHOP_C
+    }
+}
 
 /// The console along the bottom of the screen.
 const CONSOLE: Rect = Rect::new(236., 764., 1188., 130.);
@@ -257,7 +269,7 @@ impl Match {
                 sound("buy");
                 self.toast(&format!("Sold {} for {} gold", SHOP[i].0, Game::sell_value(i)));
             } else {
-                self.toast(if self.g.can_shop(0) { "Nothing to sell" } else { "Return to base to sell" });
+                self.toast(if self.g.shops_in_reach(0) != 0 { "Nothing to sell" } else { "Sell at a shop" });
             }
         } else if self.g.buy(i) {
             sound("buy");
@@ -314,7 +326,13 @@ impl Match {
             self.toast("Courier returning");
         } else if self.g.courier_deliver() {
             sound("ui_click");
-            self.toast("Courier on its way with your stash");
+            let c = self.g.courier(self.g.units[0].team);
+            if self.g.alive(c.unit) {
+                self.toast("Courier on its way with your stash");
+            } else {
+                let back = (c.back_at - self.g.time).max(0.).ceil();
+                self.toast(&format!("The courier was slain    •    It brings your stash when it is back in {back} s"));
+            }
         } else {
             sound("error");
             self.toast(if self.g.units[0].hp > 0. { "Your stash is empty" } else { "The courier waits until you respawn" });

@@ -385,13 +385,21 @@ static var _ward_tex := {}
 
 ## A shop stall away from the bases (SimBridge.shop_sites): four posts, a counter with
 ## a few wares, a sloped awning (teal for a side shop, violet for a hidden one) and a
-## glowing lantern. Built once per site when the world loads.
-static func shop_stall(hidden: bool) -> Node3D:
+## glowing lantern. `afloat` (a site on the river) moors it on a raft: a plank deck
+## at the water line on four barrel floats, with a mooring post. Built once per site
+## when the world loads.
+static func shop_stall(hidden: bool, afloat := false) -> Node3D:
 	var awning := Color8(170, 120, 230) if hidden else Color8(80, 180, 160)
 	var wood := Color8(110, 78, 52)
 	var st := _st()
+	var foot := 0.02 if afloat else -0.2
 	for q: Vector2 in [Vector2(-1.3, -0.9), Vector2(1.3, -0.9), Vector2(1.3, 0.9), Vector2(-1.3, 0.9)]:
-		_beam(st, Vector3(q.x, -0.2, q.y), Vector3(q.x, 2.5 if q.y < 0.0 else 2.08, q.y), 0.07, wood)
+		_beam(st, Vector3(q.x, foot, q.y), Vector3(q.x, 2.5 if q.y < 0.0 else 2.08, q.y), 0.07, wood)
+	if afloat:
+		_box(st, Vector3(0, -0.04, 0.12), Vector3(1.7, 0.07, 1.3), wood.darkened(0.12))
+		for q: Vector2 in [Vector2(-1.45, -1.0), Vector2(1.45, -1.0), Vector2(1.45, 1.22), Vector2(-1.45, 1.22)]:
+			_prism(st, Vector3(q.x, 0, q.y), 0.26, 0.26, -0.42, -0.1, 10, Color8(84, 60, 42))
+		_beam(st, Vector3(1.85, -0.6, 1.55), Vector3(1.85, 0.55, 1.55), 0.06, wood.darkened(0.2))
 	_box(st, Vector3(0, 0.45, 0.9), Vector3(1.35, 0.6, 0.25), wood.lightened(0.1))
 	_box(st, Vector3(0, 1.08, 0.9), Vector3(1.45, 0.04, 0.32), wood.darkened(0.2))
 	_box(st, Vector3(-0.7, 1.27, 0.85), Vector3(0.18, 0.15, 0.15), Color8(200, 160, 90))

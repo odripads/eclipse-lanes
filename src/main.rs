@@ -416,6 +416,14 @@ impl Match {
             draw_circle(p.x, p.y, burn, TEAM[team].with_alpha(0.06));
             draw_circle_lines(p.x, p.y, burn, 4., TEAM[team].with_alpha(0.7));
         }
+        // the side and hidden shops: their reach, faintly, and a stall under its awning
+        for (site, p) in sim::SHOP_SITES {
+            let c = hud::shop_colour(site);
+            draw_circle(p.x, p.y, sim::SITE_RADIUS, c.with_alpha(0.03));
+            draw_circle_lines(p.x, p.y, sim::SITE_RADIUS, 2., c.with_alpha(0.3));
+            draw_rectangle(p.x - 40., p.y - 12., 80., 34., Color::new(0.43, 0.31, 0.2, 1.));
+            draw_triangle(vec2(p.x - 52., p.y - 10.), vec2(p.x + 52., p.y - 10.), vec2(p.x, p.y - 48.), c);
+        }
         // the Gloamwell: its claim ring while it stands, faintly just before it rises
         let sh = &g.inner.shrine;
         if sh.active || sh.next - g.time < 12. {
