@@ -350,7 +350,7 @@ impl Match {
             } else if !alive && u.hp > 0. {
                 self.follow = true;
             } else if u.kills > kills {
-                self.toast("Enemy champion slain");
+                self.toast("Enemy hero slain");
             } else if u.level > level {
                 self.toast(&format!("Level {} reached", u.level));
             }

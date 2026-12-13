@@ -180,13 +180,13 @@ Lasting areas are `inner.zones`, travelling spells `inner.missiles`, delayed str
 - **Attack:** axe chop. Range 155.
 - **Q Whirlwind** (90 / 12 s) – spins for 2 s: 18/28/38/48 + 0.1 AP every 0.25 s to enemies within
   250. He cannot attack while spinning but keeps full speed.
-- **W Blood Rage** (50 / 14 s) – +50/65/80/95% attack speed and 30/35/40/45% lifesteal for 5 s.
+- **W Battle Fervor** (50 / 14 s) – +50/65/80/95% attack speed and 30/35/40/45% lifesteal for 5 s.
 - **E Leap** (60 / 12 s) – jump up to 550; enemies within 200 of the landing take 100/150/200/250
   + 0.5 AP.
-- **R Rampage** (100 / 60 s) – for 8 s: +50/75/100 attack damage, +15% move speed, 20% less damage
+- **R Red Tempest** (100 / 60 s) – for 8 s: +50/75/100 attack damage, +15% move speed, 20% less damage
   taken, immune to slows and roots.
-- *Changed from the draft:* no self-slow on Whirlwind; Blood Rage and Rampage much stronger and
-  Rampage adds speed, root immunity and damage reduction (without them a melee carry lost too many
+- *Changed from the draft:* no self-slow on Whirlwind; Battle Fervor and Red Tempest much stronger
+  and Red Tempest adds speed, root immunity and damage reduction (without them a melee carry lost too many
   bot teamfights); the size growth is left to the renderer.
 
 ## 8 · Morwen, the Grave Hexer — ranged, intelligence disabler

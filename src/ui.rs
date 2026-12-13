@@ -358,7 +358,7 @@ impl Ui {
         self.title("ECLIPSE", 720., 158., 94., LIGHT);
         self.mid("T H E    S U N D E R E D    V A L E", 720., 265., 17., GOLD);
         self.mid(
-            "Choose your champion    •    the other nine fill both teams",
+            "Choose your hero    •    the other nine fill both teams",
             720.,
             300.,
             21.,
@@ -450,7 +450,7 @@ impl Ui {
             true,
         );
         self.mid(
-            "1 – 9, 0    Select champion     •     Break the towers, destroy the core     •     Esc    Quit",
+            "1 – 9, 0    Select hero     •     Break the towers, destroy the core     •     Esc    Quit",
             720.,
             870.,
             18.,

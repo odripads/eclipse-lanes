@@ -297,7 +297,7 @@ impl Game {
             };
         let lateral = [0., 95., -95., 95., -95.][i % 5];
         let mut p = front - dir * back + side * lateral;
-        // never stand inside an enemy tower's reach unless allied minions tank it
+        // never stand inside an enemy tower's reach unless allied creeps tank it
         for _ in 0..12 {
             match self.under_enemy_tower(team, p) {
                 Some(s) if !self.tower_tanked(s, team) => p -= dir * 80.,
@@ -331,12 +331,12 @@ impl Game {
         lane_pt(team, lane, 4)
     }
 
-    /// True when at least two of `team`'s minions are inside tower `s`'s range.
+    /// True when at least two of `team`'s creeps are inside tower `s`'s range.
     fn tower_tanked(&self, s: usize, team: usize) -> bool {
         self.tanks(s, team) >= 2
     }
 
-    /// `team`'s minions inside tower `s`'s range.
+    /// `team`'s creeps inside tower `s`'s range.
     fn tanks(&self, s: usize, team: usize) -> usize {
         (FIRST_MINION..self.units.len())
             .filter(|&m| {

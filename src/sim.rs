@@ -183,7 +183,7 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 10] = [
             12.,
         ),
         (
-            "Blood Rage",
+            "Battle Fervor",
             "+50 to 95% attack speed and 30 to 45% lifesteal for 5s",
             50.,
             14.,
@@ -195,7 +195,7 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 10] = [
             12.,
         ),
         (
-            "Rampage",
+            "Red Tempest",
             "8s: bonus damage, +15% speed, 20% less damage taken, no slows or roots",
             100.,
             60.,
@@ -541,7 +541,7 @@ pub struct Ex {
     pub atk_cd: f32,
     pub retarget: f32,
     pub lane: usize,
-    pub wp: usize, // minion waypoint / tower tier
+    pub wp: usize, // creep waypoint / tower tier
     pub xp: f32,
     // ---- status effects (seconds left unless noted). Renderers read these.
     /// Cannot move, attack or cast.
@@ -772,12 +772,12 @@ pub enum Cue {
     FirstBlood {
         killer: usize,
     },
-    /// n = 2 double, 3 triple, 4 ultra, 5 rampage.
+    /// n = kills in the chain, 2 to 5 (each within `MULTI_KILL_WINDOW` of the last).
     MultiKill {
         killer: usize,
         n: usize,
     },
-    /// n = consecutive kills without dying (3 = killing spree ... 10+ = beyond godlike).
+    /// n = consecutive kills without dying, from 3 (capped at 10).
     Streak {
         killer: usize,
         n: usize,
@@ -1204,7 +1204,7 @@ impl Game {
         let id = self.inner.next_id;
         self.inner.next_id += 1;
         let u = mk(id, team, kind, pos);
-        // reuse a dead minion slot when possible
+        // reuse a dead creep slot when possible
         if is_minion(kind) {
             if let Some(i) = (FIRST_MINION..self.units.len()).find(|&i| self.units[i].hp <= 0.) {
                 self.units[i] = u;
@@ -2935,8 +2935,8 @@ impl Game {
             let source = match sk {
                 Kind::Hero(h) => HEROES[h],
                 Kind::Melee if summoned => "Grove Sentinel",
-                Kind::Melee => "Melee minions",
-                Kind::Ranged => "Ranged minions",
+                Kind::Melee => "Melee creeps",
+                Kind::Ranged => "Ranged creeps",
                 Kind::Tower => "Tower",
                 Kind::Core => "Core",
             };
@@ -5294,7 +5294,7 @@ mod tests {
         assert!(matches!(g.inner.ex[0].order, Order::Move(_)));
         g.stop();
         assert_eq!(g.inner.ex[0].order, Order::Idle);
-        // minions spawn and march
+        // creeps spawn and march
         for _ in 0..100 {
             g.step(0.1);
         }
@@ -5696,7 +5696,7 @@ mod tests {
         g.order(p0 + vec2(0., 400.), false);
         steps(&mut g, 0.8);
         assert!(g.units[0].pos.distance(p0) > 50., "still rooted");
-        // Rampage shrugs roots off
+        // Red Tempest shrugs roots off
         let (mut g, _) = lab(7);
         assert!(cast_now!(g, 3, g.units[0].pos));
         g.root(0, 2.);
