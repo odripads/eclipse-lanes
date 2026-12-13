@@ -22,6 +22,10 @@ extends SceneTree
 ##           cancelled: the aim preview (SimBridge.aim_plan, drawn by Fx.aim) shows where
 ##           the cast lands, which unit it takes and whether the hero walks first; a
 ##           cancelled cast spends nothing and lands nowhere
+##   picks   (round 3) a 10-minute match with the client's real unit views: a click on the
+##           chest or the health bar of an enemy creep, a deniable ally or an enemy hero in
+##           attack reach picks that unit (never the other team), and the attack order
+##           names it by sim id
 
 var fails := 0
 
@@ -50,6 +54,7 @@ func _run() -> void:
 	_select()
 	_canopy()
 	_aim_truth()
+	_deny_picks()
 	print("PROBE done: %d failed" % fails)
 	quit(1 if fails > 0 else 0)
 
@@ -826,3 +831,132 @@ func _aim_battle(world: World, fx: Fx, layer: UnitLayer) -> void:
 			me.distance_to(target), me.distance_to(dest), plan["walk"], landed.distance_to(dest)])
 	b.free()
 	view.free()
+
+# ------------------------------------------------------------------ round 3: deny picks
+
+## Round 3, P0 2, the critic's sample: Morwen (seed 7) on autopilot for 10 minutes, read
+## twice a second with the camera following her. Every creep, deniable ally and enemy
+## hero in her attack reach gets the client's real view (UnitLayer.update: pooled, dressed
+## models and their heights), and a click on its projected chest, and on the centre of the
+## health bar the overlay draws above it, must pick that unit. Before round 3, 104 of 426
+## chest clicks on deniable allies picked the other team. The first 20 deny picks are
+## then ordered (SimBridge.attack_unit, as a right click) and must become the hero's target.
+func _deny_picks() -> void:
+	var world := _light_world()
+	root.add_child(world)
+	var vp := SubViewport.new()
+	vp.size = Vector2i(1920, 1080)
+	root.add_child(vp)
+	var cam := Camera3D.new()
+	vp.add_child(cam)
+	cam.current = true
+	cam.fov = CameraRig.FOV
+	var layer := UnitLayer.new()
+	layer.world = world
+	vp.add_child(layer)
+	layer.prewarm()
+	var g := SimBridge.new()
+	g.new_match(8, false, 7)
+	g.set_autopilot(true)
+	var st := Defs.U_STRIDE
+	var names := ["enemy creeps", "deniable allies", "enemy heroes"]
+	var tried := [0, 0, 0]
+	var wrong := [[0, 0], [0, 0], [0, 0]]       # chest, bar: picked another unit
+	var wrong_team := [[0, 0], [0, 0], [0, 0]]  # ... of the other team
+	var examples: Array = []
+	var orders := 0
+	var orders_ok := 0
+	var prev := g.units()
+	for frame in 1200:
+		g.fast_forward(15)
+		var u := g.units()
+		if u[Defs.U_HP] <= 0.0:
+			prev = u
+			continue
+		layer.cast_phases = g.cast_phases()
+		layer.update(u, u, 1.0, 0.0)
+		prev = u
+		var me := Vector2(u[Defs.U_X], u[Defs.U_Y])
+		var focus := CameraRig.follow_point(me, 1.0)
+		cam.global_transform = CameraRig.view_at(world.at(focus.x, focus.y), 1.0)
+		var n := u.size() / st
+		# the bars the overlay would draw this frame (creeps, summons, structures)
+		var bars := {}
+		for i in range(10, n):
+			var v := layer.view(i)
+			if v == null or not v.alive or int(u[i * st + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0:
+				continue
+			if cam.is_position_behind(v.head()):
+				continue
+			var hp := cam.unproject_position(v.head())
+			var w := Overlay.CREEP_W
+			var hh := Overlay.CREEP_H
+			if v.kind == Defs.K_TOWER:
+				w = 112.0
+				hh = 8.0
+			elif v.kind == Defs.K_CORE:
+				w = 150.0
+				hh = 10.0
+			elif int(u[i * st + Defs.U_FLAGS]) & Defs.F_SUMMON != 0:
+				w = 46.0
+				hh = 5.0
+			bars[i] = Rect2(roundf(hp.x - w * 0.5), roundf(hp.y - hh), roundf(w), hh)
+		for i in range(1, n):
+			var b := i * st
+			var v := layer.view(i)
+			if v == null or not v.alive or int(u[b + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0:
+				continue
+			var kind := int(u[b + Defs.U_KIND])
+			if kind >= Defs.K_TOWER or u[b + Defs.U_OWNER] >= 0:
+				continue
+			var p := Vector2(u[b + Defs.U_X], u[b + Defs.U_Y])
+			if me.distance_to(p) > u[Defs.U_RANGE] + u[b + Defs.U_RAD] + u[Defs.U_RAD] * 0.5:
+				continue
+			var team := int(u[b + Defs.U_TEAM])
+			var j := 0
+			if team == 0:
+				if int(u[b + Defs.U_FLAGS]) & Defs.F_DENY == 0:
+					continue
+				j = 1
+			elif kind == Defs.K_HERO:
+				j = 2
+			tried[j] += 1
+			var clicks := [cam.unproject_position(v.chest())]
+			clicks.append((bars[i] as Rect2).get_center() if bars.has(i) else Vector2(-1, -1))
+			for c in 2:
+				if clicks[c].x < 0.0:
+					continue
+				var pick := layer.pick(cam, clicks[c], u, 0, bars)
+				if pick != i:
+					wrong[j][c] += 1
+					if pick >= 0 and int(u[pick * st + Defs.U_TEAM]) != team:
+						wrong_team[j][c] += 1
+						if examples.size() < 4:
+							examples.append("%s: %s click on %d picked %d" % [Defs.clock(g.time()), ["chest", "bar"][c], i, pick])
+			if j == 1 and orders < 20:
+				var pick := layer.pick(cam, clicks[0], u, 0, bars)
+				if pick > 0:
+					orders += 1
+					g.set_autopilot(false)
+					var res := g.attack_unit(pick, int(u[pick * st + Defs.U_ID]))
+					g.tick()
+					var tgt := int(g.units()[Defs.U_TGT])
+					g.set_autopilot(true)
+					if res == 0 and tgt == pick:
+						orders_ok += 1
+					elif examples.size() < 6:
+						examples.append("%s: attack order on deniable %d gave %d, target %d" % [Defs.clock(g.time()), pick, res, tgt])
+	for j in 3:
+		print("PROBE picks info  %s in reach: %d; chest clicks wrong unit %d (other team %d), bar clicks wrong unit %d (other team %d)" % [
+			names[j], tried[j], wrong[j][0], wrong_team[j][0], wrong[j][1], wrong_team[j][1]])
+	_check("picks", tried[1] > 100 and wrong_team[1][0] == 0 and wrong_team[1][1] == 0 and wrong[1][1] == 0,
+		"deniable allies: %d sampled, chest clicks picked the other team %d times (was 104 of 426), bar clicks missed %d %s" % [
+			tried[1], wrong_team[1][0], wrong[1][1], examples])
+	_check("picks", wrong_team[0][0] + wrong_team[2][0] == 0 and wrong[0][1] + wrong[2][1] == 0,
+		"enemy creeps and heroes: chest clicks picked the other team %d times, bar clicks missed %d (of %d)" % [
+			wrong_team[0][0] + wrong_team[2][0], wrong[0][1] + wrong[2][1], tried[0] + tried[2]])
+	_check("picks", orders > 0 and orders_ok == orders,
+		"right-click on a deniable ally's chest attacks it by id: %d of %d became the hero's target" % [orders_ok, orders])
+	layer.free()
+	vp.free()
+	world.free()

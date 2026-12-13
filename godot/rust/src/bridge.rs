@@ -59,6 +59,11 @@ fn cue_code(c: &Cue) -> (f32, f32, f32) {
     }
 }
 
+/// Sim id of unit `i`.
+fn u_id(g: &Game, i: usize) -> usize {
+    g.units[i].id
+}
+
 /// A seed for a new default match: the clock mixed with a per-process counter,
 /// so back-to-back matches in one frame still differ.
 fn fresh_seed() -> u64 {
@@ -656,6 +661,36 @@ impl SimBridge {
         }
         g.order(Self::pt(x, y), attack_move);
         true
+    }
+    /// Right click (or A-click) on a unit the client picked on screen: attack unit `i` by
+    /// its sim id, so the order goes to the unit the player clicked and not to whoever
+    /// stands nearest that spot. Returns 0 when ordered; 1 for a protected enemy
+    /// structure (nothing ordered); 2 when unit `i` is no longer sim id `id`, is dead or
+    /// hidden, or is an ally the player can't deny (order the ground instead).
+    #[func]
+    fn attack_unit(&mut self, i: i64, id: i64) -> i64 {
+        let g = self.game_mut();
+        let Some(u) = g.units.get(i.max(0) as usize) else {
+            return 2;
+        };
+        let i = i.max(0) as usize;
+        if g.units[0].hp <= 0. || i == 0 || u.id as i64 != id || u.hp <= 0. || g.hidden(i, 0) {
+            return 2;
+        }
+        let enemy = u.team != g.units[0].team;
+        if enemy && g.invulnerable(i) {
+            return 1;
+        }
+        if !enemy && !g.deniable(0, i) {
+            return 2;
+        }
+        // the ordinary order at the unit's feet (drops a cast point, ends a channel),
+        // then the attack pinned to the picked unit
+        let p = u.pos;
+        g.order(p, false);
+        g.inner.ex[0].order = Order::Attack(i, u_id(g, i));
+        g.inner.ex[0].target = None;
+        0
     }
     /// S: stop, then idle (acquires and chases enemies that come near).
     #[func]

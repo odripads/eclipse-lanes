@@ -126,6 +126,7 @@ func _draw_bars() -> void:
 	_hero_anchor.clear()
 	_hero_tag.clear()
 	_hero_chan.clear()
+	battle.units.clear_bars()
 	# creeps and summons, then structures; heroes are collected and drawn last, on top
 	for pass_i in 2:
 		for i in range(10, n):
@@ -232,6 +233,7 @@ func _small_bar(i: int, b: int, p: Vector2, kind: int, me_team: int, dt: float, 
 		h = 5.0
 	var ally := team == me_team
 	var r := Rect2(roundf(p.x - w * 0.5), roundf(p.y - h), roundf(w), h)
+	battle.units.note_bar(i, r)
 	var tr := _trail_of(i, int(cur[b + Defs.U_ID]), frac, dt)
 	canvas.draw_rect(r.grow(1.0), Color(0, 0, 0, 0.85))
 	if ally and flags & Defs.F_DENY != 0:

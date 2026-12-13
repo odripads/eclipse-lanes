@@ -431,8 +431,12 @@ func toggle_shop() -> void:
 		audio.ui("ui_click")
 
 ## Right click / A-click at a screen point: units under the cursor win over the ground.
+## An enemy, or an ally you may deny, is attacked by its sim id (attack_unit); anything
+## else is a move (or attack-move) to where it stands or to the ground.
 func command(screen: Vector2, attack: bool) -> void:
 	var i := units.pick(rig.cam, screen, cur, int(cur[Defs.U_TEAM]))
+	if i > 0 and attack_unit(i):
+		return
 	var target: Vector2
 	if i >= 0:
 		var b := i * Defs.U_STRIDE
@@ -441,14 +445,52 @@ func command(screen: Vector2, attack: bool) -> void:
 		target = rig.sim_at(screen)
 	order_at(target, attack, i)
 
+## Unit `i` may be attacked by the player: a visible enemy, or an ally it may deny.
+func attackable(i: int) -> bool:
+	var b := i * Defs.U_STRIDE
+	if i <= 0 or b >= cur.size() or cur[b + Defs.U_HP] <= 0.0:
+		return false
+	var flags := int(cur[b + Defs.U_FLAGS])
+	if flags & Defs.F_HIDDEN != 0:
+		return false
+	return int(cur[b + Defs.U_TEAM]) != int(cur[Defs.U_TEAM]) or flags & Defs.F_DENY != 0
+
+## Order an attack on unit `i`, the unit picked on screen, by its sim id. False when it
+## can't be attacked (the caller orders the ground); a protected enemy structure says so.
+func attack_unit(i: int) -> bool:
+	if not attackable(i):
+		return false
+	var b := i * Defs.U_STRIDE
+	var at := Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y])
+	match bridge.attack_unit(i, int(cur[b + Defs.U_ID])):
+		0:
+			fx.click_marker(world.at(at.x, at.y), true)
+			return true
+		1:
+			hud.toast(protected_text(i))
+			if audio:
+				audio.ui("error")
+			fx.click_marker(world.at(at.x, at.y), true)
+			return true
+	return false
+
 func order_at(target: Vector2, attack: bool, picked := -1) -> void:
 	target = target.clamp(Vector2.ZERO, Vector2(Defs.SIZE, Defs.SIZE))
 	if not bridge.order(target.x, target.y, attack):
-		hud.toast("Protected    •    Break the preceding tower first")
+		hud.toast(protected_text(picked))
 		if audio:
 			audio.ui("error")
 	var enemy := picked >= 0 and int(cur[picked * Defs.U_STRIDE + Defs.U_TEAM]) != int(cur[Defs.U_TEAM])
 	fx.click_marker(world.at(target.x, target.y), attack or enemy)
+
+## Why enemy structure `i` can't be attacked yet, as the sim rules it (Game::invulnerable):
+## an inner tower until the outer tower of its lane falls; the core until both towers of
+## any one lane have fallen.
+func protected_text(i: int) -> String:
+	var b := i * Defs.U_STRIDE
+	if i >= 0 and b < cur.size() and int(cur[b + Defs.U_KIND]) == Defs.K_CORE:
+		return "Protected    •    " + Hud.CORE_RULE
+	return "Protected    •    " + Hud.TOWER_RULE
 
 func begin_aim(slot: int) -> void:
 	attack_armed = false
@@ -588,7 +630,7 @@ func _update_cursor() -> void:
 		kind = "aim"
 	elif attack_armed:
 		kind = "attack"
-	elif units.hovered >= 0 and int(cur[units.hovered * Defs.U_STRIDE + Defs.U_TEAM]) != int(cur[Defs.U_TEAM]):
+	elif units.hovered >= 0 and attackable(units.hovered):
 		kind = "attack"
 	Cursors.use(kind)
 

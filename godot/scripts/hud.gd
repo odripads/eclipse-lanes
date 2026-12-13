@@ -7,6 +7,11 @@ extends CanvasLayer
 ## death recap, shop, scoreboard (Tab), pause and victory/defeat screens.
 
 const SLOT_NAMES := ["Q", "W", "E", "R"]
+## The protection rules as the sim runs them (Game::invulnerable in src/sim.rs): an inner
+## tower is protected while the outer tower of its lane stands; the core while every inner
+## tower stands, so it opens once both towers of any one lane are down.
+const TOWER_RULE := "Destroy the outer tower of this lane first"
+const CORE_RULE := "Destroy both towers of any one lane first"
 
 var battle: Battle
 var root: Control
@@ -762,7 +767,7 @@ func _unit_state(u: Dictionary, kind: int, hp: float) -> Array:
 			return ["Respawning in %d" % ceili(float(u["respawn"])), Defs.TEAM[1].lightened(0.3)]
 		return ["Fallen", Defs.SOFT]
 	if bool(u["invulnerable"]):
-		return ["Protected    •    Destroy the tower in front first" if kind == Defs.K_TOWER else "Protected    •    Destroy all inner towers first", Defs.GOLD]
+		return ["Protected    •    " + (TOWER_RULE if kind == Defs.K_TOWER else CORE_RULE), Defs.GOLD]
 	var s: Dictionary = u["status"]
 	var parts := PackedStringArray()
 	var col := Defs.LIGHT
