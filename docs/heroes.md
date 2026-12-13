@@ -239,31 +239,37 @@ Smoke Veil to close a gap, Grove Sentinel when sieging, Big Bertha across the ma
 ## Balance
 
 Seeded bot-vs-bot matches (`cargo test --release balance_roster -- --nocapture`; set
-`ECLIPSE_ROSTER=800` for more). 800 matches: all decided, Dawn 397 / Dusk 403, length 623–1740 s
-(average 998 s, about 17 minutes; p10 811 s, p90 1208 s). Towers have 3600 / 4600 HP (outer /
-inner) and cores 8000. The Gloamwell rises 7.9 times a match; each side claims it 3.8 times, 2.7
-claims a match are fought over, and both sides claim it in 94% of matches. Bots use the Charm
-12.2, the Shard 7.4 and the Lantern 5.5 times a match.
+`ECLIPSE_ROSTER=800` for more). 800 matches with the height tiers and the Watchlight: all
+decided, Dawn 376 / Dusk 424, length 704–1657 s (average 1056 s, about 17.5 minutes; p10 876 s,
+p90 1256 s). Towers have 3600 / 4600 HP (outer / inner) and cores 8000. The Gloamwell rises 8.3
+times a match; Dawn claims it 4.0 and Dusk 4.1 times, 2.8 claims a match are fought over, and
+both sides claim it in 96% of matches. Bots use the Charm 13.5, the Shard 8.3 and the Lantern
+6.6 times a match.
 
 | Hero | Win % | Damage / match | Kills / match | Deaths / match | Casts / match | Charm / Shard / Lantern held % |
 | --- | --- | --- | --- | --- | --- | --- |
-| Veyra | 51.9 | 86020 | 5.0 | 4.6 | 85 | 45 / 0 / 12 |
-| Mordren | 55.6 | 50335 | 5.9 | 4.5 | 72 | 25 / 0 / 15 |
-| Aethra | 44.8 | 72440 | 4.1 | 5.7 | 106 | 58 / 0 / 23 |
-| Grothak | 50.0 | 35388 | 3.4 | 5.9 | 68 | 20 / 26 / 0 |
-| Sable | 56.5 | 41712 | 9.2 | 3.4 | 51 | 54 / 27 / 0 |
-| Pyra | 46.4 | 93307 | 4.4 | 5.6 | 101 | 64 / 1 / 11 |
-| Thorne | 46.4 | 26600 | 3.3 | 5.3 | 62 | 19 / 0 / 18 |
-| Grimjaw | 52.4 | 58514 | 6.1 | 3.6 | 56 | 48 / 26 / 0 |
-| Morwen | 47.6 | 49693 | 4.0 | 5.7 | 86 | 36 / 0 / 21 |
-| Brannoc | 48.5 | 58392 | 3.5 | 4.8 | 73 | 29 / 0 / 16 |
+| Veyra | 48.2 | 89258 | 5.4 | 5.1 | 90 | 47 / 0 / 11 |
+| Mordren | 57.5 | 54336 | 6.2 | 5.0 | 79 | 28 / 0 / 16 |
+| Aethra | 47.1 | 76318 | 4.7 | 6.2 | 113 | 55 / 0 / 27 |
+| Grothak | 49.4 | 38715 | 3.7 | 6.3 | 73 | 21 / 27 / 0 |
+| Sable | 51.6 | 42647 | 9.6 | 3.9 | 55 | 53 / 29 / 0 |
+| Pyra | 50.2 | 102090 | 5.1 | 5.7 | 110 | 62 / 0 / 15 |
+| Thorne | 48.5 | 29231 | 3.6 | 5.7 | 67 | 20 / 0 / 22 |
+| Grimjaw | 49.8 | 64027 | 6.4 | 4.0 | 60 | 49 / 26 / 0 |
+| Morwen | 48.5 | 53700 | 4.3 | 6.1 | 93 | 37 / 0 / 19 |
+| Brannoc | 49.1 | 62022 | 3.7 | 5.0 | 79 | 27 / 1 / 14 |
 
-Over 800 matches the spread is 44.8 (Aethra) to 56.5% (Sable), measured after the active items,
-the Gloamwell and the Stoneweight / Nightbound rework. The previous table (400 matches, before
-them) had Grothak at 57.2 and Sable at 56.2.
-Damage counts everything (creeps and structures too), so casters with area farming spells lead
-it. At 400 matches one hero's win rate carries about ±2.5% noise; the test fails if any hero
-leaves 35–65% or a side leaves 43–57%.
+Over 800 matches the spread is 47.1 (Aethra) to 57.5% (Mordren). The tiers and the Watchlight
+first pushed Sable to 63% and Morwen and Brannoc to 42–43% (400 matches). Runs of 400 with one
+feature switched off each (no Watchlight, no uphill miss, no tier vision) kept Sable at 58–63%
+and Morwen at 43–45%; Brannoc came back to 48–49% without the Watchlight or the tier vision, and
+the uphill miss changed little. Sable, Mordren, Pyra, Thorne, Morwen and Brannoc were retuned.
+Dawn wins 45–47% with the Watchlight in and 51% without it, though the ward spots are mirror
+images, each side plants and loses about as many (451 / 470 planted, 207 / 224 broken over 48
+matches) and its wards see enemy heroes for about as long: the cause is still open. Damage
+counts everything (creeps and structures too), so casters with area farming spells lead it. At
+800 matches one hero's win rate carries about ±1.8% noise; the test fails if
+any hero leaves 35–65% or a side leaves 43–57%.
 
 ---
 
