@@ -42,12 +42,12 @@ Knobs: `ECLIPSE_BALANCE_N` (matches, rounded up to pairs; default 400), `ECLIPSE
   other nine a little, so rounds move heroes that were not touched.
 
 A 1000-match round takes 5–25 minutes on six threads of an M2 Air, depending on what else the
-machine is running (the matches got twice as long during tuning). `balance_roster` in `cargo test --release` still plays its own 400 matches
-as the regression guard.
+machine is running (the matches got twice as long during tuning). `balance_roster` in
+`cargo test --release` still plays its own 400 matches as the regression guard.
 
 ## Result
 
-Every hero now wins 47–55% on two independent sets of 2000 matches, and the median match
+Every hero now wins 47–55% on each of two sets of 2000 matches, and the median match
 lasts 31 minutes (p10 25, p90 40) instead of 16½. Seeds 1–1000 include the 1000 matches the
 first four rounds were tuned on; seeds 200001–201000 were never used for tuning.
 
