@@ -8,7 +8,7 @@ mod icons;
 mod juice;
 mod paint;
 mod spells;
-use buttons::UNAFFORD_C;
+use buttons::{relic_icon, UNAFFORD_C};
 pub use buttons::Feedback;
 pub use juice::Juice;
 pub use spells::spell_fx;
@@ -218,6 +218,13 @@ fn coin(p: Vec2, r: f32) {
     draw_circle(p.x, p.y, r, color_u8!(150, 108, 40, 255));
     draw_circle(p.x - r * 0.08, p.y - r * 0.08, r * 0.8, GOLD);
     draw_circle_lines(p.x, p.y, r * 0.55, 1.5, color_u8!(150, 108, 40, 255));
+}
+
+/// The Tide Ember's icon on the face of the hero who holds it (top bar, console
+/// portrait, scoreboard: which hero holds it is public), glowing, in square `r`.
+fn ember_mark(r: Rect) {
+    paint::glow(r, TIDE_C.with_alpha(0.4), 1.15);
+    relic_icon(r, 0, 1.);
 }
 
 /// Hero portrait cropped from the forge atlas, in a team-coloured frame.
@@ -500,6 +507,9 @@ impl Match {
                     draw_circle(lv.x, lv.y, 8., INK);
                     ui.mid(&v.level.to_string(), lv.x, lv.y + 4.5, 12., LIGHT);
                 }
+                if g.inner.ex[i].ember > g.time {
+                    ember_mark(Rect::new(r.x + 2., r.bottom() - 16., 14., 14.));
+                }
             }
         }
         ui.button(PAUSE, "II   Esc", false);
@@ -522,6 +532,9 @@ impl Match {
         ui.mid(&u.level.to_string(), lv.x, lv.y + 7., 20., LIGHT);
         if u.hp <= 0. {
             ui.mid(&format!("{:.0}", u.respawn.ceil()), pr.center().x, pr.center().y + 12., 34., LIGHT);
+        }
+        if ex.ember > g.time {
+            ember_mark(Rect::new(pr.right() - 27., pr.y + 5., 22., 22.));
         }
         // name, bars, stats
         ui.title(HEROES[hero], 360. + 52., 798., 24., LIGHT);
@@ -609,6 +622,7 @@ impl Match {
             ui.mid(key, r.center().x, r.y + 24., 20., if active { GOLD } else { LIGHT });
             ui.mid(label, r.center().x, r.y + 44., 13., SOFT);
         }
+        let relic_tip = self.relic_chips(ui);
         let prompt = self.skill_prompt(ui);
         let status_tip = self.status_icons(ui, (prompt - 10.).min(ability(3).right()));
         self.channel_bar(ui);
@@ -618,6 +632,8 @@ impl Match {
             self.item_tip(ui, item);
         } else if let Some((k, v, r)) = status_tip {
             self.status_tip(ui, k, v, r);
+        } else if let Some((k, r)) = relic_tip {
+            self.relic_tip(ui, k, r);
         }
     }
 
@@ -915,6 +931,9 @@ impl Match {
                 }
                 let Some(h) = g.hero_of(i) else { continue };
                 bust_frame(h, Rect::new(372., y + 3., 38., 38.), TEAM[team], u.hp <= 0.);
+                if ex.ember > g.time {
+                    ember_mark(Rect::new(397., y + 1., 14., 14.));
+                }
                 ui.text(HEROES[h], 422., y + 21., 18., if i == 0 { GOLD } else { LIGHT });
                 ui.text(sim::ROLES[h], 422., y + 38., 12., SOFT);
                 if u.hp <= 0. {

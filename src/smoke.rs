@@ -172,7 +172,8 @@ impl Smoke {
             "hud" => {
                 // the console in every state at once, held still: ranks with a point to
                 // spend, a cooldown, mana short of the dearest ability, effects, items
-                // with an active recharging and a refused cast; Q hovered (its tooltip)
+                // with an active recharging and a refused cast, both of Tharvok's relics;
+                // Q hovered (its tooltip)
                 let s = game.as_mut().unwrap();
                 let g = &mut s.g;
                 g.inner.autopilot = false;
@@ -188,6 +189,7 @@ impl Smoke {
                 for k in [0, 7, 11, 3, sim::CLEARWATER, sim::WAYGLASS] {
                     u.items[k] = 1;
                 }
+                let now = g.time;
                 let e = &mut g.inner.ex[0];
                 e.ranks = [3, 2, 2, 1];
                 e.points = 1;
@@ -196,6 +198,9 @@ impl Smoke {
                 e.slow = 1.7;
                 e.slow_pct = 0.3;
                 e.item_cd = [0., 9.9, 0.];
+                // a Tide Ember with 3:56 left and two Deep Pearls
+                e.ember = now + 236.;
+                e.pearls = 2;
                 s.frozen = true;
                 let q = hud::ability(0).center();
                 s.fx.settle(&s.g, q);

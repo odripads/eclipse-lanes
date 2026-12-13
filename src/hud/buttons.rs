@@ -5,8 +5,9 @@
 //! red flash and shake on a refused cast, a press dip, a hover lift and glow, gold rank
 //! pips and a bouncing gold "+"; item slots framed in their tier's colour, actives with
 //! their own sweep and passives with a slow sheen; effects as icons with their elapsed
-//! time; tooltips led by the icon, the name in the display font and a mana, cooldown
-//! and range row, with numbers coloured by what they do. `Feedback` eases the flashes.
+//! time; Tharvok's relics over the gold, led by their icons in the relic tier; tooltips
+//! led by the icon, the name in the display font and a mana, cooldown and range row, with
+//! numbers coloured by what they do. `Feedback` eases the flashes.
 use super::*;
 use eclipse_lanes::kit::{self, Aim, Measure};
 
@@ -35,10 +36,17 @@ const STATUS_STEP: f32 = 37.;
 const SHIELD: usize = 6;
 const SLOW: usize = 3;
 const ARMOR: usize = 8;
+/// The relics' rows: the Tide Ember (seconds before it fades), a Deep Pearl's heal.
+const EMBER: usize = 16;
+const PEARL: usize = 17;
+/// One tracked effect per `icons::STATUS` row.
+const N_STATUS: usize = icons::STATUS.len();
+/// A relic chip's text starts here, right of its icon.
+const RELIC_TEXT_X: f32 = 36.;
 
 /// Each effect on the player, in `icons::STATUS` order: seconds left (a shield: its
 /// strength), 0 when absent.
-pub(super) fn status_values(g: &Game) -> [f32; 16] {
+pub(super) fn status_values(g: &Game) -> [f32; N_STATUS] {
     let ex = &g.inner.ex[0];
     let team = g.units[0].team;
     let favor = g.inner.shrine.favor;
@@ -59,7 +67,22 @@ pub(super) fn status_values(g: &Game) -> [f32; 16] {
         ex.spin,
         favor[team],
         favor[1 - team],
+        (ex.ember - g.time).max(0.),
+        ex.pearl_t.max(0.),
     ]
+}
+
+/// Where a relic chip's icon sits: square at its left, inset to leave its rim room.
+fn relic_icon_rect(chip: Rect) -> Rect {
+    let side = chip.h - 8.;
+    Rect::new(chip.x + 5., chip.y + 4., side, side)
+}
+
+/// A relic's icon on the HUD: black backing, the relic, a thin rim in the relic tier.
+pub(super) fn relic_icon(r: Rect, k: usize, dim: f32) {
+    draw_rectangle(r.x - 1.5, r.y - 1.5, r.w + 3., r.h + 3., Color::new(0., 0., 0., 0.9));
+    icons::relic(k, r, dim);
+    draw_rectangle_lines(r.x, r.y, r.w, r.h, 1., icons::TIER_COLS[icons::Tier::Relic as usize].with_alpha(0.9));
 }
 
 /// Button feedback the sim doesn't keep, eased in wall-clock time: ready flashes when a
@@ -77,8 +100,8 @@ pub struct Feedback {
     item_press: [f32; 3],
     item_was: [f32; 3],
     slot_lift: [f32; 6],
-    status_prev: [f32; 16],
-    status_max: [f32; 16],
+    status_prev: [f32; N_STATUS],
+    status_max: [f32; N_STATUS],
 }
 
 fn ease(v: f32, to: f32, step: f32) -> f32 {
@@ -486,6 +509,8 @@ impl Match {
                 paint::bevel(r, if s.buff { icons::BUFF_EDGE } else { icons::DEBUFF_EDGE });
                 let cap = if k == SHIELD {
                     format!("{:.0}", v[k])
+                } else if v[k] >= 60. {
+                    format!("{:.0}m", (v[k] / 60.).ceil())
                 } else if v[k] < 1. {
                     format!("{:.1}", v[k])
                 } else {
@@ -510,6 +535,13 @@ impl Match {
             SHIELD => format!("Absorbs the next {v:.0} damage"),
             SLOW => format!("{:.0}% slower    •    {} left", ex.slow_pct * 100., secs((v * 10.).ceil() / 10.)),
             ARMOR => format!("+{:.0} armour    •    {} left", ex.armor, secs((v * 10.).ceil() / 10.)),
+            EMBER => format!(
+                "Fades in {}:{:02}    •    you rise {} after you fall",
+                v as u32 / 60,
+                v as u32 % 60,
+                secs(sim::EMBER_REVIVE)
+            ),
+            PEARL => format!("Healing to full    •    a blow breaks it    •    {} left", secs((v * 10.).ceil() / 10.)),
             _ => format!("{} left", secs((v * 10.).ceil() / 10.)),
         };
         let w = ui.width(s.label, 17.).max(ui.width(&detail, 14.)) + 28.;
@@ -517,6 +549,119 @@ impl Match {
         panel(b, INK, if s.buff { icons::BUFF_EDGE } else { icons::DEBUFF_EDGE });
         ui.text(s.label, b.x + 14., b.y + 24., 17., icons::lighten(s.col, 0.2));
         ui.text(&detail, b.x + 14., b.y + 45., 14., SOFT);
+    }
+
+    /// Tharvok's relics the hero carries, over the gold (the Godot client's relic chips),
+    /// each led by its icon in the relic tier: the Tide Ember with the time before it fades
+    /// (its bar runs down), the Deep Pearls with their count and key (V drinks one; greyed
+    /// while it can't be drunk, a bar while one heals). Returns the hovered one.
+    pub(super) fn relic_chips(&self, ui: &Ui) -> Option<(usize, Rect)> {
+        let g = &self.g;
+        let ex = &g.inner.ex[0];
+        let ember = (ex.ember - g.time).max(0.);
+        let pearls = ex.pearls;
+        if ember <= 0. && pearls == 0 {
+            return None;
+        }
+        let both = ember > 0. && pearls > 0;
+        let b = bag();
+        let row = Rect::new(b.x, b.y - 40., b.w, 32.);
+        let w = if both { (row.w - 6.) * 0.5 } else { row.w };
+        let mut x = row.x;
+        let mut hover = None;
+        if ember > 0. {
+            let r = Rect::new(x, row.y, w, row.h);
+            panel(r, INK, TIDE_C.with_alpha(0.85));
+            relic_icon(relic_icon_rect(r), 0, 1.);
+            let left = format!("{}:{:02}", ember as u32 / 60, ember as u32 % 60);
+            let tw = ui.width(&left, 14.);
+            let label = if both { "Ember" } else { "Tide Ember" };
+            // the name only where it clears the time (two chips side by side are narrow)
+            if RELIC_TEXT_X + ui.width(label, 15.) + 6. + tw + 8. <= r.w {
+                ui.text(label, r.x + RELIC_TEXT_X, r.y + 21., 15., TIDE_C);
+            }
+            ui.text(&left, r.right() - 8. - tw, r.y + 21., 14., LIGHT);
+            let frac = (ember / sim::EMBER_LIFE).clamp(0., 1.);
+            draw_rectangle(r.x + 32., r.bottom() - 5., (r.w - 34.) * frac, 3., TIDE_C.with_alpha(0.85));
+            if r.contains(ui.mouse) {
+                hover = Some((0, r));
+            }
+            x += w + 6.;
+        }
+        if pearls > 0 {
+            let r = Rect::new(x, row.y, w, row.h);
+            let ready = g.pearl_ready(0);
+            let hot = r.contains(ui.mouse);
+            panel(
+                r,
+                if hot { Color::from_hex(0x1c2e3a) } else { INK },
+                if ready { PEARL_C } else { icons::darken(SOFT, 0.3) },
+            );
+            let ic = relic_icon_rect(r);
+            relic_icon(ic, 1, if ready { 1. } else { 0.5 });
+            if pearls > 1 {
+                outlined(ui, &pearls.to_string(), ic.right() - 3., ic.bottom() - 1., 12., LIGHT, false);
+            }
+            let key = Rect::new(r.right() - 23., r.y + 7., 17., 17.);
+            let label = if both { "Pearl" } else { "Deep Pearl" };
+            if RELIC_TEXT_X + ui.width(label, 15.) + 6. <= key.x - r.x {
+                ui.text(label, r.x + RELIC_TEXT_X, r.y + 21., 15., if ready { PEARL_C } else { SOFT });
+            }
+            draw_rectangle(key.x, key.y, key.w, key.h, Color::new(0.02, 0.03, 0.04, 0.84));
+            draw_rectangle_lines(key.x, key.y, key.w, key.h, 1., icons::TIER_COLS[icons::Tier::Relic as usize].with_alpha(0.6));
+            ui.mid("V", key.center().x, key.bottom() - 4., 13., if ready { LIGHT } else { SOFT });
+            if ex.pearl_t > 0. {
+                let heal = (ex.pearl_t / sim::PEARL_TIME).clamp(0., 1.);
+                draw_rectangle(r.x + 32., r.bottom() - 5., (r.w - 34.) * heal, 3., HEAL_C);
+            }
+            if hot {
+                hover = Some((1, r));
+            }
+        }
+        hover
+    }
+
+    /// Hovering relic chip `k` (`r`): the relic's icon, name and tier, what it does (its
+    /// times from the sim), then how long the Ember has left or how many Pearls are held.
+    pub(super) fn relic_tip(&self, ui: &Ui, k: usize, r: Rect) {
+        let g = &self.g;
+        let ex = &g.inner.ex[0];
+        let (name, lines) = if k == 0 {
+            let left = (ex.ember - g.time).max(0.);
+            (
+                "Tide Ember",
+                [
+                    format!("When you fall, you rise where you fell {} later.", secs(sim::EMBER_REVIVE)),
+                    format!("Unused, it fades {:.0} minutes after Tharvok falls.", sim::EMBER_LIFE / 60.),
+                    format!("Fades in {}:{:02}", left as u32 / 60, left as u32 % 60),
+                ],
+            )
+        } else {
+            let held = if ex.pearls > 1 { format!("    •    {} held", ex.pearls) } else { String::new() };
+            (
+                "Deep Pearl",
+                [
+                    format!("Drink to heal to full health and mana over {}.", secs(sim::PEARL_TIME)),
+                    "Any blow breaks the heal.".to_string(),
+                    format!("{}{held}", if g.pearl_ready(0) { "V to drink" } else { "Not while healing or stunned" }),
+                ],
+            )
+        };
+        let tc = icons::TIER_COLS[icons::Tier::Relic as usize];
+        let text_w = lines.iter().map(|l| ui.width(l, 14.)).fold(0., f32::max);
+        let w = (text_w + 92.).max(300.);
+        let h = 74. + lines.len() as f32 * 18. + 4.;
+        let b = Rect::new((r.right() - w).max(10.), r.y - h - 8., w, h);
+        panel(b, INK, GOLD);
+        let ic = Rect::new(b.x + 14., b.y + 14., 48., 48.);
+        relic_icon(ic, k, 1.);
+        ui.heading(name, ic.right() + 14., b.y + 34., 20., icons::lighten(if k == 0 { TIDE_C } else { PEARL_C }, 0.1));
+        ui.text("Relic of Tharvok", ic.right() + 14., b.y + 54., 13., tc);
+        let mut y = b.y + 78.;
+        for (n, l) in lines.iter().enumerate() {
+            ui.text(l, ic.right() + 14., y, 14., if n == 2 { SOFT } else { LIGHT });
+            y += 18.;
+        }
     }
 
     /// "Level up": the learnable abilities' icons over the buttons, while a skill point

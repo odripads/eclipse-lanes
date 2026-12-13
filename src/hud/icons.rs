@@ -1,4 +1,5 @@
-//! Spell glyphs, item illustrations and status icons, baked once behind the loading card
+//! Spell glyphs, item illustrations, Tharvok's relics, status icons and the minimap's
+//! jungle emblems, baked once behind the loading card
 //! into an anti-aliased atlas (4x MSAA render target, then mipmapped), then drawn as
 //! textured quads. The motifs match the Godot client's (`godot/scripts/ui.gd`): one glyph
 //! per ability, one illustration per item (upgrades reuse their components' shapes in
@@ -18,6 +19,14 @@ const ITEM0: usize = 40;
 const ITEMS: usize = 20;
 /// Status icons (`STATUS` order) start here.
 const STATUS0: usize = ITEM0 + ITEMS;
+/// Tharvok's relics (`sim::DROP_NAMES` order: the Tide Ember, the Deep Pearl).
+const RELIC0: usize = STATUS0 + STATUS.len();
+pub const RELICS: usize = 2;
+/// The minimap's jungle emblems: one per camp kind (small, medium, large, elder), then
+/// Tharvok's for his pit.
+const EMBLEM0: usize = RELIC0 + RELICS;
+pub const BOSS_EMBLEM: usize = 4;
+const EMBLEMS: usize = 5;
 
 /// Glyph per hero and slot (Q W E R), in `HEROES` order.
 const GLYPHS: [[&str; 4]; 10] = [
@@ -62,8 +71,9 @@ pub fn item_color(k: usize) -> Color {
 }
 
 /// Item tiers, by recipe: components steel grey, mid-tier upgrades (themselves part of
-/// another recipe) green, finished upgrades gold, the priciest violet, active items blue.
-/// The same rule and colours as the Godot client's `Icons.Tier`.
+/// another recipe) green, finished upgrades gold, the priciest violet, active items blue;
+/// and Tharvok's relics, which no shop sells, in the Undertide's river teal. The same
+/// rule and colours as the Godot client's `Icons.Tier`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tier {
     Basic,
@@ -71,22 +81,26 @@ pub enum Tier {
     Top,
     Legend,
     Active,
+    Relic,
 }
-pub const TIER_COLS: [Color; 5] = [
+pub const TIER_COLS: [Color; 6] = [
     color_u8!(150, 162, 174, 255),
     color_u8!(104, 206, 130, 255),
     color_u8!(235, 195, 124, 255),
     color_u8!(186, 132, 255, 255),
     color_u8!(104, 180, 255, 255),
+    color_u8!(92, 214, 222, 255),
 ];
-pub const TIER_NAMES: [&str; 5] = ["Component", "Upgrade", "Upgrade", "Legendary", "Active"];
-/// Backdrop gradients per tier (top, bottom): steel, jade, amber, amethyst, azure.
-const TIER_BACKS: [[Color; 2]; 5] = [
+pub const TIER_NAMES: [&str; 6] = ["Component", "Upgrade", "Upgrade", "Legendary", "Active", "Relic"];
+/// Backdrop gradients per tier (top, bottom): steel, jade, amber, amethyst, azure, and
+/// the relics' deep river teal.
+const TIER_BACKS: [[Color; 2]; 6] = [
     [color_u8!(50, 58, 68, 255), color_u8!(11, 15, 20, 255)],
     [color_u8!(30, 70, 50, 255), color_u8!(7, 20, 15, 255)],
     [color_u8!(92, 66, 30, 255), color_u8!(22, 14, 7, 255)],
     [color_u8!(70, 40, 104, 255), color_u8!(16, 9, 28, 255)],
     [color_u8!(26, 58, 96, 255), color_u8!(7, 16, 30, 255)],
+    [color_u8!(22, 72, 82, 255), color_u8!(4, 15, 20, 255)],
 ];
 /// An upgrade at least this dear is legendary.
 const LEGEND_PRICE: usize = 2500;
@@ -109,23 +123,30 @@ pub fn tier_color(k: usize) -> Color {
     TIER_COLS[tier(k) as usize]
 }
 
-/// A status effect as an icon: its name, whether it helps, its colour, its glyph, and
-/// the painted ability (hero, slot) behind it when one ability alone applies it.
+/// A status effect as an icon: its name, whether it helps, its colour, its glyph, the
+/// painted ability (hero, slot) behind it when one ability alone applies it, and the
+/// relic behind it when one does.
 pub struct Status {
     pub label: &'static str,
     pub buff: bool,
     pub col: Color,
     glyph: &'static str,
     paint: Option<(usize, usize)>,
+    relic: Option<usize>,
 }
 
 const fn st(label: &'static str, buff: bool, col: Color, glyph: &'static str, paint: Option<(usize, usize)>) -> Status {
-    Status { label, buff, col, glyph, paint }
+    Status { label, buff, col, glyph, paint, relic: None }
+}
+
+/// A relic's effect: a buff showing the relic's own icon.
+const fn relic_status(label: &'static str, col: Color, glyph: &'static str, relic: usize) -> Status {
+    Status { label, buff: true, col, glyph, paint: None, relic: Some(relic) }
 }
 
 /// Every status icon, in the order `Match::status_values` reports them (the Godot
-/// client's `Icons.STATUS`, plus the Gloamwell's Favor and the enemy's).
-pub const STATUS: [Status; 16] = [
+/// client's `Icons.STATUS` with its relics, plus the Gloamwell's Favor and the enemy's).
+pub const STATUS: [Status; 18] = [
     st("Stunned", false, STUN_C, "stun", None),
     st("Silenced", false, SILENCE_C, "silence", None),
     st("Rooted", false, ROOT_C, "vine", None),
@@ -142,6 +163,8 @@ pub const STATUS: [Status; 16] = [
     st("Whirlwind", true, LIGHT, "whirl", Some((7, 0))),
     st("Gloamwell's Favor", true, SHRINE_C, "orb", None),
     st("Enemy Favor", false, color_u8!(255, 101, 99, 255), "orb", None),
+    relic_status("Tide Ember", TIDE_C, "flame", 0),
+    relic_status("Deep Pearl", PEARL_C, "drop", 1),
 ];
 pub const BUFF_EDGE: Color = color_u8!(196, 214, 110, 255);
 pub const DEBUFF_EDGE: Color = color_u8!(226, 64, 58, 255);
@@ -218,7 +241,7 @@ void main() {
 /// Draw every glyph, item and status icon into the atlas. Needs a live GL context.
 pub fn preload() {
     let size = (CELL as usize * COLS) as u32;
-    let rows = (STATUS0 + STATUS.len()).div_ceil(COLS) as u32;
+    let rows = (EMBLEM0 + EMBLEMS).div_ceil(COLS) as u32;
     let rt = render_target_msaa(size, rows * CELL as u32);
     rt.texture.set_filter(FilterMode::Linear);
     set_camera(&Camera2D {
@@ -269,6 +292,31 @@ pub fn preload() {
         let c = r.center();
         disc(c, CELL * 0.33, s.col.with_alpha(0.14));
         glyph(s.glyph, c, CELL * 0.47, lighten(s.col, 0.3).with_alpha(0.98), s.col.with_alpha(0.55));
+    }
+    for k in 0..RELICS {
+        let r = cell_rect(RELIC0 + k);
+        relic_back(r, k);
+        if let Some(m) = &shadow {
+            gl_use_material(m);
+            for o in [vec2(2., 3.), vec2(3.5, 4.5), vec2(2.5, 5.5)] {
+                relic_art(r.offset(o * CELL / 96.), k);
+            }
+            normal();
+        }
+        relic_art(r, k);
+        gold_frame(Rect::new(r.x + 1., r.y + 1., r.w - 2., r.h - 2.), TIER_COLS[Tier::Relic as usize]);
+    }
+    for k in 0..EMBLEMS {
+        let r = cell_rect(EMBLEM0 + k);
+        draw_rectangle(r.x, r.y, r.w, r.h, emblem_back(k));
+        if let Some(m) = &shadow {
+            gl_use_material(m);
+            for o in [vec2(2., 3.), vec2(3.5, 4.5)] {
+                emblem_art(r.center() + o * CELL / 96., CELL * 0.5, k);
+            }
+            normal();
+        }
+        emblem_art(r.center(), CELL * 0.5, k);
     }
     gl_use_default_material();
     // The next clear_background throws away queued draw calls, so submit
@@ -334,10 +382,63 @@ pub fn item(k: usize, r: Rect, dim: f32) {
     blit(ITEM0 + k.min(ITEMS - 1), r, tint);
 }
 
-/// Status icon `k` (`STATUS` order) in `r`: the painting of the ability behind it when
-/// one ability alone applies it, else its glyph.
+/// Tharvok's relic `k` (0 the Tide Ember, 1 the Deep Pearl) filling `r`, as an item of
+/// the relic tier; `dim` darkens it (a Pearl that can't be drunk yet).
+pub fn relic(k: usize, r: Rect, dim: f32) {
+    blit(RELIC0 + k.min(RELICS - 1), r, Color::new(dim, dim, dim, 1.));
+}
+
+/// A jungle emblem on the minimap: camp kind `kind` (0-3) or `BOSS_EMBLEM`, a disc of
+/// radius `rad` at `c` ringed in `ring`; `dim` darkens and fades it (a camp Dawn knows is
+/// empty, Tharvok down). The baked art fills the disc as one textured fan, like the
+/// heroes' faces.
+pub fn emblem(c: Vec2, rad: f32, kind: usize, ring: Color, dim: bool, alpha: f32) {
+    let a = alpha * if dim { 0.6 } else { 1. };
+    draw_circle(c.x, c.y + 1.2, rad + 2.2, Color::new(0., 0., 0., 0.45 * a));
+    draw_circle(c.x, c.y, rad + 1.8, Color::new(0., 0., 0., 0.92 * a));
+    draw_circle(c.x, c.y, rad + 0.5, if dim { darken(ring, 0.35) } else { ring }.with_alpha(a));
+    let inner = rad - 0.8;
+    let tone = if dim { 0.5 } else { 1. };
+    let tint = Color::new(tone, tone, tone, a);
+    ATLAS.with(|at| {
+        let at = at.borrow();
+        let Some(rt) = at.as_ref() else {
+            draw_circle(c.x, c.y, inner, emblem_back(kind).with_alpha(a));
+            return;
+        };
+        const N: usize = 20;
+        let size = rt.texture.size();
+        let cell = cell_rect(EMBLEM0 + kind.min(EMBLEMS - 1));
+        let mid = cell.center();
+        let half = CELL * 0.5 - 2.;
+        let vert = |p: Vec2, uv: Vec2| Vertex::new2(p.extend(0.), uv, tint);
+        let mut verts = [vert(c, mid / size); N + 1];
+        for k in 0..N {
+            let d = Vec2::from_angle(TAU * k as f32 / N as f32);
+            verts[k + 1] = vert(c + d * inner, (mid + d * half) / size);
+        }
+        let mut idx = [0u16; N * 3];
+        for k in 0..N {
+            idx[k * 3] = 0;
+            idx[k * 3 + 1] = (k + 1) as u16;
+            idx[k * 3 + 2] = ((k + 1) % N + 1) as u16;
+        }
+        let gl = unsafe { get_internal_gl() }.quad_gl;
+        gl.texture(Some(&rt.texture));
+        gl.draw_mode(DrawMode::Triangles);
+        gl.geometry(&verts, &idx);
+        gl.texture(None);
+    });
+}
+
+/// Status icon `k` (`STATUS` order) in `r`: the relic behind it, or the painting of the
+/// ability behind it when one ability alone applies it, else its glyph.
 pub fn status(k: usize, r: Rect) {
     let Some(s) = STATUS.get(k) else { return };
+    if let Some(relic_k) = s.relic {
+        relic(relic_k, r, 1.);
+        return;
+    }
     if let Some((h, slot)) = s.paint {
         if paint::spell(h, slot, r, false, WHITE) {
             return;
@@ -1117,5 +1218,251 @@ fn orb(c: Vec2, s: f32, col: Color, gold: bool, satellites: bool) {
     if satellites {
         disc(c + vec2(-0.62, 0.28) * s, s * 0.1, lighten(col, 0.45));
         disc(c + vec2(0.58, 0.34) * s, s * 0.08, GOLD);
+    }
+}
+
+// ---------------------------------------------------------------- Tharvok's relics
+
+fn relic_color(k: usize) -> Color {
+    if k == 0 {
+        TIDE_C
+    } else {
+        PEARL_C
+    }
+}
+
+/// A relic's backdrop: the relic tier's deep river teal warmed by the relic's colour,
+/// lit from the top left, its glow behind the art.
+fn relic_back(r: Rect, k: usize) {
+    let col = relic_color(k);
+    let [top, bot] = TIER_BACKS[Tier::Relic as usize];
+    let warm = darken(col, 0.5);
+    let top = Color::new(top.r + (warm.r - top.r) * 0.22, top.g + (warm.g - top.g) * 0.22, top.b + (warm.b - top.b) * 0.22, 1.);
+    gradient(r, lighten(top, 0.08), darken(bot, 0.2));
+    let c = r.center();
+    let s = r.w * 0.5;
+    for k in 0..4 {
+        let q = r.point() + vec2(r.w, r.h) * 0.22;
+        disc(q, s * (0.95 - k as f32 * 0.2), Color::new(1., 0.96, 0.88, 0.025));
+    }
+    for k in 0..3 {
+        disc(c, s * (0.92 - k as f32 * 0.22), col.with_alpha(0.05 + k as f32 * 0.035));
+    }
+}
+
+/// A relic's illustration (the Godot client's `Ui.relic_art`): the Tide Ember, a flame
+/// burning on a curling wave; the Deep Pearl, lustrous in an open shell.
+fn relic_art(r: Rect, k: usize) {
+    let c = r.center();
+    let s = r.w * 0.5;
+    let p = |x: f32, y: f32| c + vec2(x, y) * s;
+    let rim = Color::new(0.02, 0.05, 0.06, 0.95);
+    if k == 0 {
+        // the tide: a dark teal wave curling under the flame, foam along its crest
+        let deep = color_u8!(26, 110, 122, 255);
+        let foam = color_u8!(150, 232, 230, 255);
+        shape(
+            &[
+                p(-0.78, 0.72), p(-0.76, 0.42), p(-0.58, 0.2), p(-0.32, 0.12), p(-0.12, 0.22), p(-0.28, 0.28), p(-0.36, 0.4),
+                p(-0.16, 0.48), p(0.16, 0.4), p(0.44, 0.3), p(0.66, 0.36), p(0.8, 0.5), p(0.78, 0.72),
+            ],
+            deep,
+            rim,
+            1.4,
+        );
+        fill(
+            &[p(-0.7, 0.66), p(-0.66, 0.46), p(-0.5, 0.3), p(-0.4, 0.42), p(-0.2, 0.56), p(0.2, 0.48), p(0.6, 0.44), p(0.72, 0.66)],
+            darken(deep, 0.35),
+        );
+        let w = (s * 0.06).max(1.2);
+        polyline(&[p(-0.74, 0.44), p(-0.58, 0.24), p(-0.32, 0.16), p(-0.16, 0.22)], w, foam);
+        polyline(&[p(-0.12, 0.46), p(0.16, 0.38), p(0.44, 0.28), p(0.68, 0.36)], w * 0.8, foam.with_alpha(0.75));
+        // the ember: a flame rising from the crest, orange round a white-gold heart
+        disc(p(0., -0.08), s * 0.52, TIDE_C.with_alpha(0.16));
+        shape(
+            &[
+                p(0.02, -0.8), p(0.2, -0.48), p(0.36, -0.22), p(0.38, 0.04), p(0.24, 0.24), p(0.02, 0.3), p(-0.22, 0.24),
+                p(-0.36, 0.04), p(-0.32, -0.2), p(-0.2, -0.3), p(-0.18, -0.52), p(-0.04, -0.42),
+            ],
+            color_u8!(232, 104, 36, 255),
+            Color::new(0.22, 0.06, 0.02, 0.9),
+            1.3,
+        );
+        fill(
+            &[p(0.04, -0.52), p(0.22, -0.18), p(0.24, 0.04), p(0.12, 0.2), p(-0.1, 0.2), p(-0.22, 0.04), p(-0.18, -0.16), p(-0.06, -0.26)],
+            lighten(TIDE_C, 0.1),
+        );
+        fill(&[p(0.02, -0.24), p(0.12, -0.04), p(0.08, 0.13), p(-0.06, 0.13), p(-0.12, -0.04)], color_u8!(255, 244, 200, 255));
+        for (x, y, k) in [(0.44, -0.5, 0.05), (-0.42, -0.6, 0.04), (0.3, -0.76, 0.035)] {
+            disc(p(x, y), (s * k).max(1.), color_u8!(255, 214, 140, 255));
+        }
+    } else {
+        let shell = color_u8!(40, 100, 116, 255);
+        let ridge = color_u8!(98, 178, 190, 255);
+        let w = (s * 0.045).max(1.);
+        // the shell's lid, open behind the pearl
+        let lid: Vec<Vec2> = (0..13)
+            .map(|k| {
+                let a = PI + PI * k as f32 / 12.;
+                p(a.cos() * 0.7, -0.02 + a.sin() * 0.5)
+            })
+            .collect();
+        shape(&lid, darken(shell, 0.3), rim, 1.3);
+        for k in 0..5 {
+            let a = PI + PI * (k + 1) as f32 / 6.;
+            seg(p(0., -0.02), p(a.cos() * 0.62, -0.02 + a.sin() * 0.44), w, ridge.with_alpha(0.4));
+        }
+        // the pearl, lit from the top left, a nacre sheen round its lower edge
+        let q = p(0., 0.02);
+        disc(q, s * 0.38, Color::new(0.03, 0.05, 0.08, 0.9));
+        disc(q, s * 0.35, darken(PEARL_C, 0.3));
+        disc(q + vec2(-0.05, -0.06) * s, s * 0.28, darken(PEARL_C, 0.06));
+        disc(q + vec2(-0.1, -0.11) * s, s * 0.17, lighten(PEARL_C, 0.45));
+        arc(q, s * 0.29, 0.2, 1.9, (s * 0.05).max(1.), Color::new(1., 0.8, 0.92, 0.55));
+        disc(q + vec2(-0.14, -0.15) * s, (s * 0.07).max(1.), Color::new(1., 1., 1., 0.95));
+        // the shell's lower half in front of it
+        let base: Vec<Vec2> = (0..13)
+            .map(|k| {
+                let a = PI * k as f32 / 12.;
+                p(a.cos() * 0.76, 0.26 + a.sin() * 0.46)
+            })
+            .collect();
+        shape(&base, shell, rim, 1.3);
+        for k in 0..6 {
+            let a = PI * (k as f32 + 0.5) / 6.;
+            seg(p(a.cos() * 0.14, 0.3 + a.sin() * 0.08), p(a.cos() * 0.66, 0.26 + a.sin() * 0.38), w, ridge.with_alpha(0.6));
+        }
+        seg(p(-0.74, 0.26), p(0.74, 0.26), (s * 0.06).max(1.2), lighten(ridge, 0.25));
+        star(p(0.42, -0.44), s * 0.16, Color::new(1., 0.98, 0.9, 0.95));
+    }
+}
+
+// ---------------------------------------------------------------- jungle emblems
+
+/// A jungle emblem's backdrop: umber for a camp, deep river teal for Tharvok.
+fn emblem_back(kind: usize) -> Color {
+    if kind == BOSS_EMBLEM {
+        color_u8!(10, 40, 46, 255)
+    } else {
+        color_u8!(48, 33, 18, 255)
+    }
+}
+
+/// A jungle emblem's creature on a disc of radius `s` at `c` (the Godot client's
+/// `Ui.emblem_art`): a Mire Imp (small camp), a Ridge Lynx (medium), the Stone Warden's
+/// crystal-crowned face (large), an Elder Drake (elder), Tharvok (his pit).
+fn emblem_art(c: Vec2, s: f32, kind: usize) {
+    let p = |x: f32, y: f32| c + vec2(x, y) * s;
+    let rim = Color::new(0.04, 0.03, 0.02, 0.9);
+    let w = (s * 0.05).max(1.);
+    match kind {
+        0 => {
+            // Mire Imp: a round head, wide pointed ears
+            let skin = color_u8!(226, 184, 116, 255);
+            for side in [-1f32, 1.] {
+                shape(&[p(side * 0.26, -0.2), p(side * 0.84, -0.46), p(side * 0.36, 0.08)], darken(skin, 0.12), rim, w);
+            }
+            disc(p(0., 0.06), s * 0.42, rim);
+            disc(p(0., 0.06), s * 0.38, skin);
+            disc(p(-0.06, -0.04), s * 0.22, lighten(skin, 0.18));
+            for side in [-1f32, 1.] {
+                disc(p(side * 0.15, 0.), s * 0.085, color_u8!(255, 236, 120, 255));
+                disc(p(side * 0.15, 0.), s * 0.04, rim);
+            }
+            arc(p(0., 0.12), s * 0.16, 0.5, PI - 0.5, w, rim);
+        }
+        1 => {
+            // Ridge Lynx: a broad face, tufted ears, a ruff at the cheeks
+            let fur = color_u8!(214, 168, 104, 255);
+            for side in [-1f32, 1.] {
+                shape(&[p(side * 0.44, -0.12), p(side * 0.38, -0.78), p(side * 0.1, -0.32)], darken(fur, 0.1), rim, w);
+                seg(p(side * 0.38, -0.76), p(side * 0.36, -0.94), w * 1.4, color_u8!(60, 40, 24, 255));
+                shape(&[p(side * 0.44, -0.02), p(side * 0.7, 0.22), p(side * 0.38, 0.28)], lighten(fur, 0.25), rim, w);
+            }
+            shape(
+                &[p(-0.46, -0.1), p(-0.3, -0.32), p(0.3, -0.32), p(0.46, -0.1), p(0.4, 0.22), p(0.16, 0.46), p(0., 0.52), p(-0.16, 0.46), p(-0.4, 0.22)],
+                fur,
+                rim,
+                w,
+            );
+            fill(&[p(-0.2, 0.14), p(0.2, 0.14), p(0.14, 0.42), p(0., 0.48), p(-0.14, 0.42)], lighten(fur, 0.35));
+            for side in [-1f32, 1.] {
+                shape(
+                    &[p(side * 0.06, -0.06), p(side * 0.18, -0.14), p(side * 0.3, -0.06), p(side * 0.18, 0.)],
+                    color_u8!(214, 236, 120, 255),
+                    rim,
+                    w * 0.7,
+                );
+            }
+            fill(&[p(-0.07, 0.16), p(0.07, 0.16), p(0., 0.24)], color_u8!(70, 40, 34, 255));
+        }
+        2 => {
+            // Stone Warden: a blocky stone face, crystal shards for a crown, glowing eyes
+            let stone = color_u8!(168, 158, 138, 255);
+            let crystal = color_u8!(150, 226, 255, 255);
+            for (x, y, k) in [(-0.3f32, -0.8f32, 0.12f32), (0., -0.94, 0.14), (0.3, -0.78, 0.12)] {
+                shape(&[p(x - k, -0.44), p(x, y), p(x + k, -0.44)], crystal, rim, w);
+            }
+            shape(
+                &[p(-0.46, -0.5), p(0.46, -0.5), p(0.58, -0.08), p(0.48, 0.46), p(0.2, 0.64), p(-0.2, 0.64), p(-0.48, 0.46), p(-0.58, -0.08)],
+                stone,
+                rim,
+                w * 1.2,
+            );
+            fill(&[p(-0.46, -0.5), p(0., -0.5), p(-0.1, 0.), p(-0.52, 0.2), p(-0.58, -0.08)], lighten(stone, 0.16));
+            seg(p(-0.46, -0.14), p(0.46, -0.14), w * 2.2, rim);
+            for side in [-1f32, 1.] {
+                fill(&[p(side * 0.08, 0.), p(side * 0.22, -0.06), p(side * 0.36, 0.), p(side * 0.22, 0.06)], lighten(crystal, 0.2));
+            }
+            seg(p(-0.22, 0.34), p(0.22, 0.34), w * 1.6, rim);
+            polyline(&[p(0.12, -0.5), p(0.04, -0.3), p(0.16, -0.2)], w, rim);
+        }
+        3 => {
+            // Elder Drake: a long horned head, frills, eyes like coals
+            let hide = color_u8!(184, 96, 62, 255);
+            let horn = color_u8!(240, 214, 160, 255);
+            for side in [-1f32, 1.] {
+                shape(&[p(side * 0.28, -0.34), p(side * 0.74, -0.84), p(side * 0.5, -0.28)], horn, rim, w);
+                shape(&[p(side * 0.44, -0.12), p(side * 0.82, -0.04), p(side * 0.42, 0.08)], darken(hide, 0.25), rim, w);
+                shape(&[p(side * 0.4, 0.1), p(side * 0.7, 0.24), p(side * 0.32, 0.26)], darken(hide, 0.25), rim, w);
+            }
+            shape(
+                &[p(-0.36, -0.38), p(0.36, -0.38), p(0.48, -0.1), p(0.32, 0.22), p(0.2, 0.64), p(-0.2, 0.64), p(-0.32, 0.22), p(-0.48, -0.1)],
+                hide,
+                rim,
+                w * 1.2,
+            );
+            fill(&[p(-0.12, -0.38), p(0.12, -0.38), p(0.06, 0.5), p(-0.06, 0.5)], lighten(hide, 0.18));
+            for side in [-1f32, 1.] {
+                shape(&[p(side * 0.1, -0.16), p(side * 0.34, -0.2), p(side * 0.28, -0.06)], color_u8!(255, 170, 60, 255), rim, w * 0.7);
+                disc(p(side * 0.08, 0.54), (s * 0.04).max(0.8), rim);
+            }
+        }
+        _ => {
+            // Tharvok: a broad river head, great curled horns, fins, tusks, pale eyes
+            let hide = darken(BOSS_C, 0.12);
+            let bone = color_u8!(236, 228, 204, 255);
+            for side in [-1f32, 1.] {
+                shape(
+                    &[p(side * 0.4, -0.2), p(side * 0.7, -0.3), p(side * 0.88, -0.5), p(side * 0.84, -0.86), p(side * 0.72, -0.56), p(side * 0.58, -0.44), p(side * 0.28, -0.42)],
+                    bone,
+                    rim,
+                    w,
+                );
+                shape(&[p(side * 0.48, -0.08), p(side * 0.86, 0.06), p(side * 0.5, 0.2)], darken(hide, 0.3), rim, w);
+            }
+            shape(
+                &[p(-0.5, -0.2), p(-0.36, -0.44), p(0.36, -0.44), p(0.5, -0.2), p(0.48, 0.2), p(0.3, 0.5), p(-0.3, 0.5), p(-0.48, 0.2)],
+                hide,
+                rim,
+                w * 1.2,
+            );
+            fill(&[p(-0.36, -0.44), p(0., -0.44), p(-0.14, 0.), p(-0.46, 0.12), p(-0.5, -0.2)], lighten(hide, 0.2));
+            for side in [-1f32, 1.] {
+                seg(p(side * 0.06, -0.2), p(side * 0.34, -0.1), w * 1.6, rim);
+                disc(p(side * 0.2, -0.06), s * 0.075, color_u8!(214, 255, 250, 255));
+                shape(&[p(side * 0.14, 0.32), p(side * 0.24, 0.66), p(side * 0.06, 0.4)], bone, rim, w * 0.7);
+            }
+        }
     }
 }

@@ -165,32 +165,27 @@ impl Match {
         }
     }
 
-    /// The jungle on the minimap: a small ochre mark per camp (dim once Dawn knows it is
-    /// empty) and Tharvok's pit (his teal crest while Dawn believes him up, a dark socket
-    /// while he is down; faded when nobody has looked into the pit for half a minute).
+    /// The jungle on the minimap (the Godot client's emblems): each camp's creature in a
+    /// ring of the jungle's ochre (gold round the elder camps), sized by the camp, greyed
+    /// once Dawn knows it is empty; and Tharvok's on his pit, bright while Dawn believes
+    /// him up, greyed and crossed while he is down, both faded when nobody has looked into
+    /// the pit for half a minute.
     pub(super) fn minimap_jungle(&self) {
         let g=&self.g;
         let map=|p:Vec2| MAP.point()+p*(MAP.w/SIZE);
-        let ochre=TEAM[eclipse_lanes::contract::NEUTRAL];
         for (k,c) in g.inner.camps.iter().enumerate() {
-            let p=map(c.pos);
-            let up=g.camp_up(0,k);
-            let s=if c.kind>=3 {4.} else {3.};
-            draw_triangle(p+vec2(0.,-s-1.),p+vec2(s,s*0.7),p+vec2(-s,s*0.7),INK.with_alpha(if up {0.75} else {0.4}));
-            draw_triangle_lines(p+vec2(0.,-s-1.),p+vec2(s,s*0.7),p+vec2(-s,s*0.7),1.2,ochre.with_alpha(if up {0.95} else {0.35}));
+            let kind=c.kind.min(MM_CAMP_R.len()-1);
+            icons::emblem(map(c.pos),MM_CAMP_R[kind],kind,camp_ring(kind),!g.camp_up(0,k),1.);
         }
         let (up,seen)=g.boss_known(0);
         let fresh=g.sees(0,sim::BOSS_PIT) || g.time-seen<30.;
         let a=if fresh {1.} else {0.55};
         let p=map(sim::BOSS_PIT);
-        draw_circle(p.x,p.y,7.,INK.with_alpha(0.85*a));
-        if up {
-            draw_circle(p.x,p.y,5.2,BOSS_C.with_alpha(a));
-            draw_circle(p.x,p.y,2.,INK.with_alpha(a));
-        } else {
-            draw_circle_lines(p.x,p.y,5.,1.3,BOSS_C.with_alpha(0.45*a));
-            draw_line(p.x-2.5,p.y-2.5,p.x+2.5,p.y+2.5,1.3,LIGHT.with_alpha(0.7*a));
-            draw_line(p.x+2.5,p.y-2.5,p.x-2.5,p.y+2.5,1.3,LIGHT.with_alpha(0.7*a));
+        icons::emblem(p,MM_PIT_R,icons::BOSS_EMBLEM,BOSS_C,!up,a);
+        if !up {
+            let k=MM_PIT_R*0.5;
+            draw_line(p.x-k,p.y-k,p.x+k,p.y+k,1.3,LIGHT.with_alpha(0.75*a));
+            draw_line(p.x+k,p.y-k,p.x-k,p.y+k,1.3,LIGHT.with_alpha(0.75*a));
         }
     }
 
@@ -327,6 +322,15 @@ fn mm_hero(p:Vec2,h:usize,team:usize,me:bool) {
     }
 }
 
+/// Minimap emblem radii per camp kind (small, medium, large, elder), and the pit's.
+const MM_CAMP_R: [f32; 4] = [4.0, 4.5, 5.0, 5.5];
+const MM_PIT_R: f32 = 6.0;
+
+/// A camp emblem's ring: the jungle's ochre, gold round the elder camps.
+fn camp_ring(kind: usize) -> Color {
+    if kind >= sim::CAMP_HARD { GOLD } else { TEAM[eclipse_lanes::contract::NEUTRAL] }
+}
+
 /// A tower (or, larger, a core) on the minimap: a crenellated keep in its team's colour.
 fn mm_keep(p:Vec2,team:usize,core:bool) {
     let col=TEAM[team];
@@ -341,5 +345,34 @@ fn mm_keep(p:Vec2,team:usize,core:bool) {
     }
     if core {
         draw_rectangle(p.x-1.5,p.y+0.5,3.,h*0.5-0.5,Color::new(0.,0.,0.,0.75));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every camp's emblem and the pit's sit inside the minimap, apart from each other and
+    /// clear of the towers' keeps (about 6 px round), as the Godot probe checks its own.
+    #[test]
+    fn jungle_emblems_fit_the_minimap() {
+        let map = |p: Vec2| MAP.point() + p * (MAP.w / SIZE);
+        let mut spots: Vec<(Vec2, f32)> = sim::CAMPS.iter().map(|&(p, kind)| (map(p), MM_CAMP_R[kind] + 2.2)).collect();
+        spots.push((map(sim::BOSS_PIT), MM_PIT_R + 2.2));
+        let g = Game::with_seed(0, 7);
+        let keeps: Vec<Vec2> = g.units.iter().filter(|u| matches!(u.kind, Kind::Tower)).map(|u| map(u.pos)).collect();
+        assert!(!keeps.is_empty());
+        for (a, &(p, r)) in spots.iter().enumerate() {
+            assert!(
+                p.x - r >= MAP.x && p.y - r >= MAP.y && p.x + r <= MAP.right() && p.y + r <= MAP.bottom(),
+                "emblem {a} at {p} outside the minimap"
+            );
+            for k in &keeps {
+                assert!(p.distance(*k) >= r + 6., "emblem {a} at {p} over the tower at {k}");
+            }
+            for (b, &(q, rq)) in spots.iter().enumerate().skip(a + 1) {
+                assert!(p.distance(q) - r - rq >= 1.5, "emblems {a} and {b} overlap");
+            }
+        }
     }
 }
