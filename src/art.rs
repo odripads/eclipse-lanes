@@ -331,6 +331,7 @@ pub fn unit(u: &Unit, time: f32, selected: bool, _attack: f32) {
         Kind::Ward => ward(u, time),
         Kind::Neutral(n) => minion(u, time, eclipse_lanes::sim::NEUTRALS[n].missile > 0.),
         Kind::Boss => minion(u, time, false),
+        Kind::Courier => courier(u, time),
     }
 }
 
@@ -347,6 +348,23 @@ fn ward(u: &Unit, time: f32) {
     diamond(vec2(p.x, p.y - 40.0), 5.5, 8.5, team_dark(u.team));
     diamond(vec2(p.x, p.y - 41.0), 3.5, 6.0, accent);
     draw_circle(p.x - 1.0, p.y - 43.0, 1.6, rgba(255, 255, 240, 220));
+}
+
+/// The courier: a lantern-wisp in team colours, bobbing above its shadow.
+fn courier(u: &Unit, time: f32) {
+    let bob = (time * 3.1 + u.id as f32).sin() * 3.0;
+    let p = |x: f32, y: f32| local(u, x, y);
+    shadow(u, 12.0, 4.5);
+    let accent = team_col(u.team);
+    let dark = team_dark(u.team);
+    let c = p(0.0, -30.0 + bob);
+    draw_circle(c.x, c.y, 13.0, dark.with_alpha(0.55));
+    draw_circle(c.x, c.y, 9.0, accent);
+    draw_circle(c.x - 2.5, c.y - 2.5, 3.5, col(255, 246, 214));
+    // a pack strapped under it
+    let b = p(0.0, -16.0 + bob);
+    draw_rectangle(b.x - 6.0, b.y - 4.0, 12.0, 8.0, col(112, 82, 52));
+    draw_line(b.x, b.y - 4.0, c.x, c.y + 8.0, 1.5, col(70, 52, 34));
 }
 
 fn pp(p: Vec2, s: f32, x: f32, y: f32) -> Vec2 {

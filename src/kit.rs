@@ -996,7 +996,7 @@ mod tests {
                 }
                 s.fired = true;
                 fired_at = g.time;
-                s.ap = 35. * power[0] as f32 + 110. * power[1] as f32;
+                s.ap = g.ap(0);
                 s.atk = g.attack_damage(0);
                 s.heal_now = gain - regen;
                 s.moved = g.units[0].pos.distance(before);

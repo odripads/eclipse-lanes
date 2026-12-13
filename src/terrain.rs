@@ -576,6 +576,13 @@ enum PropKind {
 /// No grove prop stands closer than this to a tower: a tower's plinth (body 72)
 /// plus a hero and a tree's reach still leave a lane-wide way round it.
 const TOWER_CLEARING: f32 = 200.0;
+/// No tree, rock or shrub stands closer than this to a side or hidden shop
+/// (`sim::SHOP_SITES`): its stall (about 130 by 90 units) and the ground round it.
+const SHOP_CLEARING: f32 = 180.0;
+/// `p` is inside a shop's clearing.
+fn near_shop(p: Vec2) -> bool {
+    crate::sim::SHOP_SITES.iter().any(|&(_, at)| at.distance(p) < SHOP_CLEARING)
+}
 #[derive(Clone, Copy)]
 pub struct Prop {
     pub y: f32,
@@ -752,6 +759,10 @@ impl PropRegistry {
                     }
                 }
             }
+        }
+        // the side and hidden shops' stalls stand in clearings of their own
+        for bucket in &mut registry.buckets {
+            bucket.retain(|prop| !near_shop(prop.pos));
         }
         for lane in 0..LANES.len() {
             for node in [1, 3] {

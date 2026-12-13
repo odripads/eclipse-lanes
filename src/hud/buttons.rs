@@ -180,9 +180,9 @@ impl Feedback {
             self.item_fail[s] = (self.item_fail[s] - dt * 2.4).max(0.);
             self.item_press[s] = (self.item_press[s] - dt * 6.).max(0.);
         }
-        let held = inventory(u).len().min(sim::MAX_ITEMS);
+        let slots = inventory(g);
         for k in 0..6 {
-            let hot = if k < held && slot(k).contains(mouse) { 1. } else { 0. };
+            let hot = if slots[k].is_some() && slot(k).contains(mouse) { 1. } else { 0. };
             self.slot_lift[k] = ease(self.slot_lift[k], hot, dt * 9.);
         }
         let v = status_values(g);

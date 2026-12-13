@@ -13,10 +13,11 @@
 //! camps and Tharvok (`on_camp_spawn`, his return). The lean bank has no boss track or pit
 //! ambience: Tharvok fighting near the camera drives the fight music here.
 //!
-//! Watchlights and uphill misses: `react` routes `Cue::Plant`, a ward's death and
-//! `Cue::Miss` to `on_ward_event` and `on_miss`. `on_crit` and `on_bash` wait for cues the
-//! sim does not send yet.
+//! Watchlights, misses and item passives: `react` routes `Cue::Plant` and a ward's death to
+//! `on_ward_event`, and `Cue::Miss` (uphill or dodged), `Cue::Crit` and `Cue::Bash` to
+//! `on_miss`, `on_crit` and `on_bash`. Each item active has its clip (`items::item_sound`).
 use eclipse_lanes::contract::{Game, Kind, BASES};
+use eclipse_lanes::items;
 use eclipse_lanes::sim::{self, Cue, Heard, PIN_TIME};
 use macroquad::audio::{
     load_sound_from_bytes, play_sound, set_sound_volume, stop_sound, PlaySoundParams, Sound,
@@ -1274,12 +1275,10 @@ impl Audio {
         self.play_at("miss", pos, 0.4, 0.1);
     }
 
-    #[allow(dead_code)]
     pub fn on_crit(&self, pos: Vec2) {
         self.play_at("crit", pos, 0.6, 0.1);
     }
 
-    #[allow(dead_code)]
     pub fn on_bash(&self, pos: Vec2) {
         self.play_at("stun_bash", pos, 0.55, 0.15);
     }
@@ -1501,19 +1500,22 @@ impl Audio {
                     self.want_line(Line::Respawn);
                     self.st.borrow_mut().lowhp_armed = true;
                 }
-                // Clearwater Charm, Wayglass Shard, Hearthward Lantern
+                // each item with a use has its own clip
                 Cue::ItemUse { src, slot } => {
                     let mine = if src == me { 1.2 } else { 1. };
-                    let name = ["charm", "wayglass", "lantern"][slot.min(2)];
-                    self.play(name, 0.55 * v * mine, 0.05)
+                    let k = items::ACTIVE_ITEMS[slot.min(items::ACTIVES - 1)];
+                    self.play(items::item_sound(k), 0.55 * v * mine, 0.05)
                 }
                 // a Watchlight planted (louder when it is yours)
                 Cue::Plant { src } => {
                     let mine = if src == me { 1.3 } else { 1. };
                     self.play("ward_plant", 0.5 * v * mine, 0.2)
                 }
-                // an attack up the cliff that found nothing
+                // an attack up the cliff, or one dodged, that found nothing
                 Cue::Miss { .. } => self.on_miss(c.pos),
+                Cue::Crit { .. } => self.on_crit(c.pos),
+                Cue::Bash { .. } => self.on_bash(c.pos),
+                Cue::Delivered { unit } if unit == me => self.play("buy", 0.4, 0.2),
                 // the Gloamwell: public news, heard wherever the camera is
                 Cue::ShrineRise { .. } => {
                     self.play("gloamwell_rise", 0.45, 1.);
@@ -1868,6 +1870,15 @@ mod tests {
             for bytes in h {
                 assert_eq!(&bytes[0..4], b"OggS");
             }
+        }
+    }
+
+    #[test]
+    fn every_item_clip_is_bundled() {
+        for &k in items::ACTIVE_ITEMS.iter() {
+            let n = items::item_sound(k);
+            let bundled = CLIPS.iter().chain(OGG_CLIPS).any(|(c, _)| *c == n);
+            assert!(bundled || TAKES.iter().any(|(f, _)| *f == n), "item {k}: clip {n} missing");
         }
     }
 }

@@ -607,15 +607,32 @@ static func glyph(ci: CanvasItem, kind: String, c: Vector2, s: float, g: Color, 
 		_:
 			ci.draw_arc(c, s * 0.55, 0, TAU, 32, g, 3.0, true)
 
-## Item colours, in SimBridge.shop() order. The last three also cover future active items.
+## Item colours, in SimBridge.shop() order.
 const ITEM_COLS := [Color8(255, 140, 80), Color8(140, 180, 220), Color8(170, 150, 255), Color8(170, 220, 120),
 	Color8(230, 80, 90), Color8(120, 200, 255),
 	Color8(255, 168, 96), Color8(168, 184, 200), Color8(196, 140, 255), Color8(130, 228, 176),
 	Color8(240, 72, 108), Color8(126, 196, 255),
-	# active items (12-14): Clearwater Charm, Wayglass Shard, Hearthward Lantern
+	# upgrades with a use (12-14): Clearwater Charm, Wayglass Shard, Hearthward Lantern
 	Color8(110, 220, 230), Color8(200, 170, 255), Color8(255, 196, 110),
-	# the Watchlight (15)
+	# components (15-24): belt, sash, torc, vest, sprig, bead, gloves; the hidden shops'
+	# silk, core and heartstone
+	Color8(214, 160, 104), Color8(150, 226, 200), Color8(150, 170, 255), Color8(150, 120, 96),
+	Color8(126, 214, 110), Color8(176, 206, 255), Color8(222, 120, 150), Color8(178, 124, 230),
+	Color8(255, 150, 60), Color8(236, 110, 200),
+	# upgrades (25-35): Hasteweave Boots, Sunstride Sabatons, Dawnchime Censer, Hushfall
+	# Scepter, Frostveil Halo, Twinlight Mirror, Bloodmoon Fang, Dawnsplitter, Stonefall Maul,
+	# Wraithsilk Cloak, Horizon Glaive
+	Color8(236, 120, 150), Color8(255, 206, 110), Color8(250, 220, 150), Color8(170, 130, 255),
+	Color8(150, 220, 255), Color8(220, 230, 255), Color8(220, 50, 70), Color8(255, 190, 90),
+	Color8(170, 160, 150), Color8(160, 130, 220), Color8(255, 170, 110),
+	# consumables (36-38): Dawnmilk Flask, Duskberry Tea, Sunflare Powder
+	Color8(250, 236, 220), Color8(150, 120, 220), Color8(255, 200, 90),
+	# the Watchlight (39)
 	Color8(250, 226, 150)]
+
+## Upgrades get a gold frame: the first six's upgrades, the actives and 25-35.
+static func is_upgrade_icon(idx: int) -> bool:
+	return (idx >= 6 and idx <= 14) or (idx >= 25 and idx <= 35)
 
 static func _shape(ci: CanvasItem, pts: PackedVector2Array, fill: Color, edge := Color(0.025, 0.035, 0.05, 0.9), width := 1.2) -> void:
 	ci.draw_colored_polygon(pts, fill)
@@ -741,6 +758,7 @@ static func item_art(ci: CanvasItem, r: Rect2, item: int) -> void:
 	var c := r.get_center()
 	var s := r.size.x * 0.5
 	var P := func(x: float, y: float) -> Vector2: return c + Vector2(x, y) * s
+	ci.draw_circle(c, s * 0.72, Color(col, 0.18 if is_upgrade_icon(idx) else 0.1))
 	if idx < 6:
 		match idx:
 			0: _item_sword(ci, P, col)
@@ -753,6 +771,14 @@ static func item_art(ci: CanvasItem, r: Rect2, item: int) -> void:
 		_upgrade_icon(ci, r, idx, col)
 	elif idx <= 15:
 		_active_icon(ci, r, idx, col)
+	elif idx < 25:
+		_part_icon(ci, P, c, s, idx, col)
+	elif idx < 36:
+		_late_icon(ci, P, c, s, idx, col)
+	else:
+		_consumable_icon(ci, P, c, s, idx, col)
+	if is_upgrade_icon(idx):
+		_item_gold_frame(ci, r)
 	else:
 		_item_gem(ci, P, col)
 
@@ -853,6 +879,152 @@ static func _upgrade_icon(ci: CanvasItem, r: Rect2, item: int, col: Color) -> vo
 		11:  # Starwell Orb: two Astral Orbs bound into a golden celestial instrument
 			_item_orb(ci, c, s, col, true, true)
 			ci.draw_arc(c, s * 0.72, PI * 0.65, PI * 1.8, 32, Defs.GOLD.lightened(0.2), 1.4, true)
+
+## Components 15-24: a belt, a feathered sash, a torc, a vest, a sprig, a bead, gloves,
+## and the hidden shops' silk, sun core and heartstone.
+static func _part_icon(ci: CanvasItem, P: Callable, c: Vector2, s: float, idx: int, col: Color) -> void:
+	var dark := Color(0.025, 0.035, 0.05, 0.9)
+	var lw := maxf(1.0, s * 0.06)
+	match idx:
+		15:  # Cairn Belt: a leather band with a square buckle
+			_shape(ci, PackedVector2Array([P.call(-0.8, -0.2), P.call(0.8, -0.32), P.call(0.8, 0.12), P.call(-0.8, 0.24)]), col.darkened(0.2), dark, 1.4)
+			ci.draw_rect(Rect2(P.call(-0.2, -0.38), Vector2(0.42, 0.6) * s), Color8(222, 190, 120), false, lw * 1.6)
+			ci.draw_line(P.call(0.0, -0.08), P.call(0.32, -0.12), Color8(222, 190, 120), lw, true)
+		16:  # Galefeather Sash: a long feather
+			_shape(ci, PackedVector2Array([P.call(-0.6, 0.7), P.call(-0.2, -0.1), P.call(0.35, -0.7), P.call(0.5, -0.5), P.call(0.1, 0.1)]), col, dark, 1.2)
+			ci.draw_line(P.call(-0.6, 0.7), P.call(0.42, -0.6), col.lightened(0.5), lw, true)
+			for k in 4:
+				ci.draw_line(P.call(-0.25 + k * 0.17, 0.0 - k * 0.2), P.call(-0.05 + k * 0.17, 0.12 - k * 0.2), col.darkened(0.3), lw, true)
+		17:  # Starlit Torc: an open neck ring with a star at each end
+			ci.draw_arc(c, s * 0.52, PI * 0.65, PI * 2.35, 32, col.lightened(0.2), lw * 2.4, true)
+			for e in [PI * 0.65, PI * 2.35]:
+				var q := c + Vector2.from_angle(e) * s * 0.52
+				ci.draw_circle(q, s * 0.12, Color(1, 0.97, 0.8))
+		18:  # Duskhide Vest: a sleeveless jerkin
+			_shape(ci, PackedVector2Array([P.call(-0.5, -0.62), P.call(-0.16, -0.5), P.call(0.0, -0.2), P.call(0.16, -0.5),
+				P.call(0.5, -0.62), P.call(0.6, 0.62), P.call(-0.6, 0.62)]), col, dark, 1.4)
+			ci.draw_line(P.call(0, -0.2), P.call(0, 0.6), col.darkened(0.4), lw, true)
+			for k in 3:
+				ci.draw_circle(P.call(0.1, -0.05 + k * 0.22), s * 0.05, Color8(222, 190, 120))
+		19:  # Dewleaf Sprig: a leaf with a drop of dew
+			_shape(ci, PackedVector2Array([P.call(-0.55, 0.6), P.call(-0.4, -0.1), P.call(0.1, -0.6), P.call(0.55, -0.65),
+				P.call(0.4, -0.1), P.call(-0.1, 0.4)]), col, dark, 1.2)
+			ci.draw_line(P.call(-0.55, 0.6), P.call(0.45, -0.55), col.darkened(0.35), lw, true)
+			ci.draw_circle(P.call(0.35, 0.35), s * 0.16, Color8(170, 220, 255))
+			ci.draw_circle(P.call(0.3, 0.3), s * 0.05, Color(1, 1, 1, 0.8))
+		20:  # Moondew Bead: a pale bead under a crescent
+			ci.draw_circle(P.call(0, 0.15), s * 0.36, col.darkened(0.15))
+			ci.draw_circle(P.call(-0.1, 0.05), s * 0.12, Color(1, 1, 1, 0.7))
+			ci.draw_arc(P.call(0, -0.45), s * 0.22, PI * 0.1, PI * 0.9, 12, Color(1, 0.97, 0.85), lw * 1.6, true)
+		21:  # Quickthorn Gloves: a glove with thorns on the knuckles
+			_shape(ci, PackedVector2Array([P.call(-0.4, 0.65), P.call(-0.45, -0.1), P.call(-0.3, -0.55), P.call(0.35, -0.55),
+				P.call(0.5, -0.1), P.call(0.35, 0.65)]), col.darkened(0.2), dark, 1.4)
+			for k in 4:
+				var x := -0.28 + k * 0.19
+				ci.draw_colored_polygon(PackedVector2Array([P.call(x - 0.06, -0.55), P.call(x, -0.78), P.call(x + 0.06, -0.55)]), col.lightened(0.4))
+			ci.draw_line(P.call(-0.42, 0.42), P.call(0.38, 0.42), Color8(222, 190, 120), lw * 1.5, true)
+		22:  # Penumbra Silk: a fold of shadowy cloth
+			_shape(ci, PackedVector2Array([P.call(-0.7, -0.4), P.call(-0.2, -0.6), P.call(0.3, -0.35), P.call(0.7, -0.55),
+				P.call(0.6, 0.45), P.call(0.1, 0.65), P.call(-0.35, 0.4), P.call(-0.65, 0.55)]), col.darkened(0.35), col.lightened(0.3), 1.2)
+			ci.draw_line(P.call(-0.45, -0.3), P.call(-0.2, 0.45), Color(col.lightened(0.5), 0.6), lw, true)
+			ci.draw_line(P.call(0.15, -0.25), P.call(0.35, 0.5), Color(col.lightened(0.5), 0.6), lw, true)
+		23:  # Sunforged Core: a glowing sun disc
+			for k in 8:
+				var d := Vector2.from_angle(k * PI / 4.0)
+				ci.draw_line(c + d * s * 0.42, c + d * s * 0.72, col.lightened(0.3), lw * 1.6, true)
+			ci.draw_circle(c, s * 0.42, col)
+			ci.draw_circle(c, s * 0.26, Color(1, 0.95, 0.7))
+		_:  # Eventide Heartstone: a heart-cut gem
+			_shape(ci, PackedVector2Array([P.call(0, 0.62), P.call(-0.6, -0.05), P.call(-0.45, -0.5), P.call(-0.12, -0.52),
+				P.call(0, -0.3), P.call(0.12, -0.52), P.call(0.45, -0.5), P.call(0.6, -0.05)]), col, dark, 1.4)
+			_shape(ci, PackedVector2Array([P.call(0, 0.62), P.call(-0.3, -0.05), P.call(0, -0.3)]), col.lightened(0.35), Color(0, 0, 0, 0), 0.0)
+			ci.draw_circle(P.call(-0.3, -0.3), s * 0.07, Color(1, 1, 1, 0.8))
+
+## Upgrades 25-35, gold-trimmed: boots, a censer, a scepter, a halo, a mirror, a fang
+## under a red moon, a great sun blade, a maul, a cloak and a glaive.
+static func _late_icon(ci: CanvasItem, P: Callable, c: Vector2, s: float, idx: int, col: Color) -> void:
+	var dark := Color(0.025, 0.035, 0.05, 0.9)
+	var lw := maxf(1.0, s * 0.06)
+	match idx:
+		25:  # Hasteweave Boots: boots trailing thorny speed lines
+			_item_boot(ci, P, col, true)
+			for k in 3:
+				ci.draw_colored_polygon(PackedVector2Array([P.call(0.3 + k * 0.14, -0.6), P.call(0.37 + k * 0.14, -0.82), P.call(0.44 + k * 0.14, -0.6)]), Defs.GOLD)
+		26:  # Sunstride Sabatons: boots under a small sun
+			var Q := func(x: float, y: float) -> Vector2: return P.call(x * 0.9 - 0.05, y * 0.9 + 0.08)
+			_item_boot(ci, Q, col, true)
+			ci.draw_circle(P.call(0.52, -0.55), s * 0.18, Color(1, 0.88, 0.45))
+			for k in 6:
+				var d := Vector2.from_angle(k * PI / 3.0)
+				ci.draw_line(P.call(0.52, -0.55) + d * s * 0.22, P.call(0.52, -0.55) + d * s * 0.32, Color(1, 0.88, 0.45), lw, true)
+		27:  # Dawnchime Censer: a hanging bowl with rising smoke
+			ci.draw_line(P.call(-0.3, -0.75), P.call(-0.3, -0.1), Defs.GOLD, lw, true)
+			ci.draw_line(P.call(0.3, -0.75), P.call(0.3, -0.1), Defs.GOLD, lw, true)
+			_shape(ci, PackedVector2Array([P.call(-0.55, -0.1), P.call(0.55, -0.1), P.call(0.35, 0.45), P.call(-0.35, 0.45)]), col.darkened(0.25), Defs.GOLD_DEEP, 1.4)
+			ci.draw_line(P.call(-0.2, 0.6), P.call(0.2, 0.6), Defs.GOLD, lw * 1.5, true)
+			ci.draw_arc(P.call(0.0, -0.35), s * 0.15, PI, TAU, 10, Color(1, 1, 1, 0.55), lw, true)
+		28:  # Hushfall Scepter: a rod crowned by a hooded orb
+			ci.draw_line(P.call(-0.45, 0.72), P.call(0.2, -0.2), Defs.GOLD.darkened(0.1), lw * 2.2, true)
+			_item_orb(ci, P.call(0.3, -0.35), s * 0.36, col, true)
+			ci.draw_arc(P.call(0.3, -0.35), s * 0.3, PI * 1.05, PI * 1.95, 12, Color(0.05, 0.03, 0.1, 0.9), lw * 2.0, true)
+		29:  # Frostveil Halo: a ring of ice spikes
+			ci.draw_arc(c, s * 0.46, 0, TAU, 32, col, lw * 2.2, true)
+			for k in 8:
+				var d := Vector2.from_angle(k * PI / 4.0 + PI / 8.0)
+				ci.draw_colored_polygon(PackedVector2Array([c + d.rotated(-0.18) * s * 0.5, c + d * s * 0.8, c + d.rotated(0.18) * s * 0.5]), col.lightened(0.35))
+		30:  # Twinlight Mirror: a hand mirror throwing two beams
+			ci.draw_line(P.call(-0.1, 0.25), P.call(-0.45, 0.75), Defs.GOLD.darkened(0.1), lw * 2.2, true)
+			ci.draw_circle(P.call(0.05, -0.15), s * 0.42, Defs.GOLD_DEEP)
+			ci.draw_circle(P.call(0.05, -0.15), s * 0.34, col.darkened(0.15))
+			ci.draw_line(P.call(-0.1, -0.35), P.call(0.15, -0.05), Color(1, 1, 1, 0.75), lw, true)
+			ci.draw_line(P.call(0.4, -0.3), P.call(0.8, -0.55), Color(1, 0.95, 0.75, 0.85), lw, true)
+			ci.draw_line(P.call(0.42, -0.05), P.call(0.82, 0.05), Color(0.75, 0.85, 1, 0.85), lw, true)
+		31:  # Bloodmoon Fang: the fang under a red moon
+			ci.draw_circle(P.call(0.38, -0.42), s * 0.28, col)
+			ci.draw_circle(P.call(0.46, -0.5), s * 0.2, col.darkened(0.55))
+			var Q := func(x: float, y: float) -> Vector2: return P.call(x * 0.8 - 0.1, y * 0.8 + 0.12)
+			_item_fang(ci, Q, col)
+		32:  # Dawnsplitter: a great blade with a rising sun on its guard
+			_item_sword(ci, P, col, true, true)
+			ci.draw_circle(P.call(-0.32, 0.4), s * 0.16, Color(1, 0.85, 0.4))
+		33:  # Stonefall Maul: a two-handed stone hammer
+			ci.draw_line(P.call(-0.55, 0.72), P.call(0.25, -0.25), Color8(120, 82, 58), lw * 2.6, true)
+			_shape(ci, PackedVector2Array([P.call(-0.15, -0.65), P.call(0.6, -0.15), P.call(0.35, 0.2), P.call(-0.42, -0.3)]), col, dark, 1.6)
+			ci.draw_line(P.call(-0.05, -0.42), P.call(0.45, -0.08), Defs.GOLD, lw, true)
+		34:  # Wraithsilk Cloak: a hooded cloak fading at the hem
+			_shape(ci, PackedVector2Array([P.call(0, -0.72), P.call(0.35, -0.5), P.call(0.6, 0.65), P.call(0.2, 0.5),
+				P.call(0, 0.7), P.call(-0.2, 0.5), P.call(-0.6, 0.65), P.call(-0.35, -0.5)]), col.darkened(0.3), Defs.GOLD_DEEP, 1.2)
+			ci.draw_circle(P.call(0, -0.38), s * 0.16, Color(0.02, 0.02, 0.05))
+			ci.draw_circle(P.call(-0.05, -0.4), s * 0.04, col.lightened(0.6))
+			ci.draw_circle(P.call(0.07, -0.4), s * 0.04, col.lightened(0.6))
+		_:  # Horizon Glaive: a long shaft with a curved blade
+			ci.draw_line(P.call(-0.65, 0.75), P.call(0.25, -0.3), Color8(120, 82, 58), lw * 2.0, true)
+			_shape(ci, PackedVector2Array([P.call(0.15, -0.2), P.call(0.25, -0.75), P.call(0.7, -0.6), P.call(0.45, -0.35), P.call(0.3, -0.05)]), col.lightened(0.25), Defs.GOLD_DEEP, 1.4)
+			ci.draw_line(P.call(-0.2, 0.22), P.call(0.0, 0.38), Defs.GOLD, lw * 1.6, true)
+
+## Consumables 36-38: a flask, a cup of tea, a pouch of glittering powder.
+static func _consumable_icon(ci: CanvasItem, P: Callable, c: Vector2, s: float, idx: int, col: Color) -> void:
+	var dark := Color(0.025, 0.035, 0.05, 0.9)
+	var lw := maxf(1.0, s * 0.06)
+	match idx:
+		36:  # Dawnmilk Flask
+			_shape(ci, PackedVector2Array([P.call(-0.14, -0.7), P.call(0.14, -0.7), P.call(0.14, -0.3), P.call(0.5, 0.1),
+				P.call(0.5, 0.62), P.call(-0.5, 0.62), P.call(-0.5, 0.1), P.call(-0.14, -0.3)]), Color(0.75, 0.85, 0.95, 0.5), dark, 1.4)
+			_shape(ci, PackedVector2Array([P.call(-0.46, 0.15), P.call(0.46, 0.15), P.call(0.46, 0.58), P.call(-0.46, 0.58)]), col, Color(0, 0, 0, 0), 0.0)
+			ci.draw_rect(Rect2(P.call(-0.18, -0.82), Vector2(0.36, 0.16) * s), Color8(150, 100, 70))
+		37:  # Duskberry Tea
+			_shape(ci, PackedVector2Array([P.call(-0.5, -0.15), P.call(0.4, -0.15), P.call(0.3, 0.55), P.call(-0.4, 0.55)]), Color8(236, 228, 214), dark, 1.4)
+			ci.draw_arc(P.call(0.45, 0.15), s * 0.18, -PI * 0.5, PI * 0.5, 10, Color8(236, 228, 214), lw * 1.6, true)
+			ci.draw_line(P.call(-0.45, -0.05), P.call(0.36, -0.05), col, lw * 2.0, true)
+			for k in 2:
+				ci.draw_arc(P.call(-0.15 + k * 0.3, -0.45), s * 0.12, PI * 0.5, PI * 1.5, 8, Color(1, 1, 1, 0.5), lw, true)
+		_:  # Sunflare Powder
+			_shape(ci, PackedVector2Array([P.call(-0.2, -0.45), P.call(0.2, -0.45), P.call(0.55, 0.2), P.call(0.35, 0.62),
+				P.call(-0.35, 0.62), P.call(-0.55, 0.2)]), Color8(170, 120, 80), dark, 1.4)
+			ci.draw_line(P.call(-0.25, -0.35), P.call(0.25, -0.35), Defs.GOLD, lw * 1.5, true)
+			for k in 5:
+				var d := Vector2.from_angle(-PI * 0.5 + (k - 2) * 0.45)
+				ci.draw_circle(P.call(0, -0.55) + d * s * 0.3, s * 0.06, col.lightened(0.3))
 
 static func _item_gold_frame(ci: CanvasItem, r: Rect2, col := Defs.GOLD) -> void:
 	var c := r.get_center()

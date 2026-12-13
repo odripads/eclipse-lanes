@@ -179,14 +179,14 @@ static func ui(name: String) -> Texture2D:
 static func item_tier(k: int) -> int:
 	if _tiers.is_empty():
 		var shop := SimBridge.shop()
-		var recipes := SimBridge.recipes()
 		var act := SimBridge.active_items()
 		var ups := {}
 		var parts := {}
-		for rec: Array in recipes:
-			ups[int(rec[0])] = true
-			parts[int(rec[1])] = true
-			parts[int(rec[2])] = true
+		for i in shop.size():
+			if int(shop[i][3]) == 1:
+				ups[i] = true
+				for p in shop[i][4]:
+					parts[int(p)] = true
 		_tiers.resize(shop.size())
 		for i in shop.size():
 			var t := Tier.BASIC

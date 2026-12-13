@@ -3,7 +3,8 @@
 use eclipse_lanes::contract::{Game, Kind, Unit, HEROES, SIZE};
 use eclipse_lanes::kit::{self, Aim, Measure};
 use eclipse_lanes::nav;
-use eclipse_lanes::sim::{self, Cue, Heard, Order, ROLES, SHOP, SPELLS};
+use eclipse_lanes::items::{self, Category, ITEMS};
+use eclipse_lanes::sim::{self, Cue, Errand, Heard, Order, ROLES, SHOP, SPELLS};
 use eclipse_lanes::vision;
 use glam::{vec2, Vec2};
 use godot::prelude::*;
@@ -37,7 +38,8 @@ fn kind_code(k: Kind) -> (f32, f32) {
         // jungle creatures carry their `sim::NEUTRALS` row in the hero slot
         Kind::Neutral(n) => (5., n as f32),
         Kind::Boss => (6., -1.),
-        Kind::Ward => (7., -1.),
+        Kind::Courier => (7., -1.),
+        Kind::Ward => (8., -1.),
     }
 }
 
@@ -65,16 +67,19 @@ fn cue_code(c: &Cue) -> (f32, f32, f32) {
         Cue::ItemUse { src, slot } => (19., src as f32, slot as f32),
         Cue::ShrineRise { spot } => (20., -1., spot as f32),
         Cue::ShrineClaim { team } => (21., -1., team as f32),
-        Cue::NeutralSkill { src, skill } => (22., src as f32, skill as f32),
-        Cue::BossSlain { team, killer } => (23., killer as f32, team as f32),
-        Cue::Pickup { unit, item } => (24., unit as f32, item as f32),
-        Cue::EmberSave { unit, killer } => (25., unit as f32, killer as f32),
-        Cue::EmberRevive { unit } => (26., unit as f32, -1.),
-        Cue::EmberFade { unit } => (27., unit as f32, -1.),
-        Cue::PearlUse { unit } => (28., unit as f32, -1.),
-        Cue::PearlBreak { unit } => (29., unit as f32, -1.),
-        Cue::Miss { src, tgt } => (30., src as f32, tgt as f32),
-        Cue::Plant { src } => (31., src as f32, -1.),
+        Cue::Miss { src, tgt } => (22., src as f32, tgt as f32),
+        Cue::NeutralSkill { src, skill } => (30., src as f32, skill as f32),
+        Cue::BossSlain { team, killer } => (31., killer as f32, team as f32),
+        Cue::Pickup { unit, item } => (32., unit as f32, item as f32),
+        Cue::EmberSave { unit, killer } => (33., unit as f32, killer as f32),
+        Cue::EmberRevive { unit } => (34., unit as f32, -1.),
+        Cue::EmberFade { unit } => (35., unit as f32, -1.),
+        Cue::PearlUse { unit } => (36., unit as f32, -1.),
+        Cue::PearlBreak { unit } => (37., unit as f32, -1.),
+        Cue::Crit { src, tgt } => (40., src as f32, tgt as f32),
+        Cue::Bash { src, tgt } => (41., src as f32, tgt as f32),
+        Cue::Delivered { unit } => (42., unit as f32, -1.),
+        Cue::Plant { src } => (43., src as f32, -1.),
     }
 }
 
@@ -285,13 +290,9 @@ impl SimBridge {
         }
     }
 
-    /// Attack speed as a multiple of the unit's base rate (haste raises it).
-    fn attack_speed(e: &sim::Ex) -> f32 {
-        if e.haste > 0. {
-            1. + e.haste_as.max(0.)
-        } else {
-            1.
-        }
+    /// Attack speed as a multiple of the unit's base rate (items and haste raise it).
+    fn attack_speed(g: &Game, i: usize) -> f32 {
+        1. / g.haste_factor(i)
     }
 
     fn write_unit(g: &Game, i: usize, out: &mut Vec<f32>) {
@@ -299,12 +300,8 @@ impl SimBridge {
         let e = &g.inner.ex[i];
         let (k, h) = kind_code(u.kind);
         let (p, b, _) = sim::attack_profile(u.kind);
-        // attack speed buffs shorten the swing (mirrors Game::haste_factor)
-        let haste = if e.haste > 0. {
-            1. / (1. + e.haste_as.max(0.))
-        } else {
-            1.
-        };
+        // items' attack speed and haste buffs shorten the swing
+        let haste = g.haste_factor(i);
         let target = match e.order {
             Order::Attack(t, id) if g.units.get(t).is_some_and(|v| v.id == id) => t as f32,
             _ => e.target.map_or(-1., |t| t.0 as f32),
@@ -736,14 +733,15 @@ impl SimBridge {
         self.harvest(Some(first));
         ok
     }
-    /// Z / X / C: use active item `slot` (0 Clearwater Charm, 1 Wayglass Shard,
-    /// 2 Hearthward Lantern) aimed at (x, y). Like `cast`, the cue and the effects it
-    /// spawns are collected at once.
+    /// Use active item `slot` (an index into `active_items()`) aimed at (x, y).
+    /// Like `cast`, the cue and the effects it spawns are collected at once.
     #[func]
     fn use_item(&mut self, slot: i64, x: f32, y: f32) -> bool {
         let p = Self::pt(x, y);
         let first = self.game().effects.len();
-        let ok = self.game_mut().use_item(slot.clamp(0, 2) as usize, p);
+        let ok = self
+            .game_mut()
+            .use_item(slot.clamp(0, sim::ACTIVES as i64 - 1) as usize, p);
         self.harvest(Some(first));
         ok
     }
@@ -800,7 +798,8 @@ impl SimBridge {
     /// The Watchlight as the player's shop and HUD show it: `shop()` index
     /// (`item`), price, Dawn's stock and the seconds to its next restock (0 while
     /// full), the stock's cap, how many the player carries and may carry, plant
-    /// range, sight radius and lifetime.
+    /// range, sight radius and lifetime. `held` counts the inventory's, `owned`
+    /// the stash's and the courier's too (the carry limit counts them all).
     #[func]
     fn ward_info(&self) -> VarDictionary {
         let g = self.game();
@@ -811,6 +810,7 @@ impl SimBridge {
         d.set("restock", g.ward_restock_in(0));
         d.set("stock_max", sim::WARD_STOCK.1 as i64);
         d.set("held", g.units[0].items[sim::WATCHLIGHT] as i64);
+        d.set("owned", g.owned(0, sim::WATCHLIGHT) as i64);
         d.set("carry", sim::WARD_CARRY as i64);
         d.set("range", sim::WARD_RANGE);
         d.set("sight", vision::WARD_SIGHT);
@@ -882,7 +882,20 @@ impl SimBridge {
             .collect();
         PackedByteArray::from(out.as_slice())
     }
-    /// `shop()` index of active item `slot` (Z, X, C order).
+    /// Keys 1 to 6: use the item in inventory slot `s` (0-5, as in
+    /// `hero_state()["slots"]`) aimed at (x, y). False for an empty slot or an
+    /// item without a use.
+    #[func]
+    fn use_slot(&mut self, s: i64, x: f32, y: f32) -> bool {
+        let p = Self::pt(x, y);
+        let first = self.game().effects.len();
+        let ok = self
+            .game_mut()
+            .use_slot(s.clamp(0, sim::MAX_ITEMS as i64 - 1) as usize, p);
+        self.harvest(Some(first));
+        ok
+    }
+    /// `shop()` index of each item with a use, in `item_cd` order.
     #[func]
     fn active_items() -> PackedInt32Array {
         PackedInt32Array::from(&sim::ACTIVE_ITEMS.map(|k| k as i32))
@@ -1059,19 +1072,84 @@ impl SimBridge {
     fn learn(&mut self, slot: i64) -> bool {
         self.game_mut().learn(slot.clamp(0, 3) as usize)
     }
-    /// Buy `shop()[slot]`: base items 0..5, upgrades 6..11 (an upgrade combines
-    /// held components and buys the missing ones as part of its price), active
-    /// items 12..14 (one copy each), the Watchlight 15 (from the team's stock).
+    /// Buy `shop()[slot]`. A completed item buys whatever parts and recipes are
+    /// missing (owned parts count) and forms at once where its parts meet. At a
+    /// shop selling it, it lands in the inventory; away from one, base-shop items
+    /// go to the stash for the courier. The Watchlight (`ward_item()`) comes from
+    /// the team's stock, two at most.
     #[func]
     fn buy(&mut self, slot: i64) -> bool {
         self.game_mut()
             .buy(slot.clamp(0, SHOP.len() as i64 - 1) as usize)
     }
-    /// Sell one `shop()[slot]` for half its price (in reach of the shop).
+    /// Sell one `shop()[slot]` from the inventory for half its price (at any shop).
     #[func]
     fn sell(&mut self, slot: i64) -> bool {
         self.game_mut()
             .sell(slot.clamp(0, SHOP.len() as i64 - 1) as usize)
+    }
+    /// Sell one `shop()[slot]` waiting in the stash (at the base shop).
+    #[func]
+    fn sell_stash(&mut self, slot: i64) -> bool {
+        self.game_mut()
+            .sell_stash(slot.clamp(0, SHOP.len() as i64 - 1) as usize)
+    }
+    /// Pay the recipe of completed item `shop()[slot]` (from anywhere).
+    #[func]
+    fn buy_recipe(&mut self, slot: i64) -> bool {
+        self.game_mut()
+            .buy_recipe(slot.clamp(0, SHOP.len() as i64 - 1) as usize)
+    }
+    /// Set the quick-buy goal to completed item `shop()[slot]` (-1 clears it).
+    #[func]
+    fn set_goal(&mut self, slot: i64) -> bool {
+        let k = (slot >= 0).then(|| slot.min(SHOP.len() as i64 - 1) as usize);
+        self.game_mut().set_goal(k)
+    }
+    /// T: buy the quick-buy goal's next missing part (the goal itself once only
+    /// its recipe is missing).
+    #[func]
+    fn quick_buy(&mut self) -> bool {
+        self.game_mut().quick_buy()
+    }
+    /// C: send the team courier with the player's stash.
+    #[func]
+    fn courier_deliver(&mut self) -> bool {
+        self.game_mut().courier_deliver()
+    }
+    /// Shift + C: call the team courier home.
+    #[func]
+    fn courier_return(&mut self) -> bool {
+        self.game_mut().courier_return()
+    }
+    /// Team `team`'s courier: its unit index, errand ("idle", "deliver",
+    /// "return", "dead"), who it carries for (-1 none), whether it carries the
+    /// player's items, heroes waiting, seconds until it is back after dying,
+    /// deliveries made and times killed.
+    #[func]
+    fn courier(&self, team: i64) -> VarDictionary {
+        let g = self.game();
+        let c = g.courier(team.clamp(0, 1) as usize);
+        let mut d = VarDictionary::new();
+        let dead = !g.alive(c.unit);
+        d.set("unit", c.unit as i64);
+        let errand = match c.errand {
+            _ if dead => "dead",
+            Errand::Idle => "idle",
+            Errand::Deliver(_) => "deliver",
+            Errand::Return => "return",
+        };
+        d.set("errand", errand);
+        d.set("owner", c.owner.map_or(-1, |o| o as i64));
+        d.set("for", match c.errand {
+            Errand::Deliver(h) => h as i64,
+            _ => -1,
+        });
+        d.set("queue", &PackedInt32Array::from(c.queue.iter().map(|&h| h as i32).collect::<Vec<_>>()));
+        d.set("back_in", if dead { (c.back_at - g.time).max(0.) } else { 0. });
+        d.set("deliveries", c.deliveries as i64);
+        d.set("deaths", c.deaths as i64);
+        d
     }
     /// Dead: pay `hero_state(0)["buyback_cost"]` to come back at the fountain now.
     #[func]
@@ -1083,12 +1161,20 @@ impl SimBridge {
     fn sell_value(slot: i64) -> i64 {
         Game::sell_value(slot.clamp(0, SHOP.len() as i64 - 1) as usize) as i64
     }
-    /// What `shop()[slot]` costs the player now (held components count).
+    /// What `shop()[slot]` costs the player now (owned parts and paid recipes
+    /// count); its full price when it can't be bought here and now.
     #[func]
     fn price(&self, slot: i64) -> i64 {
         self.game()
-            .price(0, slot.clamp(0, SHOP.len() as i64 - 1) as usize)
-            .0 as i64
+            .price(0, slot.clamp(0, SHOP.len() as i64 - 1) as usize) as i64
+    }
+    /// What `shop()[slot]` costs the player now, or -1 when it can't be bought
+    /// here and now (sold only elsewhere, no room, one already).
+    #[func]
+    fn price_now(&self, slot: i64) -> i64 {
+        self.game()
+            .price_now(0, slot.clamp(0, SHOP.len() as i64 - 1) as usize)
+            .map_or(-1, |c| c as i64)
     }
     /// H: walk back to the fountain.
     #[func]
@@ -1178,12 +1264,27 @@ impl SimBridge {
         d.set("can_learn", &PackedInt32Array::from(learn));
         let items: Vec<i32> = u.items.iter().map(|&n| n as i32).collect();
         d.set("items", &PackedInt32Array::from(items));
-        // active items (Z, X, C): seconds of cooldown left, full cooldown, usable now
-        let icd: Vec<f32> = (0..3).map(|s| g.item_cooldown(i, s)).collect();
+        // inventory slots 1-6 (shop index, -1 empty), the stash, paid recipes
+        let slots: Vec<i32> = g.item_slots(i).iter().map(|s| s.map_or(-1, |k| k as i32)).collect();
+        d.set("slots", &PackedInt32Array::from(slots));
+        let p = g.purse(i);
+        d.set("stash", &PackedInt32Array::from(p.stash.iter().map(|&n| n as i32).collect::<Vec<_>>()));
+        d.set("recipes", &PackedInt32Array::from(p.recipes.iter().map(|&n| n as i32).collect::<Vec<_>>()));
+        // quick-buy: the goal, its next part and that part's price now (-1 none)
+        d.set("goal", p.goal.map_or(-1, |k| k as i64));
+        let next = g.quick_buy_next(i);
+        d.set("quick_next", next.map_or(-1, |k| k as i64));
+        d.set("quick_price", next.and_then(|k| g.price_now(i, k)).map_or(-1, |c| c as i64));
+        // shops in reach (1 base, 2 side, 4 hidden) and net worth
+        d.set("reach", g.shops_in_reach(i) as i64);
+        d.set("worth", (g.worth(i) + u.gold) as i64);
+        // items with a use (`active_items()` order): seconds of cooldown left, full
+        // cooldown, usable now
+        let icd: Vec<f32> = (0..sim::ACTIVES).map(|s| g.item_cooldown(i, s)).collect();
         d.set("item_cd", &PackedFloat32Array::from(icd));
         let icd_total = PackedFloat32Array::from(&sim::ITEM_COOLDOWN);
         d.set("item_cd_total", &icd_total);
-        let ready: Vec<i32> = (0..3).map(|s| g.item_ready(i, s) as i32).collect();
+        let ready: Vec<i32> = (0..sim::ACTIVES).map(|s| g.item_ready(i, s) as i32).collect();
         d.set("item_ready", &PackedInt32Array::from(ready));
         d.set("favor", g.inner.shrine.favor[u.team]);
         // the Tide Ember (seconds before it fades, 0 when not held) and Deep Pearls
@@ -1210,8 +1311,9 @@ impl SimBridge {
             "lifesteal",
             it.lifesteal + if e.frenzy > 0. { e.lifesteal } else { 0. },
         );
-        d.set("attack_speed", Self::attack_speed(e));
-        d.set("armor", if e.armor_t > 0. { e.armor } else { 0. });
+        d.set("attack_speed", Self::attack_speed(g, i));
+        d.set("armor", it.armor + if e.armor_t > 0. { e.armor } else { 0. });
+        d.set("evasion", it.evasion);
         // cooldown totals as the sim set them (cooldown x (1 - CDR)), for the sweeps
         let h = g.hero_of(i).unwrap_or(0).min(SPELLS.len() - 1);
         let totals: Vec<f32> = (0..4).map(|s| SPELLS[h][s].3 * (1. - cdr)).collect();
@@ -1277,8 +1379,9 @@ impl SimBridge {
         d.set("damage", g.attack_damage(i));
         d.set("range", u.range);
         d.set("speed", g.speed(i));
-        d.set("attack_speed", Self::attack_speed(e));
-        d.set("armor", if e.armor_t > 0. { e.armor } else { 0. });
+        d.set("attack_speed", Self::attack_speed(g, i));
+        let item_armor = if i < 10 { Game::item_stats(&u.items).armor } else { 0. };
+        d.set("armor", item_armor + if e.armor_t > 0. { e.armor } else { 0. });
         d.set("respawn", u.respawn);
         d.set("tier", e.wp as i64);
         d.set("lane", e.lane as i64);
@@ -1403,27 +1506,27 @@ impl SimBridge {
         }
         a
     }
-    /// Number of base items at the front of `shop()`; the rest are upgrades.
-    #[func]
-    fn base_items() -> i64 {
-        sim::BASE_ITEMS as i64
-    }
-    /// [[upgrade, component, component, recipe gold] x6], indices into `shop()`.
-    #[func]
-    fn recipes() -> VarArray {
-        let mut a = VarArray::new();
-        for (k, [c0, c1], gold) in sim::RECIPES {
-            a.push(&varray![k as i64, c0 as i64, c1 as i64, gold as i64].to_variant());
-        }
-        a
-    }
-    /// [[name, description, cost] x15]: six base items, six upgrades (an upgrade's
-    /// cost is its full price, components included), then the three active items.
+    /// Every item (`items::ITEMS`): [name, description, full price, category
+    /// (0 basic, 1 completed, 2 consumable), parts (shop indices), recipe gold
+    /// (0 for a basic), where it is sold (1 base, 2 side shops, 4 hidden shops),
+    /// index into `active_items()` (-1 none), boots, stacks].
     #[func]
     fn shop() -> VarArray {
         let mut a = VarArray::new();
-        for (n, d, c) in SHOP {
-            a.push(&varray![n, d, c as i64].to_variant());
+        for (k, (n, d, c)) in SHOP.iter().enumerate() {
+            let it = &ITEMS[k];
+            let cat = match it.category {
+                Category::Basic => 0,
+                Category::Upgrade => 1,
+                Category::Consumable => 2,
+            };
+            let parts = PackedInt32Array::from(it.parts.iter().map(|&p| p as i32).collect::<Vec<_>>());
+            let recipe = if it.category == Category::Upgrade { it.cost as i64 } else { 0 };
+            let active = items::active_slot(k).map_or(-1, |s| s as i64);
+            a.push(
+                &varray![*n, *d, *c as i64, cat, &parts.to_variant(), recipe, it.sold as i64, active, it.boots, items::stacks(k)]
+                    .to_variant(),
+            );
         }
         a
     }
@@ -1456,6 +1559,41 @@ impl SimBridge {
         PackedInt64Array::from(&[-1, -1])
     }
 
+    /// Hero `h`'s recommended items in buying order (`items::BUILDS`); the first
+    /// `build_early()` are the starting consumable and early components.
+    #[func]
+    fn builds(h: i64) -> PackedInt32Array {
+        let b = items::BUILDS[h.clamp(0, items::BUILDS.len() as i64 - 1) as usize];
+        PackedInt32Array::from(b.iter().map(|&k| k as i32).collect::<Vec<_>>())
+    }
+    #[func]
+    fn build_early() -> i64 {
+        items::BUILD_EARLY as i64
+    }
+    /// The side and hidden shops: [site (1 side, 2 hidden), x, y] per shop.
+    #[func]
+    fn shop_sites() -> PackedFloat32Array {
+        let mut out = Vec::new();
+        for (site, at) in items::SHOP_SITES {
+            out.extend_from_slice(&[items::site_bit(site) as f32 / 2., at.x, at.y]);
+        }
+        PackedFloat32Array::from(out)
+    }
+    /// How close a hero stands to a side or hidden shop to use it.
+    #[func]
+    fn site_radius() -> f32 {
+        items::SITE_RADIUS
+    }
+    /// Stash slots per hero.
+    #[func]
+    fn stash_slots() -> i64 {
+        items::STASH_SLOTS as i64
+    }
+    /// The clip item `k` plays when used.
+    #[func]
+    fn item_sound(k: i64) -> GString {
+        GString::from(items::item_sound(k.clamp(0, SHOP.len() as i64 - 1) as usize))
+    }
     /// CPU time the calling thread has used, in microseconds (-1 where unsupported). The
     /// hitch recorder compares it with wall time: a slow frame the main thread mostly
     /// spent off its CPU was waiting or descheduled (which, it can't tell).
@@ -1789,7 +1927,7 @@ impl SimBridge {
         u.cd = [0.; 4];
         u.mana = u.max_mana;
         u.hp = u.max_hp;
-        g.inner.ex[0].item_cd = [0.; 3];
+        g.inner.ex[0].item_cd = [0.; sim::ACTIVES];
     }
 
     /// Probe set-up (never used in play): set status `what` ("invis", "stun", "root",

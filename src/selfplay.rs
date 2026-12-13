@@ -122,8 +122,7 @@ mod selfplay {
         m.early_kills = five.unwrap_or(g.score[0] + g.score[1]);
         let worth: Vec<usize> = (0..10)
             .map(|i| {
-                let u = &g.units[i];
-                u.gold + u.items.iter().zip(SHOP.iter()).map(|(n, s)| n * s.2).sum::<usize>()
+                g.units[i].gold + g.worth(i)
             })
             .collect();
         m.worth_max = *worth.iter().max().unwrap();
@@ -134,7 +133,10 @@ mod selfplay {
                 m.full_end += 1;
                 m.gold_on_full += u.gold;
             }
-            m.upgrades_end += u.items[BASE_ITEMS..WATCHLIGHT].iter().sum::<usize>();
+            m.upgrades_end += (0..ITEM_KINDS)
+                .filter(|&k| ITEMS[k].category == Category::Upgrade)
+                .map(|k| u.items[k])
+                .sum::<usize>();
             
         }
         

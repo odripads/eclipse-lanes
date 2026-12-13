@@ -66,7 +66,7 @@ enum Ai {
     /// Shield and cleanse every allied hero within this radius.
     Choir(f32),
     /// A passive: nothing to cast.
-    Passive,
+    Innate,
 }
 use Ai::*;
 
@@ -88,7 +88,7 @@ const BOT_USE: [[Ai; 4]; 14] = [
         Artillery(2500., 300.),
     ],
     [Line(800.), Leap(550.), Hush(325.), Skyfall(SKYFALL_RANGE, SKYFALL_RADIUS)],
-    [Cone(325.), Dash(400.), Passive, Buff(400.)],
+    [Cone(325.), Dash(400.), Innate, Buff(400.)],
     [Area(800., 175.), Wall(800.), Disable(750.), Area(800., GLASS_CAGE)],
     [Cone(700.), Ward(750.), Beckon(1100.), Choir(700.)],
 ];
@@ -151,44 +151,6 @@ const BUILD: [[usize; 15]; 14] = [
     [2, 0, 2, 1, 2, 3, 2, 0, 0, 0, 3, 1, 1, 1, 3],
     [0, 1, 0, 2, 0, 3, 0, 2, 2, 2, 3, 1, 1, 1, 3],
     [0, 1, 0, 2, 1, 3, 1, 1, 0, 0, 3, 2, 2, 2, 3],
-];
-
-/// Shop plan per hero (indices into `SHOP`, bought in order).
-const PLAN: [[usize; 6]; 14] = [
-    [0, 3, 4, 0, 1, 0],
-    [1, 3, 0, 1, 4, 0],
-    [5, 3, 2, 5, 1, 5],
-    [1, 3, 2, 1, 5, 1],
-    [0, 3, 0, 4, 0, 1],
-    [5, 3, 5, 2, 5, 1],
-    [2, 3, 5, 1, 2, 5],
-    [0, 3, 4, 0, 0, 1],
-    [5, 3, 2, 1, 5, 5],
-    [0, 3, 5, 0, 1, 5],
-    [0, 3, 0, 4, 1, 0],
-    [0, 3, 4, 0, 0, 1],
-    [5, 3, 2, 5, 1, 5],
-    [2, 3, 5, 1, 2, 5],
-];
-
-/// Upgrades each hero works towards once its opening plan is bought, in order
-/// (indices into `SHOP`). Opening items that no upgrade here needs are the first
-/// to be sold when the slots run out.
-const WANT: [[usize; 6]; 14] = [
-    [10, 6, 9, 6, 10, 7],
-    [9, 7, 10, 6, 7, 10],
-    [11, 8, 7, 11, 8, 7],
-    [9, 7, 8, 7, 11, 6],
-    [10, 6, 9, 6, 7, 10],
-    [11, 8, 7, 11, 8, 7],
-    [8, 9, 8, 7, 11, 11],
-    [10, 6, 9, 7, 6, 10],
-    [11, 8, 7, 11, 8, 7],
-    [11, 6, 9, 7, 11, 6],
-    [10, 6, 9, 6, 7, 10],
-    [10, 6, 9, 6, 10, 7],
-    [11, 8, 7, 11, 8, 7],
-    [8, 9, 8, 7, 11, 11],
 ];
 
 impl Game {
@@ -301,7 +263,9 @@ impl Game {
         let mut best: Option<(f32, usize)> = None;
         for j in FIRST_MINION..self.units.len() {
             let u = &self.units[j];
+            // lane creeps only: a courier or a ward keeps the default lane 0
             if u.hp <= 0.
+                || !is_minion(u.kind)
                 || u.team != team
                 || self.inner.ex[j].lane != lane
                 || self.inner.ex[j].owner.is_some()
@@ -390,6 +354,7 @@ impl Game {
         (FIRST_MINION..self.units.len())
             .filter(|&m| {
                 self.units[m].team == team
+                    && is_minion(self.units[m].kind)
                     && self.alive(m)
                     && self.units[m].pos.distance(self.units[s].pos) < self.units[s].range - 40.
             })
@@ -416,9 +381,7 @@ impl Game {
         let mpf = self.units[i].mana / self.units[i].max_mana.max(1.);
         let early = self.laning_for(i);
         self.bot_learn(i);
-        if pos.distance(f) < SHOP_RADIUS {
-            self.bot_shop(i);
-        }
+        self.bot_shop(i);
         // a cast point or a channel holds the bot: it never cuts its own spell short
         if self.inner.ex[i].channel > 0. || self.inner.ex[i].casting.is_some() {
             return;
@@ -452,7 +415,24 @@ impl Game {
                 return;
             }
         }
-        // tower danger
+        // a part only the hidden shops sell: walk over for it
+        if let Some(shop) = self.bot_errand(i) {
+            let step = self.route(i, shop);
+            self.inner.ex[i].order = Order::Move(step);
+            return;
+        }
+        // tower danger: once shot at, walk home (round cliffs and trees) until
+        // well clear of its reach. Stepping just past the edge and straight back
+        // in (from a ledge whose only ramp the tower covers, say) feeds it a shot
+        // at a time.
+        if let Some((s, until)) = self.inner.ex[i].tower_flee {
+            let sp = self.units[s].pos;
+            if self.time < until && self.alive(s) && pos.distance(sp) < self.units[s].range + 200. {
+                self.inner.ex[i].order = Order::Move(self.route(i, f));
+                return;
+            }
+            self.inner.ex[i].tower_flee = None;
+        }
         for s in STRUCT0..FIRST_MINION {
             if self.units[s].team == et
                 && self.alive(s)
@@ -467,8 +447,8 @@ impl Game {
                     && hpf > 0.5
                     && (grouped || (self.power_near(team, sp, 800.) > 0. && self.units[s].hp < 500.));
                 if !push {
-                    let away = pos + (f - pos).normalize() * 400.;
-                    self.inner.ex[i].order = Order::Move(away);
+                    self.inner.ex[i].tower_flee = Some((s, self.time + 4.));
+                    self.inner.ex[i].order = Order::Move(self.route(i, f));
                     return;
                 }
             }
@@ -786,6 +766,7 @@ impl Game {
         let core = core_index(team);
         let threat = (FIRST_MINION..self.units.len()).find(|&j| {
             self.units[j].team == et
+                && !matches!(self.units[j].kind, Kind::Ward | Kind::Courier)
                 && self.alive(j)
                 && !self.hidden(j, team)
                 && self.units[j].pos.distance(self.units[core].pos) < 1100.
@@ -872,6 +853,7 @@ impl Game {
             let creeps = (FIRST_MINION..self.units.len())
                 .filter(|&m| {
                     self.units[m].team == et
+                        && !matches!(self.units[m].kind, Kind::Ward | Kind::Courier)
                         && self.alive(m)
                         && !self.hidden(m, team)
                         && self.units[m].pos.distance(sp) < 900.
@@ -1126,8 +1108,16 @@ impl Game {
             })
     }
 
+    /// The straight walk from `a` to `b` passes within reach of a live enemy tower
+    /// of `team` (sampled every 100 units).
+    fn path_under_tower(&self, team: usize, a: Vec2, b: Vec2) -> bool {
+        let n = (a.distance(b) / 100.).ceil().max(1.) as usize;
+        (0..=n).any(|k| self.under_enemy_tower(team, a.lerp(b, k as f32 / n as f32)).is_some())
+    }
+
     /// Send one bot holding a Watchlight to the nearest spot worth a ward that no
-    /// live allied ward covers (`WARD_SPOTS`), one trip at a time per team.
+    /// live allied ward covers (`WARD_SPOTS`), and whose way there passes no enemy
+    /// tower, one trip at a time per team.
     fn plan_wards(&mut self, team: usize) {
         let now = self.time;
         let busy = (0..10).any(|j| {
@@ -1150,6 +1140,10 @@ impl Game {
             }
             for (k, s) in WARD_SPOTS.iter().enumerate() {
                 if now < s.from || self.ward_covered(team, k) {
+                    continue;
+                }
+                // a lone ward carrier doesn't walk past an enemy tower to get there
+                if self.path_under_tower(team, u.pos, s.pos(team)) {
                     continue;
                 }
                 let d = u.pos.distance(s.pos(team));
@@ -1642,6 +1636,7 @@ impl Game {
                 self.use_item_by(i, 2, pos);
             }
         }
+        self.ai_more_items(i);
     }
 
     /// Step onto prey `t` with the Wayglass Shard when it stands just past our
@@ -1695,7 +1690,10 @@ impl Game {
         let team = self.units[i].team;
         let et = 1 - team;
         let h = self.hero_kind(i)?;
-        let held = ACTIVE_ITEMS.iter().filter(|&&k| self.units[i].items[k] > 0).count();
+        let held = ACTIVE_ITEMS
+            .iter()
+            .filter(|&&k| ITEMS[k].category != Category::Consumable && self.owned(i, k) > 0)
+            .count();
         if held >= 2 {
             return None;
         }
@@ -1722,7 +1720,7 @@ impl Game {
         let held_down = self.held_down(i);
         if held == 1 {
             let e = &self.inner.ex[i];
-            let has = |k: usize| self.units[i].items[k] > 0;
+            let has = |k: usize| self.owned(i, k) > 0;
             let want = [
                 (CLEARWATER, held_down && e.cc_deaths >= HELD_DOWN.2),
                 (WAYGLASS, caught || (has(CLEARWATER) && e.cc_deaths >= HELD_DOWN.2 + 1)),
@@ -1731,10 +1729,12 @@ impl Game {
             .into_iter()
             .find(|&(k, need)| need && !has(k))?
             .0;
-            let beats = match self.next_upgrade(i).0 {
-                None => true,
-                Some(k) => self.price(i, k).0 > self.units[i].gold,
-            };
+            let h = self.hero_kind(i).unwrap_or(0) % BUILDS.len();
+            let next_upgrade = BUILDS[h]
+                .into_iter()
+                .filter(|&k| ITEMS[k].category == Category::Upgrade)
+                .find(|&k| !self.bot_has(i, k));
+            let beats = next_upgrade.is_none_or(|k| self.price(i, k) > self.units[i].gold);
             return beats.then_some(want);
         }
         if fed_disabler || disablers >= 3 || held_down {
@@ -1743,6 +1743,8 @@ impl Game {
             Some(HEARTHWARD)
         } else if diver {
             Some(WAYGLASS)
+        } else if disablers >= 3 {
+            Some(CLEARWATER)
         } else if casters || behind {
             Some(HEARTHWARD)
         } else if caught {
@@ -1911,6 +1913,7 @@ impl Game {
             .filter(|&m| {
                 self.units[m].team != team
                     && !is_neutral(self.units[m].kind)
+                    && !matches!(self.units[m].kind, Kind::Ward | Kind::Courier)
                     && self.alive(m)
                     && self.inner.ex[m].owner.is_none()
                     && !self.hidden(m, team)
@@ -2055,7 +2058,7 @@ impl Game {
                     });
                     (allies >= 2 && (hurt || around >= 2)).then_some(pos)
                 }
-                Heal(_) | Ward(_) | Beckon(_) | Passive => None,
+                Heal(_) | Ward(_) | Beckon(_) | Innate => None,
             };
             if let Some(p) = aim {
                 self.cast_by(i, slot, p);
@@ -2352,7 +2355,7 @@ impl Game {
                 continue;
             }
             // creatures only once they fight (a pulled camp in the lane), never the boss
-            if is_neutral(u.kind) && (u.kind == Kind::Boss || self.passive(j)) {
+            if is_neutral(u.kind) && (u.kind == Kind::Boss || self.neutral_passive(j)) {
                 continue;
             }
             if !enemy && self.inner.ex[j].owner.is_some() {
@@ -2430,145 +2433,6 @@ impl Game {
                 break;
             }
         }
-    }
-
-    /// Shop while in reach: the opening plan first, then the hero's upgrades
-    /// (`WANT`), combining held components. With the slots full, sell the cheapest
-    /// item no upgrade still needs when that pays for the next upgrade. After 15
-    /// minutes keep enough gold to buy back.
-    fn bot_shop(&mut self, i: usize) {
-        for _ in 0..4 {
-            if !self.bot_shop_step(i) {
-                break;
-            }
-        }
-    }
-
-    /// One purchase (or a sale and a purchase). False when nothing was bought.
-    fn bot_shop_step(&mut self, i: usize) -> bool {
-        let h = self.hero_kind(i).unwrap() % PLAN.len();
-        let step = self.inner.ex[i].shop_step;
-        // the ward carrier keeps a Watchlight or two once its first item is in,
-        // leaving the last ones in the stock to the rest of the team
-        if self.ward_carrier(i)
-            && step >= 1
-            && self.units[i].items[WATCHLIGHT] < WARD_CARRY
-            && self.ward_stock(self.units[i].team) >= 2
-            && self.buy_by(i, WATCHLIGHT)
-        {
-            return true;
-        }
-        if step < PLAN[h].len() {
-            // from the fifth opening item on, this lineup's active item comes first
-            // (a hero that keeps being held buys its cleanse at once)
-            if step >= 4 || self.held_down(i) {
-                if let Some(k) = self.bot_active_pick(i) {
-                    if self.buy_by(i, k) {
-                        return true;
-                    }
-                }
-            }
-            let k = PLAN[h][step];
-            if self.buy_by(i, k) {
-                self.inner.ex[i].shop_step += 1;
-                return true;
-            }
-            // no slot left for the rest of the opening: go on to the upgrades
-            if self.held(i) >= MAX_ITEMS {
-                self.inner.ex[i].shop_step = PLAN[h].len();
-            }
-            return false;
-        }
-        let reserve = if self.time > 900. {
-            self.buyback_cost(i)
-        } else {
-            0
-        };
-        let gold = self.units[i].gold.saturating_sub(reserve);
-        // situational: one active item against this enemy lineup, ahead of the
-        // next upgrade (selling a spare item for the slot if need be)
-        if let Some(k) = self.bot_active_pick(i) {
-            let cost = SHOP[k].2;
-            let (_, spare) = self.next_upgrade(i);
-            let room = self.held(i) < MAX_ITEMS || !spare.is_empty();
-            if cost <= gold {
-                if self.held(i) < MAX_ITEMS {
-                    return self.buy_by(i, k);
-                }
-                if let Some(&w) = spare.iter().min_by_key(|&&w| SHOP[w].2) {
-                    return self.sell_by(i, w) && self.buy_by(i, k);
-                }
-            }
-            // save up for it, unless only combining an upgrade can make it a slot
-            if self.time < 900. && room {
-                return false;
-            }
-        }
-        let (target, spare) = self.next_upgrade(i);
-        let Some(k) = target else {
-            return false;
-        };
-        let (cost, used) = self.price(i, k);
-        let fits = self.held(i) + 1 - used <= MAX_ITEMS;
-        if cost <= gold && fits {
-            return self.buy_by(i, k);
-        }
-        // Slots full: trade the cheapest spare item for the upgrade when the sale
-        // makes it affordable.
-        if !fits {
-            if let Some(&w) = spare.iter().min_by_key(|&&w| SHOP[w].2) {
-                if SHOP[w].2 < SHOP[k].2 && cost <= gold + Self::sell_value(w) {
-                    return self.sell_by(i, w) && self.buy_by(i, k);
-                }
-            }
-            return false;
-        }
-        // Otherwise pick up a missing component towards it.
-        let (parts, _) = Self::recipe(k).unwrap();
-        let mut owned = self.units[i].items;
-        for c in parts {
-            if owned[c] > 0 {
-                owned[c] -= 1;
-            } else if SHOP[c].2 <= gold {
-                return self.buy_by(i, c);
-            }
-        }
-        false
-    }
-
-    /// The first upgrade in `WANT` hero `i` does not hold yet, and the held items
-    /// that neither that upgrade nor any later one will use (cheapest first to sell).
-    fn next_upgrade(&self, i: usize) -> (Option<usize>, Vec<usize>) {
-        let h = self.hero_kind(i).unwrap() % WANT.len();
-        let mut free = self.units[i].items;
-        let mut target = None;
-        let mut later: Vec<usize> = vec![];
-        for &k in &WANT[h] {
-            if free[k] > 0 {
-                free[k] -= 1;
-            } else if target.is_none() {
-                target = Some(k);
-                later.push(k);
-            } else {
-                later.push(k);
-            }
-        }
-        // components the missing upgrades will use stay; the rest is spare
-        for k in later {
-            if let Some((parts, _)) = Self::recipe(k) {
-                for c in parts {
-                    if free[c] > 0 {
-                        free[c] -= 1;
-                    }
-                }
-            }
-        }
-        // an active item is never spare: it was bought for this lineup
-        let spare = (0..SHOP.len())
-            .filter(|&k| active_slot(k).is_none() && k != WATCHLIGHT)
-            .flat_map(|k| std::iter::repeat(k).take(free[k]))
-            .collect();
-        (target, spare)
     }
 
     /// Dead bots shop and decide on buyback: when enemy heroes threaten the base,

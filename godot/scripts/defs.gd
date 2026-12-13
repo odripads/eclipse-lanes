@@ -52,6 +52,8 @@ const K_CORE := 4
 ## A jungle creature (U_HERO holds its SimBridge.neutral_names() index) and the river boss.
 const K_NEUTRAL := 5
 const K_BOSS := 6
+## A team courier (Kind::Courier): ferries stash items out to heroes.
+const K_COURIER := 7
 ## The jungle's side in U_TEAM.
 const NEUTRAL := 2
 ## Jungle creatures in U_HERO order (sim::NEUTRALS), their forge model names, and the boss.
@@ -66,7 +68,7 @@ const DROP_EMBER := 0
 const DROP_PEARL := 1
 const DROP_NAMES: Array[String] = ["Tide Ember", "Deep Pearl"]
 ## A planted Watchlight (ward): enemies see it only up close (F_HIDDEN otherwise).
-const K_WARD := 7
+const K_WARD := 8
 
 const F_INVULN := 1
 const F_STUN := 2
@@ -110,14 +112,17 @@ const C_NEWS := 7
 enum Cue { ATTACK_START, ATTACK_RELEASE, ATTACK_HIT, CAST, DEATH, BOUNTY, DENY, LEVEL_UP,
 	FIRST_BLOOD, MULTI_KILL, STREAK, TOWER_FALL, TOWER_UNDER_ATTACK, VICTORY, LEARN, RESPAWN,
 	SPELL_IMPACT, CAST_START, STREAK_BROKEN, ITEM_USE, SHRINE_RISE, SHRINE_CLAIM,
+	# a blow that missed, uphill or dodged (a = src, b = tgt)
+	MISS,
 	# the jungle: a creature's skill (a = src, b = 0 slam, 1 mend, 2 shockwave, 3 bash),
 	# Tharvok slain (a = killer, b = team), a ground item taken (a = hero, b = item), the
 	# Tide Ember saving its holder (a = hero, b = killer), the rise, an unused Ember
 	# fading, a Deep Pearl drunk and a Pearl broken by a blow (a = hero)
-	NEUTRAL_SKILL, BOSS_SLAIN, PICKUP, EMBER_SAVE, EMBER_REVIVE, EMBER_FADE, PEARL_USE,
+	NEUTRAL_SKILL = 30, BOSS_SLAIN, PICKUP, EMBER_SAVE, EMBER_REVIVE, EMBER_FADE, PEARL_USE,
 	PEARL_BREAK,
-	# a blow that misses uphill (a = src, b = tgt) and a Watchlight planted (a = src)
-	MISS, PLANT }
+	# item passives and the courier: a critical strike and a bash (a = src, b = tgt), a
+	# delivery (a = hero); and a Watchlight planted (a = src)
+	CRIT = 40, BASH, DELIVERED, PLANT }
 # --- travelling spells (MISSILE_STRIDE): x, y, to x, to y, team, kind, hero, slot, speed, src
 const M_STRIDE := 10
 # --- lasting areas (ZONE_STRIDE): x, y, to x, to y, radius, team, kind, left, src, follow,

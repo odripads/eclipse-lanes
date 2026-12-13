@@ -37,7 +37,7 @@ release frame marked), `cast` (spell gesture, release frame marked), `death` (fa
 | 8 | Morwen | Hexer | 580 (+87) | 46 (+3.3) | 550 | 315 | 420 (+45) | 0.95 s | 0.45 / 0.40 | 900 | 85% |
 | 9 | Brannoc | Artillery | 640 (+97) | 52 (+4.2) | 575 | 305 | 330 (+32) | 1.00 s | 0.45 / 0.45 | 850 | 90% |
 | 10 | Kessa | Hunter | 580 (+90) | 53 (+5) | 150 | 340 | 280 (+28) | 0.72 s | 0.30 / 0.30 | melee | 94% |
-| 11 | Haldor | Duelist | 760 (+115) | 66 (+6.2) | 175 | 330 | 260 (+26) | 0.72 s | 0.35 / 0.35 | melee | 90% |
+| 11 | Haldor | Duelist | 760 (+115) | 66 (+6.2) | 175 | 330 | 260 (+26) | 0.75 s | 0.35 / 0.35 | melee | 95% |
 | 12 | Yselle | Controller | 600 (+92) | 46 (+3.2) | 525 | 315 | 430 (+46) | 0.95 s | 0.45 / 0.40 | 950 | 88% |
 | 13 | Wenna | Protector | 700 (+100) | 52 (+3.8) | 575 | 320 | 420 (+44) | 0.90 s | 0.40 / 0.45 | 900 | 85% |
 <!-- /base-table -->
@@ -400,7 +400,7 @@ Each hero has a usage table in `src/laning.rs` (`BOT_USE`): stuns and roots go o
 diving heroes, area spells on clumps of two or more, heals on allies under 55%, channels and
 ultimates in fights (two heroes clustered, or a target under 55%), escapes when chased while low,
 Smoke Veil to close a gap, Grove Sentinel when sieging, Big Bertha across the map. Skill builds
-(`BUILD`) and item plans (`PLAN`) are per hero.
+(`BUILD`) are per hero; so are item builds (`items::BUILDS`, listed in [items.md](items.md)).
 
 The four newest heroes (`Hush`, `Skyfall`, `Wall`, `Ward`, `Beckon`, `Choir` and `Passive` in
 `Ai`): Kessa throws Razor Feathers at a hero in reach, Talon Dives onto one 220–550 away (or home
@@ -491,7 +491,9 @@ Over 800 matches the four newest heroes sit at 45.2 (Yselle) to 50.6% (Haldor), 
 roster runs 45.2 to 58.4% (Mordren). Merging the jungle lifted Haldor as a farming core (56.3%)
 and sank Wenna as a support (42.8%); adjusting Haldor to 90% damage taken, Yselle to 88%, and
 Wenna to 700 HP and 85% damage taken (the base-stat table has every value) brought all four into
-the middle of the band.
+the middle of the band. The item economy then lifted Haldor to 67% over 400 matches (its attack
+speed items suit his quick swing), so he now swings every 0.75 s (was 0.72) and takes 95% damage
+(was 90%): 58.7% over the same 400.
 
 **Height tiers and Watchlights** (the original ten, before the four new heroes). 800 matches with elevation tiers, Watchlights, the jungle, Tharvok
 and round 4's bots: all decided, Dawn 407 / Dusk 393, length 707–1595 s (average 1106 s, about 18.4
@@ -545,6 +547,10 @@ above), not these per-hero retunes; the open-core push at a one-hero edge is kep
 Damage counts everything (creeps and structures too), so casters with area farming spells lead
 it. At 400 matches one hero's win rate carries about ±3% noise (each plays about 285 of them);
 the test fails if any hero leaves 35–65% or a side leaves 43–57%.
+
+The item economy (40 items, side and hidden shops, the stash and couriers) was built on the
+original ten before the pacing pass and the height tiers; its own 400-match baseline from that
+branch is in [items.md](items.md#balance).
 
 ## Voice lines and splash art
 

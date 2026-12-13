@@ -21,9 +21,9 @@ extends Node
 ## of its creatures (K_NEUTRAL) and Tharvok (K_BOSS) to on_neutral_event, on_boss_event,
 ## on_ember_event and on_pearl_event; jungle_tick() reads SimBridge.jungle() each frame for
 ## the pit's ambience, the camps filling (on_camp_spawn) and Tharvok seen back in his pit.
-## Hooks for systems other branches are still adding (wards, high ground misses, crits):
-## on_ward_event, on_miss, on_crit, on_bash; react() routes their cues (MISS, PLANT, CRIT)
-## and unit kind (K_WARD) by name once they appear in Defs.
+## Wards, misses and item passives: react() routes PLANT, MISS (uphill or dodged), CRIT
+## and BASH to on_ward_event, on_miss, on_crit and on_bash, and a ward's death (K_WARD) to
+## on_ward_event; each item with a use has its clip (SimBridge.item_sound).
 
 const DIR := "res://assets/game/sfx/"
 const MUSIC_DIR := "res://assets/game/music/"
@@ -255,6 +255,8 @@ var _said30 := false
 var _countdown_played := false
 var _wave_seen := 0
 var _bases := PackedFloat32Array()
+## Per item with a use (SimBridge.active_items() order): its clip (SimBridge.item_sound).
+var _item_sfx: Array[String] = []
 ## The sim's streak-broken cue, if this build has one (-1 otherwise).
 var _cue_streak_broken: int = Defs.Cue.get("STREAK_BROKEN", -1)
 ## Cues and unit kinds other branches add (-1 until Defs names them).
@@ -325,6 +327,13 @@ func _split(name: String) -> Array:
 		_rates[name] = r
 	return r
 
+## The clips of the items with a use, looked up once.
+func _item_clips() -> Array[String]:
+	if _item_sfx.is_empty():
+		for k in SimBridge.active_items():
+			_item_sfx.append(String(SimBridge.item_sound(k)))
+	return _item_sfx
+
 ## One take of effect family `fam`: random, never the one played last. Plain clips pass through.
 func _take(fam: String) -> String:
 	var names: Array = _takes.get(fam, [])
@@ -372,6 +381,9 @@ static func all_clips() -> Array[String]:
 		add.call(n)
 	for n in SINGLES:
 		add.call(n)
+	# each item with a use: its clip
+	for k in SimBridge.active_items():
+		add.call(String(SimBridge.item_sound(k)))
 	for t in MUSIC:
 		names.append("music_" + t)
 	return names
@@ -1067,7 +1079,7 @@ func on_camp_spawn(pos: Vector2, first: bool) -> void:
 	elif pos != Vector2.INF:
 		play_at("camp_respawn", pos, 0.35, 1.0)
 
-## An uphill attack missed.
+## An attack missed: uphill, or dodged.
 func on_miss(pos: Vector2) -> void:
 	play_at("miss", pos, 0.4, 0.1)
 
@@ -1281,9 +1293,21 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 					play("alarm", 0.35, 5.0)
 					announce("vo_tower_attack")
 			Defs.Cue.ITEM_USE:
-				# Clearwater Charm, Wayglass Shard, Hearthward Lantern
-				var item_sfx: String = ["charm", "wayglass", "lantern"][clampi(x, 0, 2)]
-				play(item_sfx, 0.55 * v * (1.2 if a == 0 else 1.0), 0.05, pan)
+				# each item with a use has its own clip
+				var clips := _item_clips()
+				if x >= 0 and x < clips.size():
+					play(clips[x], 0.55 * v * (1.2 if a == 0 else 1.0), 0.05, pan)
+			Defs.Cue.MISS:
+				on_miss(pos)
+			Defs.Cue.CRIT:
+				on_crit(pos)
+			Defs.Cue.BASH:
+				on_bash(pos)
+			Defs.Cue.PLANT:
+				on_ward_event("plant", pos)
+			Defs.Cue.DELIVERED:
+				if a == 0:
+					play("buy", 0.4, 0.2)
 			Defs.Cue.SHRINE_RISE:
 				# public news, heard wherever the camera is
 				play("gloamwell_rise", 0.45, 1.0)
