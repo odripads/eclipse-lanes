@@ -6,6 +6,25 @@ const LANING_END: f32 = 300.;
 /// Bots stop rotating back to defend towers (the core still) after this.
 const LATE_DEFENCE: f32 = 1200.;
 
+/// One sim tick (`Game::step` plays 30 a second).
+const TICK: f32 = 1. / 30.;
+
+/// `t` seconds of swing or cooldown rounded up to whole ticks: they advance a
+/// tick at a time and fire in the tick they reach their time.
+fn whole_ticks(t: f32) -> f32 {
+    (t / TICK - 1e-3).ceil().max(0.) * TICK
+}
+
+/// Seconds a basic-attack projectile at `speed` takes to fly `d`: it moves in
+/// the tick it is launched and lands in the tick it gets within a step (plus
+/// a unit) of its target (`fly`). Melee hits (speed 0) land at once.
+fn flight_time(d: f32, speed: f32) -> f32 {
+    if speed <= 0. {
+        return 0.;
+    }
+    ((((d - 1.) / (speed * TICK)) - 1e-3).ceil() - 1.).max(0.) * TICK
+}
+
 /// How bots use an ability (see `ai_spells`, `ai_escape`, `ai_support`).
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Ai {
@@ -344,10 +363,12 @@ impl Game {
     }
 
     /// A basic attack `i` starts now on creep `j` lands the last hit (or the
-    /// deny): `j` will still be alive when it lands, but within the hit.
+    /// deny). Hits due within a tick of ours may land either side of it, so
+    /// `j` must outlive them all, and our hit must finish it without them.
     fn last_hit_now(&self, i: usize, j: usize) -> bool {
-        let hp = self.predicted_hp(j, self.time_to_hit(i, j));
-        hp > 0. && hp <= self.hit_guess(i, j)
+        let t = self.time_to_hit(i, j);
+        self.predicted_hp(j, t + 0.5 * TICK) > 0.
+            && self.predicted_hp(j, t - 1.5 * TICK) <= self.hit_guess(i, j)
     }
 
     /// Between decisions: a bot standing ready on a creep (`Ex::watch`) swings
@@ -367,7 +388,8 @@ impl Game {
         if !waiting || e.swing.is_some() || e.casting.is_some() || e.channel > 0. {
             return;
         }
-        if !self.valid(tag) || !self.can_attack(i, tag.0) || self.hidden(tag.0, self.units[i].team) {
+        if !self.valid(tag) || !self.can_attack(i, tag.0) || self.hidden(tag.0, self.units[i].team)
+        {
             self.inner.ex[i].watch = None;
             return;
         }
@@ -542,13 +564,16 @@ impl Game {
                 150.
             };
         // low, with an enemy hero in sight: back under our own tower
-        if self.units[i].hp < 0.5 * self.units[i].max_hp && self.heroes_near(team, front, 1400.) > 0 {
+        if self.units[i].hp < 0.5 * self.units[i].max_hp && self.heroes_near(team, front, 1400.) > 0
+        {
             let guard = (0..2)
                 .map(|tier| tower_index(team, lane, tier))
                 .find(|&t| self.alive(t));
             if let Some(t) = guard {
                 let tp = self.units[t].pos;
-                return tp + (fountain(team) - tp).normalize_or_zero() * 140. + side * 0.6 * lateral;
+                return tp
+                    + (fountain(team) - tp).normalize_or_zero() * 140.
+                    + side * 0.6 * lateral;
             }
         }
         let mut p = front - dir * back + side * lateral;
@@ -1349,7 +1374,9 @@ impl Game {
         let at = self.units[b].pos;
         let ours = (0..10)
             .filter(|&j| {
-                self.units[j].team == team && self.alive(j) && self.units[j].hp > 0.6 * self.units[j].max_hp
+                self.units[j].team == team
+                    && self.alive(j)
+                    && self.units[j].hp > 0.6 * self.units[j].max_hp
             })
             .count() as f32;
         let near_foes = (0..10)
@@ -1359,7 +1386,11 @@ impl Game {
                     && (self.hidden(j, team) || self.units[j].pos.distance(at) < 2600.)
             })
             .count() as f32;
-        (ours - near_foes - 1.) / 2. * (self.units[b].hp / self.units[b].max_hp).max(0.3).recip().min(2.)
+        (ours - near_foes - 1.) / 2.
+            * (self.units[b].hp / self.units[b].max_hp)
+                .max(0.3)
+                .recip()
+                .min(2.)
     }
 
     /// Send the healthy bots to the river boss when `boss_take_score` says so.
@@ -1712,7 +1743,11 @@ impl Game {
             })
             .max_by(|&a, &b| {
                 let score = |t: usize| {
-                    let channel = if self.inner.ex[t].channel > 0. { 5000. } else { 0. };
+                    let channel = if self.inner.ex[t].channel > 0. {
+                        5000.
+                    } else {
+                        0.
+                    };
                     (self.threat(t, i) + channel) * self.kill_value(t)
                 };
                 score(a).total_cmp(&score(b))
@@ -2131,15 +2166,15 @@ impl Game {
 
     /// Seconds until a basic attack `i` starts now would hurt `j`: walking into
     /// range (or waiting for the attack cooldown), the attack point and the
-    /// projectile's flight.
+    /// projectile's flight, counted in whole ticks as the sim plays them.
     fn time_to_hit(&self, i: usize, j: usize) -> f32 {
         let d = self.units[i].pos.distance(self.units[j].pos);
         let reach = self.attack_reach(i, j);
         let walk = (d - reach).max(0.) / self.speed(i).max(1.);
         let (point, _) = self.swing_times(i);
         let speed = attack_profile(self.units[i].kind).2;
-        let flight = if speed > 0. { d.min(reach) / speed } else { 0. };
-        walk.max(self.inner.ex[i].atk_cd.max(0.)) + point + flight
+        whole_ticks(walk.max(self.inner.ex[i].atk_cd.max(0.)) + point)
+            + flight_time(d.min(reach), speed)
     }
 
     /// Health `j` should have left after `t` seconds of the projectiles in flight
@@ -2151,7 +2186,11 @@ impl Game {
         let jp = self.units[j].pos;
         let mut hp = self.units[j].hp;
         for p in &self.inner.projectiles {
-            if p.tgt == j && p.tgt_id == tag.1 && p.pos.distance(jp) <= p.speed * (t + 0.05) {
+            // in flight already: it moves from the next tick on
+            if p.tgt == j
+                && p.tgt_id == tag.1
+                && flight_time(p.pos.distance(jp), p.speed) + TICK <= t
+            {
                 hp -= p.damage;
             }
         }
@@ -2166,13 +2205,13 @@ impl Game {
             let (point, _) = self.swing_times(k);
             let speed = attack_profile(self.units[k].kind).2;
             let dist = self.units[k].pos.distance(jp);
-            let flight = if speed > 0. { dist / speed } else { 0. };
+            let flight = flight_time(dist, speed);
             let e = &self.inner.ex[k];
             let first = match e.swing {
-                Some(s) if s.tgt == tag && !s.released => (point - s.t).max(0.) + flight,
+                Some(s) if s.tgt == tag && !s.released => whole_ticks(point - s.t) + flight,
                 _ => {
                     let walk = (dist - self.attack_reach(k, j)).max(0.) / self.speed(k).max(1.);
-                    walk.max(e.atk_cd.max(0.)) + point + flight
+                    whole_ticks(walk.max(e.atk_cd.max(0.)) + point) + flight
                 }
             };
             if first <= t {
@@ -2249,7 +2288,7 @@ impl Game {
                 continue;
             }
             let t = self.time_to_hit(i, j);
-            let hp = self.predicted_hp(j, t);
+            let hp = self.predicted_hp(j, t + 0.5 * TICK);
             if hp <= 0. {
                 continue; // dead before our hit could land
             }
@@ -2258,7 +2297,9 @@ impl Game {
                 continue;
             }
             let dmg = self.hit_guess(i, j);
-            if hp <= dmg && (enemy || self.deniable(i, j)) {
+            // a sure kill, as in `last_hit_now`
+            let sure = self.predicted_hp(j, t - 1.5 * TICK) <= dmg;
+            if sure && (enemy || self.deniable(i, j)) {
                 let slot = if enemy { &mut kill } else { &mut deny };
                 // towers first, then ranged creeps (more gold), then the weakest
                 let key = hp
@@ -2420,7 +2461,10 @@ impl Game {
         if self.behind(i) {
             // dying too often: the hero's health upgrade comes first (Galeborne
             // Greaves or Cairnstone Mantle, whichever its plan has first)
-            let k = want.iter().position(|&k| k == 7 || k == 9).unwrap_or(want.len() - 1);
+            let k = want
+                .iter()
+                .position(|&k| k == 7 || k == 9)
+                .unwrap_or(want.len() - 1);
             let item = if matches!(want[k], 7 | 9) { want[k] } else { 7 };
             want.copy_within(0..k, 1);
             want[0] = item;
