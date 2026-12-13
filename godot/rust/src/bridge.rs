@@ -2,6 +2,7 @@
 //! snapshots (units, projectiles, effects, cues) plus every player order the 2D client has.
 use eclipse_lanes::contract::{Game, Kind, Unit, HEROES, SIZE};
 use eclipse_lanes::sim::{self, Cue, Order, ROLES, SHOP, SPELLS};
+use eclipse_lanes::vision;
 use glam::{vec2, Vec2};
 use godot::prelude::*;
 
@@ -104,15 +105,18 @@ impl SimBridge {
         // casts and spell landings this tick: (cue position, caster, slot, is_cast)
         let mut casts: Vec<(Vec2, usize, usize, bool)> = vec![];
         for c in g.cues_since(self.seen) {
-            let (t, a, b) = cue_code(&c.cue);
-            let id = g.units.get(a.max(0.) as usize).map_or(-1., |u| u.id as f32);
-            self.cues
-                .extend_from_slice(&[t, c.time, c.pos.x, c.pos.y, a, b, id, 0.]);
             match c.cue {
                 Cue::Cast { src, slot } => casts.push((c.pos, src, slot, true)),
                 Cue::SpellImpact { src, slot } => casts.push((c.pos, src, slot, false)),
                 _ => {}
             }
+            if Self::fogged_cue(g, c) {
+                continue;
+            }
+            let (t, a, b) = cue_code(&c.cue);
+            let id = g.units.get(a.max(0.) as usize).map_or(-1., |u| u.id as f32);
+            self.cues
+                .extend_from_slice(&[t, c.time, c.pos.x, c.pos.y, a, b, id, 0.]);
         }
         self.seen = g.inner.cue_seq;
         let hero_of = |s: usize| match g.units[s].kind {
@@ -125,6 +129,10 @@ impl SimBridge {
                 None => e.life >= e.duration,
             };
             if !fresh || (e.kind == 0 && e.radius <= 0.) {
+                continue;
+            }
+            // an enemy spell going off in the fog stays unseen
+            if e.team != 0 && !Self::seen(g, e.from) && !Self::seen(g, e.to) {
                 continue;
             }
             let mut hero = -1.;
@@ -178,6 +186,26 @@ impl SimBridge {
                 src,
             ]);
         }
+    }
+
+    /// The player's team (Dawn, 0) sees `p`.
+    fn seen(g: &Game, p: Vec2) -> bool {
+        g.inner.sight.sees(0, p)
+    }
+
+    /// An enemy's attack or spell cue at a point the player's team can't see: it
+    /// would give away a hidden unit, so the client never hears it.
+    fn fogged_cue(g: &Game, c: &sim::CueAt) -> bool {
+        let src = match c.cue {
+            Cue::AttackStart { src }
+            | Cue::AttackRelease { src, .. }
+            | Cue::AttackHit { src, .. }
+            | Cue::CastStart { src, .. }
+            | Cue::Cast { src, .. }
+            | Cue::SpellImpact { src, .. } => src,
+            _ => return false,
+        };
+        g.units.get(src).is_some_and(|u| u.team != 0) && !Self::seen(g, c.pos)
     }
 
     fn unit_flags(g: &Game, i: usize) -> f32 {
@@ -409,7 +437,10 @@ impl SimBridge {
     fn projectiles(&self) -> PackedFloat32Array {
         let g = self.game();
         let mut out = Vec::with_capacity(g.inner.projectiles.len() * PROJ_STRIDE);
-        for p in &g.inner.projectiles {
+        for p in g.inner.projectiles.iter() {
+            if p.team != 0 && !Self::seen(g, p.pos) {
+                continue;
+            }
             let (k, h) = kind_code(p.kind);
             out.extend_from_slice(&[
                 p.pos.x,
@@ -461,7 +492,10 @@ impl SimBridge {
     fn missiles(&self) -> PackedFloat32Array {
         let g = self.game();
         let mut out = Vec::with_capacity(g.inner.missiles.len() * MISSILE_STRIDE);
-        for m in &g.inner.missiles {
+        for m in g.inner.missiles.iter() {
+            if m.team != 0 && !Self::seen(g, m.pos) {
+                continue;
+            }
             let to = match m.tgt {
                 Some((t, id)) if g.units.get(t).is_some_and(|v| v.id == id) => g.units[t].pos,
                 _ => m.to,
@@ -489,7 +523,10 @@ impl SimBridge {
     fn zones(&self) -> PackedFloat32Array {
         let g = self.game();
         let mut out = Vec::with_capacity(g.inner.zones.len() * ZONE_STRIDE);
-        for z in &g.inner.zones {
+        for z in g.inner.zones.iter() {
+            if z.team != 0 && !Self::seen(g, z.pos) && !Self::seen(g, z.to) {
+                continue;
+            }
             let hero = match g.units.get(z.src).map(|u| u.kind) {
                 Some(Kind::Hero(h)) => h as f32,
                 _ => -1.,
@@ -523,6 +560,45 @@ impl SimBridge {
             }
         }
         PackedFloat32Array::from(out)
+    }
+
+    /// The player's team's sight (fog of war): `vision_size()`² bytes, row by row from
+    /// the map's (0, 0) corner, 255 where Dawn sees now and 0 in the fog. Each cell is
+    /// `vision_cell()` sim units across. Enemies in the fog carry `F_HIDDEN`.
+    #[func]
+    fn vision_grid(&self) -> PackedByteArray {
+        let s = &self.game().inner.sight;
+        let n = vision::N;
+        let out: Vec<u8> = (0..n * n)
+            .map(|k| if s.cell(0, k % n, k / n) { 255 } else { 0 })
+            .collect();
+        PackedByteArray::from(out.as_slice())
+    }
+
+    /// The same grid as an `Image.FORMAT_LA8` fog mask: two bytes per cell, black
+    /// (luminance 0) with alpha 255 in the fog and 0 where Dawn sees, so the client
+    /// can draw it straight over the minimap or sample it in a shader.
+    #[func]
+    fn vision_fog_la8(&self) -> PackedByteArray {
+        let s = &self.game().inner.sight;
+        let n = vision::N;
+        let mut out = vec![0u8; n * n * 2];
+        for k in 0..n * n {
+            out[2 * k + 1] = if s.cell(0, k % n, k / n) { 0 } else { 255 };
+        }
+        PackedByteArray::from(out.as_slice())
+    }
+
+    /// Cells per side of `vision_grid()`.
+    #[func]
+    fn vision_size() -> i64 {
+        vision::N as i64
+    }
+
+    /// Sim units per `vision_grid()` cell.
+    #[func]
+    fn vision_cell() -> f32 {
+        vision::CELL
     }
 
     /// Effects created since the last call, with the caster's hero index and slot when

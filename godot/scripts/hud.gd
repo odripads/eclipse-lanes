@@ -382,6 +382,7 @@ func _minimap() -> void:
 		root.draw_texture_rect(minimap_tex, r, false)
 	else:
 		root.draw_rect(r, Color(0.12, 0.2, 0.12))
+	Fog.minimap(root, r)  # fog of war over the map (fog.gd)
 	# fountains
 	for t in 2:
 		var f := _to_map(SimBridge.fountain(t))

@@ -77,6 +77,7 @@ func start(w: World, a: Sfx, h: int, practice: bool, seed := -1) -> void:
 	hud = Hud.new()
 	add_child(hud)
 	hud.setup(self)
+	add_child(Fog.make(self))  # fog of war (fog.gd); added before loading so its shader warms up
 	loading = true
 	_load.call_deferred()
 

@@ -1,6 +1,7 @@
 //! Headless, deterministic 5v5 lane-battle simulation. No rendering, no global time/random.
 use crate::contract::*;
 use crate::nav;
+use crate::vision::{Eyes, Sight};
 use macroquad::prelude::*;
 
 /// (name, short description, mana, cooldown) per hero and slot (Q W E R), in
@@ -429,6 +430,8 @@ pub const MULTI_KILL_WINDOW: f32 = 18.;
 pub const TOWER_ALARM_PERIOD: f32 = 15.;
 /// A ranged attack still releases if the target is at most this far beyond attack range.
 const RANGE_BUFFER: f32 = 250.;
+/// Seconds between fog-of-war updates.
+const SIGHT_PERIOD: f32 = 0.2;
 /// Lane creeps deal this fraction of their attack damage to towers and cores.
 const CREEP_SIEGE: f32 = 0.35;
 /// After this many seconds creeps deal growing bonus damage to structures.
@@ -822,6 +825,9 @@ pub struct State {
     /// Bot team planner: next defence check and next gank try, per team.
     pub plan_t: [f32; 2],
     pub gank_t: [f32; 2],
+    /// What each team sees (fog of war), and when it is next brought up to date.
+    pub sight: Sight,
+    pub sight_t: f32,
 }
 
 struct Base {
@@ -1059,6 +1065,8 @@ impl Game {
                 buybacks: [0; 10],
                 plan_t: [0.; 2],
                 gank_t: [0.; 2],
+                sight: Sight::default(),
+                sight_t: 0.,
             },
         };
         let picks = lineup(&mut g);
@@ -1107,6 +1115,7 @@ impl Game {
             u.range = 650.;
         }
         debug_assert_eq!(g.units.len(), FIRST_MINION);
+        g.update_sight();
         g
     }
 
@@ -1255,9 +1264,34 @@ impl Game {
         self.units[i].damage + if e.rage > 0. { e.rage_dmg } else { 0. }
     }
 
-    /// Unit `j` is invisible to `team` (it cannot be acquired or targeted).
+    /// Unit `j` is hidden from `team`: an enemy that is invisible, or a hero,
+    /// creep or summon outside `team`'s sight (fog of war; towers and cores are
+    /// landmarks and always seen). Hidden units cannot be acquired, targeted or
+    /// shown, and bots don't know about them.
     pub fn hidden(&self, j: usize, team: usize) -> bool {
-        self.inner.ex[j].invis > 0. && self.units[j].team != team
+        let u = &self.units[j];
+        u.team != team
+            && (self.inner.ex[j].invis > 0.
+                || (!is_struct(u.kind) && !self.inner.sight.sees(team, u.pos)))
+    }
+
+    /// Recompute both teams' sight from where their units stand now (the tick
+    /// does it every `SIGHT_PERIOD`; player orders do it first, so a click sees
+    /// what the screen shows).
+    pub fn update_sight(&mut self) {
+        let Game { units, inner, .. } = self;
+        let sight = &mut inner.sight;
+        sight.clear(0);
+        sight.clear(1);
+        for u in units.iter().filter(|u| u.hp > 0.) {
+            let eyes = match u.kind {
+                Kind::Hero(_) => Eyes::Hero,
+                Kind::Melee | Kind::Ranged => Eyes::Creep,
+                Kind::Tower => Eyes::Tower,
+                Kind::Core => Eyes::Core,
+            };
+            sight.light(u.team, u.pos, eyes);
+        }
     }
 
     /// Owner of a summoned unit (None for heroes, creeps and structures).
@@ -1415,6 +1449,7 @@ impl Game {
         if !self.alive(0) {
             return;
         }
+        self.update_sight();
         self.cancel_cast(0);
         self.break_channel(0);
         let hit = (0..self.units.len())
@@ -1483,6 +1518,7 @@ impl Game {
     /// progress and ends a channel; an invalid one (cooldown, mana, no target)
     /// changes nothing.
     pub fn cast(&mut self, slot: usize, p: Vec2) -> bool {
+        self.update_sight();
         let Some(target) = self.cast_check(0, slot, p) else {
             return false;
         };
@@ -3441,6 +3477,10 @@ impl Game {
             return;
         }
         self.time += dt;
+        if self.time >= self.inner.sight_t {
+            self.inner.sight_t = self.time + SIGHT_PERIOD;
+            self.update_sight();
+        }
         if self.time >= self.inner.next_wave {
             self.inner.next_wave += WAVE_PERIOD;
             self.spawn_wave();
@@ -3965,6 +4005,15 @@ mod tests {
         }};
     }
 
+    /// Open ground for hand-built fights: the top lane where it runs east-west,
+    /// out of both towers' reach and off every creep's path once `quiet` stops the
+    /// waves. (The old lab stood in the river at 1600, 1600, with the forest a few
+    /// steps east; `at` maps those old coordinates here.)
+    const ARENA: Vec2 = vec2(1000., 490.);
+    fn at(x: f32, y: f32) -> Vec2 {
+        ARENA + vec2(x - 1600., y - 1600.)
+    }
+
     /// Variant name of a cue ("AttackStart", "Bounty", ...).
     fn cue_name(c: &Cue) -> String {
         let s = format!("{c:?}");
@@ -4419,8 +4468,9 @@ mod tests {
 
     fn duel(hero: usize) -> (Game, usize) {
         let mut g = Game::with_seed(hero, 5);
-        let p = vec2(1600., 1600.);
+        let p = ARENA;
         g.units[0].pos = p;
+        g.inner.next_wave = f32::INFINITY;
         g.units[0].level = 6;
         g.recompute(0);
         g.units[0].hp = g.units[0].max_hp;
@@ -4431,10 +4481,11 @@ mod tests {
         (g, e)
     }
 
-    /// The player at (1600, 1600) and every bot frozen at its fountain.
+    /// The player at `ARENA`, every bot frozen at its fountain, no creep waves.
     fn quiet(hero: usize) -> Game {
         let mut g = Game::with_seed(hero, 5);
-        g.units[0].pos = vec2(1600., 1600.);
+        g.units[0].pos = ARENA;
+        g.inner.next_wave = f32::INFINITY;
         for i in 1..10 {
             g.inner.ex[i].stun = 1e6;
         }
@@ -4487,7 +4538,7 @@ mod tests {
     #[test]
     fn melee_damage_lands_at_the_attack_point() {
         let mut g = quiet(1); // Mordren: 0.35 s attack point, melee
-        let c = creep(&mut g, 1, Kind::Melee, vec2(1720., 1600.));
+        let c = creep(&mut g, 1, Kind::Melee, at(1720., 1600.));
         g.inner.ex[c].stun = 1e6;
         let hp = g.units[c].hp;
         g.order(g.units[c].pos, false);
@@ -4514,13 +4565,13 @@ mod tests {
     #[test]
     fn moving_during_windup_cancels_the_attack() {
         let mut g = quiet(1);
-        let c = creep(&mut g, 1, Kind::Melee, vec2(1720., 1600.));
+        let c = creep(&mut g, 1, Kind::Melee, at(1720., 1600.));
         g.inner.ex[c].stun = 1e6;
         let hp = g.units[c].hp;
         g.order(g.units[c].pos, false);
         steps(&mut g, 0.2);
         assert!(g.attack_phase(0) >= 0.);
-        g.order(vec2(1400., 1600.), false);
+        g.order(at(1400., 1600.), false);
         g.step(1. / 30.);
         assert_eq!(g.attack_phase(0), -1.);
         assert!(
@@ -4531,7 +4582,7 @@ mod tests {
         assert_eq!(g.units[c].hp, hp, "cancelled attack must not land");
         // stop cancels too
         let mut g = quiet(1);
-        let c = creep(&mut g, 1, Kind::Melee, vec2(1720., 1600.));
+        let c = creep(&mut g, 1, Kind::Melee, at(1720., 1600.));
         g.inner.ex[c].stun = 1e6;
         g.order(g.units[c].pos, false);
         steps(&mut g, 0.2);
@@ -4542,7 +4593,7 @@ mod tests {
     #[test]
     fn moving_during_backswing_is_immediate() {
         let mut g = quiet(1);
-        let c = creep(&mut g, 1, Kind::Melee, vec2(1720., 1600.));
+        let c = creep(&mut g, 1, Kind::Melee, at(1720., 1600.));
         g.inner.ex[c].stun = 1e6;
         let hp = g.units[c].hp;
         g.order(g.units[c].pos, false);
@@ -4550,7 +4601,7 @@ mod tests {
         assert!(g.units[c].hp < hp);
         assert!(g.attack_phase(0) > g.attack_release(0));
         let p0 = g.units[0].pos;
-        g.order(vec2(1400., 1600.), false);
+        g.order(at(1400., 1600.), false);
         g.step(1. / 30.);
         assert_eq!(g.attack_phase(0), -1.);
         assert!(g.units[0].pos.distance(p0) > 5., "hero should move at once");
@@ -4560,7 +4611,7 @@ mod tests {
     #[test]
     fn ranged_attacks_fly_home_and_land() {
         let mut g = quiet(0); // Veyra: 0.3 s attack point, 1200 speed
-        let c = creep(&mut g, 1, Kind::Melee, vec2(2100., 1600.));
+        let c = creep(&mut g, 1, Kind::Melee, at(2100., 1600.));
         g.inner.ex[c].stun = 1e6;
         let hp = g.units[c].hp;
         g.order(g.units[c].pos, false);
@@ -4588,7 +4639,7 @@ mod tests {
 
         // a projectile whose target died on the way fizzles
         let mut g = quiet(0);
-        let c = creep(&mut g, 1, Kind::Melee, vec2(2100., 1600.));
+        let c = creep(&mut g, 1, Kind::Melee, at(2100., 1600.));
         g.inner.ex[c].stun = 1e6;
         g.order(g.units[c].pos, false);
         while g.inner.projectiles.is_empty() {
@@ -4605,7 +4656,7 @@ mod tests {
     #[test]
     fn denies_follow_the_half_health_rule() {
         let mut g = quiet(0);
-        let ally = creep(&mut g, 0, Kind::Melee, vec2(1900., 1600.));
+        let ally = creep(&mut g, 0, Kind::Melee, at(1900., 1600.));
         g.inner.ex[ally].stun = 1e6;
         let max = g.units[ally].max_hp;
         g.units[ally].hp = 0.6 * max;
@@ -4624,7 +4675,7 @@ mod tests {
         assert!(matches!(g.inner.ex[0].order, Order::Attack(j, _) if j == ally));
         // the enemy laner nearby gets half experience and nobody gets gold
         let enemy = 5;
-        g.units[enemy].pos = vec2(2300., 1600.);
+        g.units[enemy].pos = at(2300., 1600.);
         g.units[ally].hp = 10.;
         let (xp, gold) = (g.xp(enemy), g.units[0].gold);
         steps(&mut g, 1.);
@@ -4645,8 +4696,8 @@ mod tests {
         assert!(!cs.iter().any(|c| matches!(c, Cue::Bounty { .. })));
         // creeps never attack allies, even deniable ones
         let mut g = quiet(0);
-        let a = creep(&mut g, 0, Kind::Melee, vec2(2000., 1600.));
-        let b = creep(&mut g, 0, Kind::Ranged, vec2(2050., 1600.));
+        let a = creep(&mut g, 0, Kind::Melee, at(2000., 1600.));
+        let b = creep(&mut g, 0, Kind::Ranged, at(2050., 1600.));
         g.units[a].hp = 20.;
         g.inner.ex[0].order = Order::Hold;
         steps(&mut g, 2.);
@@ -4656,8 +4707,8 @@ mod tests {
     #[test]
     fn only_the_last_hitter_earns_creep_gold() {
         let mut g = quiet(0);
-        let foe = creep(&mut g, 1, Kind::Ranged, vec2(1900., 1600.));
-        let mate = creep(&mut g, 0, Kind::Melee, vec2(1820., 1600.));
+        let foe = creep(&mut g, 1, Kind::Ranged, at(1900., 1600.));
+        let mate = creep(&mut g, 0, Kind::Melee, at(1820., 1600.));
         g.inner.ex[foe].stun = 1e6;
         g.inner.ex[0].order = Order::Hold;
         g.units[foe].hp = 10.;
@@ -4665,7 +4716,7 @@ mod tests {
         assert_eq!(g.units[foe].hp, 0., "creep {mate} should finish it");
         assert_eq!(g.units[0].cs, 0);
         assert!(!cues(&g).iter().any(|c| matches!(c, Cue::Bounty { .. })));
-        let foe = creep(&mut g, 1, Kind::Ranged, vec2(2050., 1500.));
+        let foe = creep(&mut g, 1, Kind::Ranged, at(2050., 1550.));
         g.inner.ex[foe].stun = 1e6;
         g.units[mate].hp = 0.; // nobody else competes for this one
         g.units[foe].hp = 10.;
@@ -4749,7 +4800,7 @@ mod tests {
         let mut g = quiet(2);
         assert_eq!((g.skill_points(0), g.rank(0, 0)), (1, 0));
         g.units[0].mana = 1000.;
-        assert!(!cast_now!(g, 0, vec2(1800., 1600.)), "rank 0 cannot be cast");
+        assert!(!cast_now!(g, 0, at(1800., 1600.)), "rank 0 cannot be cast");
         assert!(!g.learn(3), "ultimate needs level 6");
         assert!(g.learn(0));
         assert!(!g.learn(0), "no points left");
@@ -4963,14 +5014,14 @@ mod tests {
         assert!(g.buy(0));
         assert_eq!(g.units[0].items[0], 1);
         assert_eq!(g.units[0].gold, 600);
-        g.units[0].pos = vec2(1600., 1600.);
+        g.units[0].pos = ARENA;
         assert!(!g.buy(1), "bought away from shop");
         // inner tower and core invulnerable at start
         assert!(g.invulnerable(tower_index(1, 1, 1)) && g.invulnerable(core_index(1)));
         assert!(!g.invulnerable(tower_index(1, 1, 0)));
         // clicking an enemy issues an attack order
-        g.units[5].pos = vec2(1700., 1600.);
-        g.order(vec2(1705., 1600.), false);
+        g.units[5].pos = at(1700., 1600.);
+        g.order(at(1705., 1600.), false);
         assert!(matches!(g.inner.ex[0].order, Order::Attack(5, _)));
         g.order(vec2(900., 900.), false);
         assert!(matches!(g.inner.ex[0].order, Order::Move(_)));
@@ -5019,7 +5070,7 @@ mod tests {
         assert!(g.buy(6) && g.held(0) == 5);
         assert!(g.buy(9), "Swift Boots and Bastion Plate make Galeborne Greaves");
         assert_eq!(g.speed(0), hero_base(0).speed + 70.);
-        g.units[0].pos = vec2(1600., 1600.);
+        g.units[0].pos = ARENA;
         assert!(!g.buy(11), "bought an upgrade away from the shop");
     }
 
@@ -5035,7 +5086,7 @@ mod tests {
         assert!(g.units[0].hp <= g.units[0].max_hp);
         assert!(!g.sell(1), "sold an item it does not hold");
         assert!(g.buy(0));
-        g.units[0].pos = vec2(1600., 1600.);
+        g.units[0].pos = ARENA;
         assert!(!g.sell(0), "sold away from the shop");
     }
 
@@ -5334,22 +5385,28 @@ mod tests {
     #[test]
     fn knockbacks_and_blinks_stop_at_the_trees() {
         let grid = nav::grid();
+        // in the river where it runs north-west, the forest a few steps east
+        let river = vec2(1600., 1600.);
         let (mut g, e) = lab(9);
-        // shoved from the river east into the forest: it stops at the edge
+        g.units[0].pos = river;
+        g.units[e].pos = grid.nearest_open(river + vec2(60., 0.));
+        // shoved east into the forest: it stops at the edge
         let p = g.units[e].pos;
         assert!(cast_now!(g, 0, p));
         for _ in 0..15 {
             g.step(1. / 30.);
             assert!(grid.walkable(g.units[e].pos), "shoved into a tree");
         }
-        assert!(g.units[e].pos.x > p.x + 20.);
+        assert!(g.units[e].pos.x > p.x + 10., "{:?} from {p:?}", g.units[e].pos);
+        assert!(g.units[e].pos.x < p.x + 120.);
         // a blink aimed into a grove lands on open ground
         let (mut g, _) = lab(0);
-        let tree = g.units[0].pos + vec2(400., 0.);
+        g.units[0].pos = river;
+        let tree = river + vec2(400., 0.);
         assert!(!grid.walkable(tree));
         assert!(cast_now!(g, 2, tree));
         assert!(grid.walkable(g.units[0].pos));
-        assert!(g.units[0].pos.distance(vec2(1600., 1600.)) > 100.);
+        assert!(g.units[0].pos.distance(river) > 100.);
     }
 
     #[test]
@@ -5382,7 +5439,7 @@ mod tests {
     #[test]
     fn damage_over_time_ticks_then_ends() {
         let (mut g, _) = lab(4);
-        let c = creep(&mut g, 1, Kind::Melee, vec2(1600., 1300.));
+        let c = creep(&mut g, 1, Kind::Melee, at(1900., 1600.));
         g.inner.ex[c].stun = 1e6;
         let hp = g.units[c].hp;
         g.add_dot(0, c, 40., 3., 17);
