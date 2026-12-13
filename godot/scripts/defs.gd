@@ -136,39 +136,6 @@ const ACCENT: Array[Color] = [Color8(150, 214, 120), Color8(235, 195, 124), Colo
 	Color8(214, 160, 92), Color8(190, 130, 230), Color8(255, 140, 70), Color8(170, 220, 110),
 	Color8(230, 90, 70), Color8(140, 230, 150), Color8(240, 190, 90)]
 
-## Ability targeting for the aim indicators (mirrors Game::cast_by in src/sim.rs).
-## shape: "line" (reach, radius = half width), "point" (reach, radius), "self" (radius),
-## "dash" (reach per rank, radius at the landing), "unit" (reach: an enemy near the cursor),
-## "cone" (reach = length, 60 degrees wide). Self-cast abilities fire on key press.
-const SPELL_SHAPES := [
-	[{"shape": "line", "reach": 900.0, "radius": 60.0}, {"shape": "self", "radius": 70.0},
-		{"shape": "dash", "reach": [300.0, 350.0, 400.0, 450.0], "radius": 40.0},
-		{"shape": "point", "reach": 1000.0, "radius": 300.0}],
-	[{"shape": "self", "radius": 270.0}, {"shape": "self", "radius": 70.0},
-		{"shape": "dash", "reach": [450.0, 450.0, 450.0, 450.0], "radius": 170.0},
-		{"shape": "self", "radius": 380.0}],
-	[{"shape": "point", "reach": 800.0, "radius": 150.0}, {"shape": "self", "radius": 500.0},
-		{"shape": "dash", "reach": [400.0, 450.0, 500.0, 550.0], "radius": 40.0},
-		{"shape": "point", "reach": 900.0, "radius": 320.0}],
-	[{"shape": "unit", "reach": 700.0, "radius": 40.0}, {"shape": "self", "radius": 70.0},
-		{"shape": "self", "radius": 300.0}, {"shape": "point", "reach": 800.0, "radius": 400.0}],
-	[{"shape": "unit", "reach": 700.0, "radius": 40.0}, {"shape": "self", "radius": 70.0},
-		{"shape": "self", "radius": 60.0}, {"shape": "unit", "reach": 600.0, "radius": 40.0}],
-	[{"shape": "point", "reach": 900.0, "radius": 220.0}, {"shape": "point", "reach": 700.0, "radius": 250.0},
-		{"shape": "dash", "reach": [400.0, 400.0, 400.0, 400.0], "radius": 90.0},
-		{"shape": "self", "radius": 450.0}],
-	[{"shape": "unit", "reach": 650.0, "radius": 40.0}, {"shape": "self", "radius": 450.0},
-		{"shape": "point", "reach": 400.0, "radius": 70.0}, {"shape": "self", "radius": 600.0}],
-	[{"shape": "self", "radius": 250.0}, {"shape": "self", "radius": 70.0},
-		{"shape": "dash", "reach": [550.0, 550.0, 550.0, 550.0], "radius": 200.0},
-		{"shape": "self", "radius": 80.0}],
-	[{"shape": "unit", "reach": 700.0, "radius": 40.0}, {"shape": "unit", "reach": 600.0, "radius": 40.0},
-		{"shape": "point", "reach": 750.0, "radius": 300.0}, {"shape": "self", "radius": 500.0}],
-	[{"shape": "cone", "reach": 500.0, "radius": 60.0}, {"shape": "point", "reach": 750.0, "radius": 220.0},
-		{"shape": "dash", "reach": [500.0, 500.0, 500.0, 500.0], "radius": 40.0},
-		{"shape": "point", "reach": 2500.0, "radius": 300.0}],
-]
-
 ## Spell colour per hero and slot (VFX and HUD icons).
 const SPELL_COLORS := [
 	[Color8(180, 255, 150), Color8(150, 255, 210), Color8(200, 255, 170), Color8(255, 230, 140)],

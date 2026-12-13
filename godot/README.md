@@ -107,8 +107,22 @@ godot --headless --path godot -s tools/probe.gd                   # regression p
 player casts reach `take_spawned()` at once, only shop rows buy (right-click or
 double-click), hidden enemies can't be picked or seen on the minimap, a unit-target aim
 takes the unit under the cursor, and the default camera shows 650 units all round the
-hero clear of the HUD at 16:9 and 16:10. It prints one `PROBE` line per check and exits
+hero clear of the HUD at 16:9 and 16:10. Round 3 added: spell previews land where the
+cast does (in range, out of range, cancelled; every point, dash and unit-target spell),
+clicks on a creep's chest or bar pick that creep among real overlapping models, the
+structure rules the inspect panel states are the sim's, every tooltip number and
+cooldown equals the sim's, muted or stale announcer lines never play, and overlays take
+clicks before the shop rows under them. It prints one `PROBE` line per check and exits
 non-zero when one fails.
+
+The smoke match also watches the ending: once a core falls, orders stop, the camera eases
+to the core while it collapses (`Battle.FINALE`, 2.2 s), and only then do the results show.
+`--shoot DIR --ending` (passed to Godot directly, as in the windowed-run line above) skips
+to a core's last seconds, watches them live, and shoots only the ending: `ending_0.4`,
+`ending_1.2`, `ending_2.0` and `ending_results`.
+The teamfight shot (`07_teamfight`) follows the player's own hero into a clash and waits
+until at least four of the clash's visible heroes stand clear of the HUD; fogged enemies
+don't count.
 
 Windowed runs stay out of the way. They launch in the background (`open -g`) into a small
 window parked off-screen, the window can't take keyboard focus (a temporary `override.cfg`

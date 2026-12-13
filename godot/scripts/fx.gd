@@ -31,6 +31,9 @@ var _click: Decal
 var _click_t := 9.0
 var _aim_cone: Decal
 var _aim_target: Decal
+## Out of cast range: the path the hero walks before casting, and where it stops.
+var _aim_walk: Decal
+var _aim_stand: Decal
 var _zones := {}           # key -> {node, kind, seen}
 var _missiles := {}        # key -> {node, first, seen}
 
@@ -428,7 +431,9 @@ func setup(w: World, u: UnitLayer) -> void:
 		add_child(d)
 	_aim_cone = decal("cone", Vector2.ONE, Color(1, 1, 1, 0.8))
 	_aim_target = decal("ring", Vector2(1.6, 1.6), Color(1, 1, 1, 0.9))
-	for d in [_aim_cone, _aim_target]:
+	_aim_walk = decal("line", Vector2.ONE, Color(1, 1, 1, 0.6))
+	_aim_stand = decal("ring", Vector2(1.4, 1.4), Color(1, 1, 1, 0.8))
+	for d in [_aim_cone, _aim_target, _aim_walk, _aim_stand]:
 		d.visible = false
 		add_child(d)
 	_click = decal("ring", Vector2(1.2, 1.2), Defs.GOLD)
@@ -1502,71 +1507,95 @@ var _last_lock := -1
 func set_lock(i: int) -> void:
 	_last_lock = i
 
-## Spell aim preview: shape from Defs.SPELL_SHAPES at the cursor.
-func aim(hero_pos: Vector2, cursor: Vector2, shape: Dictionary, rank: int, color: Color, target := -1) -> void:
-	_aim_area.visible = false
-	_aim_line.visible = false
-	_aim_range.visible = false
-	_aim_cone.visible = false
-	_aim_target.visible = false
-	if shape.is_empty():
+## Spell aim preview, drawn from SimBridge.aim_plan (the plan the cast itself follows,
+## see Battle.aim_at): the cast range (or dash reach) round the hero, the area where the
+## spell really lands, the unit a unit-target spell takes, and, out of range, the walk:
+## a pale path to the spot where the hero stops to cast, with the range ring pulsing.
+## `hero_at` is the hero's drawn (interpolated) position; an empty plan hides it all.
+func aim(plan: Dictionary, color: Color, hero_at := Vector3.INF) -> void:
+	for d in [_aim_area, _aim_line, _aim_range, _aim_cone, _aim_target, _aim_walk, _aim_stand]:
+		d.visible = false
+	if plan.is_empty():
 		return
-	var kind: String = shape["shape"]
-	var radius: float = shape["radius"]
-	var reach_v = shape.get("reach", 0.0)
-	var reach: float = reach_v[clampi(rank - 1, 0, 3)] if reach_v is Array else float(reach_v)
-	var hp := world.at(hero_pos.x, hero_pos.y)
+	var kind: String = plan["aim"]
+	var from: Vector2 = plan["from"]
+	var dest: Vector2 = plan["dest"]
+	var radius: float = plan["radius"]
+	var ring: float = plan["range"]
+	var walk: bool = plan["walk"]
+	var hp := hero_at if hero_at != Vector3.INF else world.at(from.x, from.y)
+	var hero2 := Defs.sim_of(hp)
+	var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.01)
+	if ring > 0.0 and kind != "line" and kind != "cone":
+		_aim_range.visible = true
+		_aim_range.global_position = hp
+		_aim_range.size = Vector3(ring * S * 2.0, 8.0, ring * S * 2.0)
+		# out of range the ring pulses pale: the hero will walk before it casts
+		_aim_range.modulate = Color(Defs.LIGHT, 0.4 + 0.4 * pulse) if walk else Color(color, 0.45)
 	match kind:
 		"self":
 			_aim_area.visible = true
 			_aim_area.global_position = hp
-			_aim_area.size = Vector3(radius * S * 2.0, 6.0, radius * S * 2.0)
+			var r := maxf(radius, 70.0)
+			_aim_area.size = Vector3(r * S * 2.0, 6.0, r * S * 2.0)
 			_aim_area.modulate = Color(color, 0.85)
 		"point", "dash":
-			var d := cursor - hero_pos
-			var p := hero_pos + d.limit_length(reach)
-			_aim_range.visible = true
-			_aim_range.global_position = hp
-			_aim_range.size = Vector3(reach * S * 2.0, 8.0, reach * S * 2.0)
-			_aim_range.modulate = Color(color, 0.45)
 			_aim_area.visible = true
-			_aim_area.global_position = world.at(p.x, p.y)
+			_aim_area.global_position = world.at(dest.x, dest.y)
 			var rr := maxf(radius, 60.0)
 			_aim_area.size = Vector3(rr * S * 2.0, 6.0, rr * S * 2.0)
 			_aim_area.modulate = Color(color, 0.9)
+			if kind == "dash":
+				# the dash's own path, hero to landing (clamped to its reach)
+				_path(_aim_walk, hero2, dest, 0.7, Color(color, 0.55))
 		"unit":
-			_aim_range.visible = true
-			_aim_range.global_position = hp
-			_aim_range.size = Vector3(reach * S * 2.0, 8.0, reach * S * 2.0)
-			_aim_range.modulate = Color(color, 0.45)
-			var tv := units.view(target)
+			var tv := units.view(int(plan["target"]))
 			if tv != null:
 				_aim_target.visible = true
 				_aim_target.global_position = tv.global_position
-				var pulse := 1.0 + 0.12 * sin(Time.get_ticks_msec() * 0.012)
-				_aim_target.size = Vector3(2.4 * pulse, 6.0, 2.4 * pulse)
+				var grow := 1.0 + 0.12 * sin(Time.get_ticks_msec() * 0.012)
+				_aim_target.size = Vector3(2.4 * grow, 6.0, 2.4 * grow)
 				_aim_target.modulate = Color(color.lightened(0.3), 1.0)
 			else:
+				var at: Vector2 = plan["at"]
 				_aim_area.visible = true
-				_aim_area.global_position = world.at(cursor.x, cursor.y)
+				_aim_area.global_position = world.at(at.x, at.y)
 				_aim_area.size = Vector3(1.4, 6.0, 1.4)
 				_aim_area.modulate = Color(0.8, 0.8, 0.8, 0.6)
 		"cone":
-			var dir2 := (cursor - hero_pos).normalized()
+			var dir2 := (dest - from).normalized()
 			if dir2 == Vector2.ZERO:
 				dir2 = Vector2.UP
 			_aim_cone.visible = true
 			_aim_cone.global_position = hp
-			_aim_cone.size = Vector3(reach * S * 2.0, 8.0, reach * S * 2.0)
+			_aim_cone.size = Vector3(ring * S * 2.0, 8.0, ring * S * 2.0)
 			_aim_cone.global_rotation = Vector3(0, atan2(dir2.x, dir2.y), 0)
 			_aim_cone.modulate = Color(color, 0.9)
 		"line":
-			var dir := (cursor - hero_pos).normalized()
+			var dir := (dest - from).normalized()
 			if dir == Vector2.ZERO:
 				dir = Vector2.UP
-			var mid := hero_pos + dir * reach * 0.5
+			var mid := hero2 + dir * ring * 0.5
 			_aim_line.visible = true
 			_aim_line.global_position = world.at(mid.x, mid.y)
-			_aim_line.size = Vector3(radius * S * 2.0, 8.0, reach * S)
+			_aim_line.size = Vector3(radius * S * 2.0, 8.0, ring * S)
 			_aim_line.global_rotation = Vector3(0, atan2(dir.x, dir.y), 0)
 			_aim_line.modulate = Color(color, 0.9)
+	if walk:
+		var stand: Vector2 = plan["stand"]
+		_path(_aim_walk, hero2, stand, 0.45, Color(Defs.LIGHT, 0.45 + 0.25 * pulse))
+		_aim_stand.visible = true
+		_aim_stand.global_position = world.at(stand.x, stand.y)
+		_aim_stand.modulate = Color(Defs.LIGHT, 0.9)
+
+## Lay line decal `d` flat from sim point `a` to `b`, `width_m` metres wide.
+func _path(d: Decal, a: Vector2, b: Vector2, width_m: float, col: Color) -> void:
+	var v := b - a
+	if v.length() < 4.0:
+		return
+	var mid := (a + b) * 0.5
+	d.visible = true
+	d.global_position = world.at(mid.x, mid.y)
+	d.size = Vector3(width_m, 8.0, v.length() * S)
+	d.global_rotation = Vector3(0, atan2(v.x, v.y), 0)
+	d.modulate = col

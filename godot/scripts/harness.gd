@@ -24,7 +24,10 @@ func run(m: Node, a: Dictionary) -> void:
 	else:
 		dir = String(a["shoot"])
 		DirAccess.make_dir_recursive_absolute(dir)
-		await _shoot()
+		if a.has("ending"):
+			await _shoot_ending()
+		else:
+			await _shoot()
 	get_tree().quit(code)
 
 # ------------------------------------------------------------------ helpers
@@ -101,18 +104,19 @@ func _hotspot(b: Battle, radius := 800.0) -> Vector2:
 
 var fight_size := 6
 
-func _heroes_fighting(b: Battle) -> Array:
-	# hero indexes in a clash with at least two heroes per side within 1300 units and
-	# `fight_size` heroes in all
+## Hero indexes in a clash the player can see: at least two visible heroes per side
+## within 1300 units and `fight_size` in all. Fogged or invisible enemies (F_HIDDEN)
+## aren't drawn, so they don't count. `around` >= 0 wants the clash around that hero.
+func _heroes_fighting(b: Battle, around := -1) -> Array:
 	for i in 10:
-		if not _alive(b, i):
+		if not _seen(b, i) or (around >= 0 and i != around):
 			continue
 		var p := _pos(b, i)
 		var group := [i]
 		var sides := [0, 0]
 		sides[int(b.cur[i * Defs.U_STRIDE + Defs.U_TEAM])] += 1
 		for j in 10:
-			if j == i or not _alive(b, j):
+			if j == i or not _seen(b, j):
 				continue
 			if _pos(b, j).distance_to(p) < 1300.0:
 				group.append(j)
@@ -120,6 +124,34 @@ func _heroes_fighting(b: Battle) -> Array:
 		if sides[0] >= 2 and sides[1] >= 2 and group.size() >= fight_size:
 			return group
 	return []
+
+## Unit `i` is alive and drawn for the player (not fogged or invisible).
+func _seen(b: Battle, i: int) -> bool:
+	return _alive(b, i) and int(b.cur[i * Defs.U_STRIDE + Defs.U_FLAGS]) & Defs.F_HIDDEN == 0
+
+## Unit `i`'s view, feet to head, projects inside the viewport and clear of everything
+## the HUD covers in play (Hud.covered_rects: top bar, tallies, minimap, console).
+func _in_clear_view(b: Battle, i: int) -> bool:
+	var v := b.units.view(i)
+	if v == null or not v.visible:
+		return false
+	var vp := get_viewport().get_visible_rect().size
+	var inner := Rect2(Vector2(12, 12), vp - Vector2(24, 24))
+	var feet := v.global_position
+	for p in [feet, feet + Vector3(0, v.height, 0)]:
+		if b.rig.cam.is_position_behind(p):
+			return false
+		var sp := b.rig.cam.unproject_position(p)
+		if not inner.has_point(sp):
+			return false
+		for r in Hud.covered_rects(vp):
+			if r.has_point(sp):
+				return false
+	return true
+
+## The heroes of `group` the player sees inside the clear part of the screen.
+func _framed(b: Battle, group: Array) -> Array:
+	return group.filter(func(i): return _seen(b, i) and _in_clear_view(b, i))
 
 func _tower_on_hero(b: Battle) -> int:
 	var n := b.cur.size() / Defs.U_STRIDE
@@ -230,13 +262,45 @@ func _shoot() -> void:
 		await _wait(0.9)
 		await _snap("06_tower_dive")
 		b.select(-1)
-	# teamfight: hold out for six heroes, settle for four late in the game
+	# teamfight, as the player plays it: a clash around the player's own hero with the
+	# camera following that hero, shot once at least four of the clash's visible heroes
+	# stand where the HUD leaves the screen clear. Hold out for six heroes, settle for
+	# four; with no clash around the player by 25:00, frame any clash instead.
 	fight_size = 6
-	var found := _until(b, func(bb): return not _heroes_fighting(bb).is_empty(), 1100.0, 10)
+	var found := _until(b, func(bb): return not _heroes_fighting(bb, 0).is_empty(), 1100.0, 10)
 	if not found:
 		fight_size = 4
-		found = _until(b, func(bb): return not _heroes_fighting(bb).is_empty(), 1500.0, 10)
+		found = _until(b, func(bb): return not _heroes_fighting(bb, 0).is_empty(), 1500.0, 10)
 	if found:
+		b.rig.zoom = 1.1
+		b.rig.zoom_goal = 1.1
+		b.rig.follow = true
+		# let the views catch up with the skipped time, then wait for a clean frame
+		await _wait(1.0)
+		var best: Array = []
+		var clash: Array = []
+		for k in 24:
+			clash = _heroes_fighting(b, 0)
+			if clash.is_empty():
+				clash = _heroes_fighting(b)
+			var framed := _framed(b, clash)
+			if framed.size() > best.size():
+				best = framed
+			if framed.size() >= mini(4, clash.size()) and not clash.is_empty():
+				best = framed
+				break
+			await _wait(0.25)
+		for i in best:
+			if int(b.cur[i * Defs.U_STRIDE + Defs.U_TEAM]) != int(b.cur[Defs.U_TEAM]):
+				b.select(i)
+				break
+		await _wait(0.1)
+		await _snap("07_teamfight")
+		print("shoot teamfight: following the player's hero (follow %s), %d of %d visible clash heroes in the clear view at %s" % [
+			b.rig.follow, _framed(b, clash).size(), clash.size(), Defs.clock(b.bridge.time())])
+		b.select(-1)
+		b.rig.follow = false
+	elif _until(b, func(bb): return not _heroes_fighting(bb).is_empty(), 1500.0, 10):
 		var g := _heroes_fighting(b)
 		var c := Vector2.ZERO
 		for i in g:
@@ -257,6 +321,8 @@ func _shoot() -> void:
 				break
 		await _wait(0.1)
 		await _snap("07_teamfight")
+		print("shoot teamfight: no clash around the player; framed %d of %d visible clash heroes" % [
+			_framed(b, _heroes_fighting(b)).size(), _heroes_fighting(b).size()])
 		b.select(-1)
 	# assault on a base: a core under attack
 	var core_hit := func(bb: Battle) -> bool:
@@ -277,9 +343,43 @@ func _shoot() -> void:
 		await _snap("08_base_assault")
 	_until(b, func(bb): return bb.bridge.winner() >= 0, 4000.0, 60)
 	b.cur = b.bridge.units()
-	await _wait(2.0)
-	await _snap("09_end")
+	# the ending: the camera on the fallen core as it collapses, then the results
+	while b.finale_t < 1.4:
+		await get_tree().process_frame
+	await _snap("09_finale")
+	await _wait(Battle.FINALE + 0.8)
+	await _snap("11_end")
 	print("shoot done: winner=", b.bridge.winner(), " time=", Defs.clock(b.bridge.time()))
+
+## --shoot DIR --ending: an autopilot match played to its end at once, then the ending as
+## the player sees it: the fallen core 0.4, 1.2 and 2.0 s into the finale, and the results.
+func _shoot_ending() -> void:
+	var b: Battle = await _new(int(args.get("hero", "0")), int(args.get("seed", "7")))
+	# skip to a core near death, watch its last seconds live, as the main shoot does
+	var low := func(bb: Battle) -> int:
+		var n := bb.cur.size() / Defs.U_STRIDE
+		for i in range(10, n):
+			var o := i * Defs.U_STRIDE
+			if int(bb.cur[o + Defs.U_KIND]) == Defs.K_CORE and bb.cur[o + Defs.U_HP] > 0.0 and bb.cur[o + Defs.U_HP] < bb.cur[o + Defs.U_MHP] * 0.25:
+				return i
+		return -1
+	if _until(b, func(bb): return low.call(bb) >= 0, 4000.0, 30):
+		_look(b, _pos(b, low.call(b)), 1.0)
+		var t0 := Time.get_ticks_msec()
+		while b.bridge.winner() < 0 and Time.get_ticks_msec() - t0 < 60000:
+			await get_tree().process_frame
+	_until(b, func(bb): return bb.bridge.winner() >= 0, 4000.0, 60)
+	for t in [0.4, 1.2, 2.0]:
+		while b.finale_t < t:
+			await get_tree().process_frame
+		await _snap("ending_%.1f" % t)
+	while not b.ended:
+		await get_tree().process_frame
+	await _wait(0.8)
+	await _snap("ending_results")
+	print("shoot ending: winner=%d at %s, camera %.0f units from the fallen core" % [
+		b.bridge.winner(), Defs.clock(b.bridge.time()),
+		b.rig.focus.distance_to(CameraRig.follow_point(Vector2(b.cur[b.finale_core * Defs.U_STRIDE + Defs.U_X], b.cur[b.finale_core * Defs.U_STRIDE + Defs.U_Y]), b.rig.zoom))])
 
 # ------------------------------------------------------------------ fps
 
@@ -911,9 +1011,46 @@ func _smoke() -> int:
 				b.rig.follow = true
 	await _frames(3)
 	var w := b.bridge.winner()
+	var end_ok := await _smoke_ending(b) if w >= 0 else false
 	print("SMOKE %s winner=%d time=%s score=%s frames=%d views=%d wall=%.1fs" % [
-		"OK" if w >= 0 else "FAIL", w, Defs.clock(b.bridge.time()), b.bridge.score(), frames,
+		"OK" if w >= 0 and end_ok else "FAIL", w, Defs.clock(b.bridge.time()), b.bridge.score(), frames,
 		b.units.views.size(), (Time.get_ticks_msec() - t0) / 1000.0])
 	print("SMOKE sync: attack release mean %.3f s over %d; cast release mean %.3f s, max %.3f s over %d wound-up casts" % [
 		b.sync_err_sum / maxf(b.sync_err_n, 1), b.sync_err_n, b.cast_err_sum / maxf(b.cast_err_n, 1), b.cast_err_max, b.cast_err_n])
-	return 0 if w >= 0 else 1
+	return 0 if w >= 0 and end_ok else 1
+
+## The ending, watched frame by frame once a core has fallen: player input is off, the
+## camera closes on the fallen core while its collapse plays (its view keeps animating),
+## the results wait out Battle.FINALE, then input comes back for the results panel.
+func _smoke_ending(b: Battle) -> bool:
+	var core := b.finale_core
+	if core < 0:
+		print("SMOKE ending: no fallen core found")
+		return false
+	var cb := core * Defs.U_STRIDE
+	var want := CameraRig.follow_point(Vector2(b.cur[cb + Defs.U_X], b.cur[cb + Defs.U_Y]), b.rig.zoom)
+	var d0 := b.rig.focus.distance_to(want)
+	var early := false
+	var input_on := false
+	var t := Time.get_ticks_msec()
+	while not b.ended and Time.get_ticks_msec() - t < 8000:
+		early = early or b.hud._end != 0
+		input_on = input_on or b.input_enabled
+		await get_tree().process_frame
+	var waited := (Time.get_ticks_msec() - t) / 1000.0
+	# the rig keeps its focus off the map edge: a corner core is reached as near as that allows
+	var at := b.rig.focus
+	b.rig.focus = want
+	b.rig._clamp()
+	var reach := b.rig.focus
+	b.rig.focus = at
+	var d1 := at.distance_to(reach)
+	var v := b.units.view(core)
+	var dying := v.dying if v else 0.0
+	await _frames(2)
+	var ok := b.ended and b.hud._end != 0 and not early and not input_on and b.input_enabled \
+		and d1 < 60.0 and dying > Battle.FINALE * 0.6
+	print("SMOKE ending %s: %s core fell; orders off through the finale (%s), camera %.0f -> %.0f units from it (%.0f short of the core where the map edge stops it), collapse played %.1f s, results after %.1f s more (shown early %s)" % [
+		"OK" if ok else "FAIL", Defs.TEAM_NAME[1 - b.bridge.winner()], not input_on, d0, d1,
+		reach.distance_to(want), dying, waited, early])
+	return ok

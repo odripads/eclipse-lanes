@@ -18,6 +18,27 @@ extends SceneTree
 ##   canopy  a tree whose canopy hides part of a hero (the player, or an enemy hero up
 ##           the screen or off to the side) from the default camera fades, including trees
 ##           2-3.5 m south of the hero; trees north of an enemy hero don't
+##   preview (round 3) every point, dash and unit-target ability, in range, out of range and
+##           cancelled: the aim preview (SimBridge.aim_plan, drawn by Fx.aim) shows where
+##           the cast lands, which unit it takes and whether the hero walks first; a
+##           cancelled cast spends nothing and lands nowhere
+##   picks   (round 3) a 10-minute match with the client's real unit views: a click on the
+##           chest or the health bar of an enemy creep, a deniable ally or an enemy hero in
+##           attack reach picks that unit (never the other team), and the attack order
+##           names it by sim id
+##   core    (round 3) the structure rules the inspect panel states are the sim's: an inner
+##           tower is protected until its lane's outer tower falls, and a core until both
+##           towers of any one lane fall (all three outer towers down leaves it protected);
+##           the fall that exposes a core brings the Core Exposed banner and announcer line
+##   numbers (round 3) every ability's tooltip, at every rank with ability power and
+##           cooldown items: its numbers are the sim's (SimBridge.ability data with the
+##           hero's AP and attack damage now) and its cooldown is the one a cast leaves;
+##           the console's DMG is the damage a basic attack deals now (buffs included)
+##   audio   (round 3) a line announced while muted is dropped (unmuting plays nothing),
+##           and a scene change (to the menu, or a new match) drops the queued lines
+##   overlay (round 3) with the real HUD drawn, a click inside the death recap or the
+##           scoreboard never reaches a shop row under it (no gold spent); the recap moves
+##           clear of the shop panels while the shop is open
 
 var fails := 0
 
@@ -30,6 +51,15 @@ func _check(name: String, ok: bool, detail: String) -> void:
 		fails += 1
 
 func _run() -> void:
+	# PROBE_ONLY=_aim_truth,_deny_picks runs just those sections
+	var only := OS.get_environment("PROBE_ONLY")
+	if only != "":
+		for section in only.split(","):
+			await call(section.strip_edges())
+		_freeze()
+		print("PROBE done: %d failed" % fails)
+		quit(1 if fails > 0 else 0)
+		return
 	_casts()
 	_shop()
 	_hidden_pick()
@@ -38,10 +68,23 @@ func _run() -> void:
 	_boundary()
 	_select()
 	_canopy()
+	_aim_truth()
+	_deny_picks()
+	_core_rule()
+	_numbers()
+	await _audio()
+	await _overlay_priority()
+	_freeze()
 	print("PROBE done: %d failed" % fails)
 	quit(1 if fails > 0 else 0)
 
 # ------------------------------------------------------------------ 1: player casts
+
+## Sections leave their nodes in the tree and don't run frames; before frames run (a
+## section that awaits them, or quitting) stop those nodes' own loops.
+func _freeze() -> void:
+	for n in root.get_children():
+		n.process_mode = Node.PROCESS_MODE_DISABLED
 
 func _casts() -> void:
 	# the critic's trials: [hero, slot], cast at a point in front of the Dawn base.
@@ -586,3 +629,739 @@ func _canopy() -> void:
 		fade.covering(Vector3(fade.cx[id], fade.cy[id] - 2.0, fade.cz[id] - 2.5), chest, Vector3(fade.cx[id], 30, fade.cz[id] + 20), false, {})
 	print("PROBE canopy info  covering() %.1f us a unit (headless, 200 calls); %d checks run" % [(Time.get_ticks_usec() - us) / 200.0, calls])
 	world.free()
+
+# ------------------------------------------------------------------ round 3: aim = cast
+
+## A World with only its height field (enough for Fx and the camera's ground ray).
+func _light_world() -> World:
+	var w := World.new()
+	w.mg = MapGen.new()
+	w.mg.build(320, 1024)
+	return w
+
+## The first effect a cast of hero `h`'s `slot` by the player spawns in `batch`
+## (take_spawned rows tagged with the caster), else an empty array.
+static func _own_effect(batch: PackedFloat32Array, h: int, slot: int) -> PackedFloat32Array:
+	for k in range(0, batch.size(), Defs.E_STRIDE):
+		if int(batch[k + 11]) == 0 and int(batch[k + 9]) == h and int(batch[k + 10]) == slot:
+			return batch.slice(k, k + Defs.E_STRIDE)
+	return PackedFloat32Array()
+
+## Dashes start on open ground in the Dawn half of the mid lane (from the fountain they
+## would land on the Dawn core, which then shoves the hero out): a zero-length aim of
+## dash `slot` gives the nearest open ground (the plan's dest).
+static func _open_start(g: SimBridge, slot: int) -> void:
+	var s0 := Vector2(1900, 2900)
+	g.test_place(0, s0.x, s0.y)
+	var open: Vector2 = g.aim_plan(slot, s0.x, s0.y)["dest"]
+	g.test_place(0, open.x, open.y)
+
+## Round 3, P0 1. For every point, dash and unit-target ability at full rank, aimed from
+## the Dawn fountain toward the map centre: in range, out of range, and cancelled.
+##   point  the preview's spot (plan dest, and Fx's drawn area) is where the spell lands,
+##          also from 400 beyond the cast range, where the plan says the hero walks first
+##   dash   lands on the plan's end (clamped to its reach), the hero there too
+##   unit   the plan's target (an enemy hero, a second one 230 units off) is the one hit,
+##          in range and from 350 beyond it, where the plan says the hero walks first
+##   cancel a new order while walking (point, unit) or during the cast point (dash) spends
+##          no mana or cooldown and nothing lands
+func _aim_truth() -> void:
+	var world := _light_world()
+	root.add_child(world)
+	var layer := UnitLayer.new()
+	layer.world = world
+	root.add_child(layer)
+	var fx := Fx.new()
+	root.add_child(fx)
+	fx.setup(world, layer)
+	var dir := Vector2(1, -1).normalized()
+	var cases := {"point": [0, 0], "dash": [0, 0], "unit": [0, 0], "cancel": [0, 0]}
+	var fails_by := {"point": [], "dash": [], "unit": [], "cancel": []}
+	for h in 10:
+		for slot in 4:
+			var ab: Dictionary = SimBridge.ability(h, slot)
+			var kind: String = ab["aim"]
+			if kind != "point" and kind != "dash" and kind != "unit":
+				continue
+			var name: String = SimBridge.spells(h)[slot][0]
+			var reach: float = float(ab["range"]) if kind != "dash" else float((ab["reach"] as PackedFloat32Array)[3])
+			for far in [false, true]:
+				var g := SimBridge.new()
+				g.new_match(h, false, 7)
+				g.test_quiet()
+				g.test_ready(slot, 4)
+				if kind == "dash":
+					_open_start(g, slot)
+				var u := g.units()
+				var me := Vector2(u[Defs.U_X], u[Defs.U_Y])
+				var d := reach * 0.6 if not far else reach + (350.0 if kind == "unit" else 400.0)
+				var aim := me + dir * d
+				if kind == "unit":
+					g.test_place(5, aim.x, aim.y)
+					var side := aim + dir.orthogonal() * 230.0
+					g.test_place(6, side.x, side.y)
+				var plan: Dictionary = g.aim_plan(slot, aim.x, aim.y)
+				fx.aim(plan, Color.WHITE)
+				var drawn := Defs.sim_of(fx._aim_area.global_position)
+				var mana0 := float(g.hero_state(0)["mana"])
+				var ok := g.cast(slot, aim.x, aim.y)
+				var got := _own_effect(g.take_spawned(), h, slot)
+				var hit := -1
+				for t in 240:
+					if not got.is_empty() and (kind != "unit" or hit >= 0):
+						break
+					g.tick()
+					var cues := g.take_cues()
+					var batch := g.take_spawned()
+					var e := _own_effect(batch, h, slot)
+					if got.is_empty():
+						got = e
+					if kind == "unit" and hit < 0:
+						# where the spell struck: a missile's impact cue, else its effect;
+						# the unit it struck is the one of the two standing there
+						var spots: Array[Vector2] = []
+						for k in range(0, cues.size(), Defs.C_STRIDE):
+							if int(cues[k]) == Defs.Cue.SPELL_IMPACT and int(cues[k + 4]) == 0 and int(cues[k + 5]) == slot:
+								spots.append(Vector2(cues[k + 2], cues[k + 3]))
+						var missile := slot == 0 and (h == 3 or h == 8)  # Boulder Toss, Soul Drain
+						if not missile:
+							for k in range(0, batch.size(), Defs.E_STRIDE):
+								if int(batch[k + 11]) == 0 and int(batch[k + 10]) == slot:
+									spots.append(Vector2(batch[k + 4], batch[k + 5]))
+						if not spots.is_empty():
+							var nu := g.units()
+							var p5 := Vector2(nu[5 * Defs.U_STRIDE + Defs.U_X], nu[5 * Defs.U_STRIDE + Defs.U_Y])
+							var p6 := Vector2(nu[6 * Defs.U_STRIDE + Defs.U_X], nu[6 * Defs.U_STRIDE + Defs.U_Y])
+							var d5 := 1e9
+							var d6 := 1e9
+							for q in spots:
+								d5 = minf(d5, q.distance_to(p5))
+								d6 = minf(d6, q.distance_to(p6))
+							hit = 5 if d5 < d6 else 6
+				var line := ""
+				var good := ok
+				match kind:
+					"point", "dash":
+						var dest: Vector2 = plan["dest"]
+						var landed := Vector2(got[4], got[5]) if not got.is_empty() else Vector2(-1, -1)
+						var want_walk: bool = far and kind == "point"
+						good = good and landed.distance_to(dest) < 1.0 and drawn.distance_to(dest) < 1.0 \
+							and bool(plan["walk"]) == want_walk and bool(plan["ready"])
+						if kind == "dash":
+							var nu := g.units()
+							var at := Vector2(nu[Defs.U_X], nu[Defs.U_Y])
+							good = good and at.distance_to(dest) < 1.0 and me.distance_to(dest) <= reach + 1.0
+						elif not far:
+							good = good and dest.distance_to(aim) < 1.0
+						var nu2 := g.units()
+						line = "%s %s: aimed %.0f away, preview %.0f (walk %s, ready %s), drawn %.0f, landed %.0f, off by %.1f, hero %.1f from it" % [
+							name, "out of range" if far else "in range", d, me.distance_to(dest), plan["walk"], plan["ready"],
+							me.distance_to(drawn), me.distance_to(landed), landed.distance_to(dest),
+							Vector2(nu2[Defs.U_X], nu2[Defs.U_Y]).distance_to(dest)]
+					"unit":
+						good = good and int(plan["target"]) == 5 and hit == 5 and bool(plan["walk"]) == far
+						line = "%s %s: aimed %.0f away, preview target %d (walk %s), hit %d" % [
+							name, "out of range" if far else "in range", d, int(plan["target"]), plan["walk"], hit]
+				cases[kind][0] += 1
+				if good:
+					cases[kind][1] += 1
+				else:
+					fails_by[kind].append(line)
+				if far:
+					print("PROBE preview info  " + line)
+				# cancelled: the same aim again, then a new order before it lands
+				g.new_match(h, false, 7)
+				g.test_quiet()
+				g.test_ready(slot, 4)
+				if kind == "dash":
+					_open_start(g, slot)
+				if kind == "unit":
+					g.test_place(5, aim.x, aim.y)
+				mana0 = float(g.hero_state(0)["mana"])
+				var started := g.cast(slot, aim.x, aim.y)
+				g.take_spawned()
+				if kind == "dash":
+					g.stop()
+				else:
+					# out of range: cancel the walk; in range: cancel the cast point at once
+					for t in (8 if far else 0):
+						g.tick()
+					g.take_spawned()
+					var away := me - dir * 200.0
+					g.order(away.x, away.y, false)
+				var leaked := 0
+				for t in 120:
+					g.tick()
+					g.take_cues()
+					if not _own_effect(g.take_spawned(), h, slot).is_empty():
+						leaked += 1
+				var st: Dictionary = g.hero_state(0)
+				var cd: PackedFloat32Array = st["cd"]
+				var spent := float(st["mana"]) < mana0 - 0.5 or cd[slot] > 0.0
+				cases["cancel"][0] += 1
+				if started and leaked == 0 and not spent:
+					cases["cancel"][1] += 1
+				elif fails_by["cancel"].size() < 4:
+					fails_by["cancel"].append("%s %s: started %s, effects %d, spent %s" % [name, "far" if far else "near", started, leaked, spent])
+	for kind: String in ["point", "dash", "unit"]:
+		_check("preview", cases[kind][0] > 0 and cases[kind][0] == cases[kind][1],
+			"%s abilities, in and out of range: preview matched the cast in %d of %d %s" % [
+				kind, cases[kind][1], cases[kind][0], fails_by[kind]])
+	_check("preview", cases["cancel"][0] > 0 and cases["cancel"][0] == cases["cancel"][1],
+		"cancelled casts (a new order while walking, stop in the cast point): %d of %d spent nothing and landed nowhere %s" % [
+			cases["cancel"][1], cases["cancel"][0], fails_by["cancel"]])
+	_aim_battle(world, fx, layer)
+	fx.free()
+	layer.free()
+	world.free()
+
+## The same rule through the client's input path: Aethra's Frost Lance armed, a
+## right-click cancels it (nothing cast); armed again and released on a ground point 1150
+## units away, it lands where Battle.aim_at's preview said.
+func _aim_battle(world: World, fx: Fx, layer: UnitLayer) -> void:
+	var view := SubViewport.new()
+	view.size = Vector2i(1920, 1080)
+	root.add_child(view)
+	var cam := Camera3D.new()
+	view.add_child(cam)
+	cam.current = true
+	cam.fov = CameraRig.FOV
+	var b := Battle.new()
+	b.set_process(false)
+	b.set_process_unhandled_input(false)
+	b.bridge.new_match(2, false, 7)
+	b.bridge.test_quiet()
+	b.bridge.test_ready(0, 4)
+	b.cur = b.bridge.units()
+	b.stats = b.bridge.hero_state(0)
+	b.spells = SimBridge.spells(2)
+	var rig := CameraRig.new()
+	rig.cam = cam
+	rig.world = world
+	b.rig = rig
+	b.units = layer
+	b.fx = fx
+	b.world = world
+	var hud := Hud.new()
+	hud.set_process(false)
+	hud.battle = b
+	hud.root = Control.new()
+	hud.add_child(hud.root)
+	b.hud = hud
+	b.add_child(hud)
+	root.add_child(b)
+	var me := Vector2(b.cur[Defs.U_X], b.cur[Defs.U_Y])
+	var target := me + Vector2(1, -1).normalized() * 1150.0
+	cam.global_transform = CameraRig.view_at(world.at(target.x, target.y), 1.0)
+	var screen := cam.unproject_position(world.at(target.x, target.y))
+	var click := func(button: int) -> void:
+		var e := InputEventMouseButton.new()
+		e.button_index = button
+		e.pressed = true
+		e.position = screen
+		e.global_position = screen
+		b._unhandled_input(e)
+	b.begin_aim(0)
+	click.call(MOUSE_BUTTON_RIGHT)
+	for t in 60:
+		b.bridge.tick()
+	var cd: PackedFloat32Array = b.bridge.hero_state(0)["cd"]
+	_check("preview", b.aim_slot == -1 and cd[0] == 0.0 and b.bridge.take_spawned().is_empty(),
+		"Battle: Frost Lance armed, right-click cancels: aim %d, cooldown %.1f" % [b.aim_slot, cd[0]])
+	b.begin_aim(0)
+	var plan := b.aim_at(0, screen)
+	click.call(MOUSE_BUTTON_LEFT)
+	var landed := Vector2(-1, -1)
+	for t in 240:
+		b.bridge.tick()
+		var e := _own_effect(b.bridge.take_spawned(), 2, 0)
+		if not e.is_empty():
+			landed = Vector2(e[4], e[5])
+			break
+	var dest: Vector2 = plan["dest"]
+	_check("preview", bool(plan["walk"]) and dest.distance_to(target) < 6.0 and landed.distance_to(dest) < 1.0,
+		"Battle: Frost Lance released on a spot %.0f away (range 800): preview %.0f away, walks %s, landed %.1f from it" % [
+			me.distance_to(target), me.distance_to(dest), plan["walk"], landed.distance_to(dest)])
+	b.free()
+	view.free()
+
+# ------------------------------------------------------------------ round 3: deny picks
+
+## Round 3, P0 2, the critic's sample: Morwen (seed 7) on autopilot for 10 minutes, read
+## twice a second with the camera following her. Every creep, deniable ally and enemy
+## hero in her attack reach gets the client's real view (UnitLayer.update: pooled, dressed
+## models and their heights), and a click on its projected chest, and on the centre of the
+## health bar the overlay draws above it, must pick that unit. Before round 3, 104 of 426
+## chest clicks on deniable allies picked the other team. The first 20 deny picks are
+## then ordered (SimBridge.attack_unit, as a right click) and must become the hero's target.
+func _deny_picks() -> void:
+	var world := _light_world()
+	root.add_child(world)
+	var vp := SubViewport.new()
+	vp.size = Vector2i(1920, 1080)
+	root.add_child(vp)
+	var cam := Camera3D.new()
+	vp.add_child(cam)
+	cam.current = true
+	cam.fov = CameraRig.FOV
+	var layer := UnitLayer.new()
+	layer.world = world
+	vp.add_child(layer)
+	layer.prewarm()
+	var g := SimBridge.new()
+	g.new_match(8, false, 7)
+	g.set_autopilot(true)
+	var st := Defs.U_STRIDE
+	var names := ["enemy creeps", "deniable allies", "enemy heroes"]
+	var tried := [0, 0, 0]
+	var wrong := [[0, 0], [0, 0], [0, 0]]       # chest, bar: picked another unit
+	var wrong_team := [[0, 0], [0, 0], [0, 0]]  # ... of the other team
+	var examples: Array = []
+	var orders := 0
+	var orders_ok := 0
+	var prev := g.units()
+	for frame in 1200:
+		g.fast_forward(15)
+		var u := g.units()
+		if u[Defs.U_HP] <= 0.0:
+			prev = u
+			continue
+		layer.cast_phases = g.cast_phases()
+		layer.update(u, u, 1.0, 0.0)
+		prev = u
+		var me := Vector2(u[Defs.U_X], u[Defs.U_Y])
+		var focus := CameraRig.follow_point(me, 1.0)
+		cam.global_transform = CameraRig.view_at(world.at(focus.x, focus.y), 1.0)
+		var n := u.size() / st
+		# the bars the overlay would draw this frame (creeps, summons, structures)
+		var bars := {}
+		for i in range(10, n):
+			var v := layer.view(i)
+			if v == null or not v.alive or int(u[i * st + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0:
+				continue
+			if cam.is_position_behind(v.head()):
+				continue
+			var hp := cam.unproject_position(v.head())
+			var w := Overlay.CREEP_W
+			var hh := Overlay.CREEP_H
+			if v.kind == Defs.K_TOWER:
+				w = 112.0
+				hh = 8.0
+			elif v.kind == Defs.K_CORE:
+				w = 150.0
+				hh = 10.0
+			elif int(u[i * st + Defs.U_FLAGS]) & Defs.F_SUMMON != 0:
+				w = 46.0
+				hh = 5.0
+			bars[i] = Rect2(roundf(hp.x - w * 0.5), roundf(hp.y - hh), roundf(w), hh)
+		for i in range(1, n):
+			var b := i * st
+			var v := layer.view(i)
+			if v == null or not v.alive or int(u[b + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0:
+				continue
+			var kind := int(u[b + Defs.U_KIND])
+			if kind >= Defs.K_TOWER or u[b + Defs.U_OWNER] >= 0:
+				continue
+			var p := Vector2(u[b + Defs.U_X], u[b + Defs.U_Y])
+			if me.distance_to(p) > u[Defs.U_RANGE] + u[b + Defs.U_RAD] + u[Defs.U_RAD] * 0.5:
+				continue
+			var team := int(u[b + Defs.U_TEAM])
+			var j := 0
+			if team == 0:
+				if int(u[b + Defs.U_FLAGS]) & Defs.F_DENY == 0:
+					continue
+				j = 1
+			elif kind == Defs.K_HERO:
+				j = 2
+			tried[j] += 1
+			var clicks := [cam.unproject_position(v.chest())]
+			clicks.append((bars[i] as Rect2).get_center() if bars.has(i) else Vector2(-1, -1))
+			for c in 2:
+				if clicks[c].x < 0.0:
+					continue
+				var pick := layer.pick(cam, clicks[c], u, 0, bars)
+				if pick != i:
+					wrong[j][c] += 1
+					if pick >= 0 and int(u[pick * st + Defs.U_TEAM]) != team:
+						wrong_team[j][c] += 1
+						if examples.size() < 4:
+							examples.append("%s: %s click on %d picked %d" % [Defs.clock(g.time()), ["chest", "bar"][c], i, pick])
+			if j == 1 and orders < 20:
+				var pick := layer.pick(cam, clicks[0], u, 0, bars)
+				if pick > 0:
+					orders += 1
+					g.set_autopilot(false)
+					var res := g.attack_unit(pick, int(u[pick * st + Defs.U_ID]))
+					g.tick()
+					var tgt := int(g.units()[Defs.U_TGT])
+					g.set_autopilot(true)
+					if res == 0 and tgt == pick:
+						orders_ok += 1
+					elif examples.size() < 6:
+						examples.append("%s: attack order on deniable %d gave %d, target %d" % [Defs.clock(g.time()), pick, res, tgt])
+	for j in 3:
+		print("PROBE picks info  %s in reach: %d; chest clicks wrong unit %d (other team %d), bar clicks wrong unit %d (other team %d)" % [
+			names[j], tried[j], wrong[j][0], wrong_team[j][0], wrong[j][1], wrong_team[j][1]])
+	_check("picks", tried[1] > 100 and wrong_team[1][0] == 0 and wrong_team[1][1] == 0 and wrong[1][1] == 0,
+		"deniable allies: %d sampled, chest clicks picked the other team %d times (was 104 of 426), bar clicks missed %d %s" % [
+			tried[1], wrong_team[1][0], wrong[1][1], examples])
+	_check("picks", wrong_team[0][0] + wrong_team[2][0] == 0 and wrong[0][1] + wrong[2][1] == 0,
+		"enemy creeps and heroes: chest clicks picked the other team %d times, bar clicks missed %d (of %d)" % [
+			wrong_team[0][0] + wrong_team[2][0], wrong[0][1] + wrong[2][1], tried[0] + tried[2]])
+	_check("picks", orders > 0 and orders_ok == orders,
+		"right-click on a deniable ally's chest attacks it by id: %d of %d became the hero's target" % [orders_ok, orders])
+	layer.free()
+	vp.free()
+	world.free()
+
+# ------------------------------------------------------------------ round 3: overlay input
+
+## Right-click `at` on the HUD (and double-click it too, unless `once`): the gold spent.
+func _spend_at(hud: Hud, b: Battle, at: Vector2, once := false) -> int:
+	var g0 := int(b.bridge.hero_state(0)["gold"])
+	_click(hud, at, MOUSE_BUTTON_RIGHT)
+	if not once:
+		_click(hud, at, MOUSE_BUTTON_LEFT, true)
+	return g0 - int(b.bridge.hero_state(0)["gold"])
+
+## Draw the HUD for real (its rects come from the draw) and wait for it.
+func _draw_hud_now(hud: Hud, b: Battle) -> void:
+	b.stats = b.bridge.hero_state(0)
+	b.cur = b.bridge.units()
+	hud.root.queue_redraw()
+	await process_frame
+	await process_frame
+
+func _overlay_priority() -> void:
+	_freeze()
+	var view := SubViewport.new()
+	view.size = Vector2i(1920, 1080)
+	root.add_child(view)
+	var cam := Camera3D.new()
+	view.add_child(cam)
+	cam.current = true
+	cam.fov = CameraRig.FOV
+	var b := Battle.new()
+	b.set_process(false)
+	b.set_process_unhandled_input(false)
+	b.bridge.new_match(8, false, 7)
+	# the critic's case: rich enough for any upgrade, dead in the enemy fountain
+	var top := 0
+	for i in SimBridge.shop().size():
+		top = maxi(top, b.bridge.price(i))
+	b.bridge.fast_forward(30 * 600)
+	while int(b.bridge.hero_state(0)["gold"]) < top and b.bridge.winner() < 0 and b.bridge.time() < 1500.0:
+		b.bridge.fast_forward(30 * 30)
+	b.bridge.test_place(0, 4680.0, 120.0)
+	for t in 900:
+		if float(b.bridge.hero_state(0)["hp"]) <= 0.0:
+			break
+		b.bridge.tick()
+	b.cur = b.bridge.units()
+	b.stats = b.bridge.hero_state(0)
+	b.spells = SimBridge.spells(8)
+	b.shop_items = SimBridge.shop()
+	var hud := Hud.new()
+	hud.set_process(false)
+	hud.battle = b
+	hud.root = Control.new()
+	hud.root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hud.root.draw.connect(hud._draw_all)
+	hud.add_child(hud.root)
+	b.hud = hud
+	b.add_child(hud)
+	var rig := CameraRig.new()
+	rig.cam = cam
+	b.rig = rig
+	view.add_child(rig)
+	rig.set_process(false)
+	var units := UnitLayer.new()
+	view.add_child(units)
+	b.units = units
+	view.add_child(b)
+	# no game loop: the probe steps the sim and draws the HUD itself
+	b.set_process(false)
+	b.set_process_unhandled_input(false)
+	hud.set_process(false)
+	b.toggle_shop()
+	await _draw_hud_now(hud, b)
+	var st: Dictionary = b.stats
+	var dead := float(st["hp"]) <= 0.0 and float(st["respawn"]) > 3.0 and b.bridge.winner() < 0 \
+		and int(st["gold"]) >= top
+	var rows: Array = hud.rects.keys().filter(func(k): return String(k).begins_with("shop_row"))
+	var recap: Rect2 = hud.rects.get("recap", Rect2())
+	var clash: Array = []
+	for k in hud.rects:
+		var name := String(k)
+		if name != "recap" and (name.begins_with("shop") or name == "upgrade_panel" or name == "buyback_btn") \
+				and recap.intersects(hud.rects[k]):
+			clash.append(name)
+	_check("overlay", dead and b.shop_open and rows.size() == 12 and recap.size.x > 0.0 and clash.is_empty(),
+		"dead (respawn %.0f s, gold %d, every item affordable) with the shop open: the drawn recap %s overlaps %s" % [
+			float(st["respawn"]), int(st["gold"]), recap, clash if not clash.is_empty() else "no shop row, panel or the buyback button"])
+	var spent := 0
+	for at in [recap.get_center(), recap.position + Vector2(20, 20), recap.end - Vector2(20, 20)]:
+		spent += _spend_at(hud, b, at)
+	_check("overlay", spent == 0 and hud.hit_at(recap.get_center()) == "recap",
+		"clicks inside the recap: hit \"%s\", gold spent %d" % [hud.hit_at(recap.get_center()), spent])
+	# the critic's click: the recap where it was drawn before (centred), over the Upgrades
+	# panel. A blocking overlay keeps the row under it from buying.
+	var g0 := int(b.bridge.hero_state(0)["gold"])
+	var items0: PackedInt32Array = b.bridge.hero_state(0)["items"]
+	var old := Rect2(1920 * 0.5 - 290, 250, 580, 150 + 2 * 32)
+	hud._block("recap", old)
+	var critic := Vector2(1093, 362)
+	var under := ""
+	for k in rows:
+		if (hud.rects[k] as Rect2).has_point(critic):
+			under = k
+	var hit := hud.hit_at(critic)
+	spent = _spend_at(hud, b, critic)
+	_check("overlay", under != "" and hit == "recap" and spent == 0 and b.bridge.hero_state(0)["items"] == items0,
+		"the critic's right-click at %s inside a recap drawn over %s (%s, %d g): hit \"%s\", gold %d -> %d" % [
+			critic, under, b.shop_items[int(under.substr(8))][0] if under != "" else "-",
+			b.bridge.price(int(under.substr(8))) if under != "" else 0, hit, g0, int(b.bridge.hero_state(0)["gold"])])
+	# the scoreboard (Tab) over both shop panels: no row under it buys; with it closed the
+	# same points do (so the points really are on rows)
+	b.scoreboard = true
+	await _draw_hud_now(hud, b)
+	var board: Rect2 = hud.rects.get("scoreboard", Rect2())
+	var covered: Array = []
+	for k in rows:
+		var r: Rect2 = hud.rects[k]
+		var at := Vector2(clampf(r.get_center().x, board.position.x + 4, board.end.x - 4), r.get_center().y)
+		if r.has_point(at) and board.has_point(at):
+			covered.append([k, at])
+	spent = 0
+	var hits := {}
+	for c in covered:
+		hits[hud.hit_at(c[1])] = true
+		spent += _spend_at(hud, b, c[1])
+	_check("overlay", covered.size() >= 8 and spent == 0 and hits.keys() == ["scoreboard"],
+		"Tab scoreboard over %d shop rows: hits %s, gold spent %d" % [covered.size(), hits.keys(), spent])
+	b.scoreboard = false
+	await _draw_hud_now(hud, b)
+	var c0: Array = covered[0] if not covered.is_empty() else ["", Vector2.ZERO]
+	var price := b.bridge.price(int(String(c0[0]).substr(8))) if c0[0] != "" else 0
+	spent = _spend_at(hud, b, c0[1], true)
+	_check("overlay", c0[0] != "" and spent == price and price > 0,
+		"scoreboard closed: the same right-click on %s buys it (spent %d of %d)" % [c0[0], spent, price])
+	view.queue_free()
+
+# ------------------------------------------------------------------ round 3: structure rules
+
+func _core_rule() -> void:
+	var st := Defs.U_STRIDE
+	# [team whose towers fall, lane]: each enemy lane, and one of our own (by denies)
+	for trial in [[1, 0], [1, 1], [1, 2], [0, 2]]:
+		var team: int = trial[0]
+		var lane: int = trial[1]
+		var b := Battle.new()
+		b.set_process(false)
+		b.set_process_unhandled_input(false)
+		b.bridge.new_match(0, false, 7)
+		b.bridge.test_quiet()
+		b.cur = b.bridge.units()
+		b.stats = b.bridge.hero_state(0)
+		var hud := Hud.new()
+		hud.set_process(false)
+		hud.battle = b
+		hud.root = Control.new()
+		hud.add_child(hud.root)
+		b.hud = hud
+		b.add_child(hud)
+		var sfx := Sfx.new()
+		b.audio = sfx
+		b.add_child(sfx)
+		root.add_child(b)
+		b.process_mode = Node.PROCESS_MODE_DISABLED
+		var g := b.bridge
+		var n := b.cur.size() / st
+		var tower := func(l: int, tier: int) -> int:
+			for i in n:
+				var r := i * st
+				if int(b.cur[r + Defs.U_KIND]) == Defs.K_TOWER and int(b.cur[r + Defs.U_TEAM]) == team \
+						and int(b.cur[r + Defs.U_LANE]) == l and int(b.cur[r + Defs.U_TIER]) == tier:
+					return i
+			return -1
+		var core: int = b.core_row(team)
+		var shown := func(i: int) -> String:
+			var u: Dictionary = g.unit_info(i)
+			return String(hud._unit_state(u, int(u["kind"]), float(u["hp"]))[0])
+		var guarded := func(i: int) -> bool: return bool(g.unit_info(i)["invulnerable"])
+		# a tower falls the way it does in play: left on 1 hp, the player's hero attacks
+		# (an allied one is a deny); the client handles the sim's tower-fall cues
+		var fall := func(i: int) -> void:
+			hud._banners.clear()
+			sfx._voice.clear()
+			g.test_hp(i, 1.0)
+			var r := i * st
+			g.test_place(0, b.cur[r + Defs.U_X] - 150.0, b.cur[r + Defs.U_Y] + 150.0)
+			g.attack_unit(i, int(b.cur[r + Defs.U_ID]))
+			for t in 150:
+				g.tick()
+				b.cur = g.units()
+				var c := g.take_cues()
+				var keep := PackedFloat32Array()
+				for k in range(0, c.size(), Defs.C_STRIDE):
+					if int(c[k]) == Defs.Cue.TOWER_FALL:
+						keep.append_array(c.slice(k, k + Defs.C_STRIDE))
+				b._handle_cues(keep)
+				if float(g.unit_info(i)["hp"]) <= 0.0:
+					break
+		var banner := func() -> String:
+			var out := PackedStringArray()
+			for x in hud._banners:
+				out.append(String(x[0]))
+			return ", ".join(out)
+		var side: String = Defs.TEAM_NAME[team]
+		var inner: int = tower.call(lane, 1)
+		var outer: int = tower.call(lane, 0)
+		var core_rule := "Protected    •    " + Hud.CORE_RULE
+		var tower_rule := "Protected    •    " + Hud.TOWER_RULE
+		var ok0: bool = guarded.call(core) and shown.call(core) == core_rule and guarded.call(inner) \
+			and shown.call(inner) == tower_rule and not guarded.call(outer)
+		for l in 3:
+			if l != lane:
+				fall.call(tower.call(l, 0))
+		var ok1: bool = guarded.call(core) and shown.call(core) == core_rule and guarded.call(inner) \
+			and shown.call(inner) == tower_rule and not b.core_open[team]
+		_check("core", ok0 and ok1,
+			"%s lane %d: at the start and with the other two lanes' outer towers down, the core shows \"%s\" (sim protected %s) and the inner tower \"%s\" (sim protected %s)" % [
+				side, lane, shown.call(core), guarded.call(core), shown.call(inner), guarded.call(inner)])
+		fall.call(outer)
+		var ok2: bool = not guarded.call(inner) and not shown.call(inner).begins_with("Protected") \
+			and guarded.call(core) and not b.core_open[team] and banner.call() == "Tower Destroyed"
+		_check("core", ok2,
+			"%s lane %d outer tower down: inner tower attackable (sim %s, panel \"%s\"), core still protected (sim %s), banners [%s]" % [
+				side, lane, not guarded.call(inner), shown.call(inner), guarded.call(core), banner.call()])
+		fall.call(inner)
+		var line := "vo_core_ours" if team == 0 else "vo_core_theirs"
+		var sub: String = hud._banners[-1][1] if not hud._banners.is_empty() else ""
+		var ok3: bool = not guarded.call(core) and not shown.call(core).begins_with("Protected") and b.core_open[team] \
+			and banner.call() == "Tower Destroyed, Core Exposed" and line in sfx._voice
+		_check("core", ok3,
+			"%s lane %d inner tower down: core attackable (sim %s, panel \"%s\"), banners [%s] \"%s\", announcer %s" % [
+				side, lane, not guarded.call(core), shown.call(core), banner.call(), sub, sfx._voice])
+		b.queue_free()
+
+# ------------------------------------------------------------------ round 3: tooltip numbers
+
+func _numbers() -> void:
+	var dt := 1.0 / 30.0
+	var bad := PackedStringArray()
+	var rows_checked := 0
+	var casts_checked := 0
+	var ap_seen := 0.0
+	var cdr_seen := 0.0
+	for h in 10:
+		var g := SimBridge.new()
+		g.new_match(h, false, 7)
+		g.test_quiet()
+		g.test_gold(20000)
+		# Duskglass Diadem (power, cooldown), a cooldown item, the big power item
+		for k in [8, 4, 11]:
+			g.buy(k)
+		var hs: Dictionary = g.hero_state(0)
+		ap_seen = float(hs["ap"])
+		cdr_seen = float(hs["cdr"])
+		for slot in 4:
+			var raw: Array = SimBridge.ability(h, slot)["stats"]
+			var name: String = SimBridge.spells(h)[slot][0]
+			for rank in range(1, SimBridge.max_rank(slot) + 1):
+				g.test_ready(slot, rank)
+				hs = g.hero_state(0)
+				var n: Dictionary = g.ability_numbers(slot)
+				var tip := Hud.ability_tip(n)
+				var shown: Array = (tip["rows"] as Array).slice((tip["rows"] as Array).size() - raw.size())
+				var totals: PackedFloat32Array = hs["cd_total"]
+				if absf(float(n["cooldown"]) - totals[slot]) > 0.001 or not String(tip["head"]).contains(Hud.secs(totals[slot])):
+					bad.append("%s rank %d: cooldown %s, console %.2f" % [name, rank, tip["head"], totals[slot]])
+				for k in raw.size():
+					var r: Array = raw[k]
+					var base: PackedFloat32Array = r[2]
+					var want := func(rk: int) -> String:
+						return Hud.tip_value(base[rk - 1] + float(r[3]) * float(hs["ap"]) + float(r[4]) * float(hs["damage"]), r[1])
+					var now: String = want.call(rank)
+					var nxt: String = want.call(rank + 1) if rank < SimBridge.max_rank(slot) else ""
+					if nxt == now:
+						nxt = ""
+					rows_checked += 1
+					if shown[k][0] != r[0] or shown[k][1] != now or shown[k][2] != nxt:
+						bad.append("%s rank %d %s: shows %s -> %s, sim %s -> %s" % [name, rank, r[0], shown[k][1], shown[k][2], now, nxt])
+			# the cooldown a cast leaves is the one the tooltip states
+			_open_start(g, slot)
+			var me: Vector2 = g.aim_plan(slot, 0, 0)["from"]
+			var at := me + Vector2(1, -1).normalized() * 260.0
+			g.test_place(5, at.x, at.y)
+			g.test_ready(slot, SimBridge.max_rank(slot))
+			var want_cd := float(g.ability_numbers(slot)["cooldown"])
+			g.cast(slot, at.x, at.y)
+			var seen := -1.0
+			for t in 60:
+				g.tick()
+				var cd: float = (g.hero_state(0)["cd"] as PackedFloat32Array)[slot]
+				if cd > 0.0:
+					seen = cd
+					break
+			casts_checked += 1
+			if seen < want_cd - dt - 0.002 or seen > want_cd + 0.002:
+				bad.append("%s: tooltip cooldown %.2f, the cast left %.2f" % [name, want_cd, seen])
+			g.test_place(5, 4300, 500)
+	_check("numbers", bad.is_empty() and rows_checked > 300 and casts_checked == 40,
+		"%d tooltip numbers at every rank (with %d AP and %d%% cooldown reduction) and %d cast cooldowns match the sim%s" % [
+			rows_checked, roundi(ap_seen), roundi(cdr_seen * 100.0), casts_checked, "" if bad.is_empty() else ": " + "; ".join(bad.slice(0, 6))])
+	# the console's DMG: Grimjaw's Red Tempest adds its bonus damage
+	var gj := SimBridge.new()
+	gj.new_match(7, false, 7)
+	gj.test_quiet()
+	gj.test_ready(3, 1)
+	var before: Dictionary = gj.hero_state(0)
+	gj.cast(3, 0, 0)
+	for t in 30:
+		gj.tick()
+	var after: Dictionary = gj.hero_state(0)
+	var c0: Array = Hud.stat_cells(before)[0]
+	var c1: Array = Hud.stat_cells(after)[0]
+	var bonus := float(SimBridge.ability(7, 3)["stats"][0][2][0])
+	_check("numbers", c0[1] == "%d" % roundi(float(before["damage_base"])) and c1[1] == "%d" % roundi(float(after["damage_base"]) + bonus)
+			and c1[2] == Hud.BUFFED,
+		"console DMG: %s before Red Tempest, %s during it (base %d + %d bonus, shown green %s)" % [
+			c0[1], c1[1], roundi(float(after["damage_base"])), roundi(bonus), c1[2] == Hud.BUFFED])
+
+# ------------------------------------------------------------------ round 3: announcer
+
+func _audio() -> void:
+	var sfx := Sfx.new()
+	root.add_child(sfx)
+	sfx.process_mode = Node.PROCESS_MODE_DISABLED
+	# the critic's case: muted, a line is announced, then the sound comes back
+	if not sfx.muted:
+		sfx.toggle_mute()
+	sfx.announce("vo_battle")
+	var queued_muted := sfx._voice.duplicate()
+	sfx.toggle_mute()
+	sfx._process(0.01)
+	var played := sfx._announcer.stream.resource_path if sfx._announcer.stream else "nothing"
+	_check("audio", queued_muted.is_empty() and played == "nothing",
+		"a line announced while muted: queue %s, after unmuting the announcer plays %s" % [queued_muted, played])
+	# lines queued in a match don't follow the player to the menu, and a new match
+	# starts with its own welcome only
+	sfx.match_start()
+	sfx.announce("vo_tower_lost")
+	sfx.announce("vo_streak3")
+	var in_match := sfx._voice.duplicate()
+	sfx.set_scene("menu")
+	var at_menu := sfx._voice.duplicate()
+	sfx.announce("vo_double")
+	sfx.match_start()
+	_check("audio", in_match.size() == 3 and at_menu.is_empty() and not sfx._announcer.playing and sfx._voice == ["vo_welcome"],
+		"scene changes: in the match %s, at the menu %s (announcer playing %s), a new match %s" % [
+			in_match, at_menu, sfx._announcer.playing, sfx._voice])
+	# stop the music match_start began before freeing the node (a player freed while
+	# playing leaves its stream to the audio server at exit)
+	for p in sfx._loops.values():
+		(p as AudioStreamPlayer).stop()
+	sfx._announcer.stop()
+	await process_frame
+	sfx.free()

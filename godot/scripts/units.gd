@@ -141,32 +141,69 @@ func view(i: int) -> UnitView:
 		return null
 	return by_index[i]
 
-## Index of the unit drawn under screen point `m` (enemies of `team` first), else -1.
-## Units hidden from the player (F_HIDDEN: invisible enemies) are never picked, so they
-## can't be hovered, clicked, targeted or aimed at.
-func pick(cam: Camera3D, m: Vector2, cur: PackedFloat32Array, team: int) -> int:
+## Health bars the overlay drew last frame: sim index -> screen rect (overlay.gd calls
+## note_bar as it draws each creep, summon and structure bar), so a click on a bar picks
+## its unit.
+var bar_rects := {}
+
+func clear_bars() -> void:
+	bar_rects.clear()
+
+func note_bar(i: int, r: Rect2) -> void:
+	bar_rects[i] = r
+
+## A bar's clickable area: a thin bar grows to 11 px tall and 4 px wider.
+static func bar_hit_rect(r: Rect2) -> Rect2:
+	return r.grow_individual(2.0, maxf(0.0, (11.0 - r.size.y) * 0.5), 2.0, maxf(0.0, (11.0 - r.size.y) * 0.5))
+
+## Index of the unit drawn under screen point `m`, else -1, for clicks, hover, selection
+## and unit-target aims. Units hidden from the player (F_HIDDEN: invisible or fogged
+## enemies) are never picked.
+##
+## Every unit the point touches is a candidate, scored by how near the point is to the
+## middle of what it touched, as a fraction of that thing's size, and the lowest wins:
+##  - its body, a capsule from its feet to 90% of its height, about 0.28 of its height in
+##    radius: distance from the capsule's axis over the radius (0 on the axis, so a click
+##    on a creep's chest takes that creep even with a taller body behind it);
+##  - its health bar (`bars`, see note_bar), padded to 11 px tall: half the larger of the
+##    horizontal and vertical offsets from the bar's centre over its half size (0 at the
+##    centre, at most 0.5 on the drawn bar, so a bar beats the edge of another body).
+## Allies you can't attack rank behind (+0.6), so right-clicks in a crowd fall on
+## enemies; allies you may deny (F_DENY) rank like enemies.
+func pick(cam: Camera3D, m: Vector2, cur: PackedFloat32Array, team: int, bars: Dictionary = bar_rects) -> int:
+	var n := mini(by_index.size(), cur.size() / Defs.U_STRIDE)
 	var best := -1
 	var best_d := 1e9
-	var n := mini(by_index.size(), cur.size() / Defs.U_STRIDE)
 	for i in n:
 		if not is_instance_valid(by_index[i]):
 			continue
 		var v: UnitView = by_index[i]
-		if not v.alive or int(cur[i * Defs.U_STRIDE + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0:
+		var b := i * Defs.U_STRIDE
+		var flags := int(cur[b + Defs.U_FLAGS])
+		if not v.alive or flags & Defs.F_HIDDEN != 0:
 			continue
+		var score := 1e9
+		if bars.has(i):
+			var r: Rect2 = bars[i]
+			var hit := bar_hit_rect(r)
+			if hit.has_point(m):
+				var c := r.get_center()
+				score = 0.5 * maxf(absf(m.x - c.x) / (hit.size.x * 0.5), absf(m.y - c.y) / (hit.size.y * 0.5))
 		var feet := v.global_position
-		if cam.is_position_behind(feet):
+		if not cam.is_position_behind(feet):
+			var a := cam.unproject_position(feet)
+			var h := cam.unproject_position(feet + Vector3(0, v.height * 0.9, 0))
+			var px_per_m := a.distance_to(cam.unproject_position(feet + cam.global_basis.x))
+			var r := maxf(v.height * 0.28, 0.45) * px_per_m
+			if v.kind == Defs.K_TOWER or v.kind == Defs.K_CORE:
+				r = 1.4 * px_per_m
+			var d := Geometry2D.get_closest_point_to_segment(m, a, h).distance_to(m)
+			if d <= r:
+				score = minf(score, d / r)
+		if score > 1.0:
 			continue
-		var a := cam.unproject_position(feet)
-		var h := cam.unproject_position(feet + Vector3(0, v.height * 0.9, 0))
-		var px_per_m := a.distance_to(cam.unproject_position(feet + cam.global_basis.x))
-		var r := maxf(v.height * 0.28, 0.45) * px_per_m
-		if v.kind == Defs.K_TOWER or v.kind == Defs.K_CORE:
-			r = 1.4 * px_per_m
-		var d := Geometry2D.get_closest_point_to_segment(m, a, h).distance_to(m)
-		if d > r:
-			continue
-		var score := d / r + (0.0 if int(cur[i * Defs.U_STRIDE + Defs.U_TEAM]) != team else 0.6)
+		if int(cur[b + Defs.U_TEAM]) == team and flags & Defs.F_DENY == 0:
+			score += 0.6
 		if score < best_d:
 			best_d = score
 			best = i
