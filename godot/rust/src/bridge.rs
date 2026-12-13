@@ -164,7 +164,7 @@ impl SimBridge {
                     slot = sl as f32;
                     src = s as f32;
                 } else if e.kind == 4 {
-                    // Delayed ability landing (Starfall): not tied to a cast this tick.
+                    // Delayed ability landing (Cinder Comet): not tied to a cast this tick.
                     slot = 3.;
                     hero = -2.;
                 }
@@ -621,7 +621,7 @@ impl SimBridge {
     }
 
     /// Effects created since the last call, with the caster's hero index and slot when
-    /// known (hero -2 marks a delayed landing such as Starfall).
+    /// known (hero -2 marks a delayed landing such as Cinder Comet).
     #[func]
     fn take_spawned(&mut self) -> PackedFloat32Array {
         PackedFloat32Array::from(std::mem::take(&mut self.spawned))

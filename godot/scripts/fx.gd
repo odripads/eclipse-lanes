@@ -961,7 +961,7 @@ func spell(kind: int, team: int, from: Vector2, to: Vector2, radius: float, dura
 			else:
 				burst("dust", a + Vector3(0, 0.3, 0), Color(0.65, 0.6, 0.5, 0.45), 8, 0.3)
 			return
-	if hero == -2:  # delayed landing (Starfall impact)
+	if hero == -2:  # delayed landing (Cinder Comet impact)
 		_ring(b, r, Color(1.0, 0.6, 0.25), 0.7, "blast", true)
 		_ring(b, r * 1.1, Color(1.0, 0.85, 0.5), 0.8)
 		_ring(b, r * 0.9, Color(0.4, 0.25, 0.15, 0.9), 3.0, "cracks", false)
@@ -999,7 +999,7 @@ func spell(kind: int, team: int, from: Vector2, to: Vector2, radius: float, dura
 			_ring(a, r, col, 0.35)
 			_ring(a, r * 0.8, Color(1, 1, 1, 0.8), 0.25)
 			burst("hit_melee", a + Vector3(0, 1.0, 0), col, 30, r * 0.6)
-		"1:3":  # Earthsplitter
+		"1:3":  # Ironquake
 			_ring(a, r, Color(0.45, 0.3, 0.2, 0.95), 2.6, "cracks", false)
 			_ring(a, r, col, 0.6)
 			_ring(a, r * 0.6, Color(1.0, 0.8, 0.5), 0.45)
@@ -1017,7 +1017,7 @@ func spell(kind: int, team: int, from: Vector2, to: Vector2, radius: float, dura
 			_ring(a, r, Color(0.55, 1.0, 0.6), 0.6)
 			burst("level", a + Vector3(0, 0.3, 0), Color(0.55, 1.0, 0.6), 50)
 			_flash(a + Vector3(0, 2, 0), Color(0.6, 1.0, 0.6), 3.0, 8.0, 0.6)
-		"2:3":  # Starfall: warning circle and a meteor dropping onto it
+		"2:3":  # Cinder Comet: warning circle and a meteor dropping onto it
 			_ring(b, r, Color(1.0, 0.55, 0.25, 0.9), duration, "area", false)
 			_ring(b, r, Color(1.0, 0.8, 0.4), duration, "ring", true)
 			var m := MeshInstance3D.new()

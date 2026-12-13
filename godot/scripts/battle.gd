@@ -848,6 +848,7 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 	if audio:
 		var ta := Perf.start()
 		audio.react(c, cur)
+		audio.counterplay(counter, cur)
 		Perf.add_since("cues/audio", ta)
 		var wave := bridge.wave()
 		if _wave_seen == 0 and wave > 0:

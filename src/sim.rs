@@ -44,7 +44,7 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 10] = [
             12.,
         ),
         (
-            "Earthsplitter",
+            "Ironquake",
             "Quake around you: heavy damage and a long stun",
             120.,
             70.,
@@ -65,7 +65,7 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 10] = [
         ),
         ("Blink", "Teleport 400 to 550 toward the cursor", 60., 13.),
         (
-            "Starfall",
+            "Cinder Comet",
             "After 0.8s a meteor crushes a wide area",
             150.,
             75.,
@@ -215,7 +215,7 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 10] = [
             14.,
         ),
         (
-            "Grave Chill",
+            "Barrow Frost",
             "Frost an area: damage, then a 3s field that slows 40%",
             80.,
             10.,
@@ -1143,6 +1143,48 @@ const HERO_BASE: [Base; 10] = [
 
 fn hero_base(h: usize) -> &'static Base {
     &HERO_BASE[h % HERO_BASE.len()]
+}
+
+/// The base-stats table of docs/heroes.md (between its `base-table` markers), generated
+/// from `HERO_BASE` and `HERO_ATTACK`; the kit test `docs_tables_are_the_sim` keeps the
+/// file in step (`ECLIPSE_WRITE_DOCS=1` rewrites it).
+pub fn docs_base_table() -> String {
+    const ROLES: [&str; 10] = [
+        "Marksman", "Vanguard", "Arcanist", "Initiator", "Assassin", "Nuker", "Warden",
+        "Berserker", "Hexer", "Artillery",
+    ];
+    let n = |v: f32| {
+        if (v - v.round()).abs() < 1e-3 {
+            format!("{}", v.round() as i64)
+        } else {
+            format!("{v:.2}").trim_end_matches('0').trim_end_matches('.').to_string()
+        }
+    };
+    let mut out = String::from(
+        "| # | Hero | Role | HP (+/lvl) | Attack (+/lvl) | Range | Speed | Mana (+/lvl) | Attack period | Attack point / backswing | Projectile | Damage taken |\n\
+         | - | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n",
+    );
+    for h in 0..HERO_BASE.len() {
+        let b = hero_base(h);
+        let (point, back, proj) = HERO_ATTACK[h];
+        out += &format!(
+            "| {h} | {} | {} | {} (+{}) | {} (+{}) | {} | {} | {} (+{}) | {:.2} s | {point:.2} / {back:.2} | {} | {}% |\n",
+            HEROES[h],
+            ROLES[h],
+            n(b.hp),
+            n(b.hp_l),
+            n(b.dmg),
+            n(b.dmg_l),
+            n(b.range),
+            n(b.speed),
+            n(b.mana),
+            n(b.mana_l),
+            b.period,
+            if proj > 0. { n(proj) } else { "melee".into() },
+            n(b.taken * 100.),
+        );
+    }
+    out
 }
 
 /// Basic attack timing per hero: (attack point, backswing, projectile speed).

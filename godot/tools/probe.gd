@@ -86,6 +86,7 @@ func _run() -> void:
 	_escapes()
 	_danger_info()
 	_counterplay()
+	_freeze()
 	print("PROBE done: %d failed" % fails)
 	quit(1 if fails > 0 else 0)
 
@@ -1372,10 +1373,67 @@ func _audio() -> void:
 	_check("audio", in_match.size() == 3 and at_menu.is_empty() and not sfx._announcer.playing and sfx._voice == ["vo_welcome"],
 		"scene changes: in the match %s, at the menu %s (announcer playing %s), a new match %s" % [
 			in_match, at_menu, sfx._announcer.playing, sfx._voice])
+	# Round 4, P2-10: counterplay by ear and ducking. A foe beside the camera: its pin
+	# count passes a third, two thirds, then pins; a bind on it breaks with time left;
+	# the same rows unseen make no sound; a big event ducks incidental hits.
+	sfx.listener = Vector2(1000, 1000)
+	var st := SimBridge.COUNTER_STRIDE
+	var cur := PackedFloat32Array()
+	cur.resize(10 * Defs.U_STRIDE)
+	var foe := 5
+	cur[foe * Defs.U_STRIDE + Defs.U_X] = 1000.0
+	cur[foe * Defs.U_STRIDE + Defs.U_Y] = 1000.0
+	var row := func(pin: float, bind: float, seen: bool) -> PackedFloat32Array:
+		var c := PackedFloat32Array()
+		c.resize(10 * st)
+		c[foe * st] = pin
+		c[foe * st + 1] = bind
+		c[foe * st + 3] = -1.0
+		c[foe * st + 5] = 1.0 if seen else 0.0
+		return c
+	var heard := func() -> Array: return sfx._last.keys()
+	sfx._last.clear()
+	sfx.counterplay(row.call(0.6, 0.0, true), cur)
+	var third: Array = heard.call()
+	sfx.counterplay(row.call(1.1, 0.0, true), cur)
+	var two: Array = heard.call()
+	cur[foe * Defs.U_STRIDE + Defs.U_FLAGS] = Defs.F_STUN
+	sfx.counterplay(row.call(0.0, 0.0, true), cur)
+	var pinned: Array = heard.call()
+	var ducked := sfx.duck_gain()
+	cur[foe * Defs.U_STRIDE + Defs.U_FLAGS] = 0
+	sfx.counterplay(row.call(0.0, 3.0, true), cur)
+	sfx.counterplay(row.call(0.0, 0.0, true), cur)
+	var snapped: Array = heard.call()
+	sfx._last.clear()
+	sfx.counterplay(row.call(0.0, 3.0, false), cur)
+	sfx.counterplay(row.call(0.9, 0.0, false), cur)
+	var unseen: Array = heard.call()
+	_check("audio", third == ["boulder@0.55"] and two.has("boulder@0.7") and pinned.has(Sfx.PIN_SFX)
+			and ducked < 0.5 and snapped.has(Sfx.BIND_BREAK_SFX[0]) and snapped.has(Sfx.BIND_BREAK_SFX[1])
+			and unseen.is_empty(),
+		"counterplay by ear: a third %s, two thirds %s, the pin %s (incidental gain then %.2f), a broken bind %s, unseen rows %s" % [
+			third, two, pinned, ducked, snapped, unseen])
+	# the Gloamwell claim is its own sound, not a spell's
+	var claim := PackedFloat32Array()
+	claim.resize(Defs.C_STRIDE)
+	claim[0] = Defs.Cue.SHRINE_CLAIM
+	claim[4] = -1
+	claim[5] = 0
+	sfx._last.clear()
+	sfx._duck_until = 0.0
+	sfx.react(claim, cur)
+	var claimed: Array = heard.call()
+	var claim_duck := sfx.duck_gain()
+	_check("audio", claimed.has(Sfx.CLAIM_OURS[0]) and claimed.has(Sfx.CLAIM_OURS[1]) and not claimed.has("heal")
+			and claim_duck < 0.5,
+		"Gloamwell claimed by Dawn: %s (incidental gain %.2f)" % [claimed, claim_duck])
 	# stop the music match_start began before freeing the node (a player freed while
 	# playing leaves its stream to the audio server at exit)
 	for p in sfx._loops.values():
 		(p as AudioStreamPlayer).stop()
+	for p in sfx._pool:
+		p.stop()
 	sfx._announcer.stop()
 	await process_frame
 	sfx.free()
