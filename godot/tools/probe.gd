@@ -1471,6 +1471,69 @@ func _icons() -> void:
 	_check("icons", clash.is_empty() and bad.is_empty(),
 		"ability buttons %s / %s px with frames fit the console beside the stats and inventory at 3 aspects; effect row clear of the gold bag; %d effect tooltips laid out%s" % [
 			Hud.ABILITY_SIZE, Hud.ULT_SIZE, Icons.STATUS.size(), "" if clash.is_empty() and bad.is_empty() else ": " + "; ".join((clash + bad).slice(0, 6))])
+	# Tharvok's relics: their own tier, effect rows showing the relic (fed from hero_state()
+	# by Hud.effects), times from the sim, tooltips laid out like the others, and chip icons
+	# inside their chips left of the text, above the gold bag (with or without the Favor)
+	var rel := PackedStringArray()
+	if Icons.TIER_NAMES.size() != Icons.TIER_COLS.size() or Icons.TIER_NAMES[Icons.Tier.RELIC] != "Relic" \
+			or Icons.RELICS.size() != SimBridge.drop_names().size():
+		rel.append("relic tier or names")
+	for key in ["ember", "pearl_t"]:
+		var row := Icons.status_row(key)
+		if row.is_empty() or not String(row[5]).begins_with("relic:") or not bool(row[2]):
+			rel.append("effect row %s %s" % [key, row])
+	var times := Hud.relic_times()
+	if times.size() != 3 or times[0] < 60.0 or times[1] <= 0.0 or times[2] <= 0.0:
+		rel.append("relic times %s" % times)
+	var fx := Hud.effects({"status": {"stun": 1.0}, "ember": 120.0, "pearl_heal": 2.5})
+	if float(fx.get("ember", 0.0)) != 120.0 or float(fx.get("pearl_t", 0.0)) != 2.5 or float(fx.get("stun", 0.0)) != 1.0:
+		rel.append("effects() %s" % fx)
+	var held := {"ember": 200.0, "pearls": 2, "pearl_ready": false, "pearl_heal": 2.0}
+	for name in Icons.RELICS:
+		_tooltip_bounds(Hud.relic_tooltip(name, held, vp0), vp0, "%s tooltip" % name, rel)
+	var bag0 := Rect2(Hud.console_rect(vp0).end.x - 224, Hud.console_rect(vp0).position.y - 40, 212, 40)
+	for up in [40.0, 80.0]:
+		for w in [212.0, 103.0]:
+			var chip := Rect2(bag0.position.x, bag0.position.y - up, w, 32)
+			var ic := Hud.relic_icon_rect(chip)
+			if not chip.grow(-2.0).encloses(ic.grow(1.5)) or ic.end.x + 1.5 > chip.position.x + Hud.RELIC_TEXT_X - 3.0:
+				rel.append("chip %s icon %s" % [chip, ic])
+	# the minimap's jungle: every camp's emblem and the pit's inside the minimap, apart from
+	# each other and from the towers' keeps (about 7 px round)
+	var g := SimBridge.new()
+	g.new_match(0, false, 7)
+	var j := g.jungle()
+	var mr := Hud.map_rect(vp0)
+	var spots: Array = []
+	var camps: PackedFloat32Array = j["camps"]
+	for b in range(0, camps.size(), 5):
+		var kind := clampi(int(camps[b + 2]), 0, 3)
+		spots.append([mr.position + Vector2(camps[b], camps[b + 1]) / Defs.SIZE * mr.size, Hud.MM_CAMP_R[kind] + 2.5, "camp %d" % (b / 5)])
+	spots.append([mr.position + (j["pit"] as Vector2) / Defs.SIZE * mr.size, Hud.MM_PIT_R + 2.5, "pit"])
+	var keeps: Array = []
+	var u := g.units()
+	for i in u.size() / Defs.U_STRIDE:
+		var row := i * Defs.U_STRIDE
+		if int(u[row + Defs.U_KIND]) == Defs.K_TOWER:
+			keeps.append(mr.position + Vector2(u[row + Defs.U_X], u[row + Defs.U_Y]) / Defs.SIZE * mr.size)
+	var closest := INF
+	for a in spots.size():
+		var sa: Array = spots[a]
+		if not mr.grow(-1.0).encloses(Rect2(sa[0] - Vector2.ONE * sa[1], Vector2.ONE * sa[1] * 2.0)):
+			rel.append("%s outside the minimap" % sa[2])
+		for k in keeps:
+			if (sa[0] as Vector2).distance_to(k) < float(sa[1]) + 7.0:
+				rel.append("%s over a tower" % sa[2])
+		for b2 in range(a + 1, spots.size()):
+			var sb: Array = spots[b2]
+			var gap := (sa[0] as Vector2).distance_to(sb[0]) - float(sa[1]) - float(sb[1])
+			closest = minf(closest, gap)
+			if gap < 2.0:
+				rel.append("%s / %s overlap" % [sa[2], sb[2]])
+	_check("icons", rel.is_empty(),
+		"relics: tier %s, effect rows %s, times %s, tooltips and chips laid out; minimap: %d camp emblems and the pit, closest gap %.0f px, clear of %d towers%s" % [
+			Icons.TIER_NAMES[Icons.Tier.RELIC], Icons.RELICS, times, camps.size() / 5, closest, keeps.size(),
+			"" if rel.is_empty() else ": " + "; ".join(rel.slice(0, 6))])
 
 func _numbers() -> void:
 	var dt := 1.0 / 30.0

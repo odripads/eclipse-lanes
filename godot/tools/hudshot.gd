@@ -1,14 +1,15 @@
 extends SceneTree
 ## HUD screenshots: a seeded match frozen mid-lane with the console set to show every
-## button state at once, then the shop, a spell and an item tooltip, and the title screen
-## (where the menu has one) and the hero select.
+## button state at once, then the shop, a spell, an item and a relic tooltip, and the
+## title screen (where the menu has one) and the hero select.
 ## Each still is taken at 1920x1080 and again rendered natively at 1280x720. Windowed only
 ## (from inside godot/, in the usual unfocused, off-screen window):
 ##   godot --path godot --resolution 1280x720 --position 30000,30000 -s tools/hudshot.gd -- --dir OUT [--hero 0] [--seed 7]
 ## The states: Q ready and hovered, W cooling down, the dearest ability short of mana, a
 ## skill point to spend on E; a buff, a shield and a debuff on the hero; items of every
-## tier with the active one recharging; an enemy hero inspected. Then the moment W comes
-## off cooldown and a cast of E is refused, with R still to learn. Older HUDs without some
+## tier with the active one recharging; an enemy hero inspected; the Tide Ember and two
+## Deep Pearls held. Then the moment W comes off cooldown and a cast of E is refused,
+## with R still to learn and a Pearl healing. Older HUDs without some
 ## of these states still draw the rest, so the tool shoots before/after pairs.
 
 var dir := ""
@@ -151,9 +152,18 @@ func _run() -> void:
 	if icd.size() > 0:
 		icd[0] = itot[0] * 0.55
 		st["item_cd"] = icd
+	# Tharvok's relics: the Tide Ember (its icon on our faces too) and two Deep Pearls
+	st["ember"] = 236.0
+	st["pearls"] = 2
+	st["pearl_ready"] = true
+	st["pearl_heal"] = 0.0
+	if b.jungle.has("embers"):
+		var embers: PackedFloat32Array = b.jungle["embers"]
+		embers[0] = 236.0
+		b.jungle["embers"] = embers
 	b.stats = st
 	if "_status_max" in hud:
-		hud._status_max = {"haste": 4.0, "shield": 200.0, "slow": 2.5}
+		hud._status_max = {"haste": 4.0, "shield": 200.0, "slow": 2.5, "ember": 300.0}
 		hud._lift[0] = 1.0
 	await _both("hud_states")
 	# the moment W's cooldown ends and a cast of E is refused, with R yet to learn
@@ -165,7 +175,14 @@ func _run() -> void:
 		hud._lift[0] = 0.0
 		hud._ready_t[1] = 0.55
 		hud._fail_t[2] = 0.6
+		# a Deep Pearl healing (the other waits, greyed, until it ends)
+		st["pearl_heal"] = 3.1
+		st["pearl_ready"] = false
+		if "_status_max" in hud:
+			hud._status_max["pearl_t"] = 5.0
 		await _both("hud_flash")
+		st["pearl_heal"] = 0.0
+		st["pearl_ready"] = true
 		hud._ready_t[1] = 0.0
 		hud._fail_t[2] = 0.0
 	# tooltips, drawn over the HUD as a hover draws them
@@ -196,6 +213,11 @@ func _run() -> void:
 	await _both("tooltip_spell", over)
 	tip[0] = hud_script.call("item_tooltip", b.shop_items[11], 11, true, Vector2(1920, 1080))
 	await _both("tooltip_item", over)
+	for m in hud_script.get_script_method_list():
+		if m["name"] == "relic_tooltip":
+			tip[0] = hud_script.call("relic_tooltip", "ember", st, Vector2(1920, 1080))
+			await _both("tooltip_relic", over)
+			break
 	tip[0] = null
 	# the shop
 	b.toggle_shop()
