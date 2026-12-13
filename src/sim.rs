@@ -915,14 +915,14 @@ const fn base(
 /// attack period, damage-taken multiplier.
 const HERO_BASE: [Base; 10] = [
     base(540., 85., 50., 4.5, 550., 330., 300., 35., 0.8, 1.),
-    base(660., 92., 50., 3.4, 160., 320., 260., 25., 0.9, 0.94),
+    base(660., 92., 50., 3.4, 160., 320., 260., 25., 0.9, 0.96),
     base(470., 76., 40., 3., 500., 325., 420., 45., 0.9, 1.),
-    base(700., 96., 58., 3.8, 150., 310., 280., 28., 1.05, 0.93),
-    base(660., 104., 64., 6.5, 150., 350., 260., 26., 0.68, 0.88),
+    base(700., 96., 58., 3.8, 150., 310., 280., 28., 1.05, 0.97),
+    base(660., 104., 64., 6.5, 150., 350., 260., 26., 0.68, 0.94),
     base(540., 86., 43., 3.2, 575., 320., 440., 48., 0.95, 1.),
     base(600., 94., 50., 3.6, 550., 320., 400., 42., 0.95, 0.94),
     base(800., 125., 75., 7., 155., 340., 230., 22., 0.8, 0.85),
-    base(545., 85., 44., 3.3, 550., 315., 420., 45., 0.95, 1.),
+    base(545., 85., 44., 3.3, 550., 315., 420., 45., 0.95, 0.94),
     base(620., 97., 52., 4.2, 575., 300., 300., 32., 1.0, 1.),
 ];
 
@@ -1140,7 +1140,7 @@ impl Game {
                     let i = g.push(team, Kind::Tower, tower_pos(team, lane, tier));
                     let u = &mut g.units[i];
                     // inner towers hold longer: a lost lane is not a lost base
-                    u.max_hp = [3000., 3800.][tier];
+                    u.max_hp = [3600., 4600.][tier];
                     u.hp = u.max_hp;
                     u.damage = 150.;
                     u.range = 620.;
@@ -1150,8 +1150,8 @@ impl Game {
             }
             let i = g.push(team, Kind::Core, BASES[team]);
             let u = &mut g.units[i];
-            u.max_hp = 6000.;
-            u.hp = 6000.;
+            u.max_hp = 8000.;
+            u.hp = 8000.;
             u.damage = 180.;
             u.range = 650.;
         }
@@ -4619,7 +4619,9 @@ mod tests {
                     _ => false,
                 };
                 let held = e.stun > 0. || e.root > 0. || e.channel > 0. || e.casting.is_some();
-                if !going || held || g.units[i].hp <= 0. || g.units[i].pos.distance(anchor[i]) > 30. {
+                // a ranged hero trading blows from where it stands is busy, not stuck
+                let fighting = e.swing.is_some() || e.atk_cd > 0.;
+                if !going || held || fighting || g.units[i].hp <= 0. || g.units[i].pos.distance(anchor[i]) > 30. {
                     since[i] = g.time;
                     anchor[i] = g.units[i].pos;
                 }
