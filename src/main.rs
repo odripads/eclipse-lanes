@@ -573,6 +573,9 @@ async fn main() {
     }
     let mut fullscreen = false;
     loop {
+        if let Some(sm) = smoke.as_mut() {
+            sm.frame_start();
+        }
         let dt = get_frame_time().min(0.15);
         ui.mouse = vec2(
             mouse_position().0 * 1440. / screen_width(),

@@ -716,7 +716,8 @@ impl Match {
     /// Both teams: hero, level, K / D / A, LH / DN, gold and items.
     fn table(&self, ui: &Ui, top: f32) {
         let g = &self.g;
-        let cols = [("Lv", 676.), ("K / D / A", 760.), ("LH / DN", 862.), ("Gold", 948.), ("Items", 1090.)];
+        // six item slots must fit inside the 736-wide panel
+        let cols = [("Lv", 604.), ("K / D / A", 684.), ("LH / DN", 776.), ("Gold", 852.), ("Items", 975.)];
         for (s, x) in cols {
             ui.mid(s, x, top, 15., SOFT);
         }
@@ -739,14 +740,14 @@ impl Match {
                 ui.text(HEROES[h], 422., y + 21., 18., if i == 0 { GOLD } else { LIGHT });
                 ui.text(sim::ROLES[h], 422., y + 38., 12., SOFT);
                 if u.hp <= 0. {
-                    ui.text(&format!("{:.0}s", u.respawn.ceil()), 560., y + 28., 15., TEAM[1]);
+                    ui.text(&format!("{:.0}s", u.respawn.ceil()), 540., y + 28., 15., TEAM[1]);
                 }
-                ui.mid(&u.level.to_string(), 676., y + 28., 18., LIGHT);
-                ui.mid(&format!("{} / {} / {}", u.kills, u.deaths, ex.assists), 760., y + 28., 18., LIGHT);
-                ui.mid(&format!("{} / {}", u.cs, ex.denies), 862., y + 28., 18., LIGHT);
-                ui.mid(&u.gold.to_string(), 948., y + 28., 18., GOLD);
+                ui.mid(&u.level.to_string(), 604., y + 28., 18., LIGHT);
+                ui.mid(&format!("{} / {} / {}", u.kills, u.deaths, ex.assists), 684., y + 28., 18., LIGHT);
+                ui.mid(&format!("{} / {}", u.cs, ex.denies), 776., y + 28., 18., LIGHT);
+                ui.mid(&u.gold.to_string(), 852., y + 28., 18., GOLD);
                 for (n, item) in inventory(u).into_iter().enumerate() {
-                    icons::item(item, Rect::new(996. + n as f32 * 32., y + 8., 28., 28.), 1.);
+                    icons::item(item, Rect::new(886. + n as f32 * 31., y + 8., 27., 27.), 1.);
                 }
             }
         }
