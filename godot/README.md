@@ -90,7 +90,18 @@ for `<name>`; nothing else needs to change. Missing names keep the KayKit placeh
 - Names: `hero0` .. `hero9`, `creep_dawn_melee`, `creep_dawn_ranged`, `creep_dusk_melee`,
   `creep_dusk_ranged`, `tower_dawn`, `tower_dusk`, `core_dawn`, `core_dusk`; and the
   scenery: `tree_oak`, `tree_birch`, `tree_autumn` (Dawn side), `tree_dusk`, `tree_pine`
-  (Dusk side, blended across the river), `bush`, `rock_a`, `rock_b`, `stump`.
+  (Dusk side, blended across the river), `bush`, `rock_a`, `rock_b`, `stump`; the jungle:
+  `neutral_imp`, `neutral_lynx`, `neutral_shaman`, `neutral_warden`, `neutral_sprite`,
+  `neutral_drake` and the river boss `boss_tharvok`. A creature without its model wears a
+  Dusk creep's body, reshaped and washed in its colours (`Models.WILD_LOOKS`).
+- Sizes: heroes are drawn 1.85x up to 3.9 m, lane creeps 1.6x up to 2.3 m, jungle
+  creatures 1.6x up to 2.85 m (so an Elder Drake outsizes the lane creeps), and the boss
+  1.6x with no cap (Tharvok's 4.6 m model stands about 7.4 m). Creatures and the boss keep
+  the `team_default` paint of their sidecar.
+- Tharvok's clips: `idle` (also while he wades), `bite` (his attack), `shockwave` and
+  `slam` (his shockwave and bash, on their NEUTRAL_SKILL cues), `roar` (rising, and giving
+  up a chase), `death`. Creatures play `cast` on their skills (the Warden's slam, the
+  Shaman's mend).
 - Scenery models are static meshes drawn thousands of times, so `forest.gd` bakes each once
   at start-up (about 0.6 to 1 s for all nine): welded by position, coloured per corner from
   the baked texture, crown normals rounded, decimated to a budget (trees about 740

@@ -33,10 +33,16 @@ const TIPS: Array[String] = [
 	"Active items go on Z, X and C. A Clearwater Charm washes off roots, silences, slows and poisons.",
 	"Your ultimate unlocks at level 6, with new ranks at levels 11 and 15.",
 	"Creep waves march from both bases every 30 seconds.",
+	# The jungle and Tharvok (CAMP_FIRST, CAMP_PERIOD, BOSS_RESPAWN, BOSS_BOUNTY,
+	# EMBER_REVIVE, EMBER_LIFE, PEARL_TIME in src/sim.rs).
+	"Jungle camps fill at 0:30, then on every minute mark if nobody stands in their spawn box.",
+	"Pull a camp out of its box just before the minute mark and a fresh set spawns there: a stack.",
+	"Tharvok pays 150 gold to every hero on the team that slays him, and 150 more for the last hit.",
+	"Tharvok grows stronger every minute. He rises again 8 to 11 minutes after he falls.",
+	"Die holding the Tide Ember and you rise where you fell 5 seconds later. It fades 5 minutes after Tharvok falls.",
+	"Tharvok's second fall also leaves a Deep Pearl. Drink it on V to heal to full over 5 seconds; damage breaks it.",
 	# Features landing alongside this one; phrased generally until their numbers settle.
 	"Take the high ground before a fight. Winning one from below is hard.",
-	"Neutral camps between the lanes pay gold and experience to the heroes who clear them.",
-	"Tharvok guards the river pit. Defeat it as a team to win the Tide Ember.",
 	"Watchlight wards light up the fog around them. Place them where enemies walk.",
 ]
 ## Seconds each tip stays up, and its fade in and out.

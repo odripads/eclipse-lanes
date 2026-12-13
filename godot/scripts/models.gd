@@ -9,11 +9,34 @@ class_name Models
 ## `release` seconds. So a forge model swaps in by dropping its two files in place.
 const FORGE_DIR := "res://assets/game/models/"
 ## Team tints for forge `team` materials (the forge README and render.gd use these).
-const FORGE_TEAM: Array[Color] = [Color(0.12, 0.72, 0.68), Color(0.85, 0.16, 0.14)]
+const FORGE_TEAM: Array[Color] = [Color(0.12, 0.72, 0.68), Color(0.85, 0.16, 0.14), Color(0.78, 0.52, 0.2)]
 ## Towers and cores: stone multiplier on the painted body (Dawn warm sandstone, Dusk dark
 ## violet stone) and the crystals' tint (team hue, deeper; Dusk's leans crimson-violet).
 const STRUCTURE_STONE: Array[Color] = [Color(1.22, 1.04, 0.8), Color(0.78, 0.7, 0.92)]
 const STRUCTURE_CRYSTAL: Array[Color] = [Color(0.1, 0.6, 0.56), Color(0.74, 0.14, 0.26)]
+
+## Jungle creatures and the river boss until the forge delivers their own models
+## (`assets/models/neutral_*.glb`, `boss_tharvok.glb`): a Dusk creep's body (the hunched
+## ghoul or the bone archer, never Dawn's soldiers), scaled and reshaped ("shape": squat
+## beasts, tall sprites, broad wardens), its paint washed in the creature's colour
+## ("tint", lifted by "glow" so the dark paint still shows it) and its team parts in
+## "team" (ochre for the jungle, deep teal for the boss).
+const WILD_LOOKS := {
+	"neutral_imp": {"base": "creep_dusk_melee", "scale": 0.72, "shape": Vector3(1.1, 0.85, 1.1), "glow": 0.12,
+		"tint": Color(0.95, 1.1, 0.6), "team": Color(0.62, 0.44, 0.2)},
+	"neutral_lynx": {"base": "creep_dusk_melee", "scale": 0.95, "shape": Vector3(1.15, 0.8, 1.25), "glow": 0.15,
+		"tint": Color(1.4, 0.95, 0.5), "team": Color(0.85, 0.55, 0.2)},
+	"neutral_shaman": {"base": "creep_dusk_ranged", "scale": 0.92, "shape": Vector3(0.95, 1.05, 0.95), "glow": 0.18,
+		"tint": Color(0.85, 1.3, 0.7), "team": Color(0.55, 0.62, 0.22)},
+	"neutral_warden": {"base": "creep_dusk_melee", "scale": 1.5, "shape": Vector3(1.3, 1.0, 1.3), "glow": 0.12,
+		"tint": Color(1.55, 1.4, 1.15), "team": Color(0.55, 0.5, 0.42)},
+	"neutral_sprite": {"base": "creep_dusk_ranged", "scale": 0.8, "shape": Vector3(0.8, 1.15, 0.8), "glow": 0.3,
+		"tint": Color(1.15, 0.8, 1.6), "team": Color(0.6, 0.4, 0.9)},
+	"neutral_drake": {"base": "creep_dusk_ranged", "scale": 1.55, "shape": Vector3(1.2, 0.9, 1.35), "glow": 0.25,
+		"tint": Color(1.5, 0.75, 0.45), "team": Color(0.85, 0.32, 0.12)},
+	"boss_tharvok": {"base": "creep_dusk_melee", "scale": 3.2, "shape": Vector3(1.25, 1.0, 1.25), "glow": 0.2,
+		"tint": Color(0.75, 1.3, 1.35), "team": Color(0.08, 0.42, 0.46)},
+}
 const P := "res://assets/models/placeholder/"
 const HEX := "res://assets/models/placeholder/hex/"
 
@@ -81,6 +104,18 @@ const FORGE_HERO_BOOST := 1.85
 const FORGE_HERO_CAP := 3.9
 const FORGE_CREEP_BOOST := 1.6
 const FORGE_CREEP_CAP := 2.3
+## Jungle creatures keep their authored sizes to each other under a looser cap: an imp
+## (1 m) stands 1.6 m, an Elder Drake (1.78 m) 2.85 m, above the lane creeps but under
+## the heroes. The boss is never capped: Tharvok's 4.6 m model stands 7.4 m, about twice
+## a hero, as a river boss should.
+const FORGE_NEUTRAL_CAP := 2.85
+const FORGE_BOSS_BOOST := 1.6
+## Tharvok's own clips for the unit view's states: he bites on his attacks, the
+## shockwave and slam (his bash) play on their NEUTRAL_SKILL cues, he roars when he
+## rises and when he gives up a chase, and he wades about his pit in his idle (he has no
+## run).
+const BOSS_CLIPS := {"run": "idle", "attack": "bite", "cast": "shockwave", "shockwave": "shockwave",
+	"slam": "slam", "roar": "roar", "victory": "roar"}
 
 static var _cache := {}
 
@@ -88,6 +123,8 @@ static var _cache := {}
 static func name_for(kind: int, hero: int, team: int) -> String:
 	var side := "dawn" if team == 0 else "dusk"
 	match kind:
+		Defs.K_NEUTRAL: return Defs.NEUTRAL_MODELS[clampi(hero, 0, Defs.NEUTRAL_MODELS.size() - 1)]
+		Defs.K_BOSS: return Defs.BOSS_MODEL
 		Defs.K_HERO: return "hero%d" % hero
 		Defs.K_MELEE: return "creep_%s_melee" % side
 		Defs.K_RANGED: return "creep_%s_ranged" % side
@@ -107,26 +144,56 @@ static func spec(name: String) -> Dictionary:
 		return _cache[name]
 	var s := {}
 	var forge := FORGE_DIR + name + ".glb"
+	if not ResourceLoader.exists(forge) and WILD_LOOKS.has(name):
+		# borrow a lane creep's body until the forge model lands
+		var look: Dictionary = WILD_LOOKS[name]
+		s = spec(look["base"]).duplicate(true)
+		var shape: Vector3 = look.get("shape", Vector3.ONE)
+		s["scale"] = (s["scale"] as Vector3) * float(look["scale"]) * shape
+		s["tint"] = look["tint"]
+		s["wild_team"] = look["team"]
+		s["wild_glow"] = float(look.get("glow", 0.0))
+		if s.has("height"):
+			s["height"] = float(s["height"]) * float(look["scale"]) * shape.y
+		_cache[name] = s
+		return s
 	if ResourceLoader.exists(forge):
 		var side := sidecar(name)
-		var release := {"attack": -1.0, "cast": -1.0}
+		var clip_release := {}
 		var clip_names := {}
 		for c in side.get("clips", []):
 			clip_names[c.get("name", "")] = true
-			if c.get("release") != null and release.has(c.get("name", "")):
-				release[c["name"]] = float(c["release"])
+			if c.get("release") != null:
+				clip_release[c["name"]] = float(c["release"])
 		var structure := name.begins_with("tower") or name.begins_with("core")
+		var boss := name.begins_with("boss_")
+		var wild := name.begins_with("neutral_")
 		var k := 1.0
 		if not structure:
 			var h := maxf(float(side.get("height", 2.0)), 0.5)
 			var hero := name.begins_with("hero")
-			k = minf(FORGE_HERO_BOOST if hero else FORGE_CREEP_BOOST, (FORGE_HERO_CAP if hero else FORGE_CREEP_CAP) / h)
+			if boss:
+				k = FORGE_BOSS_BOOST
+			else:
+				var cap := FORGE_HERO_CAP if hero else (FORGE_NEUTRAL_CAP if wild else FORGE_CREEP_CAP)
+				k = minf(FORGE_HERO_BOOST if hero else FORGE_CREEP_BOOST, cap / h)
 			k /= CHARACTER_SCALE  # callers multiply characters by CHARACTER_SCALE
+		var clips := {"idle": "idle", "run": "run", "attack": "attack", "cast": "cast" if clip_names.has("cast") or clip_names.is_empty() else "attack",
+			"death": "death", "victory": "idle", "destroyed": "destroyed"}
+		if boss:
+			clips.merge(BOSS_CLIPS, true)
+		# release frames by state (attack, cast, and the boss's slam, shockwave and roar)
+		var release := {"attack": -1.0, "cast": -1.0}
+		for state_name in clips:
+			if clip_release.has(clips[state_name]):
+				release[state_name] = clip_release[clips[state_name]]
 		s = {"scene": forge, "scale": Vector3.ONE * k, "forge": true,
-			"clips": {"idle": "idle", "run": "run", "attack": "attack", "cast": "cast" if clip_names.has("cast") or clip_names.is_empty() else "attack",
-				"death": "death", "victory": "idle", "destroyed": "destroyed"},
-			"release": release, "height": float(side.get("height", 0.0)),
+			"clips": clips, "release": release, "height": float(side.get("height", 0.0)),
 			"props": [], "team": ["team"], "tint": Color.WHITE, "structure": structure}
+		var td = side.get("team_default")
+		if (wild or boss) and td is Array and td.size() >= 3:
+			# the creature's own team paint (the jungle's ochre, Tharvok's river teal)
+			s["wild_team"] = Color(float(td[0]), float(td[1]), float(td[2]))
 	else:
 		var p: Dictionary = PLACEHOLDERS.get(name, PLACEHOLDERS["creep_dawn_melee"])
 		var sc = p.get("scale", 1.0)
@@ -304,7 +371,7 @@ static func dress(root: Node3D, name: String, team: int) -> void:
 				if fm is BaseMaterial3D:
 					var bm := fm as BaseMaterial3D
 					if is_team:
-						bm.albedo_color = FORGE_TEAM[team]
+						bm.albedo_color = s.get("wild_team", FORGE_TEAM[team])
 					if s["structure"]:
 						# faction architecture: Dawn builds in warm sandstone and gold, Dusk in
 						# dark violet stone; the crystals keep the team hue but glow calmly, so
@@ -327,7 +394,14 @@ static func dress(root: Node3D, name: String, team: int) -> void:
 						# the forge paints for its own sprite lighting: lift characters a
 						# little and rim them so they separate from the ground from above
 						if not is_team:
-							bm.albedo_color = Color(1.18, 1.18, 1.18)
+							bm.albedo_color = Color(1.18, 1.18, 1.18) * tint
+							if float(s.get("wild_glow", 0.0)) > 0.0:
+								# a borrowed creep body: the creature's hue, lifted a little,
+								# so its dark paint still reads as that creature from above
+								var hue := tint / maxf(maxf(tint.r, tint.g), tint.b)
+								bm.emission_enabled = true
+								bm.emission = Color(hue.r, hue.g, hue.b)
+								bm.emission_energy_multiplier = float(s["wild_glow"])
 						# glTF metallicFactor 1 x the painted metal mask reads near-black
 						# with only the sky to reflect: keep a sheen, not a mirror
 						bm.metallic = minf(bm.metallic, 0.35)
@@ -341,7 +415,7 @@ static func dress(root: Node3D, name: String, team: int) -> void:
 					var bm := mat as BaseMaterial3D
 					var c := bm.albedo_color * tint
 					if is_team:
-						c = c * Defs.TEAM[team].lerp(Color.WHITE, 0.15) * 1.25
+						c = c * (s["wild_team"] as Color if s.has("wild_team") else Defs.TEAM[team].lerp(Color.WHITE, 0.15)) * 1.25
 					bm.albedo_color = c
 					bm.roughness = 0.8
 					bm.metallic_specular = 0.25
