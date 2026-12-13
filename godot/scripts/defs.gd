@@ -49,6 +49,22 @@ const K_MELEE := 1
 const K_RANGED := 2
 const K_TOWER := 3
 const K_CORE := 4
+## A jungle creature (U_HERO holds its SimBridge.neutral_names() index) and the river boss.
+const K_NEUTRAL := 5
+const K_BOSS := 6
+## The jungle's side in U_TEAM.
+const NEUTRAL := 2
+## Jungle creatures in U_HERO order (sim::NEUTRALS), their forge model names, and the boss.
+const NEUTRAL_NAMES: Array[String] = ["Mire Imp", "Ridge Lynx", "Hollow Shaman", "Stone Warden",
+	"Shard Sprite", "Elder Drake"]
+const NEUTRAL_MODELS: Array[String] = ["neutral_imp", "neutral_lynx", "neutral_shaman",
+	"neutral_warden", "neutral_sprite", "neutral_drake"]
+const BOSS_NAME := "Tharvok, the Undertide"
+const BOSS_MODEL := "boss_tharvok"
+## Ground items (sim::DROP_NAMES).
+const DROP_EMBER := 0
+const DROP_PEARL := 1
+const DROP_NAMES: Array[String] = ["Tide Ember", "Deep Pearl"]
 
 const F_INVULN := 1
 const F_STUN := 2
@@ -85,7 +101,13 @@ const C_STRIDE := 8
 const C_NEWS := 7
 enum Cue { ATTACK_START, ATTACK_RELEASE, ATTACK_HIT, CAST, DEATH, BOUNTY, DENY, LEVEL_UP,
 	FIRST_BLOOD, MULTI_KILL, STREAK, TOWER_FALL, TOWER_UNDER_ATTACK, VICTORY, LEARN, RESPAWN,
-	SPELL_IMPACT, CAST_START, STREAK_BROKEN, ITEM_USE, SHRINE_RISE, SHRINE_CLAIM }
+	SPELL_IMPACT, CAST_START, STREAK_BROKEN, ITEM_USE, SHRINE_RISE, SHRINE_CLAIM,
+	# the jungle: a creature's skill (a = src, b = 0 slam, 1 mend, 2 shockwave, 3 bash),
+	# Tharvok slain (a = killer, b = team), a ground item taken (a = hero, b = item), the
+	# Tide Ember saving its holder (a = hero, b = killer), the rise, an unused Ember
+	# fading, a Deep Pearl drunk and a Pearl broken by a blow (a = hero)
+	NEUTRAL_SKILL, BOSS_SLAIN, PICKUP, EMBER_SAVE, EMBER_REVIVE, EMBER_FADE, PEARL_USE,
+	PEARL_BREAK }
 # --- travelling spells (MISSILE_STRIDE): x, y, to x, to y, team, kind, hero, slot, speed, src
 const M_STRIDE := 10
 # --- lasting areas (ZONE_STRIDE): x, y, to x, to y, radius, team, kind, left, src, follow,
@@ -120,9 +142,14 @@ const SLATE := Color8(22, 33, 44)
 const SLATE_HI := Color8(36, 52, 66)
 const LIGHT := Color8(248, 242, 218)
 const SOFT := Color8(162, 188, 195)
-const TEAM: Array[Color] = [Color8(76, 231, 196), Color8(255, 101, 99)]
-const TEAM_DEEP: Array[Color] = [Color8(28, 150, 140), Color8(190, 50, 56)]
-const TEAM_NAME: Array[String] = ["Dawn", "Dusk"]
+## Dawn, Dusk, and the jungle's neutral creatures (warm ochre).
+const TEAM: Array[Color] = [Color8(76, 231, 196), Color8(255, 101, 99), Color8(222, 172, 92)]
+const TEAM_DEEP: Array[Color] = [Color8(28, 150, 140), Color8(190, 50, 56), Color8(140, 98, 40)]
+const TEAM_NAME: Array[String] = ["Dawn", "Dusk", "Jungle"]
+## Tharvok's river teal, the Tide Ember's flame and the Deep Pearl's sheen.
+const BOSS_C := Color8(96, 196, 200)
+const TIDE_C := Color8(255, 176, 92)
+const PEARL_C := Color8(200, 230, 255)
 const HP_GREEN := Color8(66, 200, 92)
 const MANA_BLUE := Color8(70, 128, 230)
 

@@ -11,8 +11,10 @@
 #   --fps                     also measure fps in the midlane fight and in a teamfight
 #   --hitch [SECONDS]         also record every frame of a real-time autopilot match
 #                             (default 180 s), then 30 s of the first teamfight, into
-#                             OUT/hitch.txt: p50/p99/max, frames over 33 ms, and what the
-#                             client did in each long frame
+#                             OUT/hitch.txt: p50/p99/max, hitches (frames of 33,000 us
+#                             or more), what the client did in each long frame, and the
+#                             machine's load before and after
+#   --select-all              shoot hero select once per hero (00_select_<hero>)
 #   --no-shots                skip the screenshots
 #   --no-smoke                skip the headless smoke match
 #   --foreground              run in a normal fullscreen window (default: out of the way)
@@ -24,10 +26,11 @@
 # app that was in front. The game still renders, shoots and measures at 1920x1080 inside
 # the small window (main.gd scales the content). A watchdog stops a hung run.
 #
-# The shots are 00_menu 01_base 02_lane_clash (~1:10) 03_lane_closeup 04_shop
-# 05_scoreboard 06_tower_dive 07_teamfight 08_base_assault 09_end and 10_midbridge (~1:50,
-# beside the 2D client's docs/shots/2d-midbridge.png), at 1920x1080 when
-# fullscreen on a 1080p display. Logs go next to them.
+# The shots are 00_title 00_menu (hero select) 00_loading 01_base 02_lane_clash (~1:10)
+# 03_lane_closeup 04_shop 05_scoreboard 06_tower_dive 07_teamfight 08_base_assault
+# 09_finale 11_end and 10_midbridge (~1:50, beside the 2D client's
+# docs/shots/2d-midbridge.png), at 1920x1080; the front-end and results shots also at
+# 1280x720 (<name>_720.png). Logs go next to them.
 #
 # Exits non-zero if any run prints a script or engine error, if the shoot does not finish,
 # or if the smoke match does not reach a winner.
@@ -44,6 +47,7 @@ HITCH=0
 SHOTS=1
 SMOKE=1
 FOREGROUND=0
+EXTRA=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --quality) QUALITY=$2; shift ;;
@@ -56,7 +60,8 @@ while [ $# -gt 0 ]; do
     --no-shots) SHOTS=0 ;;
     --no-smoke) SMOKE=0 ;;
     --foreground) FOREGROUND=1 ;;
-    -h|--help) sed -n '2,34p' "$0"; exit 0 ;;
+    --select-all) EXTRA+=(--select-all) ;;
+    -h|--help) sed -n '2,35p' "$0"; exit 0 ;;
     *) OUT=$1 ;;
   esac
   shift
@@ -141,7 +146,8 @@ check_log() {
 
 if [ "$SHOTS" = 1 ]; then
   echo "== shoot ($QUALITY, seed $SEED, hero $HERO) -> $OUT"
-  run_window "$OUT/shoot.log" 600 --shoot "$OUT" --seed "$SEED" --hero "$HERO" --quality "$QUALITY"
+  run_window "$OUT/shoot.log" 600 --shoot "$OUT" --seed "$SEED" --hero "$HERO" --quality "$QUALITY" \
+    ${EXTRA[@]+"${EXTRA[@]}"}
   grep -E "^shot |^shoot done" "$OUT/shoot.log" | sed "s|$OUT/||"
   grep -q "^shoot done" "$OUT/shoot.log" || { echo "FAIL shoot: did not finish, see $OUT/shoot.log" >&2; fail=1; }
   check_log "$OUT/shoot.log" shoot

@@ -565,7 +565,7 @@ static void build(Asset& a) {
         spinStar(c, 1.5f, 0.0f);
     }
     // cast: gathers the staff low in both hands, then raises it high overhead with her whole body
-    // arched (Starfall / Frost Lance); release at the top, a held beat, then she settles.
+    // arched (Cinder Comet / Frost Lance); release at the top, a held beat, then she settles.
     {
         Clip& c = a.clip("cast", 21, 20, false, 11);
         Pose p0 = stance(0, 0);

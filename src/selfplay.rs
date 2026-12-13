@@ -327,6 +327,15 @@ pub(crate) mod bot_report {
         pub calls_max: u32,
         /// Idle ticks by cause: the bot's task, its order and the match phase.
         pub idle_why: std::collections::BTreeMap<String, u32>,
+        /// Tharvok's falls: (sim time, killing team).
+        pub boss_kills: Vec<(f32, usize)>,
+        /// Hero deaths within `PIT_FIGHT` of the pit while Tharvok stood.
+        pub pit_deaths: usize,
+        /// Pulls and stacks per team, Embers taken (all, by a core), Embers
+        /// burned, Pearls drunk, and each hero's jungle last hits.
+        pub pulls: [(usize, usize); 2],
+        pub relics: [usize; 4],
+        pub jungle: [usize; 10],
     }
 
     /// Why hero `i` stands idle, for the report: task, order and phase.
@@ -361,6 +370,8 @@ pub(crate) mod bot_report {
 
     /// Hero deaths further apart than this are separate fights.
     pub const FIGHT_GAP: f32 = 15.;
+    /// A hero death this close to Tharvok's pit while he stands is a fight over him.
+    pub const PIT_FIGHT: f32 = 1500.;
 
     /// Hero `i` stands idle this tick: alive and still, with no attack, spell,
     /// disable, healing or Gloamwell to hold, and nothing to do nearby (no lane
@@ -453,6 +464,11 @@ pub(crate) mod bot_report {
                 match c.cue {
                     Cue::Death { unit, .. } if unit < 10 => {
                         m.deaths += 1;
+                        if g.boss_unit().is_some()
+                            && g.units[unit].pos.distance(BOSS_PIT) < PIT_FIGHT
+                        {
+                            m.pit_deaths += 1;
+                        }
                         if c.time - last_death > FIGHT_GAP {
                             m.fights += 1;
                             if fight_deaths >= 3 {
@@ -496,6 +512,10 @@ pub(crate) mod bot_report {
             m.lh[i] = g.units[i].cs;
             m.dn[i] = g.inner.ex[i].denies;
         }
+        m.boss_kills = g.inner.boss.slain.clone();
+        m.pulls = g.inner.pulls;
+        m.relics = g.inner.relics;
+        m.jungle = g.inner.jungle_cs;
         m
     }
 
@@ -589,7 +609,7 @@ pub(crate) mod bot_report {
             .sum();
         let mut lens: Vec<f32> = all.iter().map(|m| m.time).collect();
         let avg = lens.iter().sum::<f32>() / n;
-        let (lo, hi) = (pct(&mut lens, 0.), pct(&mut lens, 1.));
+        let (lo, mid, hi) = (pct(&mut lens, 0.), pct(&mut lens, 0.5), pct(&mut lens, 1.));
         let dawn = all.iter().filter(|m| m.winner == Some(0)).count();
         let dusk = all.iter().filter(|m| m.winner == Some(1)).count();
         let towers: usize = all
@@ -604,7 +624,7 @@ pub(crate) mod bot_report {
         let fights: usize = all.iter().map(|m| m.fights).sum();
         let teamfights: usize = all.iter().map(|m| m.teamfights).sum();
         println!(
-            "Idle {:.2}% of bot time alive; length avg {avg:.0}s ({lo:.0}-{hi:.0}); Dawn {dawn} / Dusk {dusk} / undecided {}",
+            "Idle {:.2}% of bot time alive; length median {mid:.0}s, avg {avg:.0}s ({lo:.0}-{hi:.0}); Dawn {dawn} / Dusk {dusk} / undecided {}",
             100. * idle as f32 / alive.max(1) as f32,
             all.len() - dawn - dusk
         );
@@ -634,6 +654,77 @@ pub(crate) mod bot_report {
             "Core LH @10: Dawn {:.1}, Dusk {:.1}",
             side_lh(0),
             side_lh(1)
+        );
+        // the jungle and Tharvok
+        let mm = |t: f32| format!("{}:{:02}", (t / 60.) as i32, (t % 60.) as i32);
+        let mut firsts: Vec<f32> = all
+            .iter()
+            .filter_map(|m| m.boss_kills.first().map(|k| k.0))
+            .collect();
+        let kills: usize = all.iter().map(|m| m.boss_kills.len()).sum();
+        let by_side = |t: usize| {
+            all.iter()
+                .flat_map(|m| m.boss_kills.iter())
+                .filter(|k| k.1 == t)
+                .count()
+        };
+        let slain = firsts.len();
+        let first = |p: f32, v: &mut Vec<f32>| {
+            if v.is_empty() {
+                "-".to_string()
+            } else {
+                mm(pct(v, p))
+            }
+        };
+        println!(
+            "Tharvok: {:.2} kills / match (Dawn {} / Dusk {}), slain in {:.0}% of matches; first kill p10 {} p50 {} p90 {}; {:.2} hero deaths / match at the pit while he stands",
+            kills as f32 / n,
+            by_side(0),
+            by_side(1),
+            100. * slain as f32 / n,
+            first(0.1, &mut firsts),
+            first(0.5, &mut firsts),
+            first(0.9, &mut firsts),
+            all.iter().map(|m| m.pit_deaths).sum::<usize>() as f32 / n,
+        );
+        let relics = |k: usize| all.iter().map(|m| m.relics[k]).sum::<usize>();
+        println!(
+            "Embers taken {:.2} / match ({:.0}% by a core), burned {:.2}; Pearls drunk {:.2}",
+            relics(0) as f32 / n,
+            100. * relics(1) as f32 / relics(0).max(1) as f32,
+            relics(2) as f32 / n,
+            relics(3) as f32 / n,
+        );
+        let pulls = |t: usize| all.iter().map(|m| m.pulls[t].0).sum::<usize>() as f32 / n;
+        let stacks = |t: usize| all.iter().map(|m| m.pulls[t].1).sum::<usize>() as f32 / n;
+        let pulled = all
+            .iter()
+            .filter(|m| m.pulls[0].0 + m.pulls[1].0 > 0)
+            .count();
+        println!(
+            "Support pulls / match: Dawn {:.2}, Dusk {:.2} (some pull in {:.0}% of matches); stacks / match: Dawn {:.2}, Dusk {:.2}",
+            pulls(0),
+            pulls(1),
+            100. * pulled as f32 / n,
+            stacks(0),
+            stacks(1),
+        );
+        let jungle_role = |r: usize| {
+            let (mut cs, mut k) = (0., 0.);
+            for m in all {
+                for i in (0..10).filter(|&i| m.role[i] == r) {
+                    cs += m.jungle[i] as f32;
+                    k += 1.;
+                }
+            }
+            cs / f32::max(k, 1.)
+        };
+        println!(
+            "Jungle last hits / hero / match: {}",
+            (0..5)
+                .map(|r| format!("{} {:.1}", ROLE_NAMES[r], jungle_role(r)))
+                .collect::<Vec<_>>()
+                .join(", ")
         );
         let mut why: std::collections::BTreeMap<&str, u32> = Default::default();
         for m in all {
