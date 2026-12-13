@@ -1,7 +1,7 @@
 use macroquad::prelude::*;
 pub const SIZE: f32 = 4800.;
-/// Entries in `sim::SHOP` (the length of `Unit::items`).
-pub const ITEM_KINDS: usize = 15;
+/// Entries in `items::ITEMS` (the length of `Unit::items`).
+pub const ITEM_KINDS: usize = 39;
 pub const BASES: [Vec2; 2] = [vec2(320., 4480.), vec2(4480., 320.)];
 /// How far behind its core, toward its corner, each team's fountain stands: clear
 /// of the core's plinth, on a terrace of its own (`terrain.rs`).
@@ -46,6 +46,8 @@ pub enum Kind {
     Ranged,
     Tower,
     Core,
+    /// A team's courier (`sim::Courier`): ferries stash items out to heroes.
+    Courier,
 }
 #[derive(Clone, Debug)]
 pub struct Unit {
@@ -67,7 +69,8 @@ pub struct Unit {
     pub cs: usize,
     pub respawn: f32,
     pub cd: [f32; 4],
-    /// Copies held of each `sim::SHOP` item (base items, upgrades, then active items).
+    /// Copies of each `items::ITEMS` entry in the inventory (heroes; the stash,
+    /// paid recipes and slot order are in `sim::Purse`).
     pub items: [usize; ITEM_KINDS],
     // simulation may use parallel private state in Game.inner
 }

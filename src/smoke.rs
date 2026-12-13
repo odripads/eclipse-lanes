@@ -148,14 +148,18 @@ impl Smoke {
             "shop" => {
                 let s = game.as_mut().unwrap();
                 s.g.units[0].gold = 2650;
-                s.g.units[0].items[0] = 1;
-                s.g.units[0].items[3] = 1;
-                s.g.units[0].items[5] = 1;
+                s.g.units[0].items[sim::EMBER_BLADE] = 1;
+                s.g.units[0].items[sim::SWIFT_BOOTS] = 1;
+                s.g.units[0].items[sim::ASTRAL_ORB] = 1;
+                s.g.units[0].items[sim::DAWNMILK_FLASK] = 3;
                 // actives: the Charm ready, the Shard recharging; the Gloamwell's Favor
                 s.g.units[0].items[sim::CLEARWATER] = 1;
                 s.g.units[0].items[sim::WAYGLASS] = 1;
                 s.g.inner.ex[0].item_cd[1] = 9.4;
                 s.g.inner.shrine.favor[0] = 42.;
+                // a quick-buy goal with one part held, and something in the stash
+                s.g.set_goal(Some(sim::GLOAMFANG_SABER));
+                s.g.inner.purse[0].stash[sim::CAIRN_BELT] = 1;
                 s.shop = true;
                 self.mouse = Some(hud::row(sim::HEARTHWARD).center());
             }

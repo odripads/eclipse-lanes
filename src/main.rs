@@ -231,26 +231,13 @@ impl Match {
             }
         }
         self.cam = self.cam.clamp(margin, max);
-        if self.shop && !scores {
-            let shift = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
-            let keys = [
-                KeyCode::Key1,
-                KeyCode::Key2,
-                KeyCode::Key3,
-                KeyCode::Key4,
-                KeyCode::Key5,
-                KeyCode::Key6,
-            ];
-            for i in 0..SHOP.len() {
-                let key = keys[i % sim::BASE_ITEMS];
-                // number keys buy base items and (with Shift) upgrades; actives are clicked
-                let pressed = sim::active_slot(i).is_none()
-                    && is_key_pressed(key)
-                    && shift == (i >= sim::BASE_ITEMS);
-                if pressed {
-                    self.trade(i, false, |name| a.ui(name));
-                }
-            }
+        let shift = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
+        // T: quick-buy the goal's next part; C / Shift+C: the courier
+        if is_key_pressed(KeyCode::T) && !scores {
+            self.quick_buy(|name| a.ui(name));
+        }
+        if is_key_pressed(KeyCode::C) && !scores {
+            self.courier(shift, |name| a.ui(name));
         }
         if is_key_pressed(KeyCode::Y) && self.g.units[0].hp <= 0. {
             if self.g.buyback() {
@@ -289,19 +276,26 @@ impl Match {
             self.g.walk_home();
             self.toast("Returning to base");
         }
-        // Z X C: active items (the Wayglass Shard steps toward the cursor)
-        for (slot, key) in [KeyCode::Z, KeyCode::X, KeyCode::C].into_iter().enumerate() {
-            if is_key_pressed(key) && !self.g.use_item(slot, target) {
-                a.ui("error");
-                let k = sim::ACTIVE_ITEMS[slot];
-                self.toast(&if self.g.units[0].items[k] == 0 {
-                    format!("No {}    •    Buy it at the shop", SHOP[k].0)
-                } else if self.g.item_cooldown(0, slot) > 0. {
-                    format!("{} is recharging", SHOP[k].0)
-                } else {
-                    format!("{} can't be used now", SHOP[k].0)
-                });
+        // 1 to 6: use the item in that inventory slot (the Wayglass Shard steps
+        // toward the cursor, the Hushfall Scepter silences the hero nearest it)
+        let slot_keys = [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3, KeyCode::Key4, KeyCode::Key5, KeyCode::Key6];
+        for (s, key) in slot_keys.into_iter().enumerate() {
+            if !is_key_pressed(key) || ctrl {
+                continue;
             }
+            let item = self.g.item_slots(0)[s];
+            if self.g.use_slot(s, target) {
+                continue;
+            }
+            a.ui("error");
+            self.toast(&match item {
+                None => format!("Slot {} is empty", s + 1),
+                Some(k) => match sim::active_slot(k) {
+                    None => format!("{} has no use", SHOP[k].0),
+                    Some(slot) if self.g.item_cooldown(0, slot) > 0. => format!("{} is recharging", SHOP[k].0),
+                    Some(_) => format!("{} can't be used now", SHOP[k].0),
+                },
+            });
         }
         if layer == Layer::World {
             if is_key_pressed(KeyCode::S) {
@@ -680,13 +674,12 @@ async fn main() {
 #[test]
 fn tab_blocks_both_shop_buttons_and_minimap_sends_one_move() {
     let mut s = Match::with_seed(0, false, 7);
-    s.shop = true; // B is open. Both buying and selling the Cleaver must be possible.
-    let cleaver = 6;
-    let at = vec2(800., 160.);
-    assert!(hud::row(cleaver).contains(at));
-    assert_eq!(SHOP[cleaver].2, 1350);
-    s.g.units[0].gold = 2700;
-    s.g.units[0].items[cleaver] = 1;
+    s.shop = true; // B is open. Both buying and selling the boots must be possible.
+    let boots = sim::SWIFT_BOOTS;
+    let at = hud::row(boots).center();
+    let price = SHOP[boots].2;
+    s.g.units[0].gold = 2 * price;
+    s.g.units[0].items[boots] = 1;
     let wallet = |s: &Match| (s.g.units[0].gold, s.g.units[0].items);
     let initial = wallet(&s);
     let mut orders = Vec::new();
@@ -702,10 +695,14 @@ fn tab_blocks_both_shop_buttons_and_minimap_sends_one_move() {
     }
     // Same row with Tab released is live in both directions.
     press(&mut s, at, false, false);
-    assert_eq!((s.g.units[0].gold, s.g.units[0].items[cleaver]), (1350, 2));
+    assert_eq!((s.g.units[0].gold, s.g.units[0].items[boots]), (price, 2));
     press(&mut s, at, false, true);
     assert_eq!(s.g.units[0].items, initial.1);
-    assert_eq!(s.g.units[0].gold, 1350 + Game::sell_value(cleaver));
+    assert_eq!(s.g.units[0].gold, price + Game::sell_value(boots));
+    // right-click on a completed item makes it the quick-buy goal
+    let greaves = sim::GALEBORNE_GREAVES;
+    press(&mut s, hud::row(greaves).center(), false, true);
+    assert_eq!(s.g.purse(0).goal, Some(greaves));
 
     let map = MAP.center();
     press(&mut s, map, true, true);
