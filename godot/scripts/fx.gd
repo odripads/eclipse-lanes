@@ -34,6 +34,10 @@ var _aim_target: Decal
 ## Out of cast range: the path the hero walks before casting, and where it stops.
 var _aim_walk: Decal
 var _aim_stand: Decal
+## Nightbound, one pair per binder in sight: the leash ring round her and the tether to
+## the bound hero (`_draw_binds`).
+var _leash_rings: Array[Decal] = []
+var _tethers: Array[Decal] = []
 var _zones := {}           # key -> {node, kind, seen}
 var _missiles := {}        # key -> {node, first, seen}
 
@@ -439,6 +443,14 @@ func setup(w: World, u: UnitLayer) -> void:
 	_click = decal("ring", Vector2(1.2, 1.2), Defs.GOLD)
 	_click.visible = false
 	add_child(_click)
+	for k in 2:
+		var ring := decal("ring", Vector2.ONE, Color(Defs.BLOOD_C, 0.7))
+		var tether := decal("line", Vector2.ONE, Color(Defs.BLOOD_C, 0.8))
+		for d in [ring, tether]:
+			d.visible = false
+			add_child(d)
+		_leash_rings.append(ring)
+		_tethers.append(tether)
 	# warm the particle pipeline so the first fight does not hitch
 	for preset in ["hit", "hit_melee", "level", "dust"]:
 		_pool(preset)
@@ -499,7 +511,7 @@ func clear_transient() -> void:
 
 # ------------------------------------------------------------------ per frame
 
-func update(dt: float, proj: PackedFloat32Array, alpha: float, cur: PackedFloat32Array, bridge: SimBridge, show_range: bool) -> void:
+func update(dt: float, proj: PackedFloat32Array, alpha: float, cur: PackedFloat32Array, bridge: SimBridge, show_range: bool, counter := PackedFloat32Array()) -> void:
 	var t := Perf.start()
 	_draw_projectiles(proj, alpha)
 	Perf.add_since("fx/projectiles", t)
@@ -514,6 +526,7 @@ func update(dt: float, proj: PackedFloat32Array, alpha: float, cur: PackedFloat3
 	Perf.add_since("fx/live", t)
 	_draw_lock(cur, bridge)
 	_draw_ranges(cur, show_range)
+	_draw_binds(counter)
 	_click_t += dt
 	if _click_t < 0.5:
 		var k := _click_t / 0.5
@@ -587,7 +600,13 @@ func _make_proj(look: String) -> Node3D:
 	add_child(root)
 	return root
 
+## Shots of the jungle's ranged creatures: the Hollow Shaman's marsh light, the Shard
+## Sprite's frost and the Elder Drake's fire (by sim::NEUTRALS index).
+const WILD_SHOT := {2: Color(0.78, 0.95, 0.45), 4: Color(0.65, 0.88, 1.0), 5: Color(1.0, 0.52, 0.2)}
+
 func _color_for(look: String, kind: int, hero: int, team: int) -> Color:
+	if kind == Defs.K_NEUTRAL:
+		return WILD_SHOT.get(hero, Color(0.95, 0.8, 0.5))
 	match look:
 		"bolt": return Defs.TEAM[team].lightened(0.25)
 		"hex": return Color(0.75, 0.45, 1.0)
@@ -678,6 +697,9 @@ static func _proj_look_of(kind: int, hero: int, team: int) -> int:
 			return 0 if team == 0 else 3
 		Defs.K_HERO:
 			return 0 if hero == 0 or hero == 6 or hero == 9 else 2
+		Defs.K_NEUTRAL:
+			# the Shard Sprite throws a bolt, the Shaman and the Drake an orb
+			return 1 if hero == 4 else 2
 	return 2
 
 ## Colour a projectile view (only when its colour changes, not every frame).
@@ -948,7 +970,7 @@ func spell(kind: int, team: int, from: Vector2, to: Vector2, radius: float, dura
 			else:
 				burst("dust", a + Vector3(0, 0.3, 0), Color(0.65, 0.6, 0.5, 0.45), 8, 0.3)
 			return
-	if hero == -2:  # delayed landing (Starfall impact)
+	if hero == -2:  # delayed landing (Cinder Comet impact)
 		_ring(b, r, Color(1.0, 0.6, 0.25), 0.7, "blast", true)
 		_ring(b, r * 1.1, Color(1.0, 0.85, 0.5), 0.8)
 		_ring(b, r * 0.9, Color(0.4, 0.25, 0.15, 0.9), 3.0, "cracks", false)
@@ -986,7 +1008,7 @@ func spell(kind: int, team: int, from: Vector2, to: Vector2, radius: float, dura
 			_ring(a, r, col, 0.35)
 			_ring(a, r * 0.8, Color(1, 1, 1, 0.8), 0.25)
 			burst("hit_melee", a + Vector3(0, 1.0, 0), col, 30, r * 0.6)
-		"1:3":  # Earthsplitter
+		"1:3":  # Ironquake
 			_ring(a, r, Color(0.45, 0.3, 0.2, 0.95), 2.6, "cracks", false)
 			_ring(a, r, col, 0.6)
 			_ring(a, r * 0.6, Color(1.0, 0.8, 0.5), 0.45)
@@ -1004,7 +1026,7 @@ func spell(kind: int, team: int, from: Vector2, to: Vector2, radius: float, dura
 			_ring(a, r, Color(0.55, 1.0, 0.6), 0.6)
 			burst("level", a + Vector3(0, 0.3, 0), Color(0.55, 1.0, 0.6), 50)
 			_flash(a + Vector3(0, 2, 0), Color(0.6, 1.0, 0.6), 3.0, 8.0, 0.6)
-		"2:3":  # Starfall: warning circle and a meteor dropping onto it
+		"2:3":  # Cinder Comet: warning circle and a meteor dropping onto it
 			_ring(b, r, Color(1.0, 0.55, 0.25, 0.9), duration, "area", false)
 			_ring(b, r, Color(1.0, 0.8, 0.4), duration, "ring", true)
 			var m := MeshInstance3D.new()
@@ -1512,6 +1534,48 @@ func _draw_ranges(cur: PackedFloat32Array, show_range: bool) -> void:
 			k += 1
 	for j in range(k, _tower_rings.size()):
 		_tower_rings[j].visible = false
+
+## Nightbound while both heroes are in sight (`SimBridge.counterplay`): a ring of the
+## leash round Sable and a tether to the bound hero, brightening as the hero nears the
+## edge, where she steps behind them. A Sable we can't see gives no row a binder, so
+## nothing here shows where she is.
+func _draw_binds(counter: PackedFloat32Array) -> void:
+	var k := 0
+	var st := SimBridge.COUNTER_STRIDE
+	var leash := SimBridge.bind_leash()
+	for i in mini(10, counter.size() / st):
+		var o := i * st
+		var s := int(counter[o + 3])
+		if counter[o + 1] <= 0.0 or s < 0 or k >= _leash_rings.size():
+			continue
+		var sv := units.view(s)
+		var bv := units.view(i)
+		if sv == null or bv == null or not sv.visible or not bv.visible:
+			continue
+		var tight := clampf(counter[o + 4] / leash, 0.0, 1.0)
+		var ring: Decal = _leash_rings[k]
+		ring.visible = true
+		ring.global_position = sv.global_position
+		ring.size = Vector3(leash * S * 2.0, 6.0, leash * S * 2.0)
+		ring.modulate = Color(Defs.BLOOD_C, 0.35 + 0.5 * tight * tight)
+		var a := Vector2(sv.global_position.x, sv.global_position.z) / S
+		var b := Vector2(bv.global_position.x, bv.global_position.z) / S
+		var tether: Decal = _tethers[k]
+		tether.visible = false
+		_path(tether, a, b, 0.35 + 0.35 * tight,
+			Color(Defs.BLOOD_C.lightened(0.25 * tight), 0.45 + 0.45 * tight))
+		k += 1
+	for j in range(k, _leash_rings.size()):
+		_leash_rings[j].visible = false
+		_tethers[j].visible = false
+
+## How many leash rings show (the probe checks a hidden Sable shows none).
+func binds_shown() -> int:
+	var k := 0
+	for d in _leash_rings:
+		if d.visible:
+			k += 1
+	return k
 
 var _last_lock := -1
 func set_lock(i: int) -> void:

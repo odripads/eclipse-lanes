@@ -46,7 +46,14 @@ pub enum Kind {
     Ranged,
     Tower,
     Core,
+    /// A jungle creep, `sim::NEUTRALS[n]` (team `NEUTRAL`).
+    Neutral(usize),
+    /// Tharvok, the Undertide: the river boss (team `NEUTRAL`).
+    Boss,
 }
+/// The jungle's team: camps and the river boss belong to neither side and fight
+/// whoever hits them.
+pub const NEUTRAL: usize = 2;
 #[derive(Clone, Debug)]
 pub struct Unit {
     pub id: usize,

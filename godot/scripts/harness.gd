@@ -7,6 +7,7 @@ extends Node
 var main: Node
 var args := {}
 var dir := ""
+var shot_failed := false
 
 func run(m: Node, a: Dictionary) -> void:
 	main = m
@@ -28,6 +29,8 @@ func run(m: Node, a: Dictionary) -> void:
 			await _shoot_ending()
 		else:
 			await _shoot()
+		if shot_failed:
+			code = 1
 	get_tree().quit(code)
 
 # ------------------------------------------------------------------ helpers
@@ -42,16 +45,17 @@ func _wait(seconds: float) -> void:
 		await get_tree().process_frame
 
 ## Advance the sim instantly (no drawing); views catch up on the next frame.
-func _advance(b: Battle, ticks: int) -> void:
+func _advance(b: Battle, ticks: int) -> PackedFloat32Array:
 	for i in ticks:
 		if b.bridge.winner() >= 0:
 			break
 		b.bridge.tick()
 	b.bridge.take_cues()
-	b.bridge.take_spawned()
+	var spawned := b.bridge.take_spawned()
 	b.cur = b.bridge.units()
 	b.prev = b.cur
 	b.acc = 0.0
+	return spawned
 
 func _until(b: Battle, cond: Callable, max_t: float, step := 10) -> bool:
 	while b.bridge.time() < max_t and b.bridge.winner() < 0:
@@ -125,9 +129,10 @@ func _heroes_fighting(b: Battle, around := -1) -> Array:
 			return group
 	return []
 
-## Unit `i` is alive and drawn for the player (not fogged or invisible).
+## Unit `i` is alive, not hidden/invisible, and inside the player's team sight.
+## Structures stay on the map through fog, so F_HIDDEN alone isn't sufficient.
 func _seen(b: Battle, i: int) -> bool:
-	return _alive(b, i) and int(b.cur[i * Defs.U_STRIDE + Defs.U_FLAGS]) & Defs.F_HIDDEN == 0
+	return _alive(b, i) and int(b.cur[i * Defs.U_STRIDE + Defs.U_FLAGS]) & Defs.F_HIDDEN == 0 and b._sees(_pos(b, i))
 
 ## Unit `i`'s view, feet to head, projects inside the viewport and clear of everything
 ## the HUD covers in play (Hud.covered_rects: top bar, tallies, minimap, console).
@@ -153,69 +158,338 @@ func _in_clear_view(b: Battle, i: int) -> bool:
 func _framed(b: Battle, group: Array) -> Array:
 	return group.filter(func(i): return _seen(b, i) and _in_clear_view(b, i))
 
-func _tower_on_hero(b: Battle) -> int:
+## Visible tower targeting hero `hero_idx`, or -1.
+func _tower_targeting(b: Battle, hero_idx: int) -> int:
 	var n := b.cur.size() / Defs.U_STRIDE
 	for i in range(10, n):
 		var o := i * Defs.U_STRIDE
-		if int(b.cur[o + Defs.U_KIND]) != Defs.K_TOWER or not _alive(b, i):
+		if int(b.cur[o + Defs.U_KIND]) != Defs.K_TOWER or not _seen(b, i):
 			continue
-		var t := int(b.cur[o + Defs.U_TGT])
-		if t >= 0 and t < 10 and b.cur[o + Defs.U_PHASE] >= 0.0:
+		if int(b.cur[o + Defs.U_TGT]) == hero_idx:
 			return i
 	return -1
+
+## True when `src` currently has a ranged basic-attack projectile flying at `tgt`.
+func _has_projectile(b: Battle, src: int, tgt: int) -> bool:
+	var ps := b.bridge.projectiles()
+	for k in range(0, ps.size(), Defs.P_STRIDE):
+		if int(ps[k + 8]) == src and int(ps[k + 9]) == tgt:
+			return true
+	return false
 
 func _look(b: Battle, p: Vector2, zoom := 1.0) -> void:
 	b.rig.zoom = zoom
 	b.rig.zoom_goal = zoom
-	b.rig.jump(p)
+	b.rig.jump(p, true) # scripted focus always stops hero follow
 
-func _snap(name: String) -> void:
+## `small`: also save the shot at 1280x720 (`<name>_720.png`), the size a 720p window
+## shows the same 1920x1080 layout at, to judge small text.
+func _snap(name: String, small := false) -> void:
 	await RenderingServer.frame_post_draw
 	var img := get_viewport().get_texture().get_image()
 	var path := dir.path_join(name + ".png")
-	img.save_png(path)
+	if img.save_png(path) != OK:
+		_missed(name)
+		return
 	print("shot ", path, " ", img.get_width(), "x", img.get_height())
+	if small:
+		img.resize(1280, 720, Image.INTERPOLATE_LANCZOS)
+		img.save_png(dir.path_join(name + "_720.png"))
 
-func _new(hero: int, seed: int) -> Battle:
+## A new autopilot match. `shoot_loading`: hold its loading screen a moment and shoot it.
+func _new(hero: int, seed: int, shoot_loading := false) -> Battle:
 	var b: Battle = main.start_battle(hero, false, seed)
 	b.bridge.set_autopilot(true)
 	b.input_enabled = false
+	if shoot_loading:
+		b.loading_hold = 1.5  # read when the (deferred) load begins
+		var t := Time.get_ticks_msec()
+		while b.loading and Time.get_ticks_msec() - t < 20000 and \
+				(b._loading_screen == null or b._loading_screen._bar < 0.6):
+			await get_tree().process_frame
+		if b.loading:
+			await _snap("00_loading", true)
+		else:
+			_missed("00_loading")
 	if b.loading:
 		await b.loaded
 	return b
 
 # ------------------------------------------------------------------ screenshots
 
+func _missed(name: String) -> void:
+	shot_failed = true
+	push_error("Could not capture " + name)
+
+## Only count non-structure units in the player's sight.
+func _visible_near(b: Battle, at: Vector2, radius: float) -> Array:
+	var group := []
+	for i in b.cur.size() / Defs.U_STRIDE:
+		if int(b.cur[i * Defs.U_STRIDE + Defs.U_KIND]) >= Defs.K_TOWER or not _seen(b, i):
+			continue
+		if _pos(b, i).distance_to(at) <= radius:
+			group.append(i)
+	return group
+
+func _both_sides(b: Battle, group: Array, minimum: int) -> bool:
+	var sides := [0, 0]
+	for i in group:
+		var team := int(b.cur[i * Defs.U_STRIDE + Defs.U_TEAM])
+		if team < 2: # (jungle creatures and Tharvok are on neither side)
+			sides[team] += 1
+	return mini(sides[0], sides[1]) >= minimum
+
+func _centre(b: Battle, group: Array) -> Vector2:
+	var sum := Vector2.ZERO
+	for i in group:
+		sum += _pos(b, i)
+	return sum / group.size()
+
+## Sim time stays fixed while the views spawn, fog syncs and the camera settles.
+## Let any respawn restore follow first, then jump and check the actual projection.
+func _frame_subject(b: Battle, at: Vector2, zoom: float) -> void:
+	await _frames(2)
+	b.fx.clear_transient()
+	if Fog.current != null:
+		Fog.current.sync()
+	_look(b, at, zoom)
+	await _wait(0.35)
+
+enum Shot { LANE, BRIDGE, TOWER, FIGHT, ASSAULT, CAMP, BOSS }
+
+## Tharvok's fights come at no fixed point of a match: once set, every later combat shot's
+## search also shoots the first one Dawn sees (Shot.BOSS, 13_tharvok), then goes on.
+var _boss_wanted := false
+var _boss_shot := false
+
+## Map sim unit id -> HP for every currently visible unit (alive, not hidden, in sight).
+func _seen_hp(b: Battle) -> Dictionary:
+	var out := {}
+	for i in b.cur.size() / Defs.U_STRIDE:
+		if _seen(b, i):
+			var o := i * Defs.U_STRIDE
+			out[int(b.cur[o + Defs.U_ID])] = b.cur[o + Defs.U_HP]
+	return out
+
+## Highest HP seen for `id` in `history` (excluding the latest entry) within `window`
+## seconds of `now`, returning [loss, peak_hp, dt] or [0.0, cur_hp, 0.0] if none.
+func _recent_loss(history: Array, id: int, cur_hp: float, window: float, now: float) -> Array:
+	var best_hp := cur_hp
+	var best_t := now
+	for k in range(history.size() - 1):
+		var t: float = history[k][0]
+		if now - t > window:
+			continue
+		var snap: Dictionary = history[k][1]
+		if snap.has(id) and float(snap[id]) > best_hp:
+			best_hp = float(snap[id])
+			best_t = t
+	return [best_hp - cur_hp, best_hp, now - best_t]
+
+func _combat_group(b: Battle, shot: Shot, i: int, anchor := Vector2.ZERO) -> Array:
+	var o := i * Defs.U_STRIDE
+	var kind := int(b.cur[o + Defs.U_KIND])
+	match shot:
+		Shot.LANE:
+			if kind != Defs.K_MELEE and kind != Defs.K_RANGED:
+				return []
+			var wave := _visible_near(b, _pos(b, i), 550)
+			if wave.size() >= 6 and wave[0] < 10 and _both_sides(b, wave, 2):
+				return wave
+		Shot.BRIDGE:
+			if kind >= Defs.K_TOWER or _pos(b, i).distance_to(anchor) > 650.0:
+				return []
+			var wave := _visible_near(b, anchor, 650)
+			if wave.size() >= 6 and _both_sides(b, wave, 3):
+				return wave
+		Shot.TOWER:
+			if kind != Defs.K_HERO:
+				return []
+			var t := _tower_targeting(b, i)
+			if t >= 0 and (b.cur[t * Defs.U_STRIDE + Defs.U_PHASE] >= 0.0 or _has_projectile(b, t, i)):
+				return [t, i]
+		Shot.FIGHT:
+			if kind != Defs.K_HERO:
+				return []
+			var heroes := _heroes_fighting(b, i)
+			if 0 in heroes or b.bridge.time() > 660.0:
+				return heroes
+		Shot.ASSAULT:
+			if kind != Defs.K_CORE or int(b.cur[o + Defs.U_FLAGS]) & Defs.F_INVULN:
+				return []
+			var attackers := []
+			for j in _visible_near(b, _pos(b, i), 800):
+				var q: int = j * Defs.U_STRIDE
+				if b.cur[q + Defs.U_TEAM] != b.cur[o + Defs.U_TEAM] and int(b.cur[q + Defs.U_TGT]) == i:
+					attackers.append(j)
+			if not attackers.is_empty():
+				return [i] + attackers
+		Shot.CAMP:
+			# a jungle creature fighting a Dawn hero (its target); before 10:00 one of a
+			# medium, large or elder camp (not the small imps) with two or more creatures
+			# still standing
+			var t := int(b.cur[o + Defs.U_TGT])
+			if kind != Defs.K_NEUTRAL or t < 0 or t >= 10 or not _seen(b, t) or int(b.cur[t * Defs.U_STRIDE + Defs.U_TEAM]) != 0:
+				return []
+			if int(b.cur[o + Defs.U_HERO]) == 0 and b.bridge.time() < 600.0:
+				return []
+			var camp := []
+			for j in _visible_near(b, _pos(b, i), 400):
+				if int(b.cur[j * Defs.U_STRIDE + Defs.U_KIND]) == Defs.K_NEUTRAL:
+					camp.append(j)
+			if camp.size() >= 2 or b.bridge.time() > 600.0:
+				return [i, t] + camp.filter(func(j): return j != i)
+		Shot.BOSS:
+			# Tharvok and the heroes in his fight (his target, and those striking him)
+			if kind != Defs.K_BOSS:
+				return []
+			var heroes := []
+			for h in 10:
+				if _seen(b, h) and _pos(b, h).distance_to(_pos(b, i)) < 900.0 \
+						and (int(b.cur[o + Defs.U_TGT]) == h or int(b.cur[h * Defs.U_STRIDE + Defs.U_TGT]) == i):
+					heroes.append(h)
+			if not heroes.is_empty():
+				return [i] + heroes
+	return []
+
+## Look for recent HP lost by the very same visible unit (within ~1 s for tower shots,
+## 0.2 s for lane/bridge/fight/assault/camp/boss) by sampling before/after `_advance`.
+## Don't advance between choosing the subject and validating the rendered frame.
+## A missed Shot.BOSS is only reported: Dawn may never see Tharvok fought.
+func _combat_shot(b: Battle, shot: Shot, name: String, zoom: float, deadline: float, anchor := Vector2.ZERO) -> void:
+	var history: Array = [[b.bridge.time(), _seen_hp(b)]]
+	while b.bridge.time() < deadline and b.bridge.winner() < 0:
+		var spawned := _advance(b, 6)
+		var now := b.bridge.time()
+		history.append([now, _seen_hp(b)])
+		while history.size() > 2 and now - float(history[0][0]) > 1.05:
+			history.pop_front()
+		if not b.me_alive() or b.bridge.winner() >= 0:
+			continue
+		if shot == Shot.FIGHT:
+			fight_size = 6 if now < 660.0 else 4
+		if _boss_wanted and not _boss_shot and shot != Shot.BOSS:
+			if await _try_shot(b, Shot.BOSS, "13_tharvok", 1.0, history, spawned):
+				_boss_shot = true
+				continue
+		if await _try_shot(b, shot, name, zoom, history, spawned, anchor):
+			if shot == Shot.BOSS:
+				_boss_shot = true
+			return
+	if shot == Shot.BOSS:
+		print("shoot 13_tharvok: Dawn never saw Tharvok fought this match")
+	else:
+		_missed(name)
+
+## One sample of `_combat_shot`: frame each visible unit that just lost HP and whose
+## `_combat_group` is non-empty, and shoot the first that frames cleanly. True if shot.
+func _try_shot(b: Battle, shot: Shot, name: String, zoom: float, history: Array, spawned: PackedFloat32Array, anchor := Vector2.ZERO) -> bool:
+	var window := 1.05 if shot == Shot.TOWER else 0.25
+	var now := b.bridge.time()
+	for i in b.cur.size() / Defs.U_STRIDE:
+		if not _seen(b, i):
+			continue
+		var o := i * Defs.U_STRIDE
+		var id := int(b.cur[o + Defs.U_ID])
+		var cur_hp := b.cur[o + Defs.U_HP]
+		var dmg := _recent_loss(history, id, cur_hp, window, now)
+		if float(dmg[0]) < 1.0:
+			continue
+		var group := _combat_group(b, shot, i, anchor)
+		if group.is_empty():
+			continue
+		var at: Vector2
+		if shot == Shot.BRIDGE:
+			at = anchor.lerp(_centre(b, group), 0.7)
+		elif shot == Shot.TOWER:
+			at = _pos(b, group[0]).lerp(_pos(b, i), 0.5)
+		elif shot == Shot.CAMP:
+			at = _pos(b, i).lerp(_pos(b, group[1]), 0.4)
+		elif shot == Shot.BOSS:
+			at = _pos(b, i).lerp(SimBridge.fountain(0), 0.05)
+		else:
+			at = _pos(b, i).lerp(_centre(b, group), 0.5)
+		await _frame_subject(b, CameraRig.follow_point(at, zoom), zoom)
+		var framed := _framed(b, group)
+		if b.rig.follow or i not in framed:
+			continue
+		if shot == Shot.TOWER or shot == Shot.ASSAULT:
+			if framed.size() < 2:
+				continue
+		elif shot == Shot.CAMP:
+			# the creature and the hero it fights
+			if group[1] not in framed:
+				continue
+		elif shot == Shot.BOSS:
+			# Tharvok and at least one hero in his fight
+			if framed.size() < 2:
+				continue
+		elif not _both_sides(b, framed, 2):
+			continue
+		if shot == Shot.TOWER:
+			b.select(group[0])
+		elif shot == Shot.ASSAULT or shot == Shot.CAMP or shot == Shot.BOSS:
+			b.select(i)
+		elif shot == Shot.FIGHT:
+			var pick := i
+			if pick == 0:
+				for j in framed:
+					if int(b.cur[j * Defs.U_STRIDE + Defs.U_TEAM]) != int(b.cur[Defs.U_TEAM]):
+						pick = j
+						break
+				if pick == 0:
+					for j in framed:
+						if j > 0:
+							pick = j
+							break
+			b.select(pick)
+		# Show only effects spawned during this sample, after the views exist.
+		b._handle_spawned(spawned)
+		await _frames(3)
+		print("shoot %s %s target=%d id=%d hp=%.1f->%.1f in %.1fs protected=%s visible=%s framed=%d/%d follow=%s" % [
+			name, Defs.clock(now), i, id, float(dmg[1]), cur_hp, float(dmg[2]),
+			bool(int(b.cur[o + Defs.U_FLAGS]) & Defs.F_INVULN), b._sees(_pos(b, i)), framed.size(), group.size(), b.rig.follow])
+		await _snap(name)
+		b.select(-1)
+		return true
+	return false
+
 func _shoot() -> void:
-	# hero select
+	# the title, then hero select (every hero's with --select-all)
 	var menu := Menu.new()
 	main.add_child(menu)
 	menu.setup(main.world, main.audio)
-	menu._select(int(args.get("hero", "1")))
+	var t := Time.get_ticks_msec()
+	while Art.peek(Art.MENU) == null and Time.get_ticks_msec() - t < 10000:
+		await get_tree().process_frame
 	if not menu.cards_done:
 		await menu.cards_ready
-	await _wait(0.6)
-	await _snap("00_menu")
+	await _wait(1.0)
+	await _snap("00_title", true)
+	menu.show_select()
+	var picks := range(10) if args.has("select-all") else [int(args.get("hero", "1"))]
+	for h in picks:
+		menu._select(h)
+		t = Time.get_ticks_msec()
+		while not menu.splash_settled() and Time.get_ticks_msec() - t < 10000:
+			await get_tree().process_frame
+		await _wait(0.3)
+		await _snap("00_menu" if picks.size() == 1 else "00_select_%s" % Art.splash(h), true)
+	menu.activate(false)  # as a match start does: the splashes go, the 3D world comes back
 	menu.queue_free()
 	await _frames(2)
 
-	var b: Battle = await _new(int(args.get("hero", "0")), int(args.get("seed", "7")))
-	# base at the start: the Dawn plateau, fountain and core
+	var b: Battle = await _new(int(args.get("hero", "0")), int(args.get("seed", "7")), true)
+	b.time_scale = 0.0
 	_advance(b, 30 * 24)
-	_look(b, SimBridge.fountain(0).lerp(Vector2(2400, 2400), 0.18), 1.1)
-	await _wait(1.5)
-	await _snap("01_base")
-	# first lane clash, ~1:10
-	_advance(b, maxi(0, int((64.0 - b.bridge.time()) * 30.0)))
-	b.rig.follow = false
-	for k in 6:
-		_look(b, _hotspot(b), 1.0)
-		await _wait(1.0)
-	await _snap("02_lane_clash")
-	b.rig.zoom_goal = 0.8
-	_look(b, _hotspot(b, 500.0), 0.8)
-	await _wait(1.2)
-	await _snap("03_lane_closeup")
+	await _frame_subject(b, SimBridge.fountain(0).lerp(Vector2(2400, 2400), 0.18), 1.1)
+	if b.rig.follow:
+		_missed("01_base")
+	else:
+		await _snap("01_base")
+	_advance(b, 30 * 21)
+	await _combat_shot(b, Shot.LANE, "02_lane_clash", 1.0, 100.0)
+	await _combat_shot(b, Shot.LANE, "03_lane_closeup", 0.8, 150.0)
 	# HUD: shop and scoreboard
 	b.toggle_shop()
 	await _wait(0.4)
@@ -228,127 +502,30 @@ func _shoot() -> void:
 	# the stone mid bridge at ~1:50, beside the 2D client's docs/shots/2d-midbridge.png
 	var mb := MapGen.bridges()
 	var mid := Vector2(mb[2], mb[3])
-	var sides := [0, 0]
-	var near := func(bb: Battle) -> Array:
-		var out := []
-		sides[0] = 0
-		sides[1] = 0
-		for i in bb.cur.size() / Defs.U_STRIDE:
-			var o := i * Defs.U_STRIDE
-			if bb.cur[o + Defs.U_HP] > 0.0 and int(bb.cur[o + Defs.U_KIND]) < Defs.K_TOWER and _pos(bb, i).distance_to(mid) < 650.0:
-				out.append(_pos(bb, i))
-				sides[int(bb.cur[o + Defs.U_TEAM])] += 1
-		return out
 	_advance(b, maxi(0, int((100.0 - b.bridge.time()) * 30.0)))
-	# a clash on the bridge: both waves (and ideally a hero) at it
-	if not _until(b, func(bb): return (near.call(bb) as Array).size() >= 8 and mini(sides[0], sides[1]) >= 3, 260.0, 3):
-		_until(b, func(bb): return (near.call(bb) as Array).size() >= 6, 320.0, 6)
-	var group: Array = near.call(b)
-	var bc := mid
-	if not group.is_empty():
-		var sum := Vector2.ZERO
-		for p: Vector2 in group:
-			sum += p
-		bc = mid.lerp(sum / group.size(), 0.7)
-	_look(b, bc, 0.85)
-	await _wait(1.2)
-	await _snap("10_midbridge")
-	# tower dive
-	if _until(b, func(bb): return _tower_on_hero(bb) >= 0, 900.0, 6):
-		var t := _tower_on_hero(b)
-		var tgt := int(b.cur[t * Defs.U_STRIDE + Defs.U_TGT])
-		_look(b, _pos(b, t).lerp(_pos(b, tgt), 0.5), 0.95)
-		b.select(t)
-		await _wait(0.9)
-		await _snap("06_tower_dive")
-		b.select(-1)
-	# teamfight, as the player plays it: a clash around the player's own hero with the
-	# camera following that hero, shot once at least four of the clash's visible heroes
-	# stand where the HUD leaves the screen clear. Hold out for six heroes, settle for
-	# four; with no clash around the player by 25:00, frame any clash instead.
-	fight_size = 6
-	var found := _until(b, func(bb): return not _heroes_fighting(bb, 0).is_empty(), 1100.0, 10)
-	if not found:
-		fight_size = 4
-		found = _until(b, func(bb): return not _heroes_fighting(bb, 0).is_empty(), 1500.0, 10)
-	if found:
-		b.rig.zoom = 1.1
-		b.rig.zoom_goal = 1.1
-		b.rig.follow = true
-		# let the views catch up with the skipped time, then wait for a clean frame
-		await _wait(1.0)
-		var best: Array = []
-		var clash: Array = []
-		for k in 24:
-			clash = _heroes_fighting(b, 0)
-			if clash.is_empty():
-				clash = _heroes_fighting(b)
-			var framed := _framed(b, clash)
-			if framed.size() > best.size():
-				best = framed
-			if framed.size() >= mini(4, clash.size()) and not clash.is_empty():
-				best = framed
-				break
-			await _wait(0.25)
-		for i in best:
-			if int(b.cur[i * Defs.U_STRIDE + Defs.U_TEAM]) != int(b.cur[Defs.U_TEAM]):
-				b.select(i)
-				break
-		await _wait(0.1)
-		await _snap("07_teamfight")
-		print("shoot teamfight: following the player's hero (follow %s), %d of %d visible clash heroes in the clear view at %s" % [
-			b.rig.follow, _framed(b, clash).size(), clash.size(), Defs.clock(b.bridge.time())])
-		b.select(-1)
-		b.rig.follow = false
-	elif _until(b, func(bb): return not _heroes_fighting(bb).is_empty(), 1500.0, 10):
-		var g := _heroes_fighting(b)
-		var c := Vector2.ZERO
-		for i in g:
-			c += _pos(b, i)
-		_look(b, c / g.size(), 1.0)
-		for k in 4:
-			await _wait(0.5)
-			var g2 := _heroes_fighting(b)
-			if not g2.is_empty():
-				c = Vector2.ZERO
-				for i in g2:
-					c += _pos(b, i)
-				_look(b, c / g2.size(), 1.0)
-		# the inspect panel: an enemy hero in the fight
-		for i in _heroes_fighting(b):
-			if int(b.cur[i * Defs.U_STRIDE + Defs.U_TEAM]) != int(b.cur[Defs.U_TEAM]):
-				b.select(i)
-				break
-		await _wait(0.1)
-		await _snap("07_teamfight")
-		print("shoot teamfight: no clash around the player; framed %d of %d visible clash heroes" % [
-			_framed(b, _heroes_fighting(b)).size(), _heroes_fighting(b).size()])
-		b.select(-1)
-	# assault on a base: a core under attack
-	var core_hit := func(bb: Battle) -> bool:
-		var n := bb.cur.size() / Defs.U_STRIDE
-		for i in range(10, n):
-			var o := i * Defs.U_STRIDE
-			if int(bb.cur[o + Defs.U_KIND]) == Defs.K_CORE and bb.cur[o + Defs.U_HP] < bb.cur[o + Defs.U_MHP] * 0.9 and bb.cur[o + Defs.U_HP] > 0.0:
-				return true
-		return false
-	if _until(b, core_hit, 3000.0, 30):
-		var n := b.cur.size() / Defs.U_STRIDE
-		for i in range(10, n):
-			var o := i * Defs.U_STRIDE
-			if int(b.cur[o + Defs.U_KIND]) == Defs.K_CORE and b.cur[o + Defs.U_HP] < b.cur[o + Defs.U_MHP] * 0.9:
-				_look(b, _pos(b, i).lerp(_hotspot(b), 0.4), 1.1)
-				break
-		await _wait(1.5)
-		await _snap("08_base_assault")
-	_until(b, func(bb): return bb.bridge.winner() >= 0, 4000.0, 60)
-	b.cur = b.bridge.units()
-	# the ending: the camera on the fallen core as it collapses, then the results
-	while b.finale_t < 1.4:
-		await get_tree().process_frame
-	await _snap("09_finale")
-	await _wait(Battle.FINALE + 0.8)
-	await _snap("11_end")
+	await _combat_shot(b, Shot.BRIDGE, "10_midbridge", 0.85, 320.0, mid)
+	# the jungle: a Dawn hero fighting a camp, the creature in the inspect panel
+	await _combat_shot(b, Shot.CAMP, "12_camp_fight", 0.72, 840.0)
+	# from here on, the first Tharvok fight Dawn sees is shot on the way (13_tharvok)
+	_boss_wanted = true
+	await _combat_shot(b, Shot.TOWER, "06_tower_dive", 0.95, 900.0)
+	await _combat_shot(b, Shot.FIGHT, "07_teamfight", 1.1, 1500.0)
+	await _combat_shot(b, Shot.ASSAULT, "08_base_assault", 1.0, 3000.0)
+	if not _boss_shot:
+		await _combat_shot(b, Shot.BOSS, "13_tharvok", 1.0, 4000.0)
+	if _until(b, func(bb): return bb.bridge.winner() >= 0, 4000.0, 60) or b.bridge.winner() >= 0:
+		b.cur = b.bridge.units()
+		if Fog.current != null:
+			Fog.current.sync()
+		# the ending: the camera on the fallen core as it collapses, then the results
+		while b.finale_t < 1.4:
+			await get_tree().process_frame
+		await _snap("09_finale")
+		await _wait(Battle.FINALE + 0.8)
+		await _snap("11_end", true)
+	else:
+		_missed("09_finale")
+		_missed("11_end")
 	print("shoot done: winner=", b.bridge.winner(), " time=", Defs.clock(b.bridge.time()))
 
 ## --shoot DIR --ending: an autopilot match played to its end at once, then the ending as
@@ -360,15 +537,24 @@ func _shoot_ending() -> void:
 		var n := bb.cur.size() / Defs.U_STRIDE
 		for i in range(10, n):
 			var o := i * Defs.U_STRIDE
-			if int(bb.cur[o + Defs.U_KIND]) == Defs.K_CORE and bb.cur[o + Defs.U_HP] > 0.0 and bb.cur[o + Defs.U_HP] < bb.cur[o + Defs.U_MHP] * 0.25:
+			if int(bb.cur[o + Defs.U_KIND]) == Defs.K_CORE and _seen(bb, i) \
+					and bb.cur[o + Defs.U_HP] < bb.cur[o + Defs.U_MHP] * 0.25:
 				return i
 		return -1
 	if _until(b, func(bb): return low.call(bb) >= 0, 4000.0, 30):
-		_look(b, _pos(b, low.call(b)), 1.0)
+		var core: int = low.call(b)
+		await _frames(2)
+		if Fog.current != null:
+			Fog.current.sync()
+		_look(b, _pos(b, core), 1.0)
 		var t0 := Time.get_ticks_msec()
 		while b.bridge.winner() < 0 and Time.get_ticks_msec() - t0 < 60000:
 			await get_tree().process_frame
-	_until(b, func(bb): return bb.bridge.winner() >= 0, 4000.0, 60)
+	if not (_until(b, func(bb): return bb.bridge.winner() >= 0, 4000.0, 60) or b.bridge.winner() >= 0):
+		_missed("ending")
+		return
+	if Fog.current != null:
+		Fog.current.sync()
 	for t in [0.4, 1.2, 2.0]:
 		while b.finale_t < t:
 			await get_tree().process_frame
@@ -376,7 +562,7 @@ func _shoot_ending() -> void:
 	while not b.ended:
 		await get_tree().process_frame
 	await _wait(0.8)
-	await _snap("ending_results")
+	await _snap("ending_results", true)
 	print("shoot ending: winner=%d at %s, camera %.0f units from the fallen core" % [
 		b.bridge.winner(), Defs.clock(b.bridge.time()),
 		b.rig.focus.distance_to(CameraRig.follow_point(Vector2(b.cur[b.finale_core * Defs.U_STRIDE + Defs.U_X], b.cur[b.finale_core * Defs.U_STRIDE + Defs.U_Y]), b.rig.zoom))])
@@ -723,13 +909,20 @@ static func _pct(sorted: PackedFloat32Array, q: float) -> float:
 		return 0.0
 	return sorted[clampi(int(round(q * (sorted.size() - 1))), 0, sorted.size() - 1)]
 
+## A hitch: a frame of at least this many microseconds (measured in whole microseconds,
+## so a 33.3 ms frame counts; 30 fps is 33,333).
+const HITCH_USEC := 33000
+
 ## Frame-time recorder: plays an autopilot match in real time with the camera on the hero,
 ## as a player sees it, then jumps to the first teamfight (six heroes, else four) and
 ## records that too, the camera kept on the fight. Every frame over 25 ms, or that compiles
 ## a pipeline, is logged with what the client did in it (sim ticks, views spawned, models
 ## instantiated, cues, new nodes, pipeline compiles, script time per section). Summary and spikes go to the file
 ## given after --hitch; --teamfight SECONDS sets the fight window (default 30, 0 skips it).
+## The machine's load (1/5/15-minute load averages and the busiest processes) is sampled
+## before and after and written to the same file, so a run on a busy machine shows it.
 func _hitch() -> void:
+	var load_start := _machine_load("start")
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 	var seconds := float(args.get("seconds", "180"))
@@ -763,9 +956,12 @@ func _hitch() -> void:
 			# the jump spawns a whole board of views at once: let that settle unrecorded
 			await _wait(1.5)
 			runs.append(["teamfight", await _record(b, fight_s, track)])
+	var load_end := _machine_load("end")
 	var lines: Array[String] = []
+	lines.append_array(load_start)
 	for r in runs:
 		lines.append_array(_hitch_summary(r[0], r[1]))
+	lines.append_array(load_end)
 	lines.append("SYNC attack release: mean %.3f s, max %.3f s over %d releases; cast release: mean %.3f s, max %.3f s over %d wound-up casts" % [
 		b.sync_err_sum / maxf(b.sync_err_n, 1), b.sync_err_max, b.sync_err_n,
 		b.cast_err_sum / maxf(b.cast_err_n, 1), b.cast_err_max, b.cast_err_n])
@@ -776,7 +972,7 @@ func _hitch() -> void:
 		for l in lines:
 			f.store_line(l)
 		f.store_line("")
-		f.store_line("frame, game clock, frame time, main-thread CPU time in the frame, process and render CPU of the previous frame, GPU, sim ticks, views spawned, models instantiated, cues, node delta, pipeline compiles | script ms by section, wall/CPU (>= 1 ms wall)")
+		f.store_line("frame, game clock, frame time, main-thread CPU time in the frame (and its share of the frame), process and render CPU of the previous frame, GPU, sim ticks, views spawned, models instantiated, cues, node delta, pipeline compiles, process context switches in the frame (voluntary/involuntary, all threads) | script ms by section, wall/CPU (>= 1 ms wall) | cause tags")
 		for r in runs:
 			f.store_line("-- %s" % r[0])
 			for s in r[1]["spikes"]:
@@ -800,10 +996,16 @@ func _record(b: Battle, seconds: float, track: Callable) -> Dictionary:
 	var cpu_sum := {}
 	var over4 := 0
 	var over4_cpu := 0
-	# frames over 33 ms whose main thread ran on a CPU for under 60% of the frame, with
-	# the GPU under 25 ms: the OS parked the thread (machine load), not the game's work
-	var preempted := 0
+	# hitches (HITCH_USEC or longer) with no work the recorder can attribute: no pipeline
+	# compile, model instantiation, sim catch-up, heavy script or GPU frame. The recorder
+	# can't tell a descheduled main thread from a blocked one or from engine work it
+	# doesn't measure, so these stay "unclassified"; how many of them the main thread
+	# spent mostly off its CPU is counted alongside, as a hint only.
+	var unclassified := 0
+	var unclassified_offcpu := 0
+	var hitches := 0
 	var has_cpu := Perf.has_cpu()
+	var csw_prev := SimBridge.context_switches()
 	var cpu_prev := SimBridge.thread_cpu_usec()
 	var clock0 := b.bridge.time()
 	var start := Time.get_ticks_usec()
@@ -814,8 +1016,13 @@ func _record(b: Battle, seconds: float, track: Callable) -> Dictionary:
 	while Time.get_ticks_usec() - start < seconds * 1000000.0 and b.bridge.winner() < 0:
 		await get_tree().process_frame
 		var now := Time.get_ticks_usec()
-		var ms := (now - t_prev) / 1000.0
+		var frame_us := now - t_prev
+		var ms := frame_us / 1000.0
 		t_prev = now
+		var csw := SimBridge.context_switches()
+		var d_vol := csw[0] - csw_prev[0]
+		var d_invol := csw[1] - csw_prev[1]
+		csw_prev = csw
 		var cpu_now := SimBridge.thread_cpu_usec()
 		var cpu_ms := (cpu_now - cpu_prev) / 1000.0
 		cpu_prev = cpu_now
@@ -857,8 +1064,8 @@ func _record(b: Battle, seconds: float, track: Callable) -> Dictionary:
 		over4 += int(heavy)
 		over4_cpu += int(heavy_cpu)
 		var gpu_now := RenderingServer.viewport_get_measured_render_time_gpu(vp_rid)
-		var parked := has_cpu and ms > 33.3 and cpu_ms < ms * 0.6 and gpu_now < 25.0
-		preempted += int(parked)
+		var hitch := frame_us >= HITCH_USEC
+		hitches += int(hitch)
 		if ms > 25.0 or heavy or d_pc > 0:
 			var parts := []
 			var script_us := 0
@@ -873,35 +1080,42 @@ func _record(b: Battle, seconds: float, track: Callable) -> Dictionary:
 			var gpu := RenderingServer.viewport_get_measured_render_time_gpu(vp_rid)
 			var rcpu := RenderingServer.viewport_get_measured_render_time_cpu(vp_rid) + RenderingServer.get_frame_setup_time_cpu()
 			var proc := Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0
-			spikes.append("%6d  %s  %6.1f ms  main-thread cpu %5.1f  process %5.1f  render-cpu %5.1f  gpu %5.1f  draws %4d  prims %4dk  ticks %d  views %2d  models %2d  cues %3d  nodes %+4d  pipelines %+d %s | %s" % [
-				frames.size(), Defs.clock(b.bridge.time()), ms, cpu_ms, proc, rcpu, gpu,
-				Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
-				Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME) / 1000,
-				p["ticks"], p["views"], p["models"], p["cues"],
-				d_nodes, d_pc, ("(" + ", ".join(pc_kinds) + ")") if not pc_kinds.is_empty() else "", ", ".join(parts)])
 			var tags := []
 			if d_pc > 0: tags.append("pipeline compile")
 			if int(p["models"]) > 0: tags.append("model instantiate")
 			if int(p["ticks"]) > 2: tags.append("sim catch-up")
 			if script_us > 8000: tags.append("script > 8 ms")
-			if parked: tags.append("OS preemption")
-			if tags.is_empty(): tags.append("other (render/OS)")
+			elif heavy: tags.append("script section > 4 ms")
+			if gpu > 25.0: tags.append("gpu > 25 ms")
+			if tags.is_empty():
+				tags.append("unclassified")
+				if hitch:
+					unclassified += 1
+					unclassified_offcpu += int(has_cpu and cpu_ms < ms * 0.6)
+			if hitch:
+				tags.append("HITCH")
+			spikes.append("%6d  %s  %6.1f ms  main-thread cpu %5.1f (%3.0f%%)  process %5.1f  render-cpu %5.1f  gpu %5.1f  draws %4d  prims %4dk  ticks %d  views %2d  models %2d  cues %3d  nodes %+4d  pipelines %+d %s  csw %d/%d | %s | %s" % [
+				frames.size(), Defs.clock(b.bridge.time()), ms, cpu_ms, 100.0 * cpu_ms / maxf(ms, 0.001), proc, rcpu, gpu,
+				Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
+				Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME) / 1000,
+				p["ticks"], p["views"], p["models"], p["cues"],
+				d_nodes, d_pc, ("(" + ", ".join(pc_kinds) + ")") if not pc_kinds.is_empty() else "",
+				d_vol, d_invol, ", ".join(parts), ", ".join(tags)])
 			for t in tags:
-				causes[t] = int(causes.get(t, 0)) + 1
+				if t != "HITCH":
+					causes[t] = int(causes.get(t, 0)) + 1
 	return {"frames": frames, "gpus": gpus, "stamps": stamps, "compiles": compiles, "spikes": spikes, "causes": causes, "clock0": clock0,
 		"clock1": b.bridge.time(), "seconds": (Time.get_ticks_usec() - start) / 1000000.0,
 		"section_max": section_max, "over4": over4, "cpu_max": cpu_max, "cpu_sum": cpu_sum, "over4_cpu": over4_cpu,
-		"preempted": preempted, "has_cpu": has_cpu}
+		"hitches": hitches, "unclassified": unclassified, "unclassified_offcpu": unclassified_offcpu, "has_cpu": has_cpu}
 
 func _hitch_summary(label: String, r: Dictionary) -> Array[String]:
 	var frames: PackedFloat32Array = r["frames"]
 	var total_s: float = r["seconds"]
 	var sorted := frames.duplicate()
 	sorted.sort()
-	var over33 := 0
 	var over20 := 0
 	for f in frames:
-		over33 += int(f > 33.3)
 		over20 += int(f > 20.0)
 	var lines: Array[String] = []
 	var size := get_viewport().get_texture().get_size()
@@ -909,7 +1123,7 @@ func _hitch_summary(label: String, r: Dictionary) -> Array[String]:
 		Defs.clock(r["clock0"]), Defs.clock(r["clock1"]), size.x, size.y, main.world.quality])
 	lines.append("HITCH %s frame ms: p50 %.1f  p90 %.1f  p99 %.1f  max %.1f  avg fps %.1f" % [label, _pct(sorted, 0.5), _pct(sorted, 0.9),
 		_pct(sorted, 0.99), sorted[sorted.size() - 1] if not sorted.is_empty() else 0.0, frames.size() / maxf(total_s, 0.001)])
-	lines.append("HITCH %s frames over 33 ms: %d, over 20 ms: %d; pipelines compiled: %d" % [label, over33, over20, r["compiles"]])
+	lines.append("HITCH %s hitches (frames of %d us or more): %d, over 20 ms: %d; pipelines compiled: %d" % [label, HITCH_USEC, r["hitches"], over20, r["compiles"]])
 	# GPU time per frame (the viewport's measured render time), overall and per 30 s of
 	# the run: a fanless laptop throttles under a long vsync-off run, so it drifts upward
 	var gpus: PackedFloat32Array = r["gpus"]
@@ -935,13 +1149,13 @@ func _hitch_summary(label: String, r: Dictionary) -> Array[String]:
 		windows.append("%.1f" % (w_sum / w_n))
 	lines.append("HITCH %s gpu ms: avg %.1f  p50 %.1f  p90 %.1f  p99 %.1f  max %.1f; avg per 30 s: %s" % [label, gsum / maxf(gpus.size(), 1),
 		_pct(gs, 0.5), _pct(gs, 0.9), _pct(gs, 0.99), gs[gs.size() - 1] if not gs.is_empty() else 0.0, ", ".join(windows)])
-	if r["has_cpu"]:
-		lines.append("HITCH %s frames over 33 ms with the main thread parked by the OS (on a CPU under 60%% of the frame, GPU under 25 ms): %d" % [label, r["preempted"]])
+	lines.append("HITCH %s unclassified hitches (no compile, model, sim catch-up, script over 8 ms or GPU over 25 ms to blame): %d%s" % [label, r["unclassified"],
+		(", %d of them with the main thread on its CPU under 60%% of the frame (waiting or descheduled: the recorder can't tell which)" % r["unclassified_offcpu"]) if r["has_cpu"] else ""])
 	var cl := []
 	var causes: Dictionary = r["causes"]
 	for k in causes:
 		cl.append("%s %d" % [k, causes[k]])
-	lines.append("HITCH %s spike causes (frames over 25 ms, tags overlap): %s" % [label, ", ".join(cl) if not cl.is_empty() else "none"])
+	lines.append("HITCH %s spike causes (frames over 25 ms or with a compile or a heavy script section; tags overlap): %s" % [label, ", ".join(cl) if not cl.is_empty() else "none"])
 	var smax: Dictionary = r["section_max"]
 	var top := []
 	for k: String in ["sim", "cues", "units", "fx", "hud", "bars", "canopy"]:
@@ -966,6 +1180,52 @@ func _hitch_summary(label: String, r: Dictionary) -> Array[String]:
 			subs.append("%s %.1f" % [k, int(smax[k]) / 1000.0])
 	lines.append("HITCH %s worst sub-sections (ms): %s" % [label, ", ".join(subs) if not subs.is_empty() else "none over 0.5"])
 	return lines
+
+## The machine's load now, as LOAD lines for the hitch file: wall-clock time, the 1/5/15-
+## minute load averages and the processes using the most CPU (a one-second `top` sample
+## on macOS, `ps` elsewhere). Run before and after a recording, never during one.
+func _machine_load(when: String) -> Array[String]:
+	var lines: Array[String] = []
+	var stamp := Time.get_datetime_string_from_system(false, true)
+	var avg := ""
+	var out := []
+	if OS.get_name() == "macOS":
+		if OS.execute("/usr/sbin/sysctl", ["-n", "vm.loadavg"], out) == 0 and not out.is_empty():
+			avg = String(out[0]).replace("{", "").replace("}", "").strip_edges()
+	elif FileAccess.file_exists("/proc/loadavg"):
+		var parts := FileAccess.get_file_as_string("/proc/loadavg").split(" ", false)
+		if parts.size() >= 3:
+			avg = "%s %s %s" % [parts[0], parts[1], parts[2]]
+	var cores := OS.get_processor_count()
+	lines.append("LOAD %s %s: load average 1/5/15 min %s (%d logical CPUs)" % [when, stamp, avg if avg != "" else "unavailable", cores])
+	var procs := _top_processes(8)
+	lines.append("LOAD %s top CPU: %s" % [when, ", ".join(procs) if not procs.is_empty() else "unavailable"])
+	return lines
+
+## The `n` processes using the most CPU now: "name pid N.N%".
+func _top_processes(n: int) -> Array[String]:
+	var rows: Array[String] = []
+	var out := []
+	if OS.get_name() == "macOS":
+		# two samples a second apart: the second one's %CPU covers that second
+		if OS.execute("/usr/bin/top", ["-l", "2", "-s", "1", "-n", str(n), "-o", "cpu", "-stats", "pid,cpu,command"], out) == 0 and not out.is_empty():
+			var text := String(out[0])
+			var at := text.rfind("PID")
+			if at >= 0:
+				for line in text.substr(at).split("\n", false).slice(1):
+					var f := line.strip_edges().split(" ", false)
+					if f.size() >= 3:
+						rows.append("%s %s %s%%" % [" ".join(f.slice(2)), f[0], f[1]])
+	if rows.is_empty() and OS.execute("ps", ["-Ao", "pcpu=,pid=,comm="], out) == 0 and not out.is_empty():
+		var all := []
+		for line in String(out[-1]).split("\n", false):
+			var f := line.strip_edges().split(" ", false)
+			if f.size() >= 3 and f[0].is_valid_float():
+				all.append([f[0].to_float(), f[1], " ".join(f.slice(2)).get_file()])
+		all.sort_custom(func(a, b): return a[0] > b[0])
+		for r in all.slice(0, n):
+			rows.append("%s %s %.1f%%" % [r[2], r[1], r[0]])
+	return rows
 
 # ------------------------------------------------------------------ smoke
 
@@ -1009,6 +1269,8 @@ func _smoke() -> int:
 			33:
 				b.minimap_click(Vector2(2400, 2400), MOUSE_BUTTON_LEFT)
 				b.rig.follow = true
+			35:
+				b.drink_pearl()
 	await _frames(3)
 	var w := b.bridge.winner()
 	var end_ok := await _smoke_ending(b) if w >= 0 else false
@@ -1017,6 +1279,9 @@ func _smoke() -> int:
 		b.units.views.size(), (Time.get_ticks_msec() - t0) / 1000.0])
 	print("SMOKE sync: attack release mean %.3f s over %d; cast release mean %.3f s, max %.3f s over %d wound-up casts" % [
 		b.sync_err_sum / maxf(b.sync_err_n, 1), b.sync_err_n, b.cast_err_sum / maxf(b.cast_err_n, 1), b.cast_err_max, b.cast_err_n])
+	var slain: PackedFloat32Array = b.jungle.get("slain", PackedFloat32Array())
+	print("SMOKE jungle: %d views built outside their pools %s; Tharvok slain %d times%s" % [
+		b.units.unpooled, b.units.unpooled_by, slain.size() / 2, (" (first at %s)" % Defs.clock(slain[0])) if slain.size() > 0 else ""])
 	return 0 if w >= 0 and end_ok else 1
 
 ## The ending, watched frame by frame once a core has fallen: player input is off, the

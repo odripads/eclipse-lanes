@@ -71,6 +71,12 @@ pub fn trail_dist(p: Vec2) -> f32 {
     trail_distance(p)
 }
 
+/// Distance to the nearest jungle-camp footpath, or out of the nearest camp
+/// clearing or the river boss's pit (0 inside one).
+pub fn camp_dist(p: Vec2) -> f32 {
+    camp_distance(p)
+}
+
 /// Distance to the nearest lane centre line.
 pub fn lane_dist(p: Vec2) -> f32 {
     lane_distance(p)
@@ -162,6 +168,7 @@ fn build_fill() -> Vec<Filler> {
             if lane_d < 122.
                 || river_dist(p) < 120.
                 || trail_distance(p) < 56.
+                || camp_distance(p) < 56.
                 || base_d(p) < 300.
                 || shrines.iter().any(|q| q.distance(p) < 130.)
             {
