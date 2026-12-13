@@ -52,6 +52,7 @@ var _spin := 0.0
 static var _ring_tex: Texture2D
 static var _sel_tex: Texture2D
 static var _hover_tex: Texture2D
+static var _hero_rims: Array = []
 
 static func ring_texture() -> Texture2D:
 	if _ring_tex == null:
@@ -116,6 +117,8 @@ func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -
 	model = Models.instantiate(reg_name)
 	add_child(model)
 	Models.dress(model, reg_name, team)
+	if kind == Defs.K_HERO:
+		_apply_hero_rim()
 	# heights from the dressed model's real bounds (bars, projectiles and popups anchor here)
 	var box := Portrait._bounds(model)
 	var top := box.end.y if box.size.y > 0.3 else 2.0
@@ -162,6 +165,20 @@ func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -
 	if kind == Defs.K_TOWER or kind == Defs.K_CORE:
 		yaw = PI * 0.25 if team == 0 else -PI * 0.75
 	model.rotation.y = yaw
+
+## A shared expanded back-face shell leaves a fine team-coloured rim around each hero.
+## It is especially useful for green heroes against leaves, and costs no per-frame script work.
+func _apply_hero_rim() -> void:
+	while _hero_rims.size() <= team:
+		_hero_rims.append(null)
+	if _hero_rims[team] == null:
+		var mat := ShaderMaterial.new()
+		mat.shader = load("res://shaders/hero_rim.gdshader")
+		mat.set_shader_parameter("rim_color", Color(Defs.TEAM[team].lightened(0.45), 0.78))
+		mat.set_shader_parameter("width", 0.045)
+		_hero_rims[team] = mat
+	for mi in model.find_children("*", "GeometryInstance3D", true, false):
+		(mi as GeometryInstance3D).material_overlay = _hero_rims[team]
 
 ## Height of the floating focus crystal above a tower or core (projectiles start here).
 func crystal_height() -> float:

@@ -15,9 +15,14 @@ uniform float canopy_from = 2.0;
 uniform float leafy = 1.0;
 uniform float hue_amount = 1.0;
 uniform float saturation = 1.0;
+uniform float lane_quiet = 0.0;
+uniform vec2 lane_map_origin = vec2(-900.0);
+uniform float lane_map_size = 6600.0;
+uniform sampler2D lane_distance_map : filter_linear, repeat_disable;
 uniform vec3 backlight_tint = vec3(0.25, 0.32, 0.1);
 
 varying float hue;
+varying float lane_edge;
 #ifdef CANOPY_FADE
 varying float fade;
 #endif
@@ -25,6 +30,8 @@ varying vec3 lpos;
 
 void vertex() {
 	vec3 origin = MODEL_MATRIX[3].xyz;
+	vec2 lane_uv = (origin.xz / 0.02 - lane_map_origin) / lane_map_size;
+	lane_edge = textureLod(lane_distance_map, lane_uv, 0.0).r * lane_quiet;
 	float phase = dot(origin.xz, vec2(0.37, 0.23));
 	float h = max(VERTEX.y - sway_from, 0.0);
 	float sway = sin(TIME * 1.1 + phase) * 0.6 + sin(TIME * 2.3 + phase * 1.7) * 0.25;
@@ -66,6 +73,9 @@ void fragment() {
 	c = mix(c, c * vec3(1.25, 1.05, 0.6), clamp(hue - 0.75, 0.0, 1.0) * shift);
 	c = mix(c, c * vec3(0.8, 0.95, 0.9), clamp(0.25 - hue, 0.0, 1.0) * shift);
 	c = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, saturation);
+	float grey = dot(c, vec3(0.299, 0.587, 0.114));
+	c = mix(c, mix(c, vec3(grey), 0.42), lane_edge);
+	c = mix(c, (c - vec3(0.18)) * 0.78 + vec3(0.18), lane_edge);
 	ALBEDO = c * tint;
 	ROUGHNESS = 0.85;
 	SPECULAR = 0.2;

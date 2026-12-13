@@ -27,6 +27,7 @@ var env: WorldEnvironment
 var origin_m: float
 var size_m: float
 var _noise_tex: ImageTexture
+var _lane_distance_tex: ImageTexture
 ## Top-down render of the playable map (made once by render_minimap).
 var minimap: Texture2D
 ## Scenery MultiMesh chunks by kind (perf ablation and LOD tuning read these).
@@ -49,6 +50,7 @@ func build() -> void:
 	origin_m = MapGen.extent_origin() * S
 	size_m = MapGen.extent_size() * S
 	_noise_tex = _noise_texture(256, 0.02, 3, 1)
+	_lane_distance_tex = _lane_distance_texture()
 	_build_env()
 	_build_terrain()
 	_build_water()
@@ -156,6 +158,23 @@ func _noise_texture(size: int, freq: float, octaves: int, seed: int, normal := f
 
 func _tex(path: String) -> Texture2D:
 	return load(path)
+
+func _lane_distance_texture() -> ImageTexture:
+	var n := 256
+	var img := Image.create(n, n, false, Image.FORMAT_L8)
+	for y in n:
+		for x in n:
+			var sx := MapGen.extent_origin() + (float(x) + 0.5) / n * MapGen.extent_size()
+			var sy := MapGen.extent_origin() + (float(y) + 0.5) / n * MapGen.extent_size()
+			var quiet := 1.0 - smoothstep(150.0, 360.0, MapGen.lane_distance(sx, sy))
+			img.set_pixel(x, y, Color(quiet, 0, 0))
+	return ImageTexture.create_from_image(img)
+
+func _lane_params(mat: ShaderMaterial) -> void:
+	mat.set_shader_parameter("lane_distance_map", _lane_distance_tex)
+	mat.set_shader_parameter("lane_map_origin", Vector2.ONE * MapGen.extent_origin())
+	mat.set_shader_parameter("lane_map_size", MapGen.extent_size())
+	mat.set_shader_parameter("lane_quiet", 1.0)
 
 func _chunk_of(x: float, z: float) -> int:
 	var cx := clampi(int((x - origin_m) / size_m * CHUNKS), 0, CHUNKS - 1)
@@ -451,6 +470,7 @@ func _build_trees() -> void:
 	proc_mat.shader = shader
 	proc_mat.set_shader_parameter("leaf_noise", leaf)
 	proc_mat.set_shader_parameter("tint", Color(0.78, 0.86, 0.74))
+	_lane_params(proc_mat)
 	for key in SPECIES.size():
 		var sp: Dictionary = SPECIES[key]
 		var baked := Forest.bake(sp["name"], TREE_TRIS, TREE_SHADOW_TRIS)
@@ -471,6 +491,7 @@ func _build_trees() -> void:
 		m.set_shader_parameter("hue_amount", 0.25)
 		m.set_shader_parameter("backlight_tint", sp["backlight"])
 		m.set_shader_parameter("canopy_from", (baked[0] as Mesh).get_meta("canopy_from", 2.0))
+		_lane_params(m)
 		mats[key] = m
 		looks.append([sp["scale"], sp["squash"]])
 	_groves = FastNoiseLite.new()
@@ -592,6 +613,7 @@ func _prop_mat(leafy: float, lift: float, canopy_from: float) -> ShaderMaterial:
 	mat.set_shader_parameter("hue_amount", 0.3)
 	mat.set_shader_parameter("sway_from", 0.1)
 	mat.set_shader_parameter("canopy_from", canopy_from)
+	_lane_params(mat)
 	return mat
 
 func _build_rocks() -> void:
@@ -623,6 +645,7 @@ func _build_shrubs() -> void:
 		mat.set_shader_parameter("tint", Color(0.82, 0.9, 0.76))
 		mat.set_shader_parameter("sway_from", 0.1)
 		mat.set_shader_parameter("canopy_from", 0.12)
+		_lane_params(mat)
 		shrub_nodes = _multimesh(mg.scatter("shrubs"), [Flora.bush(2), Flora.bush(5), Flora.bush(8, true), Flora.bush(11, true)], mat, true,
 			func(v: float, _i: int) -> int: return int(v * 4.0) % 4,
 			_std_xform, true, 70.0)
