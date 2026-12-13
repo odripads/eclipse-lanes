@@ -8,9 +8,9 @@
     {"name": "death", "duration": 1.25, "loop": false, "release": null, "sprite_frames": 16, "sprite_fps": 12}
   ],
   "height": 2.2,
-  "scale": 0.9515662,
-  "triangles": 4278,
-  "bones": 23,
+  "scale": 0.941229,
+  "triangles": 4352,
+  "bones": 29,
   "materials": ["body", "team"],
   "team_default": [0.1843137, 0.3333333, 0.7215686]
 }
