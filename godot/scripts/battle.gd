@@ -152,7 +152,7 @@ func _load() -> void:
 	for team in 2:
 		for h in 10:
 			names.append([Models.name_for(Defs.K_HERO, h, team), team])
-		for k in [Defs.K_MELEE, Defs.K_RANGED, Defs.K_TOWER, Defs.K_CORE]:
+		for k in [Defs.K_MELEE, Defs.K_RANGED, Defs.K_TOWER, Defs.K_CORE, Defs.K_COURIER]:
 			names.append([Models.name_for(k, -1, team), team])
 	names.append([Models.summon_name(6), 0])
 	names.append(["rubble", 0])
@@ -166,6 +166,15 @@ func _load() -> void:
 		var ap := m.find_child("AnimationPlayer", true, false) as AnimationPlayer
 		if ap and ap.get_animation_list().size() > 0:
 			ap.play(ap.get_animation_list()[0])
+	# the shop stalls are world props, often out of view at the start: draw one of each
+	# (side, hidden, side on its raft) here too, so their materials compile behind the
+	# card and not when a stall first comes into view mid-match
+	var stalls: Array[Node3D] = [Landmarks.shop_stall(false), Landmarks.shop_stall(true), Landmarks.shop_stall(false, true)]
+	for s in stalls.size():
+		var k := names.size() + s
+		stage.add_child(stalls[s])
+		var g := Vector2((k % 8) - 3.5, (k / 8) - 2.0) * 160.0
+		stalls[s].global_position = world.at(at.x + g.x, at.y + g.y)
 	var made := fx.warm_up(at)
 	# the Gloamwell's marker, in view once so its material compiles behind the card
 	_shrine_mark.visible = true
