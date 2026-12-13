@@ -6493,6 +6493,10 @@ mod tests {
         washable: usize,
         hero_deaths: usize,
         cc_deaths: usize,
+        /// Per side: Watchlights planted and lost, bot pulls and stacks, Tharvok kills.
+        wards: [(usize, usize); 2],
+        side_pulls: [(usize, usize); 2],
+        side_boss: [usize; 2],
     }
 
     /// Play `n` matches (player hero `k % 10`) on all cores.
@@ -6567,6 +6571,13 @@ mod tests {
             for t in 0..2 {
                 r.bot_pulls += g.inner.pulls[t].0;
                 r.bot_stacks += g.inner.pulls[t].1;
+                r.side_pulls[t].0 += g.inner.pulls[t].0;
+                r.side_pulls[t].1 += g.inner.pulls[t].1;
+                r.wards[t].0 += g.inner.wards_planted[t];
+                r.wards[t].1 += g.inner.wards_broken[t];
+            }
+            for &(_, team) in &g.inner.boss.slain {
+                r.side_boss[team.min(1)] += 1;
             }
             for i in 0..10 {
                 r.jungle_by_hero[g.hero_of(i).unwrap()] += g.inner.jungle_cs[i];
@@ -6639,6 +6650,19 @@ mod tests {
             r.stacked as f32 / n,
             r.bot_pulls as f32 / n,
             r.bot_stacks as f32 / n,
+        );
+        println!(
+            "By side (Dawn / Dusk) per match: Watchlights planted {:.1} / {:.1}, lost {:.1} / {:.1}; bot pulls {:.2} / {:.2}, stacks {:.2} / {:.2}; Tharvok kills {:.2} / {:.2}",
+            r.wards[0].0 as f32 / n,
+            r.wards[1].0 as f32 / n,
+            r.wards[0].1 as f32 / n,
+            r.wards[1].1 as f32 / n,
+            r.side_pulls[0].0 as f32 / n,
+            r.side_pulls[1].0 as f32 / n,
+            r.side_pulls[0].1 as f32 / n,
+            r.side_pulls[1].1 as f32 / n,
+            r.side_boss[0] as f32 / n,
+            r.side_boss[1] as f32 / n,
         );
         println!(
             "Heroes by 0/1/2/3 actives held: at 8:00 {:?}, at the end {:?}; per match: {:.1} hero disables ({:.1} roots and silences), {:.1} hero deaths, {:.1} of them within {:.0} s of a disable",

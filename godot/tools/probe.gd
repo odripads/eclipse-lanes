@@ -1337,7 +1337,7 @@ func _tooltips() -> void:
 					_tooltip_bounds(Hud.spell_tooltip(n, slot, vp), vp, "%s rank %d %d%%" % [n.name, n.rank, cdr], bad)
 				checked += 1
 	var real_fonts := Ui.body() != ThemeDB.fallback_font and (Ui.display() as FontVariation).base_font != ThemeDB.fallback_font
-	_check("tooltips", real_fonts and shop.size() == 15 and checked == 80 and bad.is_empty(),
+	_check("tooltips", real_fonts and shop.size() == 16 and checked == 80 and bad.is_empty(),
 		"%d items (sale on/off), %d spells (all ranks) at 0%% and 40%% CDR, game fonts %s, %d layout errors %s" % [
 			shop.size(), checked / 2, real_fonts, bad.size(), "; ".join(bad.slice(0, 5))])
 

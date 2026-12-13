@@ -255,7 +255,9 @@ fn height(p: Vec2) -> f32 {
     let open = smoothstep(120., 420., lane_d).min(smoothstep(140., 420., river_d));
     let bumps = fbm(p * 0.0011, 4, 3) * 0.22 + fbm(p * 0.006, 3, 4) * 0.06;
     let lane_w = smoothstep(200., 90., lane_d);
-    let crisp = (1. - smoothstep(0.0, 0.6, tiers::face_weight(p))) * (1. - ramp_mask(p, 40.));
+    // Tharvok's pit keeps a flat floor (its river channel cuts through as elsewhere)
+    let pit = smoothstep(tiers::PIT_R + 60., tiers::PIT_R, p.distance(eclipse_lanes::sim::BOSS_PIT));
+    let crisp = (1. - smoothstep(0.0, 0.6, tiers::face_weight(p))) * (1. - ramp_mask(p, 40.)) * (1. - pit);
     h += bumps * (0.2 + 0.8 * open) * (1. - 0.9 * lane_w) * crisp;
     h -= lane_w * 0.04;
     // the river bed (the low tier, BED deep): sand bars rise where the drawn channel is
