@@ -180,6 +180,7 @@ pub struct MapGen {
     shrubs: Vec<f32>,
     grass: Vec<f32>,
     flowers: Vec<f32>,
+    props: Vec<f32>,
     base: Base<RefCounted>,
 }
 
@@ -356,6 +357,71 @@ impl MapGen {
                     let variant = (hash(gx, gy, 39) * 2.).floor();
                     Self::push_inst(&mut self.grass, p, y, scale, rot, variant);
                 }
+            }
+        }
+        // 5. forest-edge props: bushes, stumps and small rocks where a grove meets open
+        //    ground (lane edges, jungle trails and clearings). Only on ground the sim's
+        //    walkability grid closes, so units never walk through one, a step in from open
+        //    ground so the camera sees them, clear of trunks and of towers (200 units).
+        self.props.clear();
+        let nav = eclipse_lanes::nav::grid();
+        let bucket = 64.;
+        let nb = (SIZE / bucket) as i32 + 1;
+        let mut trunks: Vec<Vec<Vec2>> = vec![vec![]; (nb * nb) as usize];
+        for t in self.trees.chunks(6) {
+            let q = vec2(t[0], t[2]) / SCALE;
+            let (i, j) = ((q.x / bucket) as i32, (q.y / bucket) as i32);
+            if i >= 0 && j >= 0 && i < nb && j < nb {
+                trunks[(j * nb + i) as usize].push(q);
+            }
+        }
+        let near_trunk = |p: Vec2, r: f32| {
+            let (ci, cj) = ((p.x / bucket) as i32, (p.y / bucket) as i32);
+            (cj - 1..=cj + 1).any(|j| {
+                (ci - 1..=ci + 1).any(|i| {
+                    i >= 0 && j >= 0 && i < nb && j < nb
+                        && trunks[(j * nb + i) as usize].iter().any(|q| q.distance(p) < r)
+                })
+            })
+        };
+        let step = 40.;
+        let cells = (SIZE / step) as i32;
+        for gy in 0..cells {
+            for gx in 0..cells {
+                let jit = vec2(hash(gx, gy, 41), hash(gx, gy, 42)) - Vec2::splat(0.5);
+                let p = (vec2(gx as f32, gy as f32) + Vec2::splat(0.5) + jit * 0.9) * step;
+                if edge_distance(p) < 90. || nav.walkable(p) {
+                    continue;
+                }
+                // open ground within 34 units: a step in from the grove's edge
+                let open = (0..8).any(|k| {
+                    let a = k as f32 * std::f32::consts::FRAC_PI_4;
+                    nav.walkable(p + vec2(a.cos(), a.sin()) * 34.)
+                });
+                let r = hash(gx, gy, 43);
+                if !open
+                    || r > 0.62
+                    || lane_distance(p) < 104.
+                    || deck_height(p).is_some()
+                    || structures.iter().any(|t| t.distance(p) < 200.)
+                    || near_trunk(p, 24.)
+                {
+                    continue;
+                }
+                let y = self.h_at(p);
+                if y < WATER + 0.1 || self.slope_at(p) > 1.4 {
+                    continue;
+                }
+                let rot = hash(gx, gy, 44) * tau;
+                let k = hash(gx, gy, 45);
+                let (variant, scale) = if k < 0.5 {
+                    (0., 0.7 + 0.45 * hash(gx, gy, 46))
+                } else if k < 0.72 {
+                    (1., 0.75 + 0.3 * hash(gx, gy, 46))
+                } else {
+                    (2. + (hash(gx, gy, 47) * 2.).floor(), 0.4 + 0.4 * hash(gx, gy, 46))
+                };
+                Self::push_inst(&mut self.props, p, y - 0.03, scale, rot, variant);
             }
         }
     }
@@ -560,8 +626,9 @@ impl MapGen {
     }
 
     /// Instances, 6 floats each: x, y, z (metres), scale, rotation, variant.
-    /// `kind` is "trees", "rocks", "shrubs", "grass" or "flowers". Tree variants: 0 broadleaf,
-    /// 1 pine, 2 poplar, 3 a pine of the 2D layout (rather than forest filler).
+    /// `kind` is "trees", "rocks", "shrubs", "grass", "flowers" or "props". Tree variants:
+    /// 0 broadleaf, 1 pine, 2 poplar, 3 a pine of the 2D layout (rather than forest filler).
+    /// Props (forest-edge dressing): 0 bush, 1 stump, 2 and 3 small rocks.
     #[func]
     fn scatter(&self, kind: GString) -> PackedFloat32Array {
         let v = match kind.to_string().as_str() {
@@ -570,6 +637,7 @@ impl MapGen {
             "shrubs" => &self.shrubs,
             "grass" => &self.grass,
             "flowers" => &self.flowers,
+            "props" => &self.props,
             _ => return PackedFloat32Array::new(),
         };
         PackedFloat32Array::from(v.as_slice())
