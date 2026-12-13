@@ -1,0 +1,454 @@
+# Eclipse balance: self-play measurements and tuning
+
+Goal (owner's 2015-era brief): matches of roughly 30–45 minutes between competent teams,
+laning that matters, comebacks possible, every hero viable. Concretely for this pass: every
+hero's win rate within 45–55% and the median match length at 30–40 sim minutes, changing numbers
+only (no new mechanics). Everything here is bot-vs-bot self-play on the shared Rust sim.
+
+## How it is measured
+
+`src/selfplay.rs`, module `balance`:
+
+```sh
+# 1000 matches, seeds 1..500, each lineup from both sides; a markdown report on stdout
+ECLIPSE_BALANCE_N=1000 ECLIPSE_BALANCE_OUT=/tmp/report.md \
+  nice -n 15 cargo test --release --lib balance_batch -- --ignored --nocapture
+```
+
+Knobs: `ECLIPSE_BALANCE_N` (matches, rounded up to pairs; default 400), `ECLIPSE_BALANCE_SEED`
+(first seed, default 1), `ECLIPSE_BALANCE_THREADS` (default all cores but two),
+`ECLIPSE_BALANCE_CAP` (sim seconds before a match counts as undecided, default 5400),
+`ECLIPSE_BALANCE_OUT` (also write the report to this file).
+
+- Every match fields all ten heroes. Pair *k* deals a seeded random lineup (`lineup(seed + k)`,
+  which also fixes lanes: slot 0 of each side plays mid alone, slots 1–2 and 3–4 share the side
+  lanes) and plays it twice, once from each side, with the same match seed. Side advantage
+  cancels out of every hero's numbers; it shows up only in the Dawn win rate.
+- All ten heroes are bots (`autopilot`), stepped at 0.1 s (three 1/30 s sim ticks). Results are
+  deterministic per seed whatever the thread count; the test replays the first match and checks
+  it.
+- Per hero: picks, win rate with its 95% interval (±3.1 points at 1000 matches), win rate when
+  playing mid, kills / deaths / assists per match, gold per minute (every gain, passive income
+  included), experience per minute, damage per minute to every enemy (creeps and structures
+  too) and to enemy heroes only, last hits, median time to level 6 and level 11, end level and
+  end net worth.
+- Per match: length distribution, kills, kills by 10:00, first blood, first tower, first inner
+  tower (from then on a core can be hit), the net worth gap at 15:00 and comebacks (the side
+  behind on net worth at 15:00 wins).
+- "Hero damage" is read off health lost by enemy heroes each step, shared by the heroes the sim
+  credits with hurting them in that step (`dmg_by`); the sim has no per-source damage counter,
+  so it is a close estimate, not exact.
+- With every hero in every match the ten win rates always average 50%: one hero's nerf lifts the
+  other nine a little, so rounds move heroes that were not touched.
+
+A 1000-match round takes 5–25 minutes on six threads of an M2 Air, depending on what else the
+machine is running (the matches got twice as long during tuning). `balance_roster` in
+`cargo test --release` still plays its own 400 matches as the regression guard.
+
+## Result
+
+With the jungle, Tharvok and cook's roster merged, every hero wins 48.0–51.8% on 2000
+fresh-seed matches and 48.1–51.5% on the 2000 tuning matches. Dawn wins 51.5% fresh and 50.8%
+on the tuning seeds. The fresh median match lasts 36:05 (p10 27:08, p90 44:05), against 16:28
+before the pacing pass. Fresh seeds are 300001–301000; seeds 1–1000 were used for tuning.
+
+| Hero | Original (1000) | Merged, m0 (1000) | m1, seeds 1–1000 (2000) | m1, fresh (2000) |
+| --- | --- | --- | --- | --- |
+| Veyra | 48.9 | 49.9 | 48.1 | 48.1 |
+| Mordren | 55.3 | 51.3 | 51.1 | 50.4 |
+| Aethra | 46.1 | 49.7 | 49.8 | 50.6 |
+| Grothak | 51.5 | 50.5 | 51.2 | 49.8 |
+| Sable | 57.5 | 55.7 | 51.5 | 51.8 |
+| Pyra | 48.3 | 45.5 | 49.1 | 48.0 |
+| Thorne | 48.5 | 48.5 | 50.1 | 50.8 |
+| Grimjaw | 50.7 | 50.9 | 49.0 | 49.1 |
+| Morwen | 48.3 | 51.1 | 50.8 | 50.4 |
+| Brannoc | 44.9 | 46.9 | 49.5 | 51.1 |
+
+Win % has a 95% interval of ±3.1 points at 1000 matches and ±2.2 at 2000.
+
+| Match length | min | p10 | p25 | median | mean | p75 | p90 | max |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| original | 10:35 | 13:35 | 14:50 | 16:28 | 16:44 | 18:14 | 20:28 | 26:05 |
+| merged, m0 | 20:46 | 27:22 | 31:30 | 36:07 | 35:54 | 40:38 | 43:53 | 50:37 |
+| m1, seeds 1–1000 | 18:59 | 27:22 | 31:29 | 36:21 | 35:58 | 40:39 | 43:56 | 56:06 |
+| m1, fresh | 19:57 | 27:08 | 31:08 | 36:05 | 35:55 | 40:57 | 44:05 | 54:06 |
+
+| Minutes | < 20 | 20–25 | 25–30 | 30–35 | 35–40 | 40–45 | 45–50 | ≥ 50 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| original | 87% | 12% | 0% | 0% | 0% | 0% | 0% | 0% |
+| merged, m0 | 0% | 4% | 14% | 26% | 27% | 22% | 6% | 0% |
+| m1, seeds 1–1000 | 0% | 4% | 15% | 24% | 28% | 22% | 6% | 0% |
+| m1, fresh | 0% | 4% | 15% | 26% | 25% | 23% | 7% | 0% |
+
+| Per match (median) | Original | Merged, m0 | m1, fresh |
+| --- | --- | --- | --- |
+| Hero kills | 48.0 | 97.0 | 95.0 |
+| Kills per minute | 3.0 | 2.6 | 2.6 |
+| Kills by 10:00 | 22.0 | 10.0 | 10.0 |
+| First blood | 2:02 | 2:03 | 2:03 |
+| First tower | 5:02 | 9:01 | 9:13 |
+| First inner tower (a core opens) | not measured | 21:31 | 21:50 |
+| Net worth gap at 15:00 | 5573.0 | 3510.5 | 3359.5 |
+| Level 6 (fastest–slowest hero) | 3:59–5:24 | 6:01–7:51 | 6:01–7:59 |
+| Level 11 (fastest–slowest hero) | 10:11–11:13 | 12:34–15:48 | 12:42–15:58 |
+| Comebacks: behind at 15:00 and won | 21.8% | 30.4% | 30.7% |
+| … behind by 5000+ and won | 9.5% | 10.9% | 12.2% |
+| Dawn wins | 53.7% | 51.3% | 51.5% |
+
+Originally 27% of matches ended before 15:00, so its comeback rate counts only the 731 that
+reached it. Longer matches and the jungle lowered the kill rate from 3.0 to 2.6 a minute; the
+longer careful laning phase also halved kills by 10:00 (22 → 10).
+
+## Starting point (before tuning)
+
+| Hero | Picks | Win % (±95%) | Mid win % | K / D / A | GPM | XPM | Dmg / min | Hero dmg / min | CS | Lvl 6 | Lvl 11 (reached) | End lvl | End worth |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Veyra | 1000 | 48.9 (±3.1) | 51.3 | 5.1 / 4.7 / 10.3 | 460 | 649 | 5224 | 1696 | 53 | 3:59 | 10:11 (99%) | 14.1 | 6017 |
+| Mordren | 1000 | 55.3 (±3.1) | 48.0 | 5.6 / 4.8 / 8.5 | 433 | 638 | 2959 | 897 | 35 | 5:13 | 10:47 (99%) | 14.0 | 5751 |
+| Aethra | 1000 | 46.1 (±3.1) | 44.6 | 4.4 / 5.6 / 10.5 | 408 | 625 | 4433 | 1608 | 36 | 4:32 | 10:49 (98%) | 13.8 | 5148 |
+| Grothak | 1000 | 51.5 (±3.1) | 46.7 | 3.5 / 5.7 / 10.9 | 370 | 618 | 2206 | 780 | 26 | 5:24 | 11:13 (96%) | 13.7 | 4601 |
+| Sable | 1000 | 57.5 (±3.1) | 56.6 | 9.6 / 3.3 / 7.6 | 553 | 657 | 2580 | 1100 | 43 | 4:54 | 10:11 (99%) | 14.3 | 7929 |
+| Pyra | 1000 | 48.3 (±3.1) | 50.5 | 4.5 / 5.7 / 10.1 | 443 | 629 | 5652 | 2018 | 54 | 4:25 | 10:48 (98%) | 13.9 | 5684 |
+| Thorne | 1000 | 48.5 (±3.1) | 55.6 | 3.3 / 5.3 / 9.7 | 354 | 631 | 1593 | 639 | 27 | 4:25 | 10:32 (98%) | 13.9 | 4199 |
+| Grimjaw | 1000 | 50.7 (±3.1) | 52.6 | 6.1 / 3.8 / 8.0 | 477 | 646 | 3565 | 1143 | 55 | 4:36 | 10:20 (100%) | 14.1 | 6587 |
+| Morwen | 1000 | 48.3 (±3.1) | 46.0 | 3.9 / 5.8 / 11.5 | 381 | 630 | 2990 | 1192 | 26 | 4:24 | 10:41 (98%) | 13.9 | 4610 |
+| Brannoc | 1000 | 44.9 (±3.1) | 48.4 | 3.6 / 4.9 / 10.6 | 395 | 627 | 3504 | 1275 | 38 | 4:30 | 11:00 (98%) | 13.8 | 5078 |
+
+1000 matches, 1000 decided (0 undecided at the cap); Dawn wins 53.7%.
+
+| Match length | min | p10 | p25 | median | mean | p75 | p90 | max |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| sim time | 10:35 | 13:35 | 14:50 | 16:28 | 16:44 | 18:14 | 20:28 | 26:05 |
+
+| Minutes | < 20 | 20–25 | 25–30 | 30–35 | 35–40 | 40–45 | 45–50 | ≥ 50 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| matches | 871 (87%) | 124 (12%) | 5 (0%) | 0 (0%) | 0 (0%) | 0 (0%) | 0 (0%) | 0 (0%) |
+
+| Per match | median | mean | p10 | p90 |
+| --- | --- | --- | --- | --- |
+| Hero kills | 48.0 | 49.6 | 36.0 | 65.0 |
+| Kills per minute | 3.0 | 2.9 | 2.5 | 3.4 |
+| Kills by 10:00 | 22.0 | 21.6 | 17.0 | 26.0 |
+| First blood | 2:02 | 2:10 | 0:37 | 3:59 |
+| First tower | 5:02 | 5:29 | 3:36 | 8:10 |
+| Net worth gap at 15:00 | 5573.0 | 6598.8 | 1016.0 | 13235.0 |
+
+Comebacks (the side behind on net worth at 15:00 wins): 21.8% of 731 (159); behind by 2000+: 16.0% of 588; by 5000+: 9.5% of 411.
+
+_1000 matches, seeds 1–500 from both sides, at commit 97a1f66._
+
+
+### Read of the starting point
+
+**Pacing was half the target.** The median match ran 16:28 and 87% ended inside 20 minutes;
+heroes hit level 6 at 4:00–5:30 and level 11 at 10–11 minutes, the first tower fell at 5:02 and
+there were 22 kills by 10:00 (3 a minute all game). The causes, all numbers:
+
+- The experience curve (120 + 95 per level: 2025 to level 6, 6425 to 11) is about the classic
+  2015 curve, but experience comes faster than it did there: 2 XP a second for free, 62 XP for
+  every lane creep, melee or ranged, and a shared kill pays 25% more per extra hero in range.
+- Only two towers per lane stand in front of a core, they had 3600 / 4600 health with no armour,
+  and a core (8000) opens as soon as any one inner tower falls.
+- The bots' schedule was set for 12–25 minute games: careful laning ends at 5:00 (`LANING_END`),
+  they group up from 9:00 (`GROUP_TIME`) and stop defending towers at 20:00 (`LATE_DEFENCE`);
+  creeps hit structures harder every minute from 14:00 (`STALL_TIME`, +100% a minute) and
+  respawns climb steeply from 25:00 (`LATE_RESPAWN`).
+
+**Heroes.** Two heroes sat outside 45–55% and one at its edge:
+
+- **Sable 57.5%** has the kit that secures kills and snowballs on them: the fastest attack
+  (0.68 s), the fastest legs (350), attack growth 6.2 a level (only Grimjaw's matches it), Shadow
+  Step 90–240 + 0.6 ATK every 9 s, and Nightbound's 150–300 + 0.6 ATK strike with a 4 s bind
+  that adds 25–45% to her attacks and steps after a fleeing target for up to three more
+  110–210 + 0.6 ATK strikes. 9.6 kills a match (next best 6.1), the top GPM (553) and net worth.
+- **Mordren 55.3%**: Crescent Cleave is the cheapest sustained area damage in the roster
+  (100–265 + 0.5 ATK in 270 for 40 mana, every 5 s), on a 640 + 86 health frame with two area
+  stuns (Charge 0.6–1.2 s, Earthsplitter 1–1.5 s in 380).
+- **Brannoc 44.9%**: the slowest hero (300), the smallest caster mana pool (300 + 32) for 70 / 90
+  / 150 mana spells, Scatter Shot's knockback pushes enemies out of his team's reach, and Big
+  Bertha (250–500) lands 1.5 s after the call.
+- Aethra (46.1%) is the frailest frame (470 + 76) and stands 500 from her target; she dies 5.6
+  times a match.
+
+Comebacks were rare once a side fell behind: the side behind on net worth at 15:00 won 21.8% of
+the time, 9.5% when 5000 or more behind.
+
+
+## Tuning rounds
+
+Rounds 1–4 replay the same 1000 matches (seeds 1–500, both sides). From round 5 every change is
+also checked on seeds it was not tuned on (100001–100500, then 200001–201000), so the result is
+not fitted to one set of lineups. Between rounds on fixed
+seeds an untouched hero still moves by up to 4–5 points: the ten rates share one average, and a
+change anywhere reroutes every fight after it.
+
+### Round 1: pacing (commit "Balance round 1")
+
+Short pilot runs of 200 matches each picked the package; each lever's effect on the median:
+
+| Step | Median | Note |
+| --- | --- | --- |
+| start | 16:28 | |
+| experience ×1.5, towers 5000 / 7000, core 12000, tower shot 170, creep growth /800, stall from 30:00 at half the ramp, late respawns from 40:00 | 21:43 | first tower 8:01, level 6 at ~6:30 |
+| + bots group from 15:00 and guard towers until 35:00 | 25:08 | |
+| + inner towers 8500, core 16000 | 27:33 | |
+| (+ 12% hero health, 15% health growth: tried, reverted) | 26:57 | kills 3.2 → 3.0 a minute only, and it lifted the melee frames (Sable 64%) over the casters (Pyra 39%) |
+| + kill gold 200 + 14 per level, assists 65 | 27:34 | comebacks 21.5 → 25.5% |
+| + careful laning until 8:00 | 27:52 | kills by 10:00 19 → 11 |
+| + outer / inner towers 6000 / 10000, core 22000, creep growth /1000 | 31:37 | first tower 8:36 |
+| + stall from 35:00 | 30:57 | the 1000-match round |
+
+Kept: experience 180 + 140 per level; tower health 6000 / 10000, core 22000, tower shot 170;
+creep growth 1 + t/1000; creep siege bonus from 35:00 at +50% a minute; steep respawns from
+40:00; hero kill gold 200 + 14 per victim level (was 240 + 20), assists 65 (80); bot laning
+phase to 8:00, grouping from 15:00, towers guarded until 35:00.
+
+Longer games then favoured the melee frames, which scale with levels and items, over the
+casters, whose nukes are fixed numbers: Sable 64.2%, Mordren 60.2%, Grothak 56.4% against Pyra
+42.2%, Brannoc 44.4%, Thorne 44.6%, Aethra 45.0%, Morwen 45.4%.
+
+### Round 2: frames
+
+- Sable: attack growth 6.2 → 5.2, attack period 0.68 → 0.72 s, health growth 100 → 94.
+- Mordren: Crescent Cleave cooldown 5 → 6 s, health growth 86 → 80.
+- Grothak: health growth 96 → 91.
+- Pyra: health 555 → 575, growth 88 → 93. Aethra: 470 → 490, growth 76 → 80. Morwen: growth
+  87 → 91.
+- Brannoc: move speed 300 → 310, mana 300 → 330.
+- Thorne: Entangle 30/42/54/66 → 36/50/64/78 a second.
+
+Sable 64 → 58%, Mordren 60 → 57%, Pyra 42 → 47%, Thorne 45 → 47%. Aethra, Morwen and Brannoc did
+not move: health and legs were not what they were missing.
+
+### Round 3: signature spells
+
+- Sable: Nightbound strike 150/225/300 → 120/180/240, step strikes 110/160/210 → 90/130/170,
+  attack 63 → 60. Her kills came from the bind: a fleeing target eats up to four strikes.
+- Mordren: Earthsplitter 260/390/520 → 240/360/480, stun 1/1.25/1.5 → 0.85/1.05/1.25 s.
+- Grothak: health 700 → 680, growth 91 → 88.
+- Brannoc: Scatter Shot 70–205 → 80–230, Big Bertha 250/375/500 → 300/450/600 (a 1.5 s
+  warning should pay off when it lands).
+- Aethra: Frost Lance 95–275 → 105–300, Mending Light 65–185 → 80–215.
+- Morwen: Wraith Swarm 50/70/90 → 55/80/105 a strike, Soul Drain cooldown 7 → 6 s.
+- Thorne: Wild Growth 20–56 → 24–66 a second.
+
+Aethra 45 → 52%, Brannoc 44 → 52%, Sable 58 → 55%, Mordren 57 → 54%. Morwen fell to 41.6%: the
+faster Soul Drain (75 mana) spent the pool her Hex (90) and Wraith Swarm (150) need. Pyra,
+untouched, fell to 41.6% and Grimjaw, untouched, rose to 55.2% as the other frames weakened.
+
+### Round 4: the last outliers
+
+- Pyra: health 575 → 600, growth 93 → 98; Ignite 30–75 → 35–86 a second.
+- Morwen: health 555 → 580, growth 91 → 96, mana growth 45 → 50; Soul Drain back to 7 s.
+- Grimjaw: health 780 → 760, attack growth 6.6 → 6.2.
+- Sable: attack period 0.72 → 0.74 s. Veyra: attack 50 → 52.
+
+Eight of ten inside 45–55%; Grimjaw stayed at 55.2% (his health and attack growth were not his
+edge) and Morwen reached only 43.0%.
+
+### Round 5: Grimjaw's sturdiness, Morwen's damage (fresh seeds)
+
+- Grimjaw: damage taken 0.89 → 0.92, Red Tempest bonus damage 50/75/100 → 40/60/80.
+- Morwen: Soul Drain 90–255 → 100–280, Grave Chill 60–165 → 75–195.
+
+On fresh seeds every hero landed inside 46.5–53.3%: Morwen 43.0 → 47.5%, Pyra 46.4 → 50.7%,
+Grimjaw 55.2 → 46.5%. Replaying seeds 1–500 to check, Grimjaw came out at 44.2%: the
+sturdiness cut overshot. The match length did not move (median 31:25 fresh, 30:41 on seeds
+1–500), and the side behind at 15:00 won 31–34% of the time.
+
+### Round 6: Grimjaw back to the middle (2000 matches)
+
+- Grimjaw: damage taken 0.92 → 0.90.
+
+Seeds 1–1000, both sides: every hero 45.3–53.6%, Grimjaw 49.6%. Veyra (45.8%) and Brannoc
+(45.3%) sat close to the lower edge, Mordren (53.6%) close to the upper one.
+
+### Round 7: centring (2000 fresh matches)
+
+- Veyra: health 540 → 555, growth 85 → 88.
+- Brannoc: health 620 → 635, growth 97 → 100.
+- Mordren: health 640 → 630.
+
+On fresh seeds (200001–201000, both sides) every hero landed inside 47.0–52.4%, and on seeds
+1–1000 inside 47.9–54.9%. Mordren is the one hero still leaning (52.0% and 54.9%, 53.5% over
+all 4000); if later rounds see him past 55%, Crescent Cleave's cooldown (6 s) is the next lever.
+
+### Merge baseline: jungle, Tharvok and cook's roster (m0)
+
+The merge kept the global pacing package above and started per-hero frames from cook's values.
+On seeds 1–500 (1000 matches), the jungle did not shorten matches: the median was 36:07, p10
+27:22 and p90 43:53. Camp bounties therefore stayed at cook's values (13/20/26/50/20/66 gold by
+creature, plus 150 last-hit gold per camp). Sable (55.7%), Pyra (45.5%) and Brannoc (46.9%) were
+the only heroes outside the 47–55% target; Dawn won 51.3%.
+
+### Round m1: three base-stat corrections (4000 validation matches)
+
+- Sable: attack growth 6.2 → 5.6, attack period 0.68 → 0.70 s.
+- Pyra: health 575 → 595, health growth 90 → 96.
+- Brannoc: mana 300 → 330.
+
+Seeds 1–1000 put every hero at 48.1–51.5%, Dawn at 50.8% and the median at 36:21. The untouched
+fresh seeds 300001–301000 confirmed it: every hero at 48.0–51.8%, Dawn at 51.5% and the median at
+36:05. No further tweak or jungle-bounty scaling was needed. These per-hero numbers remain
+provisional for later bot and map merges; the global pacing package is the stable result.
+
+## Every number changed
+
+All in `src/sim.rs` unless marked; the kit entries in `src/kit.rs` and the ability lines in
+`docs/heroes.md` carry the same numbers.
+
+**Pacing**
+
+| What | Before | After |
+| --- | --- | --- |
+| Experience to the next level | 120 + 95 × level | 180 + 140 × level |
+| Tower health, outer / inner | 3600 / 4600 | 6000 / 10000 |
+| Tower shot | 150 | 170 |
+| Core health | 8000 | 22000 |
+| Lane creep growth | 1 + t / 540 s | 1 + t / 1000 s |
+| Creep siege bonus on structures (`STALL_TIME`) | from 14:00, +100% a minute | from 35:00, +50% a minute |
+| Steep respawn timers (`LATE_RESPAWN`) | from 25:00 | from 40:00 |
+| Hero kill gold | 240 + 20 × victim level | 200 + 14 × victim level |
+| Assist gold | 80 | 65 |
+| Bots play the careful laning phase until (`LANING_END`, `laning.rs`) | 5:00 | 8:00 |
+| Bots group up from (`GROUP_TIME`) | 9:00 | 15:00 |
+| Bots guard their towers until (`LATE_DEFENCE`, `laning.rs`) | 20:00 | 35:00 |
+
+**Heroes (rounds 1–7, before the jungle merge; round m1 and docs/heroes.md have the current frames)**
+
+| Hero | Before | After |
+| --- | --- | --- |
+| Veyra | health 540 (+85), attack 50 | health 555 (+88), attack 52 |
+| Mordren | health 640 (+86); Crescent Cleave every 5 s; Earthsplitter 260/390/520, stun 1/1.25/1.5 s | health 630 (+80); Cleave every 6 s; Earthsplitter 240/360/480, stun 0.85/1.05/1.25 s |
+| Aethra | health 470 (+76); Frost Lance 95–275; Mending Light 65–185 | health 490 (+80); Frost Lance 105–300; Mending Light 80–215 |
+| Grothak | health 700 (+96) | health 680 (+88) |
+| Sable | health growth 100, attack 63 (+6.2), attack period 0.68 s; Nightbound 150/225/300, steps 110/160/210 | health growth 94, attack 60 (+5.2), attack period 0.74 s; Nightbound 120/180/240, steps 90/130/170 |
+| Pyra | health 555 (+88); Ignite 30–75 | health 600 (+98); Ignite 35–86 |
+| Thorne | Entangle 30–66 a second; Wild Growth 20–56 a second | Entangle 36–78; Wild Growth 24–66 |
+| Grimjaw | health 780, attack growth 6.6, damage taken 89%; Red Tempest +50/75/100 | health 760, attack growth 6.2, damage taken 90%; Red Tempest +40/60/80 |
+| Morwen | health 555 (+87), mana growth 45; Soul Drain 90–255; Grave Chill 60–165; Wraith Swarm 50/70/90 a strike | health 580 (+96), mana growth 50; Soul Drain 100–280; Grave Chill 75–195; Wraith Swarm 55/80/105 |
+| Brannoc | health 620 (+97), speed 300, mana 300; Scatter Shot 70–205; Big Bertha 250/375/500 | health 635 (+100), speed 310, mana 330; Scatter Shot 80–230; Big Bertha 300/450/600 |
+
+Tests that encoded the old balance were updated to the new numbers: the kill bounty and tower
+shot assertions in `sim.rs`, the match length windows (`matches_complete_in_target_window` 20–50
+minutes, `balance_roster` and `balance_both_teams_can_win` 25–45 minutes on average) and the
+test match limit (30 → 60 minutes).
+
+## Pre-merge final report (round 7, fresh seeds)
+
+| Hero | Picks | Win % (±95%) | Mid win % | K / D / A | GPM | XPM | Dmg / min | Hero dmg / min | CS | Lvl 6 | Lvl 11 (reached) | End lvl | End worth |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Veyra | 2000 | 49.0 (±2.2) | 46.4 | 10.0 / 8.6 / 20.2 | 421 | 539 | 6021 | 2008 | 110 | 5:57 | 14:50 (100%) | 14.9 | 8544 |
+| Mordren | 2000 | 52.0 (±2.2) | 49.3 | 9.7 / 9.4 / 16.9 | 373 | 531 | 3172 | 985 | 70 | 7:38 | 16:00 (100%) | 14.7 | 7581 |
+| Aethra | 2000 | 52.0 (±2.2) | 42.7 | 8.9 / 10.3 / 20.9 | 380 | 534 | 5437 | 2006 | 78 | 6:35 | 15:44 (100%) | 14.8 | 7304 |
+| Grothak | 2000 | 52.4 (±2.2) | 56.2 | 6.3 / 11.4 / 20.7 | 324 | 523 | 2397 | 885 | 48 | 8:12 | 17:14 (100%) | 14.5 | 6029 |
+| Sable | 2000 | 50.1 (±2.2) | 50.3 | 15.4 / 7.7 / 14.7 | 442 | 533 | 2498 | 1119 | 73 | 7:43 | 15:45 (100%) | 14.7 | 9891 |
+| Pyra | 2000 | 49.3 (±2.2) | 54.5 | 9.7 / 9.4 / 20.4 | 432 | 535 | 7049 | 2648 | 125 | 6:23 | 15:29 (100%) | 14.8 | 8549 |
+| Thorne | 2000 | 48.1 (±2.2) | 42.7 | 6.0 / 10.5 / 18.1 | 312 | 532 | 1832 | 738 | 50 | 6:17 | 15:33 (100%) | 14.7 | 5422 |
+| Grimjaw | 2000 | 47.0 (±2.2) | 51.8 | 11.5 / 7.2 / 16.4 | 428 | 535 | 4120 | 1418 | 107 | 6:57 | 15:28 (100%) | 14.8 | 9547 |
+| Morwen | 2000 | 51.2 (±2.2) | 48.6 | 7.9 / 10.6 / 22.0 | 348 | 533 | 3911 | 1517 | 54 | 6:11 | 15:18 (100%) | 14.8 | 6167 |
+| Brannoc | 2000 | 49.0 (±2.2) | 56.9 | 8.0 / 8.5 / 21.6 | 380 | 534 | 4556 | 1705 | 85 | 6:32 | 16:05 (100%) | 14.8 | 7664 |
+
+2000 matches, 2000 decided (0 undecided at the cap); Dawn wins 52.2%.
+
+| Match length | min | p10 | p25 | median | mean | p75 | p90 | max |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| sim time | 18:53 | 24:36 | 27:01 | 30:56 | 31:49 | 36:27 | 40:30 | 50:39 |
+
+| Minutes | < 20 | 20–25 | 25–30 | 30–35 | 35–40 | 40–45 | 45–50 | ≥ 50 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| matches | 4 (0%) | 246 (12%) | 620 (31%) | 534 (27%) | 363 (18%) | 201 (10%) | 31 (2%) | 1 (0%) |
+
+| Per match | median | mean | p10 | p90 |
+| --- | --- | --- | --- | --- |
+| Hero kills | 90.0 | 93.6 | 66.0 | 127.0 |
+| Kills per minute | 2.9 | 2.9 | 2.6 | 3.2 |
+| Kills by 10:00 | 11.0 | 10.7 | 8.0 | 14.0 |
+| First blood | 2:04 | 2:21 | 0:37 | 4:10 |
+| First tower | 8:46 | 9:14 | 5:58 | 13:10 |
+| First inner tower (a core opens) | 19:31 | 19:47 | 15:44 | 24:15 |
+| Net worth gap at 15:00 | 3458.0 | 4063.8 | 630.7 | 8296.1 |
+
+Comebacks (the side behind on net worth at 15:00 wins): 32.0% of 2000 (640); behind by 2000+: 25.7% of 1399; by 5000+: 16.5% of 660.
+
+_2000 matches, seeds 200001–201000 from both sides, after round 7._
+
+
+## Final report (post-merge round m1, fresh seeds)
+
+| Hero | Picks | Win % (±95%) | Mid win % | K / D / A | GPM | XPM | Dmg / min | Hero dmg / min | CS | Lvl 6 | Lvl 11 (reached) | End lvl | End worth |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Veyra | 2000 | 48.1 (±2.2) | 45.2 | 9.9 / 7.4 / 20.1 | 499 | 481 | 7621 | 1779 | 244 | 6:01 | 12:42 (100%) | 15.0 | 11783 |
+| Mordren | 2000 | 50.4 (±2.2) | 45.2 | 9.4 / 9.9 / 17.7 | 388 | 480 | 3868 | 974 | 115 | 7:42 | 14:56 (100%) | 14.9 | 8724 |
+| Aethra | 2000 | 50.6 (±2.2) | 50.5 | 8.5 / 11.1 / 20.1 | 371 | 480 | 5465 | 1732 | 97 | 6:24 | 14:50 (100%) | 15.0 | 7616 |
+| Grothak | 2000 | 49.8 (±2.2) | 50.3 | 6.1 / 11.8 / 21.4 | 330 | 478 | 2813 | 861 | 76 | 7:59 | 15:58 (100%) | 14.9 | 6736 |
+| Sable | 2000 | 51.8 (±2.2) | 51.1 | 17.5 / 6.9 / 15.4 | 533 | 481 | 4680 | 1269 | 194 | 7:39 | 13:32 (100%) | 15.0 | 14112 |
+| Pyra | 2000 | 48.0 (±2.2) | 50.8 | 9.7 / 10.4 / 18.7 | 440 | 480 | 7394 | 2255 | 171 | 6:23 | 14:33 (100%) | 15.0 | 9491 |
+| Thorne | 2000 | 50.8 (±2.2) | 51.2 | 5.7 / 11.5 / 18.9 | 314 | 480 | 2185 | 725 | 68 | 6:12 | 14:52 (100%) | 15.0 | 5865 |
+| Grimjaw | 2000 | 49.1 (±2.2) | 50.0 | 12.5 / 6.0 / 16.9 | 514 | 481 | 6191 | 1464 | 232 | 6:55 | 13:09 (100%) | 15.0 | 13591 |
+| Morwen | 2000 | 50.4 (±2.2) | 46.4 | 7.2 / 11.9 / 21.3 | 336 | 480 | 3902 | 1380 | 70 | 6:02 | 14:38 (100%) | 15.0 | 6270 |
+| Brannoc | 2000 | 51.1 (±2.2) | 59.4 | 8.0 / 7.8 / 21.5 | 398 | 481 | 5297 | 1668 | 133 | 6:24 | 14:37 (100%) | 15.0 | 9334 |
+
+2000 matches, 2000 decided (0 undecided at the cap); Dawn wins 51.5%.
+
+| Match length | min | p10 | p25 | median | mean | p75 | p90 | max |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| sim time | 19:57 | 27:08 | 31:08 | 36:05 | 35:55 | 40:57 | 44:05 | 54:06 |
+
+| Minutes | < 20 | 20–25 | 25–30 | 30–35 | 35–40 | 40–45 | 45–50 | ≥ 50 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| matches | 1 (0%) | 72 (4%) | 300 (15%) | 518 (26%) | 509 (25%) | 458 (23%) | 133 (7%) | 9 (0%) |
+
+| Per match | median | mean | p10 | p90 |
+| --- | --- | --- | --- | --- |
+| Hero kills | 95.0 | 94.7 | 68.0 | 122.0 |
+| Kills per minute | 2.6 | 2.6 | 2.3 | 2.9 |
+| Kills by 10:00 | 10.0 | 10.0 | 7.0 | 13.0 |
+| First blood | 2:03 | 2:16 | 0:36 | 4:07 |
+| First tower | 9:13 | 9:58 | 6:08 | 14:45 |
+| First inner tower (a core opens) | 21:50 | 22:03 | 17:17 | 27:05 |
+| Net worth gap at 15:00 | 3359.5 | 3877.7 | 527.4 | 8098.2 |
+
+Comebacks (the side behind on net worth at 15:00 wins): 30.7% of 2000 (614); behind by 2000+: 23.2% of 1351; by 5000+: 12.2% of 632.
+
+_2000 matches, seeds 300001–301000 from both sides, after round m1; 2157 seconds wall on six threads._
+
+## What numbers could not fix: recommendations
+
+These need a mechanic or bot-logic change, so they are left for the owners of those areas.
+
+1. **Kill rate is the bots' doing.** About 2.6 kills a minute (95 a match) against roughly
+   1.5–2 in a 2015 public game. Hero health and nuke sizes are already close to that era's (a
+   level-10 carry has ~1300 health, a rank-4 nuke ~300), and 12% more health across the board only
+   took kills from 3.2 to 3.0 a minute while tilting the roster toward melee. Laning was the
+   exception: the longer careful phase halved the kills by 10:00 (22 → 10). An aggression knob in
+   `laning.rs` (the `kill_margin` threshold, how often idle bots look for a gank, how low a target
+   must be before a chase) is the lever.
+2. **Bot damage estimates are stale.** `SPELL_HIT` in `laning.rs`, the bots' guess of each
+   spell's damage, still has the old numbers for the spells changed here (Nightbound,
+   Earthsplitter, Red Tempest, Big Bertha, Scatter Shot, Frost Lance, Soul Drain, Grave Chill,
+   Wraith Swarm, Entangle). Bots now overrate Sable's and Mordren's ultimates and underrate
+   Brannoc's and Morwen's. Update it together with the bot work, then rerun the batch: kill
+   decisions move win rates.
+3. **A catch-up bounty for comebacks.** The side behind at 15:00 now wins 30.7% of fresh matches
+   (21.8% originally), but only 12.2% from 5000 or more behind (9.5% originally). A kill bounty
+   that grows with the victim team's net worth lead, as the 2015 games had, is the classic fix;
+   flat numbers can only shrink every bounty for both sides.
+4. **The late game has no ceiling to grow into.** Heroes reach the level cap (15) around 25
+   minutes and fill six item slots (≈10k net worth for the carries) around 30, so the last 10–15
+   minutes of a 30–45 minute match are flat for hero power; the creep siege bonus from 35:00 is
+   what closes long games. More levels or a late item tier would give that stretch a goal.
+5. **Structures are plain health.** Towers have no armour (only "spells deal half"), so their
+   toughness had to come from health (6000 / 10000, core 22000). Tower armour, or a protected
+   tier between the inner towers and the core, would make sieges read as sieges rather than long
+   health bars.
+6. **Dawn retains a small edge.** It wins 50.8% on the m1 tuning seeds and 51.5% on fresh seeds
+   with the same lineups played from both sides, so the remainder is the map or the sim, not the
+   heroes. The sim already randomises which side acts first each tick; the lanes' lengths and the
+   shrine spots are the next suspects if later merges widen it.
+7. **The smoke cap is 60:00** (`godot/scripts/harness.gd`, `3600.0`), raised from 45:00 because
+   the longer tail can otherwise push its seeded match over the limit.
+8. **Probes sample a seeded bot match.** Any balance or bot change moves those samples. This pass
+   surfaced a gap in the aim probe (it aimed at creeps hidden in the fog, which no spell may
+   target); it now skips them, see commit "Probe: skip fogged creeps".

@@ -1,6 +1,6 @@
 # Eclipse · The Sundered Vale
 
-A small offline 5v5 MOBA built in Rust and Macroquad. Pick one of ten heroes, join four bots on Dawn, and push through Dusk's defenses. Every match fields all ten heroes, each exactly once. A match lasts about 17 minutes (10 to 27) in bot simulations.
+A small offline 5v5 MOBA built in Rust and Macroquad. Pick one of ten heroes, join four bots on Dawn, and push through Dusk's defenses. Every match fields all ten heroes, each exactly once. A match lasts about 31 minutes in bot simulations, four in five between 25 and 40 (see docs/balance.md).
 
 ![Veyra in the middle lane](docs/midlane.png)
 

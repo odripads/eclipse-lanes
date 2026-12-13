@@ -34,7 +34,7 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 10] = [
             "Crescent Cleave",
             "Hit all nearby enemies, heal 10% of the damage",
             40.,
-            5.,
+            6.,
         ),
         ("Bulwark", "Absorb 120 to 330 damage for 4s", 50., 14.),
         (
@@ -776,7 +776,7 @@ pub const MAX_RANK: [usize; 4] = [4, 4, 4, 3];
 pub const MAX_LEVEL: usize = 15;
 pub const MAX_ITEMS: usize = 6;
 pub const WAVE_PERIOD: f32 = 30.;
-pub const GROUP_TIME: f32 = 540.;
+pub const GROUP_TIME: f32 = 900.;
 pub const SHOP_RADIUS: f32 = 700.;
 /// Allies heal and restore mana this close to their fountain.
 pub const FOUNTAIN_RADIUS: f32 = 550.;
@@ -808,9 +808,9 @@ const SIGHT_PERIOD: f32 = 0.2;
 /// Lane creeps deal this fraction of their attack damage to towers and cores.
 const CREEP_SIEGE: f32 = 0.35;
 /// After this many seconds creeps deal growing bonus damage to structures.
-const STALL_TIME: f32 = 840.;
+const STALL_TIME: f32 = 2100.;
 /// Respawn times start climbing steeply after this (see `hero_death`).
-const LATE_RESPAWN: f32 = 1500.;
+const LATE_RESPAWN: f32 = 2400.;
 const STRUCT0: usize = 10; // towers/cores start index
 const FIRST_MINION: usize = 24;
 const LANE_OF_SLOT: [usize; 5] = [1, 0, 0, 2, 2];
@@ -1436,12 +1436,12 @@ const HERO_BASE: [Base; 10] = [
     base(620., 86., 49., 3.3, 160., 320., 260., 25., 0.9, 1.03),
     base(495., 76., 40., 3., 500., 325., 420., 45., 0.9, 0.95),
     base(700., 96., 58., 3.8, 150., 310., 280., 28., 1.05, 0.97),
-    base(640., 100., 63., 6.2, 150., 350., 260., 26., 0.68, 1.03),
-    base(575., 90., 43., 3.2, 575., 320., 440., 48., 0.95, 1.),
+    base(640., 100., 63., 5.6, 150., 350., 260., 26., 0.7, 1.03),
+    base(595., 96., 43., 3.2, 575., 320., 440., 48., 0.95, 1.),
     base(630., 98., 52., 3.8, 550., 320., 400., 42., 0.95, 0.9),
     base(780., 120., 70., 6.6, 155., 340., 230., 22., 0.8, 0.92),
     base(580., 87., 46., 3.3, 550., 315., 420., 45., 0.95, 0.85),
-    base(640., 97., 52., 4.2, 575., 305., 300., 32., 1.0, 0.9),
+    base(640., 97., 52., 4.2, 575., 305., 330., 32., 1.0, 0.9),
 ];
 
 fn hero_base(h: usize) -> &'static Base {
@@ -1747,9 +1747,9 @@ impl Game {
                     let i = g.push(team, Kind::Tower, tower_pos(team, lane, tier));
                     let u = &mut g.units[i];
                     // inner towers hold longer: a lost lane is not a lost base
-                    u.max_hp = [3600., 4600.][tier];
+                    u.max_hp = [6000., 10000.][tier];
                     u.hp = u.max_hp;
-                    u.damage = 150.;
+                    u.damage = 170.;
                     u.range = 620.;
                     g.inner.ex[i].lane = lane;
                     g.inner.ex[i].wp = tier;
@@ -1757,8 +1757,8 @@ impl Game {
             }
             let i = g.push(team, Kind::Core, BASES[team]);
             let u = &mut g.units[i];
-            u.max_hp = 8000.;
-            u.hp = 8000.;
+            u.max_hp = 22000.;
+            u.hp = 22000.;
             u.damage = 180.;
             u.range = 650.;
         }
@@ -2737,7 +2737,7 @@ impl Game {
         self.inner.ex[i].xp
     }
     pub fn xp_needed(level: usize) -> f32 {
-        120. + 95. * level as f32
+        180. + 140. * level as f32
     }
 
     // ---------------------------------------------------------------- skill points
@@ -3060,8 +3060,8 @@ impl Game {
                 self.fx(pos, to, 170., team, 0.4, 3);
             }
             (1, 3) => {
-                let d = rv([260., 390., 520., 520.]) + 1.4 * ap;
-                let stun = rv([1.0, 1.25, 1.5, 1.5]);
+                let d = rv([240., 360., 480., 480.]) + 1.4 * ap;
+                let stun = rv([0.85, 1.05, 1.25, 1.25]);
                 for j in self.aoe_targets(team, pos, 380.) {
                     self.damage(i, j, d, true);
                     self.stun(j, stun);
@@ -3071,7 +3071,7 @@ impl Game {
             // ---- Aethra
             (2, 0) => {
                 let c = reach(800.);
-                let d = rv([95., 155., 215., 275.]) + 1.1 * ap;
+                let d = rv([105., 170., 235., 300.]) + 1.1 * ap;
                 for j in self.aoe_targets(team, c, 150.) {
                     self.damage(i, j, d, true);
                     self.slow(j, 1.5, 0.25);
@@ -3079,7 +3079,7 @@ impl Game {
                 self.fx(pos, c, 150., team, 0.4, 1);
             }
             (2, 1) => {
-                let heal = rv([65., 105., 145., 185.]) + ap;
+                let heal = rv([80., 125., 170., 215.]) + ap;
                 for j in 0..10 {
                     let u = &self.units[j];
                     if u.team == team && u.hp > 0. && u.pos.distance(pos) <= 500. {
@@ -3150,8 +3150,8 @@ impl Game {
                 e.mark_amp = rv([0.25, 0.35, 0.45, 0.45]);
                 e.mark_steps = 3;
                 e.mark_cd = BIND_STEP_CD;
-                e.mark_base = rv([110., 160., 210., 210.]) + 0.4 * ap + 0.6 * atk;
-                let d = rv([150., 225., 300., 300.]) + 0.6 * ap + 0.6 * atk;
+                e.mark_base = rv([90., 130., 170., 170.]) + 0.4 * ap + 0.6 * atk;
+                let d = rv([120., 180., 240., 240.]) + 0.6 * ap + 0.6 * atk;
                 self.fx(tp, tp, 0., team, 0.5, 15);
                 self.cue(tp, Cue::SpellImpact { src: i, slot: 3 });
                 self.damage(i, tgt, d, true);
@@ -3162,7 +3162,7 @@ impl Game {
             (5, 1) => {
                 let c = reach(700.);
                 let z = self.add_zone(i, c, 250., 4., 0.5, 10);
-                z.dmg = 0.5 * (rv([30., 45., 60., 75.]) + 0.2 * ap);
+                z.dmg = 0.5 * (rv([35., 52., 69., 86.]) + 0.2 * ap);
                 self.fx(c, c, 250., team, 0.4, 10);
             }
             (5, 2) => {
@@ -3186,12 +3186,12 @@ impl Game {
                 let t = rv([1.2, 1.6, 2., 2.4]);
                 self.assist_tag(i, tgt);
                 self.root(tgt, t);
-                self.add_dot(i, tgt, rv([30., 42., 54., 66.]) + 0.2 * ap, t, 8);
+                self.add_dot(i, tgt, rv([36., 50., 64., 78.]) + 0.2 * ap, t, 8);
                 self.fx(pos, tp, 40., team, 0.5, 8);
             }
             (6, 1) => {
                 let z = self.add_zone(i, pos, 450., 5., 0.5, 11);
-                z.heal = 0.5 * (rv([20., 32., 44., 56.]) + 0.2 * ap);
+                z.heal = 0.5 * (rv([24., 38., 52., 66.]) + 0.2 * ap);
                 z.follow = Some(i);
                 self.fx(pos, pos, 450., team, 0.6, 11);
             }
@@ -3247,7 +3247,7 @@ impl Game {
             (7, 3) => {
                 let e = &mut self.inner.ex[i];
                 e.rage = 8.;
-                e.rage_dmg = rv([50., 75., 100., 100.]);
+                e.rage_dmg = rv([40., 60., 80., 80.]);
                 e.slow = 0.;
                 e.root = 0.;
                 self.fx(pos, pos, 80., team, 0.6, 4);
@@ -3263,7 +3263,7 @@ impl Game {
             }
             (8, 2) => {
                 let c = reach(750.);
-                let d = rv([60., 95., 130., 165.]) + 0.8 * ap;
+                let d = rv([75., 115., 155., 195.]) + 0.8 * ap;
                 for j in self.aoe_targets(team, c, 300.) {
                     self.damage(i, j, d, true);
                     self.slow(j, 0.5, 0.4);
@@ -3274,13 +3274,13 @@ impl Game {
             }
             (8, 3) => {
                 let z = self.add_zone(i, pos, 500., 6., 0.5, 19);
-                z.dmg = rv([50., 70., 90., 90.]) + 0.3 * ap;
+                z.dmg = rv([55., 80., 105., 105.]) + 0.3 * ap;
                 z.follow = Some(i);
                 z.single = true;
             }
             // ---- Brannoc
             (9, 0) => {
-                let d = rv([70., 115., 160., 205.]) + 0.8 * ap;
+                let d = rv([80., 130., 180., 230.]) + 0.8 * ap;
                 let cos = 30f32.to_radians().cos();
                 let hits = self.enemies_where(team, |g, j| {
                     let v = g.units[j].pos - pos;
@@ -3304,7 +3304,7 @@ impl Game {
             }
             (9, 3) => {
                 let c = reach(2500.);
-                let d = rv([250., 375., 500., 500.]) + 1.5 * ap;
+                let d = rv([300., 450., 600., 600.]) + 1.5 * ap;
                 self.pending(i, 3, c, 300., d, 0., 1.5, 10);
                 self.fx(c, c, 300., team, 1.5, 16);
             }
@@ -3352,7 +3352,7 @@ impl Game {
             }
             (8, 0) => {
                 if let Some(t) = tgt {
-                    let dealt = self.damage(i, t, rv([90., 145., 200., 255.]) + 0.9 * ap, true);
+                    let dealt = self.damage(i, t, rv([100., 160., 220., 280.]) + 0.9 * ap, true);
                     if self.alive(i) && dealt > 0. {
                         self.heal(i, 0.5 * dealt);
                         let p = self.units[i].pos;
@@ -3978,7 +3978,7 @@ impl Game {
                 a *= CREEP_SIEGE;
                 // late creeps wear structures down so stalled games still end
                 if self.time > STALL_TIME {
-                    a *= 1. + (self.time - STALL_TIME) / 60.;
+                    a *= 1. + (self.time - STALL_TIME) / 120.;
                 }
             }
             if enemy && self.time - self.inner.tower_alarm[tt] >= TOWER_ALARM_PERIOD {
@@ -4233,7 +4233,8 @@ impl Game {
         }
         let u = &mut self.units[v];
         u.deaths += 1;
-        // past 25 minutes a lost fight costs much longer, so late games close out
+        // past `LATE_RESPAWN` (40 minutes) a lost fight costs much longer, so late
+        // games close out
         u.respawn = 5. + 1.6 * lvl as f32 + now / 90. + ((now - LATE_RESPAWN) / 5.).max(0.);
         // dying costs unreliable gold
         u.gold = u.gold.saturating_sub(30 * lvl);
@@ -4256,7 +4257,7 @@ impl Game {
             } else {
                 0
             };
-            let gold = 240 + 20 * lvl + shutdown + if first { 150 } else { 0 };
+            let gold = 200 + 14 * lvl + shutdown + if first { 150 } else { 0 };
             if first {
                 self.cue(kp, Cue::FirstBlood { killer: k });
             }
@@ -4317,7 +4318,7 @@ impl Game {
                 && self.inner.ex[v].dmg_by[j] > 0.
                 && now - self.inner.ex[v].dmg_by[j] < 10.
             {
-                self.bounty(j, 80);
+                self.bounty(j, 65);
             }
         }
         for j in 0..10 {
@@ -4859,7 +4860,7 @@ impl Game {
 
     fn spawn_wave(&mut self) {
         self.inner.wave += 1;
-        let f = 1. + self.time / 540.;
+        let f = 1. + self.time / 1000.;
         let extra = if self.time > 480. { 1 } else { 0 };
         for team in 0..2 {
             for lane in 0..3 {
@@ -6042,7 +6043,8 @@ mod tests {
         )
     }
 
-    const MATCH_LIMIT: f32 = 1800.;
+    /// Sim seconds a test match may run before it counts as undecided.
+    const MATCH_LIMIT: f32 = 3600.;
 
     #[test]
     fn matches_complete_in_target_window() {
@@ -6055,7 +6057,7 @@ mod tests {
             }
             assert!(g.winner.is_some(), "no winner: {}", summary(&g));
             assert!(
-                g.time > 600. && g.time < 1560.,
+                g.time > 1200. && g.time < 3000.,
                 "length out of range: {}",
                 summary(&g)
             );
@@ -6354,12 +6356,13 @@ mod tests {
         assert_eq!(r.decided, r.games, "a match ran out of time");
         assert!(r.side_wins[0] >= 1 && r.side_wins[1] >= 1, "one-sided");
         let avg = r.lengths.iter().sum::<f32>() / r.games as f32;
-        assert!((720. ..=1500.).contains(&avg), "avg length {avg}");
+        assert!((1500. ..=2700.).contains(&avg), "avg length {avg}");
         assert_eq!(r.never_cast, 0, "a hero never cast a spell");
     }
 
     /// Every hero against every other over 400 seeded matches: each hero wins
-    /// 35–65% of its games, sides stay near even and matches last 12–25 minutes.
+    /// 35–65% of its games, sides stay near even and matches last 25–45 minutes on average
+    /// (the 2015-era pacing docs/balance.md tunes for).
     /// 400 rather than 200 puts the 43–57% side band's edges near three
     /// standard errors out: with 200, an even matchup misses it about one run
     /// in twenty.
@@ -6382,7 +6385,7 @@ mod tests {
             "side bias: Dawn wins {dawn:.2}"
         );
         let avg = r.lengths.iter().sum::<f32>() / n;
-        assert!((720. ..=1500.).contains(&avg), "avg length {avg:.0}");
+        assert!((1500. ..=2700.).contains(&avg), "avg length {avg:.0}");
         for h in 0..10 {
             let rate = r.wins[h] as f32 / n;
             assert!(
@@ -6640,7 +6643,8 @@ mod tests {
         let delay = g.time - t0;
         assert!(delay > 1.15 + 0.25 + 0.4, "tower hit after {delay:.2}s");
         assert_eq!(g.inner.hits[0].source, "Tower");
-        assert!((g.inner.hits[0].amount - 90.).abs() < 0.01);
+        // a 170 tower shot, cut to 60% in practice
+        assert!((g.inner.hits[0].amount - 102.).abs() < 0.01);
     }
 
     fn duel(hero: usize) -> (Game, usize) {
@@ -7117,7 +7121,7 @@ mod tests {
         assert!(has(Cue::FirstBlood { killer: 0 }));
         assert!(has(Cue::Bounty {
             src: 0,
-            gold: 240 + 20 + 150
+            gold: 200 + 14 + 150
         }));
         assert!(has(Cue::MultiKill { killer: 0, n: 2 }));
         assert!(has(Cue::MultiKill { killer: 0, n: 3 }));
@@ -7139,7 +7143,7 @@ mod tests {
         g.damage(9, 0, 1e5, true);
         assert!(cues(&g).contains(&Cue::Bounty {
             src: 9,
-            gold: 240 + 20 + 120
+            gold: 200 + 14 + 120
         }));
         assert_eq!(g.units[0].gold, 70);
         assert_eq!(g.inner.ex[0].streak, 0);
