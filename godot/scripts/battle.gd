@@ -51,6 +51,9 @@ var aim_plan := {}
 var shop_items: Array = []
 ## SimBridge.shrine() this frame (the HUD's minimap and Favor chip read it).
 var shrine := {}
+## SimBridge.counterplay() this frame: Stoneweight pin counts and Nightbound binds, as
+## Dawn may know them (fx draws the leash, the overlay the pin and step strips).
+var counter := PackedFloat32Array()
 var _shrine_mark: Node3D
 var _shrine_mat: StandardMaterial3D
 var last_lock := -1
@@ -271,6 +274,7 @@ func _frame(dt: float) -> void:
 	var alpha := clampf(acc / TICK, 0.0, 1.0)
 	stats = bridge.hero_state(0)
 	_update_shrine()
+	counter = bridge.counterplay()
 	var tc := Perf.start()
 	_handle_cues(bridge.take_cues())
 	_handle_spawned(bridge.take_spawned())
@@ -302,7 +306,7 @@ func _frame(dt: float) -> void:
 	last_lock = lock
 	var show_range := Input.is_key_pressed(KEY_ALT) and input_enabled
 	var tf := Perf.start()
-	fx.update(udt, proj, alpha, cur, bridge, show_range)
+	fx.update(udt, proj, alpha, cur, bridge, show_range, counter)
 	Perf.add_since("fx", tf)
 	_update_aim()
 	_update_cursor()

@@ -294,6 +294,24 @@ pub const BIND_BREAK: f32 = 1000.;
 pub const PIN_TIME: f32 = 1.5;
 pub const PIN_SLOW: (f32, f32) = (0.2, 0.5);
 
+/// The counterplay state of one hero, as one side may know it (`Game::counterplay`):
+/// what a player needs to answer Stoneweight and Nightbound in a fight.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Counterplay {
+    /// Stoneweight: seconds stood in enemy heavy ground so far, towards `PIN_TIME`
+    /// (0 outside it, and once pinned).
+    pub pin: f32,
+    /// Nightbound: seconds of the bind left (0 when not bound).
+    pub bind: f32,
+    /// Steps behind it the binder has left.
+    pub steps: u32,
+    /// The binder, only while the asking side can see her (else None: a hidden Sable
+    /// gives nothing away), and how far the bound hero then stands from her (the
+    /// leash is `BIND_LEASH`).
+    pub binder: Option<usize>,
+    pub reach: f32,
+}
+
 /// Cast range of an ability that has one: unit-target spells and spells that
 /// land on a chosen point. A player's cast beyond it walks into range first
 /// (`Order::Cast`). Lines, skillshots, dashes, blinks and self-centred spells
@@ -1513,6 +1531,46 @@ impl Game {
         u.team != team
             && (self.inner.ex[j].invis > 0.
                 || (!is_struct(u.kind) && !self.inner.sight.sees(team, u.pos)))
+    }
+
+    /// What `team` may know of hero `i`'s Stoneweight and Nightbound state: None while
+    /// `i` is hidden from `team`. The pin count is live (it grows between the heavy
+    /// ground's pulses while `i` stands inside, and reads 0 outside it); the binder
+    /// is named only while `team` sees her.
+    pub fn counterplay(&self, i: usize, team: usize) -> Option<Counterplay> {
+        if i >= 10 || !self.alive(i) || self.hidden(i, team) {
+            return None;
+        }
+        let e = &self.inner.ex[i];
+        let u = &self.units[i];
+        let heavy = self.inner.zones.iter().find(|z| {
+            z.pin_stun > 0.
+                && z.team != u.team
+                && seg_dist(u.pos, z.pos, z.to) <= z.r + radius(u.kind)
+        });
+        let pin = match heavy {
+            Some(z) if e.weight < PIN_TIME - 1e-3 => {
+                // the count the next pulse would keep, rising smoothly in between
+                let since = (self.time - e.weight_t).clamp(0., z.period);
+                let held = if self.time - e.weight_t > z.period + 0.05 { 0. } else { e.weight };
+                (held + since).min(PIN_TIME)
+            }
+            _ => 0.,
+        };
+        let mut c = Counterplay {
+            pin,
+            ..Default::default()
+        };
+        if e.mark > 0. {
+            c.bind = e.mark;
+            c.steps = e.mark_steps;
+            let s = e.mark_src;
+            if s < 10 && self.alive(s) && !self.hidden(s, team) {
+                c.binder = Some(s);
+                c.reach = self.units[s].pos.distance(u.pos);
+            }
+        }
+        Some(c)
     }
 
     /// Recompute both teams' sight from where their units stand now (the tick
@@ -6782,6 +6840,65 @@ mod tests {
         g.units[e].pos = g.units[0].pos + vec2(BIND_BREAK + 200., 0.);
         steps(&mut g, 0.1);
         assert_eq!(g.inner.ex[e].mark, 0.);
+    }
+
+    /// The counterplay readout: the pin count rises in step with the heavy ground's own
+    /// count while the enemy stands in it (0 outside, 0 once pinned); the bind shows
+    /// its time, steps and the binder while she is in sight, and a hidden binder is
+    /// never named (nor how far she is).
+    #[test]
+    fn counterplay_reads_the_pin_and_the_bind_and_hides_a_hidden_binder() {
+        let (mut g, e) = lab(3);
+        let foe_team = g.units[0].team;
+        let c = g.units[e].pos;
+        let x = &mut g.inner.ex[e];
+        (x.stun, x.root, x.silence) = (0., 1e6, 1e6);
+        g.units[e].max_hp = 5000.;
+        g.units[e].hp = 5000.;
+        g.update_sight();
+        assert_eq!(g.counterplay(e, foe_team).unwrap().pin, 0.);
+        assert!(cast_now!(g, 3, c));
+        let mut last = 0.;
+        let mut rose = 0;
+        for _ in 0..90 {
+            g.step(1. / 30.);
+            if g.inner.ex[e].stun > 0. {
+                break;
+            }
+            let pin = g.counterplay(e, foe_team).unwrap().pin;
+            assert!(pin + 1e-4 >= last, "the pin count fell from {last} to {pin}");
+            assert!(pin <= PIN_TIME);
+            assert!((pin - g.inner.ex[e].weight).abs() <= 0.5 + 0.06, "readout {pin}, sim {}", g.inner.ex[e].weight);
+            rose += (pin > last) as usize;
+            last = pin;
+        }
+        assert!(g.inner.ex[e].stun > 0. && last > 1.2 && rose > 20, "pinned at {last} after {rose} rises");
+        assert_eq!(g.counterplay(e, foe_team).unwrap().pin, 0., "the meter outlived the pin");
+        // outside the heavy ground: nothing
+        let (mut g, e) = lab(3);
+        g.update_sight();
+        assert!(cast_now!(g, 3, g.units[e].pos + vec2(900., 0.)));
+        steps(&mut g, 0.6);
+        assert_eq!(g.counterplay(e, foe_team).unwrap().pin, 0.);
+
+        // Nightbound, as the bound side sees it
+        let (mut g, e) = lab(4);
+        let bound_team = g.units[e].team;
+        g.units[e].max_hp = 8000.;
+        g.units[e].hp = 8000.;
+        assert!(cast_now!(g, 3, g.units[e].pos));
+        g.update_sight();
+        let seen = g.counterplay(e, bound_team).unwrap();
+        assert!(seen.bind > 3.5 && seen.steps == 3 && seen.binder == Some(0), "{seen:?}");
+        assert!((seen.reach - g.units[0].pos.distance(g.units[e].pos)).abs() < 0.01);
+        // she vanishes: the bound side keeps its timer and steps, and learns nothing of her
+        g.inner.ex[0].invis = 3.;
+        let hid = g.counterplay(e, bound_team).unwrap();
+        assert!(g.hidden(0, bound_team));
+        assert_eq!((hid.binder, hid.reach), (None, 0.), "a hidden binder was named: {hid:?}");
+        assert_eq!((hid.bind, hid.steps), (seen.bind, seen.steps));
+        // and a hero the asking side can't see gives nothing at all
+        assert_eq!(g.counterplay(0, bound_team), None);
     }
 
     #[test]

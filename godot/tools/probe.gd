@@ -85,6 +85,7 @@ func _run() -> void:
 	_items()
 	_escapes()
 	_danger_info()
+	_counterplay()
 	print("PROBE done: %d failed" % fails)
 	quit(1 if fails > 0 else 0)
 
@@ -1736,3 +1737,156 @@ func _danger_info() -> void:
 			and contested[0].begins_with("Contested") and c_flag and not bool(away["contested"]),
 		"Gloamwell meter: '%s' / '%s'; an enemy steps in: '%s' (contested %s); it leaves: contested %s" % [
 			claiming[0], claiming[1], contested[0], c_flag, away["contested"]])
+
+## Round 4, P1-6. Stoneweight's count and Nightbound's leash, as Dawn may know them.
+##   pin     the foe's pin strip fills without falling back towards the pin and leaves
+##           the moment it pins
+##   shield  a shield has a strip of its own, shown at full health
+##   leash   our Sable's bind shows its ring round her and the step pips on the foe
+##   hidden  an enemy Sable binding the player: seen, her ring and tether show; hidden,
+##           no binder, no ring, and standing in the Gloamwell she is no contest
+##   glow    at most three status looks show on one hero, the most urgent first
+func _counterplay() -> void:
+	var world := _light_world()
+	root.add_child(world)
+	var layer := UnitLayer.new()
+	layer.world = world
+	root.add_child(layer)
+	var fx := Fx.new()
+	root.add_child(fx)
+	fx.setup(world, layer)
+	var foe := 5
+	# Stoneweight (Grothak's R) under a rooted enemy hero
+	var b := _still_battle(3, 7)
+	var g := b.bridge
+	var ov := Overlay.new()
+	ov.battle = b
+	var at := Vector2(2200, 2600)
+	g.test_place(0, at.x, at.y)
+	g.test_place(foe, at.x + 250.0, at.y)
+	g.test_status(foe, "root", 1e6)
+	g.test_ready(3, 1)
+	var cast := g.cast(3, at.x + 250.0, at.y)
+	var last := 0.0
+	var peak := 0.0
+	var rose := 0
+	var fell := false
+	var strip := false
+	var pinned := false
+	for t in 150:
+		g.tick()
+		b.cur = g.units()
+		b.counter = g.counterplay()
+		if int(b.cur[foe * Defs.U_STRIDE + Defs.U_FLAGS]) & Defs.F_STUN != 0:
+			pinned = true
+			break
+		var f := ov.pin_frac(foe)
+		strip = strip or ov.hero_strips(foe).has("pin")
+		fell = fell or f + 1e-4 < last
+		rose += 1 if f > last else 0
+		peak = maxf(peak, f)
+		last = f
+	var after := ov.pin_frac(foe)
+	var gone := not ov.hero_strips(foe).has("pin")
+	_check("counterplay", cast and pinned and strip and not fell and peak > 0.8 and rose > 20 and after == 0.0 and gone,
+		"Stoneweight: cast %s, pinned %s; strip shown %s, rose %d times to %.2f of %.1f s, fell back %s; after the pin %.2f, strip gone %s" % [
+			cast, pinned, strip, rose, peak, SimBridge.pin_time(), fell, after, gone])
+	# a shield gets its own strip, at full health too
+	g.test_hp(0, b.cur[Defs.U_MHP])
+	g.test_status(0, "shield", 120.0)
+	b.cur = g.units()
+	var full := b.cur[Defs.U_HP] >= b.cur[Defs.U_MHP] - 0.5
+	var sh := ov.hero_strips(0)
+	_check("counterplay", full and sh.has("shield"), "a 120 shield at full health (%s): strips %s" % [full, sh])
+	# our Sable binds a foe: ring round her, pips on the foe
+	b = _still_battle(4, 7)
+	g = b.bridge
+	ov.battle = b
+	g.test_place(0, at.x, at.y)
+	g.test_place(foe, at.x + 200.0, at.y)
+	g.test_ready(3, 1)
+	var bound := g.cast(3, at.x + 200.0, at.y)
+	for t in 30:
+		g.tick()
+		if g.counterplay()[foe * SimBridge.COUNTER_STRIDE + 1] > 0.0:
+			break
+	b.cur = g.units()
+	b.counter = g.counterplay()
+	layer.update(b.cur, b.cur, 1.0, 0.0)
+	fx.update(0.0, PackedFloat32Array(), 1.0, b.cur, g, false, b.counter)
+	var o := foe * SimBridge.COUNTER_STRIDE
+	var ours := [b.counter[o + 1], int(b.counter[o + 2]), int(b.counter[o + 3]), ov.bind_steps(foe), fx.binds_shown()]
+	_check("counterplay", bound and ours[0] > 0.0 and ours[1] == 3 and ours[2] == 0 and ours[3] == 3 and ours[4] == 1,
+		"our Sable binds unit %d: %.1f s left, %d steps, binder %d, pips %d, leash rings %d" % ([foe] + ours))
+	# an enemy Sable binds the player
+	var seed := -1
+	var sable := -1
+	for sd in range(1, 80):
+		var probe := SimBridge.new()
+		probe.new_match(0, false, sd)
+		for i in range(5, 10):
+			if probe.hero_of(i) == 4:
+				seed = sd
+				sable = i
+		if sable >= 0:
+			break
+	if sable < 0:
+		_check("counterplay", false, "no seed in 1-79 deals Dusk a Sable")
+		ov.free()
+		return
+	b = _still_battle(0, seed)
+	g = b.bridge
+	ov.battle = b
+	g.test_place(0, at.x, at.y)
+	g.test_place(sable, at.x + 200.0, at.y)
+	var by_foe := g.test_cast(sable, 3, at.x, at.y)
+	for t in 30:
+		g.tick()
+		if g.counterplay()[1] > 0.0:
+			break
+	b.cur = g.units()
+	b.counter = g.counterplay()
+	layer.update(b.cur, b.cur, 1.0, 0.0)
+	fx.update(0.0, PackedFloat32Array(), 1.0, b.cur, g, false, b.counter)
+	var seen := [b.counter[1], int(b.counter[2]), int(b.counter[3]), b.counter[4], fx.binds_shown()]
+	g.test_status(sable, "invis", 3.0)
+	b.cur = g.units()
+	b.counter = g.counterplay()
+	layer.update(b.cur, b.cur, 1.0, 0.0)
+	fx.update(0.0, PackedFloat32Array(), 1.0, b.cur, g, false, b.counter)
+	var hid_flag := int(b.cur[sable * Defs.U_STRIDE + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0
+	var srow := b.counter.slice(sable * SimBridge.COUNTER_STRIDE, (sable + 1) * SimBridge.COUNTER_STRIDE)
+	var hid := [b.counter[1], int(b.counter[3]), b.counter[4], fx.binds_shown(), srow[5]]
+	_check("counterplay", by_foe and seen[0] > 0.0 and seen[2] == sable and seen[3] > 0.0 and seen[4] == 1
+			and hid_flag and hid[0] > 0.0 and hid[1] == -1 and hid[2] == 0.0 and hid[3] == 0 and hid[4] == 0.0,
+		"Dusk's Sable (unit %d, seed %d) binds the player: seen %.1f s, %d steps, binder %d at %.0f, rings %d; hidden (%s): %.1f s, binder %d at %.0f, rings %d, her row valid %.0f" % ([sable, seed] + seen + [hid_flag] + hid))
+	# hidden in the Gloamwell: no contest
+	g.fast_forward(30 * 121)
+	var shr := g.shrine()
+	var c := Vector2(float(shr["x"]), float(shr["y"]))
+	g.test_place(0, c.x, c.y)
+	g.test_place(sable, c.x + 120.0, c.y)
+	g.test_status(sable, "invis", 0.0)
+	var vis_contest := bool(g.shrine()["contested"])
+	g.test_status(sable, "invis", 3.0)
+	var hid_contest := bool(g.shrine()["contested"])
+	_check("counterplay", vis_contest and not hid_contest,
+		"the Sable 120 from the Gloamwell's heart: seen, contested %s; hidden, contested %s" % [vis_contest, hid_contest])
+	# glow: a hero stunned, rooted, silenced, shielded and slowed shows three looks
+	g.test_status(0, "stun", 2.0)
+	g.test_status(0, "root", 2.0)
+	g.test_status(0, "silence", 2.0)
+	g.test_status(0, "shield", 200.0)
+	b.cur = g.units()
+	layer.update(b.cur, b.cur, 1.0, 0.0)
+	var me := layer.view(0)
+	if me:
+		me._status_visuals(0.0)
+	var looks := me.status_shown() if me else -1
+	var top := me != null and me.status.has("stun") and (me.status["stun"] as Node3D).visible \
+		and me.status.has("root") and (me.status["root"] as Node3D).visible \
+		and not (me.status.has("shield") and (me.status["shield"] as Node3D).visible)
+	_check("counterplay", looks == UnitView.STATUS_MAX and top,
+		"stunned, rooted, silenced and shielded: %d looks (cap %d), stun and root shown, shield bubble left to its strip: %s" % [
+			looks, UnitView.STATUS_MAX, top])
+	ov.free()

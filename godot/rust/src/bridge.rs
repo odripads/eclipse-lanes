@@ -22,6 +22,8 @@ pub const MISSILE_STRIDE: usize = 10;
 pub const ZONE_STRIDE: usize = 12;
 /// Floats per damage-over-time in `dots()`.
 pub const DOT_STRIDE: usize = 4;
+/// Floats per hero in `counterplay()`.
+pub const COUNTER_STRIDE: usize = 6;
 /// One simulation tick.
 pub const TICK: f32 = 1. / 30.;
 
@@ -345,6 +347,8 @@ impl SimBridge {
     const ZONE_STRIDE: i32 = ZONE_STRIDE as i32;
     #[constant]
     const DOT_STRIDE: i32 = DOT_STRIDE as i32;
+    #[constant]
+    const COUNTER_STRIDE: i32 = COUNTER_STRIDE as i32;
 
     /// Start a match. `seed` < 0 deals a fresh seed from the clock, so the bots'
     /// lineup and the match differ every time; a seed >= 0 replays exactly.
@@ -721,6 +725,40 @@ impl SimBridge {
         let g = self.game();
         let q = sim::landing(g.units[0].pos, Self::pt(x, y), sim::WAYGLASS_RANGE);
         Vector2::new(q.x, q.y)
+    }
+    /// Counterplay per hero (rows 0-9, `COUNTER_STRIDE` floats each), as Dawn may know
+    /// it (`Game::counterplay`): Stoneweight pin count in seconds (of `pin_time()`), bind
+    /// seconds left, the binder's steps left, the binder's unit index while Dawn sees her
+    /// (else -1), the bound hero's distance from her (0 when unseen), and 1 when the row
+    /// holds anything (0 for a hero Dawn can't see: nothing about it is told).
+    #[func]
+    fn counterplay(&self) -> PackedFloat32Array {
+        let g = self.game();
+        let mut out = Vec::with_capacity(10 * COUNTER_STRIDE);
+        for i in 0..10 {
+            match g.counterplay(i, 0) {
+                Some(c) => out.extend_from_slice(&[
+                    c.pin,
+                    c.bind,
+                    c.steps as f32,
+                    c.binder.map_or(-1., |s| s as f32),
+                    c.reach,
+                    1.,
+                ]),
+                None => out.extend_from_slice(&[0., 0., 0., -1., 0., 0.]),
+            }
+        }
+        PackedFloat32Array::from(out)
+    }
+    /// Stoneweight: seconds in the heavy ground before it pins.
+    #[func]
+    fn pin_time() -> f32 {
+        sim::PIN_TIME
+    }
+    /// Nightbound: the leash past which Sable steps behind the bound hero.
+    #[func]
+    fn bind_leash() -> f32 {
+        sim::BIND_LEASH
     }
     /// `shop()` index of active item `slot` (Z, X, C order).
     #[func]
@@ -1422,6 +1460,25 @@ impl SimBridge {
         u.mana = u.max_mana;
     }
 
+    /// Probe set-up (never used in play): hero unit `i` casts ability `slot` at (x, y)
+    /// now (learned at rank 1 at least, off cooldown, with the mana), as a bot would.
+    #[func]
+    fn test_cast(&mut self, i: i64, slot: i64, x: f32, y: f32) -> bool {
+        let g = self.game_mut();
+        let i = (i.max(0) as usize).min(9);
+        let slot = slot.clamp(0, 3) as usize;
+        let e = &mut g.inner.ex[i];
+        e.ranks[slot] = e.ranks[slot].max(1);
+        let u = &mut g.units[i];
+        u.cd[slot] = 0.;
+        u.max_mana = u.max_mana.max(1000.);
+        u.mana = u.max_mana;
+        let first = g.effects.len();
+        let ok = g.cast_by(i, slot, vec2(x, y));
+        self.harvest(Some(first));
+        ok
+    }
+
     /// Probe set-up (never used in play): put unit `i` at (x, y). A bot hero stops
     /// thinking, so it stays there.
     #[func]
@@ -1445,6 +1502,27 @@ impl SimBridge {
         u.mana = u.max_mana;
         u.hp = u.max_hp;
         g.inner.ex[0].item_cd = [0.; 3];
+    }
+
+    /// Probe set-up (never used in play): set status `what` ("invis", "stun", "root",
+    /// "silence", "shield") of unit `i` to `v` seconds (the shield: hit points).
+    #[func]
+    fn test_status(&mut self, i: i64, what: GString, v: f32) {
+        let g = self.game_mut();
+        let i = (i.max(0) as usize).min(g.units.len() - 1);
+        let e = &mut g.inner.ex[i];
+        match what.to_string().as_str() {
+            "invis" => e.invis = v,
+            "stun" => e.stun = v,
+            "root" => e.root = v,
+            "silence" => e.silence = v,
+            "shield" => {
+                e.shield = v;
+                e.shield_t = if v > 0. { 30. } else { 0. };
+            }
+            _ => {}
+        }
+        g.update_sight();
     }
 
     /// Probe set-up (never used in play): the player's gold.

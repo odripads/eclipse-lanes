@@ -34,6 +34,10 @@ var _aim_target: Decal
 ## Out of cast range: the path the hero walks before casting, and where it stops.
 var _aim_walk: Decal
 var _aim_stand: Decal
+## Nightbound, one pair per binder in sight: the leash ring round her and the tether to
+## the bound hero (`_draw_binds`).
+var _leash_rings: Array[Decal] = []
+var _tethers: Array[Decal] = []
 var _zones := {}           # key -> {node, kind, seen}
 var _missiles := {}        # key -> {node, first, seen}
 
@@ -439,6 +443,14 @@ func setup(w: World, u: UnitLayer) -> void:
 	_click = decal("ring", Vector2(1.2, 1.2), Defs.GOLD)
 	_click.visible = false
 	add_child(_click)
+	for k in 2:
+		var ring := decal("ring", Vector2.ONE, Color(Defs.BLOOD_C, 0.7))
+		var tether := decal("line", Vector2.ONE, Color(Defs.BLOOD_C, 0.8))
+		for d in [ring, tether]:
+			d.visible = false
+			add_child(d)
+		_leash_rings.append(ring)
+		_tethers.append(tether)
 	# warm the particle pipeline so the first fight does not hitch
 	for preset in ["hit", "hit_melee", "level", "dust"]:
 		_pool(preset)
@@ -499,7 +511,7 @@ func clear_transient() -> void:
 
 # ------------------------------------------------------------------ per frame
 
-func update(dt: float, proj: PackedFloat32Array, alpha: float, cur: PackedFloat32Array, bridge: SimBridge, show_range: bool) -> void:
+func update(dt: float, proj: PackedFloat32Array, alpha: float, cur: PackedFloat32Array, bridge: SimBridge, show_range: bool, counter := PackedFloat32Array()) -> void:
 	var t := Perf.start()
 	_draw_projectiles(proj, alpha)
 	Perf.add_since("fx/projectiles", t)
@@ -514,6 +526,7 @@ func update(dt: float, proj: PackedFloat32Array, alpha: float, cur: PackedFloat3
 	Perf.add_since("fx/live", t)
 	_draw_lock(cur, bridge)
 	_draw_ranges(cur, show_range)
+	_draw_binds(counter)
 	_click_t += dt
 	if _click_t < 0.5:
 		var k := _click_t / 0.5
@@ -1512,6 +1525,48 @@ func _draw_ranges(cur: PackedFloat32Array, show_range: bool) -> void:
 			k += 1
 	for j in range(k, _tower_rings.size()):
 		_tower_rings[j].visible = false
+
+## Nightbound while both heroes are in sight (`SimBridge.counterplay`): a ring of the
+## leash round Sable and a tether to the bound hero, brightening as the hero nears the
+## edge, where she steps behind them. A Sable we can't see gives no row a binder, so
+## nothing here shows where she is.
+func _draw_binds(counter: PackedFloat32Array) -> void:
+	var k := 0
+	var st := SimBridge.COUNTER_STRIDE
+	var leash := SimBridge.bind_leash()
+	for i in mini(10, counter.size() / st):
+		var o := i * st
+		var s := int(counter[o + 3])
+		if counter[o + 1] <= 0.0 or s < 0 or k >= _leash_rings.size():
+			continue
+		var sv := units.view(s)
+		var bv := units.view(i)
+		if sv == null or bv == null or not sv.visible or not bv.visible:
+			continue
+		var tight := clampf(counter[o + 4] / leash, 0.0, 1.0)
+		var ring: Decal = _leash_rings[k]
+		ring.visible = true
+		ring.global_position = sv.global_position
+		ring.size = Vector3(leash * S * 2.0, 6.0, leash * S * 2.0)
+		ring.modulate = Color(Defs.BLOOD_C, 0.35 + 0.5 * tight * tight)
+		var a := Vector2(sv.global_position.x, sv.global_position.z) / S
+		var b := Vector2(bv.global_position.x, bv.global_position.z) / S
+		var tether: Decal = _tethers[k]
+		tether.visible = false
+		_path(tether, a, b, 0.35 + 0.35 * tight,
+			Color(Defs.BLOOD_C.lightened(0.25 * tight), 0.45 + 0.45 * tight))
+		k += 1
+	for j in range(k, _leash_rings.size()):
+		_leash_rings[j].visible = false
+		_tethers[j].visible = false
+
+## How many leash rings show (the probe checks a hidden Sable shows none).
+func binds_shown() -> int:
+	var k := 0
+	for d in _leash_rings:
+		if d.visible:
+			k += 1
+	return k
 
 var _last_lock := -1
 func set_lock(i: int) -> void:
