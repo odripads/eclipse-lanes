@@ -24,6 +24,8 @@ enum Who {
     Hero(usize),
     Tower,
     Creeps,
+    /// Tharvok, the Undertide.
+    Boss,
     Nobody,
 }
 
@@ -104,6 +106,7 @@ impl Juice {
         let who = |i: usize| match g.units.get(i).map(|u| u.kind) {
             Some(Kind::Hero(h)) => Who::Hero(h),
             Some(Kind::Tower) | Some(Kind::Core) => Who::Tower,
+            Some(Kind::Boss) => Who::Boss,
             Some(_) => Who::Creeps,
             None => Who::Nobody,
         };
@@ -224,6 +227,23 @@ impl Juice {
                     let team = 1 - g.units[victim].team;
                     let sub = format!("{}'s {n}-kill streak is over", name(victim));
                     self.banner(now, "Shutdown", sub, team);
+                }
+                Cue::BossSlain { team, killer } => {
+                    self.feed.push(Row {
+                        t: now,
+                        killer: who(killer),
+                        k_team: team,
+                        victim: Who::Boss,
+                        v_team: eclipse_lanes::contract::NEUTRAL,
+                        assists: 0,
+                    });
+                    let sub = format!("{} slew {}", ["Dawn", "Dusk"][team.min(1)], sim::BOSS_NAME);
+                    self.banner(now, "The Undertide Falls", sub, team);
+                }
+                Cue::EmberSave { unit, .. } if unit < 10 => {
+                    let team = g.units[unit].team;
+                    let sub = format!("{} will rise again", name(unit));
+                    self.banner(now, "Tide Ember", sub, team);
                 }
                 Cue::TowerFall { team } => {
                     let sub = format!("{} lost a tower", ["Dawn", "Dusk"][team]);
@@ -467,6 +487,16 @@ fn who_icon(who: Who, team: usize, r: Rect) {
                 draw_triangle(p + vec2(-6., 8.), p + vec2(6., 8.), p + vec2(0., -2.), c);
             }
         }
+        Who::Boss => {
+            // a horned teal head
+            let p = r.center();
+            let teal = Color::from_rgba(96, 196, 200, 255);
+            draw_triangle(p + vec2(-11., -2.), p + vec2(-6., -6.), p + vec2(-13., -13.), LIGHT);
+            draw_triangle(p + vec2(11., -2.), p + vec2(6., -6.), p + vec2(13., -13.), LIGHT);
+            draw_circle(p.x, p.y + 2., 9., teal);
+            draw_circle(p.x - 3.5, p.y, 1.8, INK);
+            draw_circle(p.x + 3.5, p.y, 1.8, INK);
+        }
         Who::Nobody => {
             diamond(r.center(), 8., c);
         }
@@ -484,6 +514,21 @@ fn feed_row(ui: &Ui, r: &Row, right: Vec2, a: f32) {
     draw_rectangle(x, y, w, 36., INK.with_alpha(0.86 * a));
     draw_rectangle(x, y, 3., 36., TEAM[r.k_team].with_alpha(a));
     let icon = |who: Who, team: usize, at: f32| who_icon(who, team, Rect::new(at, y + 4., 28., 28.));
+    if r.victim == Who::Boss {
+        icon(Who::Boss, r.v_team, right.x - 34.);
+        if r.killer != Who::Nobody {
+            icon(r.killer, r.k_team, x + 10.);
+        }
+        ui.fit(
+            &format!("{} slew Tharvok", ["Dawn", "Dusk"][r.k_team.min(1)]),
+            x + 48.,
+            y + 23.,
+            15.,
+            LIGHT.with_alpha(a),
+            128.,
+        );
+        return;
+    }
     if r.victim == Who::Tower {
         icon(Who::Tower, r.v_team, right.x - 34.);
         ui.fit(

@@ -76,8 +76,40 @@ Both clients play three counterplay cues:
 
 The pin build-up and the bind break follow `Game::counterplay`, so a hero your side can't see
 makes no sound. Incidental sounds (attacks, tower shots, creep deaths, creature attacks) duck
-to 45% for 0.7 s after a big event (a hero, structure or the river boss falling, an ultimate,
-a pin, a broken bind, a claim), easing back over the last half.
+to 45% for 0.7 s after a big event (a hero or structure falling, Tharvok slain, a Tide Ember
+burning to save its holder, an ultimate, a pin, a broken bind, a claim), easing back over the
+last half.
+
+### The jungle: Tharvok, the Tide Ember, the Deep Pearl and the camps
+
+Both clients play the sim's jungle cues through one set of hooks (`on_boss_event`,
+`on_neutral_event`, `on_ember_event`, `on_pearl_event`, `on_camp_spawn`); there are no
+stand-in clips. The names the jungle branch asked for map onto the generated clips:
+
+| Event (cue) | Clips | Announcer |
+| --- | --- | --- |
+| Tharvok's bite (`ATTACK_HIT` from him) | `tharvok_bite`; `tharvok_roar` when he starts fighting near the camera after 20 s quiet | |
+| His bash, `boss_bash` (`NEUTRAL_SKILL` 3) | `tharvok_slam` + `stun_bash` | |
+| His shockwave, `boss_shockwave` (`NEUTRAL_SKILL` 2) | `tharvok_shockwave` | |
+| His fall, `boss_death` (`BOSS_SLAIN`, public news) | `tharvok_death` (his `DEATH` cue stays silent) | `vo_boss_slain_dawn` / `_dusk` (for `vo_tharvok_slain`); the slayers' hero says its `boss` line |
+| Seen back in his pit (our team's knowledge flips to up) | | `vo_boss_respawn` |
+| Ember taken, `ember_pickup` (`PICKUP` 0) | `ember_pickup` | `vo_ember_claimed` (for `vo_ember_taken`); the player's hero says `ember` |
+| Ember burns to save its holder, `ember_burn` (`EMBER_SAVE`) | `ember_revive` | `vo_ember_revive` (for `vo_ember_burns`) |
+| The holder rises, `ember_revive` (`EMBER_REVIVE`) | `respawn` (the player's hero says `respawn`) | |
+| A held Ember runs out (`EMBER_FADE`) | `ember_fade` | `vo_ember_fades` |
+| Pearl taken (`PICKUP` 1) | `pearl` (Godot at rate 1.25, softer) | |
+| Pearl drunk, `pearl_drink` (`PEARL_USE`) | `pearl` | |
+| Pearl broken by a blow, `pearl_break` (`PEARL_BREAK`) | Godot `pearl` at 0.65 under `ward_destroy` at 1.3; 2D `ward_destroy` | |
+| Creature attacks | melee (imp, lynx, warden): `<creature>_attack` on the hit; ranged (shaman, sprite, drake): the cry on the shot (the shaman's is `shaman_cast`, lighter), a soft `magic_hit` on the hit | |
+| Stone Warden slam, Hollow Shaman mend (`NEUTRAL_SKILL` 0, 1) | `warden_attack` (rate 0.8) + `stun_bash`; `shaman_cast` | |
+| Creature deaths | `<creature>_death` | |
+| The camps' first fill | | `vo_wilds_awaken` |
+| A camp near the camera fills with creatures in sight | `camp_respawn` | |
+
+In Godot the boss music plays while Tharvok fights within 1700 of the camera (struck,
+biting, bashing, sending a shockwave) and stops when he falls; `tharvok_pit_amb` fades in
+near his pit (to about a third while our team knows the pit is empty). The 2D client has no
+boss track or pit ambience: there he drives the fight music.
 
 A rising stone grind for the pin build-up (about 1.5 s) would still serve better than the
 pitched `boulder` and `quake`.

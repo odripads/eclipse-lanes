@@ -297,8 +297,18 @@ impl Match {
             self.g.walk_home();
             self.toast("Returning to base");
         }
+        // T: the hero's taunt line
         if is_key_pressed(KeyCode::T) && self.g.units[0].hp > 0. {
             a.hero_taunt();
+        }
+        // V: drink a Deep Pearl (Tharvok's second drop): full health over five seconds
+        if is_key_pressed(KeyCode::V) && self.g.inner.ex[0].pearls > 0 && self.g.units[0].hp > 0. {
+            if self.g.use_pearl() {
+                self.toast("Deep Pearl    •    A blow breaks the heal");
+            } else {
+                a.ui("error");
+                self.toast("The Deep Pearl isn't ready");
+            }
         }
         // Z X C: active items (the Wayglass Shard steps toward the cursor)
         for (slot, key) in [KeyCode::Z, KeyCode::X, KeyCode::C].into_iter().enumerate() {

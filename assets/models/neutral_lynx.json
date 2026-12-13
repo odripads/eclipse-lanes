@@ -1,0 +1,16 @@
+{
+  "name": "neutral_lynx",
+  "clips": [
+    {"name": "idle", "duration": 1.6, "loop": true, "release": null, "sprite_frames": 16, "sprite_fps": 10},
+    {"name": "run", "duration": 0.875, "loop": true, "release": null, "sprite_frames": 14, "sprite_fps": 16},
+    {"name": "attack", "duration": 0.9444444, "loop": false, "release": 0.5555556, "sprite_frames": 18, "sprite_fps": 18},
+    {"name": "cast", "duration": 0.9285714, "loop": false, "release": 0.5, "sprite_frames": 14, "sprite_fps": 14},
+    {"name": "death", "duration": 1.25, "loop": false, "release": null, "sprite_frames": 16, "sprite_fps": 12}
+  ],
+  "height": 1.42,
+  "scale": 0.9846581,
+  "triangles": 3974,
+  "bones": 21,
+  "materials": ["body", "team"],
+  "team_default": [0.6352941, 0.5411765, 0.3921569]
+}

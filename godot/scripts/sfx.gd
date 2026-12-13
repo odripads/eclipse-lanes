@@ -16,12 +16,14 @@ extends Node
 ## nothing loads from disk mid-match. Effects share a pool of POOL players, which caps the
 ## voices playing at once.
 ##
-## Hooks for systems other branches are adding (river boss, jungle camps, Tide Ember, wards,
-## high ground): on_boss_event, on_neutral_event, on_ember_event, on_pearl_event,
-## on_ward_event, on_camp_spawn, on_miss, on_crit, on_bash, set_boss_pit. react() also
-## routes the cues those branches add (NEUTRAL_SKILL, BOSS_SLAIN, PICKUP, EMBER_REVIVE,
-## EMBER_FADE, PEARL_USE, MISS, PLANT, CRIT, CAMP_SPAWN, BOSS_SPAWN) and unit kinds
-## (K_NEUTRAL, K_BOSS, K_WARD) by name, once they appear in Defs.
+## The jungle: react() routes the sim's jungle cues (NEUTRAL_SKILL, BOSS_SLAIN, PICKUP,
+## EMBER_SAVE, EMBER_REVIVE, EMBER_FADE, PEARL_USE, PEARL_BREAK) and the attacks and deaths
+## of its creatures (K_NEUTRAL) and Tharvok (K_BOSS) to on_neutral_event, on_boss_event,
+## on_ember_event and on_pearl_event; jungle_tick() reads SimBridge.jungle() each frame for
+## the pit's ambience, the camps filling (on_camp_spawn) and Tharvok seen back in his pit.
+## Hooks for systems other branches are still adding (wards, high ground misses, crits):
+## on_ward_event, on_miss, on_crit, on_bash; react() routes their cues (MISS, PLANT, CRIT)
+## and unit kind (K_WARD) by name once they appear in Defs.
 
 const DIR := "res://assets/game/sfx/"
 const MUSIC_DIR := "res://assets/game/music/"
@@ -78,8 +80,8 @@ const VARIANTS := {"bounty": 3, "camp_respawn": 2, "charm": 2, "crit": 3, "drake
 const SINGLES := ["match_countdown", "tharvok_roar", "river_amb", "highground_amb", "tharvok_pit_amb"]
 ## Ducking (round 4): incidental sounds (attacks, tower shots, creep deaths, creature
 ## attacks) drop to DUCK_GAIN for DUCK_TIME after a big event (a hero or structure falling,
-## an ultimate going off or landing, a pin, a bind breaking, the Gloamwell claimed, the
-## river boss falling), easing back over the last half.
+## an ultimate going off or landing, a pin, a bind breaking, the Gloamwell claimed, Tharvok
+## slain, a Tide Ember burning to save its holder), easing back over the last half.
 const DUCK_GAIN := 0.45
 const DUCK_TIME := 0.7
 ## Counterplay by ear (`counterplay`): a bind that ends with more than this left broke.
@@ -92,8 +94,12 @@ const CLAIM_THEIRS := ["hex@0.6", "quake@1.5"]
 const PIN_STEP_SFX := ["", "boulder@0.55", "boulder@0.7"]
 const PIN_SFX := "quake@1.35"
 const BIND_BREAK_SFX := ["nightbound_break"]
-## Jungle creatures by the sim's NEUTRALS order (the sound family of each).
+## Jungle creatures by the sim's NEUTRALS order (the sound family of each), and those that
+## shoot (their cry plays on the shot and a soft impact on the hit; the others' on the hit).
 const CREATURES := ["imp", "lynx", "shaman", "warden", "sprite", "drake"]
+const RANGED_CREATURES := ["shaman", "sprite", "drake"]
+## A camp that fills with creatures in sight this close to the camera is heard filling.
+const CAMP_HEAR_R := 1300.0
 
 ## The player's hero voice: assets/sfx/voice/<VOICES[hero]>/<line>.ogg.
 const VOICES := ["veyra", "mordren", "aethra", "grothak", "sable", "pyra", "thorne", "grimjaw", "morwen", "brannoc"]
@@ -212,6 +218,9 @@ var _fight_until := -1.0
 var _boss_until := -1.0
 var _boss_last := -100.0
 var _boss_pit := Vector2.INF
+var _boss_known_up := true     # what the player's team last knew of Tharvok (jungle())
+var _camp_up := PackedByteArray()  # per camp: up as the player's team knew it last frame
+var _wilds_awake := false
 var _area_t := 0.0
 var _in_jungle := false
 var _siege := false
@@ -232,25 +241,13 @@ var _bases := PackedFloat32Array()
 ## The sim's streak-broken cue, if this build has one (-1 otherwise).
 var _cue_streak_broken: int = Defs.Cue.get("STREAK_BROKEN", -1)
 ## Cues and unit kinds other branches add (-1 until Defs names them).
-var _cue_neutral_skill: int = Defs.Cue.get("NEUTRAL_SKILL", -1)
-var _cue_boss_slain: int = Defs.Cue.get("BOSS_SLAIN", -1)
-var _cue_pickup: int = Defs.Cue.get("PICKUP", -1)
-var _cue_ember_revive: int = Defs.Cue.get("EMBER_REVIVE", -1)
-var _cue_ember_fade: int = Defs.Cue.get("EMBER_FADE", -1)
-var _cue_pearl_use: int = Defs.Cue.get("PEARL_USE", -1)
 var _cue_miss: int = Defs.Cue.get("MISS", -1)
 var _cue_plant: int = Defs.Cue.get("PLANT", -1)
 var _cue_crit: int = Defs.Cue.get("CRIT", -1)
-var _cue_camp_spawn: int = Defs.Cue.get("CAMP_SPAWN", -1)
-var _cue_boss_spawn: int = Defs.Cue.get("BOSS_SPAWN", -1)
-var _k_neutral := -1
-var _k_boss := -1
 var _k_ward := -1
 
 func _ready() -> void:
 	var consts: Dictionary = load("res://scripts/defs.gd").get_script_constant_map()
-	_k_neutral = int(consts.get("K_NEUTRAL", -1))
-	_k_boss = int(consts.get("K_BOSS", -1))
 	_k_ward = int(consts.get("K_WARD", -1))
 	for i in POOL:
 		var p := AudioStreamPlayer.new()
@@ -480,6 +477,9 @@ func match_start() -> void:
 	_fight_heat = 0.0
 	_fight_until = -1.0
 	_boss_until = -1.0
+	_boss_known_up = true
+	_camp_up = PackedByteArray()
+	_wilds_awake = false
 	_lowhp_armed = true
 	_pin_step.fill(0)
 	_bind_left.fill(0.0)
@@ -634,7 +634,7 @@ func _update_areas() -> void:
 		pit = clampf(1.0 - (listener.distance_to(_boss_pit) - 300.0) / 900.0, 0.0, 1.0)
 	_amb_want["river_amb"] = 0.55 * r
 	_amb_want["highground_amb"] = 0.5 * hg
-	_amb_want["tharvok_pit_amb"] = 0.45 * pit
+	_amb_want["tharvok_pit_amb"] = 0.45 * pit * (1.0 if _boss_known_up else 0.35)
 	_amb_want["forest_ambience"] = 0.16 * (1.0 - 0.6 * maxf(r, maxf(hg, pit)))
 	_in_jungle = lane > 500.0 and river > 350.0 and base > 1300.0
 
@@ -652,9 +652,52 @@ func _fade_ambience(dt: float) -> void:
 		if not p.playing:
 			p.play()
 
-## The boss's pit (its ambience plays near it). Called by the river boss's branch.
+## Tharvok's pit (its ambience plays near it; jungle_tick sets it from SimBridge.jungle()).
 func set_boss_pit(pos: Vector2) -> void:
 	_boss_pit = pos
+
+## The jungle this frame (Battle passes SimBridge.jungle() and the unit snapshot): the pit's
+## place and whether the player's team knows Tharvok stands in it, the wilds awakening at
+## the camps' first fill, and a camp near the camera filling with creatures in sight.
+## Tharvok's return is heard only once the team sees him back (the sim: nobody hears him rise).
+func jungle_tick(j: Dictionary, cur: PackedFloat32Array) -> void:
+	var pit = j.get("pit")
+	if pit is Vector2:
+		_boss_pit = pit
+	var up := bool(j.get("boss_up", true))
+	if up and not _boss_known_up and _in_match:
+		on_boss_event("back", _boss_pit)
+	_boss_known_up = up
+	var camps: PackedFloat32Array = j.get("camps", PackedFloat32Array())
+	var n := camps.size() / 5
+	if _camp_up.size() != n:
+		_camp_up = PackedByteArray()
+		_camp_up.resize(n)
+	for k in n:
+		var on := camps[k * 5 + 4] > 0.5
+		if on and _camp_up[k] == 0:
+			var at := Vector2(camps[k * 5], camps[k * 5 + 1])
+			if not _wilds_awake:
+				_wilds_awake = true
+				on_camp_spawn(Vector2.INF, true)
+			# up in the team's knowledge is also assumed for camps out of sight: only a
+			# fill seen (creatures standing at it) near the camera is heard
+			if at.distance_to(listener) < CAMP_HEAR_R and _creature_seen_near(cur, at, 260.0):
+				on_camp_spawn(at, false)
+		_camp_up[k] = 1 if on else 0
+
+## A living jungle creature the player's team sees stands within `r` of `p`.
+func _creature_seen_near(cur: PackedFloat32Array, p: Vector2, r: float) -> bool:
+	var st := Defs.U_STRIDE
+	for i in range(10, cur.size() / st):
+		var b := i * st
+		if int(cur[b + Defs.U_KIND]) != Defs.K_NEUTRAL or cur[b + Defs.U_HP] <= 0.0:
+			continue
+		if int(cur[b + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0:
+			continue
+		if Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y]).distance_to(p) < r:
+			return true
+	return false
 
 ## Which team's high ground sim point `p` is on (-1: neither). For now the plateau within
 ## each base's inner towers; the height-tier branch can answer from its tiers instead.
@@ -896,26 +939,27 @@ func hero_speaking() -> bool:
 
 # ------------------------------------------------------------------ hooks for other branches
 
-## The river boss Tharvok: kind "attack" (its bite), "slam" (bash), "shockwave", "roar"
-## (aggro), "death" (team = the team that slew it), "respawn". `pos` is where it happened.
+## Tharvok, the Undertide: kind "attack" (his bite landing), "bash" (a blow that stuns),
+## "shockwave", "engaged" (struck), "death" (`team` = the team that slew him; public news)
+## and "back" (the player's team sees him returned to his pit). `pos` is where it happened.
+## While he fights within BOSS_R of the camera the boss music plays, and his roar opens a
+## fight after a lull.
 func on_boss_event(kind: String, pos: Vector2, team := -1) -> void:
 	var now := _now()
-	var near := pos == Vector2.INF or pos.distance_to(listener) < BOSS_R
-	if near and kind in ["attack", "slam", "shockwave", "roar", "engaged"]:
-		if now - _boss_last > 20.0 and kind != "roar":
+	var near := pos != Vector2.INF and pos.distance_to(listener) < BOSS_R
+	if near and kind in ["attack", "bash", "shockwave", "engaged"]:
+		if now - _boss_last > 20.0:
 			play_at("tharvok_roar", pos, 0.7, 2.0)
 		_boss_last = now
 		_boss_until = now + 10.0
 	match kind:
 		"attack":
 			play_at("tharvok_bite", pos, 0.6, 0.15)
-		"slam":
+		"bash":
 			play_at("tharvok_slam", pos, 0.75, 0.3)
 			play_at("stun_bash", pos, 0.5, 0.3)
 		"shockwave":
 			play_at("tharvok_shockwave", pos, 0.75, 0.5)
-		"roar":
-			play_at("tharvok_roar", pos, 0.7, 2.0)
 		"death":
 			play("tharvok_death", 0.75 * maxf(_near(pos), 0.4), 1.0, _pan(pos))
 			_boss_until = -1.0
@@ -923,24 +967,41 @@ func on_boss_event(kind: String, pos: Vector2, team := -1) -> void:
 				announce("vo_boss_slain_dawn" if team == 0 else "vo_boss_slain_dusk")
 				if team == _my_team():
 					_want_line("boss")
-		"respawn":
+		"back":
 			announce("vo_boss_respawn")
 
-## A jungle creature (`creature` in CREATURES): kind "attack", "cast" or "death".
+## A creature's attack cry (the Hollow Shaman's is a lighter take of its mend).
+static func creature_attack(creature: String) -> String:
+	return "shaman_cast@1.2" if creature == "shaman" else creature + "_attack"
+
+## A jungle creature (`creature` in CREATURES): kind "shot" (a ranged creature shoots),
+## "hit" (an attack lands), "cast" (the Stone Warden's slam, the Hollow Shaman's mend) or
+## "death".
 func on_neutral_event(kind: String, creature: String, pos: Vector2) -> void:
 	if not CREATURES.has(creature):
 		return
+	var ranged := RANGED_CREATURES.has(creature)
 	match kind:
-		"attack":
-			play_at(creature + "_attack", pos, 0.32, 0.12, true)
+		"shot":
+			if ranged:
+				play_at(creature_attack(creature), pos, 0.3, 0.12, true)
+		"hit":
+			if ranged:
+				play_at("magic_hit@1.2", pos, 0.14, 0.1, true)
+			else:
+				play_at(creature_attack(creature), pos, 0.32, 0.12, true)
 		"cast":
-			play_at("shaman_cast" if creature == "shaman" else creature + "_attack@0.8", pos, 0.4, 0.3)
-			if creature == "warden":
+			if creature == "shaman":
+				play_at("shaman_cast", pos, 0.4, 0.3)
+			elif creature == "warden":
+				play_at("warden_attack@0.8", pos, 0.45, 0.3)
 				play_at("stun_bash", pos, 0.35, 0.3)
 		"death":
 			play_at(creature + "_death", pos, 0.4, 0.12)
 
-## The Tide Ember: kind "pickup", "revive" or "fade"; `unit` the hero holding it.
+## The Tide Ember (Tharvok's drop): kind "pickup" (public news), "save" (it burns as its
+## holder falls), "rise" (the holder stands again where it fell) or "fade" (a held Ember
+## runs out unused). `unit` is the hero.
 func on_ember_event(kind: String, unit: int, pos: Vector2) -> void:
 	match kind:
 		"pickup":
@@ -948,23 +1009,36 @@ func on_ember_event(kind: String, unit: int, pos: Vector2) -> void:
 			announce("vo_ember_claimed")
 			if unit == 0:
 				_want_line("ember")
-		"revive":
+		"save":
 			play("ember_revive", 0.65 * maxf(_near(pos), 0.4), 1.0, _pan(pos))
 			announce("vo_ember_revive")
+		"rise":
+			play("respawn", 0.5 * (1.0 if unit == 0 else _near(pos)), 1.0, _pan(pos))
+			if unit == 0:
+				_want_line("respawn")
+				_lowhp_armed = true
 		"fade":
 			play("ember_fade", 0.5 * maxf(_near(pos), 0.4), 1.0, _pan(pos))
 			announce("vo_ember_fades")
 
-## The Deep Pearl: kind "use" (its heal begins).
+## The Deep Pearl (Tharvok's drop from his second fall): kind "pickup", "drink" (its heal
+## begins) or "break" (a blow breaks the heal). `unit` is the hero.
 func on_pearl_event(kind: String, unit: int, pos: Vector2) -> void:
-	if kind == "use":
-		play_at("pearl", pos, 0.55 * (1.2 if unit == 0 else 1.0), 0.3)
+	var mine := 1.2 if unit == 0 else 1.0
+	match kind:
+		"pickup":
+			play_at("pearl@1.25", pos, 0.4 * mine, 0.5)
+		"drink":
+			play_at("pearl", pos, 0.55 * mine, 0.3)
+		"break":
+			play_at("pearl@0.65", pos, 0.5 * mine, 0.3)
+			play_at("ward_destroy@1.3", pos, 0.3 * mine, 0.3)
 
 ## Watchlight wards: kind "plant" or "destroy".
 func on_ward_event(kind: String, pos: Vector2) -> void:
 	play_at("ward_plant" if kind == "plant" else "ward_destroy", pos, 0.5, 0.2)
 
-## A jungle camp filled; `first` for the first fill of the match (the wilds awaken).
+## A jungle camp filled (jungle_tick); `first` for the camps' first fill (the wilds awaken).
 func on_camp_spawn(pos: Vector2, first: bool) -> void:
 	if first:
 		_announce_cd("vo_wilds_awaken", 60.0)
@@ -1029,8 +1103,8 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 		var a := int(c[b + 4])
 		var x := int(c[b + 5])
 		var big: bool = t == Defs.Cue.SHRINE_CLAIM or t == Defs.Cue.TOWER_FALL \
+			or t == Defs.Cue.BOSS_SLAIN or t == Defs.Cue.EMBER_SAVE \
 			or (t == Defs.Cue.DEATH and kind_of.call(a) in [Defs.K_HERO, Defs.K_TOWER, Defs.K_CORE] and c[b + Defs.C_NEWS] == 0.0) \
-			or (t == Defs.Cue.DEATH and _k_boss >= 0 and kind_of.call(a) == _k_boss) \
 			or ((t == Defs.Cue.CAST or t == Defs.Cue.SPELL_IMPACT) and x == 3 and kind_of.call(a) == Defs.K_HERO)
 		if big:
 			duck()
@@ -1053,6 +1127,9 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 						play("tower_shot", 0.5 * v, 0.1, pan, true)
 					Defs.K_RANGED:
 						play("magic_cast" if team_of.call(a) == 0 else "bow_shot", 0.12 * v, 0.12, pan, true)
+					Defs.K_NEUTRAL:
+						# the Hollow Shaman, Shard Sprite and Elder Drake shoot
+						on_neutral_event("shot", creature_of.call(a), pos)
 			Defs.Cue.ATTACK_HIT:
 				var boost := 1.3 if (a == 0 or x == 0) else 1.0
 				var sk: int = kind_of.call(a)
@@ -1075,16 +1152,16 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 							play(name, 0.13 * v * boost, 0.09, pan, true)
 					Defs.K_TOWER, Defs.K_CORE:
 						play("magic_hit", 0.35 * v * boost, 0.1, pan, true)
+					Defs.K_NEUTRAL:
+						on_neutral_event("hit", creature_of.call(a), pos)
+					Defs.K_BOSS:
+						on_boss_event("attack", pos)
 					_:
-						if sk >= 0 and sk == _k_boss:
-							on_boss_event("attack", pos)
-						elif sk >= 0 and sk == _k_neutral:
-							on_neutral_event("attack", creature_of.call(a), pos)
-						elif on_structure:
+						if on_structure:
 							play("tower_hit", 0.16 * v * boost, 0.2, pan, true)
 						else:
 							play("arrow_hit", 0.1 * v * boost, 0.1, pan, true)
-				if tk >= 0 and tk == _k_boss and pos.distance_to(listener) < BOSS_R:
+				if tk == Defs.K_BOSS:
 					on_boss_event("engaged", pos)
 			Defs.Cue.CAST:
 				if kind_of.call(a) == Defs.K_HERO:
@@ -1134,9 +1211,9 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 					Defs.K_TOWER, Defs.K_CORE:
 						play("tower_fall", 0.8 * maxf(v, 0.4), 0.3, pan)
 					_:
-						if dk >= 0 and dk == _k_boss:
-							on_boss_event("death", pos, team_of.call(x) if x >= 0 and x < 10 else -1)
-						elif dk >= 0 and dk == _k_neutral:
+						if dk == Defs.K_BOSS:
+							pass  # his fall is heard from BOSS_SLAIN (public news)
+						elif dk == Defs.K_NEUTRAL:
 							on_neutral_event("death", creature_of.call(a), pos)
 						elif dk >= 0 and dk == _k_ward:
 							on_ward_event("destroy", pos)
@@ -1192,6 +1269,36 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 				for clip in (CLAIM_OURS if x == my_team else CLAIM_THEIRS):
 					play(clip, 0.5, 1.0)
 				announce("vo_gloamwell_dawn" if x == 0 else "vo_gloamwell_dusk")
+			Defs.Cue.NEUTRAL_SKILL:
+				# 0 a Stone Warden's slam, 1 a Hollow Shaman's mend, 2 Tharvok's shockwave, 3 his bash
+				match x:
+					0:
+						on_neutral_event("cast", "warden", pos)
+					1:
+						on_neutral_event("cast", "shaman", pos)
+					2:
+						on_boss_event("shockwave", pos)
+					3:
+						on_boss_event("bash", pos)
+			Defs.Cue.BOSS_SLAIN:
+				# a = the hero that landed the blow, b = the team that slew him
+				on_boss_event("death", pos, x)
+			Defs.Cue.PICKUP:
+				# a = the hero, b = the item
+				if x == Defs.DROP_EMBER:
+					on_ember_event("pickup", a, pos)
+				else:
+					on_pearl_event("pickup", a, pos)
+			Defs.Cue.EMBER_SAVE:
+				on_ember_event("save", a, pos)
+			Defs.Cue.EMBER_REVIVE:
+				on_ember_event("rise", a, pos)
+			Defs.Cue.EMBER_FADE:
+				on_ember_event("fade", a, pos)
+			Defs.Cue.PEARL_USE:
+				on_pearl_event("drink", a, pos)
+			Defs.Cue.PEARL_BREAK:
+				on_pearl_event("break", a, pos)
 			Defs.Cue.VICTORY:
 				set_scene("silent")
 				_voice.clear()
@@ -1201,7 +1308,7 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 				if win and hero_voice >= 0:
 					_hero_pending = ["win", _now() + 6.0]
 			_:
-				_other_cue(t, a, x, pos, kind_of, creature_of, team_of)
+				_other_cue(t, pos)
 	_watch_player(cur)
 	_watch_brawl()
 	if not _hero_want.is_empty():
@@ -1209,45 +1316,17 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 		_hero_want = []
 
 ## Cues this build may not have yet (matched by name through Defs; see the header).
-func _other_cue(t: int, a: int, x: int, pos: Vector2, kind_of: Callable, creature_of: Callable, team_of: Callable) -> void:
+func _other_cue(t: int, pos: Vector2) -> void:
 	if t < 0:
 		return
 	if t == _cue_streak_broken:
 		announce("vo_streak_broken")
-	elif t == _cue_neutral_skill:
-		# 0 Stone Warden slam, 1 Hollow Shaman mend, 2 Tharvok's shockwave, 3 Tharvok's bash
-		match x:
-			0:
-				on_neutral_event("cast", "warden", pos)
-			1:
-				on_neutral_event("cast", "shaman", pos)
-			2:
-				on_boss_event("shockwave", pos)
-			3:
-				on_boss_event("slam", pos)
-	elif t == _cue_boss_slain:
-		# a = the hero that landed the blow, b = the team that slew it
-		on_boss_event("death", pos, x)
-	elif t == _cue_pickup:
-		# a = the hero, b = the item (0 Tide Ember, 1 Deep Pearl)
-		if x == 0:
-			on_ember_event("pickup", a, pos)
-	elif t == _cue_ember_revive:
-		on_ember_event("revive", a, pos)
-	elif t == _cue_ember_fade:
-		on_ember_event("fade", a, pos)
-	elif t == _cue_pearl_use:
-		on_pearl_event("use", a, pos)
 	elif t == _cue_miss:
 		on_miss(pos)
 	elif t == _cue_plant:
 		on_ward_event("plant", pos)
 	elif t == _cue_crit:
 		on_crit(pos)
-	elif t == _cue_camp_spawn:
-		on_camp_spawn(pos, x == 1)
-	elif t == _cue_boss_spawn:
-		on_boss_event("respawn", pos)
 
 ## An enemy hero of `team`'s foes stands alive and seen within `r` of `p`.
 func _enemy_hero_near(cur: PackedFloat32Array, p: Vector2, team: int, r: float) -> bool:

@@ -45,6 +45,13 @@ extends SceneTree
 ##   items   the active items' shop rows (shop 12-14) sit in the Armory clear of the console
 ##           and buy one copy each; Z/X/C use them with cooldowns in hero_state(); the
 ##           Gloamwell rises on schedule with public cues and the shrine() state the HUD reads
+##   jungle  the neutral camps and Tharvok, the Undertide: names, kind codes and cue codes
+##           agree between the sim and Defs; Tharvok stands in his pit from the start (team 2,
+##           kind 6) and jungle() holds what the minimap and HUD read; the camps fill at
+##           0:30; every creature and the boss has a model (a forge one, or a recoloured
+##           creep body); a 12-minute bot match drawn through the real unit layer builds no
+##           view outside its pools; the inspect panel names creatures and Tharvok; a right
+##           click picks a ground item; hero_state() carries the Ember and the Pearls
 ##   art     the painted key art: all 12 textures load (at once and on worker threads) at
 ##           1280x720, imported lossless; the menu keeps the 3D world off and frees the
 ##           splashes when a match starts; the loading screen holds and skips as stated
@@ -58,6 +65,14 @@ extends SceneTree
 ##           beds alternating, the ending's stinger handing over to the loading theme
 ##   voice   one hero line at a time (a weightier one cuts in), category cooldowns, acks
 ##           sharing one, quiet under the announcer; the boss, Ember and camp hooks' lines
+##   sound   the jungle by ear: each jungle cue the sim sends (Tharvok's bite, bash,
+##           shockwave and fall, the creatures' shots, hits, skills and deaths, the Tide
+##           Ember taken, burning, rising and fading, the Deep Pearl taken, drunk and broken)
+##           plays the generated clips and announcer lines through one set of hooks, with no
+##           stand-in fallbacks; Tharvok's fall and an Ember save duck the mix; the boss
+##           music is wanted while he fights near the camera; jungle_tick() finds the pit,
+##           says the wilds awaken once, hears a camp fill only in sight near the camera,
+##           and says Tharvok is back once the team sees him
 
 var fails := 0
 
@@ -101,8 +116,10 @@ func _run() -> void:
 	_danger_info()
 	_counterplay()
 	await _art()
+	_jungle()
 	await _audio_assets()
 	await _audio_rules()
+	await _audio_jungle()
 	_freeze()
 	print("PROBE done: %d failed" % fails)
 	quit(1 if fails > 0 else 0)
@@ -311,6 +328,9 @@ func _aim_and_hidden_target() -> void:
 		for j in range(24, n):
 			var o := j * st
 			if u[o + Defs.U_HP] <= 0.0 or int(u[o + Defs.U_TEAM]) != 1 or int(u[o + Defs.U_KIND]) > Defs.K_RANGED:
+				continue
+			# a creep in the fog can't be clicked (nor taken by the spell): aim only at seen ones
+			if int(u[o + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0:
 				continue
 			var cp := Vector2(u[o + Defs.U_X], u[o + Defs.U_Y])
 			if me.distance_to(cp) > 690.0:
@@ -1673,6 +1693,132 @@ func _audio_rules() -> void:
 		"announcer: hooks queue %s; a 45 s wait for the horn says %s, an 8 s one %s" % [queued, long_wait, sfx._voice])
 	await _free_sfx(sfx)
 
+## A cue row for Sfx.react(): type, time, x, y, a, b, id(a), news.
+func _cue_row(t: int, p: Vector2, a: int, b: int) -> PackedFloat32Array:
+	return PackedFloat32Array([t, 0.0, p.x, p.y, a, b, a, 0.0])
+
+func _audio_jungle() -> void:
+	var sfx := Sfx.new()
+	root.add_child(sfx)
+	sfx.process_mode = Node.PROCESS_MODE_DISABLED
+	sfx.muted = false
+	sfx._in_match = true
+	sfx.listener = Vector2(3600, 3600)
+	# the board: ten heroes (the player at the camera), Tharvok, a Mire Imp, a Hollow Shaman
+	# and a Stone Warden by the camera, and an Elder Drake hidden in the fog
+	var st := Defs.U_STRIDE
+	var cur := PackedFloat32Array()
+	cur.resize(15 * st)
+	var put := func(i: int, team: int, kind: int, sub: int, p: Vector2, flags: int) -> void:
+		var b := i * st
+		cur[b + Defs.U_ID] = i
+		cur[b + Defs.U_TEAM] = team
+		cur[b + Defs.U_KIND] = kind
+		cur[b + Defs.U_HERO] = sub
+		cur[b + Defs.U_X] = p.x
+		cur[b + Defs.U_Y] = p.y
+		cur[b + Defs.U_HP] = 500.0
+		cur[b + Defs.U_MHP] = 500.0
+		cur[b + Defs.U_FLAGS] = flags
+	for i in 10:
+		put.call(i, 0 if i < 5 else 1, Defs.K_HERO, i, Vector2(3600, 3600) if i == 0 else Vector2(400 + 300 * i, 400), 0)
+	var pit := Vector2(3700, 3700)
+	put.call(10, Defs.NEUTRAL, Defs.K_BOSS, -1, pit, 0)
+	put.call(11, Defs.NEUTRAL, Defs.K_NEUTRAL, 0, Vector2(3550, 3650), 0)
+	put.call(12, Defs.NEUTRAL, Defs.K_NEUTRAL, 2, Vector2(3650, 3550), 0)
+	put.call(13, Defs.NEUTRAL, Defs.K_NEUTRAL, 3, Vector2(3650, 3650), 0)
+	put.call(14, Defs.NEUTRAL, Defs.K_NEUTRAL, 5, Vector2(4150, 3600), Defs.F_HIDDEN)
+	var at := Vector2(3620, 3620)
+	# each step: the cues, then the clips that must play and the announcer lines queued
+	var steps := [
+		["bite", [[Defs.Cue.ATTACK_HIT, at, 10, 0]], ["tharvok_bite", "tharvok_roar"], []],
+		["bash", [[Defs.Cue.NEUTRAL_SKILL, at, 10, 3]], ["tharvok_slam", "stun_bash"], []],
+		["shockwave", [[Defs.Cue.NEUTRAL_SKILL, pit, 10, 2]], ["tharvok_shockwave"], []],
+		["slam", [[Defs.Cue.NEUTRAL_SKILL, at, 13, 0]], ["warden_attack@0.8", "stun_bash"], []],
+		["mend", [[Defs.Cue.NEUTRAL_SKILL, at, 12, 1]], ["shaman_cast"], []],
+		["imp hit", [[Defs.Cue.ATTACK_HIT, at, 11, 0]], ["imp_attack"], []],
+		["shaman shot", [[Defs.Cue.ATTACK_RELEASE, at, 12, 0], [Defs.Cue.ATTACK_HIT, at, 12, 0]], ["shaman_cast@1.2", "magic_hit@1.2"], []],
+		["imp death", [[Defs.Cue.DEATH, at, 11, 0]], ["imp_death"], []],
+		["boss death", [[Defs.Cue.DEATH, pit, 10, 0]], [], []],
+		["slain", [[Defs.Cue.BOSS_SLAIN, pit, 0, 0]], ["tharvok_death"], ["vo_boss_slain_dawn"]],
+		["ember taken", [[Defs.Cue.PICKUP, pit, 0, Defs.DROP_EMBER]], ["ember_pickup"], ["vo_ember_claimed"]],
+		["pearl taken", [[Defs.Cue.PICKUP, pit, 0, Defs.DROP_PEARL]], ["pearl@1.25"], []],
+		["ember save", [[Defs.Cue.EMBER_SAVE, at, 0, 6]], ["ember_revive"], ["vo_ember_revive"]],
+		["ember rise", [[Defs.Cue.EMBER_REVIVE, at, 0, -1]], ["respawn"], []],
+		["ember fade", [[Defs.Cue.EMBER_FADE, at, 0, -1]], ["ember_fade"], ["vo_ember_fades"]],
+		["pearl drink", [[Defs.Cue.PEARL_USE, at, 0, -1]], ["pearl"], []],
+		["pearl break", [[Defs.Cue.PEARL_BREAK, at, 0, -1]], ["pearl@0.65", "ward_destroy@1.3"], []],
+	]
+	var bad: Array[String] = []
+	var heard := {}
+	var ducked := {}
+	var boss_music := false
+	for step in steps:
+		sfx._last.clear()
+		sfx._quiet_announcer()
+		sfx._duck_until = 0.0
+		var c := PackedFloat32Array()
+		for row in step[1]:
+			c.append_array(_cue_row(row[0], row[1], row[2], row[3]))
+		sfx.react(c, cur)
+		var played: Array = sfx._last.keys()
+		heard[step[0]] = played
+		ducked[step[0]] = sfx.duck_gain() < 1.0
+		if step[0] == "bite":
+			boss_music = sfx._music_wanted()[0] == "boss"
+		var want: Array = step[2]
+		var lines: Array = step[3]
+		var ok := played.size() == want.size() and want.all(func(n): return played.has(n)) and sfx._voice == lines
+		if not ok:
+			bad.append("%s: %s %s" % [step[0], played, sfx._voice])
+	var fallbacks := ["boss_bash", "boss_shockwave", "boss_death", "ember_pickup", "ember_burn",
+		"ember_revive", "pearl_drink", "pearl_break"]
+	var consts: Dictionary = sfx.get_script().get_script_constant_map()
+	_check("sound", bad.is_empty() and not consts.has("JUNGLE_SFX") and not consts.has("JUNGLE_VO")
+		and not sfx.has_method("_or") and not Sfx.all_clips().has("vo_tharvok_slain"),
+		"jungle cues play the generated clips through the hooks, no stand-ins (%s)%s" % [
+			", ".join(heard.keys().map(func(k): return "%s %s" % [k, heard[k]])),
+			("; wrong: " + "; ".join(bad)) if not bad.is_empty() else ""])
+	_check("sound", boss_music and ducked["slain"] and ducked["ember save"] and not ducked["pearl drink"]
+		and sfx._boss_until < 0.0,
+		"boss music wanted while Tharvok fights by the camera %s, then dropped at his fall %s; Tharvok slain ducks %s, an Ember save ducks %s, a Pearl drunk doesn't %s" % [
+			boss_music, sfx._boss_until < 0.0, ducked["slain"], ducked["ember save"], not ducked["pearl drink"]])
+	# jungle_tick: the pit, the wilds awakening once, a fill heard only in sight by the camera
+	sfx._last.clear()
+	sfx._quiet_announcer()
+	sfx._ann_cd.clear()
+	var camps := PackedFloat32Array([3650, 3650, 2, 0, 0,  4150, 3600, 3, 1, 0,  900, 900, 0, 0, 0])
+	var j := {"pit": pit, "boss_up": true, "camps": camps}
+	sfx.jungle_tick(j, cur)
+	var before: Array = sfx._last.keys()
+	for k in 3:
+		camps[k * 5 + 4] = 1.0
+	j["camps"] = camps
+	sfx.jungle_tick(j, cur)
+	var first_fill: Array = sfx._last.keys()
+	var first_lines := sfx._voice.duplicate()
+	sfx._last.clear()
+	sfx._quiet_announcer()
+	camps[4] = 0.0
+	sfx.jungle_tick(j, cur)
+	camps[4] = 1.0
+	sfx.jungle_tick(j, cur)
+	var refill: Array = sfx._last.keys()
+	var refill_lines := sfx._voice.duplicate()
+	sfx._quiet_announcer()
+	j["boss_up"] = false
+	sfx.jungle_tick(j, cur)
+	var gone_lines := sfx._voice.duplicate()
+	j["boss_up"] = true
+	sfx.jungle_tick(j, cur)
+	var back_lines := sfx._voice.duplicate()
+	_check("sound", sfx._boss_pit == pit and before.is_empty() and first_fill == ["camp_respawn"]
+		and first_lines == ["vo_wilds_awaken"] and refill == ["camp_respawn"] and refill_lines.is_empty()
+		and gone_lines.is_empty() and back_lines == ["vo_boss_respawn"],
+		"jungle_tick: pit %s; first fill plays %s and says %s (the fogged camp and the far one stay quiet); a refill in sight plays %s, says %s; Tharvok known gone says %s, seen back says %s" % [
+			sfx._boss_pit, first_fill, first_lines, refill, refill_lines, gone_lines, back_lines])
+	await _free_sfx(sfx)
+
 func _fog() -> void:
 	# The critic's measurement: every cue and spawned effect the client receives, checked
 	# against the player's team's sight at the tick it arrives.
@@ -1714,7 +1860,12 @@ func _fog() -> void:
 			if key == "":
 				continue
 			counts[key] += 1
-			var fogged: bool = not sees.call(p) or (key == "level" and int(u[a * Defs.U_STRIDE + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0)
+			# F_HIDDEN is the end of the tick's: for a hero that stepped out of sight after
+			# levelling up where Dawn saw it (the cue's spot), it says fog, not invisibility,
+			# so it only counts while the hero still stands where Dawn sees
+			var at := Vector2(u[a * Defs.U_STRIDE + Defs.U_X], u[a * Defs.U_STRIDE + Defs.U_Y])
+			var invisible: bool = int(u[a * Defs.U_STRIDE + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0 and sees.call(at)
+			var fogged: bool = not sees.call(p) or (key == "level" and invisible)
 			# a hero's death in the fog may arrive only as news (no position to show)
 			if fogged and not (key == "hero" and c[b + Defs.C_NEWS] == 1.0):
 				leaks[key] += 1
@@ -2360,3 +2511,130 @@ func _contrast(img: Image, vp: Vector2, zoom: float, focus: Vector2, scrims: Arr
 	var bg := lums[mini(lums.size() - 1, int(lums.size() * 0.9))]
 	var fg := Color(col, 1.0).srgb_to_linear().get_luminance()
 	return (maxf(bg, fg) + 0.05) / (minf(bg, fg) + 0.05)
+
+# ------------------------------------------------------------------ the jungle
+
+func _jungle() -> void:
+	# names and codes: the sim's tables and the client's constants agree
+	var names_ok := SimBridge.neutral_names() == PackedStringArray(Defs.NEUTRAL_NAMES) \
+		and SimBridge.neutral_models() == PackedStringArray(Defs.NEUTRAL_MODELS) \
+		and SimBridge.boss_name() == Defs.BOSS_NAME and SimBridge.drop_names() == PackedStringArray(Defs.DROP_NAMES)
+	_check("jungle", names_ok and Defs.Cue.NEUTRAL_SKILL == 22 and Defs.Cue.PEARL_BREAK == 29,
+		"creature, boss and item names match the sim (%s); jungle cues are 22-29 (%d-%d)" % [
+			SimBridge.neutral_names(), Defs.Cue.NEUTRAL_SKILL, Defs.Cue.PEARL_BREAK])
+	# every creature and the boss resolves to a model: never a grey box
+	var missing := []
+	var forged := []
+	for name in Defs.NEUTRAL_MODELS + [Defs.BOSS_MODEL]:
+		var sp := Models.spec(name)
+		if sp.is_empty() or not sp.has("scene"):
+			missing.append(name)
+		elif Models.is_forge(name):
+			# (a borrowed body is a forge creep's, so spec "forge" can't tell them apart)
+			forged.append(name)
+	# Tharvok's forge model: uncapped (4.6 m authored, about 7.4 m drawn, never the lane
+	# creeps' 2.3 m), his attack is his bite, his skills have clips of their own
+	var bs := Models.spec(Defs.BOSS_MODEL)
+	var boss_ok := true
+	var boss_note := "borrowed body"
+	if Models.is_forge(Defs.BOSS_MODEL):
+		var tall := float(bs["height"]) * (bs["scale"] as Vector3).y * Models.CHARACTER_SCALE
+		var cl: Dictionary = bs["clips"]
+		boss_ok = tall > 6.0 and cl["attack"] == "bite" and cl["shockwave"] == "shockwave" and cl["slam"] == "slam" \
+			and cl["roar"] == "roar" and cl["death"] == "death" and float(bs["release"].get("slam", -1.0)) > 0.0
+		boss_note = "Tharvok %.1f m, attack %s, cast %s, slam release %.2f s" % [tall, cl["attack"], cl["cast"], float(bs["release"].get("slam", -1.0))]
+	_check("jungle", missing.is_empty() and boss_ok,
+		"models for every creature and Tharvok; forge %s, the rest borrow a creep body; missing %s; %s" % [forged, missing, boss_note])
+	# the opening board: Tharvok in his pit, the jungle dictionary the HUD reads
+	var g := SimBridge.new()
+	g.new_match(8, false, 7)
+	var st := Defs.U_STRIDE
+	var j := g.jungle()
+	var u := g.units()
+	var boss := -1
+	for i in u.size() / st:
+		if int(u[i * st + Defs.U_KIND]) == Defs.K_BOSS:
+			boss = i
+	var keys := ["camps", "pit", "boss_up", "boss_seen", "boss_visible", "boss", "drops", "embers", "slain"]
+	var have := keys.filter(func(k: String) -> bool: return j.has(k))
+	var pit: Vector2 = j.get("pit", Vector2.ZERO)
+	var at := Vector2(u[boss * st + Defs.U_X], u[boss * st + Defs.U_Y]) if boss >= 0 else Vector2(-1e4, 0)
+	_check("jungle", have.size() == keys.size() and boss >= 0 and int(u[boss * st + Defs.U_TEAM]) == Defs.NEUTRAL
+		and at.distance_to(pit) < 60.0 and (j["camps"] as PackedFloat32Array).size() == 50
+		and bool(j["boss_up"]) and (j["embers"] as PackedFloat32Array).size() == 10,
+		"Tharvok (unit %d, team %d) %.0f from his pit %s; jungle() keys %d of %d, %d camps, boss up %s" % [
+			boss, int(u[boss * st + Defs.U_TEAM]) if boss >= 0 else -1, at.distance_to(pit), pit,
+			have.size(), keys.size(), (j["camps"] as PackedFloat32Array).size() / 5, j.get("boss_up")])
+	# the camps fill at 0:30 with jungle creatures (kind 5, team 2, creature index 0-5)
+	var empty_before := 0
+	for i in u.size() / st:
+		if int(u[i * st + Defs.U_KIND]) == Defs.K_NEUTRAL and u[i * st + Defs.U_HP] > 0.0:
+			empty_before += 1
+	g.fast_forward(30 * 32)
+	u = g.units()
+	var wild := 0
+	var odd := 0
+	var kinds := {}
+	for i in u.size() / st:
+		var b := i * st
+		if int(u[b + Defs.U_KIND]) != Defs.K_NEUTRAL or u[b + Defs.U_HP] <= 0.0:
+			continue
+		wild += 1
+		var n := int(u[b + Defs.U_HERO])
+		kinds[n] = true
+		if int(u[b + Defs.U_TEAM]) != Defs.NEUTRAL or n < 0 or n > 5:
+			odd += 1
+	_check("jungle", empty_before == 0 and wild >= 20 and odd == 0 and kinds.size() == 6,
+		"no creatures before 0:30 (%d); at 0:32 %d creatures of %d kinds, %d with a wrong team or index" % [empty_before, wild, kinds.size(), odd])
+	# inspect panel: creatures and Tharvok are named, with their camp, bounty and skill
+	var hud := Hud.new()
+	var info_c := {}
+	for i in u.size() / st:
+		if int(u[i * st + Defs.U_KIND]) == Defs.K_NEUTRAL and int(u[i * st + Defs.U_HERO]) == 3:
+			info_c = g.unit_info(i)
+			break
+	var info_b := g.unit_info(boss)
+	var t_c: Array = hud._unit_title(info_c, Defs.K_NEUTRAL, Defs.NEUTRAL, false) if not info_c.is_empty() else ["", ""]
+	var t_b: Array = hud._unit_title(info_b, Defs.K_BOSS, Defs.NEUTRAL, false)
+	var s_c: Array = hud._unit_state(info_c, Defs.K_NEUTRAL, float(info_c.get("hp", 1.0))) if not info_c.is_empty() else ["", Color()]
+	_check("jungle", t_c[0] == "Stone Warden" and String(t_c[1]).begins_with("Large camp") and int(info_c.get("bounty", 0)) > 0
+		and t_b[0] == "Tharvok" and String(t_b[1]) == "The Undertide  •  150 g each" and int(info_b.get("bounty_last", 0)) == 150 and String(info_b.get("skill", "")) != "" and String(s_c[0]).begins_with("Slams"),
+		"inspect: %s / %s / %s; %s / %s" % [t_c[0], t_c[1], s_c[0], t_b[0], t_b[1]])
+	hud.free()
+	# a right click near a seen ground item picks it (id), and nothing far from one
+	var drops := PackedFloat32Array([7, Defs.DROP_EMBER, 1000, 1000, 200, 9, Defs.DROP_PEARL, 1400, 1400, 250])
+	var near := JungleMarks.drop_at(drops, Vector2(1040, 980), 90.0)
+	var near2 := JungleMarks.drop_at(drops, Vector2(1390, 1420), 90.0)
+	var far := JungleMarks.drop_at(drops, Vector2(1200, 1200), 90.0)
+	_check("jungle", near == 7 and near2 == 9 and far == -1, "drop picks: %d, %d, far %d" % [near, near2, far])
+	var hs := g.hero_state(0)
+	var rel := ["ember", "pearls", "pearl_heal", "pearl_ready"].filter(func(k: String) -> bool: return hs.has(k))
+	_check("jungle", rel.size() == 4 and float(hs["ember"]) == 0.0 and int(hs["pearls"]) == 0 and not g.use_pearl(),
+		"hero_state() relic keys %s; no Ember or Pearl yet, V refused" % [rel])
+	# pools: 12 minutes of a bot match drawn through the real unit layer (camps filling
+	# and stacking, pulls, the boss) never builds a view outside its pool
+	var world := _light_world()
+	root.add_child(world)
+	var layer := UnitLayer.new()
+	layer.world = world
+	root.add_child(layer)
+	layer.prewarm()
+	var m := SimBridge.new()
+	m.new_match(8, false, 7)
+	m.set_autopilot(true)
+	var prev := m.units()
+	var most := 0
+	for frame in 1440:
+		m.fast_forward(15)
+		var cur := m.units()
+		layer.update(prev, cur, 1.0, 0.5)
+		prev = cur
+		var live := 0
+		for i in cur.size() / st:
+			if int(cur[i * st + Defs.U_KIND]) == Defs.K_NEUTRAL and cur[i * st + Defs.U_HP] > 0.0:
+				live += 1
+		most = maxi(most, live)
+	_check("jungle", layer.unpooled == 0 and most > 0,
+		"12 min through the unit layer: %d views built outside the pools (up to %d creatures alive at once)" % [layer.unpooled, most])
+	layer.queue_free()
+	world.queue_free()

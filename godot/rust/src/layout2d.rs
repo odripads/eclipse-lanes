@@ -3,4 +3,4 @@
 //! plazas, bridges, lane shrines and every tree, rock and shrub. The sim's walkability
 //! grid (`eclipse_lanes::nav`) is built from the same layout, filler trees included
 //! (`forest_fill`), so units collide with exactly the forest the 3D client draws.
-pub use eclipse_lanes::layout::{elevation_at, forest_fill, layout, trail_dist, Layout};
+pub use eclipse_lanes::layout::{camp_dist, elevation_at, forest_fill, layout, trail_dist, Layout};

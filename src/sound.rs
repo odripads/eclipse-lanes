@@ -6,12 +6,18 @@
 //! lean bank: the first two takes of each effect, the player's hero voice only (decoded at
 //! match start), and three music beds plus the two stingers. Nothing decodes mid-match.
 //!
-//! Hooks for systems other branches are adding (river boss, jungle camps, Tide Ember,
-//! wards, uphill misses, crits): `on_boss_event`, `on_neutral_event`, `on_ember_event`,
-//! `on_pearl_use`, `on_ward_event`, `on_camp_spawn`, `on_miss`, `on_crit`, `on_bash`.
-//! Call them from `react`'s match on the new `Cue` variants once those land.
+//! The jungle: `react` routes the sim's jungle cues (`NeutralSkill`, `BossSlain`, `Pickup`,
+//! `EmberSave`, `EmberRevive`, `EmberFade`, `PearlUse`, `PearlBreak`) and the attacks and
+//! deaths of its creatures and Tharvok to `on_neutral_event`, `on_boss_event`,
+//! `on_ember_event` and `on_pearl_event`, and `jungle` reads what our team knows of the
+//! camps and Tharvok (`on_camp_spawn`, his return). The lean bank has no boss track or pit
+//! ambience: Tharvok fighting near the camera drives the fight music here.
+//!
+//! Hooks for systems other branches are still adding (wards, uphill misses, crits):
+//! `on_ward_event`, `on_miss`, `on_crit`, `on_bash`. Call them from `react`'s match on the
+//! new `Cue` variants once those land.
 use eclipse_lanes::contract::{Game, Kind, BASES};
-use eclipse_lanes::sim::{Cue, Heard, PIN_TIME};
+use eclipse_lanes::sim::{self, Cue, Heard, PIN_TIME};
 use macroquad::audio::{
     load_sound_from_bytes, play_sound, set_sound_volume, stop_sound, PlaySoundParams, Sound,
 };
@@ -373,39 +379,54 @@ const BIND_BREAK_SFX: [&str; 1] = ["nightbound_break"];
 const KILL_LAUGH: f32 = 0.18;
 const HERO_VOLUME: f32 = 0.8;
 
-/// River boss events (`on_boss_event`).
-#[allow(dead_code)]
+/// Tharvok, the Undertide (`on_boss_event`): his bite landing, a blow that stuns, his
+/// shockwave, struck, slain (public news) and seen back in his pit by our team.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BossEvent {
     Attack,
-    Slam,
+    Bash,
     Shockwave,
-    Roar,
+    Engaged,
     Death,
-    Respawn,
+    Back,
 }
 
-/// Jungle creature events (`on_neutral_event`).
-#[allow(dead_code)]
+/// Jungle creature events (`on_neutral_event`): a ranged creature shoots, an attack lands,
+/// the Stone Warden's slam or the Hollow Shaman's mend, a death.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum NeutralEvent {
-    Attack,
+    Shot,
+    Hit,
     Cast,
     Death,
 }
 
-/// Tide Ember events (`on_ember_event`).
-#[allow(dead_code)]
+/// Tide Ember events (`on_ember_event`): taken (public news), burning as its holder
+/// falls, the holder rising where it fell, a held Ember running out unused.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum EmberEvent {
     Pickup,
-    Revive,
+    Save,
+    Rise,
     Fade,
 }
 
-/// Jungle creatures in the sim's `NEUTRALS` order (each one's sound family).
-#[allow(dead_code)]
+/// Deep Pearl events (`on_pearl_event`): taken, drunk (its heal begins), broken by a blow.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PearlEvent {
+    Pickup,
+    Drink,
+    Break,
+}
+
+/// Jungle creatures in the sim's `NEUTRALS` order (each one's sound family), and which of
+/// them shoot (their cry plays on the shot and a soft impact on the hit).
 const CREATURES: [&str; 6] = ["imp", "lynx", "shaman", "warden", "sprite", "drake"];
+const RANGED_CREATURES: [bool; 6] = [false, false, true, false, true, true];
+/// Tharvok fighting this close to the camera drives the fight music.
+const BOSS_R: f32 = 1700.;
+/// A camp that fills with creatures in sight this close to the camera is heard filling.
+const CAMP_HEAR_R: f32 = 1300.;
 
 /// Spell sound per hero (docs/heroes.md order) and slot Q W E R.
 const SPELL_SFX: [[&str; 4]; 10] = [
@@ -514,6 +535,13 @@ struct Mix {
     bind_left: [f32; 10],
     row_seen: [bool; 10],
     hg_since: f64,
+    /// Tharvok: when he last fought near the camera (his roar opens a fight after a lull)
+    /// and whether our team last knew him standing in his pit.
+    boss_last: f64,
+    boss_known_up: bool,
+    /// Per camp: up as our team knew it last frame; the camps' first fill said.
+    camp_up: Vec<bool>,
+    wilds_awake: bool,
 }
 
 fn wav_seconds(b: &[u8]) -> f32 {
@@ -622,6 +650,10 @@ impl Audio {
                 bind_left: [0.; 10],
                 row_seen: [false; 10],
                 hg_since: -1.,
+                boss_last: -100.,
+                boss_known_up: true,
+                camp_up: Vec::new(),
+                wilds_awake: false,
             }),
         }
     }
@@ -770,6 +802,10 @@ impl Audio {
             st.pin_step = [0; 10];
             st.bind_left = [0.; 10];
             st.row_seen = [false; 10];
+            st.boss_last = -100.;
+            st.boss_known_up = true;
+            st.camp_up.clear();
+            st.wilds_awake = false;
             st.in_match = true;
             st.mstate = "";
             st.hero_pending = Some((Line::Spawn, get_time() + 6.));
@@ -1092,35 +1128,50 @@ impl Audio {
 
     // ---------------------------------------------------------------- hooks
 
-    /// The river boss Tharvok. `team` is the team that slew it (for `Death`).
-    #[allow(dead_code)]
+    /// Tharvok, the Undertide. `team` is the team that slew him (for `Death`). While he
+    /// fights near the camera the fight music plays, and his roar opens a fight after a lull.
     pub fn on_boss_event(&self, e: BossEvent, pos: Vec2, team: Option<usize>, my_team: usize) {
+        let fighting = matches!(e, BossEvent::Attack | BossEvent::Bash | BossEvent::Shockwave | BossEvent::Engaged);
+        if fighting && pos.distance(self.st.borrow().listener) < BOSS_R {
+            let now = get_time();
+            let roar = {
+                let mut st = self.st.borrow_mut();
+                let lull = now - st.boss_last > 20.;
+                st.boss_last = now;
+                st.fight_until = st.fight_until.max(now + 10.);
+                lull
+            };
+            if roar {
+                self.play_at("tharvok_roar", pos, 0.7, 2.);
+            }
+        }
         match e {
             BossEvent::Attack => self.play_at("tharvok_bite", pos, 0.6, 0.15),
-            BossEvent::Slam => {
+            BossEvent::Bash => {
                 self.play_at("tharvok_slam", pos, 0.75, 0.3);
                 self.play_at("stun_bash", pos, 0.5, 0.3);
             }
             BossEvent::Shockwave => self.play_at("tharvok_shockwave", pos, 0.75, 0.5),
-            BossEvent::Roar => self.play_at("tharvok_roar", pos, 0.7, 2.),
+            BossEvent::Engaged => {}
             BossEvent::Death => {
                 let v = near(pos, self.st.borrow().listener).max(0.4);
                 self.play("tharvok_death", 0.75 * v, 1.);
-                if let Some(t) = team {
+                self.st.borrow_mut().fight_until = -1.;
+                if let Some(t) = team.filter(|&t| t < 2) {
                     self.announce(if t == 0 { "vo_boss_slain_dawn" } else { "vo_boss_slain_dusk" });
                     if t == my_team {
                         self.want_line(Line::Boss);
                     }
                 }
             }
-            BossEvent::Respawn => self.announce("vo_boss_respawn"),
+            BossEvent::Back => self.announce("vo_boss_respawn"),
         }
     }
 
     /// A jungle creature (`creature` indexes the sim's `NEUTRALS`).
-    #[allow(dead_code)]
     pub fn on_neutral_event(&self, e: NeutralEvent, creature: usize, pos: Vec2) {
-        let c = CREATURES[creature % CREATURES.len()];
+        let k = creature % CREATURES.len();
+        let c = CREATURES[k];
         let fam = |s: &str| -> &'static str {
             TAKES
                 .iter()
@@ -1128,13 +1179,19 @@ impl Audio {
                 .find(|f| *f == format!("{c}_{s}"))
                 .unwrap_or("")
         };
+        // the Hollow Shaman's cry is its mend
+        let cry = if c == "shaman" { "shaman_cast" } else { fam("attack") };
+        let ranged = RANGED_CREATURES[k];
         match e {
-            NeutralEvent::Attack => self.play_at(fam("attack"), pos, 0.32 * self.duck_gain(), 0.12),
+            NeutralEvent::Shot if ranged => self.play_at(cry, pos, 0.3 * self.duck_gain(), 0.12),
+            NeutralEvent::Shot => {}
+            NeutralEvent::Hit if ranged => self.play_at("magic_hit", pos, 0.14 * self.duck_gain(), 0.1),
+            NeutralEvent::Hit => self.play_at(cry, pos, 0.32 * self.duck_gain(), 0.12),
             NeutralEvent::Cast => {
                 if c == "shaman" {
                     self.play_at("shaman_cast", pos, 0.4, 0.3);
-                } else {
-                    self.play_at(fam("attack"), pos, 0.4, 0.3);
+                } else if c == "warden" {
+                    self.play_at(cry, pos, 0.45, 0.3);
                     self.play_at("stun_bash", pos, 0.35, 0.3);
                 }
             }
@@ -1142,33 +1199,45 @@ impl Audio {
         }
     }
 
-    /// The Tide Ember; `mine` when the player's hero picked it up.
-    #[allow(dead_code)]
+    /// The Tide Ember; `mine` when it is the player's hero's.
     pub fn on_ember_event(&self, e: EmberEvent, pos: Vec2, mine: bool) {
-        let v = near(pos, self.st.borrow().listener).max(0.5);
+        let v = near(pos, self.st.borrow().listener);
         match e {
             EmberEvent::Pickup => {
-                self.play("ember_pickup", 0.6 * v, 1.);
+                self.play("ember_pickup", 0.6 * v.max(0.5), 1.);
                 self.announce("vo_ember_claimed");
                 if mine {
                     self.want_line(Line::Ember);
                 }
             }
-            EmberEvent::Revive => {
-                self.play("ember_revive", 0.65 * v, 1.);
+            EmberEvent::Save => {
+                self.play("ember_revive", 0.65 * v.max(0.4), 1.);
                 self.announce("vo_ember_revive");
             }
+            EmberEvent::Rise => {
+                self.play("respawn", 0.5 * if mine { 1. } else { v }, 1.);
+                if mine {
+                    self.want_line(Line::Respawn);
+                    self.st.borrow_mut().lowhp_armed = true;
+                }
+            }
             EmberEvent::Fade => {
-                self.play("ember_fade", 0.5 * v, 1.);
+                self.play("ember_fade", 0.5 * v.max(0.4), 1.);
                 self.announce("vo_ember_fades");
             }
         }
     }
 
-    /// A Deep Pearl's heal began.
-    #[allow(dead_code)]
-    pub fn on_pearl_use(&self, pos: Vec2) {
-        self.play_at("pearl", pos, 0.55, 0.3);
+    /// The Deep Pearl; `mine` when it is the player's hero's.
+    pub fn on_pearl_event(&self, e: PearlEvent, pos: Vec2, mine: bool) {
+        let m = if mine { 1.2 } else { 1. };
+        match e {
+            PearlEvent::Pickup => self.play_at("pearl", pos, 0.35 * m, 0.5),
+            PearlEvent::Drink => self.play_at("pearl", pos, 0.55 * m, 0.3),
+            PearlEvent::Break => {
+                self.play_at("ward_destroy", pos, 0.45 * m, 0.3);
+            }
+        }
     }
 
     /// A Watchlight ward planted (`planted`) or destroyed.
@@ -1177,8 +1246,7 @@ impl Audio {
         self.play_at(if planted { "ward_plant" } else { "ward_destroy" }, pos, 0.5, 0.2);
     }
 
-    /// A jungle camp filled; `first` for the first fill of the match.
-    #[allow(dead_code)]
+    /// A jungle camp filled (`jungle`); `first` for the camps' first fill (the wilds awaken).
     pub fn on_camp_spawn(&self, pos: Vec2, first: bool) {
         if first {
             self.announce_cd("vo_wilds_awaken", 60., 1);
@@ -1243,7 +1311,8 @@ impl Audio {
             c.heard_by(my_team) == Heard::Seen
                 && match c.cue {
                     Cue::ShrineClaim { .. } | Cue::TowerFall { .. } => true,
-                    Cue::Death { unit, .. } => !matches!(kind(unit), Some(Kind::Melee | Kind::Ranged) | None),
+                    Cue::BossSlain { .. } | Cue::EmberSave { .. } => true,
+                    Cue::Death { unit, .. } => matches!(kind(unit), Some(Kind::Hero(_) | Kind::Tower | Kind::Core)),
                     Cue::Cast { src, slot } | Cue::SpellImpact { src, slot } => slot == 3 && hero(src).is_some(),
                     _ => false,
                 }
@@ -1274,6 +1343,8 @@ impl Audio {
                         let name = if team(src) == 0 { "magic_cast" } else { "bow_shot" };
                         self.play_minor(name, 0.12 * v, 0.12);
                     }
+                    // the Hollow Shaman, Shard Sprite and Elder Drake shoot
+                    Some(Kind::Neutral(n)) => self.on_neutral_event(NeutralEvent::Shot, n, c.pos),
                     _ => {}
                 },
                 Cue::AttackHit { src, tgt } => {
@@ -1306,8 +1377,13 @@ impl Audio {
                         Some(Kind::Tower) | Some(Kind::Core) => {
                             self.play_minor("magic_hit", 0.35 * v * boost, 0.1)
                         }
+                        Some(Kind::Neutral(n)) => self.on_neutral_event(NeutralEvent::Hit, n, c.pos),
+                        Some(Kind::Boss) => self.on_boss_event(BossEvent::Attack, c.pos, None, my_team),
                         _ if structure => self.play_minor("tower_hit", 0.16 * v * boost, 0.2),
                         _ => self.play_minor("arrow_hit", 0.1 * v * boost, 0.1),
+                    }
+                    if matches!(kind(tgt), Some(Kind::Boss)) {
+                        self.on_boss_event(BossEvent::Engaged, c.pos, None, my_team);
                     }
                 }
                 Cue::Cast { src, slot } => {
@@ -1378,6 +1454,9 @@ impl Audio {
                     Some(Kind::Tower) | Some(Kind::Core) => {
                         self.play("tower_fall", 0.8 * v.max(0.4), 0.3)
                     }
+                    // his fall is heard from BossSlain (public news)
+                    Some(Kind::Boss) => {}
+                    Some(Kind::Neutral(n)) => self.on_neutral_event(NeutralEvent::Death, n, c.pos),
                     _ => {
                         let name = if c.time as i32 % 2 == 0 {
                             "creep_death_a"
@@ -1466,6 +1545,26 @@ impl Audio {
                     self.play("alarm", 0.35, 5.);
                     self.announce("vo_tower_attack");
                 }
+                // the jungle: 0 a Stone Warden's slam, 1 a Hollow Shaman's mend, 2 Tharvok's
+                // shockwave, 3 his bash
+                Cue::NeutralSkill { skill, .. } => match skill {
+                    0 => self.on_neutral_event(NeutralEvent::Cast, sim::WARDEN, c.pos),
+                    1 => self.on_neutral_event(NeutralEvent::Cast, sim::SHAMAN, c.pos),
+                    2 => self.on_boss_event(BossEvent::Shockwave, c.pos, None, my_team),
+                    _ => self.on_boss_event(BossEvent::Bash, c.pos, None, my_team),
+                },
+                Cue::BossSlain { team, .. } => {
+                    self.on_boss_event(BossEvent::Death, c.pos, Some(team), my_team)
+                }
+                Cue::Pickup { unit, item } if item == sim::TIDE_EMBER => {
+                    self.on_ember_event(EmberEvent::Pickup, c.pos, unit == me)
+                }
+                Cue::Pickup { unit, .. } => self.on_pearl_event(PearlEvent::Pickup, c.pos, unit == me),
+                Cue::EmberSave { unit, .. } => self.on_ember_event(EmberEvent::Save, c.pos, unit == me),
+                Cue::EmberRevive { unit } => self.on_ember_event(EmberEvent::Rise, c.pos, unit == me),
+                Cue::EmberFade { unit } => self.on_ember_event(EmberEvent::Fade, c.pos, unit == me),
+                Cue::PearlUse { unit } => self.on_pearl_event(PearlEvent::Drink, c.pos, unit == me),
+                Cue::PearlBreak { unit } => self.on_pearl_event(PearlEvent::Break, c.pos, unit == me),
                 Cue::Victory { team } => {
                     let win = team == my_team;
                     self.set_scene(Scene::Silent);
@@ -1483,12 +1582,62 @@ impl Audio {
             }
         }
         self.counterplay(g, listener, my_team);
+        self.jungle(g, listener, my_team);
         self.watch(g, me, heat);
         let want = self.st.borrow_mut().hero_want.take();
         if let Some(line) = want {
             self.hero_say(line, false);
         }
         self.pump_voice();
+    }
+
+    /// What our team knows of the jungle this frame: the camps' first fill (the wilds
+    /// awaken), a camp near the camera filling with creatures in sight, and Tharvok seen
+    /// back in his pit (the sim: nobody hears him rise; up is assumed for camps out of
+    /// sight, so only a fill seen is heard).
+    fn jungle(&self, g: &Game, listener: Vec2, team: usize) {
+        let up: Vec<bool> = (0..g.inner.camps.len()).map(|k| g.camp_up(team, k)).collect();
+        let boss_up = g.boss_known(team).0;
+        let (first, filled, back) = {
+            let mut st = self.st.borrow_mut();
+            if st.camp_up.len() != up.len() {
+                st.camp_up = vec![false; up.len()];
+            }
+            let mut first = false;
+            let mut filled = None;
+            for (k, &on) in up.iter().enumerate() {
+                if on && !st.camp_up[k] {
+                    if !st.wilds_awake {
+                        st.wilds_awake = true;
+                        first = true;
+                    }
+                    let at = g.inner.camps[k].pos;
+                    let seen = (10..g.units.len()).any(|j| {
+                        let u = &g.units[j];
+                        matches!(u.kind, Kind::Neutral(_))
+                            && u.hp > 0.
+                            && !g.hidden(j, team)
+                            && u.pos.distance(at) < 260.
+                    });
+                    if seen && at.distance(listener) < CAMP_HEAR_R {
+                        filled = Some(at);
+                    }
+                }
+                st.camp_up[k] = on;
+            }
+            let back = boss_up && !st.boss_known_up && st.in_match;
+            st.boss_known_up = boss_up;
+            (first, filled, back)
+        };
+        if first {
+            self.on_camp_spawn(Vec2::ZERO, true);
+        }
+        if let Some(at) = filled {
+            self.on_camp_spawn(at, false);
+        }
+        if back {
+            self.on_boss_event(BossEvent::Back, sim::BOSS_PIT, None, team);
+        }
     }
 
     /// Stoneweight and Nightbound by ear (round 4), from `Game::counterplay` (what our side

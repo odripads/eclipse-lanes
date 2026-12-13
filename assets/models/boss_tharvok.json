@@ -1,0 +1,17 @@
+{
+  "name": "boss_tharvok",
+  "clips": [
+    {"name": "idle", "duration": 1.75, "loop": true, "release": null, "sprite_frames": 14, "sprite_fps": 8},
+    {"name": "bite", "duration": 0.6875, "loop": false, "release": 0.375, "sprite_frames": 12, "sprite_fps": 16},
+    {"name": "slam", "duration": 0.9285714, "loop": false, "release": 0.5714286, "sprite_frames": 14, "sprite_fps": 14},
+    {"name": "shockwave", "duration": 0.9285714, "loop": false, "release": 0.5, "sprite_frames": 14, "sprite_fps": 14},
+    {"name": "roar", "duration": 0.9166667, "loop": false, "release": 0.4166667, "sprite_frames": 12, "sprite_fps": 12},
+    {"name": "death", "duration": 1.25, "loop": false, "release": null, "sprite_frames": 16, "sprite_fps": 12}
+  ],
+  "height": 4.6,
+  "scale": 0.9958687,
+  "triangles": 10486,
+  "bones": 14,
+  "materials": ["body", "team"],
+  "team_default": [0.4196078, 0.5411765, 0.5176471]
+}

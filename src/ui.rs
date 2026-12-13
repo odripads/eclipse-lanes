@@ -3,7 +3,12 @@ pub const GOLD: Color = color_u8!(235, 195, 124, 255);
 pub const INK: Color = color_u8!(10, 20, 29, 247);
 pub const LIGHT: Color = color_u8!(248, 242, 218, 255);
 pub const SOFT: Color = color_u8!(162, 188, 195, 255);
-pub const TEAM: [Color; 2] = [color_u8!(76, 231, 196, 255), color_u8!(255, 101, 99, 255)];
+/// Dawn, Dusk, and the jungle's neutral creatures (a warm ochre).
+pub const TEAM: [Color; 3] = [
+    color_u8!(76, 231, 196, 255),
+    color_u8!(255, 101, 99, 255),
+    color_u8!(222, 172, 92, 255),
+];
 /// Accent colour per hero (`HEROES` order).
 pub const ACC: [Color; 10] = [
     color_u8!(199, 158, 255, 255), // Veyra: violet

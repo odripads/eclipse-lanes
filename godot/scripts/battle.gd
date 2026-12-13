@@ -56,6 +56,10 @@ var shrine := {}
 var counter := PackedFloat32Array()
 var _shrine_mark: Node3D
 var _shrine_mat: StandardMaterial3D
+## SimBridge.jungle() this frame: camps, Tharvok's pit and what Dawn knows of him, the
+## ground items Dawn sees, each hero's Tide Ember (the HUD and minimap read it).
+var jungle := {}
+var jungle_marks: JungleMarks
 var last_lock := -1
 ## The unit a left click selected for the inspect panel (-1: none) and its sim id, so the
 ## selection drops when that unit dies and a new spawn takes its index.
@@ -119,6 +123,10 @@ func start(w: World, a: Sfx, h: int, practice: bool, seed := -1) -> void:
 	shrine = bridge.shrine()
 	_shrine_mark = _make_shrine_mark()
 	add_child(_shrine_mark)
+	jungle = bridge.jungle()
+	jungle_marks = JungleMarks.new()
+	add_child(jungle_marks)
+	jungle_marks.setup(w, jungle)
 	rig.jump(_follow_target(), false)
 	rig.follow = true
 	overlay = Overlay.new()
@@ -163,6 +171,10 @@ func _load() -> void:
 			names.append([Models.name_for(k, -1, team), team])
 	names.append([Models.summon_name(6), 0])
 	names.append(["rubble", 0])
+	# the jungle's creatures and Tharvok, in their own colours
+	for n in Defs.NEUTRAL_MODELS.size():
+		names.append([Models.name_for(Defs.K_NEUTRAL, n, Defs.NEUTRAL), Defs.NEUTRAL])
+	names.append([Models.name_for(Defs.K_BOSS, -1, Defs.NEUTRAL), Defs.NEUTRAL])
 	var at := rig.focus
 	for k in names.size():
 		var m := Models.instantiate(names[k][0])
@@ -175,6 +187,15 @@ func _load() -> void:
 			ap.play(ap.get_animation_list()[0])
 	card.progress = 0.55
 	var made := fx.warm_up(at)
+	# the creatures' slam, mend, fire splash and bash, and Tharvok's shockwave, in ochre
+	var to := at + Vector2(240, -120)
+	for kind in [18, 5, 10, 7]:
+		fx.spell(kind, Defs.NEUTRAL, at, to, 200.0, 0.6, -1, -1)
+	jungle_marks.warm_up(at)
+	# the ranged creatures' shot colours (fx._paint_proj makes these materials on first use)
+	for shot: Color in Fx.WILD_SHOT.values():
+		Fx.glow_material(shot.lightened(0.5))
+		Fx.glow_material(Color(shot, 0.6))
 	# the Gloamwell's marker, in view once so its material compiles behind the card
 	_shrine_mark.visible = true
 	_shrine_mark.global_position = world.at(at.x, at.y)
@@ -287,6 +308,8 @@ func _frame(dt: float) -> void:
 	var alpha := clampf(acc / TICK, 0.0, 1.0)
 	stats = bridge.hero_state(0)
 	_update_shrine()
+	jungle = bridge.jungle()
+	jungle_marks.update(dt if animating else 0.0, jungle["drops"])
 	counter = bridge.counterplay()
 	var tc := Perf.start()
 	_handle_cues(bridge.take_cues())
@@ -326,6 +349,7 @@ func _frame(dt: float) -> void:
 	if audio:
 		audio.listener = rig.focus
 		audio.clock = bridge.time()
+		audio.jungle_tick(jungle, cur)
 		if _wave_seen == 0 and finale_t < 0.0:
 			audio.pre_horn(bridge.next_wave() - bridge.time())
 	if finale_t >= 0.0 and not paused:
@@ -485,6 +509,8 @@ func _unhandled_input(e: InputEvent) -> void:
 			# taunt: the hero laughs or taunts (a short cooldown keeps it from spamming)
 			if audio and me_alive():
 				audio.hero_taunt()
+		KEY_V:
+			drink_pearl()
 		KEY_TAB:
 			scoreboard = true
 		KEY_ESCAPE:
@@ -541,6 +567,17 @@ func try_buyback() -> void:
 	else:
 		hud.toast("Buyback needs %d gold" % int(stats["buyback_cost"]))
 
+## V: drink a Deep Pearl (heals to full over five seconds; a blow breaks it).
+func drink_pearl() -> void:
+	if int(stats.get("pearls", 0)) <= 0:
+		return
+	if not me_alive():
+		return
+	if not bridge.use_pearl():
+		if audio:
+			audio.ui("error")
+		hud.toast("The Deep Pearl isn't ready")
+
 func set_paused(on: bool) -> void:
 	paused = on
 	hud.show_pause(on)
@@ -558,6 +595,13 @@ func command(screen: Vector2, attack: bool) -> void:
 	var i := units.pick(rig.cam, screen, cur, int(cur[Defs.U_TEAM]))
 	if i > 0 and attack_unit(i):
 		return
+	# a right click on a ground item (Tide Ember, Deep Pearl) walks over and takes it
+	if not attack and i < 0:
+		var at := rig.sim_at(screen)
+		var drop := JungleMarks.drop_at(jungle.get("drops", PackedFloat32Array()), at, 90.0)
+		if drop >= 0 and bridge.pick_up(drop):
+			fx.click_marker(world.at(at.x, at.y), false)
+			return
 	var target: Vector2
 	if i >= 0:
 		var b := i * Defs.U_STRIDE
@@ -874,6 +918,41 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 			Defs.Cue.SHRINE_CLAIM:
 				var claimed := clampi(x, 0, 1)
 				hud.banner("Gloamwell Claimed", "%s carries its Favor" % Defs.TEAM_NAME[claimed], claimed)
+			Defs.Cue.NEUTRAL_SKILL:
+				# 0 a Stone Warden's slam, 1 a Shaman's mend (their cast clips), 2 Tharvok's
+				# shockwave, 3 his bash (his slam)
+				var nv := units.view(a)
+				if nv != null:
+					nv.skill(["cast", "cast", "shockwave", "slam"][clampi(x, 0, 3)])
+				# the shockwave and the slams shake the ground near the camera
+				if (x == 2 or x == 0) and pos.distance_to(rig.focus) < 1400.0:
+					rig.shake(0.3 if x == 2 else 0.12)
+			Defs.Cue.BOSS_SLAIN:
+				var slayers := clampi(x, 0, 1)
+				hud.banner("The Undertide Falls", "%s slew Tharvok" % Defs.TEAM_NAME[slayers], slayers)
+				if pos.distance_to(rig.focus) < 1600.0:
+					rig.shake(0.4)
+			Defs.Cue.PICKUP:
+				if _team_of(a) == me_team:
+					var item: String = Defs.DROP_NAMES[clampi(x, 0, 1)]
+					hud.toast("%s took the %s" % [_hero_name(a), item] if a != 0 else "You took the %s" % item)
+			Defs.Cue.EMBER_SAVE:
+				hud.banner("The Tide Ember Burns", "%s will rise where they fell" % _hero_name(a), _team_of(a))
+			Defs.Cue.EMBER_REVIVE:
+				var v := units.view(a)
+				if v and not _hidden(a):
+					fx.level_up(v)
+				if a == 0:
+					rig.follow = true
+			Defs.Cue.EMBER_FADE:
+				if a == 0:
+					hud.toast("Your Tide Ember faded unused")
+			Defs.Cue.PEARL_USE:
+				if a == 0:
+					hud.toast("Deep Pearl: healing to full (a blow breaks it)")
+			Defs.Cue.PEARL_BREAK:
+				if a == 0:
+					hud.toast("A blow broke the Deep Pearl's heal")
 	if audio:
 		var ta := Perf.start()
 		audio.react(c, cur)

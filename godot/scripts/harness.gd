@@ -240,7 +240,9 @@ func _visible_near(b: Battle, at: Vector2, radius: float) -> Array:
 func _both_sides(b: Battle, group: Array, minimum: int) -> bool:
 	var sides := [0, 0]
 	for i in group:
-		sides[int(b.cur[i * Defs.U_STRIDE + Defs.U_TEAM])] += 1
+		var team := int(b.cur[i * Defs.U_STRIDE + Defs.U_TEAM])
+		if team < 2: # (jungle creatures and Tharvok are on neither side)
+			sides[team] += 1
 	return mini(sides[0], sides[1]) >= minimum
 
 func _centre(b: Battle, group: Array) -> Vector2:
@@ -259,7 +261,12 @@ func _frame_subject(b: Battle, at: Vector2, zoom: float) -> void:
 	_look(b, at, zoom)
 	await _wait(0.35)
 
-enum Shot { LANE, BRIDGE, TOWER, FIGHT, ASSAULT }
+enum Shot { LANE, BRIDGE, TOWER, FIGHT, ASSAULT, CAMP, BOSS }
+
+## Tharvok's fights come at no fixed point of a match: once set, every later combat shot's
+## search also shoots the first one Dawn sees (Shot.BOSS, 13_tharvok), then goes on.
+var _boss_wanted := false
+var _boss_shot := false
 
 ## Map sim unit id -> HP for every currently visible unit (alive, not hidden, in sight).
 func _seen_hp(b: Battle) -> Dictionary:
@@ -323,13 +330,39 @@ func _combat_group(b: Battle, shot: Shot, i: int, anchor := Vector2.ZERO) -> Arr
 					attackers.append(j)
 			if not attackers.is_empty():
 				return [i] + attackers
+		Shot.CAMP:
+			# a jungle creature fighting a Dawn hero (its target); before 10:00 one of a
+			# medium, large or elder camp (not the small imps) with two or more creatures
+			# still standing
+			var t := int(b.cur[o + Defs.U_TGT])
+			if kind != Defs.K_NEUTRAL or t < 0 or t >= 10 or not _seen(b, t) or int(b.cur[t * Defs.U_STRIDE + Defs.U_TEAM]) != 0:
+				return []
+			if int(b.cur[o + Defs.U_HERO]) == 0 and b.bridge.time() < 600.0:
+				return []
+			var camp := []
+			for j in _visible_near(b, _pos(b, i), 400):
+				if int(b.cur[j * Defs.U_STRIDE + Defs.U_KIND]) == Defs.K_NEUTRAL:
+					camp.append(j)
+			if camp.size() >= 2 or b.bridge.time() > 600.0:
+				return [i, t] + camp.filter(func(j): return j != i)
+		Shot.BOSS:
+			# Tharvok and the heroes in his fight (his target, and those striking him)
+			if kind != Defs.K_BOSS:
+				return []
+			var heroes := []
+			for h in 10:
+				if _seen(b, h) and _pos(b, h).distance_to(_pos(b, i)) < 900.0 \
+						and (int(b.cur[o + Defs.U_TGT]) == h or int(b.cur[h * Defs.U_STRIDE + Defs.U_TGT]) == i):
+					heroes.append(h)
+			if not heroes.is_empty():
+				return [i] + heroes
 	return []
 
 ## Look for recent HP lost by the very same visible unit (within ~1 s for tower shots,
-## 0.2 s for lane/bridge/fight/assault) by sampling before/after `_advance`.
+## 0.2 s for lane/bridge/fight/assault/camp/boss) by sampling before/after `_advance`.
 ## Don't advance between choosing the subject and validating the rendered frame.
+## A missed Shot.BOSS is only reported: Dawn may never see Tharvok fought.
 func _combat_shot(b: Battle, shot: Shot, name: String, zoom: float, deadline: float, anchor := Vector2.ZERO) -> void:
-	var window := 1.05 if shot == Shot.TOWER else 0.25
 	var history: Array = [[b.bridge.time(), _seen_hp(b)]]
 	while b.bridge.time() < deadline and b.bridge.winner() < 0:
 		var spawned := _advance(b, 6)
@@ -341,64 +374,91 @@ func _combat_shot(b: Battle, shot: Shot, name: String, zoom: float, deadline: fl
 			continue
 		if shot == Shot.FIGHT:
 			fight_size = 6 if now < 660.0 else 4
-		for i in b.cur.size() / Defs.U_STRIDE:
-			if not _seen(b, i):
+		if _boss_wanted and not _boss_shot and shot != Shot.BOSS:
+			if await _try_shot(b, Shot.BOSS, "13_tharvok", 1.0, history, spawned):
+				_boss_shot = true
 				continue
-			var o := i * Defs.U_STRIDE
-			var id := int(b.cur[o + Defs.U_ID])
-			var cur_hp := b.cur[o + Defs.U_HP]
-			var dmg := _recent_loss(history, id, cur_hp, window, now)
-			if float(dmg[0]) < 1.0:
+		if await _try_shot(b, shot, name, zoom, history, spawned, anchor):
+			if shot == Shot.BOSS:
+				_boss_shot = true
+			return
+	if shot == Shot.BOSS:
+		print("shoot 13_tharvok: Dawn never saw Tharvok fought this match")
+	else:
+		_missed(name)
+
+## One sample of `_combat_shot`: frame each visible unit that just lost HP and whose
+## `_combat_group` is non-empty, and shoot the first that frames cleanly. True if shot.
+func _try_shot(b: Battle, shot: Shot, name: String, zoom: float, history: Array, spawned: PackedFloat32Array, anchor := Vector2.ZERO) -> bool:
+	var window := 1.05 if shot == Shot.TOWER else 0.25
+	var now := b.bridge.time()
+	for i in b.cur.size() / Defs.U_STRIDE:
+		if not _seen(b, i):
+			continue
+		var o := i * Defs.U_STRIDE
+		var id := int(b.cur[o + Defs.U_ID])
+		var cur_hp := b.cur[o + Defs.U_HP]
+		var dmg := _recent_loss(history, id, cur_hp, window, now)
+		if float(dmg[0]) < 1.0:
+			continue
+		var group := _combat_group(b, shot, i, anchor)
+		if group.is_empty():
+			continue
+		var at: Vector2
+		if shot == Shot.BRIDGE:
+			at = anchor.lerp(_centre(b, group), 0.7)
+		elif shot == Shot.TOWER:
+			at = _pos(b, group[0]).lerp(_pos(b, i), 0.5)
+		elif shot == Shot.CAMP:
+			at = _pos(b, i).lerp(_pos(b, group[1]), 0.4)
+		elif shot == Shot.BOSS:
+			at = _pos(b, i).lerp(SimBridge.fountain(0), 0.05)
+		else:
+			at = _pos(b, i).lerp(_centre(b, group), 0.5)
+		await _frame_subject(b, CameraRig.follow_point(at, zoom), zoom)
+		var framed := _framed(b, group)
+		if b.rig.follow or i not in framed:
+			continue
+		if shot == Shot.TOWER or shot == Shot.ASSAULT:
+			if framed.size() < 2:
 				continue
-			var group := _combat_group(b, shot, i, anchor)
-			if group.is_empty():
+		elif shot == Shot.CAMP:
+			# the creature and the hero it fights
+			if group[1] not in framed:
 				continue
-			var at: Vector2
-			if shot == Shot.BRIDGE:
-				at = anchor.lerp(_centre(b, group), 0.7)
-			elif shot == Shot.TOWER:
-				at = _pos(b, group[0]).lerp(_pos(b, i), 0.5)
-			else:
-				at = _pos(b, i).lerp(_centre(b, group), 0.5)
-			await _frame_subject(b, CameraRig.follow_point(at, zoom), zoom)
-			var framed := _framed(b, group)
-			if b.rig.follow or i not in framed:
+		elif shot == Shot.BOSS:
+			# Tharvok and at least one hero in his fight
+			if framed.size() < 2:
 				continue
-			if shot == Shot.TOWER:
-				if framed.size() < 2:
-					continue
-			elif shot == Shot.ASSAULT:
-				if framed.size() < 2:
-					continue
-			elif not _both_sides(b, framed, 2):
-				continue
-			if shot == Shot.TOWER:
-				b.select(group[0])
-			elif shot == Shot.ASSAULT:
-				b.select(i)
-			elif shot == Shot.FIGHT:
-				var pick := i
+		elif not _both_sides(b, framed, 2):
+			continue
+		if shot == Shot.TOWER:
+			b.select(group[0])
+		elif shot == Shot.ASSAULT or shot == Shot.CAMP or shot == Shot.BOSS:
+			b.select(i)
+		elif shot == Shot.FIGHT:
+			var pick := i
+			if pick == 0:
+				for j in framed:
+					if int(b.cur[j * Defs.U_STRIDE + Defs.U_TEAM]) != int(b.cur[Defs.U_TEAM]):
+						pick = j
+						break
 				if pick == 0:
 					for j in framed:
-						if int(b.cur[j * Defs.U_STRIDE + Defs.U_TEAM]) != int(b.cur[Defs.U_TEAM]):
+						if j > 0:
 							pick = j
 							break
-					if pick == 0:
-						for j in framed:
-							if j > 0:
-								pick = j
-								break
-				b.select(pick)
-			# Show only effects spawned during this sample, after the views exist.
-			b._handle_spawned(spawned)
-			await _frames(3)
-			print("shoot %s %s target=%d id=%d hp=%.1f->%.1f in %.1fs protected=%s visible=%s framed=%d/%d follow=%s" % [
-				name, Defs.clock(now), i, id, float(dmg[1]), cur_hp, float(dmg[2]),
-				bool(int(b.cur[o + Defs.U_FLAGS]) & Defs.F_INVULN), b._sees(_pos(b, i)), framed.size(), group.size(), b.rig.follow])
-			await _snap(name)
-			b.select(-1)
-			return
-	_missed(name)
+			b.select(pick)
+		# Show only effects spawned during this sample, after the views exist.
+		b._handle_spawned(spawned)
+		await _frames(3)
+		print("shoot %s %s target=%d id=%d hp=%.1f->%.1f in %.1fs protected=%s visible=%s framed=%d/%d follow=%s" % [
+			name, Defs.clock(now), i, id, float(dmg[1]), cur_hp, float(dmg[2]),
+			bool(int(b.cur[o + Defs.U_FLAGS]) & Defs.F_INVULN), b._sees(_pos(b, i)), framed.size(), group.size(), b.rig.follow])
+		await _snap(name)
+		b.select(-1)
+		return true
+	return false
 
 func _shoot() -> void:
 	# the title, then hero select (every hero's with --select-all)
@@ -450,9 +510,15 @@ func _shoot() -> void:
 	var mid := Vector2(mb[2], mb[3])
 	_advance(b, maxi(0, int((100.0 - b.bridge.time()) * 30.0)))
 	await _combat_shot(b, Shot.BRIDGE, "10_midbridge", 0.85, 320.0, mid)
+	# the jungle: a Dawn hero fighting a camp, the creature in the inspect panel
+	await _combat_shot(b, Shot.CAMP, "12_camp_fight", 0.72, 840.0)
+	# from here on, the first Tharvok fight Dawn sees is shot on the way (13_tharvok)
+	_boss_wanted = true
 	await _combat_shot(b, Shot.TOWER, "06_tower_dive", 0.95, 900.0)
 	await _combat_shot(b, Shot.FIGHT, "07_teamfight", 1.1, 1500.0)
 	await _combat_shot(b, Shot.ASSAULT, "08_base_assault", 1.0, 3000.0)
+	if not _boss_shot:
+		await _combat_shot(b, Shot.BOSS, "13_tharvok", 1.0, 4000.0)
 	if _until(b, func(bb): return bb.bridge.winner() >= 0, 4000.0, 60) or b.bridge.winner() >= 0:
 		b.cur = b.bridge.units()
 		if Fog.current != null:
@@ -1219,6 +1285,8 @@ func _smoke() -> int:
 			33:
 				b.minimap_click(Vector2(2400, 2400), MOUSE_BUTTON_LEFT)
 				b.rig.follow = true
+			35:
+				b.drink_pearl()
 	await _frames(3)
 	var w := b.bridge.winner()
 	var end_ok := await _smoke_ending(b) if w >= 0 else false
@@ -1232,6 +1300,9 @@ func _smoke() -> int:
 		var keys: Array = b.audio.stats.keys()
 		keys.sort()
 		print("SMOKE audio: " + ", ".join(keys.map(func(k): return "%s %d" % [k, b.audio.stats[k]])))
+	var slain: PackedFloat32Array = b.jungle.get("slain", PackedFloat32Array())
+	print("SMOKE jungle: %d views built outside their pools %s; Tharvok slain %d times%s" % [
+		b.units.unpooled, b.units.unpooled_by, slain.size() / 2, (" (first at %s)" % Defs.clock(slain[0])) if slain.size() > 0 else ""])
 	return 0 if w >= 0 and end_ok else 1
 
 ## The ending, watched frame by frame once a core has fallen: player input is off, the
