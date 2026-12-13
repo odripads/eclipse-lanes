@@ -973,11 +973,11 @@ impl Game {
     }
 
     /// The active item hero `i` should carry against this enemy lineup, if any.
-    /// Against three disablers, or a fed one, everyone wants the Charm. Otherwise
-    /// supports carry the Lantern and divers the Shard; the rest take the Lantern
-    /// when enemy spells dominate the damage our heroes take (or the team is well
-    /// behind), and when they keep getting caught the Charm (two disablers) or
-    /// the Shard.
+    /// Against four disablers, or a fed one, everyone wants the Charm. Otherwise
+    /// supports carry the Lantern and divers the Shard; the rest take the Charm
+    /// against three disablers, the Lantern when enemy spells dominate the
+    /// damage our heroes take (or the team is well behind), and when they keep
+    /// getting caught the Charm (two disablers) or the Shard.
     pub(crate) fn bot_active_pick(&self, i: usize) -> Option<usize> {
         let team = self.units[i].team;
         let et = 1 - team;
@@ -1005,12 +1005,14 @@ impl Game {
         let caught = me.deaths >= me.kills + 3;
         let support = matches!(h, 2 | 6);
         let diver = matches!(h, 3 | 4 | 7);
-        if fed_disabler || disablers >= 3 {
+        if fed_disabler || disablers >= 4 {
             Some(CLEARWATER)
         } else if support {
             Some(HEARTHWARD)
         } else if diver {
             Some(WAYGLASS)
+        } else if disablers >= 3 {
+            Some(CLEARWATER)
         } else if casters || behind {
             Some(HEARTHWARD)
         } else if caught {

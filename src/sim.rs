@@ -1388,7 +1388,9 @@ impl Game {
 
     /// Attack-time multiplier from attack speed: temporary haste plus, for
     /// heroes, items.
-    fn haste_factor(&self, i: usize) -> f32 {
+    /// Attack time multiplier of unit `i`: items' attack speed and haste buffs
+    /// shorten the swing.
+    pub fn haste_factor(&self, i: usize) -> f32 {
         let e = &self.inner.ex[i];
         let items = if i < 10 {
             Self::item_stats(&self.units[i].items).attack_speed
@@ -1502,7 +1504,7 @@ impl Game {
         1. - Self::item_stats(&self.units[i].items).cooldown.min(0.4)
     }
 
-    fn alive(&self, i: usize) -> bool {
+    pub fn alive(&self, i: usize) -> bool {
         self.units[i].hp > 0.
     }
 
@@ -4765,10 +4767,30 @@ mod tests {
         fought: usize,
         fought_matches: usize,
         both_claimed: usize,
-        item_uses: [usize; 3],
+        item_uses: [usize; ACTIVES],
         actives_held: usize,
         /// Active items held at the end, per hero and item.
-        active_by_hero: [[usize; 3]; 10],
+        active_by_hero: [[usize; ACTIVES]; 10],
+        /// Sim time each hero first owned a completed item, per match it did.
+        first_done: [Vec<f32>; 10],
+        /// Completed items owned at the end (an item built into a bigger one
+        /// counts too), per item and per hero.
+        made: Vec<usize>,
+        made_by_hero: Vec<Vec<usize>>,
+    }
+
+    /// Heroes that farm first: Marksman, Vanguard, Assassin, Berserker, Artillery.
+    const CORES: [usize; 5] = [0, 1, 4, 7, 9];
+
+    /// Count `k` and the completed items inside it into `made`.
+    fn count_made(k: usize, n: usize, made: &mut [usize; ITEM_KINDS]) {
+        if n == 0 || ITEMS[k].category != Category::Upgrade {
+            return;
+        }
+        made[k] += n;
+        for &p in ITEMS[k].parts {
+            count_made(p, n, made);
+        }
     }
 
     /// Play `n` matches (player hero `k % 10`) on all cores.
@@ -4797,7 +4819,11 @@ mod tests {
                 .collect();
             jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
         });
-        let mut r = Roster::default();
+        let mut r = Roster {
+            made: vec![0; ITEM_KINDS],
+            made_by_hero: vec![vec![0; ITEM_KINDS]; 10],
+            ..Roster::default()
+        };
         for g in &games {
             r.games += 1;
             r.lengths.push(g.time);
@@ -4808,13 +4834,24 @@ mod tests {
             r.fought += sh.contested;
             r.fought_matches += (sh.contested > 0) as usize;
             r.both_claimed += (sh.claims[0] > 0 && sh.claims[1] > 0) as usize;
-            for k in 0..3 {
+            for k in 0..ACTIVES {
                 r.item_uses[k] += g.inner.item_uses[k];
             }
             for i in 0..10 {
                 let h = g.hero_of(i).unwrap();
                 for (a, &k) in ACTIVE_ITEMS.iter().enumerate() {
                     r.active_by_hero[h][a] += g.units[i].items[k];
+                }
+                if let Some(t) = g.purse(i).first_done {
+                    r.first_done[h].push(t);
+                }
+                for k in 0..ITEM_KINDS {
+                    let mut made = [0; ITEM_KINDS];
+                    count_made(k, g.owned(i, k), &mut made);
+                    for c in 0..ITEM_KINDS {
+                        r.made[c] += made[c];
+                        r.made_by_hero[h][c] += made[c];
+                    }
                 }
             }
             r.actives_held += (0..10)
@@ -4871,31 +4908,73 @@ mod tests {
             100. * r.both_claimed as f32 / n,
         );
         println!(
-            "Active items: {:.1} held at the end / match; uses / match: Charm {:.1}, Shard {:.1}, Lantern {:.1}",
+            "Active items: {:.1} held at the end / match; uses / match: {}",
             r.actives_held as f32 / n,
-            r.item_uses[0] as f32 / n,
-            r.item_uses[1] as f32 / n,
-            r.item_uses[2] as f32 / n,
+            ACTIVE_ITEMS
+                .iter()
+                .enumerate()
+                .map(|(a, &k)| format!("{} {:.1}", SHOP[k].0, r.item_uses[a] as f32 / n))
+                .collect::<Vec<_>>()
+                .join(", "),
         );
         println!(
-            "| Hero | Win % | Damage / match | Kills / match | Deaths / match | Casts / match | Charm / Shard / Lantern held % |"
+            "| Hero | Win % | Damage / match | Kills / match | Deaths / match | Casts / match | First item (median, min) | Top items at the end |"
         );
-        println!("| --- | --- | --- | --- | --- | --- | --- |");
+        println!("| --- | --- | --- | --- | --- | --- | --- | --- |");
         for h in 0..10 {
-            let held = r.active_by_hero[h].map(|c| 100. * c as f32 / n);
+            let (median, first) = first_item(r, h);
+            let mut top: Vec<usize> = (0..ITEM_KINDS).filter(|&k| r.made_by_hero[h][k] > 0).collect();
+            top.sort_by_key(|&k| std::cmp::Reverse(r.made_by_hero[h][k]));
             println!(
-                "| {} | {:.1} | {:.0} | {:.1} | {:.1} | {:.0} | {:.0} / {:.0} / {:.0} |",
+                "| {} | {:.1} | {:.0} | {:.1} | {:.1} | {:.0} | {:.1} min, {:.1} min | {} |",
                 HEROES[h],
                 100. * r.wins[h] as f32 / n,
                 r.dealt[h] / n,
                 r.kills[h] as f32 / n,
                 r.deaths[h] as f32 / n,
                 r.casts[h] as f32 / n,
-                held[0],
-                held[1],
-                held[2],
+                median / 60.,
+                first / 60.,
+                top.iter()
+                    .take(4)
+                    .map(|&k| format!("{} {:.0}%", SHOP[k].0, 100. * r.made_by_hero[h][k] as f32 / n))
+                    .collect::<Vec<_>>()
+                    .join(", "),
             );
         }
+        let total: usize = r.made.iter().sum();
+        let mut all: Vec<usize> = (0..ITEM_KINDS).filter(|&k| ITEMS[k].category == Category::Upgrade).collect();
+        all.sort_by_key(|&k| std::cmp::Reverse(r.made[k]));
+        println!(
+            "Completed items at the end ({:.1} / hero): {}",
+            total as f32 / (10. * n),
+            all.iter()
+                .map(|&k| format!("{} {:.1}%", SHOP[k].0, 100. * r.made[k] as f32 / total.max(1) as f32))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+
+    /// Median and earliest time hero `h` first owned a completed item (seconds;
+    /// infinite when it never did).
+    fn first_item(r: &Roster, h: usize) -> (f32, f32) {
+        let mut t = r.first_done[h].clone();
+        // matches where it never finished one count as the latest
+        t.resize(r.games.max(t.len()).max(1), f32::INFINITY);
+        t.sort_by(|a, b| a.total_cmp(b));
+        (t[t.len() / 2], t[0])
+    }
+
+    /// Median time cores first owned a completed item, and the largest share
+    /// one completed item has of all those held at the end.
+    fn item_pace(r: &Roster) -> (f32, f32) {
+        let mut t: Vec<f32> = CORES.iter().flat_map(|&h| r.first_done[h].iter().copied()).collect();
+        let missing = CORES.len() * r.games - t.len();
+        t.extend(std::iter::repeat_n(f32::INFINITY, missing));
+        t.sort_by(|a, b| a.total_cmp(b));
+        let total: usize = r.made.iter().sum();
+        let top = r.made.iter().copied().max().unwrap_or(0);
+        (t[t.len() / 2], top as f32 / total.max(1) as f32)
     }
 
     #[test]
@@ -4907,10 +4986,15 @@ mod tests {
         let avg = r.lengths.iter().sum::<f32>() / r.games as f32;
         assert!((720. ..=1500.).contains(&avg), "avg length {avg}");
         assert_eq!(r.never_cast, 0, "a hero never cast a spell");
+        let (first, top) = item_pace(&r);
+        assert!((360. ..=840.).contains(&first), "cores' first completed item at {:.1} min", first / 60.);
+        assert!(top <= 0.3, "one completed item is {:.0}% of all held", top * 100.);
     }
 
     /// Every hero against every other over 400 seeded matches: each hero wins
-    /// 35–65% of its games, sides stay near even and matches last 12–25 minutes.
+    /// 35–65% of its games, sides stay near even, matches last 12–25 minutes,
+    /// cores' median first completed item comes at 7.5–12 minutes and no
+    /// completed item is more than a fifth of those held at the end.
     /// 400 rather than 200 puts the 43–57% side band's edges near three
     /// standard errors out: with 200, an even matchup misses it about one run
     /// in twenty.
@@ -4944,6 +5028,15 @@ mod tests {
             );
         }
         assert_eq!(r.never_cast, 0, "a hero never cast a spell");
+        // cores finish a first completed item at about 8 to 12 minutes, and no
+        // completed item crowds out the rest
+        let (first, top) = item_pace(&r);
+        assert!(
+            (450. ..=720.).contains(&first),
+            "cores' median first completed item at {:.1} min",
+            first / 60.
+        );
+        assert!(top <= 0.2, "one completed item is {:.0}% of all held", top * 100.);
     }
 
     /// Allied creeps (not summons) within 150 of `team`'s outer tower on `lane`.
@@ -5963,7 +6056,7 @@ mod tests {
         let bot = 1;
         let h = g.hero_of(bot).unwrap();
         let first = g.bot_next_goal(bot).unwrap();
-        assert_eq!(first, BUILDS[h][1]);
+        assert_eq!(first, BUILDS[h][BUILD_EARLY]);
         g.units[bot].gold = 6000;
         for _ in 0..3 {
             g.bot_shop(bot);

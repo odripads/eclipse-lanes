@@ -37,6 +37,8 @@ pub struct Purse {
     /// Which item sits in which inventory slot (keys 1 to 6).
     pub slots: [Option<usize>; MAX_ITEMS],
     pub ledger: Ledger,
+    /// Sim time the hero first owned a completed item.
+    pub first_done: Option<f32>,
 }
 
 impl Default for Purse {
@@ -47,6 +49,7 @@ impl Default for Purse {
             goal: None,
             slots: [None; MAX_ITEMS],
             ledger: Ledger::default(),
+            first_done: None,
         }
     }
 }
@@ -478,6 +481,11 @@ impl Game {
         self.sync_slots(i);
         if changed || self.units[i].items != held {
             self.recompute(i);
+        }
+        if self.inner.purse[i].first_done.is_none()
+            && (0..ITEM_KINDS).any(|k| ITEMS[k].category == Category::Upgrade && self.owned(i, k) > 0)
+        {
+            self.inner.purse[i].first_done = Some(self.time);
         }
     }
 

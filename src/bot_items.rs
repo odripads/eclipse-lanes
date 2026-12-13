@@ -8,9 +8,9 @@ impl Game {
     /// Bot `i`'s build: the recommended items, with the Clearwater Charm (or
     /// another active the enemy lineup calls for) slotted in after the boots
     /// when it isn't already there.
-    fn bot_build(&self, i: usize) -> [Option<usize>; 7] {
+    fn bot_build(&self, i: usize) -> [Option<usize>; 9] {
         let h = self.hero_kind(i).unwrap_or(0) % BUILDS.len();
-        let mut out = [None; 7];
+        let mut out = [None; 9];
         let base = BUILDS[h];
         let pick = self
             .bot_active_pick(i)
@@ -19,7 +19,7 @@ impl Game {
         for (j, &k) in base.iter().enumerate() {
             out[n] = Some(k);
             n += 1;
-            if j == 1 {
+            if j == BUILD_EARLY {
                 if let Some(p) = pick {
                     out[n] = Some(p);
                     n += 1;
@@ -29,13 +29,28 @@ impl Game {
         out
     }
 
-    /// The first completed item of bot `i`'s build it doesn't own yet.
+    /// Bot `i` has `ITEMS[k]`: owns it, or built it into an item it owns.
+    fn bot_has(&self, i: usize, k: usize) -> bool {
+        self.owned(i, k) > 0 || (0..ITEM_KINDS).any(|u| self.owned(i, u) > 0 && contains(u, k))
+    }
+
+    /// The next entry of bot `i`'s build after the starting consumable that it
+    /// doesn't have yet: the early components, then the completed items.
+    fn bot_next(&self, i: usize) -> Option<usize> {
+        self.bot_build(i)
+            .into_iter()
+            .skip(1)
+            .flatten()
+            .find(|&k| !self.bot_has(i, k))
+    }
+
+    /// The first completed item of bot `i`'s build it doesn't have yet.
     pub(crate) fn bot_next_goal(&self, i: usize) -> Option<usize> {
         self.bot_build(i)
             .into_iter()
             .flatten()
             .filter(|&k| ITEMS[k].category == Category::Upgrade)
-            .find(|&k| self.owned(i, k) == 0)
+            .find(|&k| !self.bot_has(i, k))
     }
 
     /// Gold bot `i` keeps back: after 15 minutes, enough to buy back.
@@ -58,17 +73,34 @@ impl Game {
         let h = self.hero_kind(i).unwrap_or(0) % BUILDS.len();
         let reach = self.shops_in_reach(i);
         let reserve = self.bot_reserve(i);
-        // a flask or a tea, bought in person before the mid game
+        // a flask or a tea, restocked at the base shop before the mid game,
+        // three at most
         let starter = BUILDS[h][0];
         if ITEMS[starter].category == Category::Consumable
             && self.time < 900.
-            && reach & ITEMS[starter].sold != 0
+            && reach & AT_BASE != 0
+            && self.inner.purse[i].ledger.used_worth < 2 * SHOP[starter].2
             && self.owned(i, starter) == 0
             && self.units[i].gold >= SHOP[starter].2 + reserve
         {
             self.buy_by(i, starter);
         }
         for _ in 0..8 {
+            // an early component, bought outright
+            if let Some(k) = self.bot_next(i).filter(|&k| ITEMS[k].category == Category::Basic) {
+                let gold = self.units[i].gold.saturating_sub(reserve);
+                if !self.price_now(i, k).is_some_and(|c| c <= gold) {
+                    break;
+                }
+                // at the base with a full bag, sell junk before it lands in the stash
+                if reach & AT_BASE != 0 && self.held(i) >= MAX_ITEMS {
+                    self.bot_sell_spare(i);
+                }
+                if !self.buy_by(i, k) {
+                    break;
+                }
+                continue;
+            }
             let goal = self.bot_next_goal(i);
             if self.inner.purse[i].goal != goal {
                 self.set_goal_by(i, goal);
@@ -244,8 +276,9 @@ impl Game {
                 self.use_item_by(i, fang, pos);
             }
         }
-        // out of combat: a flask when hurt, a tea when low on mana
-        let home = pos.distance(fountain(team)) <= FOUNTAIN_RADIUS;
+        // out of combat and not on the way home (the fountain heals for
+        // free): a flask when hurt, a tea when low on mana
+        let home = pos.distance(fountain(team)) <= SHOP_RADIUS + 500.;
         if foes == 0 && !home {
             let flask = slot(DAWNMILK_FLASK);
             if hpf < 0.55 && self.inner.ex[i].flask <= 0. && self.item_ready(i, flask) {

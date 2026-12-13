@@ -280,7 +280,7 @@ pub const ITEMS: [Item; ITEM_KINDS] = [
         AT_BASE,
         ItemStats { mana: 120., cooldown: 0.1, ..Z },
     ),
-    as_boots(basic("Swift Boots", "+40 move speed", 350, BASE_SIDE, ItemStats { speed: 40., ..Z })),
+    as_boots(basic("Swift Boots", "+40 move speed", 400, BASE_SIDE, ItemStats { speed: 40., ..Z })),
     basic("Thirst Fang", "+12% lifesteal on attacks", 550, AT_BASE, ItemStats { lifesteal: 0.12, ..Z }),
     basic("Astral Orb", "+35 ability power", 550, AT_BASE, ItemStats { power: 35., ..Z }),
     // 6
@@ -297,25 +297,25 @@ pub const ITEMS: [Item; ITEM_KINDS] = [
     with_active(
         upgrade(
             "Cairnstone Mantle",
-            "+300 max health, +6 armour, +10 strength. Use, Stoneshell: for 6 s every hit you take is 40 lower (30 s cooldown)",
+            "+300 max health, +4 armour, +10 strength. Use, Stoneshell: for 6 s every hit you take is 40 lower (30 s cooldown)",
             &[BASTION_PLATE, DUSKHIDE_VEST, CAIRN_BELT],
             550,
-            ItemStats { health: 300., armor: 6., strength: 10., ..Z },
+            ItemStats { health: 300., armor: 4., strength: 10., ..Z },
         ),
         Use::Stoneshell,
     ),
     upgrade(
         "Duskglass Diadem",
-        "+250 mana, -20% ability cooldowns, +60 ability power",
+        "+250 mana, -20% ability cooldowns, +75 ability power",
         &[FOCUS_PRISM, ASTRAL_ORB],
         600,
-        ItemStats { mana: 250., cooldown: 0.2, power: 60., ..Z },
+        ItemStats { mana: 250., cooldown: 0.2, power: 75., ..Z },
     ),
     as_boots(upgrade(
         "Galeborne Greaves",
         "+70 move speed, +250 max health",
         &[SWIFT_BOOTS, BASTION_PLATE],
-        450,
+        550,
         ItemStats { speed: 70., health: 250., ..Z },
     )),
     upgrade(
@@ -386,14 +386,14 @@ pub const ITEMS: [Item; ITEM_KINDS] = [
         "Hasteweave Boots",
         "+60 move speed, +30% attack speed",
         &[SWIFT_BOOTS, QUICKTHORN_GLOVES],
-        400,
+        600,
         ItemStats { speed: 60., attack_speed: 0.3, ..Z },
     )),
     as_boots(upgrade(
         "Sunstride Sabatons",
         "+60 move speed, +12 intelligence, +2.5 mana regen",
         &[SWIFT_BOOTS, STARLIT_TORC, MOONDEW_BEAD],
-        350,
+        400,
         ItemStats { speed: 60., intelligence: 12., mana_regen: 2.5, ..Z },
     )),
     with_active(
@@ -459,12 +459,12 @@ pub const ITEMS: [Item; ITEM_KINDS] = [
     with_passive(
         upgrade(
             "Stonefall Maul",
-            "+25 attack damage, +12 strength, +250 max health. Bash: 25% of melee attacks (10% ranged) stun for 0.9 s and deal 50 more; 2 s between bashes",
+            "+25 attack damage, +12 strength, +250 max health. Bash: 20% of melee attacks (10% ranged) stun for 0.9 s and deal 50 more; 2 s between bashes",
             &[CAIRN_BELT, EMBER_BLADE, BASTION_PLATE],
             700,
             ItemStats { damage: 25., strength: 12., health: 250., ..Z },
         ),
-        Passive { bash: (0.25, 0.1, 0.9, 50.), ..Passive::NONE },
+        Passive { bash: (0.2, 0.1, 0.9, 50.), ..Passive::NONE },
     ),
     upgrade(
         "Wraithsilk Cloak",
@@ -652,6 +652,11 @@ pub fn builds_into(k: usize) -> impl Iterator<Item = usize> {
     (0..ITEM_KINDS).filter(move |&u| ITEMS[u].parts.contains(&k))
 }
 
+/// `ITEMS[k]` goes into `ITEMS[u]`, directly or inside one of its parts.
+pub fn contains(u: usize, k: usize) -> bool {
+    ITEMS[u].parts.iter().any(|&p| p == k || contains(p, k))
+}
+
 /// How deep `ITEMS[k]`'s recipe tree goes: 0 for a basic, 1 for an item made of
 /// basics, 2 when a part is itself completed.
 pub const fn depth(k: usize) -> usize {
@@ -734,30 +739,35 @@ pub const fn site_bit(s: Site) -> u8 {
 
 // ---------------------------------------------------------------- builds
 
+/// Entries of a `BUILDS` row before the boots: the starting consumable and
+/// two early components.
+pub const BUILD_EARLY: usize = 3;
+
 /// Recommended items per hero (`HEROES` order), in buying order: the starting
-/// consumable and boots, then the completed items. The shop shows them; bots
+/// consumable, two early components for the lane (each goes into a later
+/// item), the boots, then the completed items. The shop shows them; bots
 /// build them (see `bot_items.rs`).
-pub const BUILDS: [[usize; 6]; 10] = [
+pub const BUILDS: [[usize; 8]; 10] = [
     // Veyra: ranged agility carry
-    [DAWNMILK_FLASK, HASTEWEAVE_BOOTS, GLOAMFANG_SABER, DAWNSPLITTER, HORIZON_GLAIVE, WRAITHSILK_CLOAK],
+    [DAWNMILK_FLASK, THIRST_FANG, GALEFEATHER_SASH, HASTEWEAVE_BOOTS, GLOAMFANG_SABER, DAWNSPLITTER, HORIZON_GLAIVE, WRAITHSILK_CLOAK],
     // Mordren: melee strength tank
-    [DAWNMILK_FLASK, GALEBORNE_GREAVES, CAIRNSTONE_MANTLE, BRIGHTIRON_CLEAVER, STONEFALL_MAUL, CLEARWATER],
+    [DAWNMILK_FLASK, CAIRN_BELT, DUSKHIDE_VEST, GALEBORNE_GREAVES, CAIRNSTONE_MANTLE, BRIGHTIRON_CLEAVER, STONEFALL_MAUL, CLEARWATER],
     // Aethra: caster support
-    [DUSKBERRY_TEA, SUNSTRIDE_SABATONS, HEARTHWARD, DAWNCHIME_CENSER, DUSKGLASS_DIADEM, STARWELL_ORB],
+    [DUSKBERRY_TEA, ASTRAL_ORB, MOONDEW_BEAD, SUNSTRIDE_SABATONS, DUSKGLASS_DIADEM, HEARTHWARD, DAWNCHIME_CENSER, STARWELL_ORB],
     // Grothak: initiator
-    [DAWNMILK_FLASK, GALEBORNE_GREAVES, WAYGLASS, CAIRNSTONE_MANTLE, FROSTVEIL_HALO, TWINLIGHT_MIRROR],
+    [DAWNMILK_FLASK, CAIRN_BELT, DUSKHIDE_VEST, GALEBORNE_GREAVES, WAYGLASS, CAIRNSTONE_MANTLE, FROSTVEIL_HALO, TWINLIGHT_MIRROR],
     // Sable: assassin
-    [DAWNMILK_FLASK, HASTEWEAVE_BOOTS, GLOAMFANG_SABER, STONEFALL_MAUL, DAWNSPLITTER, BLOODMOON_FANG],
+    [DAWNMILK_FLASK, EMBER_BLADE, GALEFEATHER_SASH, HASTEWEAVE_BOOTS, GLOAMFANG_SABER, STONEFALL_MAUL, DAWNSPLITTER, BLOODMOON_FANG],
     // Pyra: nuker
-    [DUSKBERRY_TEA, SUNSTRIDE_SABATONS, DUSKGLASS_DIADEM, HUSHFALL_SCEPTER, WAYGLASS, STARWELL_ORB],
+    [DUSKBERRY_TEA, ASTRAL_ORB, MOONDEW_BEAD, SUNSTRIDE_SABATONS, DUSKGLASS_DIADEM, HUSHFALL_SCEPTER, WAYGLASS, STARWELL_ORB],
     // Thorne: support
-    [DUSKBERRY_TEA, SUNSTRIDE_SABATONS, HEARTHWARD, FROSTVEIL_HALO, DAWNCHIME_CENSER, TWINLIGHT_MIRROR],
+    [DUSKBERRY_TEA, DEWLEAF_SPRIG, DUSKHIDE_VEST, SUNSTRIDE_SABATONS, HEARTHWARD, FROSTVEIL_HALO, DAWNCHIME_CENSER, TWINLIGHT_MIRROR],
     // Grimjaw: melee carry
-    [DAWNMILK_FLASK, HASTEWEAVE_BOOTS, GLOAMFANG_SABER, BRIGHTIRON_CLEAVER, BLOODMOON_FANG, STONEFALL_MAUL],
+    [DAWNMILK_FLASK, THIRST_FANG, CAIRN_BELT, HASTEWEAVE_BOOTS, GLOAMFANG_SABER, BRIGHTIRON_CLEAVER, BLOODMOON_FANG, STONEFALL_MAUL],
     // Morwen: disabler
-    [DUSKBERRY_TEA, SUNSTRIDE_SABATONS, HUSHFALL_SCEPTER, TWINLIGHT_MIRROR, DUSKGLASS_DIADEM, STARWELL_ORB],
+    [DUSKBERRY_TEA, ASTRAL_ORB, MOONDEW_BEAD, SUNSTRIDE_SABATONS, HUSHFALL_SCEPTER, TWINLIGHT_MIRROR, DUSKGLASS_DIADEM, STARWELL_ORB],
     // Brannoc: artillery
-    [DAWNMILK_FLASK, GALEBORNE_GREAVES, CLEARWATER, HUSHFALL_SCEPTER, HORIZON_GLAIVE, CAIRNSTONE_MANTLE],
+    [DAWNMILK_FLASK, DEWLEAF_SPRIG, CAIRN_BELT, GALEBORNE_GREAVES, CLEARWATER, HUSHFALL_SCEPTER, HORIZON_GLAIVE, CAIRNSTONE_MANTLE],
 ];
 
 #[cfg(test)]
@@ -905,9 +915,16 @@ mod tests {
     #[test]
     fn builds_are_buyable() {
         for b in BUILDS {
-            for k in b {
-                assert!(k < ITEM_KINDS);
-                assert!(ITEMS[k].category != Category::Basic);
+            assert_eq!(ITEMS[b[0]].category, Category::Consumable);
+            // each early component goes into a later item of the same build
+            for &e in &b[1..BUILD_EARLY] {
+                assert_eq!(ITEMS[e].category, Category::Basic);
+                let later = &b[BUILD_EARLY..];
+                assert!(later.iter().any(|&u| contains(u, e)), "{} goes nowhere", ITEMS[e].name);
+            }
+            assert!(ITEMS[b[BUILD_EARLY]].boots);
+            for &k in &b[BUILD_EARLY..] {
+                assert_eq!(ITEMS[k].category, Category::Upgrade, "{}", ITEMS[k].name);
             }
         }
     }
