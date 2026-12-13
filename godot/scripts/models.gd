@@ -104,6 +104,18 @@ const FORGE_HERO_BOOST := 1.85
 const FORGE_HERO_CAP := 3.9
 const FORGE_CREEP_BOOST := 1.6
 const FORGE_CREEP_CAP := 2.3
+## Jungle creatures keep their authored sizes to each other under a looser cap: an imp
+## (1 m) stands 1.6 m, an Elder Drake (1.78 m) 2.85 m, above the lane creeps but under
+## the heroes. The boss is never capped: Tharvok's 4.6 m model stands 7.4 m, about twice
+## a hero, as a river boss should.
+const FORGE_NEUTRAL_CAP := 2.85
+const FORGE_BOSS_BOOST := 1.6
+## Tharvok's own clips for the unit view's states: he bites on his attacks, the
+## shockwave and slam (his bash) play on their NEUTRAL_SKILL cues, he roars when he
+## rises and when he gives up a chase, and he wades about his pit in his idle (he has no
+## run).
+const BOSS_CLIPS := {"run": "idle", "attack": "bite", "cast": "shockwave", "shockwave": "shockwave",
+	"slam": "slam", "roar": "roar", "victory": "roar"}
 
 static var _cache := {}
 
@@ -147,24 +159,41 @@ static func spec(name: String) -> Dictionary:
 		return s
 	if ResourceLoader.exists(forge):
 		var side := sidecar(name)
-		var release := {"attack": -1.0, "cast": -1.0}
+		var clip_release := {}
 		var clip_names := {}
 		for c in side.get("clips", []):
 			clip_names[c.get("name", "")] = true
-			if c.get("release") != null and release.has(c.get("name", "")):
-				release[c["name"]] = float(c["release"])
+			if c.get("release") != null:
+				clip_release[c["name"]] = float(c["release"])
 		var structure := name.begins_with("tower") or name.begins_with("core")
+		var boss := name.begins_with("boss_")
+		var wild := name.begins_with("neutral_")
 		var k := 1.0
 		if not structure:
 			var h := maxf(float(side.get("height", 2.0)), 0.5)
 			var hero := name.begins_with("hero")
-			k = minf(FORGE_HERO_BOOST if hero else FORGE_CREEP_BOOST, (FORGE_HERO_CAP if hero else FORGE_CREEP_CAP) / h)
+			if boss:
+				k = FORGE_BOSS_BOOST
+			else:
+				var cap := FORGE_HERO_CAP if hero else (FORGE_NEUTRAL_CAP if wild else FORGE_CREEP_CAP)
+				k = minf(FORGE_HERO_BOOST if hero else FORGE_CREEP_BOOST, cap / h)
 			k /= CHARACTER_SCALE  # callers multiply characters by CHARACTER_SCALE
+		var clips := {"idle": "idle", "run": "run", "attack": "attack", "cast": "cast" if clip_names.has("cast") or clip_names.is_empty() else "attack",
+			"death": "death", "victory": "idle", "destroyed": "destroyed"}
+		if boss:
+			clips.merge(BOSS_CLIPS, true)
+		# release frames by state (attack, cast, and the boss's slam, shockwave and roar)
+		var release := {"attack": -1.0, "cast": -1.0}
+		for state_name in clips:
+			if clip_release.has(clips[state_name]):
+				release[state_name] = clip_release[clips[state_name]]
 		s = {"scene": forge, "scale": Vector3.ONE * k, "forge": true,
-			"clips": {"idle": "idle", "run": "run", "attack": "attack", "cast": "cast" if clip_names.has("cast") or clip_names.is_empty() else "attack",
-				"death": "death", "victory": "idle", "destroyed": "destroyed"},
-			"release": release, "height": float(side.get("height", 0.0)),
+			"clips": clips, "release": release, "height": float(side.get("height", 0.0)),
 			"props": [], "team": ["team"], "tint": Color.WHITE, "structure": structure}
+		var td = side.get("team_default")
+		if (wild or boss) and td is Array and td.size() >= 3:
+			# the creature's own team paint (the jungle's ochre, Tharvok's river teal)
+			s["wild_team"] = Color(float(td[0]), float(td[1]), float(td[2]))
 	else:
 		var p: Dictionary = PLACEHOLDERS.get(name, PLACEHOLDERS["creep_dawn_melee"])
 		var sc = p.get("scale", 1.0)

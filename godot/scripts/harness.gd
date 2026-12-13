@@ -325,16 +325,19 @@ func _combat_group(b: Battle, shot: Shot, i: int, anchor := Vector2.ZERO) -> Arr
 			if not attackers.is_empty():
 				return [i] + attackers
 		Shot.CAMP:
-			# a jungle creature fighting a Dawn hero (its target); early on a camp with two
-			# or more creatures still standing
+			# a jungle creature fighting a Dawn hero (its target); before 10:00 one of a
+			# medium, large or elder camp (not the small imps) with two or more creatures
+			# still standing
 			var t := int(b.cur[o + Defs.U_TGT])
 			if kind != Defs.K_NEUTRAL or t < 0 or t >= 10 or not _seen(b, t) or int(b.cur[t * Defs.U_STRIDE + Defs.U_TEAM]) != 0:
+				return []
+			if int(b.cur[o + Defs.U_HERO]) == 0 and b.bridge.time() < 600.0:
 				return []
 			var camp := []
 			for j in _visible_near(b, _pos(b, i), 400):
 				if int(b.cur[j * Defs.U_STRIDE + Defs.U_KIND]) == Defs.K_NEUTRAL:
 					camp.append(j)
-			if camp.size() >= 2 or b.bridge.time() > 420.0:
+			if camp.size() >= 2 or b.bridge.time() > 600.0:
 				return [i, t] + camp.filter(func(j): return j != i)
 		Shot.BOSS:
 			# Tharvok and the heroes in his fight (his target, and those striking him)
@@ -502,7 +505,7 @@ func _shoot() -> void:
 	_advance(b, maxi(0, int((100.0 - b.bridge.time()) * 30.0)))
 	await _combat_shot(b, Shot.BRIDGE, "10_midbridge", 0.85, 320.0, mid)
 	# the jungle: a Dawn hero fighting a camp, the creature in the inspect panel
-	await _combat_shot(b, Shot.CAMP, "12_camp_fight", 0.8, 720.0)
+	await _combat_shot(b, Shot.CAMP, "12_camp_fight", 0.72, 840.0)
 	# from here on, the first Tharvok fight Dawn sees is shot on the way (13_tharvok)
 	_boss_wanted = true
 	await _combat_shot(b, Shot.TOWER, "06_tower_dive", 0.95, 900.0)

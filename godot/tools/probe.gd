@@ -2209,11 +2209,26 @@ func _jungle() -> void:
 			SimBridge.neutral_names(), Defs.Cue.NEUTRAL_SKILL, Defs.Cue.PEARL_BREAK])
 	# every creature and the boss resolves to a model: never a grey box
 	var missing := []
+	var forged := []
 	for name in Defs.NEUTRAL_MODELS + [Defs.BOSS_MODEL]:
 		var sp := Models.spec(name)
 		if sp.is_empty() or not sp.has("scene"):
 			missing.append(name)
-	_check("jungle", missing.is_empty(), "models for every creature and Tharvok (forge or a recoloured creep body); missing %s" % [missing])
+		elif bool(sp.get("forge", false)):
+			forged.append(name)
+	# Tharvok's forge model: uncapped (4.6 m authored, about 7.4 m drawn, never the lane
+	# creeps' 2.3 m), his attack is his bite, his skills have clips of their own
+	var bs := Models.spec(Defs.BOSS_MODEL)
+	var boss_ok := true
+	var boss_note := "borrowed body"
+	if bool(bs.get("forge", false)):
+		var tall := float(bs["height"]) * (bs["scale"] as Vector3).y * Models.CHARACTER_SCALE
+		var cl: Dictionary = bs["clips"]
+		boss_ok = tall > 6.0 and cl["attack"] == "bite" and cl["shockwave"] == "shockwave" and cl["slam"] == "slam" \
+			and cl["roar"] == "roar" and cl["death"] == "death" and float(bs["release"].get("slam", -1.0)) > 0.0
+		boss_note = "Tharvok %.1f m, attack %s, cast %s, slam release %.2f s" % [tall, cl["attack"], cl["cast"], float(bs["release"].get("slam", -1.0))]
+	_check("jungle", missing.is_empty() and boss_ok,
+		"models for every creature and Tharvok; forge %s, the rest borrow a creep body; missing %s; %s" % [forged, missing, boss_note])
 	# the opening board: Tharvok in his pit, the jungle dictionary the HUD reads
 	var g := SimBridge.new()
 	g.new_match(8, false, 7)

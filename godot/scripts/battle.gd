@@ -896,7 +896,12 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 				var claimed := clampi(x, 0, 1)
 				hud.banner("Gloamwell Claimed", "%s carries its Favor" % Defs.TEAM_NAME[claimed], claimed)
 			Defs.Cue.NEUTRAL_SKILL:
-				# Tharvok's shockwave and a Stone Warden's slam shake the ground near the camera
+				# 0 a Stone Warden's slam, 1 a Shaman's mend (their cast clips), 2 Tharvok's
+				# shockwave, 3 his bash (his slam)
+				var nv := units.view(a)
+				if nv != null:
+					nv.skill(["cast", "cast", "shockwave", "slam"][clampi(x, 0, 3)])
+				# the shockwave and the slams shake the ground near the camera
 				if (x == 2 or x == 0) and pos.distance_to(rig.focus) < 1400.0:
 					rig.shake(0.3 if x == 2 else 0.12)
 			Defs.Cue.BOSS_SLAIN:
