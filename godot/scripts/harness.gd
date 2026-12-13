@@ -1082,8 +1082,17 @@ func _smoke() -> int:
 			7:
 				b.toggle_shop()
 				b.buy(frames / 40 % 6)
+				# the shop's own paths: pick an item on each tab, set it as the goal, quick-buy
+				var tab: Array = Hud.tab_items(frames / 40 % 3)
+				b.hud.pick_item(tab[frames / 120 % tab.size()])
+				b.toggle_goal(b.hud._shop_pick)
+				b.quick_buy()
 			9:
 				b.toggle_shop()
+			11:
+				b.use_slot(frames / 40 % 6, vp * 0.5 + Vector2(80, 0))
+			27:
+				b.courier(frames / 40 % 5 != 4)
 			13:
 				b.command(vp * 0.5 + Vector2(120, -40), false)
 			17:
