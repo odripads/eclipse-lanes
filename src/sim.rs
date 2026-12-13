@@ -9390,3 +9390,8 @@ mod tests {
         assert!(!g.use_pearl(), "none left");
     }
 }
+
+#[cfg(test)]
+mod regression_tests {
+    include!("regression_tests.rs");
+}
