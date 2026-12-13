@@ -295,14 +295,21 @@ mod tests {
         (d / (a.len() * 3) as f32).sqrt()
     }
 
-    /// Every hero has a sheet, and the cell `spell` draws for each slot is that slot's
-    /// painting: nearer its own record than any other slot's, and close to it.
+    /// Every painted hero (one with a fingerprint record) has a sheet, and the cell
+    /// `spell` draws for each slot is that slot's painting: nearer its own record than
+    /// any other slot's, and close to it. A hero with no painting yet has neither, and
+    /// keeps its procedural glyphs (icons.rs); the original ten are all painted.
     #[test]
     fn each_slot_draws_its_own_painting() {
         let fps = fingerprints();
         let mut worst = 0f32;
+        let mut cells = 0;
         for h in HEROES {
             let name = h.to_lowercase();
+            if !fps.iter().any(|f| f.0 == name) {
+                assert!(!SHEETS.iter().any(|s| s.0 == name), "{name} has a sheet but no fingerprint record");
+                continue;
+            }
             let sheet = SHEETS.iter().find(|s| s.0 == name).unwrap_or_else(|| panic!("no sheet for {name}"));
             let img = decode(sheet.1).expect("sheet decodes");
             assert!(img.width >= 256 && img.height >= 256, "{name} sheet is {}x{}", img.width, img.height);
@@ -317,9 +324,11 @@ mod tests {
                 }
                 assert!(own <= 8., "{name} slot {slot} is {own:.1} of 255 from its painting");
                 worst = worst.max(own);
+                cells += 1;
             }
         }
-        eprintln!("painted sheets: 40 cells, worst colour distance {worst:.1} of 255");
+        assert!(cells >= 40, "only {cells} painted cells");
+        eprintln!("painted sheets: {cells} cells, worst colour distance {worst:.1} of 255");
     }
 
     #[test]

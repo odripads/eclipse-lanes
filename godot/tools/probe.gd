@@ -52,11 +52,11 @@ extends SceneTree
 ##           creep body); a 12-minute bot match drawn through the real unit layer builds no
 ##           view outside its pools; the inspect panel names creatures and Tharvok; a right
 ##           click picks a ground item; hero_state() carries the Ember and the Pearls
-##   art     the painted key art: all 12 textures load (at once and on worker threads) at
+##   art     the painted key art: every texture (menu, loading, a splash per hero) loads (at once and on worker threads) at
 ##           1280x720, imported lossless; the menu keeps the 3D world off and frees the
 ##           splashes when a match starts; the loading screen holds and skips as stated
 ##           and has 15+ tips that fit on one line; every text drawn straight onto the art
-##           (title, hero select with each of the ten splashes, loading) clears a contrast
+##           (title, hero select with each hero's splash, loading) clears a contrast
 ##           floor against the painting and scrims under it
 ##   icons   every hero's painted ability sheet and the HUD chrome load; each (hero, slot)
 ##           draws the painting of its own quadrant (fingerprints from tools/slice_icons.gd);
@@ -296,6 +296,7 @@ func _aim_and_hidden_target() -> void:
 	g.set_autopilot(true)
 	var creep_cases := 0
 	var creep_bad := 0
+	var creep_hidden := 0
 	var worst := ""
 	var tie_cases := 0
 	var tie_bad := 0
@@ -323,6 +324,11 @@ func _aim_and_hidden_target() -> void:
 			var cp := Vector2(u[o + Defs.U_X], u[o + Defs.U_Y])
 			if me.distance_to(cp) > 690.0:
 				continue
+			# a creep in the fog can't be targeted (spell_target refuses it), so aiming at
+			# it rightly takes whatever visible unit is next: not a miss
+			if int(u[o + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0:
+				creep_hidden += 1
+				continue
 			# only the interesting aims: an enemy hero within 260 of the creep
 			var near_hero := 1e9
 			for h in range(5, 10):
@@ -337,7 +343,7 @@ func _aim_and_hidden_target() -> void:
 			if not ok:
 				creep_bad += 1
 				if worst == "":
-					worst = " (first miss at %s: picked %d, hero %.0f units off)" % [Defs.clock(g.time()), pick, near_hero]
+					worst = " (first miss at %s: picked %d, hero %.0f units off, creep flags %d)" % [Defs.clock(g.time()), pick, near_hero, int(u[o + Defs.U_FLAGS])]
 		# near tie: aim straight at an enemy hero with an enemy creep close by
 		for h in range(5, 10):
 			var q := h * st
@@ -361,7 +367,7 @@ func _aim_and_hidden_target() -> void:
 				tie_cases += 1
 				tie_bad += int(g.preview_target(0, hp.x, hp.y) != h)
 	_check("aim", creep_cases > 0 and creep_bad == 0,
-		"aim at the centre of a creep with an enemy hero within 260: %d of %d took the creep (or a hero under 50 units off)%s" % [creep_cases - creep_bad, creep_cases, worst])
+		"aim at the centre of a creep with an enemy hero within 260: %d of %d took the creep (or a hero under 50 units off; %d creeps in the fog skipped)%s" % [creep_cases - creep_bad, creep_cases, creep_hidden, worst])
 	_check("aim", tie_cases > 0 and tie_bad == 0,
 		"aim at an enemy hero with an enemy creep within 120: %d of %d took the hero" % [tie_cases - tie_bad, tie_cases])
 	_check("hidden", hidden_bad == 0,
@@ -715,7 +721,7 @@ func _aim_truth() -> void:
 	var dir := Vector2(1, -1).normalized()
 	var cases := {"point": [0, 0], "dash": [0, 0], "unit": [0, 0], "cancel": [0, 0]}
 	var fails_by := {"point": [], "dash": [], "unit": [], "cancel": []}
-	for h in 10:
+	for h in SimBridge.playable_heroes():
 		for slot in 4:
 			var ab: Dictionary = SimBridge.ability(h, slot)
 			var kind: String = ab["aim"]
@@ -1329,7 +1335,7 @@ func _tooltips() -> void:
 		for k in shop.size():
 			for sell in [false, true]:
 				_tooltip_bounds(Hud.item_tooltip(shop[k], k, sell, vp), vp, shop[k][0], bad)
-		for h in 10:
+		for h in SimBridge.playable_heroes():
 			var g := SimBridge.new()
 			g.new_match(h, false, 7)
 			if cdr > 0:
@@ -1346,7 +1352,7 @@ func _tooltips() -> void:
 					_tooltip_bounds(Hud.spell_tooltip(n, slot, vp, h), vp, "%s rank %d %d%%" % [n.name, n.rank, cdr], bad)
 				checked += 1
 	var real_fonts := Ui.body() != ThemeDB.fallback_font and (Ui.display() as FontVariation).base_font != ThemeDB.fallback_font
-	_check("tooltips", real_fonts and shop.size() == 15 and checked == 80 and bad.is_empty(),
+	_check("tooltips", real_fonts and shop.size() == 15 and checked == 8 * SimBridge.playable_heroes() and bad.is_empty(),
 		"%d items (sale on/off), %d spells (all ranks) at 0%% and 40%% CDR, game fonts %s, %d layout errors %s" % [
 			shop.size(), checked / 2, real_fonts, bad.size(), "; ".join(bad.slice(0, 5))])
 
@@ -1379,9 +1385,24 @@ static func _rms(a: PackedFloat32Array, hexes: Array) -> float:
 
 func _icons() -> void:
 	Icons.load_all()
-	# every hero's painted sheet (and its greyed copy) loads at 256 px
+	# every painted hero's sheet (and its greyed copy) loads at 256 px; the painted set is
+	# fingerprints.json (slice_icons.gd writes both). A hero with no painting yet keeps its
+	# procedural glyphs (assets/icons/README.md): it must have no stray sheet and a glyph
+	# for every slot, and the detail line names it so the missing art stays visible.
+	var prints: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(Icons.DIR + "spells/fingerprints.json"))
 	var missing := PackedStringArray()
+	var glyphs_only := PackedStringArray()
 	for h in Defs.HEROES.size():
+		if prints and not prints.has(Defs.HEROES[h].to_lower()):
+			var glyphs: Array = Defs.SPELL_GLYPHS[h] if h < Defs.SPELL_GLYPHS.size() else []
+			var drawn := glyphs.size() == 4
+			for g in glyphs:
+				drawn = drawn and String(g) != ""
+			if Icons.spell_sheet(h) != null or not drawn:
+				missing.append(Defs.HEROES[h])
+			else:
+				glyphs_only.append(Defs.HEROES[h])
+			continue
 		var tex := Icons.spell_sheet(h)
 		if tex == null or Icons.spell_sheet(h, true) == null or tex.get_width() != 256 or tex.get_height() != 256:
 			missing.append(Defs.HEROES[h])
@@ -1390,16 +1411,21 @@ func _icons() -> void:
 		if Icons.ui(n) == null:
 			chrome.append(n)
 	var sweep := Icons.ui("sweep")
-	_check("icons", missing.is_empty() and chrome.is_empty() and sweep != null and sweep.get_width() == 1024,
-		"painted sheets for %s; missing sheets %s, missing chrome %s" % [", ".join(Icons.painted_heroes()), missing, chrome])
-	# each (hero, slot) draws its own quadrant: the region the HUD samples (spell_region)
-	# matches that slot's source painting, and no other slot of the hero comes closer
-	var prints: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(Icons.DIR + "spells/fingerprints.json"))
+	var painted := Icons.painted_heroes()
+	_check("icons", missing.is_empty() and chrome.is_empty() and sweep != null and sweep.get_width() == 1024 \
+			and prints != null and painted.size() >= 10,
+		"painted sheets for %s; procedural glyphs (no painting yet) for %s; missing sheets %s, missing chrome %s" % [
+			", ".join(painted), glyphs_only, missing, chrome])
+	# each painted (hero, slot) draws its own quadrant: the region the HUD samples
+	# (spell_region) matches that slot's source painting, and no other slot of the hero
+	# comes closer
 	var wrong := PackedStringArray()
 	var worst := 0.0
 	var pairs := 0
 	for h in Defs.HEROES.size():
 		var name := Defs.HEROES[h].to_lower()
+		if prints and not prints.has(name):
+			continue
 		var img := Image.load_from_file(Icons.DIR + "spells/%s.png" % name)
 		var fp: Array = prints.get(name, []) if prints else []
 		if img == null or fp.size() != 4:
@@ -1420,7 +1446,7 @@ func _icons() -> void:
 			pairs += 1
 			if best != slot or own > 8.0:
 				wrong.append("%s %s: nearest painting is %s (own %.1f)" % [name, Hud.SLOT_NAMES[slot], Hud.SLOT_NAMES[best], own])
-	_check("icons", wrong.is_empty() and pairs == 4 * Defs.HEROES.size(),
+	_check("icons", wrong.is_empty() and pairs == 4 * (Defs.HEROES.size() - glyphs_only.size()),
 		"%d (hero, slot) pairs draw their own quadrant: worst colour distance to its source %.1f of 255%s" % [
 			pairs, worst, "" if wrong.is_empty() else ": " + "; ".join(wrong.slice(0, 6))])
 	# item tiers follow the recipes: components basic, recipe outputs upgraded, actives active
@@ -1542,7 +1568,8 @@ func _numbers() -> void:
 	var casts_checked := 0
 	var ap_seen := 0.0
 	var cdr_seen := 0.0
-	for h in 10:
+	var casts_wanted := 0
+	for h in SimBridge.playable_heroes():
 		var g := SimBridge.new()
 		g.new_match(h, false, 7)
 		g.test_quiet()
@@ -1578,10 +1605,15 @@ func _numbers() -> void:
 					if shown[k][0] != r[0] or shown[k][1] != now or shown[k][2] != nxt:
 						bad.append("%s rank %d %s: shows %s -> %s, sim %s -> %s" % [name, rank, r[0], shown[k][1], shown[k][2], now, nxt])
 			# the cooldown a cast leaves is the one the tooltip states
+			var aim_kind: String = SimBridge.ability(h, slot)["aim"]
+			if aim_kind == "passive":
+				continue
+			casts_wanted += 1
 			_open_start(g, slot)
 			var me: Vector2 = g.aim_plan(slot, 0, 0)["from"]
 			var at := me + Vector2(1, -1).normalized() * 260.0
-			g.test_place(5, at.x, at.y)
+			# an ally spell goes on the allied hero standing there
+			g.test_place(1 if aim_kind == "ally" else 5, at.x, at.y)
 			g.test_ready(slot, SimBridge.max_rank(slot))
 			var want_cd := float(g.ability_numbers(slot)["cooldown"])
 			g.cast(slot, at.x, at.y)
@@ -1595,8 +1627,8 @@ func _numbers() -> void:
 			casts_checked += 1
 			if seen < want_cd - dt - 0.002 or seen > want_cd + 0.002:
 				bad.append("%s: tooltip cooldown %.2f, the cast left %.2f" % [name, want_cd, seen])
-			g.test_place(5, 4300, 500)
-	_check("numbers", bad.is_empty() and rows_checked > 300 and casts_checked == 40,
+			g.test_place(1 if aim_kind == "ally" else 5, 4300, 500)
+	_check("numbers", bad.is_empty() and rows_checked > 300 and casts_checked == casts_wanted and casts_wanted >= 40,
 		"%d tooltip numbers at every rank (with %d AP and %d%% cooldown reduction) and %d cast cooldowns match the sim%s" % [
 			rows_checked, roundi(ap_seen), roundi(cdr_seen * 100.0), casts_checked, "" if bad.is_empty() else ": " + "; ".join(bad.slice(0, 6))])
 	# the console's DMG: Grimjaw's Red Tempest adds its bonus damage
@@ -2253,8 +2285,8 @@ func _art() -> void:
 			mode = int(cfg.get_value("params", "compress/mode", -1))
 		if t == null or t.get_size() != Vector2(1280, 720) or mode != 0:
 			bad.append("%s (%s, compress mode %d)" % [n, "missing" if t == null else str(t.get_size()), mode])
-	_check("art", bad.is_empty(), "12 textures load at 1280x720 with compress mode 0 (lossless): %s" % [
-		"all of %s" % ", ".join(Art.names()) if bad.is_empty() else ", ".join(bad)])
+	_check("art", bad.is_empty(), "%d textures load at 1280x720 with compress mode 0 (lossless): %s" % [
+		Art.names().size(), "all of %s" % ", ".join(Art.names()) if bad.is_empty() else ", ".join(bad)])
 	# and on ResourceLoader's worker threads, as the menu asks for them
 	Art.clear()
 	var t0 := Time.get_ticks_msec()
@@ -2265,15 +2297,15 @@ func _art() -> void:
 		waiting = waiting.filter(func(n): return Art.peek(n) == null)
 		await process_frame
 	var sized := Array(Art.names()).filter(func(n): return Art.peek(n) != null and Art.peek(n).get_size() == Vector2(1280, 720))
-	_check("art", waiting.is_empty() and sized.size() == 12,
-		"threaded loads: %d of 12 ready at 1280x720 after %d ms (still loading: %s)" % [
-			sized.size(), Time.get_ticks_msec() - t0, waiting])
+	_check("art", waiting.is_empty() and sized.size() == Art.names().size(),
+		"threaded loads: %d of %d ready at 1280x720 after %d ms (still loading: %s)" % [
+			sized.size(), Art.names().size(), Time.get_ticks_msec() - t0, waiting])
 	# the menu: 3D off behind the art, the splashes freed when a match starts, back after
 	Art.clear()
 	var menu := Menu.new()
 	root.add_child(menu)
 	menu.setup(null, null)
-	var splashes := range(10).map(func(h): return Art.splash(h))
+	var splashes := range(Defs.HEROES.size()).map(func(h): return Art.splash(h))
 	var held_menu := Array(Art.held())
 	var off_3d := root.disable_3d
 	menu.activate(false)
@@ -2347,7 +2379,7 @@ func _art() -> void:
 			["title", Art.MENU, m2.said.duplicate(), Menu.title_scrims(vp), [Vector2(0.2, 0.35), Vector2(0.8, 0.65)], [1.01, 1.03]],
 			["loading", Art.LOADING, l2.said.duplicate(), LoadingScreen.scrims(vp), [Vector2(0.5, 0.4)], [1.0, 1.02]]]
 		m2.show_select()
-		for h in 10:
+		for h in Defs.HEROES.size():
 			m2._select(h)
 			await process_frame
 			await process_frame

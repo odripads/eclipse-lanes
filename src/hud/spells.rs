@@ -14,6 +14,26 @@ pub(super) const STONE_C: Color = color_u8!(178, 142, 104, 255);
 pub(super) const FROST_C: Color = color_u8!(176, 228, 255, 255);
 pub(super) const SOUL_C: Color = color_u8!(112, 236, 204, 255);
 pub(super) const SMOKE_C: Color = color_u8!(96, 84, 120, 255);
+/// Yselle's glass (as `GLASS_C` in the Godot client's defs.gd).
+pub(super) const GLASS_C: Color = color_u8!(255, 168, 210, 255);
+
+/// A pane of Yselle's glass along `a`–`b`: tinted fill, leaded edges, a glint.
+fn glass_pane(a: Vec2, b: Vec2, time: f32, fade: f32) {
+    let rise = vec2(0., -46.);
+    let d = b - a;
+    draw_triangle(a, b, b + rise, GLASS_C.with_alpha(0.28 * fade));
+    draw_triangle(a, b + rise, a + rise, GLASS_C.with_alpha(0.28 * fade));
+    line(a, b, 3., GLASS_C.with_alpha(0.85 * fade));
+    line(a + rise, b + rise, 2., LIGHT.with_alpha(0.6 * fade));
+    let n = (d.length() / 60.).ceil().max(1.) as usize;
+    for k in 0..=n {
+        let q = a + d * (k as f32 / n as f32);
+        line(q, q + rise, 2., Color::from_rgba(70, 52, 64, (200. * fade) as u8));
+    }
+    let f = (time * 0.6 + a.x * 0.001).fract();
+    let q = a.lerp(b, f) + rise * 0.5;
+    draw_circle(q.x, q.y, 4., LIGHT.with_alpha(0.8 * fade));
+}
 
 /// Stable pseudo-random number in 0..1 for decoration `k`.
 pub(super) fn noise(k: usize) -> f32 {
@@ -280,6 +300,28 @@ pub fn spell_fx(e: &Fx, time: f32) {
                 LIGHT.with_alpha(0.5 * fade),
             );
         }
+        24 if e.from.distance(to) > 1. => {
+            // glass rising along a wall
+            let rise = vec2(0., -46. * t.sqrt());
+            line(e.from, to, 4., GLASS_C.with_alpha(fade));
+            line(e.from + rise, to + rise, 3., LIGHT.with_alpha(fade));
+            for k in 0..8 {
+                let q = e.from.lerp(to, (k as f32 + noise(k)) / 8.) + rise;
+                draw_circle(q.x, q.y - 10. * t, 4. * fade + 1., GLASS_C.with_alpha(fade));
+            }
+        }
+        24 => {
+            // glass shards bursting outward
+            let rr = r * (0.4 + 0.6 * t.sqrt());
+            draw_circle(to.x, to.y, rr, GLASS_C.with_alpha(0.14 * fade));
+            draw_circle_lines(to.x, to.y, rr, 3., GLASS_C.with_alpha(fade));
+            for k in 0..10 {
+                let a = k as f32 * 0.628 + noise(k);
+                let p = to + Vec2::from_angle(a) * rr * (0.6 + 0.4 * noise(k + 5));
+                let d = Vec2::from_angle(a) * 9.;
+                draw_triangle(p + d, p + d.perp() * 0.4, p - d.perp() * 0.4, GLASS_C.with_alpha(fade));
+            }
+        }
         _ => {
             draw_circle_lines(
                 to.x,
@@ -357,6 +399,17 @@ impl Match {
                         }
                     }
                 }
+                20 if g.hero_of(z.src) == Some(12) => {
+                    // Refraction: a prism field that slows and lays enemies open
+                    draw_circle(p.x, p.y, z.r, GLASS_C.with_alpha(0.1 * fade));
+                    arc(p, z.r, time * 0.5, std::f32::consts::TAU, 3., GLASS_C.with_alpha(0.6 * fade));
+                    for k in 0..6 {
+                        let a = time * 0.4 + k as f32 * 1.047;
+                        let q = p + Vec2::from_angle(a) * z.r * 0.6 - vec2(0., 30.);
+                        draw_poly_lines(q.x, q.y, 3, 12., a.to_degrees(), 2., LIGHT.with_alpha(0.7 * fade));
+                    }
+                }
+                24 => glass_pane(z.pos, z.to, time, fade),
                 20 => {
                     draw_circle(p.x, p.y, z.r, FROST_C.with_alpha(0.13 * fade));
                     draw_circle_lines(p.x, p.y, z.r, 3., FROST_C.with_alpha(0.6 * fade));
@@ -575,6 +628,18 @@ impl Match {
                 3.,
                 BLOOD_C.with_alpha(0.7),
             );
+        }
+        if ex.frail > 0. {
+            // Refraction: glass shards circling a body that takes more damage
+            for k in 0..3 {
+                let a = g.time * 2. + k as f32 * 2.094;
+                let q = head + vec2(0., 12.) + Vec2::from_angle(a) * vec2(24., 7.);
+                draw_poly_lines(q.x, q.y, 3, 6., a.to_degrees(), 2., GLASS_C);
+            }
+        }
+        if ex.cleave > 0. {
+            // Unbound Edge: a sweeping ember arc around the cleaving glaive
+            arc(v.pos - vec2(0., 40.), 36., g.time * 6., 2.2, 3., EMBER_C.with_alpha(0.8));
         }
         if ex.venom > 0. {
             let f = (g.time * 2.).fract();

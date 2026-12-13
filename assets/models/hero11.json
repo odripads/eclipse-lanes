@@ -1,0 +1,16 @@
+{
+  "name": "hero11",
+  "clips": [
+    {"name": "idle", "duration": 1.5, "loop": true, "release": null, "sprite_frames": 12, "sprite_fps": 8},
+    {"name": "run", "duration": 0.8, "loop": true, "release": null, "sprite_frames": 12, "sprite_fps": 15},
+    {"name": "attack", "duration": 0.75, "loop": false, "release": 0.375, "sprite_frames": 13, "sprite_fps": 16},
+    {"name": "cast", "duration": 0.9375, "loop": false, "release": 0.5, "sprite_frames": 16, "sprite_fps": 16},
+    {"name": "death", "duration": 1, "loop": false, "release": null, "sprite_frames": 14, "sprite_fps": 13}
+  ],
+  "height": 2.08,
+  "scale": 1.149033,
+  "triangles": 4286,
+  "bones": 23,
+  "materials": ["body", "team"],
+  "team_default": [0.1843137, 0.3333333, 0.7215686]
+}

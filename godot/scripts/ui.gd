@@ -515,6 +515,49 @@ static func glyph(ci: CanvasItem, kind: String, c: Vector2, s: float, g: Color, 
 			for k in 3:
 				ci.draw_circle(P.call(0.2 + k * 0.12, -0.2 + k * 0.25), s * 0.07, g)
 			ci.draw_circle(P.call(-0.55, 0.05), s * 0.12, g)
+		"feather":
+			# Razor Feathers: one quill slanting up with a leaf-shaped vane
+			var fa: Vector2 = P.call(-0.42, 0.42)
+			var fb: Vector2 = P.call(0.55, -0.55)
+			var fn := (fb - fa).normalized().orthogonal()
+			var vane := PackedVector2Array()
+			for k in 9:
+				var t := k / 8.0
+				vane.append(fa.lerp(fb, t) + fn * s * 0.26 * sin(PI * t) * (1.0 - 0.3 * t))
+			for k in range(7, 0, -1):
+				var t := k / 8.0
+				vane.append(fa.lerp(fb, t) - fn * s * 0.2 * sin(PI * t))
+			ci.draw_colored_polygon(vane, soft)
+			ci.draw_line(P.call(-0.62, 0.62), fb, g, 3.0, true)
+			for k in 3:
+				var q := fa.lerp(fb, 0.3 + k * 0.2)
+				ci.draw_line(q, q + fn * s * 0.2 - (fb - fa).normalized() * s * 0.08, g, 2.0, true)
+		"wall":
+			# Glass Wall: three leaded panes standing on a line
+			for k in 3:
+				var pane := Rect2(P.call(-0.62 + k * 0.42, -0.5), Vector2(0.38, 0.95) * s)
+				ci.draw_rect(pane, soft)
+				ci.draw_rect(pane, g, false, 2.0)
+			ci.draw_line(P.call(-0.7, 0.47), P.call(0.7, 0.47), g, 3.0, true)
+		"prism":
+			# Refraction: one beam in, three out of a prism
+			var tri := PackedVector2Array([P.call(-0.05, -0.5), P.call(0.38, 0.35), P.call(-0.48, 0.35)])
+			ci.draw_line(P.call(-0.75, -0.05), P.call(-0.25, -0.02), g, 3.0, true)
+			for k in 3:
+				ci.draw_line(P.call(0.12, 0.0), P.call(0.72, -0.25 + k * 0.27), g if k == 1 else soft, 2.5, true)
+			ci.draw_colored_polygon(tri, soft)
+			tri.append(tri[0])
+			ci.draw_polyline(tri, g, 2.5, true)
+		"bell":
+			# Choir of Bells: a bell with its clapper and two rings of sound
+			var bell := PackedVector2Array([P.call(-0.1, -0.5), P.call(0.1, -0.5), P.call(0.24, -0.32), P.call(0.28, 0.08),
+				P.call(0.46, 0.3), P.call(-0.46, 0.3), P.call(-0.28, 0.08), P.call(-0.24, -0.32)])
+			ci.draw_colored_polygon(bell, soft)
+			bell.append(bell[0])
+			ci.draw_polyline(bell, g, 2.5, true)
+			ci.draw_circle(P.call(0, 0.42), s * 0.1, g)
+			ci.draw_arc(P.call(0, -0.05), s * 0.68, -PI * 0.28, PI * 0.12, 10, g, 2.5, true)
+			ci.draw_arc(P.call(0, -0.05), s * 0.68, PI * 0.88, PI * 1.28, 10, g, 2.5, true)
 		"stun":
 			# three stars wheeling over a dazed brow
 			ci.draw_arc(P.call(0, 0.62), s * 0.55, PI * 1.12, PI * 1.88, 20, soft, 3.0, true)

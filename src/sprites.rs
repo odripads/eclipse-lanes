@@ -259,8 +259,9 @@ pub fn wild(kind: Kind) -> Option<(f32, Color)> {
     }
 }
 
-const HERO_ATLAS: [&str; 10] = [
-    "hero0", "hero1", "hero2", "hero3", "hero4", "hero5", "hero6", "hero7", "hero8", "hero9"
+const HERO_ATLAS: [&str; 14] = [
+    "hero0", "hero1", "hero2", "hero3", "hero4", "hero5", "hero6", "hero7", "hero8", "hero9",
+    "hero10", "hero11", "hero12", "hero13",
 ];
 
 /// Sprite scale and height above the ground anchor, measured on the standing
@@ -270,7 +271,7 @@ pub fn size(kind: Kind, summon: bool) -> (f32, f32) {
     match kind {
         Kind::Hero(h) => {
             let scale = match h { 3 => 1.15, 7 => 1.26, 9 => 1.74, _ => 1.48 };
-            (scale, [67.,65.,71.,91.,60.,71.,69.,72.,62.,47.][h] * scale)
+            (scale, [67.,65.,71.,91.,60.,71.,69.,72.,62.,47.,66.,69.,71.,66.][h] * scale)
         }
         Kind::Tower => (0.80, 182.),
         Kind::Core => (0.74, 158.),
@@ -297,10 +298,11 @@ fn atlas_name(u: &Unit, summon: bool) -> &'static str {
 }
 
 /// Where each hero's face sits in its atlas (the facing frame): centre x, top, edge.
-const FACE: [(f32, f32, f32); 10] = [
+const FACE: [(f32, f32, f32); 14] = [
     (94.,46.,52.), (96.,43.,56.), (96.,53.,54.), (96.,62.,66.),
     (93.,61.,48.), (96.,48.,57.), (95.,62.,59.), (92.,72.,53.),
-    (96.,68.,53.), (96.,59.,56.),
+    (96.,68.,53.), (96.,59.,56.), (96.,80.,50.), (96.,74.,48.),
+    (96.,70.,56.), (96.,78.,50.),
 ];
 
 /// Use an actual facing camera crop of each hero, including in the tiny roster.
@@ -493,10 +495,18 @@ pub fn unit(g:&Game, i:usize, time: f32, cast_at: Option<f32>, look: Look) -> bo
                 (2.5 - t).clamp(0., 1.)
             }
         });
+        // Skyfall: the body arcs up and over while its shadow glides to the landing
+        let aloft = g.inner.ex[i].aloft;
+        let lift = if aloft > 0. {
+            (std::f32::consts::PI * (1. - aloft / eclipse_lanes::sim::SKYFALL_TIME)).sin() * 220.
+        } else {
+            0.
+        };
+        let at = u.pos - vec2(0., lift);
         let wash = wild(u.kind).map_or(WHITE, |w| w.1);
         let draw = |tint: Color| {
             let tint = Color::new(tint.r * wash.r, tint.g * wash.g, tint.b * wash.b, tint.a);
-            a.draw(frame, direction8(u.facing), u.pos, vs, tint)
+            a.draw(frame, direction8(u.facing), at, vs, tint)
         };
         let rim = rim.filter(|_| dead.is_none());
         let flash = if dead.is_none() { look.flash } else { 0. };

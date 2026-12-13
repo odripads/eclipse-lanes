@@ -1,6 +1,6 @@
 class_name Art
 ## The painted key art (../assets/art, copied into assets/game/art by build.sh): the menu
-## backdrop, the loading screen and the ten hero splashes, 1280x720 JPEGs imported
+## backdrop, the loading screen and a splash per hero, 1280x720 JPEGs imported
 ## lossless (never VRAM-compressed). Each one loads once, on ResourceLoader's worker
 ## threads, and stays cached until released: the menu releases the splashes when a
 ## match starts. Nothing here touches the disk on the match's hot path.
@@ -23,7 +23,7 @@ static func path(name: String) -> String:
 static func splash(h: int) -> String:
 	return Defs.HEROES[posmod(h, Defs.HEROES.size())].to_lower()
 
-## All twelve: menu, loading, then the ten splashes.
+## Every piece: menu, loading, then each hero's splash.
 static func names() -> PackedStringArray:
 	var out := PackedStringArray([MENU, LOADING])
 	for h in Defs.HEROES.size():

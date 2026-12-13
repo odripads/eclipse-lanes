@@ -24,6 +24,11 @@ pub enum Aim {
     Unit,
     /// Goes off at once around (or on) the caster; `radius` 0 for a buff.
     SelfCast,
+    /// Cast on the allied hero nearest the aim point (see `sim::is_ally_target`).
+    /// Beyond `range` the caster walks first.
+    Ally,
+    /// Never cast: learned ranks strengthen an always-on effect (`sim::is_passive`).
+    Passive,
 }
 
 /// What a value measures, for formatting.
@@ -91,6 +96,15 @@ pub enum Probe {
     Knock,
     /// How far the caster travels.
     Reach,
+    /// Extra damage an enemy takes from everything (Refraction), as a fraction.
+    Amp,
+    /// Cleave: seconds, and the share of each attack that cleaves.
+    CleaveTime,
+    Cleave,
+    /// Seconds before an ally is lifted to the caster (Beckon).
+    Lift,
+    /// Whetted Edge: attack damage per notch.
+    Edge,
 }
 
 impl Probe {
@@ -172,6 +186,16 @@ const fn ab(aim: Aim, range: f32, radius: f32, stats: &'static [Stat]) -> Abilit
     }
 }
 
+const fn passive(stats: &'static [Stat]) -> Ability {
+    Ability {
+        aim: Aim::Passive,
+        range: 0.,
+        reach: [0.; 4],
+        radius: 0.,
+        stats,
+    }
+}
+
 const fn dash(reach: [f32; 4], radius: f32, stats: &'static [Stat]) -> Ability {
     Ability {
         aim: Aim::Dash,
@@ -183,7 +207,7 @@ const fn dash(reach: [f32; 4], radius: f32, stats: &'static [Stat]) -> Ability {
 }
 
 /// Every hero's four abilities (see `sim::SPELLS` for names and descriptions).
-pub const ABILITIES: [[Ability; 4]; 10] = [
+pub const ABILITIES: [[Ability; 4]; 14] = [
     // ---- Veyra
     [
         ab(Aim::Line, 900., 60., &[sc("Damage", Hit, [110., 170., 230., 290.], 0.9, 0.5)]),
@@ -539,6 +563,133 @@ pub const ABILITIES: [[Ability; 4]; 10] = [
             ],
         ),
     ],
+    // ---- Kessa
+    [
+        ab(
+            Aim::Line,
+            800.,
+            55.,
+            &[
+                sc("Damage", Hit, [80., 125., 170., 215.], 0.7, 0.),
+                st("Slow", Slow, Percent, [0.25; 4]),
+                st("Slow duration", SlowTime, Seconds, [2.; 4]),
+            ],
+        ),
+        dash(
+            [450., 500., 550., 600.],
+            175.,
+            &[
+                sc("Damage", Hit, [70., 110., 150., 190.], 0.5, 0.5),
+                st("Distance", Reach, Distance, [450., 500., 550., 600.]),
+            ],
+        ),
+        ab(
+            Aim::SelfCast,
+            0.,
+            325.,
+            &[st("Silence", Silence, Seconds, [1., 1.25, 1.5, 1.75])],
+        ),
+        ab(
+            Aim::Point,
+            1600.,
+            260.,
+            &[
+                sc("Damage", Hit, [180., 270., 360., 360.], 1., 0.),
+                st("Stun", Stun, Seconds, [1., 1.25, 1.5, 1.5]),
+                st("Flight", Delay, Seconds, [1.; 4]),
+            ],
+        ),
+    ],
+    // ---- Haldor
+    [
+        ab(Aim::Cone, 325., 0., &[sc("Damage", Hit, [60., 95., 130., 165.], 0.4, 0.7)]),
+        dash(
+            [300., 350., 400., 450.],
+            40.,
+            &[st("Distance", Reach, Distance, [300., 350., 400., 450.])],
+        ),
+        passive(&[st("Attack damage per notch", Edge, Flat, [0.7, 0.95, 1.2, 1.4])]),
+        ab(
+            Aim::SelfCast,
+            0.,
+            0.,
+            &[
+                st("Duration", CleaveTime, Seconds, [8.; 4]),
+                st("Cleave", Cleave, Percent, [0.5, 0.65, 0.8, 0.8]),
+                st("Attack speed", HasteAttack, Percent, [0.4; 4]),
+            ],
+        ),
+    ],
+    // ---- Yselle
+    [
+        ab(
+            Aim::Point,
+            800.,
+            175.,
+            &[
+                sc("Damage", Hit, [90., 140., 190., 240.], 0.8, 0.),
+                st("Root", Root, Seconds, [1., 1.2, 1.4, 1.6]),
+                st("Delay", Delay, Seconds, [0.5; 4]),
+            ],
+        ),
+        ab(
+            Aim::Point,
+            800.,
+            0.,
+            &[st("Duration", ZoneTime, Seconds, [3., 3.5, 4., 4.5])],
+        ),
+        ab(
+            Aim::Point,
+            750.,
+            275.,
+            &[
+                st("Slow", ZoneSlow, Percent, [0.25; 4]),
+                st("Damage taken", Amp, Percent, [0.1, 0.14, 0.18, 0.22]),
+                st("Duration", ZoneTime, Seconds, [4.; 4]),
+            ],
+        ),
+        ab(
+            Aim::Point,
+            800.,
+            330.,
+            &[
+                sc("Damage", Hit, [150., 250., 350., 350.], 1., 0.),
+                st("Duration", ZoneTime, Seconds, [2.5, 3., 3.5, 3.5]),
+            ],
+        ),
+    ],
+    // ---- Wenna
+    [
+        ab(
+            Aim::Line,
+            700.,
+            70.,
+            &[
+                sc("Damage", Hit, [80., 125., 170., 215.], 0.8, 0.),
+                st("Shove", Knock, Distance, [140.; 4]),
+                st("Daze", Stun, Seconds, [0.5, 0.6, 0.7, 0.8]),
+            ],
+        ),
+        ab(
+            Aim::Ally,
+            750.,
+            40.,
+            &[
+                sc("Shield", Shield, [130., 200., 270., 340.], 1., 0.),
+                st("Duration", ShieldTime, Seconds, [4.; 4]),
+            ],
+        ),
+        ab(Aim::Ally, 1100., 40., &[st("Delay", Lift, Seconds, [0.5; 4])]),
+        ab(
+            Aim::SelfCast,
+            0.,
+            700.,
+            &[
+                sc("Shield", Shield, [220., 340., 460., 460.], 1.5, 0.),
+                st("Duration", ShieldTime, Seconds, [5.; 4]),
+            ],
+        ),
+    ],
 ];
 
 /// Hero `h`'s ability `slot` (clamped into the table).
@@ -607,7 +758,15 @@ pub fn docs_spell_table() -> String {
                 Aim::Point => "point",
                 Aim::Dash => "dash",
                 Aim::Unit => "unit",
+                Aim::Ally => "ally",
                 Aim::SelfCast => "self",
+                Aim::Passive => "passive",
+            };
+            // a passive is never cast: no mana, no cooldown
+            let (mana, cd) = if a.aim == Aim::Passive {
+                ("–".to_string(), "–".to_string())
+            } else {
+                (num(mana), format!("{} s", num(cd)))
             };
             let range = if a.aim == Aim::Dash {
                 let r: Vec<String> = a.reach[..ranks].iter().map(|&v| num(v)).collect();
@@ -620,11 +779,9 @@ pub fn docs_spell_table() -> String {
             let radius = if a.radius > 0. { num(a.radius) } else { "–".into() };
             let values: Vec<String> = a.stats.iter().map(|s| s.docs_text(ranks)).collect();
             out += &format!(
-                "| {} | {} | {name} | {} | {} s | {aim} | {range} | {radius} | {} |\n",
+                "| {} | {} | {name} | {mana} | {cd} | {aim} | {range} | {radius} | {} |\n",
                 crate::contract::HEROES[h],
                 ["Q", "W", "E", "R"][slot],
-                num(mana),
-                num(cd),
                 values.join("; "),
             );
         }
@@ -642,18 +799,22 @@ mod tests {
     /// spells (`sim::is_mobility`).
     #[test]
     fn aim_and_ranges_match_the_sim() {
-        for h in 0..10 {
+        assert_eq!(ABILITIES.len(), sim::SPELLS.len());
+        for h in 0..ABILITIES.len() {
             for s in 0..4 {
                 let a = ability(h, s);
                 let what = format!("{} ({h}, {s})", sim::SPELLS[h][s].0);
                 assert_eq!(a.aim == Aim::Unit, sim::is_unit_target(h, s), "{what}: unit target");
+                assert_eq!(a.aim == Aim::Ally, sim::is_ally_target(h, s), "{what}: ally target");
+                assert_eq!(a.aim == Aim::Passive, sim::is_passive(h, s), "{what}: passive");
                 match a.aim {
-                    Aim::Point | Aim::Unit => {
+                    Aim::Point | Aim::Unit | Aim::Ally => {
                         assert_eq!(sim::cast_range(h, s), Some(a.range), "{what}: cast range")
                     }
                     _ => assert_eq!(sim::cast_range(h, s), None, "{what}: has no cast range"),
                 }
-                let moves = a.aim == Aim::Dash || matches!((h, s), (4, 0) | (4, 3));
+                // Shadow Step and Nightbound blink onto their victim, Skyfall glides
+                let moves = a.aim == Aim::Dash || matches!((h, s), (4, 0) | (4, 3) | (10, 3));
                 assert_eq!(moves, sim::is_mobility(h, s), "{what}: moves the caster");
                 assert_eq!(a.reach != [0.; 4], a.aim == Aim::Dash, "{what}: dash reach");
             }
@@ -669,6 +830,8 @@ mod tests {
     /// The enemy every ability is cast at: hero row 5, made a Veyra (her frame takes
     /// damage unscaled) with health to spare, no attack and no thoughts of its own.
     const DUMMY: usize = 5;
+    /// The ally an ally-target ability is cast on (hero row 1, on the caster's side).
+    const ALLY: usize = 1;
 
     /// Open ground for the trials: walkable 900 units along `dir` (and beside that line),
     /// clear of towers and cores (their shots are zeroed anyway).
@@ -728,6 +891,12 @@ mod tests {
         dot: f32,
         summon: Option<(f32, f32)>,
         summon_life: f32,
+        /// Refraction: the most extra damage the dummy was set to take.
+        amp: f32,
+        /// Cleave seconds and share on the caster.
+        cleave: (f32, f32),
+        /// Seconds from the cast until the ally was lifted (Beckon).
+        lift: Option<f32>,
     }
 
     /// Cast hero `h`'s ability `slot` at `rank` in a quiet match, with `ap` ability power
@@ -770,8 +939,8 @@ mod tests {
         me.items[11] = power[1];
         g.inner.ex[0].ranks[slot] = rank;
         let near = match a.aim {
-            Aim::Line | Aim::Cone | Aim::SelfCast => 200.,
-            Aim::Point | Aim::Unit => (a.range * 0.6).min(500.),
+            Aim::Line | Aim::Cone | Aim::SelfCast | Aim::Passive => 200.,
+            Aim::Point | Aim::Unit | Aim::Ally => (a.range * 0.6).min(500.),
             Aim::Dash => a.reach[rank - 1],
         };
         let aim = c + dir * if a.aim == Aim::Dash { near + 300. } else { near };
@@ -782,8 +951,22 @@ mod tests {
             }
         }
         // beside a dash's landing, not on it (units shove each other apart), still inside
-        // its area
-        let beside = if a.aim == Aim::Dash { vec2(-dir.y, dir.x) * 100. } else { Vec2::ZERO };
+        // its area; well clear of an ally an ally-target spell is cast on
+        let beside = match a.aim {
+            Aim::Dash => vec2(-dir.y, dir.x) * 100.,
+            Aim::Ally => vec2(-dir.y, dir.x) * 300.,
+            _ => Vec2::ZERO,
+        };
+        if a.aim == Aim::Ally {
+            let f = &mut g.units[ALLY];
+            f.pos = c + dir * near;
+            f.damage = 0.;
+            f.range = 1.;
+            g.inner.ex[ALLY].order = Order::Hold;
+        }
+        // the one who gets a buff: the ally for ally-target spells, else the caster
+        let ben = if a.aim == Aim::Ally { ALLY } else { 0 };
+        let ally_at = g.units[ALLY].pos;
         let d = &mut g.units[DUMMY];
         d.kind = Kind::Hero(0);
         d.pos = c + dir * near + beside;
@@ -831,7 +1014,13 @@ mod tests {
             s.mark = s.mark.max(e.mark);
             s.mark_base = s.mark_base.max(e.mark_base);
             s.mark_amp = s.mark_amp.max(e.mark_amp);
-            let m = &g.inner.ex[0];
+            s.amp = s.amp.max(e.frail_amp);
+            if s.lift.is_none() && g.units[ALLY].pos.distance(ally_at) > 30. {
+                s.lift = Some(g.time - fired_at);
+            }
+            let c = &g.inner.ex[0];
+            s.cleave = (s.cleave.0.max(c.cleave), s.cleave.1.max(c.cleave_pct));
+            let m = &g.inner.ex[ben];
             let buffs = [
                 m.haste, m.haste_ms, m.haste_as, m.shield, m.shield_t, m.armor, m.armor_t, m.thorns,
                 m.invis, m.ambush, m.venom, m.venom_dps, m.frenzy, m.lifesteal, m.rage, m.rage_dmg,
@@ -859,6 +1048,21 @@ mod tests {
         s
     }
 
+    /// A passive's value at `rank`, read off the sim: Whetted Edge's attack damage per
+    /// notch (a hundred notches set by hand; `sim` tests cover how they are earned).
+    fn passive_value(h: usize, slot: usize, rank: usize, probe: Probe) -> f32 {
+        let mut g = Game::with_seed(h, 7);
+        g.inner.ex[0].ranks[slot] = rank;
+        match probe {
+            Probe::Edge => {
+                let plain = g.attack_damage(0);
+                g.inner.ex[0].edge = 100.;
+                (g.attack_damage(0) - plain) / 100.
+            }
+            _ => panic!("no passive reading for {probe:?}"),
+        }
+    }
+
     /// Every number a tooltip shows is what the sim does: each ability is cast at each
     /// rank (and at its top rank again with ability power and more attack damage), and
     /// each `Stat` is read back from the sim: the damage the enemy takes, the status
@@ -872,13 +1076,29 @@ mod tests {
             let mut it = v.split(',').map(|x| x.parse().unwrap());
             (it.next().unwrap(), it.next().unwrap())
         });
-        for h in 0..10 {
+        for h in 0..ABILITIES.len() {
             for slot in 0..4 {
                 if only.is_some_and(|o| o != (h, slot)) {
                     continue;
                 }
                 let a = ability(h, slot);
                 let top = sim::MAX_RANK[slot];
+                if a.aim == Aim::Passive {
+                    for rank in 1..=top {
+                        for st in a.stats {
+                            let want = st.at(rank, 0., 0.);
+                            let got = passive_value(h, slot, rank, st.probe);
+                            checked += 1;
+                            if (got - want).abs() > 0.005 * want.abs() + 0.001 {
+                                bad.push(format!(
+                                    "{} ({h}, {slot}) rank {rank}: {} shows {want:.3}, the sim did {got:.3}",
+                                    sim::SPELLS[h][slot].0, st.label
+                                ));
+                            }
+                        }
+                    }
+                    continue;
+                }
                 let mut runs: Vec<(usize, [usize; 2], f32)> = (1..=top).map(|r| (r, [0, 0], 60.)).collect();
                 runs.push((top, [1, 1], 140.));
                 for (rank, power, atk) in runs {
@@ -931,6 +1151,11 @@ mod tests {
                             Probe::SummonTime => s.summon_life,
                             Probe::Knock => s.pushed,
                             Probe::Reach => s.moved,
+                            Probe::Amp => s.amp,
+                            Probe::CleaveTime => s.cleave.0,
+                            Probe::Cleave => s.cleave.1,
+                            Probe::Lift => s.lift.unwrap_or(0.),
+                            Probe::Edge => 0.,
                         };
                         // timers are read a tick after they start (or land a tick apart)
                         let ok = match st.measure {
@@ -962,9 +1187,12 @@ mod tests {
     fn favor_raises_exactly_the_favored_damage() {
         let mut checked = 0;
         let mut bad = Vec::new();
-        for h in 0..10 {
+        for h in 0..ABILITIES.len() {
             for slot in 0..4 {
                 let a = ability(h, slot);
+                if a.aim == Aim::Passive {
+                    continue; // never cast (Whetted Edge rides on basic attacks)
+                }
                 let plain = trial_with(h, slot, 1, [0, 0], 60., false);
                 let favored = trial_with(h, slot, 1, [0, 0], 60., true);
                 let (Some(p), Some(f)) = (plain.hit, favored.hit) else {
@@ -1047,7 +1275,11 @@ mod tests {
                 k += 1;
             }
             let (name, _, mana, cd) = crate::sim::SPELLS[h][slot];
-            let head = format!("{} {name}** ({} / {} s)", ["Q", "W", "E", "R"][slot], num(mana), num(cd));
+            let head = if crate::sim::is_passive(h, slot) {
+                format!("{} {name}** (passive)", ["Q", "W", "E", "R"][slot])
+            } else {
+                format!("{} {name}** ({} / {} s)", ["Q", "W", "E", "R"][slot], num(mana), num(cd))
+            };
             if !text.starts_with(&head) {
                 bad.push(format!("{}: expected \"{head}\" in \"{}\"", crate::contract::HEROES[h], &text[..text.len().min(60)]));
             }

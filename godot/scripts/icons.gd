@@ -66,6 +66,9 @@ const STATUS := [
 	["frenzy", "Battle Fervor", true, Defs.BLOOD_C, "flame", "grimjaw:1"],
 	["rage", "Red Tempest", true, Defs.BLOOD_C, "fist", "grimjaw:3"],
 	["spin", "Whirlwind", true, Defs.LIGHT, "whirl", "grimjaw:0"],
+	["frail", "Refracted", false, Defs.GLASS_C, "prism", "yselle:2"],
+	["cleave", "Unbound Edge", true, Color8(255, 158, 77), "crescent", "haldor:3"],
+	["edge", "Whetted Edge", true, Color8(255, 196, 120), "crescent", "haldor:2"],
 	["ember", "Tide Ember", true, Defs.TIDE_C, "flame", "relic:ember"],
 	["pearl_t", "Deep Pearl", true, Defs.PEARL_C, "drop", "relic:pearl"],
 ]

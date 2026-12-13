@@ -4,16 +4,17 @@ extends Node3D
 ##  - title: the vale at eclipse, full-bleed with a slow Ken Burns drift, a vignette and
 ##    the buttons (play, graphics, sound, display, quit) on its dark left third;
 ##  - hero select: the chosen hero's splash full-bleed, crossfading when the pick
-##    changes, with name, title, role and kit in its open left side, all ten heroes on
-##    cards (rendered from each hero's 3D model at start-up, so the in-game look is
+##    changes, with name, title, role and kit in its open left side, every hero on a
+##    card (rendered from each hero's 3D model at start-up, so the in-game look is
 ##    there too), the practice toggle, Enter to start. The painted hero is the only
 ##    large figure: a live 3D model layered over the painting looked like a second,
-##    smaller copy of the same hero.
+##    smaller copy of the same hero. A hero without a splash (none yet in
+##    assets/art) shows its card portrait over the dimmed vale instead.
 ## The art covers the whole screen, so the 3D world is not rendered while the menu
 ## shows. The splashes load on worker threads and are freed when a match starts.
 
 signal play(hero: int, practice: bool)
-## All ten card renders are done (or skipped when headless).
+## Every card render is done (or skipped when headless).
 signal cards_ready
 
 enum Screen { TITLE, SELECT }
@@ -22,7 +23,9 @@ enum Screen { TITLE, SELECT }
 const PITCH: Array[String] = ["Kite foes from a distance", "Lead the charge",
 	"Control the battlefield", "Stun the line and start the fight", "Vanish, strike, mark for death",
 	"Burn the clumped enemy", "Root, heal and guard the grove", "Grow deadlier as the fight drags on",
-	"Drain, silence and haunt", "Shell them from across the map"]
+	"Drain, silence and haunt", "Shell them from across the map", "Drop from the sky onto a lone foe",
+	"Whet the glaive and carry the late game", "Wall off the field and cage the fight",
+	"Shield, lift and save your allies"]
 const TITLE_KEYS := ["play", "quality", "sound", "screen", "quit"]
 ## Seconds a new splash takes to fade in over the last one.
 const FADE := 0.35
@@ -51,6 +54,9 @@ var _parallax := Vector2.ZERO
 var _shown := ""
 var _incoming := ""
 var _fade := 1.0
+## Heroes with no splash painted (checked once in setup): hero select falls back to their
+## card portrait.
+var _no_splash := {}
 
 func setup(w: World, a: Sfx) -> void:
 	world = w
@@ -66,8 +72,11 @@ func setup(w: World, a: Sfx) -> void:
 	layer.add_child(root)
 	Art.request(Art.MENU)
 	Art.request(Art.LOADING)
+	for h in Defs.HEROES.size():
+		if not ResourceLoader.exists(Art.path(Art.splash(h))):
+			_no_splash[h] = true
 	_request_splashes()
-	_cards.resize(10)
+	_cards.resize(Defs.HEROES.size())
 	_render_cards()
 	_select(0)
 	_show(Screen.TITLE)
@@ -76,7 +85,7 @@ func setup(w: World, a: Sfx) -> void:
 		audio.set_scene("menu")
 
 ## Card art: a head-and-shoulders render of each hero's model (forge or placeholder),
-## so all ten cards match. Cards show a monogram until their render is ready.
+## so every card matches. Cards show a monogram until their render is ready.
 func _render_cards() -> void:
 	if DisplayServer.get_name() == "headless":
 		cards_done = true
@@ -84,7 +93,7 @@ func _render_cards() -> void:
 	var p := Portrait.new()
 	add_child(p)
 	p.setup(Vector2i(280, 252), false)
-	for i in 10:
+	for i in Defs.HEROES.size():
 		p.show_unit(Models.name_for(Defs.K_HERO, i, 0), 0)
 		for k in 3:
 			await RenderingServer.frame_post_draw
@@ -126,7 +135,8 @@ func _set_3d(on: bool) -> void:
 
 func _request_splashes() -> void:
 	for h in Defs.HEROES.size():
-		Art.request(Art.splash(h))
+		if not _no_splash.has(h):
+			Art.request(Art.splash(h))
 
 func show_title() -> void:
 	_show(Screen.TITLE)
@@ -142,9 +152,9 @@ func _show(s: Screen) -> void:
 func _select(h: int) -> void:
 	hero = h
 
-## The splash wanted on screen (the selected hero's).
+## The splash wanted on screen (the selected hero's; "" for a hero without one).
 func _want() -> String:
-	return Art.splash(hero)
+	return "" if _no_splash.has(hero) else Art.splash(hero)
 
 ## True once the selected hero's splash is fully on screen.
 func splash_settled() -> bool:
@@ -165,6 +175,13 @@ func _process(dt: float) -> void:
 ## pick during a fade keeps whichever of the two is more visible underneath.
 func _step_fade(dt: float) -> void:
 	var want := _want()
+	if want == "":
+		# no painting: the vale and the card portrait (see _draw_select), never the
+		# last hero's splash
+		_shown = ""
+		_incoming = ""
+		_fade = 1.0
+		return
 	if want != _shown and want != _incoming and Art.peek(want) != null:
 		if _incoming != "" and _fade >= 0.5:
 			_shown = _incoming
@@ -196,10 +213,15 @@ func _title_input(e: InputEvent) -> void:
 		elif key == KEY_ENTER or key == KEY_KP_ENTER or key == KEY_SPACE:
 			_title_press(TITLE_KEYS[_focus])
 		elif (key >= KEY_1 and key <= KEY_9) or key == KEY_0:
-			# a hero's number goes straight to hero select with that hero
-			_select(9 if key == KEY_0 else key - KEY_1)
-			_click_sound()
-			show_select()
+			# a hero's number goes straight to hero select with that hero (Shift + 1-4:
+			# the heroes past the tenth)
+			var h := 9 if key == KEY_0 else key - KEY_1
+			if (e as InputEventKey).shift_pressed and key != KEY_0:
+				h += 10
+			if h < Defs.HEROES.size():
+				_select(h)
+				_click_sound()
+				show_select()
 	elif e is InputEventMouseMotion:
 		var m := root.get_local_mouse_position()
 		for i in TITLE_KEYS.size():
@@ -236,13 +258,14 @@ func _select_input(e: InputEvent) -> void:
 	if e is InputEventKey and e.pressed and not e.echo:
 		var key := (e as InputEventKey).physical_keycode
 		if key >= KEY_1 and key <= KEY_9:
-			_pick(key - KEY_1)
+			# Shift + 1-4 picks the heroes past the tenth
+			_pick(key - KEY_1 + (10 if (e as InputEventKey).shift_pressed else 0))
 		elif key == KEY_0:
 			_pick(9)
 		elif key == KEY_LEFT:
-			_pick(posmod(hero - 1, 10))
+			_pick(posmod(hero - 1, Defs.HEROES.size()))
 		elif key == KEY_RIGHT:
-			_pick(posmod(hero + 1, 10))
+			_pick(posmod(hero + 1, Defs.HEROES.size()))
 		elif key == KEY_P:
 			practice = not practice
 		elif key == KEY_ENTER or key == KEY_KP_ENTER or key == KEY_SPACE:
@@ -273,7 +296,7 @@ func _click_sound() -> void:
 		audio.ui("ui_click")
 
 func _pick(h: int) -> void:
-	if h < 0 or h > 9:
+	if h < 0 or h >= Defs.HEROES.size():
 		return
 	_select(h)
 	_click_sound()
@@ -385,7 +408,7 @@ func _draw_select(vp: Vector2) -> void:
 	if shown:
 		_backdrop(shown, vp, SPLASH_FOCUS)
 	else:
-		# before the first splash has loaded: the vale, dimmed
+		# before the first splash has loaded, or a hero without one: the vale, dimmed
 		var menu_tex := Art.peek(Art.MENU)
 		if menu_tex:
 			_backdrop(menu_tex, vp, Vector2(0.5, 0.5), Color(0.45, 0.45, 0.5))
@@ -393,6 +416,13 @@ func _draw_select(vp: Vector2) -> void:
 		var inc := Art.peek(_incoming)
 		if inc:
 			_backdrop(inc, vp, SPLASH_FOCUS, Color(1, 1, 1, smoothstep(0.0, 1.0, _fade)))
+	if _no_splash.has(hero) and _cards[hero]:
+		# no painting yet: the card portrait stands where the painted hero would
+		var ts := _cards[hero].get_size()
+		var ph := vp.y * 0.45
+		var pr := Rect2(vp.x * 0.7 - ph * ts.x / ts.y * 0.5, vp.y * 0.16, ph * ts.x / ts.y, ph)
+		root.draw_circle(pr.get_center(), ph * 0.6, Color(Defs.ACCENT[hero], 0.1))
+		root.draw_texture_rect(_cards[hero], pr, false)
 	Art.vignette(root, full, 0.5)
 	for s in select_scrims(vp):
 		Art.band(root, full, s[0], s[1], s[2], s[3], s[4], s[5])
@@ -455,16 +485,18 @@ func _draw_select(vp: Vector2) -> void:
 	Ui.panel(root, sr, (Defs.GOLD_DEEP.darkened(0.1) if hot else Defs.GOLD_DEEP.darkened(0.35)) if ok else Defs.SLATE, Defs.GOLD if ok else Color(Defs.SOFT, 0.4), 6, 2)
 	Ui.mid(root, "Enter the Vale" if ok else "Not yet playable", sr.get_center().x, sr.get_center().y + 10, 29, Color.WHITE if ok else Defs.SOFT, Ui.display(), 2)
 	_draw_cards(vp, m)
-	Art.say(root, said, "1 – 0 or arrows to choose    •    Enter to start    •    Esc back    •    M mute    •    F fullscreen",
-		Vector2(vp.x * 0.5 - 430, vp.y - 13), 17, Defs.SOFT, null, 2)
+	Art.say(root, said, "1 – 0, Shift 1 – 4 or arrows to choose    •    Enter to start    •    Esc back    •    M mute    •    F fullscreen",
+		Vector2(vp.x * 0.5 - 500, vp.y - 13), 17, Defs.SOFT, null, 2)
 
 func _draw_cards(vp: Vector2, m: Vector2) -> void:
-	var cw := 150.0
-	var gap := 12.0
-	var total := cw * 10 + gap * 9
+	# narrowed so the whole roster fits one row
+	var n := Defs.HEROES.size()
+	var gap := 10.0
+	var cw := minf(150.0, (vp.x - 80.0 - gap * (n - 1)) / n)
+	var total := cw * n + gap * (n - 1)
 	var x0 := vp.x * 0.5 - total * 0.5
 	var y0 := vp.y - 232
-	for i in 10:
+	for i in n:
 		var r := Rect2(x0 + i * (cw + gap), y0, cw, 190)
 		_rects["card%d" % i] = r
 		var sel := i == hero
@@ -476,7 +508,7 @@ func _draw_cards(vp: Vector2, m: Vector2) -> void:
 		var bg_top := acc.darkened(0.55 if playable else 0.75)
 		var bg_bot := Color(0.03, 0.05, 0.07)
 		root.draw_polygon(PackedVector2Array([r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]), PackedColorArray([bg_top, bg_top, bg_bot, bg_bot]))
-		var art := Rect2(r.position + Vector2(10, 10), Vector2(cw - 20, 118))
+		var art := Rect2(r.position + Vector2(10, 10), Vector2(cw - 20, minf(118.0, (cw - 20) * 0.9)))
 		if _cards[i]:
 			root.draw_texture_rect(_cards[i], art, false, Color(1, 1, 1, 1.0 if playable else 0.4))
 		else:
@@ -491,4 +523,5 @@ func _draw_cards(vp: Vector2, m: Vector2) -> void:
 			var tag := Rect2(r.position + Vector2(cw - 62, 8), Vector2(54, 20))
 			root.draw_rect(tag, Color(0, 0, 0, 0.7))
 			Ui.mid(root, "SOON", tag.get_center().x, tag.end.y - 5, 12, Defs.SOFT, Ui.bold())
-		Ui.text(root, str((i + 1) % 10), r.position + Vector2(8, 22), 15, Color(Defs.LIGHT, 0.75), Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+		var key := str((i + 1) % 10) if i < 10 else "↑%d" % (i - 9)
+		Ui.text(root, key, r.position + Vector2(8, 22), 15, Color(Defs.LIGHT, 0.75), Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)

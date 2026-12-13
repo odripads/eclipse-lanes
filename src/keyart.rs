@@ -7,7 +7,7 @@ use macroquad::prelude::*;
 const LOADING: &[u8] = include_bytes!("../assets/art/loading.jpg");
 const MENU: &[u8] = include_bytes!("../assets/art/menu.jpg");
 /// Hero splashes in `HEROES` order.
-const SPLASH: [&[u8]; 10] = [
+const SPLASH: [&[u8]; 14] = [
     include_bytes!("../assets/art/veyra.jpg"),
     include_bytes!("../assets/art/mordren.jpg"),
     include_bytes!("../assets/art/aethra.jpg"),
@@ -18,9 +18,13 @@ const SPLASH: [&[u8]; 10] = [
     include_bytes!("../assets/art/grimjaw.jpg"),
     include_bytes!("../assets/art/morwen.jpg"),
     include_bytes!("../assets/art/brannoc.jpg"),
+    include_bytes!("../assets/art/kessa.jpg"),
+    include_bytes!("../assets/art/haldor.jpg"),
+    include_bytes!("../assets/art/yselle.jpg"),
+    include_bytes!("../assets/art/wenna.jpg"),
 ];
 /// Each splash's face (head and shoulders), in its 1280x720 pixels.
-const FACE: [(f32, f32); 10] = [
+const FACE: [(f32, f32); 14] = [
     (1000., 170.),
     (875., 130.),
     (905., 240.),
@@ -31,6 +35,10 @@ const FACE: [(f32, f32); 10] = [
     (910., 200.),
     (950., 130.),
     (890., 190.),
+    (875., 245.),
+    (815., 85.),
+    (905., 85.),
+    (875., 185.),
 ];
 /// Card art size (1440x900 screen units): the crop is scaled to this once, on the CPU.
 pub const CARD: (u32, u32) = (220, 112);
@@ -150,7 +158,7 @@ fn every_painting_decodes_at_1280x720_and_every_face_crop_fits() {
         let img = decode(bytes).unwrap_or_else(|| panic!("{name} does not decode"));
         assert_eq!((img.width(), img.height()), (1280, 720), "{name}");
     }
-    for h in 0..10 {
+    for h in 0..SPLASH.len() {
         let (x, y, w, ch) = face_crop(h, 1280, 720);
         assert!(x + w <= 1280 && y + ch <= 720, "hero {h}");
         let (fx, fy) = FACE[h];

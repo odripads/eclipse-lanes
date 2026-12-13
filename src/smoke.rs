@@ -2,7 +2,7 @@
 //! capture per scene to `$TMPDIR/vale-NN-<scene>.png`, then quits. On macOS run it
 //! through `scripts/smoke-2d-mac.sh`, whose build never shows or activates a window.
 //!
-//! `ECLIPSE_SMOKE_HERO` (0-9) picks the player's hero; `ECLIPSE_SMOKE_STEPS` the sim
+//! `ECLIPSE_SMOKE_HERO` (0-13) picks the player's hero; `ECLIPSE_SMOKE_STEPS` the sim
 //! steps (30 a second) before the lane capture. The last scene, `soak`, plays ten
 //! seconds of live autopilot and prints frame-time percentiles to stderr.
 use super::*;
@@ -76,7 +76,7 @@ impl Smoke {
         std::env::var_os("ECLIPSE_SMOKE")?;
         Some(Self {
             frame: 0,
-            hero: env("ECLIPSE_SMOKE_HERO").filter(|&h: &usize| h < 10),
+            hero: env("ECLIPSE_SMOKE_HERO").filter(|&h: &usize| h < HEROES.len()),
             mouse: None,
             scene: 0,
             capture_at: 3,

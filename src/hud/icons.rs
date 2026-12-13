@@ -13,8 +13,8 @@ use std::f32::consts::{PI, TAU};
 
 const CELL: f32 = 96.;
 const COLS: usize = 8;
-/// Cells 0..40 hold spell glyphs (hero * 4 + slot); items start here.
-const ITEM0: usize = 40;
+/// Cells 0..56 hold spell glyphs (hero * 4 + slot); items start here.
+const ITEM0: usize = 4 * GLYPHS.len();
 /// Item cells baked: the fifteen items, plus spares for items the sim adds later.
 const ITEMS: usize = 20;
 /// Status icons (`STATUS` order) start here.
@@ -29,7 +29,7 @@ pub const BOSS_EMBLEM: usize = 4;
 const EMBLEMS: usize = 5;
 
 /// Glyph per hero and slot (Q W E R), in `HEROES` order.
-const GLYPHS: [[&str; 4]; 10] = [
+const GLYPHS: [[&str; 4]; 14] = [
     ["arrow", "wind", "chevrons", "rain"],
     ["crescent", "shield", "charge", "quake"],
     ["lance", "heal", "blink", "meteor"],
@@ -40,6 +40,10 @@ const GLYPHS: [[&str; 4]; 10] = [
     ["whirl", "flame", "charge", "fist"],
     ["skull", "eye", "frost", "wraiths"],
     ["cone", "orb", "chevrons", "meteor"],
+    ["feather", "charge", "wind", "meteor"],
+    ["crescent", "blink", "chevrons", "whirl"],
+    ["lance", "wall", "prism", "ring"],
+    ["cone", "shield", "blink", "bell"],
 ];
 
 /// Item colours in `SHOP` order; the later ones cover items the sim may add.
@@ -146,7 +150,7 @@ const fn relic_status(label: &'static str, col: Color, glyph: &'static str, reli
 
 /// Every status icon, in the order `Match::status_values` reports them (the Godot
 /// client's `Icons.STATUS` with its relics, plus the Gloamwell's Favor and the enemy's).
-pub const STATUS: [Status; 18] = [
+pub const STATUS: [Status; 21] = [
     st("Stunned", false, STUN_C, "stun", None),
     st("Silenced", false, SILENCE_C, "silence", None),
     st("Rooted", false, ROOT_C, "vine", None),
@@ -161,6 +165,9 @@ pub const STATUS: [Status; 18] = [
     st("Battle Fervor", true, BLOOD_C, "flame", Some((7, 1))),
     st("Red Tempest", true, BLOOD_C, "fist", Some((7, 3))),
     st("Whirlwind", true, LIGHT, "whirl", Some((7, 0))),
+    st("Refracted", false, GLASS_C, "prism", Some((12, 2))),
+    st("Unbound Edge", true, EMBER_C, "crescent", Some((11, 3))),
+    st("Whetted Edge", true, EMBER_C, "crescent", Some((11, 2))),
     st("Gloamwell's Favor", true, SHRINE_C, "orb", None),
     st("Enemy Favor", false, color_u8!(255, 101, 99, 255), "orb", None),
     relic_status("Tide Ember", TIDE_C, "flame", 0),
@@ -258,7 +265,7 @@ pub fn preload() {
         None => gl_use_default_material(),
     };
     normal();
-    for hero in 0..10 {
+    for hero in 0..GLYPHS.len() {
         for slot in 0..4 {
             let r = cell_rect(hero * 4 + slot);
             let c = r.center();
@@ -354,13 +361,13 @@ fn blit(k: usize, r: Rect, tint: Color) {
 /// Ability icon: a tinted backdrop and the hero's glyph for `slot` (the procedural
 /// fallback for a hero without a painted sheet).
 pub fn ability(hero: usize, slot: usize, r: Rect, dim: f32) {
-    let a = ACC[hero % 10];
+    let a = ACC[hero % ACC.len()];
     let top = darken(a, 0.70);
     let bot = darken(a, 0.90);
     gradient(r, top, bot);
     let c = r.center();
     draw_circle(c.x, c.y, r.w * 0.31, a.with_alpha(0.10 * dim));
-    blit(hero % 10 * 4 + slot.min(3), r, Color::new(dim, dim, dim, 1.));
+    blit(hero % GLYPHS.len() * 4 + slot.min(3), r, Color::new(dim, dim, dim, 1.));
 }
 
 /// Ability `slot` of `hero` in `r`: its painting (the greyed copy when `grey`), tinted,
@@ -842,6 +849,61 @@ fn glyph(kind: &str, c: Vec2, s: f32, g: Color, soft: Color) {
                 disc(p(0.2 + k as f32 * 0.12, -0.2 + k as f32 * 0.25), s * 0.07, g);
             }
             disc(p(-0.55, 0.05), s * 0.12, g);
+        }
+        "feather" => {
+            // Razor Feathers: one quill slanting up with a leaf-shaped vane
+            let (a, b) = (p(-0.42, 0.42), p(0.55, -0.55));
+            let n = (b - a).normalize().perp();
+            let mut vane: Vec<Vec2> = (0..9)
+                .map(|k| {
+                    let t = k as f32 / 8.;
+                    a.lerp(b, t) + n * s * 0.26 * (PI * t).sin() * (1. - 0.3 * t)
+                })
+                .collect();
+            vane.extend((1..8).rev().map(|k| {
+                let t = k as f32 / 8.;
+                a.lerp(b, t) - n * s * 0.2 * (PI * t).sin()
+            }));
+            fill(&vane, soft);
+            seg(p(-0.62, 0.62), b, 3. * w, g);
+            for k in 0..3 {
+                let q = a.lerp(b, 0.3 + k as f32 * 0.2);
+                seg(q, q + n * s * 0.2 - (b - a).normalize() * s * 0.08, 2. * w, g);
+            }
+        }
+        "wall" => {
+            // Glass Wall: three leaded panes standing on a line
+            for k in 0..3 {
+                let x0 = -0.62 + k as f32 * 0.42;
+                let pane = [p(x0, -0.5), p(x0 + 0.38, -0.5), p(x0 + 0.38, 0.45), p(x0, 0.45)];
+                shape(&pane, soft, g, 2. * w);
+            }
+            seg(p(-0.7, 0.47), p(0.7, 0.47), 3. * w, g);
+        }
+        "prism" => {
+            // Refraction: one beam in, three out of a prism
+            seg(p(-0.75, -0.05), p(-0.25, -0.02), 3. * w, g);
+            for k in 0..3 {
+                seg(p(0.12, 0.), p(0.72, -0.25 + k as f32 * 0.27), 2.5 * w, if k == 1 { g } else { soft });
+            }
+            shape(&[p(-0.05, -0.5), p(0.38, 0.35), p(-0.48, 0.35)], soft, g, 2.5 * w);
+        }
+        "bell" => {
+            // Choir of Bells: a bell with its clapper and two rings of sound
+            let bell = [
+                p(-0.1, -0.5),
+                p(0.1, -0.5),
+                p(0.24, -0.32),
+                p(0.28, 0.08),
+                p(0.46, 0.3),
+                p(-0.46, 0.3),
+                p(-0.28, 0.08),
+                p(-0.24, -0.32),
+            ];
+            shape(&bell, soft, g, 2.5 * w);
+            disc(p(0., 0.42), s * 0.1, g);
+            arc(p(0., -0.05), s * 0.68, -PI * 0.28, PI * 0.12, 2.5 * w, g);
+            arc(p(0., -0.05), s * 0.68, PI * 0.88, PI * 1.28, 2.5 * w, g);
         }
         "stun" => {
             // three stars wheeling over a dazed brow

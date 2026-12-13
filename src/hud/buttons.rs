@@ -36,9 +36,11 @@ const STATUS_STEP: f32 = 37.;
 const SHIELD: usize = 6;
 const SLOW: usize = 3;
 const ARMOR: usize = 8;
+/// Whetted Edge's row: its value is the notch count, not a duration.
+const EDGE: usize = 16;
 /// The relics' rows: the Tide Ember (seconds before it fades), a Deep Pearl's heal.
-const EMBER: usize = 16;
-const PEARL: usize = 17;
+const EMBER: usize = 19;
+const PEARL: usize = 20;
 /// One tracked effect per `icons::STATUS` row.
 const N_STATUS: usize = icons::STATUS.len();
 /// A relic chip's text starts here, right of its icon.
@@ -65,6 +67,9 @@ pub(super) fn status_values(g: &Game) -> [f32; N_STATUS] {
         ex.frenzy,
         ex.rage,
         ex.spin,
+        ex.frail,
+        ex.cleave,
+        ex.edge,
         favor[team],
         favor[1 - team],
         (ex.ember - g.time).max(0.),
@@ -507,7 +512,9 @@ impl Match {
                     }
                 }
                 paint::bevel(r, if s.buff { icons::BUFF_EDGE } else { icons::DEBUFF_EDGE });
-                let cap = if k == SHIELD {
+                let cap = if k == EDGE {
+                    format!("+{:.0}", self.g.edge_damage(0))
+                } else if k == SHIELD {
                     format!("{:.0}", v[k])
                 } else if v[k] >= 60. {
                     format!("{:.0}m", (v[k] / 60.).ceil())
@@ -535,6 +542,7 @@ impl Match {
             SHIELD => format!("Absorbs the next {v:.0} damage"),
             SLOW => format!("{:.0}% slower    •    {} left", ex.slow_pct * 100., secs((v * 10.).ceil() / 10.)),
             ARMOR => format!("+{:.0} armour    •    {} left", ex.armor, secs((v * 10.).ceil() / 10.)),
+            EDGE => format!("{} notches    •    +{} attack damage", ex.edge, self.g.edge_damage(0)),
             EMBER => format!(
                 "Fades in {}:{:02}    •    you rise {} after you fall",
                 v as u32 / 60,

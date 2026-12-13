@@ -153,7 +153,7 @@ mod selfplay {
 
     /// `ECLIPSE_REPORT_SEED=n` plays `Game::with_seed(hero, n + hero * 7919)`;
     /// unset it plays `Game::new(hero)` (the client's old fixed default).
-    /// `ECLIPSE_REPORT_N` sets how many matches (default 10, hero = k % 10).
+    /// `ECLIPSE_REPORT_N` sets how many matches (default 10, hero = k % HEROES.len()).
     #[test]
     #[ignore]
     fn default_matches_report() {
@@ -172,7 +172,7 @@ mod selfplay {
                         (t..n)
                             .step_by(threads)
                             .map(|k| {
-                                let hero = k % 10;
+                                let hero = k % HEROES.len();
                                 let (g, seed) = match base {
                                     Some(b) => {
                                         let seed = b + k as u64 * 7919;
@@ -368,15 +368,16 @@ pub(crate) mod balance {
         z ^ (z >> 31)
     }
 
-    /// All ten heroes in a seeded order: `[0..5]` Dawn, `[5..10]` Dusk.
+    /// Ten of the heroes in a seeded order (the whole roster shuffled, the
+    /// first ten kept, as a real match deals them): `[0..5]` Dawn, `[5..10]` Dusk.
     pub fn lineup(seed: u64) -> [usize; 10] {
         let mut s = seed ^ 0xBA1A_4CE5_EED5_0000;
-        let mut p: [usize; 10] = std::array::from_fn(|i| i);
-        for k in (1..10).rev() {
+        let mut all: Vec<usize> = (0..HEROES.len()).collect();
+        for k in (1..all.len()).rev() {
             let j = (splitmix(&mut s) % (k as u64 + 1)) as usize;
-            p.swap(k, j);
+            all.swap(k, j);
         }
-        p
+        std::array::from_fn(|i| all[i])
     }
 
     /// The same lineup from the other side.
@@ -572,7 +573,7 @@ pub(crate) mod balance {
             "| Hero | Picks | Win % (±95%) | Mid win % | K / D / A | GPM | XPM | Dmg / min | Hero dmg / min | CS | Lvl 6 | Lvl 11 (reached) | End lvl | End worth |"
         );
         let _ = writeln!(o, "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
-        for h in 0..10 {
+        for h in 0..HEROES.len() {
             let lines: Vec<(&Played, &Line)> = decided
                 .iter()
                 .flat_map(|m| m.lines.iter().filter(move |l| l.hero == h).map(move |l| (*m, l)))
@@ -733,14 +734,20 @@ pub(crate) mod balance {
     }
 
     #[test]
-    fn lineups_hold_all_ten_and_mirror() {
+    fn lineups_deal_ten_distinct_heroes_and_mirror() {
+        let mut seen = [0usize; HEROES.len()];
         for s in 0..50 {
             let p = lineup(s);
             let mut q = p;
             q.sort();
-            assert_eq!(q, std::array::from_fn(|i| i));
+            assert!(q.windows(2).all(|w| w[0] < w[1]), "a hero twice: {p:?}");
+            assert!(q[9] < HEROES.len());
+            for h in p {
+                seen[h] += 1;
+            }
             assert_eq!(mirrored(mirrored(p)), p);
         }
+        assert!(seen.iter().all(|&c| c > 0), "a hero never dealt: {seen:?}");
         assert_ne!(lineup(1), lineup(2));
     }
 }

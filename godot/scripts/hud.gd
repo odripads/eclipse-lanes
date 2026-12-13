@@ -730,7 +730,7 @@ func holds_ember(i: int) -> bool:
 ## A hero's face in `r`: its rendered head (Portrait.head) over the hero's accent colour,
 ## or the name's initial until a head exists (headless runs never render one).
 func _hero_badge(r: Rect2, h: int, team: int) -> void:
-	h = posmod(h, 10)
+	h = posmod(h, Defs.HEROES.size())
 	var top := Defs.ACCENT[h].darkened(0.55)
 	var low := Color(0.04, 0.06, 0.08)
 	root.draw_polygon(PackedVector2Array([r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]),
@@ -894,9 +894,9 @@ func _mm_hero(p: Vector2, h: int, team: int, me: bool) -> void:
 	root.draw_circle(p, rad + 0.5, Defs.GOLD if me else Defs.TEAM[team].lightened(0.1))
 	var inner := rad - 1.6
 	root.draw_circle(p, inner, Defs.TEAM_DEEP[team].darkened(0.35))
-	var tex := Portrait.head(posmod(h, 10), team)
+	var tex := Portrait.head(posmod(h, Defs.HEROES.size()), team)
 	if tex == null:
-		root.draw_circle(p, inner * 0.55, Defs.ACCENT[posmod(h, 10)])
+		root.draw_circle(p, inner * 0.55, Defs.ACCENT[posmod(h, Defs.HEROES.size())])
 		return
 	if _disc_dir.is_empty():
 		_disc.resize(DISC_N)
@@ -1062,7 +1062,7 @@ func _unit_title(u: Dictionary, kind: int, team: int, mine: bool) -> Array:
 	var side: String = Defs.TEAM_NAME[team]
 	match kind:
 		Defs.K_HERO:
-			var h := posmod(int(u["hero"]), 10)
+			var h := posmod(int(u["hero"]), Defs.HEROES.size())
 			return [Defs.HEROES[h], "Level %d    •    %s" % [int(u["level"]), "Ally" if mine else "Enemy"]]
 		Defs.K_TOWER:
 			return ["%s %s tower" % [side, "outer" if int(u["tier"]) == 0 else "inner"], "Ally" if mine else "Enemy"]
@@ -1075,7 +1075,7 @@ func _unit_title(u: Dictionary, kind: int, team: int, mine: bool) -> Array:
 			return ["Tharvok", "The Undertide  •  %d g each" % int(u.get("bounty", 0))]
 	var owner := int(u["owner"])
 	if owner >= 0 and owner < 10:
-		var oh := posmod(int(battle.cur[owner * Defs.U_STRIDE + Defs.U_HERO]), 10)
+		var oh := posmod(int(battle.cur[owner * Defs.U_STRIDE + Defs.U_HERO]), Defs.HEROES.size())
 		return ["Summon", "Raised by %s" % Defs.HEROES[oh]]
 	return ["%s %s creep" % [side, "melee" if kind == Defs.K_MELEE else "ranged"], "Ally" if mine else "Enemy"]
 
@@ -1232,7 +1232,7 @@ static func ability_tip(n: Dictionary) -> Dictionary:
 	var aim := String(n["aim"])
 	var radius := float(n["radius"])
 	match aim:
-		"point", "unit":
+		"point", "unit", "ally":
 			rows.append(["Cast range", "%d" % roundi(float(n["range"])), "", ""])
 		"line":
 			rows.append(["Length", "%d" % roundi(float(n["range"])), "", "%d wide" % roundi(radius * 2.0)])
@@ -1296,9 +1296,9 @@ func _status_row(st: Dictionary) -> void:
 		var con := console_rect(_vp)
 		var sname: String = battle.spells[clampi(int(s["channel_slot"]), 0, 3)][0]
 		var cr := Rect2(_vp.x * 0.5 - 150, con.position.y - 120, 300, 44)
-		Ui.panel(root, cr, Color(Defs.INK, 0.94), Defs.ACCENT[hero % 10], 4, 1, false)
+		Ui.panel(root, cr, Color(Defs.INK, 0.94), Defs.ACCENT[hero % Defs.ACCENT.size()], 4, 1, false)
 		Ui.mid(root, "Channelling %s" % sname, cr.get_center().x, cr.position.y + 22, 17, Defs.LIGHT, Ui.bold())
-		Ui.bar(root, Rect2(cr.position.x + 16, cr.end.y - 13, cr.size.x - 32, 6), clampf(s["channel"] / 3.05, 0.0, 1.0), Defs.ACCENT[hero % 10])
+		Ui.bar(root, Rect2(cr.position.x + 16, cr.end.y - 13, cr.size.x - 32, 6), clampf(s["channel"] / 3.05, 0.0, 1.0), Defs.ACCENT[hero % Defs.ACCENT.size()])
 
 ## One effect icon in r: `row` from Icons.STATUS, `v` left of it (seconds; a shield's
 ## strength), its sweep against the most `seen` holds for it, and with `caption` the
@@ -1314,7 +1314,9 @@ func _status_icon(r: Rect2, row: Array, v: float, seen: Dictionary, caption: boo
 	root.draw_rect(r.grow(-2.5), Color(0, 0, 0, 0.45), false, 1.0)
 	if caption:
 		var t := "%d" % ceili(v)
-		if key == "shield":
+		if key == "edge":
+			t = "%d" % roundi(v)
+		elif key == "shield":
 			t = "%d" % roundi(v)
 		elif v >= 60.0:
 			t = "%dm" % ceili(v / 60.0)
@@ -1334,6 +1336,8 @@ static func status_tooltip(row: Array, v: float, status: Dictionary, at: Rect2, 
 			what += "    •    +%d armour    •    %s left" % [roundi(float(status.get("armor", 0.0))), secs(snappedf(v, 0.1))]
 		"slow":
 			what += "    •    %d%% slower    •    %s left" % [roundi(float(status.get("slow_pct", 0.0)) * 100.0), secs(snappedf(v, 0.1))]
+		"edge":
+			what = "%d notches    •    +%d attack damage" % [roundi(v), roundi(float(status.get("edge_dmg", 0.0)))]
 		"ember":
 			what += "    •    fades in %d:%02d" % [int(v) / 60, int(v) % 60]
 		_:
@@ -1719,6 +1723,8 @@ static func spell_tooltip(n: Dictionary, slot: int, vp: Vector2, hero := -1) -> 
 	var hint := "Hold %s to aim, release to cast    •    Right-click cancels" % SLOT_NAMES[slot]
 	if n.aim == "self":
 		hint = "Press %s to cast" % SLOT_NAMES[slot]
+	elif n.aim == "passive":
+		hint = "Passive    •    always on once learned"
 	layout.line(hint, 14, Defs.SOFT)
 	layout.place(console_rect(vp).position + Vector2(720, -48), vp)
 	return layout
@@ -2226,7 +2232,7 @@ func _player_table(r: Rect2, header_y: float, final := false) -> void:
 		var face := Rect2(xs[0], y - 25, 36, 36)
 		_hero_badge(face, h, team)
 		root.draw_rect(face, Defs.GOLD if i == 0 else Defs.TEAM[team], false, 1.5)
-		var nm: String = Defs.HEROES[h % 10] + ("   (you)" if i == 0 else "")
+		var nm: String = Defs.HEROES[h % Defs.HEROES.size()] + ("   (you)" if i == 0 else "")
 		Ui.text(root, nm, Vector2(xs[0] + 48, y), 20, Defs.TEAM[team].lightened(0.2), Ui.bold())
 		if holds_ember(i):
 			ember_mark(Vector2(xs[0] + 33, y - 22), 7.0)

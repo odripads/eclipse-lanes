@@ -467,7 +467,7 @@ func _shoot() -> void:
 	await _wait(1.0)
 	await _snap("00_title", true)
 	menu.show_select()
-	var picks := range(10) if args.has("select-all") else [int(args.get("hero", "1"))]
+	var picks := range(Defs.HEROES.size()) if args.has("select-all") else [int(args.get("hero", "1"))]
 	for h in picks:
 		menu._select(h)
 		t = Time.get_ticks_msec()

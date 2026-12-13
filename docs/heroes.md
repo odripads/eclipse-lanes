@@ -1,8 +1,8 @@
 # Eclipse hero roster
 
-Ten heroes, all original. Every match fields all ten: the player picks one and the other nine are
-dealt to the bots (four allies, five enemies), so no hero ever appears twice. The deal is a
-splitmix64 shuffle of the match seed, so the same seed always gives the same lineup
+Fourteen heroes, all original. A match fields ten of them: the player picks one and nine of the
+other thirteen are dealt to the bots (four allies, five enemies), so no hero ever appears twice.
+The deal is a splitmix64 shuffle of the match seed, so the same seed always gives the same lineup
 (`Game::with_seed`); `Game::with_lineup` fixes one by hand. Index order below is the hero id used
 in code (`Kind::Hero(id)`).
 
@@ -36,6 +36,10 @@ release frame marked), `cast` (spell gesture, release frame marked), `death` (fa
 | 7 | Grimjaw | Berserker | 780 (+120) | 70 (+6.6) | 155 | 340 | 230 (+22) | 0.80 s | 0.35 / 0.35 | melee | 92% |
 | 8 | Morwen | Hexer | 580 (+87) | 46 (+3.3) | 550 | 315 | 420 (+45) | 0.95 s | 0.45 / 0.40 | 900 | 85% |
 | 9 | Brannoc | Artillery | 640 (+97) | 52 (+4.2) | 575 | 305 | 330 (+32) | 1.00 s | 0.45 / 0.45 | 850 | 90% |
+| 10 | Kessa | Hunter | 580 (+90) | 53 (+5) | 150 | 340 | 280 (+28) | 0.72 s | 0.30 / 0.30 | melee | 94% |
+| 11 | Haldor | Duelist | 760 (+115) | 66 (+6.2) | 175 | 330 | 260 (+26) | 0.72 s | 0.35 / 0.35 | melee | 90% |
+| 12 | Yselle | Controller | 600 (+92) | 46 (+3.2) | 525 | 315 | 430 (+46) | 0.95 s | 0.45 / 0.40 | 950 | 88% |
+| 13 | Wenna | Protector | 700 (+100) | 52 (+3.8) | 575 | 320 | 420 (+44) | 0.90 s | 0.40 / 0.45 | 900 | 85% |
 <!-- /base-table -->
 
 "Damage taken" is a hidden sturdiness multiplier for the melee frames. Attack point and backswing
@@ -90,6 +94,22 @@ the numbers the game runs; the hero sections below describe the same spells in w
 | Brannoc | W | Clockwork Grenade | 90 | 13 s | point | 750 | 220 | Damage 60/100/140/180 + 0.7 AP; Stun 0.7/0.8/0.9/1 s; Delay 0.5 s |
 | Brannoc | E | Rocket Boots | 60 | 13 s | dash | 500 | 40 | Distance 500 |
 | Brannoc | R | Big Bertha | 150 | 70 s | point | 2500 | 300 | Damage 300/450/600 + 1.5 AP; Delay 1.5 s |
+| Kessa | Q | Razor Feathers | 60 | 8 s | line | 800 | 55 | Damage 80/125/170/215 + 0.7 AP; Slow 25%; Slow duration 2 s |
+| Kessa | W | Talon Dive | 70 | 12 s | dash | 450/500/550/600 | 175 | Damage 70/110/150/190 + 0.5 AP + 0.5 ATK; Distance 450/500/550/600 |
+| Kessa | E | Shrike Cry | 80 | 16 s | self | – | 325 | Silence 1/1.25/1.5/1.75 s |
+| Kessa | R | Skyfall | 130 | 65 s | point | 1600 | 260 | Damage 180/270/360 + 1 AP; Stun 1/1.25/1.5 s; Flight 1 s |
+| Haldor | Q | Reaping Arc | 45 | 7 s | cone | 325 | – | Damage 60/95/130/165 + 0.4 AP + 0.7 ATK |
+| Haldor | W | Sidestep | 50 | 13 s | dash | 300/350/400/450 | 40 | Distance 300/350/400/450 |
+| Haldor | E | Whetted Edge | – | – | passive | – | – | Attack damage per notch 0.7/0.95/1.2/1.4 |
+| Haldor | R | Unbound Edge | 100 | 50 s | self | – | – | Duration 8 s; Cleave 50/65/80%; Attack speed 40% |
+| Yselle | Q | Shardburst | 85 | 10 s | point | 800 | 175 | Damage 90/140/190/240 + 0.8 AP; Root 1/1.2/1.4/1.6 s; Delay 0.5 s |
+| Yselle | W | Glass Wall | 90 | 16 s | point | 800 | – | Duration 3/3.5/4/4.5 s |
+| Yselle | E | Refraction | 80 | 12 s | point | 750 | 275 | Slow 25%; Damage taken 10/14/18/22%; Duration 4 s |
+| Yselle | R | Glass Cage | 150 | 80 s | point | 800 | 330 | Damage 150/250/350 + 1 AP; Duration 2.5/3/3.5 s |
+| Wenna | Q | Peal | 70 | 9 s | line | 700 | 70 | Damage 80/125/170/215 + 0.8 AP; Shove 140; Daze 0.5/0.6/0.7/0.8 s |
+| Wenna | W | Ward Chime | 75 | 10 s | ally | 750 | 40 | Shield 130/200/270/340 + 1 AP; Duration 4 s |
+| Wenna | E | Beckon | 90 | 18 s | ally | 1100 | 40 | Delay 0.5 s |
+| Wenna | R | Choir of Bells | 150 | 60 s | self | – | 700 | Shield 220/340/460 + 1.5 AP; Duration 5 s |
 <!-- /spell-table -->
 
 ## Status effects
@@ -117,9 +137,15 @@ client from there.
 | Weight (Stoneweight) | `weight`, `weight_t` | Seconds spent in heavy ground so far; a pulse missed while outside starts it over. |
 | Damage over time | `dot` (+ `inner.dots`) | Ticks every 0.5 s; the same kind from the same source refreshes instead of stacking. |
 | Summon | `owner`, `expire` | Fights for its owner (follows, takes its attack target, leashes at 1100), vanishes at `expire` without a bounty; a kill of it pays 25 gold / 40 xp. |
+| Aloft (Skyfall) | `aloft`, `aloft_to`, `aloft_dmg`, `aloft_stun` | Gliding to `aloft_to`: cannot act, and attacks, spells and statuses cannot touch it. When the flight runs out it lands there and strikes the ground. |
+| Frailty (Refraction) | `frail`, `frail_amp` | Takes `frail_amp` more damage from everything. |
+| Cleave (Unbound Edge) | `cleave`, `cleave_pct` | Each basic attack also hits the other enemies (not structures) within 225 of its target for `cleave_pct` of its damage. |
+| Whetted Edge | `edge` | Notches on Haldor's glaive (passive): + notches × the rank's value to his attack damage. |
+| Glass wall | zone `wall` | Enemies of the caster cannot walk, be shoved or be pushed through it; blinks and leaps still cross. One that ends up inside steps out to the nearer side. |
 
-Lasting areas are `inner.zones`, travelling spells `inner.missiles`, delayed strikes
-`inner.pending`. Their `kind` is the `Fx` kind that draws them (see `contract::Fx`).
+Lasting areas are `inner.zones` (glass walls too: capsules with `wall` set), travelling spells
+`inner.missiles`, delayed strikes and lifts `inner.pending`. Their `kind` is the `Fx` kind that
+draws them (see `contract::Fx`).
 
 ---
 
@@ -281,6 +307,93 @@ Lasting areas are `inner.zones`, travelling spells `inner.missiles`, delayed str
 - *Changed from the draft:* Q knocks back (his signature, and the roster's only displacement);
   Q damage lowered; grenade stun scales.
 
+## 10 · Kessa, the Sky Talon — melee, agility ganker
+- **Look:** lean raptor huntress. A pair of great storm-grey wings folded high behind her
+  shoulders, their tips rising well above her head (the silhouette: two swept wing points), a
+  bone-white beaked half-mask, a short crest of saffron feathers, copper talon gauntlets with three
+  hooked claws on each hand, wrapped leggings and soft boots. Crouched, forward-leaning stance.
+  Palette: storm grey, saffron gold, bone white, copper.
+- **Attack:** talon rake. Range 150. Fast (0.72 s, 0.3 s attack point).
+- **Q Razor Feathers** (60 / 8 s) – feathers fly down a line 800 long: every enemy on it takes
+  80/125/170/215 + 0.7 AP and is slowed 25% for 2 s.
+- **W Talon Dive** (70 / 12 s) – leap up to 450/500/550/600 toward the cursor; enemies within 175
+  of the landing take 70/110/150/190 + 0.5 AP + 0.5 ATK.
+- **E Shrike Cry** (80 / 16 s) – enemies within 325 are silenced for 1/1.25/1.5/1.75 s.
+- **R Skyfall** (130 / 65 s) – she takes wing for 1 s, out of reach of attacks, spells and
+  statuses, and glides to a point up to 1600 away; landing, she crashes down on everything within
+  260: 180/270/360 + AP and a 1/1.25/1.5 s stun. A shadow marks the landing for the whole flight.
+  Roots stop the cast.
+- **Identity:** the ganker who arrives from the sky. Skyfall crosses a lane in a second and opens
+  with a stun; the dive and the cry keep the prey from leaving or answering.
+- **Counterplay:** the landing is shown a full second ahead, so step out of the shadow; she has no
+  escape once her dive and Skyfall are spent; the cry only reaches 325, so keep your distance.
+
+## 11 · Haldor, the Tempered Glaive — melee, agility carry
+- **Look:** tall, rangy duellist in a long ash-grey coat over a dark leather jerkin, one shoulder
+  in a steel pauldron, the other under a tattered half-cape, close-cropped greying hair and
+  beard. He carries a long glaive (a curved single-edged blade on a haft longer than he is)
+  slanted across his back and swings it two-handed (the silhouette: the long pole and its blade),
+  with a whetstone on a chain at his belt. Palette: ash grey, umber leather, steel, ember-amber glow
+  along the edge.
+- **Attack:** glaive sweep. Range 175, the roster's longest melee reach (0.72 s, 0.35 s attack
+  point).
+- **Q Reaping Arc** (45 / 7 s) – a sweeping cut in a 60° arc 325 long: 60/95/130/165 + 0.4 AP
+  + 0.7 ATK to every enemy in it.
+- **W Sidestep** (50 / 13 s) – dash 300/350/400/450 toward the cursor, shedding slows.
+- **E Whetted Edge** (passive) – every enemy lane creep he kills whets the glaive one notch (jungle
+  creatures don't), every enemy hero he kills or helps kill five, up to 150. Each notch adds 0.7/0.95/1.2/1.4 attack damage.
+  Dying dulls a quarter of the notches. Notches only count once the passive is learned (bots take
+  it first). Bots end matches with 16–150 notches (median 74); the cap holds a farming player's glaive to
+  +105 attack damage at rank 1 and +210 at rank 4.
+- **R Unbound Edge** (100 / 50 s) – for 8 s: +40% attack speed, and his attacks cleave: 50/65/80%
+  of their damage to the other enemies within 225 of the target.
+- **Identity:** the hard carry. Weak early (low base damage, no disable), he grows with every last
+  hit and kill, and late in a match the cleave turns a teamfight.
+- **Counterplay:** pressure him early and kill him to dull the edge; kite him (his only gap closer
+  is Sidestep); spread out against Unbound Edge.
+
+## 12 · Yselle, the Glasswright — ranged, intelligence controller
+- **Look:** slender sorceress in a long ivory gown banded with leaded panes. A great round disc of
+  stained glass stands upright behind her shoulders like a halo (the silhouette), and a thin staff
+  ends in a prism. Shards drift around her hands as she casts. Palette: ivory, rose glass, pale
+  gold leading, lead grey, rose-white glow.
+- **Attack:** glass shard (projectile 950). Range 525.
+- **Q Shardburst** (85 / 10 s) – glass erupts at a point up to 800 away after 0.5 s: enemies within
+  175 take 90/140/190/240 + 0.8 AP and are rooted 1/1.2/1.4/1.6 s.
+- **W Glass Wall** (90 / 16 s) – a wall of glass 600 long rises across a point up to 800 away,
+  square to her aim, for 3/3.5/4/4.5 s. Her enemies cannot walk or be shoved through it; blinks and
+  leaps still cross. An enemy standing where it rises steps out to the nearer side. Allies pass
+  freely.
+- **E Refraction** (80 / 12 s) – a prism field of radius 275 up to 750 away, for 4 s: enemies inside
+  are slowed 25% and take 10/14/18/22% more damage from everything.
+- **R Glass Cage** (150 / 80 s) – a ring of glass of radius 330 rises around a point up to 800 away
+  for 2.5/3/3.5 s. Her enemies cannot cross it either way, and those inside when it rises take
+  150/250/350 + AP.
+- **Identity:** she shapes the ground. Walls cut escape routes and wall off divers, the cage holds
+  a clump in place for her team, and the field makes everyone inside it easier to kill.
+- **Counterplay:** blinks and leaps cross her glass; the Shardburst shows half a second ahead; she
+  has no escape of her own, so dive her before she walls you off.
+
+## 13 · Wenna, the Bellkeeper — ranged, intelligence support
+- **Look:** sturdy temple keeper in layered cream robes and a sky-blue mantle, with braided hair
+  under a plain coif and a ring of small brass chimes at her belt. She leans on a tall shepherd's
+  crook, and a big bronze bell hangs from its hook above her head (the silhouette). Palette: cream,
+  sky blue, bronze, warm gold light.
+- **Attack:** chime note (projectile 900). Range 575.
+- **Q Peal** (70 / 9 s) – a ringing wave along a line 700 long: every enemy on it takes
+  80/125/170/215 + 0.8 AP, is shoved 140 along the line, away from her, and is dazed (stunned)
+  for 0.5/0.6/0.7/0.8 s.
+- **W Ward Chime** (75 / 10 s) – shield an allied hero within 750 (or herself) for
+  130/200/270/340 + AP, lasting 4 s.
+- **E Beckon** (90 / 18 s) – after 0.5 s, an allied hero within 1100 is lifted to her side, and its
+  slows are washed off.
+- **R Choir of Bells** (150 / 60 s) – she and every allied hero within 700 gain a 220/340/460 +
+  1.5 AP shield for 5 s, and their slows, roots and silences are washed off.
+- **Identity:** the save support. She shields one ally, pulls a caught one out of a gank, and
+  shields the whole team out of a lost fight.
+- **Counterplay:** Beckon takes half a second, so burst or stun the ally before it lands, or follow
+  it to her side. Silence or stun her before Choir of Bells, and break the shields with burst.
+
 ## Bots
 
 Each hero has a usage table in `src/laning.rs` (`BOT_USE`): stuns and roots go on fleeing or
@@ -288,6 +401,30 @@ diving heroes, area spells on clumps of two or more, heals on allies under 55%, 
 ultimates in fights (two heroes clustered, or a target under 55%), escapes when chased while low,
 Smoke Veil to close a gap, Grove Sentinel when sieging, Big Bertha across the map. Skill builds
 (`BUILD`) and item plans (`PLAN`) are per hero.
+
+The four newest heroes (`Hush`, `Skyfall`, `Wall`, `Ward`, `Beckon`, `Choir` and `Passive` in
+`Ai`): Kessa throws Razor Feathers at a hero in reach, Talon Dives onto one 220–550 away (or home
+when chased), and cries when an enemy hero is within 275. She Skyfalls from 300–1600 away onto a
+hero under 40% (under 60%, or a clump, when two allies are near it), or across the map onto a
+hero under 35% that an ally is already on; below 35% health she glides home with it. Haldor takes
+Whetted Edge at level 1 and raises it first, cuts with Reaping Arc at a hero within 290, Sidesteps
+to finish a fleeing hero or to get away, and unbinds the edge in fights. Yselle drops Shardburst
+and Refraction on the hero she fights, raises Glass Wall behind a fleeing hero under half health
+(or between herself and a chaser), and cages a clump, a hero under 55% or a fight she is losing.
+Wenna rings Peal at a hero within 630 (or her chaser), shields the lowest ally under 60% with an
+enemy hero on it, Beckons a caught ally (under 40%, an enemy within 500, more than 450 from her)
+while no enemy is near her, and rings Choir of Bells when an ally drops under 30% in a fight or
+two allies stand with her in a hard one. Kessa and Haldor build like agility carries, Yselle like
+a nuker and Wenna like a support (`PLAN`, `WANT`).
+
+For farm (`farm_want`) Haldor ranks with the carries Veyra, Sable and Grimjaw, Kessa and Yselle
+with the nukers and fighters (a core or a support as the draw falls), and Wenna with the
+supports, who pull and stack. On creeps and camps they clear with Razor Feathers, Reaping Arc,
+Shardburst and Peal only; Glass Wall, Refraction and the ultimates are kept for heroes. A wall or
+a cage holds creatures for its few seconds (3–4.5 s), then they walk home as from any leash, and
+Tharvok, who shrugs off roots and shoves, walks through glass. Creatures lose Kessa while she is
+aloft, and her low-health Skyfall home lands clear of camps and Tharvok: no living creature
+within its radius plus 150, trying shorter glides before she gives it up (`quiet_glide`).
 
 ## Balance
 
@@ -307,51 +444,78 @@ The rest of this section was measured on cook before the pacing pass merged (18-
 the old towers); docs/balance.md has the merged game's numbers.
 
 Seeded bot-vs-bot matches (`cargo test --release balance_roster -- --nocapture`; set
-`ECLIPSE_ROSTER=800` for more). 800 matches with the jungle, Tharvok and round 4's bots: all
-decided, Dawn 418 / Dusk 382, length 686–1658 s (average 1076 s, about 18 minutes; p10 874 s,
-p90 1295 s). Towers have 3600 / 4600 HP (outer / inner) and cores 8000. The Gloamwell rises 8.5
-times a match; each side claims it about 4.2 times, 3.5 claims a match are fought over, and both
-sides claim it in 96% of matches. Bots use the Charm 19.8, the Shard 9.2 and the Lantern 5.4
-times a match. A bot that keeps being held (three roots or silences, or two and two deaths right
-after a disable) buys the Charm at once, and one with a pressing need takes a second active item
-ahead of an upgrade it can't yet afford: at 8:00 1105 of 8000 heroes hold an active item, at the
-end 360 hold two. Of 47 hero deaths a match, 31 come within 3 s of a disable (most after stuns,
-which the Charm doesn't wash off).
+`ECLIPSE_ROSTER=800` for more). 800 matches across all fourteen heroes with the jungle, Tharvok
+and round 4's bots: all decided, Dawn 418 / Dusk 382, length 665–1629 s (average 1069 s, about
+18 minutes; p10 872 s, p90 1269 s). Towers have 3600 / 4600 HP (outer / inner) and cores 8000.
+The Gloamwell rises 8.5 times a match; each side claims it about 4.1 times, 3.6 claims a match
+are fought over, and both sides claim it in 96% of matches. Bots use the Charm 29.2, the Shard
+7.8 and the Lantern 3.4 times a match. A bot that keeps being held (three roots or silences, or
+two and two deaths right after a disable) buys the Charm at once, and one with a pressing need
+takes a second active item ahead of an upgrade it can't yet afford: at 8:00 1557 of 8000 heroes
+hold an active item, at the end 342 hold two. Of 42.6 hero deaths a match, 29.8 come within 3 s
+of a disable (most after stuns, which the Charm doesn't wash off).
 
-The jungle: heroes last-hit 257 creatures a match (lane creeps and towers kill 26 more, mostly
-pulled camps); bots pull 2.7 times and stack 0.26 times a match (1.1 stacks counting every
-source). Tharvok falls 0.64 times a match, in 64% of matches; the first kill comes at 16:00
-(p10 15:27, p90 17:38). An Ember is taken 0.61 times a match, 87% by a core, and burns (raises
-its holder) 0.29 times. Few matches last long enough for his second fall, so Deep Pearls are rare.
+The jungle: heroes last-hit 258.6 creatures a match (lane creeps and towers kill 24.8 more,
+mostly pulled camps); bots pull 2.49 times and stack 0.24 times a match (1.04 stacks counting
+every source). Tharvok falls 0.68 times a match, in 68% of matches; the first kill comes at
+15:52 (p10 15:23, p90 17:10). An Ember is taken 0.64 times a match, 57% by a core, and burns
+(raises its holder) 0.34 times. Few matches last long enough for his second fall, so Deep Pearls
+are rare.
 
-Every team fields two cores (its first two by farm priority: the carries Veyra, Sable and Grimjaw,
-then the nukers and fighters, then the supports), an offlaner and two supports, whatever it drew.
-Cores farm the jungle once the laning stage is over and take the Ember; supports pull and stack.
+Every team fields two cores (its first two by farm priority: the carries Veyra, Sable, Grimjaw
+and Haldor, then the nukers and fighters, then the supports), an offlaner and two supports,
+whatever it drew. Cores farm the jungle once the laning stage is over and take the Ember;
+supports pull and stack.
 
 | Hero | Win % | Damage / match | Kills / match | Deaths / match | Casts / match | Charm / Shard / Lantern held % | Jungle last hits / match |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Veyra | 51.5 | 117685 | 5.0 | 3.5 | 103 | 66 / 4 / 11 | 61.6 |
-| Mordren | 54.5 | 63147 | 5.2 | 4.8 | 80 | 49 / 4 / 8 | 18.4 |
-| Aethra | 47.4 | 80760 | 4.0 | 5.7 | 115 | 65 / 5 / 19 | 7.2 |
-| Grothak | 46.6 | 43970 | 3.1 | 6.1 | 73 | 36 / 24 / 0 | 12.0 |
-| Sable | 55.1 | 73758 | 9.0 | 3.2 | 53 | 72 / 29 / 0 | 52.0 |
-| Pyra | 46.0 | 108501 | 4.2 | 5.5 | 117 | 72 / 7 / 10 | 23.6 |
-| Thorne | 45.8 | 34454 | 3.1 | 5.6 | 67 | 24 / 1 / 18 | 5.5 |
-| Grimjaw | 55.5 | 92411 | 6.2 | 2.9 | 67 | 68 / 27 / 0 | 54.5 |
-| Morwen | 47.5 | 57948 | 3.6 | 5.8 | 95 | 43 / 4 / 14 | 5.0 |
-| Brannoc | 50.1 | 75219 | 3.7 | 4.1 | 86 | 44 / 3 / 17 | 17.3 |
+| Veyra | 49.7 | 116824 | 4.6 | 3.1 | 104 | 83 / 5 / 7 | 60.2 |
+| Mordren | 58.4 | 65640 | 5.3 | 4.2 | 83 | 73 / 3 / 5 | 21.1 |
+| Aethra | 47.3 | 78836 | 3.7 | 5.3 | 115 | 74 / 7 / 10 | 6.9 |
+| Grothak | 49.3 | 45356 | 3.0 | 5.5 | 74 | 58 / 19 / 0 | 13.2 |
+| Sable | 55.5 | 73765 | 8.9 | 3.0 | 54 | 84 / 23 / 0 | 50.8 |
+| Pyra | 47.4 | 105836 | 4.0 | 5.1 | 116 | 77 / 6 / 7 | 23.5 |
+| Thorne | 48.6 | 35784 | 3.1 | 5.0 | 68 | 56 / 2 / 16 | 5.8 |
+| Grimjaw | 53.8 | 92751 | 5.7 | 2.5 | 68 | 80 / 21 / 0 | 53.7 |
+| Morwen | 50.7 | 58131 | 3.5 | 5.3 | 96 | 63 / 5 / 6 | 5.5 |
+| Brannoc | 45.5 | 75168 | 3.3 | 3.9 | 86 | 66 / 4 / 8 | 18.9 |
+| Kessa | 49.7 | 71477 | 4.8 | 4.3 | 98 | 57 / 34 / 0 | 22.2 |
+| Haldor | 50.6 | 107509 | 5.5 | 3.0 | 66 | 81 / 4 / 9 | 64.0 |
+| Yselle | 45.2 | 59089 | 2.3 | 5.5 | 89 | 56 / 2 / 5 | 14.8 |
+| Wenna | 48.9 | 49518 | 2.1 | 3.9 | 82 | 55 / 0 / 17 | 4.2 |
 
-Over 800 matches the spread is 45.8 (Thorne) to 55.5% (Grimjaw). The jungle and round 4's bots
-(the early cleanse, the second active item) together lifted the farming carries (Veyra 59%) and
-sank the supports (Morwen 42%, Brannoc 44%). Where both passes had changed the same hero, one
-change was kept (Mordren −20 HP, Pyra +20 HP, Brannoc +20 HP and +5 speed), and a retune followed:
-Veyra has 520 HP (+82), Grimjaw hits for 70, Aethra has 495 HP, Morwen 580 HP and hits for 46;
-Mordren and Sable take 103% damage, Thorne 90%, Morwen 85% and Brannoc 90% (the base-stat table
-has every value). The jungle's own table (800 matches, before round 4) ran 45.4 (Aethra) to 56.1%
-(Sable); round 4's without the jungle 45.2 (Morwen) to 55.0% (Mordren).
+Over 800 matches the four newest heroes sit at 45.2 (Yselle) to 50.6% (Haldor), and the full
+roster runs 45.2 to 58.4% (Mordren). Merging the jungle lifted Haldor as a farming core (56.3%)
+and sank Wenna as a support (42.8%); adjusting Haldor to 90% damage taken, Yselle to 88%, and
+Wenna to 700 HP and 85% damage taken (the base-stat table has every value) brought all four into
+the middle of the band.
 Damage counts everything (creeps and structures too), so casters with area farming spells lead
-it. At 400 matches one hero's win rate carries about ±2.5% noise; the test fails if any hero
-leaves 35–65% or a side leaves 43–57%.
+it. At 400 matches one hero's win rate carries about ±3% noise (each plays about 285 of them);
+the test fails if any hero leaves 35–65% or a side leaves 43–57%.
+
+## Voice lines and splash art
+
+The four newest heroes have painted splashes and recorded voice lines, made with ElevenLabs
+(every line checked with Whisper). `sh godot/build.sh` copies both into the git-ignored
+`godot/assets/game/`.
+
+- **Splash art** – `assets/art/<hero>.jpg`: `kessa.jpg`, `haldor.jpg`, `yselle.jpg` and
+  `wenna.jpg` beside the other ten, 1280×720 paintings with the hero on the right and open ground
+  on the left. Godot's hero select shows the chosen hero's splash full-bleed (`Art`; when the
+  window isn't 16:9 the crop keeps the hero, right of centre), and the 2D client crops each hero
+  card around the face. A hero without a splash shows its card portrait over the dimmed vale
+  instead.
+- **Voice lines** – `assets/vo/<hero>_<line>.ogg`, mono 44.1 kHz Vorbis, 27 recorded lines per
+  hero plus `cast_r`, a copy of `ult1`. The Godot client plays `spawn1` / `spawn2` (one of the
+  two as the match starts), `respawn`, `cast_q`, `cast_w`, `cast_e`, `cast_r`, `kill1` / `kill2`
+  (alternating, on a hero kill), `death` and `win`. Only the player's hero speaks; its lines are
+  loaded with the match (`Sfx.preload_all`), never mid-match, and each waits until the announcer
+  is quiet. The rest (`ult2`, `move1`, `move2`, `attack`, `level`, `notready`, `nomana`, `buy`,
+  `lowhp`, `deny`, `laugh`, `thanks`, `boss`, `ember`, `taunt`, `firstblood`) wait for the audio
+  branch to wire them for every hero; the older ten take the same file names. The voices are
+  ElevenLabs library voices: Kessa "Blondie – Intense Woman", Haldor "Rob – Tough, Calloused,
+  British", Yselle "Lison – soft French accent" and Wenna "Emese – warm, mythic". The 2D client
+  plays none of them.
 
 ---
 

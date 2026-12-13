@@ -1,6 +1,6 @@
 # Eclipse · The Sundered Vale
 
-A small offline 5v5 MOBA built in Rust and Macroquad. Pick one of ten heroes, join four bots on Dawn, and push through Dusk's defenses. Every match fields all ten heroes, each exactly once. A match lasts about 31 minutes in bot simulations, four in five between 25 and 40 (see docs/balance.md).
+A small offline 5v5 MOBA built in Rust and Macroquad. Pick one of fourteen heroes, join four bots on Dawn, and push through Dusk's defenses. Every match fields ten of the fourteen heroes, each exactly once. A match lasts about 31 minutes in bot simulations, four in five between 25 and 40 (see docs/balance.md).
 
 ![Veyra in the middle lane](docs/midlane.png)
 
@@ -24,6 +24,10 @@ Break both towers in one lane to expose the enemy core. Gold diamonds mark prote
 | 8 | Grimjaw · berserker | Whirlwind | Battle Fervor | Leap | Red Tempest |
 | 9 | Morwen · hexer | Soul Drain | Hex | Barrow Frost | Wraith Swarm |
 | 0 | Brannoc · artillery | Scatter Shot (knockback) | Clockwork Grenade | Rocket Boots | Big Bertha |
+| ↑1 | Kessa · ganker | Razor Feathers | Talon Dive | Shrike Cry | Skyfall |
+| ↑2 | Haldor · carry | Reaping Arc | Sidestep | Whetted Edge (passive) | Unbound Edge |
+| ↑3 | Yselle · controller | Shardburst | Glass Wall | Refraction | Glass Cage |
+| ↑4 | Wenna · support | Peal | Ward Chime | Beckon | Choir of Bells |
 
 The kits use stuns, roots, silences, slows, knockback, invisibility, a summon, damage over time, lifesteal, channels, auras, delayed strikes and map-wide artillery. Your active effects show as icons above the console, each sweeping round as its time runs out, and rings and icons mark them on every unit. [docs/heroes.md](docs/heroes.md) lists every number. Hover a spell to see its effect, mana cost, cooldown and reach, and its numbers at this rank and the next. Earn gold from last hits (lane creeps and jungle creatures), kills, assists, towers and passive income. You share experience with nearby allies. Buy up to six upgrades at home or while waiting to respawn.
 
@@ -52,7 +56,7 @@ Tharvok, the Undertide, waits in a pit in the southeast river. He grows tougher 
 | Scroll / hold left Option or Alt | Zoom / display attack range |
 | Hold Tab | Scoreboard |
 | M / F | Mute / fullscreen |
-| 1–9, 0 | Pick a hero on the select screen |
+| 1–9, 0 / Shift + 1–4 | Pick one of the first ten / last four heroes on the select screen |
 | Esc | Close shop, pause a match or quit from hero select |
 
 ## Build and play
@@ -69,7 +73,7 @@ On macOS, `sh scripts/package-mac.sh` creates a locally signed app and ZIP under
 
 ## Scope
 
-Version 0.1 has three lanes, ten hero kits, six stackable items, fog of war (each team sees only what its heroes, creeps and buildings see, and groves block sight) and rule-based bots that play every kit with only their own team's vision. Each match deals all ten heroes, so no hero appears twice. Veyra, Mordren and Aethra have their own sprites and portraits. The other seven use a tinted stand-in body and an emblem portrait until their art is ready. Groves, cliffs and deep water block movement: units path round them. It also has ten neutral camps and a river boss (see above). Online play is future work.
+Version 0.1 has three lanes, fourteen hero kits, six stackable items, fog of war (each team sees only what its heroes, creeps and buildings see, and groves block sight) and rule-based bots that play every kit with only their own team's vision. Each match deals ten of the fourteen heroes, so no hero appears twice. Every hero has a forged sprite and portrait; the older heroes without painted ability sheets use procedural glyphs. Groves, cliffs and deep water block movement: units path round them. It also has ten neutral camps and a river boss (see above). Online play is future work.
 
 The simulation runs at 30 ticks per second independently of the renderer. Units are pre-rendered 3D sprites. Sound effects, the announcer and the music were generated for the game with ElevenLabs (see [assets/sfx](assets/sfx/README.md)). See [Contributing](CONTRIBUTING.md) for the code guide and test commands.
 

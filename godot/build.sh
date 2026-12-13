@@ -40,6 +40,10 @@ cp ../assets/art/*.jpg assets/game/art/
 # Forge models (tools/forge): every assets/models/<name>.glb replaces its placeholder.
 mkdir -p assets/game/models
 cp ../assets/models/*.glb ../assets/models/*.json assets/game/models/ 2>/dev/null || true
+# Per-hero voice lines: assets/vo/<hero>_<line>.ogg, names in docs/heroes.md. A hero
+# without them stays silent.
+mkdir -p assets/game/vo
+cp ../assets/vo/*.ogg assets/game/vo/ 2>/dev/null || true
 # Icons: painted ability sheets, item icon overrides and the baked HUD chrome
 # (assets/icons/README.md). icons.gd loads them as images, so Godot doesn't import them.
 rm -rf assets/game/icons

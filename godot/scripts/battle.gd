@@ -151,7 +151,7 @@ func _load() -> void:
 	var t0 := Time.get_ticks_msec()
 	Icons.load_all()
 	if audio:
-		audio.preload_all()
+		audio.preload_all(hero)
 	card.progress = 0.15
 	units.prewarm()
 	card.progress = 0.35
@@ -161,8 +161,11 @@ func _load() -> void:
 	var stage := Node3D.new()
 	add_child(stage)
 	var names := []
+	var in_match := {}  # only this match's heroes can appear
+	for i in 10:
+		in_match[int(cur[i * Defs.U_STRIDE + Defs.U_HERO])] = true
 	for team in 2:
-		for h in 10:
+		for h in in_match:
 			names.append([Models.name_for(Defs.K_HERO, h, team), team])
 		for k in [Defs.K_MELEE, Defs.K_RANGED, Defs.K_TOWER, Defs.K_CORE]:
 			names.append([Models.name_for(k, -1, team), team])
@@ -651,6 +654,9 @@ func protected_text(i: int) -> String:
 
 func begin_aim(slot: int) -> void:
 	attack_armed = false
+	if aim_kind(slot) == "passive":
+		hud.toast("%s is a passive    •    always on once learned" % spells[slot][0])
+		return
 	if aim_kind(slot) == "self":
 		cast(slot, get_viewport().get_mouse_position())
 	else:
@@ -664,7 +670,8 @@ func ability(slot: int) -> Dictionary:
 			abilities.append(SimBridge.ability(bridge.hero(), s))
 	return abilities[clampi(slot, 0, 3)]
 
-## How ability `slot` is aimed: "line", "cone", "point", "dash", "unit" or "self".
+## How ability `slot` is aimed: "line", "cone", "point", "dash", "unit", "ally", "self"
+## or "passive" (nothing to cast).
 func aim_kind(slot: int) -> String:
 	return String(ability(slot).get("aim", "self"))
 
@@ -741,6 +748,8 @@ func cast(slot: int, screen: Vector2) -> void:
 		msg = "Need more mana"
 	elif aim_kind(slot) == "unit":
 		msg = "No enemy there"
+	elif aim_kind(slot) == "ally":
+		msg = "No allied hero there"
 	hud.toast(msg)
 
 func learn(slot: int) -> void:
@@ -1030,7 +1039,7 @@ func _hit(src: int, tgt: int, pos: Vector2) -> void:
 	if kind == Defs.K_TOWER or kind == Defs.K_CORE:
 		col = Defs.TEAM[int(cur[sb + Defs.U_TEAM])].lightened(0.3)
 	elif kind == Defs.K_HERO:
-		col = Defs.ACCENT[int(cur[sb + Defs.U_HERO]) % 10].lightened(0.35)
+		col = Defs.ACCENT[int(cur[sb + Defs.U_HERO]) % Defs.ACCENT.size()].lightened(0.35)
 	var at := tv.chest()
 	var sv := units.view(src)
 	if sv and melee:
@@ -1095,7 +1104,7 @@ func _hidden(i: int) -> bool:
 func _hero_name(i: int) -> String:
 	if i < 0 or i >= 10:
 		return ""
-	return Defs.HEROES[int(cur[i * Defs.U_STRIDE + Defs.U_HERO]) % 10]
+	return Defs.HEROES[int(cur[i * Defs.U_STRIDE + Defs.U_HERO]) % Defs.HEROES.size()]
 
 func _team_of(i: int) -> int:
 	if i < 0 or i * Defs.U_STRIDE >= cur.size():

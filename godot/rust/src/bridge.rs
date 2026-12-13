@@ -256,6 +256,10 @@ impl SimBridge {
             (e.venom > 0., 262144),
             (e.frenzy > 0., 524288),
             (e.knock_t > 0., 1048576),
+            // the last bits an f32 holds exactly
+            (e.aloft > 0., 2097152),
+            (e.frail > 0., 4194304),
+            (e.cleave > 0., 8388608),
         ];
         for (on, b) in bits {
             if on {
@@ -273,6 +277,8 @@ impl SimBridge {
             Aim::Dash => "dash",
             Aim::Unit => "unit",
             Aim::SelfCast => "self",
+            Aim::Ally => "ally",
+            Aim::Passive => "passive",
         }
     }
 
@@ -1123,6 +1129,11 @@ impl SimBridge {
         st.set("frenzy", e.frenzy);
         st.set("rage", e.rage);
         st.set("spin", e.spin);
+        st.set("frail", e.frail);
+        st.set("cleave", e.cleave);
+        // Whetted Edge: notches on the glaive and the attack damage they add
+        st.set("edge", if g.edge_damage(i) > 0. { e.edge } else { 0. });
+        st.set("edge_dmg", g.edge_damage(i));
         st.set("channel", e.channel);
         st.set("channel_slot", e.channel_slot as i64);
         // cast point in progress: seconds left and slot (-1 when not casting)
@@ -1386,11 +1397,15 @@ impl SimBridge {
         ROLES.iter().map(|s| GString::from(*s)).collect()
     }
     /// Targeting flags of hero `h`'s ability `slot`: 1 = cast on an enemy unit (nearest the
-    /// aim point), 2 = moves the caster (roots block it).
+    /// aim point), 2 = moves the caster (roots block it), 4 = cast on an allied hero, 8 = a
+    /// passive (never cast).
     #[func]
     fn spell_flags(h: i64, slot: i64) -> i64 {
-        let (h, s) = (h.clamp(0, 9) as usize, slot.clamp(0, 3) as usize);
-        sim::is_unit_target(h, s) as i64 | (sim::is_mobility(h, s) as i64) << 1
+        let (h, s) = (h.clamp(0, HEROES.len() as i64 - 1) as usize, slot.clamp(0, 3) as usize);
+        sim::is_unit_target(h, s) as i64
+            | (sim::is_mobility(h, s) as i64) << 1
+            | (sim::is_ally_target(h, s) as i64) << 2
+            | (sim::is_passive(h, s) as i64) << 3
     }
     /// The unit the player's unit-target ability `slot` would hit if cast at (x, y), else -1.
     #[func]
@@ -1400,14 +1415,15 @@ impl SimBridge {
             .map_or(-1, |t| t as i64)
     }
     /// Hero `h`'s ability `slot` as data (`eclipse_lanes::kit`, checked against the sim by
-    /// its tests): "aim" ("line", "cone", "point", "dash", "unit" or "self"), "range" (cast
+    /// its tests): "aim" ("line", "cone", "point", "dash", "unit", "ally", "self" or
+    /// "passive"), "range" (cast
     /// range, or a line's or cone's length), "reach" (dash distance per rank), "radius"
     /// (area where it lands, or round the caster; a line's half width), and "stats", one
     /// [label, measure, per-rank values, AP ratio, ATK ratio, favored] per tooltip line, measure
     /// "flat", "s", "%" or "dist".
     #[func]
     fn ability(h: i64, slot: i64) -> VarDictionary {
-        let a = kit::ability(h.clamp(0, 9) as usize, slot.clamp(0, 3) as usize);
+        let a = kit::ability(h.clamp(0, HEROES.len() as i64 - 1) as usize, slot.clamp(0, 3) as usize);
         let mut d = VarDictionary::new();
         d.set("aim", Self::aim_name(a.aim));
         d.set("range", a.range);
@@ -1524,7 +1540,7 @@ impl SimBridge {
     fn aim_plan(&self, slot: i64, x: f32, y: f32) -> VarDictionary {
         let g = self.game();
         let slot = slot.clamp(0, 3) as usize;
-        let h = g.hero_of(0).unwrap_or(0).min(9);
+        let h = g.hero_of(0).unwrap_or(0).min(HEROES.len() - 1);
         let a = kit::ability(h, slot);
         let (u, e) = (&g.units[0], &g.inner.ex[0]);
         let rank = e.ranks[slot].clamp(1, 4);
@@ -1535,7 +1551,7 @@ impl SimBridge {
         let on_map = |q: Vec2| q.clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
         let (mut dest, mut ring, mut walk, mut stand, mut target) = (from, 0., false, from, -1i64);
         match a.aim {
-            Aim::SelfCast => {}
+            Aim::SelfCast | Aim::Passive => {}
             Aim::Line | Aim::Cone => {
                 ring = a.range;
                 dest = from + dir * a.range;
@@ -1562,8 +1578,12 @@ impl SimBridge {
                         stand = p + (from - p).normalize_or_zero() * (range - 8.);
                     }
                 }
+                if sim::is_mobility(h, slot) {
+                    // Skyfall: the caster lands there, so on open ground (as Game::cast)
+                    dest = nav::grid().nearest_open(dest);
+                }
             }
-            Aim::Unit => {
+            Aim::Unit | Aim::Ally => {
                 let range = sim::cast_range(h, slot).unwrap_or(a.range);
                 ring = range;
                 dest = p;
@@ -1588,7 +1608,9 @@ impl SimBridge {
             && u.cd[slot] <= 0.
             && u.mana >= SPELLS[h][slot].2
             && !blocked
-            && (a.aim != Aim::Unit || target >= 0);
+            && e.aloft <= 0.
+            && a.aim != Aim::Passive
+            && (!matches!(a.aim, Aim::Unit | Aim::Ally) || target >= 0);
         let v = |q: Vec2| Vector2::new(q.x, q.y);
         let mut d = VarDictionary::new();
         d.set("slot", slot as i64);

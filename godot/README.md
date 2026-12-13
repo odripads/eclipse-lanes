@@ -65,7 +65,7 @@ or click ends the loading screen's short hold.
 - **Key art.** The title, hero select, loading and results screens are drawn over the
   painted key art in `../assets/art` (1280x720 JPEGs, imported lossless). `Art` loads each
   one once on ResourceLoader's worker threads: the title and loading art when the app
-  starts, the ten hero splashes when the menu opens. The splashes are freed when a match
+  starts, the hero splashes when the menu opens. The splashes are freed when a match
   starts and requested again on the way back to hero select. While the menu covers the
   screen, the root viewport skips 3D rendering (`disable_3d`). Hero select crossfades the
   splashes (0.35 s); the hero cards keep the renders of each hero's 3D model. Gradient
@@ -123,7 +123,7 @@ for `<name>`; nothing else needs to change. Missing names keep the KayKit placeh
 
 ```sh
 bash godot/tools/shoot.sh                   # shots into shots/latest, then a headless smoke match
-bash godot/tools/shoot.sh OUT --select-all --no-smoke   # hero select with each of the ten splashes
+bash godot/tools/shoot.sh OUT --select-all --no-smoke   # hero select with each hero's splash
 bash godot/tools/shoot.sh --quality high    # screenshot preset
 bash godot/tools/shoot.sh --fps --no-shots  # fps in a midlane fight and a teamfight
 bash godot/tools/shoot.sh OUT --no-shots --no-smoke --hitch 180   # frame-time recorder
@@ -139,7 +139,7 @@ cast does (in range, out of range, cancelled; every point, dash and unit-target 
 clicks on a creep's chest or bar pick that creep among real overlapping models, the
 structure rules the inspect panel states are the sim's, every tooltip number and
 cooldown equals the sim's, muted or stale announcer lines never play, and overlays take
-clicks before the shop rows under them. The `art` section loads all twelve key art
+clicks before the shop rows under them. The `art` section loads all sixteen key art
 textures (directly and on worker threads) and checks they are 1280x720 and lossless,
 that the menu frees the splashes when a match starts, that the loading screen holds and
 skips as stated with 15+ one-line tips, and that every text drawn straight onto the art
