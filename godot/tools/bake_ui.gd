@@ -11,8 +11,8 @@ extends SceneTree
 ##   bevel_gold.png   ability frame: a bevelled gold band with a dark rim, an inner shadow
 ##                    over the icon's top and left edges and a soft drop shadow. The icon
 ##                    fills the middle 192 px (BEVEL_ICON) of the 256 px texture.
-##   ornate_gold.png  the ultimate's frame: a broader band with corner studs set with a
-##                    garnet and a crest top and bottom. The icon fills the middle 184 px.
+##   ornate_gold.png  the ultimate's frame: a broader band with a stud set with a garnet
+##                    on each corner and a crest on top. The icon fills the middle 184 px.
 ##   bevel.png        the bevel in neutral pale steel, tinted per use (item tiers).
 ##   glow.png         a soft-edged white square (hover glow, flashes): the button fills the
 ##                    middle 80 px of 128.
@@ -140,7 +140,9 @@ func _frame(icon: float, band_c: float, inset_c: float, round_c: float, base: Ve
 	var thick := band + inset
 	var img := Image.create_empty(N, N, false, Image.FORMAT_RGBA8)
 	var corner := hb + band
-	var stud := 6.2 * s
+	# studs sit on the band's corners, centred on its middle line, so they stay compact
+	var stud_c := hb + band * 0.5
+	var stud := 5.4 * s
 	var crest_w := 9.0 * s
 	var crest_h := 5.5 * s
 	for y in N:
@@ -165,7 +167,7 @@ func _frame(icon: float, band_c: float, inset_c: float, round_c: float, base: Ve
 				# corner studs: bevelled diamonds on the band's corners, each set with a garnet
 				for sx: float in [-1.0, 1.0]:
 					for sy: float in [-1.0, 1.0]:
-						var lq := q - Vector2(sx, sy) * corner
+						var lq := q - Vector2(sx, sy) * stud_c
 						var dd := absf(lq.x) + absf(lq.y) - stud * 1.42
 						outer_d = minf(outer_d, dd / 1.42)
 						var dc := clampf(0.5 - dd / 1.42, 0.0, 1.0)
@@ -181,8 +183,9 @@ func _frame(icon: float, band_c: float, inset_c: float, round_c: float, base: Ve
 								col = col.lerp(garnet, ga)
 							metal = metal.lerp(col, dc) if cov > 0.0 else col
 							cov = maxf(cov, dc)
-				# crests top and bottom: a low bevelled point rising off the band
-				for sy: float in [-1.0, 1.0]:
+				# a crest on top: a low bevelled point rising off the band (none below, where
+				# the rank pips sit)
+				for sy: float in [-1.0]:
 					var h := (q.y - sy * corner) * sy   # height above the band's outer edge
 					if h > -band:
 						var dd := maxf((absf(q.x) / crest_w + h / crest_h - 1.0) * crest_h * 0.7, -h - band)

@@ -36,6 +36,7 @@ func setup(w: World, a: Sfx) -> void:
 	root = Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	root.draw.connect(_draw_ui)
 	layer.add_child(root)
 	portrait = Portrait.new()
@@ -176,10 +177,13 @@ func _draw_ui() -> void:
 		var spells: Array = SimBridge.spells(hero)
 		for i in 4:
 			var y := info.position.y + 150 + i * 72
-			var ic := Rect2(info.position.x + 36, y, 56, 56)
-			Ui.spell_icon(root, ic, hero, i, true)
-			root.draw_rect(ic, Defs.GOLD_DEEP, false, 1.5)
-			Ui.text(root, ["Q", "W", "E", "R"][i], ic.position + Vector2(4, 16), 13, Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+			var ic := Rect2(info.position.x + 40, y, 56, 56)
+			root.draw_rect(ic.grow(1), Color(0, 0, 0, 0.9))
+			Icons.draw_spell(root, ic, hero, i)
+			Icons.draw_frame(root, ic, i == 3)
+			var key := Rect2(ic.position + Vector2(2, 2), Vector2(16, 16))
+			root.draw_rect(key, Color(0.02, 0.03, 0.04, 0.84))
+			Ui.mid(root, ["Q", "W", "E", "R"][i], key.get_center().x, key.end.y - 3.5, 12, Defs.LIGHT, Ui.bold())
 			Ui.text(root, String(spells[i][0]), Vector2(ic.end.x + 18, y + 22), 22, Defs.LIGHT, Ui.bold())
 			Ui.text(root, String(spells[i][1]), Vector2(ic.end.x + 18, y + 48), 17, Defs.SOFT)
 			Ui.right(root, "%d mana  •  %.0fs" % [float(spells[i][2]), float(spells[i][3])], info.end.x - 36, y + 22, 15, Color8(140, 190, 255))

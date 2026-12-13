@@ -23,6 +23,8 @@ func _ready() -> void:
 	# of type ...DummyShader were leaked at exit".
 	await get_tree().process_frame
 	args = _parse(OS.get_cmdline_user_args())
+	# painted ability icons and the HUD chrome, for the hero select and every match
+	Icons.load_all()
 	if _harness() and DisplayServer.get_name() != "headless":
 		var w := get_window()
 		w.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT

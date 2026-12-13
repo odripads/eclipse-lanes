@@ -128,7 +128,7 @@ static func bar(ci: CanvasItem, r: Rect2, frac: float, color: Color, trail := -1
 ## Radial cooldown sweep over a square (dark wedge for the remaining fraction).
 ## Drawn as one indexed triangle fan (no triangulation, so clamped points that coincide
 ## at the corners raise no degenerate-polygon errors).
-static func sweep(ci: CanvasItem, r: Rect2, remaining: float, color := Color(0, 0, 0, 0.62)) -> void:
+static func sweep(ci: CanvasItem, r: Rect2, remaining: float, color := Color(0, 0, 0, 0.62), mirror := false) -> void:
 	if remaining <= 0.0:
 		return
 	const STEPS := 40
@@ -141,18 +141,25 @@ static func sweep(ci: CanvasItem, r: Rect2, remaining: float, color := Color(0, 
 	var c := r.get_center()
 	var rad := r.size.length() * 0.5
 	_fan_pts[0] = c
+	# the dark part runs from the hand clockwise to 12 o'clock (Icons.draw_sweep's mask);
+	# mirrored, from 12 o'clock clockwise to the hand
+	var a0 := -PI * 0.5 + (0.0 if mirror else TAU * (1.0 - remaining))
 	for k in STEPS + 1:
-		var a := -PI * 0.5 + TAU * remaining * float(k) / STEPS
+		var a := a0 + TAU * remaining * float(k) / STEPS
 		var p := c + Vector2(cos(a), sin(a)) * rad
 		_fan_pts[k + 1] = Vector2(clampf(p.x, r.position.x, r.end.x), clampf(p.y, r.position.y, r.end.y))
 	RenderingServer.canvas_item_add_triangle_array(ci.get_canvas_item(), _fan_idx, _fan_pts, PackedColorArray([color]))
 
-## Procedural spell glyph inside rect r (glyph from Defs.SPELL_GLYPHS).
+## Ability `slot` of `hero` in r: its painting, else its glyph (Icons.draw_spell); greyed
+## when not `ready`.
 static func spell_icon(ci: CanvasItem, r: Rect2, hero: int, slot: int, ready: bool) -> void:
+	Icons.draw_spell(ci, r, hero, slot, not ready)
+
+## A glyph icon's backdrop: the spell colour as a gradient with a soft glow behind.
+static func spell_back(ci: CanvasItem, r: Rect2, hero: int, slot: int, ready: bool) -> void:
 	hero = clampi(hero, 0, Defs.SPELL_COLORS.size() - 1)
 	var col: Color = Defs.SPELL_COLORS[hero][slot]
 	var dim := 1.0 if ready else 0.45
-	# gradient background with a soft radial glow behind the glyph
 	var top := col.darkened(0.55) * Color(dim, dim, dim)
 	var bot := col.darkened(0.85)
 	var pts := PackedVector2Array([r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)])
@@ -160,9 +167,47 @@ static func spell_icon(ci: CanvasItem, r: Rect2, hero: int, slot: int, ready: bo
 	var c := r.get_center()
 	var s := r.size.x * 0.5
 	ci.draw_circle(c, s * 0.62, Color(col, 0.10 * dim))
+	ci.draw_circle(c, s * 0.4, Color(col, 0.08 * dim))
+
+## A procedural spell glyph inside r (glyph from Defs.SPELL_GLYPHS).
+static func spell_art(ci: CanvasItem, r: Rect2, hero: int, slot: int, ready: bool) -> void:
+	hero = clampi(hero, 0, Defs.SPELL_COLORS.size() - 1)
+	var col: Color = Defs.SPELL_COLORS[hero][slot]
+	var dim := 1.0 if ready else 0.45
 	var g := Color(col.lightened(0.35), 0.95 * dim)
 	var soft := Color(g, 0.45 * dim)
-	glyph(ci, Defs.SPELL_GLYPHS[hero][slot], c, s, g, soft)
+	glyph(ci, Defs.SPELL_GLYPHS[hero][slot], r.get_center(), r.size.x * 0.5, g, soft)
+
+## A status icon's backdrop: a dark gradient, olive for a buff, oxblood for a debuff.
+static func status_back(ci: CanvasItem, r: Rect2, buff: bool) -> void:
+	var top := Color8(52, 62, 34) if buff else Color8(74, 26, 24)
+	var bot := Color8(12, 16, 9) if buff else Color8(20, 7, 7)
+	ci.draw_polygon(PackedVector2Array([r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]),
+		PackedColorArray([top, top.lightened(0.08), bot, bot]))
+
+## A status effect's glyph (Icons.STATUS) in its colour.
+static func status_art(ci: CanvasItem, r: Rect2, kind: String, col: Color) -> void:
+	var c := r.get_center()
+	var s := r.size.x * 0.5
+	ci.draw_circle(c, s * 0.66, Color(col, 0.14))
+	glyph(ci, kind, c, s * 0.94, Color(col.lightened(0.3), 0.98), Color(col, 0.55))
+
+## A four-pointed star of radius k at q.
+static func _star(ci: CanvasItem, q: Vector2, k: float, col: Color) -> void:
+	var pts := PackedVector2Array()
+	for j in 8:
+		pts.append(q + Vector2.from_angle(-PI * 0.5 + j * PI / 4.0) * (k if j % 2 == 0 else k * 0.36))
+	ci.draw_colored_polygon(pts, col)
+
+## A chain link: a stadium of half-length `len` and radius `rr` along unit vector d.
+static func _link(ci: CanvasItem, q: Vector2, d: Vector2, len: float, rr: float, col: Color, w: float) -> void:
+	var n := d.orthogonal()
+	var a := q - d * len
+	var b := q + d * len
+	ci.draw_line(a + n * rr, b + n * rr, col, w, true)
+	ci.draw_line(a - n * rr, b - n * rr, col, w, true)
+	ci.draw_arc(b, rr, d.angle() - PI * 0.5, d.angle() + PI * 0.5, 10, col, w, true)
+	ci.draw_arc(a, rr, d.angle() + PI * 0.5, d.angle() + PI * 1.5, 10, col, w, true)
 
 ## One spell glyph centred on c, half-size s.
 static func glyph(ci: CanvasItem, kind: String, c: Vector2, s: float, g: Color, soft: Color) -> void:
@@ -312,6 +357,52 @@ static func glyph(ci: CanvasItem, kind: String, c: Vector2, s: float, g: Color, 
 			for k in 3:
 				ci.draw_circle(P.call(0.2 + k * 0.12, -0.2 + k * 0.25), s * 0.07, g)
 			ci.draw_circle(P.call(-0.55, 0.05), s * 0.12, g)
+		"stun":
+			# three stars wheeling over a dazed brow
+			ci.draw_arc(P.call(0, 0.62), s * 0.55, PI * 1.12, PI * 1.88, 20, soft, 3.0, true)
+			ci.draw_arc(P.call(0, -0.02), s * 0.56, 0, TAU, 32, Color(soft, soft.a * 0.6), 2.0, true)
+			for k in 3:
+				var a := -PI * 0.5 + (k - 1) * 1.05
+				_star(ci, c + Vector2(cos(a) * 0.56, sin(a) * 0.36 - 0.02) * s, s * (0.24 if k == 1 else 0.19), g)
+		"silence":
+			# a horn of sound struck through
+			ci.draw_colored_polygon(PackedVector2Array([P.call(-0.58, -0.17), P.call(-0.32, -0.17), P.call(0.0, -0.46),
+				P.call(0.0, 0.46), P.call(-0.32, 0.17), P.call(-0.58, 0.17)]), g)
+			ci.draw_arc(P.call(0.04, 0), s * 0.3, -0.9, 0.9, 12, soft, 2.5, true)
+			ci.draw_arc(P.call(0.04, 0), s * 0.52, -0.8, 0.8, 12, soft, 2.5, true)
+			ci.draw_line(P.call(-0.62, 0.62), P.call(0.62, -0.62), Color(0.04, 0.03, 0.05, g.a), s * 0.24, true)
+			ci.draw_line(P.call(-0.62, 0.62), P.call(0.62, -0.62), g, s * 0.12, true)
+		"slow":
+			# an hourglass, its sand run low
+			ci.draw_colored_polygon(PackedVector2Array([P.call(-0.36, -0.54), P.call(0.36, -0.54), P.call(0.05, 0.0), P.call(-0.05, 0.0)]), soft)
+			ci.draw_colored_polygon(PackedVector2Array([P.call(-0.05, 0.0), P.call(0.05, 0.0), P.call(0.36, 0.54), P.call(-0.36, 0.54)]), soft)
+			ci.draw_colored_polygon(PackedVector2Array([P.call(-0.26, 0.54), P.call(0.0, 0.2), P.call(0.26, 0.54)]), g)
+			ci.draw_polyline(PackedVector2Array([P.call(-0.36, -0.54), P.call(0.05, 0.0), P.call(-0.36, 0.54)]), g, 2.0, true)
+			ci.draw_polyline(PackedVector2Array([P.call(0.36, -0.54), P.call(-0.05, 0.0), P.call(0.36, 0.54)]), g, 2.0, true)
+			ci.draw_line(P.call(-0.46, -0.6), P.call(0.46, -0.6), g, 3.5, true)
+			ci.draw_line(P.call(-0.46, 0.6), P.call(0.46, 0.6), g, 3.5, true)
+		"chain":
+			# two links locked together
+			var d := Vector2(1, -1).normalized()
+			_link(ci, P.call(-0.24, 0.24), d, s * 0.16, s * 0.2, g, 3.5)
+			_link(ci, P.call(0.24, -0.24), d, s * 0.16, s * 0.2, g, 3.5)
+			_link(ci, P.call(0, 0), d.orthogonal(), s * 0.1, s * 0.08, soft, 3.0)
+		"haste":
+			# a wing of three swept feathers
+			for k in 3:
+				var y := -0.42 + k * 0.3
+				ci.draw_colored_polygon(PackedVector2Array([P.call(-0.46, y + 0.16), P.call(0.6 - k * 0.2, y - 0.2),
+					P.call(0.4 - k * 0.2, y + 0.1), P.call(-0.42, y + 0.32)]), g if k == 0 else soft)
+			ci.draw_line(P.call(-0.56, 0.55), P.call(-0.44, -0.3), g, 3.5, true)
+		"plate":
+			# a breastplate
+			var sh := PackedVector2Array([P.call(-0.52, -0.5), P.call(-0.16, -0.58), P.call(0, -0.42), P.call(0.16, -0.58),
+				P.call(0.52, -0.5), P.call(0.44, 0.1), P.call(0.26, 0.56), P.call(-0.26, 0.56), P.call(-0.44, 0.1)])
+			ci.draw_colored_polygon(sh, soft)
+			sh.append(sh[0])
+			ci.draw_polyline(sh, g, 2.5, true)
+			ci.draw_line(P.call(0, -0.42), P.call(0, 0.5), g, 2.0, true)
+			ci.draw_arc(P.call(0, -0.02), s * 0.3, PI * 0.15, PI * 0.85, 12, g, 2.0, true)
 		_:
 			ci.draw_arc(c, s * 0.55, 0, TAU, 32, g, 3.0, true)
 
@@ -412,18 +503,41 @@ static func _item_orb(ci: CanvasItem, c: Vector2, s: float, col: Color, gold := 
 		ci.draw_circle(c + Vector2(-0.62, 0.28) * s, s * 0.1, col.lightened(0.45))
 		ci.draw_circle(c + Vector2(0.58, 0.34) * s, s * 0.08, Defs.GOLD)
 
-## Illustrated item families. Upgrades reuse the component silhouettes with richer materials.
-static func item_icon(ci: CanvasItem, r: Rect2, item: int) -> void:
-	var idx := maxi(item, 0)
-	var col: Color = ITEM_COLS[idx % ITEM_COLS.size()]
-	var top := col.darkened(0.62)
-	var bot := col.darkened(0.88)
+## Item `item` in r: its painted icon, else its baked or drawn illustration
+## (Icons.draw_item); greyed when `grey`.
+static func item_icon(ci: CanvasItem, r: Rect2, item: int, grey := false) -> void:
+	Icons.draw_item(ci, r, item, grey)
+
+static func item_colour(item: int) -> Color:
+	return ITEM_COLS[maxi(item, 0) % ITEM_COLS.size()]
+
+## Backdrop gradients per item tier (Icons.Tier): steel, jade, amber, amethyst, azure.
+const TIER_BACKS := [[Color8(50, 58, 68), Color8(11, 15, 20)], [Color8(30, 70, 50), Color8(7, 20, 15)],
+	[Color8(92, 66, 30), Color8(22, 14, 7)], [Color8(70, 40, 104), Color8(16, 9, 28)],
+	[Color8(26, 58, 96), Color8(7, 16, 30)]]
+
+## An item icon's backdrop: its tier's gradient, warmed by the item's own colour, with a
+## soft glow behind the illustration.
+static func item_back(ci: CanvasItem, r: Rect2, item: int) -> void:
+	var col := item_colour(item)
+	var pal: Array = TIER_BACKS[Icons.item_tier(item)]
+	var top: Color = (pal[0] as Color).lerp(col.darkened(0.55), 0.3)
+	var bot: Color = pal[1]
 	ci.draw_polygon(PackedVector2Array([r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]),
-		PackedColorArray([top, top.lightened(0.06), bot, bot]))
+		PackedColorArray([top.lightened(0.07), top, bot, bot.darkened(0.2)]))
+	var c := r.get_center()
+	var s := r.size.x * 0.5
+	for k in 3:
+		ci.draw_circle(c, s * (0.92 - k * 0.22), Color(col, 0.05 + k * 0.03))
+
+## An item's illustration. Upgrades reuse their components' silhouettes with richer
+## materials; an item without its own art (one the sim adds later) shows a cut gem.
+static func item_art(ci: CanvasItem, r: Rect2, item: int) -> void:
+	var idx := maxi(item, 0)
+	var col := item_colour(idx)
 	var c := r.get_center()
 	var s := r.size.x * 0.5
 	var P := func(x: float, y: float) -> Vector2: return c + Vector2(x, y) * s
-	ci.draw_circle(c, s * 0.72, Color(col, 0.1 if idx < 6 else 0.18))
 	if idx < 6:
 		match idx:
 			0: _item_sword(ci, P, col)
@@ -434,12 +548,33 @@ static func item_icon(ci: CanvasItem, r: Rect2, item: int) -> void:
 			5: _item_orb(ci, c, s, col)
 	elif idx < 12:
 		_upgrade_icon(ci, r, idx, col)
-	else:
+	elif idx < 15:
 		_active_icon(ci, r, idx, col)
-	if idx >= 6:
-		_item_gold_frame(ci, r)
 	else:
-		ci.draw_rect(r.grow(-1.0), Color(col.lightened(0.4), 0.22), false, 1.0)
+		_item_gem(ci, P, col)
+
+## An item's rim: gold metalwork round finished upgrades (violet for the priciest), a
+## thin rim in its tier's colour round the rest.
+static func item_trim(ci: CanvasItem, r: Rect2, item: int) -> void:
+	var tier := Icons.item_tier(item)
+	if tier == Icons.Tier.TOP or tier == Icons.Tier.LEGEND:
+		_item_gold_frame(ci, r, Icons.TIER_COLS[tier])
+		return
+	var w := maxf(1.0, r.size.x / 48.0)
+	ci.draw_rect(r.grow(-w * 0.5), Color(Icons.TIER_COLS[tier], 0.6), false, w)
+	ci.draw_rect(r.grow(-w - 0.5), Color(0, 0, 0, 0.35), false, 1.0)
+
+## A cut gem, lit from the top left.
+static func _item_gem(ci: CanvasItem, P: Callable, col: Color) -> void:
+	var rim := Color(0.03, 0.03, 0.05, 0.95)
+	_shape(ci, PackedVector2Array([P.call(-0.56, -0.16), P.call(-0.28, -0.52), P.call(0.28, -0.52), P.call(0.56, -0.16),
+		P.call(0, 0.62)]), col.darkened(0.25), rim, 1.6)
+	_shape(ci, PackedVector2Array([P.call(-0.56, -0.16), P.call(-0.28, -0.52), P.call(-0.1, -0.16)]), col.lightened(0.5), Color(0, 0, 0, 0), 0.0)
+	_shape(ci, PackedVector2Array([P.call(-0.1, -0.16), P.call(-0.28, -0.52), P.call(0.28, -0.52), P.call(0.1, -0.16)]), col.lightened(0.28), Color(0, 0, 0, 0), 0.0)
+	_shape(ci, PackedVector2Array([P.call(-0.56, -0.16), P.call(-0.1, -0.16), P.call(0, 0.62)]), col.lightened(0.12), Color(0, 0, 0, 0), 0.0)
+	_shape(ci, PackedVector2Array([P.call(0.1, -0.16), P.call(0.56, -0.16), P.call(0, 0.62)]), col.darkened(0.45), Color(0, 0, 0, 0), 0.0)
+	ci.draw_line(P.call(-0.56, -0.16), P.call(0.56, -0.16), Color(1, 1, 1, 0.35), 1.2, true)
+	ci.draw_circle(P.call(-0.3, -0.34), maxf(1.2, P.call(0.06, 0).distance_to(P.call(0, 0))), Color(1, 1, 1, 0.8))
 
 ## Placeholder glyphs for the active items (shop 12-14), ringed so they read as
 ## usable: a droplet charm, a shard with a step arrow, a lantern.
@@ -510,14 +645,14 @@ static func _upgrade_icon(ci: CanvasItem, r: Rect2, item: int, col: Color) -> vo
 			_item_orb(ci, c, s, col, true, true)
 			ci.draw_arc(c, s * 0.72, PI * 0.65, PI * 1.8, 32, Defs.GOLD.lightened(0.2), 1.4, true)
 
-static func _item_gold_frame(ci: CanvasItem, r: Rect2) -> void:
+static func _item_gold_frame(ci: CanvasItem, r: Rect2, col := Defs.GOLD) -> void:
 	var c := r.get_center()
 	var s := r.size.x * 0.5
 	var t := maxf(1.0, s * 0.07)
-	ci.draw_rect(r.grow(-t * 0.5), Defs.GOLD, false, t)
+	ci.draw_rect(r.grow(-t * 0.5), col, false, t)
 	if s > 16.0:
-		ci.draw_rect(r.grow(-t * 2.2), Color(Defs.GOLD_DEEP, 0.8), false, 1.0)
+		ci.draw_rect(r.grow(-t * 2.2), Color(col.darkened(0.3), 0.8), false, 1.0)
 	var k := maxf(1.5, s * 0.1)
 	for p in [r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]:
 		var q: Vector2 = p + (c - p).normalized() * k * 0.9
-		ci.draw_colored_polygon(PackedVector2Array([q + Vector2(0, -k), q + Vector2(k, 0), q + Vector2(0, k), q + Vector2(-k, 0)]), Defs.GOLD)
+		ci.draw_colored_polygon(PackedVector2Array([q + Vector2(0, -k), q + Vector2(k, 0), q + Vector2(0, k), q + Vector2(-k, 0)]), col)
