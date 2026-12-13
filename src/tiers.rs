@@ -364,6 +364,15 @@ pub fn face_weight(p: Vec2) -> f32 {
     f
 }
 
+/// Units may step from one tier to another at `p`: a ramp, a bridge or a gentle bank.
+pub fn passage(p: Vec2) -> bool {
+    ramps().iter().any(|r| {
+        let (t, w) = r.local(p);
+        t.abs() <= r.half_len + 24. && w.abs() <= r.half_w + 8.
+    }) || on_bridge(p)
+        || river_soft(p) > 0.
+}
+
 /// Trees, rocks and shrubs may stand at `p`: not on a walkable ledge's top, a ramp or
 /// its approach, or a cliff face (the 3D client draws the face as bare rock).
 pub fn keep_scenery(p: Vec2) -> bool {

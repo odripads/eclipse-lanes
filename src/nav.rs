@@ -528,6 +528,112 @@ mod tests {
         std::fs::write(path, out).unwrap();
     }
 
+    /// Open cells of different tiers touch only on a ramp, a bridge or a gentle
+    /// river bank: everywhere else a closed cliff band lies between them.
+    #[test]
+    fn cliffs_wall_off_the_tiers_and_ramps_cross_them() {
+        use layout::tiers::{self, ramps};
+        let g = grid();
+        let mut leaks = vec![];
+        for k in 0..N * N {
+            if !g.open[k] {
+                continue;
+            }
+            let p = center(k % N, k / N);
+            for (n, _) in g.neighbours(k) {
+                let q = center(n % N, n / N);
+                if layout::tier_at(p) != layout::tier_at(q) && !(tiers::passage(p) && tiers::passage(q)) {
+                    leaks.push((p, q));
+                }
+            }
+        }
+        assert!(leaks.is_empty(), "{} tier steps off any ramp, e.g. {:?}", leaks.len(), &leaks[..leaks.len().min(5)]);
+        for r in ramps() {
+            // walkable from foot to top along its middle, in one straight walk
+            let foot = r.c + r.dir * (r.half_len - 2.);
+            let top = r.c - r.dir * (r.half_len - 2.);
+            assert!(g.walkable(foot) && g.walkable(top) && g.line_clear(foot, top), "ramp {r:?}");
+            assert_eq!(layout::tier_at(top), r.upper);
+            assert_eq!(layout::tier_at(foot), r.lower);
+            // walled on both sides
+            let side = vec2(-r.dir.y, r.dir.x);
+            for t in [-0.7, -0.3, 0.2] {
+                for s in [-1., 1.] {
+                    let p = r.c + r.dir * (t * r.half_len) + side * s * (r.half_w + 14.);
+                    assert!(!g.walkable(p), "ramp {r:?} open at its side {p:?}");
+                }
+            }
+        }
+        // climbing to a base or a ledge away from its ramps means walking round to one:
+        // the closest open pair across the cliff, far from every ramp
+        let cells: Vec<Vec2> = (0..N * N).filter(|&k| g.open[k]).map(|k| center(k % N, k / N)).collect();
+        let bases = BASES.iter().map(|&b| (b, 260., 360.));
+        let ledges = tiers::ledge_plateaus().map(|k| (layout::lay().plateaus[k].0, 230., 360.));
+        for (anchor, clear, reach) in bases.chain(ledges) {
+            let near = |p: &&Vec2| {
+                p.distance(anchor) < 1500. && ramps().iter().all(|r| r.c.distance(**p) > clear)
+            };
+            let sd = |p: Vec2| tiers::high_sd(p);
+            let below: Vec<Vec2> = cells.iter().filter(near).filter(|p| layout::tier_at(**p) == layout::MID && sd(**p) < reach).copied().collect();
+            let above: Vec<Vec2> = cells.iter().filter(near).filter(|p| layout::tier_at(**p) == layout::HIGH && sd(**p) > -reach).copied().collect();
+            let (a, b) = below
+                .iter()
+                .flat_map(|a| above.iter().map(move |b| (*a, *b)))
+                .min_by(|x, y| x.0.distance(x.1).total_cmp(&y.0.distance(y.1)))
+                .unwrap_or_else(|| panic!("no open ground both sides of the cliff near {anchor:?}"));
+            let path = g.path(a, b);
+            let mut at = a;
+            let mut len = 0.;
+            for &p in &path {
+                assert!(g.line_clear(at, p));
+                len += at.distance(p);
+                at = p;
+            }
+            assert!(len > 3. * a.distance(b), "{a:?} climbs straight to {b:?} ({len:.0} units)");
+        }
+    }
+
+    /// Every structure has open ground beside it that both fountains reach (creeps
+    /// and heroes can hit it); both fountains (and so the shops round them), every
+    /// ledge top and both Gloamwell spots are reachable too.
+    #[test]
+    fn every_structure_fountain_and_shop_is_reachable() {
+        let g = grid();
+        let mut reach = vec![false; N * N];
+        let start = g.index(crate::contract::fountain(0));
+        let mut todo = vec![start];
+        reach[start] = true;
+        while let Some(k) = todo.pop() {
+            for (n, _) in g.neighbours(k) {
+                if !reach[n] {
+                    reach[n] = true;
+                    todo.push(n);
+                }
+            }
+        }
+        let reached = |p: Vec2, r: f32| {
+            (0..N * N).any(|k| reach[k] && center(k % N, k / N).distance(p) <= r)
+        };
+        for team in 0..2 {
+            assert!(reach[g.index(crate::contract::fountain(team))], "fountain {team}");
+            assert!(reached(BASES[team], 170. + 40.), "core {team}");
+            for lane in 0..3 {
+                for tier in 0..2 {
+                    let t = crate::sim::tower_pos(team, lane, tier);
+                    assert!(reached(t, 110. + 40.), "tower {team}/{lane}/{tier}");
+                }
+            }
+        }
+        for k in layout::tiers::ledge_plateaus() {
+            let c = layout::lay().plateaus[k].0;
+            assert!(reached(c, 120.), "ledge {k} at {c:?}");
+            assert_eq!(layout::tier_at(c), layout::HIGH);
+        }
+        for s in crate::sim::SHRINE_SPOTS {
+            assert!(reached(s, 60.), "Gloamwell spot {s:?}");
+        }
+    }
+
     #[test]
     fn nearest_open_is_open_and_close() {
         let g = grid();
