@@ -83,6 +83,7 @@ func _run() -> void:
 	_freeze()
 	_fog()
 	_items()
+	_escapes()
 	print("PROBE done: %d failed" % fails)
 	quit(1 if fails > 0 else 0)
 
@@ -1523,3 +1524,106 @@ func _items() -> void:
 			and bool(after.get("active", false)) and int(after["spot"]) == 0 and absf(at - 120.0) < 0.1,
 		"the Gloamwell rises at %.1f s with a public cue (spot %d): before active %s next %.1f s, then active %s at (%.0f, %.0f)" % [
 			at, rose, before["active"], before["next"], after.get("active", false), after.get("x", 0.0), after.get("y", 0.0)])
+
+# ------------------------------------------------------------------ round 4: escapes
+
+## Round 4, P0-1 and P0-2. The critic's seed-7 retreat: Aethra orders Frost Lance out
+## of range, then steps away with the Wayglass Shard; six seconds without input must see
+## no walk back and no Frost Lance spent. Then the critic's Blink sweep (29 midlane
+## origins x 72 aims, 900 out) at every rank, and the Shard (item_landing): no preview
+## past the reach, and a real cast or step lands on the preview.
+static func _hero_at(g: SimBridge) -> Vector2:
+	var a := g.units()
+	return Vector2(a[Defs.U_X], a[Defs.U_Y])
+
+func _escape_match() -> SimBridge:
+	var g := SimBridge.new()
+	g.new_match(2, false, 7)
+	g.test_quiet()
+	g.test_ready(2, 4)
+	g.test_ready(0, 1)
+	g.test_gold(5000)
+	g.buy(13)
+	return g
+
+func _escapes() -> void:
+	var g := _escape_match()
+	g.test_place(0, 2200.0, 2600.0)
+	g.hold()
+	var queued := g.cast(0, 3150.0, 1650.0)
+	var stepped := g.use_item(1, 1500.0, 3300.0)
+	var landed := _hero_at(g)
+	var drift := 0.0
+	for t in 180:
+		g.tick()
+		drift = maxf(drift, _hero_at(g).distance_to(landed))
+	var qcd := float((g.hero_state(0)["cd"] as Array)[0])
+	_check("escape", queued and stepped and drift < 0.01 and qcd == 0.0,
+		"seed 7: Frost Lance queued %s, Shard step %s to (%.0f, %.0f); 6 s without input: moved %.2f, Q cooldown %.2f" % [
+			queued, stepped, landed.x, landed.y, drift, qcd])
+	# the Blink sweep, ranks 1-4, and the Shard: preview never past the reach
+	var reaches := SimBridge.ability(2, 2)["reach"] as PackedFloat32Array
+	var worst := 0.0
+	var over := 0
+	var n := 0
+	var mismatched := 0
+	var tried := 0
+	var unsettled := 0
+	var lines := []
+	for rank in [1, 2, 3, 4, 5]:
+		var shard: bool = rank == 5
+		var reach := 550.0 if shard else reaches[rank - 1]
+		g = _escape_match()
+		if not shard:
+			g.test_ready(2, rank)
+		for x in range(1000, 3850, 100):
+			var origin := Vector2(x, 4800 - x)
+			g.test_place(0, origin.x, origin.y)
+			if origin.distance_to(g.item_landing(origin.x, origin.y)) > 0.1:
+				continue
+			for i in 72:
+				var aim := origin + Vector2.RIGHT.rotated(TAU * i / 72.0) * 900.0
+				var dest: Vector2 = g.item_landing(aim.x, aim.y) if shard else g.aim_plan(2, aim.x, aim.y)["dest"]
+				var d := origin.distance_to(dest)
+				n += 1
+				worst = maxf(worst, d - reach)
+				if d > reach + 0.01:
+					over += 1
+				# every sixth aim: really cast (or step) and compare. Let the hero settle
+				# first (an origin on a tower's footprint is shoved off it), then preview
+				# from where it stands and cast at once.
+				if i % 6 == 0:
+					var ok := false
+					g.test_place(0, origin.x, origin.y)
+					var rest := _hero_at(g)
+					for t in 60:
+						g.fast_forward(1)
+						var now := _hero_at(g)
+						if now == rest:
+							break
+						rest = now
+					g.fast_forward(1)
+					if _hero_at(g) != rest:
+						unsettled += 1
+						continue
+					tried += 1
+					g.test_cooldowns_clear()
+					if shard:
+						dest = g.item_landing(aim.x, aim.y)
+						ok = g.use_item(1, aim.x, aim.y)
+					else:
+						g.test_ready(2, rank)
+						dest = g.aim_plan(2, aim.x, aim.y)["dest"]
+						ok = g.cast(2, aim.x, aim.y)
+						for t in 5:
+							g.tick()
+					var at := _hero_at(g)
+					if not ok or at.distance_to(dest) > 0.5:
+						mismatched += 1
+						if lines.size() < 3:
+							lines.append("%s r%d (%.0f, %.0f)->(%.0f, %.0f): preview (%.0f, %.0f) landed (%.0f, %.0f)" % [
+								"Shard" if shard else "Blink", mini(rank, 4), origin.x, origin.y, aim.x, aim.y, dest.x, dest.y, at.x, at.y])
+					g.test_place(0, origin.x, origin.y)
+	_check("escape", n > 8000 and over == 0 and mismatched == 0 and tried > 1500,
+		"Blink ranks 1-4 and the Shard, %d midlane aims 900 out: %d previews past reach (worst %+.3f), %d of %d casts from rest off their preview (%d skipped: hero still shoved) %s" % [
+			n, over, worst, mismatched, tried, unsettled, lines])

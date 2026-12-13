@@ -993,8 +993,14 @@ impl Game {
         if d <= reach || d > WAYGLASS_RANGE + reach || self.under_enemy_tower(team, tp).is_some() {
             return;
         }
-        let land = tp + (pos - tp).normalize_or_zero() * (self.units[i].range * 0.5).min(120.);
-        self.use_item_by(i, 1, land);
+        let aim = tp + (pos - tp).normalize_or_zero() * (self.units[i].range * 0.5).min(120.);
+        // where the step really lands (trees and cliffs pull it short): only
+        // worth it if that is in striking range
+        let land = landing(pos, aim, WAYGLASS_RANGE);
+        if land.distance(tp) > reach || self.under_enemy_tower(team, land).is_some() {
+            return;
+        }
+        self.use_item_by(i, 1, aim);
     }
 
     /// The active item hero `i` should carry against this enemy lineup, if any.
@@ -1342,14 +1348,24 @@ impl Game {
         if d < 450. && self.item_ready(i, 1) {
             let step = self.route(i, f);
             let dir = (step - pos).normalize_or((f - pos).normalize_or_zero());
-            self.use_item_by(i, 1, pos + dir * WAYGLASS_RANGE);
+            let aim = pos + dir * WAYGLASS_RANGE;
+            // the step must really gain ground on the chaser where it lands
+            if landing(pos, aim, WAYGLASS_RANGE).distance(cp) > d + 150. {
+                self.use_item_by(i, 1, aim);
+            }
         }
         for slot in 0..4 {
             if !self.ready(i, slot) {
                 continue;
             }
             let aim = match self.bot_use(i, slot) {
-                Dash(len) | Leap(len) => Some(home(len)),
+                // only if the landing (pulled short by trees or cliffs) gains ground
+                Dash(len) | Leap(len) => {
+                    let reach = crate::kit::ability(self.hero_kind(i).unwrap_or(0), slot).reach
+                        [self.rank(i, slot).clamp(1, 4) - 1];
+                    let reach = if reach > 0. { reach } else { len };
+                    (landing(pos, home(len), reach).distance(cp) > d + 100.).then_some(home(len))
+                }
                 Vanish | Guard | Haste => Some(pos),
                 Disable(r) => (d < r).then_some(cp),
                 Cone(len) => (d < 0.8 * len).then_some(cp),

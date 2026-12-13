@@ -272,6 +272,18 @@ pub fn is_mobility(hero: usize, slot: usize) -> bool {
     )
 }
 
+/// Where a blink, dash or the Wayglass Shard from `from` aimed at `aim` lands:
+/// as far toward `aim` as `reach` allows, on the map, then onto the open ground
+/// nearest that spot that is still within `reach` of `from`
+/// (`nav::Grid::nearest_open_within`), so an aim into trees, rocks or a cliff face
+/// never carries the caster past the stated range. Casts, the item, the bots and
+/// both clients' aim previews all land here.
+pub fn landing(from: Vec2, aim: Vec2, reach: f32) -> Vec2 {
+    let to = (from + (aim - from).clamp_length_max(reach))
+        .clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
+    nav::grid().nearest_open_within(from, to, reach)
+}
+
 /// Nightbound: how far the bound hero may get from Sable before she steps
 /// behind it, the pause between steps, and the distance that snaps the bind.
 pub const BIND_LEASH: f32 = 300.;
@@ -742,6 +754,10 @@ pub struct Ex {
     pub task: Option<(Task, f32)>,
     /// How this unit walks to its current goal round trees and cliffs (see `waypoint`).
     pub plan: Plan,
+    /// The player idles in place after a blink, dash or Wayglass step: like hold
+    /// position it attacks only what is already in reach and never gives chase,
+    /// until the next order (see `relocate`).
+    pub calm: bool,
 }
 
 /// A walking plan: the goal it was made for, when, where that goal is on open
@@ -1823,6 +1839,7 @@ impl Game {
         self.break_channel(0);
         self.inner.ex[0].order = o;
         self.inner.ex[0].target = None;
+        self.inner.ex[0].calm = false;
     }
 
     /// Player: cast ability `slot` aimed at `p` (a ground point; unit-target
@@ -1966,15 +1983,14 @@ impl Game {
                 self.fx(pos, pos, 90., team, 0.6, 20);
             }
             // Wayglass Shard: step toward the point, landing on open ground
+            // within reach; whatever the hero was walking to (a move, a chase, a
+            // cast out of range) belongs to the spot it left, so it ends
             1 => {
-                let to = (pos + (p - pos).clamp_length_max(WAYGLASS_RANGE))
-                    .clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
-                let to = nav::grid().nearest_open(to);
+                let to = landing(pos, p, WAYGLASS_RANGE);
                 self.interrupt(i);
                 self.cancel_cast(i);
                 self.break_channel(i);
-                self.units[i].pos = to;
-                self.inner.ex[i].plan = Plan::default();
+                self.relocate(i, to, true);
                 self.fx(pos, pos, 40., team, 0.4, 14);
                 self.fx(to, to, 40., team, 0.4, 14);
             }
@@ -2482,9 +2498,8 @@ impl Game {
                     2 => rv([400., 450., 500., 550.]),
                     _ => 500.,
                 };
-                let to = reach(r);
-                let to = nav::grid().nearest_open(to);
-                self.units[i].pos = to;
+                let to = landing(pos, p, r);
+                self.relocate(i, to, true);
                 self.fx(pos, to, 40., team, 0.3, if h == 9 { 21 } else { 3 });
             }
             (0, 3) => {
@@ -2515,9 +2530,8 @@ impl Game {
                 self.fx(pos, pos, 50., team, 4., 2);
             }
             (1, 2) => {
-                let to = reach(450.);
-                let to = nav::grid().nearest_open(to);
-                self.units[i].pos = to;
+                let to = landing(pos, p, 450.);
+                self.relocate(i, to, true);
                 let d = rv([80., 130., 180., 230.]) + 0.6 * ap;
                 let stun = rv([0.6, 0.8, 1.0, 1.2]);
                 for j in self.aoe_targets(team, to, 170.) {
@@ -2633,9 +2647,8 @@ impl Game {
                 self.fx(c, c, 250., team, 0.4, 10);
             }
             (5, 2) => {
-                let to = reach(400.);
-                let to = nav::grid().nearest_open(to);
-                self.units[i].pos = to;
+                let to = landing(pos, p, 400.);
+                self.relocate(i, to, true);
                 let z = self.add_zone(i, pos, 90., 3., 0.5, 10);
                 z.to = to;
                 z.dmg = 0.5 * (rv([20., 30., 40., 50.]) + 0.15 * ap);
@@ -2703,9 +2716,8 @@ impl Game {
                 self.fx(pos, pos, 60., team, 0.5, 2);
             }
             (7, 2) => {
-                let to = reach(550.);
-                let to = nav::grid().nearest_open(to);
-                self.units[i].pos = to;
+                let to = landing(pos, p, 550.);
+                self.relocate(i, to, true);
                 let d = rv([100., 150., 200., 250.]) + 0.5 * ap;
                 for j in self.aoe_targets(team, to, 200.) {
                     self.damage(i, j, d, true);
@@ -3347,6 +3359,25 @@ impl Game {
         self.attack_on(s, j);
     }
 
+    /// Hero `i` blinked, dashed or stepped to `to`. Its walking plan is stale. With
+    /// `drop_order`, the order it had ends too: a move, a chase or a cast it was
+    /// walking into range for all aim at the place it just left, and carrying on
+    /// would walk an escaping hero straight back. The player then idles calmly
+    /// (`Ex::calm`: no chasing until the next order); a bot holds until its next
+    /// think picks a fresh order from where it stands.
+    fn relocate(&mut self, i: usize, to: Vec2, drop_order: bool) {
+        self.units[i].pos = to;
+        let rest = self.rest_order(i);
+        let player = i == 0 && !self.inner.autopilot;
+        let e = &mut self.inner.ex[i];
+        e.plan = Plan::default();
+        if drop_order {
+            e.order = rest;
+            e.target = None;
+            e.calm = player;
+        }
+    }
+
     /// Blink `i` to just behind `tgt` (as seen from where `i` stood, or along
     /// `dir` if on top of it); returns the way `i` then faces.
     fn step_behind(&mut self, i: usize, tgt: usize, dir: Vec2) -> Vec2 {
@@ -3354,8 +3385,10 @@ impl Game {
         let away = (tp - pos).try_normalize().unwrap_or(dir);
         let gap = radius(self.units[tgt].kind) + 20.;
         let to = (tp + away * gap).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
-        let to = nav::grid().nearest_open(to);
-        self.units[i].pos = to;
+        // never past the spot behind it: blocked ground there lands nearer
+        let to = landing(pos, to, pos.distance(to));
+        // the strike that follows sets the attack order (see `attack_on`)
+        self.relocate(i, to, false);
         self.fx(pos, pos, 50., team, 0.4, 14);
         self.fx(pos, to, 30., team, 0.25, 21);
         -away
@@ -4393,6 +4426,10 @@ impl Game {
             }
             return;
         }
+        // a new order ends the calm after a blink
+        if self.inner.ex[i].order != Order::Idle {
+            self.inner.ex[i].calm = false;
+        }
         // orders aimed into the trees or a building (bots pick raw points) end
         // on open ground
         match self.inner.ex[i].order {
@@ -4451,6 +4488,7 @@ impl Game {
                 // way; hold position (and a bot between orders) takes only what is
                 // in attack range, from where the hero stands
                 let hold = self.inner.ex[i].order == Order::HoldPosition
+                    || self.inner.ex[i].calm
                     || i != 0
                     || self.inner.autopilot;
                 let range = self.units[i].range + 30.;
@@ -7103,6 +7141,196 @@ mod tests {
         let p = g.units[0].pos;
         assert!(g.use_item(1, p + vec2(0., 150.)));
         assert!(g.units[0].pos.distance(p) < 200.);
+    }
+
+    /// The critic's seed-7 reproduction: Aethra orders Frost Lance out of range (she
+    /// starts walking toward it), then steps away with the Wayglass Shard. The walk
+    /// and the cast belong to the spot she left: six seconds with no input after the
+    /// step must see no movement back and no Frost Lance spent.
+    #[test]
+    fn wayglass_escape_drops_the_pending_cast_and_walk() {
+        let mut g = Game::with_seed(2, 7);
+        g.inner.next_wave = f32::INFINITY;
+        for i in 1..10 {
+            g.inner.ex[i].ai_t = 1e6;
+        }
+        g.units[0].items[WAYGLASS] = 1;
+        g.recompute(0);
+        g.inner.ex[0].ranks = [1, 0, 4, 0];
+        g.units[0].mana = g.units[0].max_mana;
+        g.units[0].pos = vec2(2200., 2600.);
+        g.hold();
+        assert!(g.cast(0, vec2(3150., 1650.)), "Frost Lance refused");
+        assert!(matches!(g.inner.ex[0].order, Order::Cast { slot: 0, .. }));
+        steps(&mut g, 0.2);
+        assert!(g.use_item(1, vec2(1500., 3300.)), "the Shard refused");
+        let landed = g.units[0].pos;
+        let mana = g.units[0].mana;
+        assert!(landed.distance(vec2(2200., 2600.)) > 300., "the Shard barely moved: {landed:?}");
+        assert!(!matches!(g.inner.ex[0].order, Order::Cast { .. }), "the cast order survived the step");
+        assert_eq!(g.inner.ex[0].target, None);
+        for t in 0..180 {
+            g.step(1. / 30.);
+            assert!(
+                g.units[0].pos.distance(landed) < 0.01,
+                "walked back {:.1} by tick {t}",
+                g.units[0].pos.distance(landed)
+            );
+        }
+        assert_eq!(g.units[0].cd[0], 0., "Frost Lance went off with no input");
+        assert!(g.units[0].mana >= mana, "mana spent with no input");
+        // the next order is obeyed as usual
+        g.order(landed + vec2(200., 0.), false);
+        steps(&mut g, 0.5);
+        assert!(g.units[0].pos.distance(landed) > 50.);
+    }
+
+    /// Every blink and dash used as an escape: a move order and an out-of-range cast
+    /// in progress, an enemy hero standing 400 from the landing spot (an idle hero
+    /// would chase it), then the escape. Six seconds without input: no step back,
+    /// no chase, nothing cast. A bot's order ends too (it holds until it thinks).
+    #[test]
+    fn every_escape_drops_the_old_order_and_never_walks_back() {
+        let dashes: Vec<(usize, usize)> = (0..10)
+            .flat_map(|h| (0..4).map(move |s| (h, s)))
+            .filter(|&(h, s)| crate::kit::ability(h, s).aim == crate::kit::Aim::Dash)
+            .collect();
+        assert_eq!(dashes.len(), 6, "{dashes:?}");
+        for &(h, slot) in &dashes {
+            for pending in ["move", "cast"] {
+                let mut g = Game::with_seed(h, 7);
+                g.inner.next_wave = f32::INFINITY;
+                for i in 1..10 {
+                    g.inner.ex[i].ai_t = 1e6;
+                }
+                let start = vec2(2000., 2800.);
+                g.units[0].pos = start;
+                g.units[0].level = 15;
+                g.recompute(0);
+                g.inner.ex[0].ranks = [4, 4, 4, 3];
+                g.units[0].mana = 10_000.;
+                let other = (0..4)
+                    .find(|&s| s != slot && cast_range(h, s).is_some() && !is_unit_target(h, s));
+                let toward = vec2(3150., 1650.);
+                match (pending, other) {
+                    ("cast", Some(s)) => {
+                        let far = start + (toward - start).normalize() * (cast_range(h, s).unwrap() + 600.);
+                        assert!(g.cast(s, far), "{h} {s} refused");
+                        assert!(matches!(g.inner.ex[0].order, Order::Cast { .. }));
+                    }
+                    _ => g.order(toward, false),
+                }
+                steps(&mut g, 0.2);
+                let away = vec2(1500., 3300.);
+                let reach = crate::kit::ability(h, slot).reach[3];
+                let want = landing(g.units[0].pos, away, reach);
+                // an enemy hero within idle acquire range of the landing spot, off to
+                // the side (clear of the caster's path)
+                let foe = (5..10).find(|&j| g.units[j].team != g.units[0].team).unwrap();
+                let side = (away - g.units[0].pos).normalize().perp();
+                g.units[foe].pos = nav::grid().nearest_open(want + side * 400.);
+                assert!(g.units[foe].pos.distance(want) < IDLE_ACQUIRE);
+                g.inner.ex[foe].stun = 1e6;
+                let cds = g.units[0].cd;
+                assert!(g.cast(slot, away), "{} refused", SPELLS[h][slot].0);
+                steps(&mut g, CAST_POINT[h][slot] + 0.05);
+                let landed = g.units[0].pos;
+                assert!(landed.distance(want) < 0.01, "{}: landed {landed:?}, preview {want:?}", SPELLS[h][slot].0);
+                for t in 0..180 {
+                    g.step(1. / 30.);
+                    assert!(
+                        g.units[0].pos.distance(landed) < 0.01,
+                        "{} after a {pending}: moved {:.1} by tick {t}",
+                        SPELLS[h][slot].0,
+                        g.units[0].pos.distance(landed)
+                    );
+                }
+                for s in (0..4).filter(|&s| s != slot) {
+                    assert_eq!(g.units[0].cd[s], cds[s], "{}: slot {s} went off with no input", SPELLS[h][slot].0);
+                }
+            }
+        }
+        // a bot that steps away holds where it lands until its next think
+        let mut g = quiet(0);
+        let b = 3;
+        g.units[b].items[WAYGLASS] = 1;
+        g.inner.ex[b].stun = 0.;
+        g.inner.ex[b].ai_t = 1e6;
+        g.units[b].pos = vec2(2000., 2800.);
+        g.inner.ex[b].order = Order::Move(vec2(2600., 2200.));
+        assert!(g.use_item_by(b, 1, vec2(1500., 3300.)));
+        assert_eq!(g.inner.ex[b].order, Order::Hold);
+        let landed = g.units[b].pos;
+        steps(&mut g, 1.);
+        assert!(g.units[b].pos.distance(landed) < 0.01);
+    }
+
+    /// Mobility range after terrain: from open ground all over the map (lanes past
+    /// groves, base corners, the rim), every dash at every rank and the Wayglass
+    /// Shard, aimed 900 out in 24 directions, land on open ground, exactly where the
+    /// shared `landing` (the aim preview) says, never past their reach.
+    #[test]
+    fn dashes_and_the_shard_land_in_reach_on_open_ground_as_previewed() {
+        let grid = nav::grid();
+        let mut kinds: Vec<(usize, Option<usize>)> = vec![(0, None)];
+        for h in 0..10 {
+            for s in 0..4 {
+                if crate::kit::ability(h, s).aim == crate::kit::Aim::Dash {
+                    kinds.push((h, Some(s)));
+                }
+            }
+        }
+        let origins: Vec<Vec2> = (0..12)
+            .flat_map(|j| (0..12).map(move |i| vec2(150. + i as f32 * 410., 150. + j as f32 * 410.)))
+            .chain([vec2(2000., 2800.), vec2(120., 2400.), vec2(4680., 2400.), vec2(2400., 4680.)])
+            .map(|p| grid.nearest_open(p))
+            .collect();
+        let (mut n, mut snapped, mut worst) = (0, 0, 0f32);
+        for &(h, slot) in &kinds {
+            let mut g = Game::with_seed(h, 3);
+            g.inner.next_wave = f32::INFINITY;
+            for i in 1..10 {
+                g.inner.ex[i].stun = 1e6;
+                g.units[i].pos = BASES[g.units[i].team];
+            }
+            g.units[0].items[WAYGLASS] = 1;
+            g.recompute(0);
+            let ranks = if slot.is_some() { 1..=4 } else { 1..=1 };
+            for rank in ranks {
+                if let Some(s) = slot {
+                    g.inner.ex[0].ranks[s] = rank;
+                }
+                let reach = slot.map_or(WAYGLASS_RANGE, |s| crate::kit::ability(h, s).reach[rank - 1]);
+                for &from in &origins {
+                    for k in 0..24 {
+                        let aim = from + Vec2::from_angle(k as f32 * std::f32::consts::TAU / 24.) * 900.;
+                        g.units[0].pos = from;
+                        g.units[0].mana = 10_000.;
+                        g.units[0].cd = [0.; 4];
+                        g.inner.ex[0].item_cd = [0.; 3];
+                        let want = landing(from, aim, reach);
+                        match slot {
+                            Some(s) => assert!(g.fire(0, s, aim, None)),
+                            None => assert!(g.use_item_by(0, 1, aim)),
+                        }
+                        let q = g.units[0].pos;
+                        n += 1;
+                        let what = slot.map_or("Wayglass Shard", |s| SPELLS[h][s].0);
+                        assert!(grid.walkable(q), "{what} r{rank} {from:?} -> {aim:?}: closed ground {q:?}");
+                        assert!(q.distance(want) < 0.01, "{what} r{rank}: landed {q:?}, preview {want:?}");
+                        let d = q.distance(from);
+                        worst = worst.max(d - reach);
+                        assert!(d <= reach + 0.01, "{what} r{rank} {from:?} -> {aim:?}: {d:.2} > {reach}");
+                        let straight = from + (aim - from).normalize() * reach;
+                        if q.distance(straight) > 1. {
+                            snapped += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(snapped > 200, "only {snapped} of {n} landings met trees, rocks or the rim");
+        assert!(worst <= 0.01, "overshoot {worst}");
     }
 
     #[test]

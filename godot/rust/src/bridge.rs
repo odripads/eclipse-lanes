@@ -713,6 +713,15 @@ impl SimBridge {
         self.harvest(Some(first));
         ok
     }
+    /// Where the player's Wayglass Shard aimed at sim point (x, y) would land now: the
+    /// same `sim::landing` the item uses (open ground nearest the aim, never past
+    /// `WAYGLASS_RANGE` from the hero).
+    #[func]
+    fn item_landing(&self, x: f32, y: f32) -> Vector2 {
+        let g = self.game();
+        let q = sim::landing(g.units[0].pos, Self::pt(x, y), sim::WAYGLASS_RANGE);
+        Vector2::new(q.x, q.y)
+    }
     /// `shop()` index of active item `slot` (Z, X, C order).
     #[func]
     fn active_items() -> PackedInt32Array {
@@ -1280,9 +1289,10 @@ impl SimBridge {
                 dest = from + dir * a.range;
             }
             Aim::Dash => {
-                // Game::fire: as far as the dash reaches toward the cursor, onto open ground
+                // Game::fire: as far as the dash reaches toward the cursor, onto the
+                // open ground nearest that within reach (the very function the cast uses)
                 ring = a.reach[rank - 1];
-                dest = nav::grid().nearest_open(on_map(from + (p - from).clamp_length_max(ring)));
+                dest = sim::landing(from, p, ring);
             }
             Aim::Point => {
                 // Game::in_cast_range: beyond range - 8 the hero walks, then casts at `p`
@@ -1369,6 +1379,18 @@ impl SimBridge {
             g.inner.ex[i].ai_t = 1e6;
         }
         g.update_sight();
+    }
+
+    /// Probe set-up (never used in play): every spell and active item of the player off
+    /// cooldown, full mana and health.
+    #[func]
+    fn test_cooldowns_clear(&mut self) {
+        let g = self.game_mut();
+        let u = &mut g.units[0];
+        u.cd = [0.; 4];
+        u.mana = u.max_mana;
+        u.hp = u.max_hp;
+        g.inner.ex[0].item_cd = [0.; 3];
     }
 
     /// Probe set-up (never used in play): the player's gold.
