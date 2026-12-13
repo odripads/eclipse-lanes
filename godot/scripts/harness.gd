@@ -929,7 +929,21 @@ func _ablate(b: Battle) -> void:
 		["mesh_lod_threshold 1.0 (4.0)", func(on): vp.mesh_lod_threshold = lod_thresh if on else 4.0],
 		["HUD live 3D portrait", func(on):
 			if b.hud and b.hud.portrait:
-				b.hud.portrait.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on else SubViewport.UPDATE_DISABLED],
+				if on:
+					b.hud.apply_quality(w.quality)
+				else:
+					b.hud.portrait.render_target_update_mode = SubViewport.UPDATE_DISABLED],
+		["HUD portrait 20 Hz (every frame)", func(on):
+			if b.hud and b.hud.portrait:
+				if on:
+					b.hud.apply_quality(w.quality)
+				else:
+					b.hud.portrait.render_target_update_mode = SubViewport.UPDATE_ALWAYS],
+		["quality light caps (all on)", func(on):
+			if on:
+				b.apply_quality(w.quality)
+			else:
+				showing.call(world_lights + fx_lights, true)],
 		["fx layer (particles+proj+zones)", func(on): b.fx.visible = on],
 		["fx decals only", func(on): showing.call(fx_decals, on)],
 		["fx particles only", func(on): showing.call(fx_particles, on)],

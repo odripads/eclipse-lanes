@@ -867,7 +867,7 @@ func _streak(from: Vector3, to: Vector3, color: Color, life: float, width := 0.2
 	var dir := (to - from).normalized()
 	if dir.length() > 0.01:
 		var up := Vector3.UP if absf(dir.y) < 0.95 else Vector3.RIGHT
-		m.global_basis = (Basis.looking_at(dir, up) * Basis(Vector3.RIGHT, PI * 0.5)).scaled(Vector3(rw, length, rw))
+		m.global_basis = (Basis.looking_at(dir, up) * Basis(Vector3.RIGHT, PI * 0.5)).scaled_local(Vector3(rw, length, rw))
 	_live.append([m, 0.0, life, "fade_mesh", 0.6])
 
 func _mover(from: Vector3, to: Vector3, color: Color, life: float, size: float) -> void:
