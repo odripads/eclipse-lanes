@@ -182,7 +182,9 @@ func _look(b: Battle, p: Vector2, zoom := 1.0) -> void:
 	b.rig.zoom_goal = zoom
 	b.rig.jump(p, true) # scripted focus always stops hero follow
 
-func _snap(name: String) -> void:
+## `small`: also save the shot at 1280x720 (`<name>_720.png`), the size a 720p window
+## shows the same 1920x1080 layout at, to judge small text.
+func _snap(name: String, small := false) -> void:
 	await RenderingServer.frame_post_draw
 	var img := get_viewport().get_texture().get_image()
 	var path := dir.path_join(name + ".png")
@@ -190,11 +192,25 @@ func _snap(name: String) -> void:
 		_missed(name)
 		return
 	print("shot ", path, " ", img.get_width(), "x", img.get_height())
+	if small:
+		img.resize(1280, 720, Image.INTERPOLATE_LANCZOS)
+		img.save_png(dir.path_join(name + "_720.png"))
 
-func _new(hero: int, seed: int) -> Battle:
+## A new autopilot match. `shoot_loading`: hold its loading screen a moment and shoot it.
+func _new(hero: int, seed: int, shoot_loading := false) -> Battle:
 	var b: Battle = main.start_battle(hero, false, seed)
 	b.bridge.set_autopilot(true)
 	b.input_enabled = false
+	if shoot_loading:
+		b.loading_hold = 1.5  # read when the (deferred) load begins
+		var t := Time.get_ticks_msec()
+		while b.loading and Time.get_ticks_msec() - t < 20000 and \
+				(b._loading_screen == null or b._loading_screen._bar < 0.6):
+			await get_tree().process_frame
+		if b.loading:
+			await _snap("00_loading", true)
+		else:
+			_missed("00_loading")
 	if b.loading:
 		await b.loaded
 	return b
@@ -379,19 +395,31 @@ func _combat_shot(b: Battle, shot: Shot, name: String, zoom: float, deadline: fl
 	_missed(name)
 
 func _shoot() -> void:
-	# hero select
+	# the title, then hero select (every hero's with --select-all)
 	var menu := Menu.new()
 	main.add_child(menu)
 	menu.setup(main.world, main.audio)
-	menu._select(int(args.get("hero", "1")))
+	var t := Time.get_ticks_msec()
+	while Art.peek(Art.MENU) == null and Time.get_ticks_msec() - t < 10000:
+		await get_tree().process_frame
 	if not menu.cards_done:
 		await menu.cards_ready
-	await _wait(0.6)
-	await _snap("00_menu")
+	await _wait(1.0)
+	await _snap("00_title", true)
+	menu.show_select()
+	var picks := range(10) if args.has("select-all") else [int(args.get("hero", "1"))]
+	for h in picks:
+		menu._select(h)
+		t = Time.get_ticks_msec()
+		while not menu.splash_settled() and Time.get_ticks_msec() - t < 10000:
+			await get_tree().process_frame
+		await _wait(0.3)
+		await _snap("00_menu" if picks.size() == 1 else "00_select_%s" % Art.splash(h), true)
+	menu.activate(false)  # as a match start does: the splashes go, the 3D world comes back
 	menu.queue_free()
 	await _frames(2)
 
-	var b: Battle = await _new(int(args.get("hero", "0")), int(args.get("seed", "7")))
+	var b: Battle = await _new(int(args.get("hero", "0")), int(args.get("seed", "7")), true)
 	b.time_scale = 0.0
 	_advance(b, 30 * 24)
 	await _frame_subject(b, SimBridge.fountain(0).lerp(Vector2(2400, 2400), 0.18), 1.1)
@@ -428,7 +456,7 @@ func _shoot() -> void:
 			await get_tree().process_frame
 		await _snap("09_finale")
 		await _wait(Battle.FINALE + 0.8)
-		await _snap("11_end")
+		await _snap("11_end", true)
 	else:
 		_missed("09_finale")
 		_missed("11_end")
@@ -468,7 +496,7 @@ func _shoot_ending() -> void:
 	while not b.ended:
 		await get_tree().process_frame
 	await _wait(0.8)
-	await _snap("ending_results")
+	await _snap("ending_results", true)
 	print("shoot ending: winner=%d at %s, camera %.0f units from the fallen core" % [
 		b.bridge.winner(), Defs.clock(b.bridge.time()),
 		b.rig.focus.distance_to(CameraRig.follow_point(Vector2(b.cur[b.finale_core * Defs.U_STRIDE + Defs.U_X], b.cur[b.finale_core * Defs.U_STRIDE + Defs.U_Y]), b.rig.zoom))])
