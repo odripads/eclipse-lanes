@@ -1499,13 +1499,16 @@ func _audio() -> void:
 	# playing leaves its stream to the audio server at exit)
 	await _free_sfx(sfx)
 
-## Stop an Sfx node's players and free it once the audio server has let go of their
-## streams (freed at once, a stream still mixing can be reported in use at exit).
+## Stop an Sfx node's players, free it, and give the audio server time to drop their
+## playbacks (it does so over its next mixes and frames; quitting before that reports
+## their streams still in use at exit).
 func _free_sfx(sfx: Sfx) -> void:
 	sfx.stop_all()
 	await process_frame
 	await create_timer(0.1).timeout
 	sfx.free()
+	await create_timer(0.15).timeout
+	await process_frame
 
 ## Every clip the client names (effects and their takes, announcer lines, music) loads,
 ## and every hero's 24 voice lines resolve.

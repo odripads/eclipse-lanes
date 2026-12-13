@@ -31,6 +31,12 @@ func run(m: Node, a: Dictionary) -> void:
 			await _shoot()
 		if shot_failed:
 			code = 1
+	# (--sound) stop the audio and let the server drop its playbacks before quitting, or
+	# their streams are reported still in use at exit
+	if main.audio and not main.audio.muted:
+		main.audio.toggle_mute()  # muted, nothing starts again (music, ambience, lines)
+		main.audio.stop_all()
+		await get_tree().create_timer(0.25).timeout
 	get_tree().quit(code)
 
 # ------------------------------------------------------------------ helpers
@@ -1167,8 +1173,18 @@ func _smoke() -> int:
 	var t0 := Time.get_ticks_msec()
 	var b: Battle = main.start_battle(int(args.get("hero", "0")), false, int(args.get("seed", "11")))
 	b.bridge.set_autopilot(true)
+	# wait for the load with a deadline: a stalled load fails the smoke and says where it
+	# stopped (card progress) instead of leaving the run hanging
+	var lt := Time.get_ticks_msec()
+	var lf := Engine.get_process_frames()
+	while b.loading and Time.get_ticks_msec() - lt < 240000:
+		await get_tree().process_frame
 	if b.loading:
-		await b.loaded
+		var card = b._loading_screen
+		print("SMOKE FAIL: the match never finished loading in %d s (%d frames; card %s, progress %.2f, bar %.2f)" % [
+			(Time.get_ticks_msec() - lt) / 1000, Engine.get_process_frames() - lf,
+			"up" if card else "none", card.progress if card else -1.0, card._bar if card else -1.0])
+		return 1
 	b.fixed_step = 0.5
 	b.max_steps = 20
 	var frames := 0
