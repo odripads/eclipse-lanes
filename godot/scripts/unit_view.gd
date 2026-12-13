@@ -59,6 +59,9 @@ var _aloft := 0.0
 ## How long a Skyfall glide lasts and how high the arc peaks, in metres (sim SKYFALL_TIME).
 const ALOFT_TIME := 1.0
 const ALOFT_PEAK := 7.0
+## Sim seconds this frame (Battle sets it before the views update; below 0, a view's own
+## dt): the glide keeps the sim's time, which Practice slows to 82%, so she lands on cue.
+static var sim_dt := -1.0
 
 static var _ring_tex: Texture2D
 static var _hero_ring_tex: Texture2D
@@ -201,6 +204,7 @@ func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -
 		add_child(ring)
 	elif kind == Defs.K_WARD:
 		ring = make_decal(ring_texture(), r * S * 2.0 * 3.0, Defs.TEAM[team] * Color(1.2, 1.2, 1.2, 0.7))
+		add_child(ring)
 	elif kind == Defs.K_BOSS:
 		ring = make_decal(ring_texture(), r * S * 2.0 * 1.7, Defs.BOSS_C * Color(1, 1, 1, 0.5))
 		add_child(ring)
@@ -256,12 +260,6 @@ func _set_outline(on: bool) -> void:
 			for si in mini(keep.size(), mesh.get_surface_override_material_count()):
 				mesh.set_surface_override_material(si, keep[si])
 		mesh.material_overlay = m
-
-func _notification(what: int) -> void:
-	# drop the silhouette before the model goes: at quit the shared outline material can be
-	# freed while a hero's render instance (on the cached hull mesh) still points at it
-	if what == NOTIFICATION_PREDELETE and kind == Defs.K_HERO and is_instance_valid(model):
-		_set_outline(false)
 
 ## Height of the floating focus crystal above a tower or core (projectiles start here).
 func crystal_height() -> float:
@@ -739,7 +737,7 @@ func _status_more(dt: float) -> void:
 	# Skyfall: Kessa rises on an arc while she glides (out of reach in the sim), then
 	# drops onto the landing
 	if flags & Defs.F_ALOFT != 0:
-		_aloft += dt
+		_aloft += sim_dt if sim_dt >= 0.0 else dt
 		model.position.y = sin(clampf(_aloft / ALOFT_TIME, 0.0, 1.0) * PI) * ALOFT_PEAK
 	elif _aloft > 0.0:
 		_aloft = 0.0

@@ -20,6 +20,12 @@ var _proj_frame := 0
 var _proj_total := {}      # src*1000+tgt -> Vector2(first seen distance, frame last seen)
 var _pools := {}           # preset -> Array[GPUParticles3D]
 var _live: Array = []      # [node, age, life, kind, data]
+## Live effects that time a gameplay warning (a telegraph's rings, its falling strike): they
+## age by `sim_dt`, so with the sim slowed (Practice runs it at 82%) they still end as the
+## strike lands. Everything else ages in real time.
+var _live_sim: Array = []
+## Sim seconds this frame (Battle sets it every frame); below 0, the frame's own dt.
+var sim_dt := -1.0
 var _lock_beam: MeshInstance3D
 var _lock_orb: MeshInstance3D
 var _range_ring: Decal
@@ -526,10 +532,11 @@ func warm_up(at: Vector2) -> Array:
 ## Drop every transient effect (spells in flight, rings, flashes) and stop the particle
 ## pools: the end of the loading warm-up.
 func clear_transient() -> void:
-	for e in _live:
+	for e in _live + _live_sim:
 		if is_instance_valid(e[0]):
 			(e[0] as Node).queue_free()
 	_live.clear()
+	_live_sim.clear()
 	for preset in _pools:
 		for p in _pools[preset]:
 			(p as GPUParticles3D).emitting = false
@@ -927,8 +934,20 @@ func _rain(at: Vector3, radius_m: float, color: Color, life: float, amount: int,
 	_live.append([p, 0.0, life + 0.5, "emitter", life])
 
 func _tick_live(dt: float) -> void:
+	_live = _tick_entries(_live, dt)
+	if not _live_sim.is_empty():
+		_live_sim = _tick_entries(_live_sim, sim_dt if sim_dt >= 0.0 else dt)
+
+## Move the live effects added since index `from` onto the sim's clock (`_live_sim`).
+func _to_sim_clock(from: int) -> void:
+	for k in range(from, _live.size()):
+		_live_sim.append(_live[k])
+	_live.resize(from)
+
+## Age each effect in `list` by `dt` and animate it; returns the ones still running.
+func _tick_entries(list: Array, dt: float) -> Array:
 	var keep: Array = []
-	for e in _live:
+	for e in list:
 		var node: Node3D = e[0]
 		e[1] += dt
 		var t: float = e[1] / e[2]
@@ -975,7 +994,7 @@ func _tick_live(dt: float) -> void:
 				for l in node.find_children("*", "OmniLight3D", true, false):
 					(l as OmniLight3D).light_energy *= 0.9
 		keep.append(e)
-	_live = keep
+	return keep
 
 # ------------------------------------------------------------------ spells
 
@@ -1206,19 +1225,23 @@ func _spell_kind(kind: int, team: int, a: Vector3, b: Vector3, r: float, duratio
 			_flash(b + up * 1.5, Defs.BLOOD_C, 5.0, 6.0, 0.3)
 			_shake(b, 0.12)
 		16:  # telegraph: a strike lands at b when the effect ends (duration = delay)
-			if hero == 13:  # Beckon: a warm ring under the ally about to be lifted
+			# its rings and falling strike run on the sim's clock (`_live_sim`)
+			var n0 := _live.size()
+			if hero == 13 and slot == 2 and team != Defs.NEUTRAL:
+				# Beckon: a warm ring under the ally about to be lifted (no danger here)
 				_ring(b, maxf(r, 1.2), Color(col, 0.85), duration, "area", false)
 				burst("level", b + Vector3(0, 0.2, 0), col, 24)
-				return
-			_ring(b, r, Color(1.0, 0.45, 0.2, 0.85), duration, "area", false)
-			var shrink := decal("ring", Vector2(r * 2.0, r * 2.0), Color(1.0, 0.8, 0.4))
-			add_child(shrink)
-			shrink.global_position = b
-			_live.append([shrink, 0.0, duration, "close_ring", r * 2.0])
-			if hero == 10 and team != Defs.NEUTRAL:  # Skyfall: Kessa herself is what falls; her shadow marks the spot
-				_ring(b, r * 0.8, Color(0.03, 0.03, 0.05, 0.55), duration, "area", false)
-			elif duration > 0.55 and team != Defs.NEUTRAL:
-				_falling(b, duration, hero, slot)
+			else:
+				_ring(b, r, Color(1.0, 0.45, 0.2, 0.85), duration, "area", false)
+				var shrink := decal("ring", Vector2(r * 2.0, r * 2.0), Color(1.0, 0.8, 0.4))
+				add_child(shrink)
+				shrink.global_position = b
+				_live.append([shrink, 0.0, duration, "close_ring", r * 2.0])
+				if hero == 10 and team != Defs.NEUTRAL:  # Skyfall: Kessa herself is what falls; her shadow marks the spot
+					_ring(b, r * 0.8, Color(0.03, 0.03, 0.05, 0.55), duration, "area", false)
+				elif duration > 0.55 and team != Defs.NEUTRAL:
+					_falling(b, duration, hero, slot)
+			_to_sim_clock(n0)
 		17:  # poison splash
 			burst("hit", b + up, Defs.POISON_C, 28, 0.4)
 			_ring(b, 1.0, Defs.POISON_C, 0.4)
@@ -1739,12 +1762,18 @@ var _last_lock := -1
 func set_lock(i: int) -> void:
 	_last_lock = i
 
+## Yselle's glass wall (sim.rs GLASS_WALL, GLASS_THICK): its length across the cast and
+## its half-thickness, in sim units.
+const GLASS_WALL := 600.0
+const GLASS_THICK := 20.0
+
 ## Spell aim preview, drawn from SimBridge.aim_plan (the plan the cast itself follows,
 ## see Battle.aim_at): the cast range (or dash reach) round the hero, the area where the
 ## spell really lands, the unit a unit-target spell takes, and, out of range, the walk:
 ## a pale path to the spot where the hero stops to cast, with the range ring pulsing.
 ## `hero_at` is the hero's drawn (interpolated) position; an empty plan hides it all.
-func aim(plan: Dictionary, color: Color, hero_at := Vector3.INF) -> void:
+## `wall_len` > 0 draws a point spell as a wall that long (Yselle's glass wall).
+func aim(plan: Dictionary, color: Color, hero_at := Vector3.INF, wall_len := 0.0) -> void:
 	for d in [_aim_area, _aim_line, _aim_range, _aim_cone, _aim_target, _aim_walk, _aim_stand]:
 		d.visible = false
 	if plan.is_empty():
@@ -1772,11 +1801,21 @@ func aim(plan: Dictionary, color: Color, hero_at := Vector3.INF) -> void:
 			_aim_area.size = Vector3(r * S * 2.0, 6.0, r * S * 2.0)
 			_aim_area.modulate = Color(color, 0.85)
 		"point", "dash":
-			_aim_area.visible = true
-			_aim_area.global_position = world.at(dest.x, dest.y)
-			var rr := maxf(radius, 60.0)
-			_aim_area.size = Vector3(rr * S * 2.0, 6.0, rr * S * 2.0)
-			_aim_area.modulate = Color(color, 0.9)
+			if wall_len > 0.0:
+				# the wall as the sim raises it (sim.rs, Yselle's slot 1): centred where it
+				# lands, across the line from where she casts to the point aimed at
+				var src: Vector2 = plan["stand"] if walk else from
+				var along: Vector2 = (plan["at"] as Vector2) - src
+				if along.length() < 0.001:
+					along = dest - from
+				var across := along.normalized().orthogonal() * (0.5 * wall_len)
+				_path(_aim_line, dest - across, dest + across, GLASS_THICK * 2.0 * S, Color(color, 0.9))
+			else:
+				_aim_area.visible = true
+				_aim_area.global_position = world.at(dest.x, dest.y)
+				var rr := maxf(radius, 60.0)
+				_aim_area.size = Vector3(rr * S * 2.0, 6.0, rr * S * 2.0)
+				_aim_area.modulate = Color(color, 0.9)
 			if kind == "dash":
 				# the dash's own path, hero to landing (clamped to its reach)
 				_path(_aim_walk, hero2, dest, 0.7, Color(color, 0.55))

@@ -875,7 +875,8 @@ func _draw_hud() -> void:
 	# Keep a hovered slot's description above toasts, status chips and the shop.
 	if _tooltip != null:
 		_tooltip.draw(root)
-	if float(st["hp"]) <= 0.0 and _end == 0:
+	# (a Tide Ember revive is no death: its recap would be the last one's)
+	if float(st["hp"]) <= 0.0 and _end == 0 and not st.get("ember_reviving", false):
 		_death_recap(st)
 	_banner()
 	if battle.scoreboard and not modal():
@@ -1498,13 +1499,17 @@ static func secs(v: float) -> String:
 		return "%.1f s" % v
 	return "%.2f s" % v
 
-## One tooltip number in its measure ("flat", "s", "%", "dist").
+## One tooltip number in its measure ("flat", "s", "%", "dist"). A small flat number keeps
+## its fraction, to two places at most (Whetted Edge's 0.7 attack damage a notch), so
+## neither it nor the next rank's value rounds away.
 static func tip_value(v: float, measure: String) -> String:
 	match measure:
 		"s":
 			return secs(v)
 		"%":
 			return "%d%%" % roundi(v * 100.0)
+	if absf(v) < 10.0 and absf(v - roundf(v)) >= 0.005:
+		return ("%.2f" % v).rstrip("0").rstrip(".")
 	return "%d" % roundi(v)
 
 ## An ability's tooltip from SimBridge.ability_numbers(): "head" (rank, mana, cooldown
@@ -2332,12 +2337,44 @@ func _banner() -> void:
 	Ui.mid(root, String(b[1]), cx, y + 28, 20, Color(team_col.lightened(0.3), a), Ui.bold(), 3)
 
 ## Copies of each item the player owns: the inventory and the stash.
-func _have(st: Dictionary) -> PackedInt32Array:
+static func _have(st: Dictionary) -> PackedInt32Array:
 	var have: PackedInt32Array = (st["items"] as PackedInt32Array).duplicate()
 	var stash: PackedInt32Array = st.get("stash", PackedInt32Array())
 	for k in mini(have.size(), stash.size()):
 		have[k] += stash[k]
 	return have
+
+## Buying shop item `k` for a player in state `st` (hero_state), planned as the sim plans
+## a purchase (economy.rs `plan_item`): owned parts are used first; any other part is bought
+## in person at a shop in reach that sells it, or, if the base shop sells it, from anywhere
+## into the stash. x: the first part that can't be bought from here, -1 if none (it can be
+## `k` itself); y: 1 when something bought goes to the stash instead of the bag.
+static func buy_plan(items: Array, k: int, st: Dictionary) -> Vector2i:
+	return _plan_part(items, k, _have(st), int(st.get("reach", 0)), true)
+
+static func _plan_part(items: Array, k: int, free: PackedInt32Array, reach: int, top: bool) -> Vector2i:
+	if not top and k < free.size() and free[k] > 0:
+		free[k] -= 1
+		return Vector2i(-1, 0)
+	var it: Array = items[k]
+	var sold := int(it[6])
+	if int(it[3]) != 1:
+		if sold & reach == 0 and sold & 1 == 0:
+			return Vector2i(k, 0)
+		return Vector2i(-1, 1 if sold & reach == 0 else 0)
+	var out := Vector2i(-1, 0)
+	for part in (it[4] as PackedInt32Array):
+		var r := _plan_part(items, part, free, reach, false)
+		if r.x >= 0:
+			return r
+		out.y = maxi(out.y, r.y)
+	return out
+
+## The shops that sell an item the base shop doesn't (`sold`: 2 side, 4 hidden), for messages.
+static func shop_places(sold: int) -> String:
+	if sold & 6 == 6:
+		return "side or hidden shops"
+	return "hidden shops" if sold & 4 else "side shops"
 
 ## The shop (see shop_rects): title and shops in reach, the suggested items, the tabs,
 ## the open tab's grid and the picked item's details.
@@ -2552,6 +2589,7 @@ func _details(st: Dictionary, lay: Dictionary, have: PackedInt32Array, m: Vector
 	var price := battle.bridge.price_now(k)
 	var reach := int(st.get("reach", 0))
 	var sold := int(it[6])
+	var plan := buy_plan(battle.shop_items, k, st)
 	var status := ""
 	var sc := Defs.SOFT
 	if price < 0:
@@ -2560,6 +2598,12 @@ func _details(st: Dictionary, lay: Dictionary, have: PackedInt32Array, m: Vector
 			status = "Sold only at the hidden shops"
 		elif int(it[7]) >= 0 and have[k] > 0 and int(it[3]) != 2:
 			status = "You own one already"
+		elif plan.x == k:
+			status = "Sold only at the %s" % shop_places(sold)
+		elif plan.x >= 0:
+			# a part only another shop sells, and the player lacks it
+			var part: Array = battle.shop_items[plan.x]
+			status = "Needs %s (%s)" % [part[0], shop_places(int(part[6]))]
 		else:
 			status = "No room in the inventory or the stash"
 	elif price > gold:
@@ -2567,6 +2611,9 @@ func _details(st: Dictionary, lay: Dictionary, have: PackedInt32Array, m: Vector
 		status = "Need %d more gold" % (price - gold)
 	elif reach == 0 or (int(it[3]) != 1 and sold & reach == 0):
 		status = "Goes to your stash    •    C sends the courier"
+	elif plan.y == 1:
+		# bought here, some parts only the base shop sells: they wait in the stash
+		status = "Parts go to your stash    •    C sends the courier"
 	else:
 		sc = OWNED_C
 		status = "Lands in your bag"
@@ -2770,7 +2817,9 @@ func _satchel(st: Dictionary) -> void:
 			sc = MISSING_C
 		"deliver":
 			var who := int(cr.get("for", -1))
-			status = "Courier bringing your items" if who == 0 else "Courier busy for %s" % Defs.HEROES[battle.bridge.hero_of(who) % 10]
+			var h := battle.bridge.hero_of(who) if who > 0 else -1
+			var whom := Defs.HEROES[h] if h >= 0 and h < Defs.HEROES.size() else "an ally"
+			status = "Courier bringing your items" if who == 0 else "Courier busy for %s" % whom
 			sc = OWNED_C if who == 0 else Defs.SOFT
 		"return":
 			status = "Courier heading home"
@@ -2912,8 +2961,9 @@ func _modal() -> void:
 		["Minimap", "Click to look, right-click to move"],
 		["M  /  F  /  Esc", "Audio  /  Fullscreen  /  Resume"],
 	]
+	# 26 px rows (baselines): the last one ends some 30 px above the Resume button
 	for j in lines.size():
-		var y := r.position.y + 160 + j * 30
+		var y := r.position.y + 150 + j * 26
 		Ui.text(root, lines[j][0], Vector2(r.position.x + 60, y), 19, Defs.GOLD, Ui.bold())
 		Ui.text(root, lines[j][1], Vector2(r.position.x + 330, y), 19, Defs.LIGHT)
 	_button(Rect2(cx - 300, r.end.y - 196, 600, 62), "Resume", "btn_resume", true)

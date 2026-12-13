@@ -325,8 +325,11 @@ func _frame(dt: float) -> void:
 	units.process_mode = Node.PROCESS_MODE_INHERIT if animating else Node.PROCESS_MODE_DISABLED
 	fx.process_mode = units.process_mode
 	var steps := 0
+	# sim seconds this frame (Practice runs the sim at 82%)
+	var sim_dt := 0.0
 	if running:
-		acc += (fixed_step if fixed_step > 0.0 else dt * time_scale * (0.82 if bridge.practice() else 1.0))
+		sim_dt = fixed_step if fixed_step > 0.0 else dt * time_scale * (0.82 if bridge.practice() else 1.0)
+		acc += sim_dt
 		var ts := Perf.start()
 		while acc >= TICK and bridge.winner() < 0:
 			prev = cur
@@ -359,6 +362,11 @@ func _frame(dt: float) -> void:
 	_handle_spawned(bridge.take_spawned())
 	Perf.add_since("cues", tc)
 	var udt := dt if animating else 0.0
+	# gameplay timing (warning rings, Kessa's glide) keeps the sim's clock; in the ending,
+	# with the sim stopped, it runs on in real time like the rest of the world
+	var gdt := sim_dt if running else udt
+	UnitView.sim_dt = gdt
+	fx.sim_dt = gdt
 	_check_selection()
 	units.hovered = _hover_index()
 	units.selected = selected
@@ -496,6 +504,9 @@ func _unhandled_input(e: InputEvent) -> void:
 	if not (e is InputEventKey):
 		return
 	var k := e as InputEventKey
+	# the scoreboard shows while Tab is held: its release counts under the pause panel too
+	if not k.pressed and k.physical_keycode == KEY_TAB:
+		scoreboard = false
 	if hud.modal():
 		if k.pressed and not k.echo and k.physical_keycode == KEY_ESCAPE and paused and not ended:
 			set_paused(false)
@@ -918,13 +929,15 @@ func learn(slot: int) -> void:
 ## A refusal says why: sold only at the hidden shops, one owned already, no room, gold.
 func buy(slot: int) -> void:
 	var reach := int(stats.get("reach", 0))
+	# the purchase as the sim plans it, from what is held before it
+	var plan := Hud.buy_plan(shop_items, slot, stats)
 	if bridge.buy(slot):
 		_sim_dirty = true
 		if audio:
 			audio.ui("buy")
 			audio.hero_say("buy")
 		var after: Dictionary = bridge.hero_state(0)
-		var stashed := reach == 0 or ((after.get("stash", PackedInt32Array()) as PackedInt32Array)[slot] > 0 \
+		var stashed := reach == 0 or plan.y == 1 or ((after.get("stash", PackedInt32Array()) as PackedInt32Array)[slot] > 0 \
 			and int(shop_items[slot][6]) & reach == 0)
 		hud.toast("%s    •    In the stash: C sends the courier" % shop_items[slot][0] if stashed else String(shop_items[slot][0]))
 		return
@@ -940,10 +953,16 @@ func buy(slot: int) -> void:
 			hud.toast("No Watchlights in stock    •    One more in %d s" % ceili(float(bridge.ward_info()["restock"])))
 		elif slot == ward:
 			hud.toast("You own all the Watchlights you may    •    Plant one with T")
-		elif int(shop_items[slot][6]) == 4:
+		elif int(shop_items[slot][6]) == 4 and reach & 4 == 0:
 			hud.toast("%s is sold only at the hidden shops" % shop_items[slot][0])
 		elif int(shop_items[slot][7]) >= 0 and int(shop_items[slot][3]) != 2 and have > 0:
 			hud.toast("You already own the %s" % shop_items[slot][0])
+		elif plan.x == slot:
+			hud.toast("%s is sold only at the %s" % [shop_items[slot][0], Hud.shop_places(int(shop_items[slot][6]))])
+		elif plan.x >= 0:
+			# a part only another shop sells, and the player lacks it
+			hud.toast("%s needs the %s    •    Sold only at the %s" % [shop_items[slot][0], shop_items[plan.x][0],
+				Hud.shop_places(int(shop_items[plan.x][6]))])
 		else:
 			hud.toast("Inventory and stash are full    •    Right-click an item to sell")
 	else:
@@ -1048,7 +1067,9 @@ func _update_aim() -> void:
 	aim_plan = aim_at(aim_slot, get_viewport().get_mouse_position())
 	var col: Color = Defs.SPELL_COLORS[hero][aim_slot] if hero < Defs.SPELL_COLORS.size() else Defs.GOLD
 	var v := units.view(0)
-	fx.aim(aim_plan, col, v.global_position if v else Vector3.INF)
+	# Yselle's glass wall (hero 12, slot 1) previews as the wall itself
+	var wall := Fx.GLASS_WALL if hero == 12 and aim_slot == 1 else 0.0
+	fx.aim(aim_plan, col, v.global_position if v else Vector3.INF, wall)
 
 func _update_cursor() -> void:
 	var kind := "point"
@@ -1172,6 +1193,11 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 					hud.toast("%s took the %s" % [_hero_name(a), item] if a != 0 else "You took the %s" % item)
 			Defs.Cue.EMBER_SAVE:
 				hud.banner("The Tide Ember Burns", "%s will rise where they fell" % _hero_name(a), _team_of(a))
+				if a == 0:
+					# down until the Ember revives: no spell, ward or attack stays armed
+					aim_slot = -1
+					aim_ward = false
+					attack_armed = false
 			Defs.Cue.EMBER_REVIVE:
 				var v := units.view(a)
 				if v and not _hidden(a):

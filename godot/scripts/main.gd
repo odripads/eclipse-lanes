@@ -157,8 +157,10 @@ func _on_leave(restart: bool, hero: int, practice: bool) -> void:
 		menu.activate(true)
 
 ## Static caches hold materials and textures; drop them while the renderer still exists.
+## The dressed unit materials (Models._dressed) stay: the views using them are deleted
+## after this, and headless a render instance updated as its node goes then read them
+## freed ("material is null" at quit). Script teardown frees them, renderer still up.
 func _exit_tree() -> void:
-	Models._dressed.clear()
 	Models._scenes.clear()
 	Fx._spark_mats.clear()
 	Fx._tex_cache.clear()
