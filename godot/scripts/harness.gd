@@ -1287,6 +1287,8 @@ func _smoke() -> int:
 				b.rig.follow = true
 			35:
 				b.drink_pearl()
+	if b.paused:
+		b.set_paused(false)
 	await _frames(3)
 	var w := b.bridge.winner()
 	var end_ok := await _smoke_ending(b) if w >= 0 else false

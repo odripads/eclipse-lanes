@@ -30,6 +30,8 @@ func _ready() -> void:
 	# the title's backdrop and the loading screen load on worker threads while the world builds
 	Art.request(Art.MENU)
 	Art.request(Art.LOADING)
+	# painted ability icons and the HUD chrome, for the hero select and every match
+	Icons.load_all()
 	if _harness() and DisplayServer.get_name() != "headless":
 		var w := get_window()
 		w.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT

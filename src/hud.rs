@@ -2,18 +2,36 @@
 //! abilities, inventory, commands), the shop, the death recap with buyback, the
 //! scoreboard and the pause / match report. Layout is in the 1440 x 900 UI space.
 use super::*;
+mod buttons;
 mod field;
 mod icons;
 mod juice;
+mod paint;
 mod spells;
+use buttons::{relic_icon, UNAFFORD_C};
+pub use buttons::Feedback;
 pub use juice::Juice;
 pub use spells::spell_fx;
 use spells::*;
 
-/// Build the HUD's textures (fog, minimap, icon atlas) behind the loading card.
+/// Build the HUD's textures (fog, minimap, icon atlas, the painted icons and chrome)
+/// behind the loading card.
 pub fn preload() {
     field::preload();
+    paint::preload();
     icons::preload();
+}
+
+/// Heroes with painted ability icons (the rest draw glyphs).
+pub fn painted_heroes() -> Vec<&'static str> {
+    paint::painted()
+}
+
+/// Ability `slot` of `hero` in `r`, framed (the hero select's kit).
+pub fn spell_icon(hero: usize, slot: usize, r: Rect) {
+    draw_rectangle(r.x - 1., r.y - 1., r.w + 2., r.h + 2., Color::new(0., 0., 0., 0.9));
+    icons::spell(hero, slot, r, false, WHITE);
+    paint::frame(r, slot == 3, WHITE);
 }
 
 // ---------------------------------------------------------------- layout
@@ -107,20 +125,25 @@ pub fn row(i: usize) -> Rect {
     }
 }
 
-/// Ability box for slot `i` (Q W E R).
+/// Ability box for slot `i` (Q W E R); the ultimate's is a little larger, in its
+/// ornate frame.
 pub fn ability(i: usize) -> Rect {
-    Rect::new(612. + 92. * i as f32, 778., 80., 80.)
+    if i == 3 {
+        Rect::new(612. + 92. * 3. + 2., 777., 82., 82.)
+    } else {
+        Rect::new(612. + 92. * i as f32, 778., 80., 80.)
+    }
 }
 
 /// "+" learn badge on the top right of ability box `i`; clicking it spends a point.
 pub fn learn_badge(i: usize) -> Rect {
     let r = ability(i);
-    Rect::new(r.right() - 22., r.y - 12., 26., 26.)
+    Rect::new(r.right() - 20., r.y - 16., 32., 32.)
 }
 
 /// Inventory slot `k` (0..6), three by two.
 fn slot(k: usize) -> Rect {
-    Rect::new(990. + (k % 3) as f32 * 60., 778. + (k / 3) as f32 * 48., 56., 44.)
+    Rect::new(990. + (k % 3) as f32 * 58., 776. + (k / 3) as f32 * 56., 50., 50.)
 }
 
 /// Gold and the shop toggle.
@@ -167,7 +190,9 @@ fn roster(g: &Game, team: usize) -> Vec<usize> {
     (0..10).filter(|&i| g.units[i].team == team).collect()
 }
 
-/// A darkening clock sweep over `r`, `left` of the way round (cooldowns).
+/// A darkening clock sweep over `r` with `left` of it to go (cooldowns), drawn as a fan:
+/// the dark part runs from the hand, which turns clockwise from 12 o'clock, on round to
+/// 12 o'clock, as the baked mask has it (paint.rs `sweep`, which draws it when embedded).
 fn sweep(r: Rect, left: f32, c: Color) {
     if left <= 0. {
         return;
@@ -175,8 +200,8 @@ fn sweep(r: Rect, left: f32, c: Color) {
     let p = r.center();
     let rad = r.w.max(r.h);
     let n = 40;
-    let start = -std::f32::consts::FRAC_PI_2;
     let span = std::f32::consts::TAU * left.min(1.);
+    let start = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU - span;
     // fan of thin wedges, clipped to the box
     let clip = |q: Vec2| q.clamp(r.point(), r.point() + r.size());
     for k in 0..n {
@@ -193,6 +218,13 @@ fn coin(p: Vec2, r: f32) {
     draw_circle(p.x, p.y, r, color_u8!(150, 108, 40, 255));
     draw_circle(p.x - r * 0.08, p.y - r * 0.08, r * 0.8, GOLD);
     draw_circle_lines(p.x, p.y, r * 0.55, 1.5, color_u8!(150, 108, 40, 255));
+}
+
+/// The Tide Ember's icon on the face of the hero who holds it (top bar, console
+/// portrait, scoreboard: which hero holds it is public), glowing, in square `r`.
+fn ember_mark(r: Rect) {
+    paint::glow(r, TIDE_C.with_alpha(0.4), 1.15);
+    relic_icon(r, 0, 1.);
 }
 
 /// Hero portrait cropped from the forge atlas, in a team-coloured frame.
@@ -480,6 +512,9 @@ impl Match {
                     draw_circle(lv.x, lv.y, 8., INK);
                     ui.mid(&v.level.to_string(), lv.x, lv.y + 4.5, 12., LIGHT);
                 }
+                if g.inner.ex[i].ember > g.time {
+                    ember_mark(Rect::new(r.x + 2., r.bottom() - 16., 14., 14.));
+                }
             }
         }
         ui.button(PAUSE, "II   Esc", false);
@@ -502,6 +537,9 @@ impl Match {
         ui.mid(&u.level.to_string(), lv.x, lv.y + 7., 20., LIGHT);
         if u.hp <= 0. {
             ui.mid(&format!("{:.0}", u.respawn.ceil()), pr.center().x, pr.center().y + 12., 34., LIGHT);
+        }
+        if ex.ember > g.time {
+            ember_mark(Rect::new(pr.right() - 27., pr.y + 5., 22., 22.));
         }
         // name, bars, stats
         ui.title(HEROES[hero], 360. + 52., 798., 24., LIGHT);
@@ -539,79 +577,24 @@ impl Match {
         // abilities
         let cdr = 1. - it.cooldown.min(0.4);
         let mut tooltip = None;
-        for (i, (name, desc, cost, cd)) in SPELLS[hero].iter().enumerate() {
-            let r = ability(i);
-            let rank = g.rank(0, i);
-            let learnable = g.can_learn(0, i);
-            let ready = u.cd[i] <= 0. && rank > 0 && u.mana >= *cost;
-            let dim = if rank == 0 { 0.32 } else if ready { 1. } else { 0.62 };
-            icons::ability(hero, i, r, dim);
-            sweep(r, u.cd[i] / (cd * cdr).max(0.1), Color::new(0.01, 0.02, 0.04, 0.62));
-            let edge = if ready { ACC[hero] } else { SOFT.with_alpha(0.5) };
-            draw_rectangle_lines(r.x, r.y, r.w, r.h, 2., edge);
-            draw_rectangle(r.x + 2., r.y + 2., 18., 18., INK.with_alpha(0.8));
-            ui.mid(["Q", "W", "E", "R"][i], r.x + 11., r.y + 16., 14., if ready { LIGHT } else { SOFT });
-            let mana_short = rank > 0 && u.mana < *cost;
-            ui.text(&format!("{cost:.0}"), r.right() - 26., r.bottom() - 5., 13., if mana_short { TEAM[1] } else { SKYBLUE });
-            if rank > 0 && u.cd[i] > 0. {
-                let t = if u.cd[i] < 10. { format!("{:.1}", u.cd[i]) } else { format!("{:.0}", u.cd[i]) };
-                ui.mid(&t, r.center().x + 1., r.center().y + 11., 26., BLACK);
-                ui.mid(&t, r.center().x, r.center().y + 10., 26., LIGHT);
-            } else if rank == 0 && !learnable {
-                let need = Game::rank_level(i, 0);
-                if u.level < need {
-                    ui.mid(&format!("Lv {need}"), r.center().x, r.center().y + 8., 18., SOFT);
-                }
-            }
-            // rank pips
-            let max = sim::MAX_RANK[i];
-            for k in 0..max {
-                let px = r.center().x + (k as f32 - (max as f32 - 1.) / 2.) * 16.;
-                let pip = Rect::new(px - 6., r.bottom() + 4., 12., 4.);
-                if k < rank {
-                    draw_rectangle(pip.x, pip.y, pip.w, pip.h, ACC[hero]);
-                } else {
-                    draw_rectangle(pip.x, pip.y, pip.w, pip.h, Color::from_hex(0x22313c));
-                }
-            }
-            ui.fit(name, r.center().x, r.bottom() + 22., 12., if rank > 0 { LIGHT } else { SOFT }, 88.);
-            if learnable {
-                let b = learn_badge(i);
-                let pulse = 0.75 + 0.25 * (g.time * 5.).sin();
-                panel(b, GOLD.with_alpha(pulse), LIGHT);
-                ui.mid("+", b.center().x, b.y + 21., 26., INK);
-            }
-            if r.contains(m) {
-                tooltip = Some((i, *name, *desc, *cost, cd * cdr, rank, max));
+        for i in 0..4 {
+            self.ability_button(ui, i, cdr);
+            if ability(i).contains(m) {
+                tooltip = Some(i);
             }
         }
         // inventory
         let items = inventory(u);
         let mut item_tip = None;
         for k in 0..sim::MAX_ITEMS {
-            let r = slot(k);
-            draw_rectangle(r.x, r.y, r.w, r.h, Color::from_hex(0x0d1820));
-            draw_rectangle_lines(r.x, r.y, r.w, r.h, 1.5, SOFT.with_alpha(0.25));
-            if let Some(&item) = items.get(k) {
-                let slot = sim::active_slot(item);
-                let left = slot.map_or(0., |s| g.item_cooldown(0, s));
-                icons::item(item, r, if left > 0. { 0.6 } else { 1. });
-                if let Some(s) = slot {
-                    // active: its key, and the recharge as a clock sweep with seconds
-                    let full = sim::ITEM_COOLDOWN.get(s).copied().unwrap_or(1.);
-                    sweep(r, left / full.max(0.1), Color::new(0.01, 0.02, 0.04, 0.62));
-                    if left > 0. {
-                        let t = format!("{:.0}", left.ceil());
-                        ui.mid(&t, r.center().x + 1., r.center().y + 8., 20., BLACK);
-                        ui.mid(&t, r.center().x, r.center().y + 7., 20., LIGHT);
+            match items.get(k) {
+                Some(&item) => {
+                    self.item_slot(ui, k, item);
+                    if slot(k).contains(m) {
+                        item_tip = Some(item);
                     }
-                    draw_rectangle(r.x + 1., r.y + 1., 14., 14., INK.with_alpha(0.85));
-                    let c = if left > 0. { SOFT } else { icons::item_color(item) };
-                    ui.mid(["Z", "X", "C"][s], r.x + 8., r.y + 12., 12., c);
                 }
-                if r.contains(m) {
-                    item_tip = Some(item);
-                }
+                None => self.empty_slot(k),
             }
         }
         // gold, shop, commands
@@ -644,48 +627,18 @@ impl Match {
             ui.mid(key, r.center().x, r.y + 24., 20., if active { GOLD } else { LIGHT });
             ui.mid(label, r.center().x, r.y + 44., 13., SOFT);
         }
-        self.status_chips(ui);
-        if let Some((i, name, desc, cost, cd, rank, max)) = tooltip {
-            let r = Rect::new(470., 628., 700., 128.);
-            panel(r, INK, GOLD);
-            icons::ability(hero, i, Rect::new(r.x + 12., r.y + 12., 52., 52.), 1.);
-            ui.title(name, r.x + 76. + 140., r.y + 34., 22., GOLD);
-            ui.text(&format!("Rank {rank} of {max}"), r.x + 76., r.y + 58., 15., SOFT);
-            ui.text(&format!("{cost:.0} mana"), r.right() - 250., r.y + 58., 15., SKYBLUE);
-            ui.text(&format!("{cd:.1}s cooldown"), r.right() - 150., r.y + 58., 15., LIGHT);
-            ui.fit(desc, r.center().x, r.y + 96., 16., LIGHT, r.w - 28.);
-            let key = ["Q", "W", "E", "R"][i];
-            let favor = g.inner.shrine.favor[u.team];
-            if favor > 0. && eclipse_lanes::kit::ability(hero, i).stats.iter().any(|s| s.probe.favored()) {
-                ui.mid(
-                    &format!("Gloamwell's Favor: this spell's damage +{:.0}% for {:.0} s", sim::FAVOR_DAMAGE * 100., favor.ceil()),
-                    r.center().x,
-                    r.y + 118.,
-                    13.,
-                    SHRINE_C,
-                );
-            } else {
-                ui.mid(&format!("{key} cast    •    Ctrl + {key} learn"), r.center().x, r.y + 118., 13., SOFT);
-            }
+        let relic_tip = self.relic_chips(ui);
+        let prompt = self.skill_prompt(ui);
+        let status_tip = self.status_icons(ui, (prompt - 10.).min(ability(3).right()));
+        self.channel_bar(ui);
+        if let Some(i) = tooltip {
+            self.spell_tip(ui, i);
         } else if let Some(item) = item_tip {
-            // actives carry a long use line, so their tooltip is wider
-            let w = if sim::active_slot(item).is_some() { 620. } else { 400. };
-            let r = Rect::new(1180. - w, 680., w, 78.);
-            panel(r, INK, GOLD);
-            icons::item(item, Rect::new(r.x + 10., r.y + 10., 44., 44.), 1.);
-            ui.text(SHOP[item].0, r.x + 66., r.y + 28., 18., GOLD);
-            if let Some(s) = sim::active_slot(item) {
-                let key = ["Z", "X", "C"][s];
-                ui.text(&format!("{key} to use"), r.right() - 90., r.y + 28., 15., icons::item_color(item));
-            }
-            ui.fit(SHOP[item].1, r.x + 66. + (w - 80.) / 2., r.y + 50., 14., LIGHT, w - 80.);
-            ui.text(
-                &format!("Right-click at the fountain to sell for {} gold", Game::sell_value(item)),
-                r.x + 66.,
-                r.y + 70.,
-                12.,
-                SOFT,
-            );
+            self.item_tip(ui, item);
+        } else if let Some((k, v, r)) = status_tip {
+            self.status_tip(ui, k, v, r);
+        } else if let Some((k, r)) = relic_tip {
+            self.relic_tip(ui, k, r);
         }
     }
 
@@ -735,6 +688,7 @@ impl Match {
             );
             let icon = Rect::new(r.x + 8., r.y + 8., 44., 44.);
             icons::item(i, icon, if can || owned[i] > 0 { 1. } else { 0.55 });
+            paint::bevel(icon, icons::tier_color(i).with_alpha(if can || owned[i] > 0 { 1. } else { 0.6 }));
             let (col, k) = shop_cell(i);
             if k < 6 {
                 draw_rectangle(icon.x, icon.y, 14., 14., INK.with_alpha(0.85));
@@ -744,7 +698,7 @@ impl Match {
                 ui.text(&format!("×{}", owned[i]), icon.right() - 18., icon.bottom() - 2., 13., LIGHT);
             }
             ui.text(name, r.x + 62., r.y + 22., 17., if can { LIGHT } else { SOFT });
-            ui.text(&format!("{cost} g"), r.right() - 64., r.y + 22., 16., if u.gold >= cost { GOLD } else { SOFT });
+            ui.text(&format!("{cost} g"), r.right() - 64., r.y + 22., 16., if u.gold >= cost { GOLD } else { UNAFFORD_C });
             // the stat line, without the recipe the row draws itself
             let stat = desc.split("  (").next().unwrap_or(desc);
             ui.text(stat, r.x + 62., r.y + 39., 12., SOFT);
@@ -757,6 +711,7 @@ impl Match {
                     }
                     let q = Rect::new(r.x + 62. + j as f32 * 26., r.y + 44., 18., 18.);
                     icons::item(*c, q, if got { 1. } else { 0.45 });
+                    draw_rectangle_lines(q.x, q.y, q.w, q.h, 1., icons::tier_color(*c).with_alpha(0.7));
                     let pip = vec2(q.right(), q.y);
                     draw_circle(pip.x, pip.y, 4.5, INK);
                     draw_circle(pip.x, pip.y, 3.2, if got { TEAM[0] } else { TEAM[1] });
@@ -805,6 +760,7 @@ impl Match {
         );
         let icon = Rect::new(r.x + 8., r.y + 8., 44., 44.);
         icons::item(i, icon, if can || have { 1. } else { 0.55 });
+        paint::bevel(icon, icons::tier_color(i).with_alpha(if can || have { 1. } else { 0.6 }));
         draw_rectangle(icon.x, icon.y, 15., 15., INK.with_alpha(0.85));
         ui.mid(["Z", "X", "C"][slot], icon.x + 7.5, icon.y + 12., 12., col);
         ui.text(name, r.x + 60., r.y + 20., 15., if can || have { LIGHT } else { SOFT });
@@ -813,7 +769,7 @@ impl Match {
         if have {
             ui.text("Owned", r.x + 60., r.y + 53., 13., col);
         } else {
-            ui.text(&format!("{cost} g"), r.x + 60., r.y + 53., 13., if u.gold >= cost { GOLD } else { SOFT });
+            ui.text(&format!("{cost} g"), r.x + 60., r.y + 53., 13., if u.gold >= cost { GOLD } else { UNAFFORD_C });
         }
         let cd = sim::ITEM_COOLDOWN.get(slot).copied().unwrap_or(0.);
         ui.text(&format!("{cd:.0} s cooldown"), r.right() - 92., r.y + 53., 12., SOFT);
@@ -980,6 +936,9 @@ impl Match {
                 }
                 let Some(h) = g.hero_of(i) else { continue };
                 bust_frame(h, Rect::new(372., y + 3., 38., 38.), TEAM[team], u.hp <= 0.);
+                if ex.ember > g.time {
+                    ember_mark(Rect::new(397., y + 1., 14., 14.));
+                }
                 ui.text(HEROES[h], 422., y + 21., 18., if i == 0 { GOLD } else { LIGHT });
                 ui.text(sim::ROLES[h], 422., y + 38., 12., SOFT);
                 if u.hp <= 0. {
@@ -990,7 +949,9 @@ impl Match {
                 ui.mid(&format!("{} / {}", u.cs, ex.denies), 776., y + 28., 18., LIGHT);
                 ui.mid(&u.gold.to_string(), 852., y + 28., 18., GOLD);
                 for (n, item) in inventory(u).into_iter().enumerate() {
-                    icons::item(item, Rect::new(886. + n as f32 * 31., y + 8., 27., 27.), 1.);
+                    let q = Rect::new(886. + n as f32 * 31., y + 8., 27., 27.);
+                    icons::item(item, q, 1.);
+                    draw_rectangle_lines(q.x, q.y, q.w, q.h, 1.5, icons::tier_color(item).with_alpha(0.8));
                 }
             }
         }
