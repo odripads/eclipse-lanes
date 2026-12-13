@@ -450,6 +450,14 @@ func _draw_hud() -> void:
 	_blockers.clear()
 	_tooltip = null
 	var st: Dictionary = battle.stats
+	# Keep the collapse clear even if the player died or had the shop open.
+	if _end != 0:
+		_modal()
+		return
+	if battle.finale_t >= 0.0:
+		_top_bar()
+		_banner()
+		return
 	_danger(st)
 	var t := Perf.start()
 	_top_bar()
@@ -482,7 +490,7 @@ func _draw_hud() -> void:
 	if battle.scoreboard and not modal():
 		_scoreboard()
 	if modal():
-		_modal(st)
+		_modal()
 	if _warm:
 		_warm_fonts()
 
@@ -1471,70 +1479,67 @@ func _scoreboard() -> void:
 	_block("scoreboard", r)
 	Ui.frame(root, r)
 	Ui.mid(root, "Battle Report", cx, r.position.y + 56, 36, Defs.GOLD, Ui.display())
+	_player_table(r, r.position.y + 100)
+
+## The same ten players and columns on Tab and in the final report. The taller
+## results panel leaves room for team headings instead of respawn timers.
+func _player_table(r: Rect2, header_y: float, final := false) -> void:
 	var cols := ["Hero", "Lv", "K", "D", "A", "LH", "DN", "Gold", "Damage", "Items"]
 	var x0 := r.position.x
 	var xs := [x0 + 40, x0 + 350, x0 + 405, x0 + 455, x0 + 505, x0 + 565, x0 + 620, x0 + 690, x0 + 780, x0 + 850]
 	for j in cols.size():
 		if j == 0 or j == 9:
-			Ui.text(root, cols[j], Vector2(xs[j], r.position.y + 100), 16, Defs.SOFT)
+			Ui.text(root, cols[j], Vector2(xs[j], header_y), 16, Defs.SOFT)
 		else:
-			Ui.mid(root, cols[j], xs[j], r.position.y + 100, 16, Defs.SOFT)
+			Ui.mid(root, cols[j], xs[j], header_y, 16, Defs.SOFT)
 	for i in 10:
 		var hs: Dictionary = battle.bridge.hero_state(i)
 		var team := int(hs["team"])
-		var y := r.position.y + 140 + i * 46 + (18 if i >= 5 else 0)
+		var y := header_y + 40 + i * 46 + (18 if i >= 5 else 0)
+		if final:
+			y += 34 * (1 + i / 5)
+			if i % 5 == 0:
+				var band := Rect2(r.position.x + 20, y - 62, r.size.x - 40, 28)
+				root.draw_rect(band, Color(Defs.TEAM[team], 0.15))
+				Ui.text(root, Defs.TEAM_NAME[team], Vector2(xs[0], y - 42), 17, Defs.TEAM[team].lightened(0.2), Ui.bold())
 		if i == 0:
 			root.draw_rect(Rect2(r.position.x + 20, y - 30, r.size.x - 40, 42), Color(Defs.GOLD, 0.08))
 		var h := int(hs.get("hero", 0))
-		root.draw_circle(Vector2(xs[0] + 12, y - 8), 12, Defs.TEAM[team])
-		root.draw_circle(Vector2(xs[0] + 12, y - 8), 6, Defs.ACCENT[h % 10])
+		var face := Rect2(xs[0], y - 25, 36, 36)
+		_hero_badge(face, h, team)
+		root.draw_rect(face, Defs.GOLD if i == 0 else Defs.TEAM[team], false, 1.5)
 		var nm: String = Defs.HEROES[h % 10] + ("   (you)" if i == 0 else "")
-		Ui.text(root, nm, Vector2(xs[0] + 34, y), 20, Defs.TEAM[team].lightened(0.2), Ui.bold())
+		Ui.text(root, nm, Vector2(xs[0] + 48, y), 20, Defs.TEAM[team].lightened(0.2), Ui.bold())
 		var vals := [hs["level"], hs["kills"], hs["deaths"], hs.get("assists", 0), hs["cs"], hs["denies"], hs["gold"], int(float(hs["dealt"]))]
 		for j in vals.size():
-			Ui.mid(root, str(vals[j]), xs[j + 1], y, 19, Defs.LIGHT)
+			Ui.mid(root, str(vals[j]), xs[j + 1], y, 19, Defs.GOLD if j == 6 else Defs.LIGHT)
 		var counts: PackedInt32Array = hs["items"]
 		var ix := 0
 		for k in counts.size():
 			for c in counts[k]:
 				Ui.item_icon(root, Rect2(xs[9] + ix * 26, y - 20, 22, 22), k)
 				ix += 1
-		if float(hs["hp"]) <= 0.0:
+		if not final and float(hs["hp"]) <= 0.0:
 			Ui.right(root, "%ds" % ceili(float(hs["respawn"])), xs[1] - 26, y, 15, Defs.TEAM[1].lightened(0.3), Ui.bold())
 
-func _modal(st: Dictionary) -> void:
+func _modal() -> void:
 	var a := 1.0 if _end == 0 else clampf(_end_t * 1.5, 0.0, 1.0)
 	root.draw_rect(Rect2(Vector2.ZERO, _vp), Color(0, 0, 0, 0.58 * a))
 	var cx := _vp.x * 0.5
+	if _end != 0:
+		var report := Rect2(cx - 520, _vp.y * 0.5 - 424, 1040, 848)
+		Ui.frame(root, report)
+		var title := "Victory" if _end == 1 else "Defeat"
+		Ui.mid(root, title, cx, report.position.y + 80, 62, Defs.GOLD if _end == 1 else Defs.TEAM[1].lightened(0.2), Ui.display(), 5)
+		var sc := battle.bridge.score()
+		Ui.mid(root, "%s    •    Dawn %d  –  %d Dusk" % [Defs.clock(battle.bridge.time()), sc[0], sc[1]], cx, report.position.y + 122, 24, Defs.LIGHT)
+		_player_table(report, report.position.y + 166, true)
+		_button(Rect2(cx - 300, report.end.y - 96, 280, 62), "Rematch", "btn_rematch", true)
+		_button(Rect2(cx + 20, report.end.y - 96, 280, 62), "Choose hero", "btn_menu", false)
+		return
 	var r := Rect2(cx - 400, 110, 800, 720)
 	Ui.frame(root, r)
-	var title := "Paused"
-	if _end == 1:
-		title = "Victory"
-	elif _end == 2:
-		title = "Defeat"
-	Ui.mid(root, title, cx, r.position.y + 100, 68, Defs.GOLD if _end != 2 else Defs.TEAM[1].lightened(0.2), Ui.display(), 5)
-	if _end != 0:
-		var sc := battle.bridge.score()
-		Ui.mid(root, "%s    •    Dawn %d  –  %d Dusk" % [Defs.clock(battle.bridge.time()), sc[0], sc[1]], cx, r.position.y + 150, 24, Defs.LIGHT)
-		var pr := Rect2(cx - 120, r.position.y + 180, 240, 240)
-		root.draw_rect(pr, Color(0.04, 0.06, 0.08))
-		if portrait:
-			root.draw_texture_rect(portrait.get_texture(), pr, false)
-		root.draw_rect(pr, Defs.GOLD_DEEP, false, 2.0)
-		Ui.mid(root, "%s   •   Level %d   •   K / D / A  %d / %d / %d   •   LH / DN  %d / %d   •   %d damage" % [Defs.HEROES[battle.hero], st["level"], st["kills"], st["deaths"], st.get("assists", 0), st["cs"], st["denies"], int(float(st["dealt"]))], cx, r.position.y + 470, 20, Defs.LIGHT)
-		var slots := inventory_slots(st["items"])
-		for s in 6:
-			var ir := Rect2(cx - 3 * 58 + s * 58 + 5, r.position.y + 492, 48, 48)
-			root.draw_rect(ir.grow(2), Color(0, 0, 0, 0.9))
-			if s < slots.size():
-				Ui.item_icon(root, ir, slots[s])
-			else:
-				root.draw_rect(ir, Color(0.06, 0.09, 0.12))
-			root.draw_rect(ir, Color(Defs.GOLD_DEEP, 0.7), false, 1.5)
-		_button(Rect2(cx - 300, r.end.y - 120, 280, 62), "Rematch", "btn_rematch", true)
-		_button(Rect2(cx + 20, r.end.y - 120, 280, 62), "Choose hero", "btn_menu", false)
-		return
+	Ui.mid(root, "Paused", cx, r.position.y + 100, 68, Defs.GOLD, Ui.display(), 5)
 	var lines := [
 		["Left-click", "Select and inspect a unit   •   Casts an aimed spell"],
 		["Right-click", "Move, or attack the unit under the cursor"],

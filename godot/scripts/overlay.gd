@@ -89,6 +89,13 @@ func flash_bar(i: int) -> void:
 	_flash[i] = 0.15
 
 func _process(dt: float) -> void:
+	# Names, health bars, status pills and popups fade together as the core falls.
+	if battle.finale_t >= 0.0:
+		canvas.modulate.a = 1.0 - smoothstep(0.0, 0.65, battle.finale_t)
+		if canvas.modulate.a <= 0.0:
+			battle.units.clear_bars()
+			set_process(false)
+			return
 	for k in _pop_age.size():
 		_pop_age[k] += dt
 	while not _pop_age.is_empty() and _pop_age[0] >= 1.3:

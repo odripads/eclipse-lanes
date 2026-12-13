@@ -1049,8 +1049,8 @@ func _smoke_ending(b: Battle) -> bool:
 	var dying := v.dying if v else 0.0
 	await _frames(2)
 	var ok := b.ended and b.hud._end != 0 and not early and not input_on and b.input_enabled \
-		and d1 < 60.0 and dying > Battle.FINALE * 0.6
-	print("SMOKE ending %s: %s core fell; orders off through the finale (%s), camera %.0f -> %.0f units from it (%.0f short of the core where the map edge stops it), collapse played %.1f s, results after %.1f s more (shown early %s)" % [
+		and d1 < 60.0 and dying > Battle.FINALE * 0.6 and is_zero_approx(b.overlay.canvas.modulate.a)
+	print("SMOKE ending %s: %s core fell; orders off through the finale (%s), camera %.0f -> %.0f units from it (%.0f short of the core where the map edge stops it), collapse played %.1f s, bar opacity %.2f, results after %.1f s more (shown early %s)" % [
 		"OK" if ok else "FAIL", Defs.TEAM_NAME[1 - b.bridge.winner()], not input_on, d0, d1,
-		reach.distance_to(want), dying, waited, early])
+		reach.distance_to(want), dying, b.overlay.canvas.modulate.a, waited, early])
 	return ok
