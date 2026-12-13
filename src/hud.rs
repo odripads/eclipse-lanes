@@ -1167,7 +1167,7 @@ impl Match {
                 q,
                 24.,
                 -1.571,
-                std::f32::consts::TAU * (ex.mark / 3.).min(1.),
+                std::f32::consts::TAU * (ex.mark / 4.).min(1.),
                 3.,
                 BLOOD_C.with_alpha(0.7),
             );
@@ -1249,7 +1249,7 @@ impl Match {
             SLOW_C,
         );
         add(ex.dot > 0., format!("Poisoned {:.1}", ex.dot), POISON_C);
-        add(ex.mark > 0., format!("Marked {:.1}", ex.mark), BLOOD_C);
+        add(ex.mark > 0., format!("Bound {:.1}", ex.mark), BLOOD_C);
         add(ex.shield > 0., format!("Shield {:.0}", ex.shield), SKYBLUE);
         add(ex.haste > 0., format!("Haste {:.1}", ex.haste), GOLD);
         add(ex.armor_t > 0., format!("Armour +{:.0}", ex.armor), STONE_C);

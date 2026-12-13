@@ -87,10 +87,10 @@ pub struct Unit {
 /// | 12 | summon appears at `to` |
 /// | 13 | cone blast from `from` toward `to` (`radius` = length, 60° wide) |
 /// | 14 | smoke puff: a hero vanishes or reappears at `to` |
-/// | 15 | death-mark detonation on a unit at `to` |
+/// | 15 | Nightbound strike on a unit at `to` |
 /// | 16 | telegraph: a delayed strike lands at `to` (`radius`) when the effect ends |
 /// | 17 | poison splash at `to` |
-/// | 18 | earth / stone shockwave at `to` (`radius`) |
+/// | 18 | earth / stone shockwave at `to` (`radius`); as a zone, Stoneweight ground |
 /// | 19 | soul streak `from`→`to` (drain bolt, wraith strike) |
 /// | 20 | frost / chill burst at `to` (`radius`) |
 /// | 21 | dash or leap trail `from`→`to` |

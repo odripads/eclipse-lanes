@@ -40,8 +40,8 @@ enum Ai {
     Vanish,
     /// Summon a guardian.
     Summon,
-    /// Mark a hero within range.
-    Mark(f32),
+    /// Bind a wounded hero within range (it would get away otherwise).
+    Bind(f32),
     /// Channel on an area within range (.0) of radius (.1).
     Channel(f32, f32),
     /// Strike an area of radius (.1) anywhere within (.0).
@@ -57,7 +57,7 @@ const BOT_USE: [[Ai; 4]; 10] = [
     [Around(270.), Guard, Leap(450.), Around(380.)],
     [Area(800., 150.), Heal(500.), Dash(500.), Area(900., 320.)],
     [Disable(700.), Guard, Around(300.), Area(800., 400.)],
-    [Jump(700.), Vanish, Buff(400.), Mark(600.)],
+    [Jump(700.), Vanish, Buff(400.), Bind(600.)],
     [Area(900., 220.), Area(700., 250.), Dash(400.), Around(450.)],
     [Disable(650.), Heal(450.), Summon, Around(600.)],
     [Spin(250.), Buff(400.), Leap(550.), Buff(500.)],
@@ -1314,7 +1314,7 @@ impl Game {
                 // close in unseen on a weakened hero; otherwise keep it to escape
                 Vanish => (hpf > 0.5 && tf < 0.45 && d > 400. && d < 900.).then_some(pos),
                 Summon => (d < 900.).then_some(tp),
-                Mark(r) => (d < r && tf > 0.25).then_some(tp),
+                Bind(r) => (d < r && tf < 0.75).then_some(tp),
                 Channel(r, _) => (d < r
                     && (clustered >= 2 || tf < 0.5)
                     && hpf > 0.45

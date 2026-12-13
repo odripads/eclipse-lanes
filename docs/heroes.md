@@ -60,7 +60,8 @@ client from there.
 | Rage | `rage`, `rage_dmg` | Bonus attack damage, +15% move speed, 20% less damage taken, immune to slows and roots. |
 | Whirlwind | `spin` | Cannot attack; moves toward its order target. |
 | Channel | `channel`, `channel_slot` | Holds the hero still; ends early on any order, stun or silence (and its zone ends with it). |
-| Death mark | `mark`, `mark_src`, `mark_base`, `mark_dmg` | Counts the damage the marked hero takes; detonates at 0 for base + 40% of it. |
+| Bound (Nightbound) | `mark`, `mark_src`, `mark_base`, `mark_amp`, `mark_steps`, `mark_cd` | The binder's basic attacks on this hero deal `mark_amp` more. When it gets more than 300 from her and she can move, she steps behind it and strikes for `mark_base` (`mark_steps` times, 0.5 s apart). Snaps when she dies, loses sight of it or it gets 1000 away. |
+| Weight (Stoneweight) | `weight`, `weight_t` | Seconds spent in heavy ground so far; a pulse missed while outside starts it over. |
 | Damage over time | `dot` (+ `inner.dots`) | Ticks every 0.5 s; the same kind from the same source refreshes instead of stacking. |
 | Summon | `owner`, `expire` | Fights for its owner (follows, takes its attack target, leashes at 1100), vanishes at `expire` without a bounty; a kill of it pays 25 gold / 40 xp. |
 
@@ -122,9 +123,13 @@ Lasting areas are `inner.zones`, travelling spells `inner.missiles`, delayed str
   per hit.
 - **E Tremor** (70 / 9 s) – enemies within 300 take 60/100/140/180 + 0.6 AP and are slowed 40% for
   2 s.
-- **R Avalanche** (150 / 80 s) – after 0.6 s rocks crash on a 400 radius up to 800 away:
-  300/425/550 + 1.2 AP and a 1.5/1.75/2 s stun.
-- *Changed from the draft:* thorns scale with rank (20 → 50); R damage raised and its stun scales.
+- **R Stoneweight** (150 / 80 s) – the ground in a 400 radius up to 800 away turns heavy for 3 s.
+  Enemies in it are slowed 20%, rising to 50% the longer they stay; one that stays 1.5 s in a row
+  is pinned: a 1.5/1.75/2 s stun and 260/370/480 + 1.2 AP, once. Stepping out starts its count
+  over, so heroes at the edge walk free while those caught deep or held in place do not.
+- *Changed from the draft:* thorns scale with rank (20 → 50). R was a delayed rockfall that stunned
+  everyone under it; it is now a zone you must escape, which rewards follow-up control and gives
+  the other side a way out.
 
 ## 4 · Sable, the Veiled Blade — melee, agility assassin
 - **Look:** slender assassin, dark purple wrapped leathers, long trailing scarf, half mask,
@@ -137,11 +142,16 @@ Lasting areas are `inner.zones`, travelling spells `inner.missiles`, delayed str
   speed; the first attack out of it ambushes for +60/100/140/180 + 0.5 AP.
 - **E Venom Edge** (40 / 12 s) – for 6 s her attacks poison (30/42/54/66 + 0.1 AP per second for
   3 s) and slow 15%.
-- **R Death Mark** (120 / 70 s) – mark an enemy hero within 600; after 3 s it takes
-  400/560/720 + AP plus 40% of the damage it took meanwhile.
+- **R Nightbound** (120 / 70 s) – step behind an enemy hero within 600 and strike it for
+  150/225/300 + 0.6 AP + 0.6 ATK, then bind it for 4 s: her attacks on it deal 25/35/45% more, and
+  whenever it gets more than 300 away she steps behind it again and strikes for 110/160/210 +
+  0.4 AP + 0.6 ATK (up to 3 times, 0.5 s apart). Stuns, roots, knockbacks and casting hold her
+  in place; the bind snaps if she dies, loses sight of the hero or it gets 1000 away. Roots stop
+  the cast.
 - *Changed from the draft:* W is invisibility with an ambush instead of evasion (the sim has no
-  evasion, and stealth gives her a unique play pattern and a counter in area damage); venom and the
-  mark hit harder so a melee assassin keeps up in bot hands.
+  evasion, and stealth gives her a unique play pattern and a counter in area damage); venom hits
+  harder so a melee assassin keeps up in bot hands. R was a delayed detonation; it is now a chase
+  tool that punishes running and rewards disabling her.
 
 ## 5 · Pyra, the Ember Witch — ranged, intelligence nuker
 - **Look:** witch in layered red-orange robes, wild hair rendered as flame (the silhouette), a

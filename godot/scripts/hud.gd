@@ -809,7 +809,7 @@ func _unit_state(u: Dictionary, kind: int, hp: float) -> Array:
 	var parts := PackedStringArray()
 	var col := Defs.LIGHT
 	for e in [["stun", "Stunned", Defs.STUN_C], ["silence", "Silenced", Defs.SILENCE_C], ["root", "Rooted", Defs.ROOT_C],
-			["slow", "Slowed", Defs.SLOW_C], ["dot", "Poisoned", Defs.POISON_C], ["mark", "Marked", Defs.BLOOD_C],
+			["slow", "Slowed", Defs.SLOW_C], ["dot", "Poisoned", Defs.POISON_C], ["mark", "Bound", Defs.BLOOD_C],
 			["shield", "Shielded", Color8(140, 200, 255)], ["haste", "Hasted", Defs.GOLD], ["invis", "Hidden", Defs.SILENCE_C],
 			["rage", "Red Tempest", Defs.BLOOD_C], ["channel", "Channelling", Defs.LIGHT]]:
 		if float(s.get(e[0], 0.0)) > 0.0:
@@ -905,7 +905,7 @@ func _status_chips(st: Dictionary) -> void:
 	add.call(s["root"] > 0.0, "Rooted %.1f" % s["root"], Defs.ROOT_C)
 	add.call(s["slow"] > 0.0, "Slowed %d%%" % roundi(s["slow_pct"] * 100.0), Defs.SLOW_C)
 	add.call(s["dot"] > 0.0, "Poisoned %.1f" % s["dot"], Defs.POISON_C)
-	add.call(s["mark"] > 0.0, "Marked %.1f" % s["mark"], Defs.BLOOD_C)
+	add.call(s["mark"] > 0.0, "Bound %.1f" % s["mark"], Defs.BLOOD_C)
 	add.call(s["shield"] > 0.0, "Shield %d" % roundi(s["shield"]), Color8(140, 200, 255))
 	add.call(s["haste"] > 0.0, "Haste %.1f" % s["haste"], Defs.GOLD)
 	add.call(s["armor_t"] > 0.0, "Armour +%d" % roundi(s["armor"]), Defs.STONE_C)

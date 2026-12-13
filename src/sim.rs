@@ -91,8 +91,8 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 10] = [
             9.,
         ),
         (
-            "Avalanche",
-            "After 0.6s rocks crush an area: damage and stun",
+            "Stoneweight",
+            "Heavy ground 3s: slows 20% rising to 50%, stuns after 1.5s in it",
             150.,
             80.,
         ),
@@ -117,8 +117,8 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 10] = [
             12.,
         ),
         (
-            "Death Mark",
-            "After 3s the hero takes damage plus 40% of damage taken",
+            "Nightbound",
+            "Strike, bind a hero 4s: hits +25-45%, step behind it past 300",
             120.,
             70.,
         ),
@@ -268,9 +268,19 @@ pub const ROLES: [&str; 10] = [
 pub fn is_mobility(hero: usize, slot: usize) -> bool {
     matches!(
         (hero, slot),
-        (0, 2) | (1, 2) | (2, 2) | (4, 0) | (5, 2) | (7, 2) | (9, 2)
+        (0, 2) | (1, 2) | (2, 2) | (4, 0) | (4, 3) | (5, 2) | (7, 2) | (9, 2)
     )
 }
+
+/// Nightbound: how far the bound hero may get from Sable before she steps
+/// behind it, the pause between steps, and the distance that snaps the bind.
+pub const BIND_LEASH: f32 = 300.;
+pub const BIND_STEP_CD: f32 = 0.5;
+pub const BIND_BREAK: f32 = 1000.;
+/// Stoneweight: seconds in the heavy ground before it pins (stuns) an enemy,
+/// and the slow it starts and ends at.
+pub const PIN_TIME: f32 = 1.5;
+pub const PIN_SLOW: (f32, f32) = (0.2, 0.5);
 
 /// Cast range of an ability that has one: unit-target spells and spells that
 /// land on a chosen point. A player's cast beyond it walks into range first
@@ -674,12 +684,19 @@ pub struct Ex {
     /// Channelling ability `channel_slot`; moving, stuns and silences end it.
     pub channel: f32,
     pub channel_slot: usize,
-    /// Death mark: when `mark` runs out, `mark_src` deals `mark_base` plus 40% of
-    /// `mark_dmg` (damage taken while marked).
+    /// Nightbound: while `mark` lasts, `mark_src`'s attacks on this hero deal
+    /// `mark_amp` more, and whenever it strays past `BIND_LEASH` she steps behind
+    /// it and strikes for `mark_base` (`mark_steps` more times, `mark_cd` apart).
     pub mark: f32,
     pub mark_src: usize,
     pub mark_base: f32,
-    pub mark_dmg: f32,
+    pub mark_amp: f32,
+    pub mark_steps: u32,
+    pub mark_cd: f32,
+    /// Stoneweight: seconds this unit has stood in the heavy ground so far, and
+    /// when that last counted (stepping out starts the count over).
+    pub weight: f32,
+    pub weight_t: f32,
     /// Knocked back: displaced by `knock` units per second while `knock_t` lasts.
     pub knock: Vec2,
     pub knock_t: f32,
@@ -751,7 +768,7 @@ pub enum Task {
     Shrine,
 }
 
-/// A delayed area strike (meteor, avalanche, artillery shell). Lands after `t`.
+/// A delayed area strike (meteor, artillery shell). Lands after `t`.
 pub struct Pending {
     pub t: f32,
     pub src: usize,
@@ -806,6 +823,10 @@ pub struct Zone {
     /// Ends when `src` stops channelling.
     pub channel: bool,
     pub single: bool,
+    /// Stoneweight: an enemy that stays inside for `PIN_TIME` is stunned for
+    /// `pin_stun` and takes `pin_dmg` (both 0 for other zones).
+    pub pin_dmg: f32,
+    pub pin_stun: f32,
     /// Fx kind to draw it with (see `Fx`).
     pub kind: usize,
 }
@@ -905,7 +926,7 @@ pub enum Cue {
         unit: usize,
     },
     /// A delayed or travelling ability of hero `src` (slot Q W E R) landed at the
-    /// cue position: a missile arrived, a shell fell, a death mark detonated.
+    /// cue position: a missile arrived, a shell fell, a Nightbound step struck.
     SpellImpact {
         src: usize,
         slot: usize,
@@ -1842,7 +1863,7 @@ impl Game {
         }
         // a cast in range replaces a walk toward an earlier cast
         let walking = matches!(self.inner.ex[0].order, Order::Cast { .. });
-        if walking || (is_mobility(h, slot) && (h, slot) != (4, 0)) {
+        if walking || (is_mobility(h, slot) && !matches!((h, slot), (4, 0) | (4, 3))) {
             self.inner.ex[0].order = Order::Idle;
             self.inner.ex[0].target = None;
         }
@@ -2561,27 +2582,17 @@ impl Game {
             }
             (3, 3) => {
                 let c = reach(800.);
-                let d = rv([260., 370., 480., 480.]) + 1.2 * ap;
-                self.pending(i, 3, c, 400., d, rv([1.5, 1.75, 2., 2.]), 0.6, 18);
-                self.fx(pos, c, 400., team, 0.6, 16);
+                let z = self.add_zone(i, c, 400., 3., 0.25, 18);
+                z.pin_dmg = rv([260., 370., 480., 480.]) + 1.2 * ap;
+                z.pin_stun = rv([1.5, 1.75, 2., 2.]);
+                self.fx(c, c, 400., team, 0.5, 18);
             }
             // ---- Sable
             (4, 0) => {
-                let away = (tp - pos).try_normalize().unwrap_or(dir);
-                let gap = radius(self.units[tgt].kind) + 20.;
-                let to = (tp + away * gap).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
-                let to = nav::grid().nearest_open(to);
-                self.units[i].pos = to;
-                face = -away;
-                self.fx(pos, pos, 50., team, 0.4, 14);
-                self.fx(pos, to, 30., team, 0.25, 21);
+                face = self.step_behind(i, tgt, dir);
                 let d = rv([90., 140., 190., 240.]) + 0.8 * ap + 0.6 * atk;
                 self.damage(i, tgt, d, true);
-                if self.alive(tgt) {
-                    let tag = self.tag(tgt);
-                    self.inner.ex[i].order = Order::Attack(tag.0, tag.1);
-                    self.inner.ex[i].target = Some(tag);
-                }
+                self.attack_on(i, tgt);
             }
             (4, 1) => {
                 let t = rv([3., 3.5, 4., 4.5]);
@@ -2599,12 +2610,19 @@ impl Game {
                 self.fx(pos, pos, 50., team, 0.5, 17);
             }
             (4, 3) => {
+                face = self.step_behind(i, tgt, dir);
                 let e = &mut self.inner.ex[tgt];
-                e.mark = 3.;
+                e.mark = 4.;
                 e.mark_src = i;
-                e.mark_dmg = 0.;
-                e.mark_base = rv([400., 560., 720., 720.]) + ap;
+                e.mark_amp = rv([0.25, 0.35, 0.45, 0.45]);
+                e.mark_steps = 3;
+                e.mark_cd = BIND_STEP_CD;
+                e.mark_base = rv([110., 160., 210., 210.]) + 0.4 * ap + 0.6 * atk;
+                let d = rv([150., 225., 300., 300.]) + 0.6 * ap + 0.6 * atk;
                 self.fx(tp, tp, 0., team, 0.5, 15);
+                self.cue(tp, Cue::SpellImpact { src: i, slot: 3 });
+                self.damage(i, tgt, d, true);
+                self.attack_on(i, tgt);
             }
             // ---- Pyra
             (5, 0) => self.launch(i, slot, rank, reach(900.), None, 1100., 10),
@@ -2966,6 +2984,8 @@ impl Game {
             follow: None,
             channel: false,
             single: false,
+            pin_dmg: 0.,
+            pin_stun: 0.,
             kind,
         });
         self.inner.zones.last_mut().unwrap()
@@ -3072,7 +3092,8 @@ impl Game {
         e.channel = 0.;
         e.casting = None;
         e.mark = 0.;
-        e.mark_dmg = 0.;
+        e.mark_steps = 0;
+        e.weight = 0.;
         e.knock_t = 0.;
         e.dot = 0.;
     }
@@ -3122,6 +3143,36 @@ impl Game {
         }
     }
 
+    /// Stoneweight pulse: enemies inside gather weight (stepping out starts it
+    /// over); the slow grows with it and at `PIN_TIME` the ground pins them
+    /// once: a stun and the zone's damage.
+    fn weigh(&mut self, z: &Zone) {
+        let inside = |g: &Game, j: usize| {
+            !is_struct(g.units[j].kind)
+                && seg_dist(g.units[j].pos, z.pos, z.to) <= z.r + radius(g.units[j].kind)
+        };
+        for j in self.enemies_where(z.team, inside) {
+            let now = self.time;
+            let e = &mut self.inner.ex[j];
+            if now - e.weight_t > z.period + 0.05 {
+                e.weight = 0.;
+            }
+            let was = e.weight;
+            e.weight += z.period;
+            e.weight_t = now;
+            let pinned = was < PIN_TIME - 1e-3 && e.weight >= PIN_TIME - 1e-3;
+            let (lo, hi) = PIN_SLOW;
+            self.slow(j, z.period + 0.3, lo + (hi - lo) * (was / PIN_TIME).min(1.));
+            if pinned {
+                let (p, src) = (self.units[j].pos, z.src);
+                self.stun(j, z.pin_stun);
+                self.fx(p, p, 90., z.team, 0.5, 18);
+                self.cue(p, Cue::SpellImpact { src, slot: 3 });
+                self.damage(z.src, j, z.pin_dmg, true);
+            }
+        }
+    }
+
     /// Pulse lasting areas and auras.
     fn tick_zones(&mut self, dt: f32) {
         let mut zones = std::mem::take(&mut self.inner.zones);
@@ -3152,6 +3203,10 @@ impl Game {
     }
 
     fn pulse(&mut self, z: &Zone) {
+        if z.pin_stun > 0. {
+            self.weigh(z);
+            return;
+        }
         let team = z.team;
         let inside = |g: &Game, j: usize| {
             seg_dist(g.units[j].pos, z.pos, z.to) <= z.r + radius(g.units[j].kind)
@@ -3225,9 +3280,9 @@ impl Game {
         self.inner.dots = dots;
     }
 
-    /// Knockback displacement, death-mark detonations and summon expiry.
+    /// Knockback displacement, Nightbound steps and summon expiry.
     fn tick_effects(&mut self, dt: f32) {
-        let mut boom = vec![];
+        let mut bound = vec![];
         for i in 0..self.units.len() {
             if !self.alive(i) {
                 continue;
@@ -3243,25 +3298,75 @@ impl Game {
             }
             if e.mark > 0. {
                 e.mark -= dt;
+                e.mark_cd -= dt;
                 if e.mark <= 0. {
                     e.mark = 0.;
-                    boom.push(i);
+                } else {
+                    bound.push(i);
                 }
             }
             if e.owner.is_some() && self.time >= e.expire {
                 self.unsummon(i);
             }
         }
-        for i in boom {
-            let e = &self.inner.ex[i];
-            let (src, d) = (e.mark_src, e.mark_base + 0.4 * e.mark_dmg);
-            let (p, team) = (self.units[i].pos, self.units[src].team);
-            self.fx(p, p, 140., team, 0.6, 15);
-            self.cue(p, Cue::SpellImpact { src, slot: 3 });
-            self.damage(src, i, d, true);
+        for j in bound {
+            self.bind_step(j);
             if self.winner.is_some() {
                 return;
             }
+        }
+    }
+
+    /// Nightbound: when the bound hero strays past the leash, Sable steps behind
+    /// it and strikes (while she can move and has steps left). The bind snaps
+    /// when she dies, it gets out of her side's sight, or it gets too far away.
+    fn bind_step(&mut self, j: usize) {
+        let s = self.inner.ex[j].mark_src;
+        let team = self.units[s].team;
+        let d = self.units[s].pos.distance(self.units[j].pos);
+        if !self.alive(s) || d > BIND_BREAK || self.hidden(j, team) {
+            self.inner.ex[j].mark = 0.;
+            return;
+        }
+        let (e, x) = (&self.inner.ex[j], &self.inner.ex[s]);
+        let held =
+            x.stun > 0. || x.root > 0. || x.knock_t > 0. || x.channel > 0. || x.casting.is_some();
+        if d <= BIND_LEASH || e.mark_steps == 0 || e.mark_cd > 0. || held {
+            return;
+        }
+        let facing = self.units[s].facing;
+        self.units[s].facing = self.step_behind(s, j, facing);
+        let e = &mut self.inner.ex[j];
+        e.mark_steps -= 1;
+        e.mark_cd = BIND_STEP_CD;
+        let dmg = e.mark_base;
+        let p = self.units[j].pos;
+        self.fx(p, p, 0., team, 0.4, 15);
+        self.cue(p, Cue::SpellImpact { src: s, slot: 3 });
+        self.damage(s, j, dmg, true);
+        self.attack_on(s, j);
+    }
+
+    /// Blink `i` to just behind `tgt` (as seen from where `i` stood, or along
+    /// `dir` if on top of it); returns the way `i` then faces.
+    fn step_behind(&mut self, i: usize, tgt: usize, dir: Vec2) -> Vec2 {
+        let (pos, tp, team) = (self.units[i].pos, self.units[tgt].pos, self.units[i].team);
+        let away = (tp - pos).try_normalize().unwrap_or(dir);
+        let gap = radius(self.units[tgt].kind) + 20.;
+        let to = (tp + away * gap).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
+        let to = nav::grid().nearest_open(to);
+        self.units[i].pos = to;
+        self.fx(pos, pos, 50., team, 0.4, 14);
+        self.fx(pos, to, 30., team, 0.25, 21);
+        -away
+    }
+
+    /// Order `i` to keep attacking `tgt` if it still stands.
+    fn attack_on(&mut self, i: usize, tgt: usize) {
+        if self.alive(tgt) {
+            let tag = self.tag(tgt);
+            self.inner.ex[i].order = Order::Attack(tag.0, tag.1);
+            self.inner.ex[i].target = Some(tag);
         }
     }
 
@@ -3332,6 +3437,11 @@ impl Game {
         if ability && dealer.is_some() && self.inner.shrine.favor[st] > 0. {
             a *= 1. + FAVOR_DAMAGE;
         }
+        // Nightbound: the binder's attacks bite deeper
+        let e = &self.inner.ex[tgt];
+        if !ability && e.mark > 0. && e.mark_src == src {
+            a *= 1. + e.mark_amp;
+        }
         if tgt == 0 && self.inner.practice {
             a *= 0.60;
         }
@@ -3344,9 +3454,6 @@ impl Game {
             let s = e.shield.min(a);
             e.shield -= s;
             a -= s;
-        }
-        if e.mark > 0. {
-            e.mark_dmg += a;
         }
         if tgt == 0 {
             let summoned = self.inner.ex[src].owner.is_some();
@@ -4391,8 +4498,10 @@ impl Game {
                 let stuck = target.is_none() && self.units[i].pos.distance(self.ground(aim)) < 24.;
                 if self.in_cast_range(i, slot, p, target) || stuck {
                     self.inner.ex[i].order = match target {
-                        // Shadow Step keeps attacking its victim
-                        Some(t) if (h, slot) == (4, 0) => Order::Attack(t, self.units[t].id),
+                        // Shadow Step and Nightbound keep attacking their victim
+                        Some(t) if matches!((h, slot), (4, 0) | (4, 3)) => {
+                            Order::Attack(t, self.units[t].id)
+                        }
                         _ => self.rest_order(i),
                     };
                     self.begin_cast(i, slot, p, target);
@@ -5596,6 +5705,26 @@ mod tests {
             assert!(close(x.lifesteal * 100., steal), "W rank {rank}: {} lifesteal, says {n:?}", x.lifesteal);
             assert!(close(x.haste, n[4]) && close(x.frenzy, n[4]));
         }
+
+        // Grothak R: the ground lasts the stated time, slows from the low to the
+        // high number and pins after the stated time inside
+        let n = desc(3, 3);
+        let (g, _) = fire_at_rank(3, 3, 1);
+        let z = g.inner.zones.iter().find(|z| z.pin_stun > 0.).expect("no heavy ground");
+        assert!(close(z.left, n[0]), "R lasts {}, says {n:?}", z.left);
+        assert!(close(PIN_SLOW.0 * 100., n[1]) && close(PIN_SLOW.1 * 100., n[2]));
+        assert!(close(PIN_TIME, n[3]));
+
+        // Sable R: binds for the stated time, sharpens her hits from the low to
+        // the high share, and steps in past the stated distance
+        let n = desc(4, 3);
+        for (rank, want) in [(1, n[1]), (4, n[2])] {
+            let (g, e) = fire_at_rank(4, 3, rank);
+            let x = &g.inner.ex[e];
+            assert!(close(x.mark, n[0]), "R rank {rank}: bound {}, says {n:?}", x.mark);
+            assert!(close(x.mark_amp * 100., want), "R rank {rank}: +{}, says {n:?}", x.mark_amp);
+        }
+        assert!(close(BIND_LEASH, n[3]));
     }
 
     #[test]
@@ -6525,26 +6654,96 @@ mod tests {
     }
 
     #[test]
-    fn death_mark_detonates_with_the_damage_taken() {
-        let (mut g, e) = lab(4);
-        g.units[e].max_hp = 5000.;
-        g.units[e].hp = 5000.;
+    fn stoneweight_pins_only_enemies_that_stay_in_it() {
+        let (mut g, e) = lab(3);
+        let other = 6;
+        let c = g.units[e].pos;
+        g.units[other].pos = c + vec2(0., 150.);
+        for j in [e, other] {
+            let x = &mut g.inner.ex[j];
+            x.stun = 0.;
+            x.root = 1e6;
+            x.silence = 1e6;
+            g.units[j].max_hp = 5000.;
+            g.units[j].hp = 5000.;
+        }
         let seen = g.inner.cue_seq;
-        assert!(cast_now!(g, 3, g.units[e].pos));
-        assert!(g.inner.ex[e].mark > 0.);
-        let base = g.inner.ex[e].mark_base;
-        g.damage(0, e, 500., true);
-        let before = g.units[e].hp;
-        steps(&mut g, 3.2);
-        let blast = before - g.units[e].hp;
+        assert!(cast_now!(g, 3, c));
+        // the slow starts light and grows while they stand in it
+        steps(&mut g, 0.3);
+        let early = g.inner.ex[e].slow_pct;
+        assert!((early - PIN_SLOW.0).abs() < 0.06, "early slow {early}");
+        steps(&mut g, 0.5);
+        // `other` steps out for a moment: its count starts over
+        let back = g.units[other].pos;
+        g.units[other].pos = c + vec2(0., 900.);
+        steps(&mut g, 0.4);
+        g.units[other].pos = back;
+        assert!(g.inner.ex[e].slow_pct > early + 0.1, "slow did not grow");
+        assert_eq!(g.inner.ex[e].stun, 0., "pinned too soon");
+        let hp = g.units[e].hp;
+        steps(&mut g, 0.5);
+        assert!(g.inner.ex[e].stun > 1., "not pinned after {PIN_TIME}s inside");
         let taken = hero_base(g.hero_of(e).unwrap()).taken;
-        // the target regenerates 0.6% of its (inflated) health a second meanwhile
-        let regen = 0.006 * 5000. * 3.2;
-        let want = (base + 0.4 * 500. * taken) * taken - regen;
-        assert!(blast >= 0.95 * want, "blast {blast}, expected {want}");
+        let hit = hp - g.units[e].hp;
+        assert!(hit > 0.9 * 260. * taken, "pin dealt {hit}");
         assert!(g
             .cues_since(seen)
             .any(|c| c.cue == Cue::SpellImpact { src: 0, slot: 3 }));
+        // it pins once: no second stun or blow while the ground lasts
+        g.inner.ex[e].stun = 0.;
+        let hp = g.units[e].hp;
+        steps(&mut g, 0.6);
+        assert_eq!(g.inner.ex[e].stun, 0.);
+        assert!(hp - g.units[e].hp < 0.1 * 260. * taken);
+        // `other` has been back inside for 1.1 s (1.6 s counting before it left):
+        // stepping out started its count over, so it is pinned only later
+        assert_eq!(g.inner.ex[other].stun, 0., "stepping out did not reset the count");
+        steps(&mut g, 0.5);
+        assert!(g.inner.ex[other].stun > 0., "a full {PIN_TIME}s inside did not pin");
+    }
+
+    #[test]
+    fn nightbound_strikes_sharpens_her_hits_and_follows_a_fleeing_hero() {
+        let (mut g, e) = lab(4);
+        g.units[e].max_hp = 8000.;
+        g.units[e].hp = 8000.;
+        let seen = g.inner.cue_seq;
+        let hp = g.units[e].hp;
+        assert!(cast_now!(g, 3, g.units[e].pos));
+        let x = &g.inner.ex[e];
+        assert!(x.mark > 3.5 && x.mark_src == 0 && x.mark_steps == 3);
+        assert!(g.units[0].pos.distance(g.units[e].pos) < 100., "did not step in");
+        assert!(hp - g.units[e].hp > 100., "no opening strike");
+        // her attacks on the bound hero hit harder; spells and allies' attacks don't
+        let amp = g.inner.ex[e].mark_amp;
+        let spell = g.damage(0, e, 100., true);
+        let hit = g.damage(0, e, 100., false);
+        let ally = g.damage(1, e, 100., false);
+        assert!((hit / spell - (1. + amp)).abs() < 1e-3, "{hit} vs {spell}");
+        assert!((ally / spell - 1.).abs() < 1e-3);
+        // it flees past the leash: she steps behind it and strikes
+        steps(&mut g, 0.6);
+        let away = g.units[0].pos + vec2(500., 0.);
+        g.units[e].pos = away;
+        let hp = g.units[e].hp;
+        steps(&mut g, 0.1);
+        assert!(g.units[0].pos.distance(away) < 100., "did not follow");
+        assert_eq!(g.inner.ex[e].mark_steps, 2);
+        assert!(hp - g.units[e].hp > 100., "no strike on the step");
+        assert!(g
+            .cues_since(seen)
+            .any(|c| c.cue == Cue::SpellImpact { src: 0, slot: 3 }));
+        // a root holds her
+        g.inner.ex[0].root = 2.;
+        g.units[e].pos = g.units[0].pos + vec2(500., 0.);
+        steps(&mut g, 0.7);
+        assert_eq!(g.inner.ex[e].mark_steps, 2, "stepped while rooted");
+        // too far: the bind snaps
+        g.inner.ex[0].root = 0.;
+        g.units[e].pos = g.units[0].pos + vec2(BIND_BREAK + 200., 0.);
+        steps(&mut g, 0.1);
+        assert_eq!(g.inner.ex[e].mark, 0.);
     }
 
     #[test]
@@ -6740,6 +6939,8 @@ mod tests {
             follow: None,
             channel: false,
             single: false,
+            pin_dmg: 0.,
+            pin_stun: 0.,
             kind: 10,
         };
         assert!(!g.shows_zone(0, &z));
