@@ -520,11 +520,10 @@ static func _grid_indices(w: int, h: int) -> PackedInt32Array:
 	return idx
 
 func _build_water() -> void:
-	var plane := PlaneMesh.new()
-	plane.size = Vector2(size_m, size_m)
+	var wl := MapGen.water_level()
 	water = MeshInstance3D.new()
-	water.mesh = plane
-	water.position = Vector3(origin_m + size_m * 0.5, MapGen.water_level(), origin_m + size_m * 0.5)
+	water.mesh = _build_water_mesh(wl)
+	water.position = Vector3(0.0, wl, 0.0)
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/water.gdshader")
 	mat.set_shader_parameter("ripple_a", _noise_texture(256, 0.03, 3, 7, true))
@@ -539,6 +538,74 @@ func _build_water() -> void:
 	water.material_override = mat
 	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(water)
+
+## Build a river-corridor water mesh covering only coarse terrain cells whose ground dips
+## near or below `water_level`, so off-river views frustum-cull water and skip overdraw.
+func _build_water_mesh(wl: float) -> Mesh:
+	var verts := mg.vertices()
+	var side := int(round(sqrt(float(verts.size()))))
+	var cells := side - 1
+	var step := 4
+	var gw := cells / step
+	var stride := gw + 1
+	var slot := PackedInt32Array()
+	slot.resize(stride * stride)
+	slot.fill(-1)
+	var v := PackedVector3Array()
+	var nn := PackedVector3Array()
+	var tan := PackedFloat32Array()
+	var uu := PackedVector2Array()
+	var idx := PackedInt32Array()
+	var thresh := wl + 0.35
+	var add_vert := func(ci: int, cj: int) -> int:
+		var k := cj * stride + ci
+		var id := slot[k]
+		if id < 0:
+			id = v.size()
+			slot[k] = id
+			var p := verts[(cj * step) * side + (ci * step)]
+			v.append(Vector3(p.x, 0.0, p.z))
+			nn.append(Vector3.UP)
+			tan.append_array([1.0, 0.0, 0.0, 1.0])
+			uu.append(Vector2((p.x - origin_m) / size_m, (p.z - origin_m) / size_m))
+		return id
+	for cj in gw:
+		var j0 := cj * step
+		var j1 := j0 + step
+		for ci in gw:
+			var i0 := ci * step
+			var i1 := i0 + step
+			var wet := false
+			for jj in range(j0, j1 + 1, 2):
+				var row := jj * side
+				for ii in range(i0, i1 + 1, 2):
+					if verts[row + ii].y < thresh:
+						wet = true
+						break
+				if wet:
+					break
+			if not wet:
+				continue
+			var a: int = add_vert.call(ci, cj)
+			var b: int = add_vert.call(ci + 1, cj)
+			var c: int = add_vert.call(ci, cj + 1)
+			var d: int = add_vert.call(ci + 1, cj + 1)
+			idx.append_array([a, b, d, a, d, c])
+	if idx.is_empty():
+		var fallback := PlaneMesh.new()
+		fallback.size = Vector2(size_m, size_m)
+		fallback.center_offset = Vector3(origin_m + size_m * 0.5, 0.0, origin_m + size_m * 0.5)
+		return fallback
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = v
+	arrays[Mesh.ARRAY_NORMAL] = nn
+	arrays[Mesh.ARRAY_TANGENT] = tan
+	arrays[Mesh.ARRAY_TEX_UV] = uu
+	arrays[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
 
 # ------------------------------------------------------------------ flora
 
@@ -565,9 +632,10 @@ const SPECIES := [
 	{"name": "tree_pine", "scale": 0.52, "squash": 0.92, "lift": 2.5, "saturation": 0.95, "backlight": Vector3(0.09, 0.14, 0.07)},
 ]
 ## Triangles a forged tree is baked to, and its shadow proxy (snapped to the simplifier's
-## chain: the trees come out at about 740 and 180, the pine at 640 and 160).
-const TREE_TRIS := 740
-const TREE_SHADOW_TRIS := 180
+## chain: trees come out at about 370 and 95 tris — at ~65 px screen height, indistinguishable
+## from 740 tris while halving forest geometry and shadow-proxy cost).
+const TREE_TRIS := 380
+const TREE_SHADOW_TRIS := 100
 
 ## Grove noise (species clusters), sampled in sim units.
 var _groves: FastNoiseLite
@@ -721,9 +789,9 @@ func _open_tree_sightlines(data: PackedFloat32Array) -> void:
 ## Forged dressing (Forest.bake): rocks for the 2D layout's rocks and the cliff and bank
 ## boulders, the bush for its shrubs, and all four (bush, stump, two rocks) for the props
 ## MapGen strews along grove edges. Each falls back to the procedural one if missing.
-const BUSH_TRIS := 340
-const ROCK_TRIS := 212
-const STUMP_TRIS := 200
+const BUSH_TRIS := 180
+const ROCK_TRIS := 120
+const STUMP_TRIS := 110
 ## Metres per authored metre: the forged rocks are smaller than the procedural boulders.
 const ROCK_SCALE := 1.3
 const BUSH_SCALE := 0.85
@@ -824,16 +892,16 @@ func _build_grass() -> void:
 	mat.shader = load("res://shaders/grass.gdshader")
 	# tufts and flowers a touch muted and olive, of a piece with the ground under them
 	mat.set_shader_parameter("tint", Color(0.82, 0.82, 0.7))
-	grass_nodes = _multimesh(mg.scatter("grass"), [Flora.grass_tuft(1, 9), Flora.grass_tuft(2, 6)], mat, false,
+	grass_nodes = _multimesh(mg.scatter("grass"), [Flora.grass_tuft(1, 6), Flora.grass_tuft(2, 4)], mat, false,
 		func(v: float, _i: int) -> int: return int(v) % 2,
-		_std_xform, false, 55.0)
+		_std_xform, false, 50.0)
 	var petals := [Color(0.95, 0.93, 0.85), Color(0.98, 0.8, 0.25), Color(0.7, 0.5, 0.95), Color(0.95, 0.45, 0.4)]
 	var flowers := []
 	for k in 4:
 		flowers.append(Flora.flower(k + 3, petals[k]))
 	grass_nodes += _multimesh(mg.scatter("flowers"), flowers, mat, false,
 		func(v: float, _i: int) -> int: return int(v) % 4,
-		_std_xform, false, 55.0)
+		_std_xform, false, 50.0)
 
 # ------------------------------------------------------------------ bases
 

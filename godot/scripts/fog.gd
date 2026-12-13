@@ -25,6 +25,7 @@ static var current: Fog
 var battle: Battle
 var _n := 75
 var _img: Image
+var _bytes: PackedByteArray
 var _old: ImageTexture
 var _new: ImageTexture
 var _mat: ShaderMaterial
@@ -41,7 +42,8 @@ static func make(b: Battle) -> Fog:
 func _ready() -> void:
 	current = self
 	_n = SimBridge.vision_size()
-	_img = Image.create_from_data(_n, _n, false, Image.FORMAT_LA8, battle.bridge.vision_fog_la8())
+	_bytes = battle.bridge.vision_fog_la8()
+	_img = Image.create_from_data(_n, _n, false, Image.FORMAT_LA8, _bytes)
 	_old = ImageTexture.create_from_image(_img)
 	_new = ImageTexture.create_from_image(_img)
 	_read_at = battle.bridge.time()
@@ -54,6 +56,7 @@ func _ready() -> void:
 	_mat.set_shader_parameter("cells", float(_n))
 	_mat.set_shader_parameter("strength", STRENGTH)
 	_mat.set_shader_parameter("blend", 1.0)
+	_mat.set_shader_parameter("soft_edge", 0.0 if battle.world.quality == "low" else 1.0)
 	var quad := QuadMesh.new()
 	quad.size = Vector2(2, 2)
 	var mi := MeshInstance3D.new()
@@ -75,11 +78,15 @@ func _process(dt: float) -> void:
 	var t := battle.bridge.time()
 	if t - _read_at >= PERIOD or t < _read_at:
 		_read_at = t
-		# the grid just shown becomes the old one; the fresh grid fades in over a period
-		_old.update(_img)
-		_img.set_data(_n, _n, false, Image.FORMAT_LA8, battle.bridge.vision_fog_la8())
-		_new.update(_img)
-		_blend = 0.0
+		var fresh := battle.bridge.vision_fog_la8()
+		if fresh != _bytes:
+			# the grid just shown becomes the old one; the fresh grid fades in over a period
+			_old.update(_img)
+			_bytes = fresh
+			_img.set_data(_n, _n, false, Image.FORMAT_LA8, _bytes)
+			_new.update(_img)
+			_blend = 0.0
+			_mat.set_shader_parameter("blend", 0.0)
 	if _blend < 1.0:
 		_blend = minf(1.0, _blend + dt / PERIOD)
 		_mat.set_shader_parameter("blend", _blend)
@@ -90,11 +97,16 @@ func sync() -> void:
 	if battle == null or not battle.bridge.has_match():
 		return
 	_read_at = battle.bridge.time()
-	_img.set_data(_n, _n, false, Image.FORMAT_LA8, battle.bridge.vision_fog_la8())
+	_bytes = battle.bridge.vision_fog_la8()
+	_img.set_data(_n, _n, false, Image.FORMAT_LA8, _bytes)
 	_old.update(_img)
 	_new.update(_img)
 	_blend = 1.0
 	_mat.set_shader_parameter("blend", 1.0)
+
+func apply_quality(q: String) -> void:
+	if _mat:
+		_mat.set_shader_parameter("soft_edge", 0.0 if q == "low" else 1.0)
 
 ## Shade the minimap rectangle `r` of canvas item `ci` with the fog (one call from the
 ## HUD's minimap draw, after the map image and before the unit dots).
@@ -112,6 +124,7 @@ uniform sampler2D depth_tex : hint_depth_texture, filter_nearest, repeat_disable
 uniform sampler2D fog_old : filter_linear, repeat_disable;
 uniform sampler2D fog_new : filter_linear, repeat_disable;
 uniform float blend = 1.0;
+uniform float soft_edge = 1.0;
 uniform float map_size = 96.0;
 uniform float cells = 75.0;
 uniform float strength = 0.8;
@@ -121,8 +134,11 @@ void vertex() {
 	POSITION = vec4(VERTEX.xy, 1.0, 1.0);
 }
 
-// four taps half a cell apart: a soft edge a cell wide
+// four taps half a cell apart: a soft edge a cell wide (or 1 bilinear tap on Low)
 float fog(sampler2D t, vec2 uv) {
+	if (soft_edge < 0.5) {
+		return texture(t, uv).a;
+	}
 	float h = 0.5 / cells;
 	return 0.25 * (texture(t, uv + vec2(h, h)).a + texture(t, uv + vec2(-h, h)).a
 		+ texture(t, uv + vec2(h, -h)).a + texture(t, uv + vec2(-h, -h)).a);
@@ -137,7 +153,7 @@ void fragment() {
 	vec3 world = (INV_VIEW_MATRIX * vec4(view.xyz, 1.0)).xyz;
 	// past the playable square the rim hills take the edge cells' fog
 	vec2 uv = clamp(world.xz / map_size, vec2(0.0), vec2(1.0));
-	float f = mix(fog(fog_old, uv), fog(fog_new, uv), blend);
+	float f = blend >= 0.999 ? fog(fog_new, uv) : mix(fog(fog_old, uv), fog(fog_new, uv), blend);
 	ALBEDO = tint;
 	ALPHA = f * strength;
 }
