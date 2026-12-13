@@ -2420,8 +2420,13 @@ impl Game {
             .map(|c| (c.slot, c.t, c.point))
     }
 
+    pub fn ember_reviving(&self, i: usize) -> bool {
+        self.inner.ex[i].ember_spot.is_some()
+    }
+
     pub fn can_shop(&self, i: usize) -> bool {
-        !self.alive(i) || self.units[i].pos.distance(fountain(self.units[i].team)) <= SHOP_RADIUS
+        (!self.alive(i) && !self.ember_reviving(i))
+            || self.units[i].pos.distance(fountain(self.units[i].team)) <= SHOP_RADIUS
     }
 
     /// Player: buy `SHOP[slot]` (an upgrade combines held components).
@@ -2686,6 +2691,7 @@ impl Game {
     pub fn can_buyback(&self, i: usize) -> bool {
         i < 10
             && !self.alive(i)
+            && !self.ember_reviving(i)
             && self.units[i].respawn > 0.
             && self.winner.is_none()
             && self.buyback_cooldown(i) <= 0.
@@ -9389,6 +9395,46 @@ mod tests {
             .collect();
         assert!(waits.iter().all(|w| (BOSS_RESPAWN.0..=BOSS_RESPAWN.1).contains(w)));
         assert!(waits.iter().any(|&w| (w - waits[0]).abs() > 1.), "{waits:?}");
+    }
+
+    #[test]
+    fn ember_locks_remote_trade_and_buyback_until_the_one_free_revive() {
+        for i in [0, 1] {
+            let mut g = quiet(0);
+            g.units[i].pos = ARENA;
+            g.units[i].gold = 5000;
+            g.units[i].items[0] = 1;
+            g.inner.ex[i].ember = EMBER_LIFE;
+            slay(&mut g, 5, i);
+            for delay in [0., 4.9] {
+                advance(&mut g, delay);
+                let gold = g.units[i].gold;
+                let items = g.units[i].items;
+                assert!(g.ember_reviving(i) && !g.alive(i));
+                assert!(!g.can_shop(i) && !g.can_buyback(i));
+                if i == 0 {
+                    assert!(!g.buyback() && !g.buy(0) && !g.sell(0));
+                } else {
+                    g.bot_dead(i);
+                    assert!(!g.buyback_by(i));
+                }
+                assert_eq!((g.units[i].gold, g.units[i].items), (gold, items));
+            }
+            advance(&mut g, 0.2);
+            assert!(g.alive(i) && !g.ember_reviving(i));
+            assert_eq!(g.inner.ex[i].buyback_at, 0.);
+            assert_eq!(g.inner.buybacks[i], 0);
+            assert_eq!(cues(&g).iter().filter(|&&c| c == Cue::EmberRevive { unit: i }).count(), 1);
+            slay(&mut g, 5, i);
+            assert!(g.can_shop(i) && g.buyback_by(i));
+            assert_eq!(g.units[i].pos, fountain(0));
+        }
+        let mut g = quiet(0);
+        g.units[0].pos = fountain(0);
+        g.units[0].gold = 5000;
+        g.inner.ex[0].ember = EMBER_LIFE;
+        slay(&mut g, 5, 0);
+        assert!(g.buy(0) && g.sell(0) && !g.buyback());
     }
 
     #[test]

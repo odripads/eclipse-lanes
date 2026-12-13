@@ -2325,6 +2325,11 @@ func _economy(st: Dictionary) -> void:
 		elif int(st["gold"]) < cost:
 			msg = "Buyback costs %d gold    •    You have %d" % [cost, int(st["gold"])]
 		var b := Rect2(cx - 250, _vp.y - 364, 500, 48)
+		if st.get("ember_reviving", false):
+			_block("ember_revive", b)
+			Ui.panel(root, b, Defs.INK, Defs.GOLD, 6, 2)
+			Ui.mid(root, "Tide Ember    •    Reviving here in %ds" % ceili(float(st["respawn"])), cx, b.end.y - 17, 19, Defs.GOLD, Ui.bold())
+			return
 		rects["buyback_btn"] = b
 		var hot := ok and b.has_point(root.get_local_mouse_position())
 		var fill := Defs.GOLD_DEEP.darkened(0.1 if hot else 0.35) if ok else Defs.INK

@@ -307,6 +307,9 @@ impl Match {
     }
 
     fn buyback_button(&self) -> Option<Rect> {
+        if self.g.ember_reviving(0) {
+            return None;
+        }
         self.recap_rect().map(|r| Rect::new(r.x + 60., r.bottom() - 40., r.w - 120., 38.))
     }
 
@@ -800,7 +803,11 @@ impl Match {
             SOFT,
             r.w - 30.,
         );
-        let b = self.buyback_button().unwrap();
+        let Some(b) = self.buyback_button() else {
+            let msg = format!("Tide Ember    •    Reviving here in {:.0}s", u.respawn.ceil());
+            ui.mid(&msg, cx, full.bottom() - 15., 19., GOLD);
+            return;
+        };
         let cost = g.buyback_cost(0);
         let wait = g.buyback_cooldown(0);
         let ready = g.can_buyback(0);

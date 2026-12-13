@@ -1083,6 +1083,7 @@ impl SimBridge {
         d.set("buyback_cost", g.buyback_cost(i) as i64);
         d.set("buyback_cd", g.buyback_cooldown(i));
         d.set("can_buyback", g.can_buyback(i));
+        d.set("ember_reviving", g.ember_reviving(i));
         d.set("team", u.team as i64);
         if let Kind::Hero(h) = u.kind {
             d.set("hero", h as i64);

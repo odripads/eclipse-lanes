@@ -547,7 +547,7 @@ func _check_selection() -> void:
 
 ## Y or the death screen's banner: pay to come back now.
 func try_buyback() -> void:
-	if me_alive() or ended:
+	if me_alive() or ended or stats.get("ember_reviving", false):
 		return
 	if bridge.buyback():
 		hud.toast("Bought back")

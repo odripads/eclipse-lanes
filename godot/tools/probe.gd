@@ -1188,6 +1188,42 @@ func _overlay_priority() -> void:
 	spent = _spend_at(hud, b, c0[1], true)
 	_check("overlay", c0[0] != "" and spent == price and price > 0,
 		"scoreboard closed: the same right-click on %s buys it (spent %d of %d)" % [c0[0], spent, price])
+	# Repeat the death with a Tide Ember. Exercise the actual Y handler and banner.
+	b.toggle_shop()
+	var g := b.bridge
+	g.new_match(8, false, 7)
+	g.test_quiet()
+	g.test_gold(5000)
+	g.buy(0)
+	g.test_place(0, 3540, 3700)
+	var boss := int(g.jungle().boss)
+	g.test_hp(boss, 1)
+	g.attack_unit(boss, int(g.units()[boss * Defs.U_STRIDE]))
+	g.fast_forward(60)
+	var drops: PackedFloat32Array = g.jungle().drops
+	if not drops.is_empty():
+		g.pick_up(int(drops[0]))
+		g.fast_forward(90)
+	g.test_place(0, 4680, 120)
+	g.test_hp(0, 1)
+	g.tick()
+	for ticks in [0, 147]:
+		g.fast_forward(ticks)
+		await _draw_hud_now(hud, b)
+		var banner: Rect2 = hud.rects.get("ember_revive", Rect2())
+		_key(b, KEY_Y)
+		_click(hud, banner.get_center())
+		var blocked := not g.buyback() and not g.buy(0) and not g.sell(0)
+		var after := g.hero_state(0)
+		_check("ember", blocked and after.ember_reviving and not after.can_buyback and not after.can_shop
+			and after.hp == 0 and after.gold == b.stats.gold and after.buyback_cd == 0
+			and banner.has_area() and not hud.rects.has("buyback_btn"),
+			"seed 7 at %.1fs: Y, banner, buyback and remote trade blocked; HP %d, gold %d, cooldown %d" % [
+				ticks / 30.0, after.hp, after.gold, after.buyback_cd])
+	g.fast_forward(5)
+	var risen := g.hero_state(0)
+	_check("ember", risen.hp > 0 and not risen.ember_reviving and risen.buyback_cd == 0 and risen.deaths == 0,
+		"free revive after five seconds: HP %d, deaths %d, cooldown %d" % [risen.hp, risen.deaths, risen.buyback_cd])
 	view.queue_free()
 
 # ------------------------------------------------------------------ round 3: structure rules
