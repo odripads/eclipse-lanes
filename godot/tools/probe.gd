@@ -26,6 +26,10 @@ extends SceneTree
 ##           chest or the health bar of an enemy creep, a deniable ally or an enemy hero in
 ##           attack reach picks that unit (never the other team), and the attack order
 ##           names it by sim id
+##   core    (round 3) the structure rules the inspect panel states are the sim's: an inner
+##           tower is protected until its lane's outer tower falls, and a core until both
+##           towers of any one lane fall (all three outer towers down leaves it protected);
+##           the fall that exposes a core brings the Core Exposed banner and announcer line
 ##   overlay (round 3) with the real HUD drawn, a click inside the death recap or the
 ##           scoreboard never reaches a shop row under it (no gold spent); the recap moves
 ##           clear of the shop panels while the shop is open
@@ -59,6 +63,7 @@ func _run() -> void:
 	_canopy()
 	_aim_truth()
 	_deny_picks()
+	_core_rule()
 	await _overlay_priority()
 	_freeze()
 	print("PROBE done: %d failed" % fails)
@@ -1106,3 +1111,100 @@ func _overlay_priority() -> void:
 	_check("overlay", c0[0] != "" and spent == price and price > 0,
 		"scoreboard closed: the same right-click on %s buys it (spent %d of %d)" % [c0[0], spent, price])
 	view.queue_free()
+
+# ------------------------------------------------------------------ round 3: structure rules
+
+func _core_rule() -> void:
+	var st := Defs.U_STRIDE
+	# [team whose towers fall, lane]: each enemy lane, and one of our own (by denies)
+	for trial in [[1, 0], [1, 1], [1, 2], [0, 2]]:
+		var team: int = trial[0]
+		var lane: int = trial[1]
+		var b := Battle.new()
+		b.set_process(false)
+		b.set_process_unhandled_input(false)
+		b.bridge.new_match(0, false, 7)
+		b.bridge.test_quiet()
+		b.cur = b.bridge.units()
+		b.stats = b.bridge.hero_state(0)
+		var hud := Hud.new()
+		hud.set_process(false)
+		hud.battle = b
+		hud.root = Control.new()
+		hud.add_child(hud.root)
+		b.hud = hud
+		b.add_child(hud)
+		var sfx := Sfx.new()
+		b.audio = sfx
+		b.add_child(sfx)
+		root.add_child(b)
+		b.process_mode = Node.PROCESS_MODE_DISABLED
+		var g := b.bridge
+		var n := b.cur.size() / st
+		var tower := func(l: int, tier: int) -> int:
+			for i in n:
+				var r := i * st
+				if int(b.cur[r + Defs.U_KIND]) == Defs.K_TOWER and int(b.cur[r + Defs.U_TEAM]) == team \
+						and int(b.cur[r + Defs.U_LANE]) == l and int(b.cur[r + Defs.U_TIER]) == tier:
+					return i
+			return -1
+		var core: int = b.core_row(team)
+		var shown := func(i: int) -> String:
+			var u: Dictionary = g.unit_info(i)
+			return String(hud._unit_state(u, int(u["kind"]), float(u["hp"]))[0])
+		var guarded := func(i: int) -> bool: return bool(g.unit_info(i)["invulnerable"])
+		# a tower falls the way it does in play: left on 1 hp, the player's hero attacks
+		# (an allied one is a deny); the client handles the sim's tower-fall cues
+		var fall := func(i: int) -> void:
+			hud._banners.clear()
+			sfx._voice.clear()
+			g.test_hp(i, 1.0)
+			var r := i * st
+			g.test_place(0, b.cur[r + Defs.U_X] - 150.0, b.cur[r + Defs.U_Y] + 150.0)
+			g.attack_unit(i, int(b.cur[r + Defs.U_ID]))
+			for t in 150:
+				g.tick()
+				b.cur = g.units()
+				var c := g.take_cues()
+				var keep := PackedFloat32Array()
+				for k in range(0, c.size(), Defs.C_STRIDE):
+					if int(c[k]) == Defs.Cue.TOWER_FALL:
+						keep.append_array(c.slice(k, k + Defs.C_STRIDE))
+				b._handle_cues(keep)
+				if float(g.unit_info(i)["hp"]) <= 0.0:
+					break
+		var banner := func() -> String:
+			var out := PackedStringArray()
+			for x in hud._banners:
+				out.append(String(x[0]))
+			return ", ".join(out)
+		var side: String = Defs.TEAM_NAME[team]
+		var inner: int = tower.call(lane, 1)
+		var outer: int = tower.call(lane, 0)
+		var core_rule := "Protected    •    " + Hud.CORE_RULE
+		var tower_rule := "Protected    •    " + Hud.TOWER_RULE
+		var ok0: bool = guarded.call(core) and shown.call(core) == core_rule and guarded.call(inner) \
+			and shown.call(inner) == tower_rule and not guarded.call(outer)
+		for l in 3:
+			if l != lane:
+				fall.call(tower.call(l, 0))
+		var ok1: bool = guarded.call(core) and shown.call(core) == core_rule and guarded.call(inner) \
+			and shown.call(inner) == tower_rule and not b.core_open[team]
+		_check("core", ok0 and ok1,
+			"%s lane %d: at the start and with the other two lanes' outer towers down, the core shows \"%s\" (sim protected %s) and the inner tower \"%s\" (sim protected %s)" % [
+				side, lane, shown.call(core), guarded.call(core), shown.call(inner), guarded.call(inner)])
+		fall.call(outer)
+		var ok2: bool = not guarded.call(inner) and not shown.call(inner).begins_with("Protected") \
+			and guarded.call(core) and not b.core_open[team] and banner.call() == "Tower Destroyed"
+		_check("core", ok2,
+			"%s lane %d outer tower down: inner tower attackable (sim %s, panel \"%s\"), core still protected (sim %s), banners [%s]" % [
+				side, lane, not guarded.call(inner), shown.call(inner), guarded.call(core), banner.call()])
+		fall.call(inner)
+		var line := "vo_core_ours" if team == 0 else "vo_core_theirs"
+		var sub: String = hud._banners[-1][1] if not hud._banners.is_empty() else ""
+		var ok3: bool = not guarded.call(core) and not shown.call(core).begins_with("Protected") and b.core_open[team] \
+			and banner.call() == "Tower Destroyed, Core Exposed" and line in sfx._voice
+		_check("core", ok3,
+			"%s lane %d inner tower down: core attackable (sim %s, panel \"%s\"), banners [%s] \"%s\", announcer %s" % [
+				side, lane, not guarded.call(core), shown.call(core), banner.call(), sub, sfx._voice])
+		b.queue_free()

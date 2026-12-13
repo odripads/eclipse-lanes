@@ -38,6 +38,7 @@ const OTHER_SFX := ["tower_shot", "sword_hit_a", "sword_hit_b", "claw_hit_a", "c
 	"vo_first_blood", "vo_double", "vo_triple", "vo_quad", "vo_penta", "vo_streak3", "vo_streak4",
 	"vo_streak5", "vo_streak6", "vo_streak7", "vo_streak8", "vo_streak9", "vo_streak_broken",
 	"vo_tower_lost", "vo_tower_won", "vo_tower_attack", "vo_victory", "vo_defeat", "vo_battle",
+	"vo_core_ours", "vo_core_theirs",
 	"music_battle", "forest_ambience"]
 const SCENES := {
 	"silent": [],

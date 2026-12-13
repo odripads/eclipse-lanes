@@ -1249,6 +1249,15 @@ impl SimBridge {
         g.update_sight();
     }
 
+    /// Probe set-up (never used in play): set unit `i`'s health (a structure left on 1 hp
+    /// falls to the next hit, through the sim's own death path and cues).
+    #[func]
+    fn test_hp(&mut self, i: i64, hp: f32) {
+        let g = self.game_mut();
+        let i = (i.max(0) as usize).min(g.units.len() - 1);
+        g.units[i].hp = hp.max(0.);
+    }
+
     /// Probe set-up (never used in play): no creep waves, and every bot hero stops
     /// thinking where it stands.
     #[func]

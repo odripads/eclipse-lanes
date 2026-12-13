@@ -49,6 +49,9 @@ var last_lock := -1
 var selected := -1
 var selected_id := -1
 var ended := false
+## Each team's core is exposed (attackable), by the sim's rule (Game::invulnerable, read
+## through unit_info): set once, when the tower fall that exposed it is announced.
+var core_open := [false, false]
 var _was_alive := true
 ## True while the match loads (pools, warm-up); the sim waits.
 var loading := false
@@ -640,6 +643,7 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 	Perf.cues += c.size() / 8
 	var n := c.size() / Defs.C_STRIDE
 	var me_team := int(cur[Defs.U_TEAM])
+	var fell: Array = []   # teams that lost a tower this batch
 	for k in n:
 		var b := k * Defs.C_STRIDE
 		var t := int(c[b])
@@ -693,6 +697,7 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 					hud.banner(STREAK_NAMES[mini(x, 9) - 3], "%s · %d kills in a row" % [_hero_name(a), x], _team_of(a))
 			Defs.Cue.TOWER_FALL:
 				hud.banner("Tower Destroyed", "%s lost a tower" % Defs.TEAM_NAME[a], 1 - a)
+				fell.append(a)
 			Defs.Cue.TOWER_UNDER_ATTACK:
 				if a == me_team:
 					hud.alert("Your tower is under attack", pos)
@@ -721,6 +726,9 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 		if _wave_seen == 0 and wave > 0:
 			audio.wave_started()
 		_wave_seen = wave
+	# after the tower's own banner and announcer line
+	for team in fell:
+		_core_check(team)
 
 func _hit(src: int, tgt: int, pos: Vector2) -> void:
 	var tv := units.view(tgt)
@@ -753,6 +761,33 @@ func _handle_spawned(s: PackedFloat32Array) -> void:
 		fx.spell(int(s[b]), int(s[b + 1]), Vector2(s[b + 2], s[b + 3]), Vector2(s[b + 4], s[b + 5]),
 			s[b + 6], s[b + 8], int(s[b + 9]), int(s[b + 10]))
 		Perf.add_since("cues/spell%d" % int(s[b]), t0)
+
+## Row of team `team`'s core in `cur`, or -1.
+func core_row(team: int) -> int:
+	for i in range(10, cur.size() / Defs.U_STRIDE):
+		var b := i * Defs.U_STRIDE
+		if int(cur[b + Defs.U_KIND]) == Defs.K_CORE and int(cur[b + Defs.U_TEAM]) == team:
+			return i
+	return -1
+
+## Team `team` lost a tower: if that left its core attackable (in the sim), say so once,
+## with a banner and the announcer.
+func _core_check(team: int) -> void:
+	if team < 0 or team > 1 or core_open[team]:
+		return
+	var core := core_row(team)
+	if core < 0:
+		return
+	var info: Dictionary = bridge.unit_info(core)
+	if bool(info.get("invulnerable", true)) or float(info.get("hp", 0.0)) <= 0.0:
+		return
+	core_open[team] = true
+	var mine := team == int(cur[Defs.U_TEAM])
+	var sub := "Your base lost both towers of a lane: defend the core" if mine \
+		else "%s lost both towers of a lane: their core can be attacked" % Defs.TEAM_NAME[team]
+	hud.banner("Core Exposed", sub, 1 - team)
+	if audio:
+		audio.announce("vo_core_ours" if mine else "vo_core_theirs")
 
 func _hero_name(i: int) -> String:
 	if i < 0 or i >= 10:
