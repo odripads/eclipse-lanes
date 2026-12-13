@@ -23,6 +23,44 @@ pub const WARD_C: Color = Color::new(0.98, 0.84, 0.45, 1.);
 
 /// The Gloamwell's colour (river shrine, its Favor).
 pub const SHRINE_C: Color = Color::new(0.59, 0.93, 0.84, 1.);
+/// Tharvok's river teal, the Tide Ember's flame and the Deep Pearl's sheen.
+pub const BOSS_C: Color = Color::new(0.38, 0.77, 0.78, 1.);
+pub const TIDE_C: Color = Color::new(1.0, 0.69, 0.36, 1.);
+pub const PEARL_C: Color = Color::new(0.78, 0.9, 1.0, 1.);
+
+/// The Gloamwell's two lines as Dawn sees it: what is happening (claiming, contested,
+/// or how to claim it), and the Favor it gives.
+pub fn shrine_lines(g: &Game) -> (String, String) {
+    let sh = &g.inner.shrine;
+    let at = g.shrine_target();
+    let seen = g.sees(0, at);
+    let inside = |t: usize| {
+        (0..10).any(|j| {
+            g.units[j].team == t
+                && g.units[j].hp > 0.
+                && g.units[j].pos.distance(at) <= sim::SHRINE_RADIUS
+                && !g.hidden(j, 0)
+        })
+    };
+    let need = sim::SHRINE_CLAIM;
+    let theirs = if seen { sh.claim[1] } else { 0. };
+    let state = if sh.active && inside(0) && inside(1) {
+        "Contested  •  claim frozen".to_string()
+    } else if sh.claim[0] > 0. && sh.claim[0] >= theirs {
+        format!("Dawn claiming  {:.1} of {need:.0} s", sh.claim[0].min(need))
+    } else if theirs > 0. {
+        format!("Dusk claiming  {:.1} of {need:.0} s", theirs.min(need))
+    } else {
+        format!("Gloamwell  •  stand inside {need:.0} s, no enemy hero near")
+    };
+    let reward = format!(
+        "Favor: +{:.0}% spell damage  •  +{:.0} speed  •  {:.0} s",
+        sim::FAVOR_DAMAGE * 100.,
+        sim::FAVOR_SPEED,
+        sim::FAVOR_TIME
+    );
+    (state, reward)
+}
 
 /// The console along the bottom of the screen.
 const CONSOLE: Rect = Rect::new(236., 764., 1188., 130.);
@@ -173,19 +211,40 @@ fn bust_frame(h: usize, r: Rect, c: Color, dim: bool) {
     }
 }
 
+/// One owner per press, in reverse draw order. The minimap owns its ground
+/// orders even though it also blocks picking units in the world behind it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layer {
+    Scores,
+    Recap,
+    Shop,
+    Hud,
+    Minimap,
+    World,
+}
+
 impl Match {
-    /// The pointer is over HUD chrome: world clicks don't go through.
+    pub fn pointer_layer(&self, m: Vec2, scores: bool) -> Layer {
+        if scores {
+            Layer::Scores
+        } else if self.recap_rect().is_some_and(|r| r.contains(m)) {
+            Layer::Recap
+        } else if self.shop && store().contains(m) {
+            Layer::Shop
+        } else if m.y < 58. || PAUSE.contains(m) || CONSOLE.contains(m)
+            || (!self.follow && FOLLOW.contains(m))
+            || (0..4).any(|i| learn_badge(i).contains(m) && self.g.can_learn(0, i))
+        {
+            Layer::Hud
+        } else if MAP.contains(m) {
+            Layer::Minimap
+        } else {
+            Layer::World
+        }
+    }
+
     pub fn on_hud(&self, m: Vec2) -> bool {
-        let g = &self.g;
-        (self.shop && store().contains(m))
-            || m.y < 56.
-            || CONSOLE.contains(m)
-            || MAP.contains(m)
-            || bag().contains(m)
-            || (!self.shop && !self.follow && Rect::new(607., 73., 226., 42.).contains(m))
-            || (0..4).any(|i| learn_badge(i).contains(m) && g.can_learn(0, i))
-            || self.recap_rect().is_some_and(|r| r.contains(m))
-            || is_key_down(KeyCode::Tab)
+        self.pointer_layer(m, is_key_down(KeyCode::Tab)) != Layer::World
     }
 
     pub fn issue_order(&mut self, pick: Option<usize>, target: Vec2, attack: bool) {
@@ -236,43 +295,98 @@ impl Match {
         sources
     }
 
-    /// Clicks on HUD controls that act: inventory sells, buyback, commands, the
-    /// roster (look at a hero). Shop rows, learn badges and the shop toggle are
-    /// handled by the match's input.
-    pub fn hud_input(&mut self, ui: &Ui, a: &sound::Audio) {
-        let m = ui.mouse;
-        let left = is_mouse_button_pressed(MouseButton::Left);
-        let right = is_mouse_button_pressed(MouseButton::Right);
-        if !left && !right {
-            return;
+    /// Shop hotkeys use the same transaction as a click on a visible row.
+    pub fn trade(&mut self, i: usize, sell: bool, sound: impl Fn(&'static str)) {
+        if sell {
+            if self.g.sell(i) {
+                sound("buy");
+                self.toast(&format!("Sold {} for {} gold", SHOP[i].0, Game::sell_value(i)));
+            } else {
+                self.toast(if self.g.can_shop(0) { "Nothing to sell" } else { "Return to base to sell" });
+            }
+        } else if self.g.buy(i) {
+            sound("buy");
+            self.toast(SHOP[i].0);
+        } else {
+            let need = self.g.price(0, i).0;
+            self.toast(&if !self.g.can_shop(0) {
+                "Return to base to shop    •    Press H to walk home".to_string()
+            } else if i == sim::WATCHLIGHT && self.g.ward_stock(0) == 0 {
+                format!("No Watchlights in stock    •    One more in {:.0} s", self.g.ward_restock_in(0))
+            } else if i == sim::WATCHLIGHT && self.g.units[0].items[i] >= sim::WARD_CARRY {
+                format!("You carry the most Watchlights ({})", sim::WARD_CARRY)
+            } else if sim::active_slot(i).is_some() && self.g.units[0].items[i] > 0 {
+                format!("You already carry the {}", SHOP[i].0)
+            } else if self.g.units[0].gold >= need {
+                "All six slots are full    •    Right-click an item to sell".to_string()
+            } else {
+                format!("Not enough gold    •    {need} needed")
+            });
         }
-        let items = inventory(&self.g.units[0]);
-        for (k, &item) in items.iter().enumerate() {
-            if right && slot(k).contains(m) {
-                if self.g.sell(item) {
-                    a.ui("buy");
-                    self.toast(&format!("Sold {} for {} gold", SHOP[item].0, Game::sell_value(item)));
-                } else {
-                    self.toast("Return to base to sell");
+    }
+
+    /// The caller supplies the view the player clicked, before the camera pans.
+    /// A single press can issue at most one order, including over the minimap.
+    pub fn pointer_press(
+        &mut self,
+        layer: Layer,
+        m: Vec2,
+        right: bool,
+        sound: impl Fn(&'static str),
+        order: impl FnOnce(&mut Self, Option<usize>, Vec2),
+    ) {
+        let left = !right;
+        match layer {
+            Layer::Scores => return,
+            Layer::Recap => {
+                if left && self.buyback_button().is_some_and(|b| b.contains(m)) {
+                    if self.g.buyback() {
+                        sound("buy");
+                        self.toast("Bought back");
+                    } else if self.g.buyback_cooldown(0) > 0. {
+                        self.toast("Buyback is cooling down");
+                    } else {
+                        self.toast(&format!("Buyback needs {} gold", self.g.buyback_cost(0)));
+                    }
                 }
                 return;
             }
-        }
-        if left && self.buyback_button().is_some_and(|b| b.contains(m)) {
-            if self.g.buyback() {
-                a.ui("buy");
-                self.toast("Bought back");
-            } else if self.g.buyback_cooldown(0) > 0. {
-                self.toast("Buyback is cooling down");
-            } else {
-                self.toast(&format!("Buyback needs {} gold", self.g.buyback_cost(0)));
+            Layer::Shop => {
+                if let Some(i) = (0..SHOP.len()).find(|&i| row(i).contains(m)) {
+                    self.trade(i, right, sound);
+                }
+                return;
             }
+            Layer::Minimap => {
+                if right {
+                    order(self, None, self.pointer_target(layer, m));
+                }
+                return;
+            }
+            Layer::World => {
+                let target = self.pointer_target(layer, m);
+                let pick = self.pick(&self.plates(), m);
+                order(self, pick, target);
+                return;
+            }
+            Layer::Hud => {}
+        }
+        if left && BAG.contains(m) {
+            self.shop = !self.shop;
             return;
+        }
+        if right {
+            for (k, item) in inventory(&self.g.units[0]).into_iter().enumerate() {
+                if slot(k).contains(m) {
+                    self.trade(item, true, sound);
+                    return;
+                }
+            }
         }
         if left {
             for k in 0..3 {
                 if command(k).contains(m) {
-                    a.ui("ui_click");
+                    sound("ui_click");
                     match k {
                         0 => self.g.stop(),
                         1 => self.g.hold(),
@@ -313,8 +427,9 @@ impl Match {
             ui.text("Practice", 22., if a.muted() { 106. } else { 84. }, 18., GOLD);
         }
         if !self.follow {
-            ui.button(Rect::new(607., 73., 226., 42.), "Space   Follow hero", false);
+            ui.button(FOLLOW, "Space   Follow hero", false);
         }
+        self.shrine_meter(ui);
         self.console(ui);
         if self.shop {
             self.store(ui);
@@ -500,7 +615,7 @@ impl Match {
                 if item == sim::WATCHLIGHT {
                     // the stack: planted with V
                     draw_rectangle(r.x + 1., r.y + 1., 14., 14., INK.with_alpha(0.85));
-                    ui.mid("V", r.x + 8., r.y + 12., 12., WARD_C);
+                    ui.mid("T", r.x + 8., r.y + 12., 12., WARD_C);
                     let n = format!("×{}", u.items[item]);
                     ui.text(&n, r.right() - 21., r.bottom() - 3., 15., BLACK);
                     ui.text(&n, r.right() - 22., r.bottom() - 4., 15., LIGHT);
@@ -551,7 +666,18 @@ impl Match {
             ui.text(&format!("{cd:.1}s cooldown"), r.right() - 150., r.y + 58., 15., LIGHT);
             ui.fit(desc, r.center().x, r.y + 96., 16., LIGHT, r.w - 28.);
             let key = ["Q", "W", "E", "R"][i];
-            ui.mid(&format!("{key} cast    •    Ctrl + {key} learn"), r.center().x, r.y + 118., 13., SOFT);
+            let favor = g.inner.shrine.favor[u.team];
+            if favor > 0. && eclipse_lanes::kit::ability(hero, i).stats.iter().any(|s| s.probe.favored()) {
+                ui.mid(
+                    &format!("Gloamwell's Favor: this spell's damage +{:.0}% for {:.0} s", sim::FAVOR_DAMAGE * 100., favor.ceil()),
+                    r.center().x,
+                    r.y + 118.,
+                    13.,
+                    SHRINE_C,
+                );
+            } else {
+                ui.mid(&format!("{key} cast    •    Ctrl + {key} learn"), r.center().x, r.y + 118., 13., SOFT);
+            }
         } else if let Some(item) = item_tip {
             // actives carry a long use line, so their tooltip is wider
             let w = if sim::active_slot(item).is_some() { 620. } else { 400. };
@@ -633,7 +759,7 @@ impl Match {
             if i == sim::WATCHLIGHT {
                 // short use line, the team's stock and its next restock, the carry limit
                 let line = format!(
-                    "V plants within {:.0}: sees {:.0} round for {:.0} min",
+                    "T plants within {:.0}: sees {:.0} round for {:.0} min",
                     sim::WARD_RANGE,
                     eclipse_lanes::vision::WARD_SIGHT,
                     sim::WARD_LIFE / 60.
@@ -788,6 +914,29 @@ impl Match {
                 SOFT
             },
         );
+    }
+
+    /// The Gloamwell while it stands, over its ring in the world: the claim building
+    /// (ours, and the enemy's while we see the ring) as arcs, what is happening, and
+    /// what it gives (the Godot client's overlay `_shrine_meter`).
+    fn shrine_meter(&self, ui: &Ui) {
+        let g = &self.g;
+        let sh = &g.inner.shrine;
+        if !sh.active {
+            return;
+        }
+        let p = vec2(720., 450.) + (g.shrine_target() - self.cam) / self.zoom - vec2(0., 70. / self.zoom);
+        if p.x < -80. || p.x > 1520. || p.y < 130. || p.y > 700. {
+            return;
+        }
+        draw_circle(p.x, p.y, 21., INK.with_alpha(0.85));
+        arc(p, 17., 0., std::f32::consts::TAU, 3., SHRINE_C.with_alpha(0.35));
+        for (t, frac) in self.shrine_claims() {
+            arc(p, 17. - 4. * t as f32, -1.571, std::f32::consts::TAU * frac.min(1.), 3.5, TEAM[t]);
+        }
+        let (state, reward) = shrine_lines(g);
+        ui.mid(&state, p.x, p.y + 40., 15., SHRINE_C);
+        ui.mid(&reward, p.x, p.y + 57., 13., LIGHT);
     }
 
     fn alerts(&self, ui: &Ui) {

@@ -144,9 +144,12 @@ impl Match {
                 }
                 Kind::Tower => panel(Rect::new(p.x-3.5,p.y-3.5,7.,7.),c,INK),
                 Kind::Core => { diamond(p,9.,INK); diamond(p,7.,c); },
+                // Tharvok is the pit's mark (below)
+                Kind::Boss => {}
                 _ => draw_circle(p.x,p.y,1.9,c),
             }
         }
+        self.minimap_jungle();
         // the Gloamwell: a gem while it stands, a ring in the 12 s before it rises,
         // and each side's claim as an arc (the enemy's only while it is in sight)
         let g=&self.g;
@@ -163,6 +166,35 @@ impl Match {
                 let pulse=0.45+0.25*(g.time*4.).sin();
                 draw_circle_lines(p.x,p.y,6.,1.5,SHRINE_C.with_alpha(pulse));
             }
+        }
+    }
+
+    /// The jungle on the minimap: a small ochre mark per camp (dim once Dawn knows it is
+    /// empty) and Tharvok's pit (his teal crest while Dawn believes him up, a dark socket
+    /// while he is down; faded when nobody has looked into the pit for half a minute).
+    pub(super) fn minimap_jungle(&self) {
+        let g=&self.g;
+        let map=|p:Vec2| MAP.point()+p*(MAP.w/SIZE);
+        let ochre=TEAM[eclipse_lanes::contract::NEUTRAL];
+        for (k,c) in g.inner.camps.iter().enumerate() {
+            let p=map(c.pos);
+            let up=g.camp_up(0,k);
+            let s=if c.kind>=3 {4.} else {3.};
+            draw_triangle(p+vec2(0.,-s-1.),p+vec2(s,s*0.7),p+vec2(-s,s*0.7),INK.with_alpha(if up {0.75} else {0.4}));
+            draw_triangle_lines(p+vec2(0.,-s-1.),p+vec2(s,s*0.7),p+vec2(-s,s*0.7),1.2,ochre.with_alpha(if up {0.95} else {0.35}));
+        }
+        let (up,seen)=g.boss_known(0);
+        let fresh=g.sees(0,sim::BOSS_PIT) || g.time-seen<30.;
+        let a=if fresh {1.} else {0.55};
+        let p=map(sim::BOSS_PIT);
+        draw_circle(p.x,p.y,7.,INK.with_alpha(0.85*a));
+        if up {
+            draw_circle(p.x,p.y,5.2,BOSS_C.with_alpha(a));
+            draw_circle(p.x,p.y,2.,INK.with_alpha(a));
+        } else {
+            draw_circle_lines(p.x,p.y,5.,1.3,BOSS_C.with_alpha(0.45*a));
+            draw_line(p.x-2.5,p.y-2.5,p.x+2.5,p.y+2.5,1.3,LIGHT.with_alpha(0.7*a));
+            draw_line(p.x+2.5,p.y-2.5,p.x-2.5,p.y+2.5,1.3,LIGHT.with_alpha(0.7*a));
         }
     }
 

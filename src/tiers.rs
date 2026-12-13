@@ -1,7 +1,7 @@
 //! Height tiers: the battlefield's high ground and low ground, shared by the sim (walking,
 //! sight, uphill misses) and both clients (terrain heights, cliff faces, shading).
 //!
-//! - **Low** (`LOW`): the river.
+//! - **Low** (`LOW`): the river, and Tharvok's pit, a round basin the river runs through.
 //! - **Mid** (`MID`): lanes and jungle.
 //! - **High** (`HIGH`): both bases, each on a plateau with a ramp where every lane climbs
 //!   to it (the inner towers and the core stand up top), and the jungle plateaus. Two of
@@ -10,7 +10,8 @@
 //! Tiers meet at **cliffs**, which no one walks up or down (the walkability grid closes a
 //! band `CLIFF_HALF` wide either side of every tier edge), and at **ramps**, walkable
 //! slopes: the base and ledge ramps (`ramps()`), and the river banks near each bridge and
-//! at each Gloamwell spot (`river_ramps()`), where the bank slopes gently into the water.
+//! at each Gloamwell spot, where each camp footpath meets the river, and either side of
+//! Tharvok's pit (`river_ramps()`), where the bank slopes gently into the water.
 //! Bridges carry the lanes over the river at mid height.
 //!
 //! Each tier edge is the zero line of a signed distance (negative inside): `high_sd` for
@@ -46,6 +47,10 @@ const SIDE_RAMP_AT: f32 = 1260.;
 const PLATEAU_LANE_CLEAR: f32 = 135.;
 const PLATEAU_TRAIL_CLEAR: f32 = 72.;
 const PLATEAU_RIVER_CLEAR: f32 = 155.;
+/// ...and camp footpaths, camp clearings and Tharvok's pit keep this much (`camp_distance`).
+const PLATEAU_CAMP_CLEAR: f32 = 72.;
+/// Radius of Tharvok's pit, the low-ground basin round `sim::BOSS_PIT`.
+pub const PIT_R: f32 = 360.;
 
 /// A walkable slope from `hi` (height at the top) down to `lo`, centred on `c`, running
 /// down along `dir` for `half_len` either side of `c`, `half_w` wide either side.
@@ -200,13 +205,23 @@ pub fn ledge_plateaus() -> [usize; 4] {
 }
 
 /// Where the river's banks slope gently into the water instead of dropping as cliffs:
-/// (centre on the river, radius). Each bridge's crossing (both banks, both sides of the
-/// deck) and each Gloamwell spot.
+/// (centre, radius). Each bridge's crossing (both banks, both sides of the deck), each
+/// Gloamwell spot, the near bank where each camp footpath runs into the river, and the
+/// rim of Tharvok's pit on each side's jungle (the river runs on through the pit too).
 pub fn river_ramps() -> &'static [(Vec2, f32)] {
     static R: OnceLock<Vec<(Vec2, f32)>> = OnceLock::new();
     R.get_or_init(|| {
         let mut v: Vec<(Vec2, f32)> = (0..3).map(|l| (LANES[l][2], 300.)).collect();
         v.extend(crate::sim::SHRINE_SPOTS.iter().map(|&s| (s, 215.)));
+        // Dawn's: the footpath's last stretch, stepped back from the centre line to its bank
+        let mut dawn: Vec<(Vec2, f32)> = camp_path_river_ends()
+            .iter()
+            .map(|&(end, from)| (end + (from - end).normalize() * RIVER_HALF, 170.))
+            .collect();
+        let pit = crate::sim::BOSS_PIT;
+        dawn.push((pit + vec2(-1., 1.).normalize() * PIT_R, 190.));
+        v.extend(dawn.iter().copied());
+        v.extend(dawn.iter().map(|&(c, r)| (mirror(c), r)));
         v
     })
 }
@@ -259,6 +274,7 @@ fn plateau_sd(p: Vec2, k: usize) -> f32 {
         .max(PLATEAU_LANE_CLEAR - lane_distance(p))
         .max(PLATEAU_TRAIL_CLEAR - trail_distance(p))
         .max(PLATEAU_RIVER_CLEAR - path_distance(p, &RIVER))
+        .max(PLATEAU_CAMP_CLEAR - camp_distance(p))
 }
 
 /// Signed distance to the high ground's edge (negative on high ground).
@@ -275,11 +291,13 @@ pub fn high_sd(p: Vec2) -> f32 {
     })
 }
 
-/// Signed distance to the river's low ground edge (negative in the river).
+/// Signed distance to the low ground's edge (negative in the river or Tharvok's pit).
 pub fn low_sd(p: Vec2) -> f32 {
     let f = fold(p);
     let n = (noise(f.x * 0.021, f.y * 0.021, 709) - 0.5) * 16.;
-    path_distance(p, &RIVER) - RIVER_HALF - n
+    let river = path_distance(p, &RIVER) - RIVER_HALF;
+    let pit = p.distance(crate::sim::BOSS_PIT) - PIT_R;
+    river.min(pit) - n
 }
 
 /// The tier at `p`, worked out exactly (the sim reads the baked grid, `tier_at`).
@@ -455,6 +473,61 @@ mod tests {
         assert!(differ == 0, "{differ} points differ from their mirror");
     }
 
+    /// The jungle camps' clearings and footpaths sit on clean mid ground (both sides),
+    /// each footpath meets the river at a gentle bank, and Tharvok's pit is open low
+    /// ground out past its leash with a gentle way in from each side's jungle.
+    #[test]
+    fn camps_stand_on_mid_ground_and_the_pit_is_open_low_ground() {
+        for side in 0..2 {
+            let at = |p: Vec2| if side == 0 { p } else { mirror(p) };
+            for (c, r) in GLADES {
+                // where the creatures stand is clean mid ground; the clearing (and the
+                // camp's box) may end at the river's bank but never climbs onto high ground
+                for k in 0..300 {
+                    let a = k as f32 * 2.399;
+                    let p = at(c + vec2(a.cos(), a.sin()) * 120. * ((k as f32 + 0.5) / 300.).sqrt());
+                    assert!(tier_exact(p) == MID && !cliff_exact(p), "camp {c:?}: {p:?}");
+                }
+                let half = crate::sim::CAMP_BOX;
+                for k in 0..900 {
+                    let q = vec2((k % 30) as f32, (k / 30) as f32) / 29. * 2. - Vec2::ONE;
+                    let p = at(c + q * half);
+                    let bank = low_sd(p) < CLIFF_HALF;
+                    assert!(tier_exact(p) != HIGH && (bank || !cliff_exact(p)), "camp box {c:?}: {p:?}");
+                }
+                for k in 0..800 {
+                    let a = k as f32 * 2.399;
+                    let p = at(c + vec2(a.cos(), a.sin()) * r * ((k as f32 + 0.5) / 800.).sqrt());
+                    let bank = low_sd(p) < CLIFF_HALF;
+                    assert!(tier_exact(p) != HIGH && (bank || !cliff_exact(p)), "camp clearing {c:?}: {p:?}");
+                }
+            }
+            for path in CAMP_PATHS {
+                for w in path.windows(2) {
+                    let steps = (w[0].distance(w[1]) / 8.) as usize;
+                    for s in 0..=steps {
+                        let p = at(w[0].lerp(w[1], s as f32 / steps as f32));
+                        assert!(!cliff_exact(p) && tier_exact(p) != HIGH, "camp path at {p:?}");
+                    }
+                }
+            }
+        }
+        let pit = crate::sim::BOSS_PIT;
+        for k in 0..1200 {
+            let a = k as f32 * 2.399;
+            let p = pit + vec2(a.cos(), a.sin()) * (PIT_R - CLIFF_HALF - 10.) * ((k as f32 + 0.5) / 1200.).sqrt();
+            assert!(tier_exact(p) == LOW && !cliff_exact(p), "the pit at {p:?}");
+        }
+        for side in [vec2(-1., 1.), vec2(1., -1.)] {
+            // from the pit's floor straight out through its rim to the jungle: no cliff
+            let dir = side.normalize();
+            for s in 0..=60 {
+                let p = pit + dir * (PIT_R * 0.5 + s as f32 * 8.);
+                assert!(!cliff_exact(p), "the pit's {side:?} way in at {p:?}");
+            }
+        }
+    }
+
     #[test]
     fn ramps_slope_from_tier_to_tier() {
         for r in ramps() {
@@ -466,3 +539,4 @@ mod tests {
         }
     }
 }
+

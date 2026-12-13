@@ -241,6 +241,21 @@ pub fn visual_scale(kind: Kind) -> f32 {
         Kind::Hero(_) => 1.6,
         Kind::Melee | Kind::Ranged => 1.3,
         Kind::Tower | Kind::Core | Kind::Ward => 1.,
+        Kind::Neutral(_) | Kind::Boss => 1.3 * wild(kind).map_or(1., |w| w.0),
+    }
+}
+
+/// Jungle creatures and the river boss wear a lane creep's body until they have
+/// art of their own: scaled to their size and washed in warm ochre (the boss in
+/// deep river teal). Size factor and tint; None for every other unit.
+pub fn wild(kind: Kind) -> Option<(f32, Color)> {
+    match kind {
+        Kind::Neutral(n) => Some((
+            (eclipse_lanes::sim::NEUTRALS[n].radius / 18.).powf(0.7),
+            Color::from_rgba(240, 196, 128, 255),
+        )),
+        Kind::Boss => Some((2.4, Color::from_rgba(132, 196, 200, 255))),
+        _ => None,
     }
 }
 
@@ -261,6 +276,10 @@ pub fn size(kind: Kind, summon: bool) -> (f32, f32) {
         Kind::Core => (0.74, 158.),
         Kind::Melee | Kind::Ranged => (1.03, 49.),
         Kind::Ward => (1., 44.),
+        Kind::Neutral(_) | Kind::Boss => {
+            let w = wild(kind).map_or(1., |w| w.0);
+            (1.03 * w, 49. * w)
+        }
     }
 }
 
@@ -274,6 +293,9 @@ fn atlas_name(u: &Unit, summon: bool) -> &'static str {
         Kind::Core => ["core_dawn", "core_dusk"][u.team],
         // drawn by `art::ward`
         Kind::Ward => "ward",
+        Kind::Neutral(n) if eclipse_lanes::sim::NEUTRALS[n].missile > 0. => "creep_dusk_ranged",
+        Kind::Neutral(_) => "creep_dusk_melee",
+        Kind::Boss => "creep_dawn_melee",
     }
 }
 
@@ -429,7 +451,7 @@ pub fn unit(g:&Game, i:usize, time: f32, cast_at: Option<f32>, look: Look) -> bo
         let foot = match u.kind {
             Kind::Hero(_) => 24. * vs,
             _ if summon => 32.,
-            Kind::Melee | Kind::Ranged => 18. * vs,
+            Kind::Melee | Kind::Ranged | Kind::Neutral(_) | Kind::Boss => 18. * vs,
             Kind::Tower => 66.,
             Kind::Core => 111.,
             Kind::Ward => 12.,
@@ -444,7 +466,11 @@ pub fn unit(g:&Game, i:usize, time: f32, cast_at: Option<f32>, look: Look) -> bo
                 (2.5 - t).clamp(0., 1.)
             }
         });
-        let draw = |tint: Color| a.draw(frame, direction8(u.facing), u.pos, vs, tint);
+        let wash = wild(u.kind).map_or(WHITE, |w| w.1);
+        let draw = |tint: Color| {
+            let tint = Color::new(tint.r * wash.r, tint.g * wash.g, tint.b * wash.b, tint.a);
+            a.draw(frame, direction8(u.facing), u.pos, vs, tint)
+        };
         let rim = rim.filter(|_| dead.is_none());
         let flash = if dead.is_none() { look.flash } else { 0. };
         if rim.is_some() || flash > 0. {

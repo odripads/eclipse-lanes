@@ -1,0 +1,16 @@
+{
+  "name": "neutral_drake",
+  "clips": [
+    {"name": "idle", "duration": 1.6, "loop": true, "release": null, "sprite_frames": 16, "sprite_fps": 10},
+    {"name": "run", "duration": 0.9333333, "loop": true, "release": null, "sprite_frames": 14, "sprite_fps": 15},
+    {"name": "attack", "duration": 0.8333333, "loop": false, "release": 0.5, "sprite_frames": 16, "sprite_fps": 18},
+    {"name": "cast", "duration": 0.9285714, "loop": false, "release": 0.5, "sprite_frames": 14, "sprite_fps": 14},
+    {"name": "death", "duration": 1.25, "loop": false, "release": null, "sprite_frames": 16, "sprite_fps": 12}
+  ],
+  "height": 1.78,
+  "scale": 1.034794,
+  "triangles": 5576,
+  "bones": 23,
+  "materials": ["body", "team"],
+  "team_default": [0.6196079, 0.5450981, 0.4]
+}

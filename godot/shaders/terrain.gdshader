@@ -17,17 +17,22 @@ uniform sampler2D plaza_nrm : hint_normal, filter_linear_mipmap, repeat_enable;
 uniform sampler2D pebble_tex : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D pebble_nrm : hint_normal, filter_linear_mipmap, repeat_enable;
 
-uniform vec3 grass_dark : source_color = vec3(0.13, 0.25, 0.07);
-uniform vec3 grass_mid : source_color = vec3(0.30, 0.47, 0.13);
-uniform vec3 grass_light : source_color = vec3(0.56, 0.64, 0.22);
-uniform vec3 meadow_tint : source_color = vec3(0.62, 0.62, 0.25);
-uniform vec3 litter : source_color = vec3(0.24, 0.2, 0.09);
-uniform vec3 dirt_dark : source_color = vec3(0.36, 0.25, 0.14);
-uniform vec3 dirt_light : source_color = vec3(0.78, 0.62, 0.40);
-uniform vec3 sand_tint : source_color = vec3(0.74, 0.66, 0.48);
-uniform vec3 rock_dark : source_color = vec3(0.24, 0.21, 0.19);
-uniform vec3 rock_light : source_color = vec3(0.66, 0.6, 0.5);
-uniform vec3 plaza_tint : source_color = vec3(0.86, 0.82, 0.72);
+// Earthy, slightly desaturated palette: olive grass, grey-brown worn paths, so the team
+// colours and spell light on top of it carry the saturation.
+uniform vec3 grass_dark : source_color = vec3(0.12, 0.18, 0.08);
+uniform vec3 grass_mid : source_color = vec3(0.28, 0.37, 0.16);
+uniform vec3 grass_light : source_color = vec3(0.5, 0.52, 0.28);
+uniform vec3 meadow_tint : source_color = vec3(0.55, 0.52, 0.3);
+uniform vec3 litter : source_color = vec3(0.2, 0.17, 0.1);
+uniform vec3 dirt_dark : source_color = vec3(0.44, 0.33, 0.21);
+uniform vec3 dirt_light : source_color = vec3(0.74, 0.6, 0.42);
+uniform vec3 sand_tint : source_color = vec3(0.68, 0.61, 0.47);
+uniform vec3 rock_dark : source_color = vec3(0.24, 0.22, 0.21);
+uniform vec3 rock_light : source_color = vec3(0.62, 0.58, 0.52);
+uniform vec3 plaza_tint : source_color = vec3(0.84, 0.8, 0.72);
+// How much of the photo textures' fine grain survives (1 = all): painted ground reads as
+// broad patches of light and shade, not noise.
+uniform float grain = 0.5;
 uniform float water_level = -0.34;
 // the height tiers' cliffs over the playable square (MapGen.cliff_bytes): r face, g the
 // shadowed ground at a cliff's foot, b the lip along its top, a high ground
@@ -66,16 +71,20 @@ void fragment() {
 	float macro = texture(macro_noise, p * 0.012).r;
 	float macro2 = texture(macro_noise, p * 0.05 + vec2(0.3, 0.7)).r;
 
-	// --- grass (everywhere): luminance of the photo texture through a painted ramp
+	// --- grass (everywhere): luminance of the photo texture through a painted ramp, its
+	// grain damped toward broad patches from the macro noise
 	vec2 ug = p * 0.22;
 	float gl = luma(texture(grass_tex, ug).rgb);
 	gl = smoothstep(0.08, 0.6, gl * (0.7 + 0.6 * macro2));
+	float patches = smoothstep(0.25, 0.75, macro2 * 0.55 + macro * 0.45);
+	gl = mix(patches, gl, grain);
 	vec3 col = mix(grass_dark, grass_mid, smoothstep(0.0, 0.5, gl));
 	col = mix(col, grass_light, smoothstep(0.5, 1.0, gl));
-	col = mix(col, meadow_tint * (0.7 + 0.5 * gl), smoothstep(0.55, 0.95, ax.g) * 0.45);
-	col *= 0.85 + 0.3 * macro;
-	// forest floor: shaded, leaf litter
-	col = mix(col, mix(litter, grass_dark, 0.4) * (0.7 + 0.6 * gl), smoothstep(0.15, 0.8, ax.r) * 0.7);
+	col = mix(col, meadow_tint * (0.75 + 0.4 * gl), smoothstep(0.55, 0.95, ax.g) * 0.4);
+	// broad light and shade across the map (~80 m)
+	col *= 0.8 + 0.4 * macro;
+	// forest floor: deep shade and leaf litter, the dark mass that frames the lanes
+	col = mix(col, mix(litter, grass_dark, 0.4) * (0.6 + 0.4 * gl), smoothstep(0.15, 0.8, ax.r) * 0.8);
 	vec3 n = texture(grass_nrm, ug).rgb;
 	// high ground: a touch warmer and brighter than the lanes below it
 	col *= mix(vec3(1.0), vec3(1.07, 1.05, 0.95), cm.a);
@@ -93,7 +102,8 @@ void fragment() {
 		vec2 ud = p * 0.2;
 		vec3 dt = textureGrad(dirt_tex, ud, dx * 0.2, dy * 0.2).rgb;
 		float dl = luma(dt);
-		vec3 dirt = mix(dirt_dark, dirt_light, smoothstep(0.15, 0.75, dl)) * (0.9 + 0.2 * macro2);
+		float dramp = mix(0.35 + 0.4 * macro2, smoothstep(0.15, 0.75, dl), grain);
+		vec3 dirt = mix(dirt_dark, dirt_light, dramp) * (0.92 + 0.16 * macro);
 		wd = hblend(sp.r, 1.0 - dl * 0.6 + macro2 * 0.3, 3.0);
 		col = mix(col, dirt, wd);
 		n = mix(n, textureGrad(dirt_nrm, ud, dx * 0.2, dy * 0.2).rgb, wd);

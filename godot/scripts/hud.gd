@@ -21,6 +21,7 @@ var rects := {}
 ## Blocking overlays drawn this frame over other panels (death recap, scoreboard), in
 ## draw order: [name, rect]. A click inside one goes to it and nothing underneath.
 var _blockers: Array = []
+var _tooltip: Tooltip
 var _toast := ""
 var _toast_t := 0.0
 var _banners: Array = []      # [title, subtitle, team, age]
@@ -145,7 +146,7 @@ func blocks_edge_pan() -> bool:
 # ------------------------------------------------------------------ input
 
 func _input(e: InputEvent) -> void:
-	if battle == null or not battle.input_enabled:
+	if battle == null or not battle.input_enabled or battle.loading:
 		return
 	if e is InputEventMouseMotion and _drag_map:
 		if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
@@ -218,6 +219,8 @@ func _input(e: InputEvent) -> void:
 		battle.begin_aim(int(hit.substr(7)))
 	elif hit == "bag":
 		battle.toggle_shop()
+	elif hit == "pearl":
+		battle.drink_pearl()
 	elif hit == "pause_btn":
 		battle.set_paused(true)
 	elif hit == "follow_btn":
@@ -452,7 +455,16 @@ func _draw_hud() -> void:
 	_vp = root.get_viewport_rect().size
 	rects.clear()
 	_blockers.clear()
+	_tooltip = null
 	var st: Dictionary = battle.stats
+	# Keep the collapse clear even if the player died or had the shop open.
+	if _end != 0:
+		_modal()
+		return
+	if battle.finale_t >= 0.0:
+		_top_bar()
+		_banner()
+		return
 	_danger(st)
 	var t := Perf.start()
 	_top_bar()
@@ -476,13 +488,16 @@ func _draw_hud() -> void:
 	if _shop:
 		_shop_panel(st)
 	_economy(st)
+	# Keep a hovered slot's description above toasts, status chips and the shop.
+	if _tooltip != null:
+		_tooltip.draw(root)
 	if float(st["hp"]) <= 0.0 and _end == 0:
 		_death_recap(st)
 	_banner()
 	if battle.scoreboard and not modal():
 		_scoreboard()
 	if modal():
-		_modal(st)
+		_modal()
 	if _warm:
 		_warm_fonts()
 
@@ -502,7 +517,8 @@ func _warning(st: Dictionary) -> String:
 	if float(st["hp"]) <= 0.0 or _end != 0:
 		return ""
 	var me := battle.me_pos()
-	if me.distance_to(SimBridge.fountain(1)) <= SimBridge.fountain_radius():
+	# the enemy fountain burns only within its burn radius (its 550 heal ring is harmless)
+	if me.distance_to(SimBridge.fountain(1)) <= SimBridge.fountain_burn_radius():
 		return "Enemy fountain    •    Leave the red zone"
 	if battle.last_lock >= 0:
 		var k := int(battle.cur[battle.last_lock * Defs.U_STRIDE + Defs.U_KIND])
@@ -575,6 +591,13 @@ func _top_heroes() -> void:
 		elif i == battle.selected:
 			edge = Color.WHITE
 		root.draw_rect(r, edge, false, 2.0)
+		if holds_ember(i):
+			ember_mark(Vector2(r.end.x - 7, r.position.y + 7), 7.0)
+
+## Hero `i` carries a Tide Ember (which hero holds one is public, as Tharvok's fall is).
+func holds_ember(i: int) -> bool:
+	var e: PackedFloat32Array = battle.jungle.get("embers", PackedFloat32Array())
+	return i >= 0 and i < e.size() and e[i] > 0.0
 
 ## A hero's face in `r`: its rendered head (Portrait.head) over the hero's accent colour,
 ## or the name's initial until a head exists (headless runs never render one).
@@ -657,6 +680,11 @@ func _feed_runs(text: String) -> Array:
 	_feed_cache[text] = out
 	return out
 
+## The radius the minimap draws round team `t`'s fountain for a player of `me_team`:
+## the healing ring for our own, the burn radius (the zone that hurts) for the enemy's.
+static func minimap_fountain_radius(t: int, me_team: int) -> float:
+	return SimBridge.fountain_radius() if t == me_team else SimBridge.fountain_burn_radius()
+
 func _minimap() -> void:
 	var r := _map_rect()
 	rects["minimap"] = r
@@ -666,11 +694,18 @@ func _minimap() -> void:
 	else:
 		root.draw_rect(r, Color(0.12, 0.2, 0.12))
 	Fog.minimap(root, r)  # fog of war over the map (fog.gd)
-	# fountains
+	# fountains: our healing ring faintly; the enemy's burning ring, the one that hurts
+	var me_team := int(battle.cur[Defs.U_TEAM]) if not battle.cur.is_empty() else 0
 	for t in 2:
 		var f := _to_map(SimBridge.fountain(t))
-		root.draw_circle(f, SimBridge.fountain_radius() / Defs.SIZE * r.size.x, Color(Defs.TEAM[t], 0.18))
+		var fr := minimap_fountain_radius(t, me_team) / Defs.SIZE * r.size.x
+		if t == me_team:
+			root.draw_circle(f, fr, Color(Defs.TEAM[t], 0.18))
+		else:
+			root.draw_circle(f, fr, Color(Defs.TEAM[t], 0.35))
+			root.draw_arc(f, fr, 0, TAU, 24, Color(Defs.TEAM[t].lightened(0.3), 0.9), 1.5, true)
 	_mm_shrine()
+	_mm_jungle()
 	var cur := battle.cur
 	var st := Defs.U_STRIDE
 	var n := cur.size() / st
@@ -687,7 +722,7 @@ func _minimap() -> void:
 			var s := 6.0 if kind == Defs.K_TOWER else 9.0
 			root.draw_rect(Rect2(p - Vector2(s, s), Vector2(s, s) * 2.0), Color(0, 0, 0, 0.85))
 			root.draw_rect(Rect2(p - Vector2(s - 1.5, s - 1.5), Vector2(s - 1.5, s - 1.5) * 2.0), Defs.TEAM[int(cur[b + Defs.U_TEAM])].darkened(0.15))
-		elif kind == Defs.K_MELEE or kind == Defs.K_RANGED:
+		elif kind == Defs.K_MELEE or kind == Defs.K_RANGED or kind == Defs.K_NEUTRAL:
 			_mm_creeps.append(i)
 		elif kind == Defs.K_HERO:
 			_mm_heroes.append(i)
@@ -728,6 +763,34 @@ func _minimap() -> void:
 		pts.append(pts[0])
 		root.draw_polyline(pts, Color(1, 1, 1, 0.85), 1.5, true)
 
+## The jungle on the minimap: a small ochre mark at each camp (dim once Dawn knows it is
+## empty) and Tharvok's pit: his teal crest while he is up as far as Dawn knows, a dark
+## socket while he is down, both faded when nobody has looked into the pit lately.
+func _mm_jungle() -> void:
+	var j: Dictionary = battle.jungle
+	if j.is_empty():
+		return
+	var camps: PackedFloat32Array = j["camps"]
+	var ochre := Defs.TEAM[Defs.NEUTRAL]
+	for b in range(0, camps.size(), 5):
+		var p := _to_map(Vector2(camps[b], camps[b + 1]))
+		var up := camps[b + 4] > 0.5
+		var s := 3.5 if int(camps[b + 2]) < 3 else 4.5
+		var tri := PackedVector2Array([p + Vector2(0, -s - 1.0), p + Vector2(s, s * 0.7), p + Vector2(-s, s * 0.7)])
+		root.draw_colored_polygon(tri, Color(0, 0, 0, 0.7 if up else 0.4))
+		root.draw_polyline(PackedVector2Array([tri[0], tri[1], tri[2], tri[0]]), Color(ochre, 0.95 if up else 0.35), 1.5, true)
+	var pit := _to_map(j["pit"])
+	var fresh: bool = j["boss_visible"] or battle.bridge.time() - float(j["boss_seen"]) < 30.0
+	var a := 1.0 if fresh else 0.55
+	root.draw_circle(pit, 8.5, Color(0, 0, 0, 0.85 * a))
+	if bool(j["boss_up"]):
+		root.draw_circle(pit, 6.5, Color(Defs.BOSS_C, a))
+		root.draw_circle(pit, 2.5, Color(0.02, 0.08, 0.1, a))
+	else:
+		root.draw_arc(pit, 6.0, 0, TAU, 20, Color(Defs.BOSS_C.darkened(0.45), a), 1.5, true)
+		root.draw_line(pit + Vector2(-3, -3), pit + Vector2(3, 3), Color(Defs.SOFT, a * 0.8), 1.5, true)
+		root.draw_line(pit + Vector2(3, -3), pit + Vector2(-3, 3), Color(Defs.SOFT, a * 0.8), 1.5, true)
+
 ## The Gloamwell on the minimap: a gem at its spot while it stands, with the claim Dawn
 ## sees building as an arc around it, and a faint ring in the seconds before it rises.
 func _mm_shrine() -> void:
@@ -765,7 +828,8 @@ func _inspect() -> void:
 		return
 	var r := inspect_rect(_vp)
 	rects["inspect"] = r
-	var team := int(u["team"]) & 1
+	# Dawn, Dusk, or the jungle's creatures and Tharvok (Defs.NEUTRAL)
+	var team := clampi(int(u["team"]), 0, Defs.NEUTRAL)
 	var kind := int(u["kind"])
 	var mine := team == int(battle.cur[Defs.U_TEAM])
 	Ui.panel(root, r, Color(Defs.INK, 0.96), Color(Defs.TEAM[team], 0.8), 6, 2)
@@ -773,6 +837,9 @@ func _inspect() -> void:
 	root.draw_rect(badge.grow(2), Color(0, 0, 0, 0.9))
 	if kind == Defs.K_HERO:
 		_hero_badge(badge, int(u["hero"]), team)
+	elif kind == Defs.K_BOSS:
+		root.draw_rect(badge, Color(0.03, 0.1, 0.12))
+		Ui.glyph(root, "quake", badge.get_center(), 24.0, Defs.BOSS_C, Color(Defs.LIGHT, 0.5))
 	else:
 		root.draw_rect(badge, Defs.TEAM_DEEP[team].darkened(0.45))
 		Ui.glyph(root, _emblem(kind, int(u["owner"])), badge.get_center(), 22.0, Defs.TEAM[team].lightened(0.25), Color(Defs.LIGHT, 0.5))
@@ -785,7 +852,10 @@ func _inspect() -> void:
 	var hp := float(u["hp"])
 	var hr := Rect2(x1, r.position.y + 60, w, 16)
 	root.draw_rect(hr.grow(1), Color(0, 0, 0, 0.9))
-	Ui.bar(root, hr, clampf(hp / maxf(float(u["max_hp"]), 1.0), 0.0, 1.0), Color8(46, 160, 92) if mine else Color8(206, 62, 58))
+	var hp_col := Color8(46, 160, 92) if mine else Color8(206, 62, 58)
+	if team == Defs.NEUTRAL:
+		hp_col = Defs.TEAM[Defs.NEUTRAL].darkened(0.1)
+	Ui.bar(root, hr, clampf(hp / maxf(float(u["max_hp"]), 1.0), 0.0, 1.0), hp_col)
 	Ui.mid(root, "%d / %d" % [maxf(hp, 0.0), float(u["max_hp"])], hr.get_center().x, hr.end.y - 3, 13, Color.WHITE, Ui.bold(), 2)
 	if float(u["max_mana"]) > 0.0:
 		var mr := Rect2(x1, r.position.y + 80, w, 7)
@@ -820,6 +890,11 @@ func _unit_title(u: Dictionary, kind: int, team: int, mine: bool) -> Array:
 			return ["%s core" % side, "Defend it" if mine else "Destroy it to win"]
 		Defs.K_WARD:
 			return ["%s Watchlight" % side, "%d s left" % ceili(float(u.get("ward_life", 0.0))) if mine else "Enemy ward    •    Attack it"]
+		Defs.K_NEUTRAL:
+			var camp: String = u.get("camp", "")
+			return [u.get("name", "Wild creature"), "%s    •    %d gold" % [camp if camp != "" else "Jungle", int(u.get("bounty", 0))]]
+		Defs.K_BOSS:
+			return ["Tharvok", "The Undertide  •  %d g each" % int(u.get("bounty", 0))]
 	var owner := int(u["owner"])
 	if owner >= 0 and owner < 10:
 		var oh := posmod(int(battle.cur[owner * Defs.U_STRIDE + Defs.U_HERO]), 10)
@@ -839,6 +914,8 @@ static func _emblem(kind: int, owner: int) -> String:
 			return "arrow"
 		Defs.K_WARD:
 			return "orb"
+		Defs.K_NEUTRAL:
+			return "thorns"
 	return "fist"
 
 ## The inspect panel's bottom line: respawn, protection or the strongest effect on the
@@ -863,6 +940,8 @@ func _unit_state(u: Dictionary, kind: int, hp: float) -> Array:
 			parts.append(e[1])
 			if parts.size() == 3:
 				break
+	if parts.is_empty() and str(u.get("skill", "")) != "":
+		return [str(u["skill"]), Defs.SOFT]
 	return ["    •    ".join(parts), col]
 
 func _console(st: Dictionary) -> void:
@@ -884,6 +963,8 @@ func _console(st: Dictionary) -> void:
 		root.draw_rect(pr, Color(0.1, 0.0, 0.0, 0.55))
 		Ui.mid(root, "%d" % ceili(float(st["respawn"])), pr.get_center().x, pr.get_center().y + 18, 52, Defs.LIGHT, Ui.display(), 5)
 	root.draw_rect(pr, Defs.GOLD_DEEP, false, 2.0)
+	if float(st.get("ember", 0.0)) > 0.0:
+		ember_mark(Vector2(pr.end.x - 16, pr.position.y + 16), 12.0)
 	# level badge with an XP ring
 	var bc := Vector2(pr.end.x - 6, pr.end.y - 6)
 	var xp_frac := clampf(float(st["xp"]) / maxf(float(st["xp_needed"]), 1.0), 0.0, 1.0)
@@ -996,6 +1077,16 @@ static func ability_tip(n: Dictionary) -> Dictionary:
 		if float(st[5]) > 0.0:
 			scale.append("+%d%% ATK" % roundi(float(st[5]) * 100.0))
 		rows.append([String(st[0]), now_s, next_s, "  ".join(scale)])
+		# while the Gloamwell's Favor lasts, a favored damage row is followed by the same
+		# numbers with the Favor: base and boosted side by side, never blended
+		var favor := float(n.get("favor", 0.0))
+		if favor > 0.0 and st.size() > 6 and bool(st[6]) and now >= 0.0:
+			var k := 1.0 + float(n.get("favor_damage", 0.0))
+			var fav_now := tip_value(now * k, st[1])
+			var fav_next := tip_value(nxt * k, st[1]) if nxt >= 0.0 else ""
+			if fav_next == fav_now:
+				fav_next = ""
+			rows.append(["   with Favor", fav_now, fav_next, "+%d%%, %d s left" % [roundi(float(n["favor_damage"]) * 100.0), ceili(favor)]])
 	return {"head": head, "rows": rows}
 
 ## The player's active effects as chips above the console, and the channel bar (the 2D
@@ -1101,28 +1192,88 @@ func _abilities(st: Dictionary, x: float, y: float) -> void:
 		Ui.panel(root, pr, Defs.INK, Color(Defs.GOLD, 0.6), 4, 1)
 		Ui.mid(root, s, pr.get_center().x, pr.end.y - 9, 16, Defs.GOLD)
 	if hover >= 0:
-		var spell: Array = battle.spells[hover]
-		var tip := ability_tip(battle.bridge.ability_numbers(hover))
-		var rows: Array = tip["rows"]
-		var tr := Rect2(x - 150, 0, 690, 124 + rows.size() * 24)
-		tr.position.y = y - 38 - tr.size.y
-		Ui.panel(root, tr, Defs.INK, Defs.GOLD)
-		Ui.text(root, String(spell[0]), tr.position + Vector2(20, 36), 24, Defs.GOLD, Ui.display())
-		Ui.right(root, tip["head"], tr.end.x - 20, tr.position.y + 34, 16, Defs.SOFT)
-		Ui.text(root, String(spell[1]), tr.position + Vector2(20, 72), 19, Defs.LIGHT)
-		for k in rows.size():
-			var ry := tr.position.y + 102 + k * 24
-			var row: Array = rows[k]
-			Ui.text(root, row[0], Vector2(tr.position.x + 20, ry), 15, Defs.SOFT)
-			Ui.text(root, row[1], Vector2(tr.position.x + 210, ry), 16, Defs.LIGHT, Ui.bold())
-			if row[2] != "":
-				Ui.text(root, "→ " + row[2], Vector2(tr.position.x + 300, ry), 16, BUFFED)
-			if row[3] != "":
-				Ui.text(root, row[3], Vector2(tr.position.x + 430, ry), 14, Color(Defs.GOLD, 0.85))
-		var key_hint := "Hold %s to aim, release to cast    •    Right-click cancels" % SLOT_NAMES[hover]
-		if battle.aim_kind(hover) == "self":
-			key_hint = "Press %s to cast" % SLOT_NAMES[hover]
-		Ui.text(root, key_hint, Vector2(tr.position.x + 20, tr.end.y - 12), 14, Color(Defs.SOFT, 0.8))
+		_tooltip = spell_tooltip(battle.bridge.ability_numbers(hover), hover, _vp)
+
+## One layout for drawing and for the font/overlap probe. Runs use the same baseline
+## coordinates as Ui.text. The content determines both dimensions of the frame.
+class Tooltip:
+	const PAD := Vector2(18, 14)
+	var panel := Rect2()
+	var runs: Array[Dictionary] = []
+	var y := 0.0
+
+	func put(s: String, size: int, color: Color, font: Font, x := 0.0) -> void:
+		var pos := PAD + Vector2(x, y + font.get_ascent(size))
+		runs.append({"text": s, "pos": pos, "size": size, "color": color, "font": font})
+		panel.size.x = maxf(panel.size.x, pos.x + Ui.width_of(s, size, font) + PAD.x)
+		panel.size.y = maxf(panel.size.y, pos.y + font.get_descent(size) + PAD.y)
+
+	func line(s: String, size: int, color: Color, font: Font = null) -> void:
+		if font == null:
+			font = Ui.body()
+		put(s, size, color, font)
+		y += font.get_height(size) + 3.0
+
+	func wrap(s: String, size: int, width: float) -> void:
+		var part := ""
+		for word in s.split(" ", false):
+			var candidate := word if part.is_empty() else part + " " + word
+			if not part.is_empty() and Ui.width_of(candidate, size) > width:
+				line(part, size, Defs.LIGHT)
+				part = word
+			else:
+				part = candidate
+		if not part.is_empty():
+			line(part, size, Defs.LIGHT)
+
+	func place(bottom_center: Vector2, vp: Vector2) -> void:
+		var origin := bottom_center - panel.size * Vector2(0.5, 1)
+		var margin := Vector2(14, 14)
+		panel.position = origin.round().clamp(margin, vp - panel.size - margin)
+
+	func draw(canvas: CanvasItem) -> void:
+		Ui.panel(canvas, panel, Defs.INK, Defs.GOLD)
+		for run in runs:
+			Ui.text(canvas, run.text, panel.position + run.pos, run.size, run.color, run.font)
+
+static func spell_tooltip(n: Dictionary, slot: int, vp: Vector2) -> Tooltip:
+	var tip := ability_tip(n)
+	var layout := Tooltip.new()
+	layout.line(n.name, 24, Defs.GOLD, Ui.display())
+	layout.line(tip.head, 16, Defs.SOFT)
+	layout.y += 5
+	layout.wrap(n.desc, 19, minf(650, vp.x - 64))
+	layout.y += 6
+	for row in tip.rows:
+		layout.put(row[0], 15, Defs.SOFT, Ui.body())
+		layout.put(row[1], 16, Defs.LIGHT, Ui.bold(), 190)
+		if row[2] != "":
+			layout.put("→ " + row[2], 16, BUFFED, Ui.body(), 280)
+		if row[3] != "":
+			layout.put(row[3], 14, Color(Defs.GOLD, 0.85), Ui.body(), 410)
+		layout.y += Ui.bold().get_height(16) + 3
+	layout.y += 5
+	var hint := "Hold %s to aim, release to cast    •    Right-click cancels" % SLOT_NAMES[slot]
+	if n.aim == "self":
+		hint = "Press %s to cast" % SLOT_NAMES[slot]
+	layout.line(hint, 14, Defs.SOFT)
+	layout.place(console_rect(vp).position + Vector2(720, -48), vp)
+	return layout
+
+static func item_tooltip(it: Array, k: int, can_sell: bool, vp: Vector2) -> Tooltip:
+	var layout := Tooltip.new()
+	layout.line(it[0], 20, Defs.GOLD, Ui.display())
+	var body := String(it[1])
+	var cooldown := body.rfind(" (") if body.ends_with(" cooldown)") else -1
+	layout.wrap(body.left(cooldown) if cooldown >= 0 else body, 16, minf(400, vp.x - 64))
+	if cooldown >= 0:
+		layout.line(body.substr(cooldown + 2).trim_suffix(")"), 16, Defs.SOFT)
+	if can_sell:
+		layout.y += 4
+		layout.line("Right-click to sell for %d g" % SimBridge.sell_value(k), 14, Defs.SOFT)
+	var console := console_rect(vp)
+	layout.place(Vector2(console.end.x - 120, console.position.y - 90), vp)
+	return layout
 
 ## Item counts (one per shop() entry) as the inventory's slots: one shop index per item
 ## held, except Watchlights, whose stack fills a single slot.
@@ -1163,22 +1314,17 @@ func _items(st: Dictionary, x: float, y: float) -> void:
 	root.draw_circle(g.position + Vector2(22, 20), 5, Defs.GOLD_DEEP)
 	Ui.text(root, "%d" % int(st["gold"]), g.position + Vector2(38, 28), 22, Defs.GOLD, Ui.bold())
 	Ui.right(root, "Close  B" if _shop else "Shop  B", g.end.x - 12, g.position.y + 27, 16, Defs.LIGHT)
-	_favor_chip(st, Rect2(g.position.x, g.position.y - 40, g.size.x, 32))
+	var up := 80.0 if _favor_chip(st, Rect2(g.position.x, g.position.y - 40, g.size.x, 32)) else 40.0
+	_relic_chips(st, Rect2(g.position.x, g.position.y - up, g.size.x, 32))
 	if hover >= 0:
-		var it: Array = battle.shop_items[hover]
-		var tr := Rect2(x - 130, y - 140, 340, 76)
-		Ui.panel(root, tr, Defs.INK, Defs.GOLD)
-		Ui.text(root, String(it[0]), tr.position + Vector2(16, 30), 20, Defs.GOLD, Ui.display())
-		Ui.text(root, String(it[1]), tr.position + Vector2(16, 58), 16, Defs.LIGHT)
-		if battle.bridge.can_shop():
-			Ui.right(root, "Right-click: sell %d g" % SimBridge.sell_value(hover), tr.end.x - 16, tr.position.y + 30, 14, Defs.SOFT)
+		_tooltip = item_tooltip(battle.shop_items[hover], hover, battle.bridge.can_shop(), _vp)
 
 ## An active item in the inventory: its key (Z, X, C) and its cooldown sweep; a stack
-## of Watchlights: V and how many.
+## of Watchlights: T and how many.
 func _active_overlay(st: Dictionary, r: Rect2, k: int) -> void:
 	if k == SimBridge.ward_item():
 		var counts: PackedInt32Array = st["items"]
-		Ui.text(root, "V", r.position + Vector2(4, 15), 13, Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
+		Ui.text(root, "T", r.position + Vector2(4, 15), 13, Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
 		Ui.right(root, "%d" % counts[k], r.end.x - 5, r.end.y - 5, 17, Color.WHITE, Ui.bold(), 3)
 		return
 	var j := SimBridge.active_items().find(k)
@@ -1191,14 +1337,60 @@ func _active_overlay(st: Dictionary, r: Rect2, k: int) -> void:
 		Ui.mid(root, "%d" % ceili(cd[j]), r.get_center().x, r.get_center().y + 11, 30, Color.WHITE, Ui.display(), 3)
 	Ui.text(root, ITEM_KEY_NAMES[j], r.position + Vector2(4, 15), 13, Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
 
-## The Gloamwell's Favor, above the gold: ours (seconds left), else the enemy's.
-func _favor_chip(st: Dictionary, r: Rect2) -> void:
+## Tharvok's relics the hero carries, above the gold (and the Favor): the Tide Ember with
+## the time before it fades, and the Deep Pearls (V, or a click, drinks one; the bar runs
+## while one heals).
+func _relic_chips(st: Dictionary, r: Rect2) -> void:
+	var ember := float(st.get("ember", 0.0))
+	var pearls := int(st.get("pearls", 0))
+	if ember <= 0.0 and pearls <= 0:
+		return
+	var both := ember > 0.0 and pearls > 0
+	var w := (r.size.x - 6.0) * 0.5 if both else r.size.x
+	var x := r.position.x
+	if ember > 0.0:
+		var er := Rect2(x, r.position.y, w, r.size.y)
+		Ui.panel(root, er, Color(Defs.INK, 0.92), Defs.TIDE_C)
+		ember_mark(er.position + Vector2(16, 16), 9.0)
+		var left := "%d:%02d" % [int(ember) / 60, int(ember) % 60]
+		Ui.text(root, "Ember" if both else "Tide Ember", er.position + Vector2(30, 21), 15, Defs.TIDE_C, Ui.bold())
+		Ui.right(root, left, er.end.x - 8, er.position.y + 21, 14, Defs.LIGHT)
+		x += w + 6.0
+	if pearls > 0:
+		var pr := Rect2(x, r.position.y, w, r.size.y)
+		rects["pearl"] = pr
+		var ready := bool(st.get("pearl_ready", true))
+		var hot := pr.has_point(root.get_local_mouse_position())
+		Ui.panel(root, pr, Defs.SLATE_HI if hot else Color(Defs.INK, 0.92), Defs.PEARL_C if ready else Defs.SOFT.darkened(0.3))
+		var c := pr.position + Vector2(16, 16)
+		root.draw_circle(c, 8.0, Color(0, 0, 0, 0.8))
+		root.draw_circle(c, 6.5, Defs.PEARL_C if ready else Defs.SOFT.darkened(0.2))
+		root.draw_circle(c + Vector2(-2, -2), 2.2, Color(1, 1, 1, 0.9))
+		var label := "Pearl" if both else "Deep Pearl"
+		if pearls > 1:
+			label += " ×%d" % pearls
+		Ui.text(root, label, pr.position + Vector2(30, 21), 15, Defs.PEARL_C, Ui.bold())
+		Ui.right(root, "V", pr.end.x - 8, pr.position.y + 21, 14, Defs.LIGHT, Ui.bold())
+		var heal := float(st.get("pearl_heal", 0.0))
+		if heal > 0.0:
+			root.draw_rect(Rect2(pr.position + Vector2(2, pr.size.y - 5), Vector2((pr.size.x - 4) * clampf(heal / 5.0, 0.0, 1.0), 3)), Defs.HP_GREEN)
+
+## The Tide Ember's flame, `s` px across: on the HUD chip, on the faces of the hero who
+## holds it (console portrait, top bar, scoreboard).
+func ember_mark(c: Vector2, s: float) -> void:
+	root.draw_circle(c, s + 1.5, Color(0, 0, 0, 0.85))
+	root.draw_circle(c, s, Color(0.32, 0.14, 0.04))
+	Ui.glyph(root, "flame", c, s * 1.3, Defs.TIDE_C, Color(Defs.LIGHT, 0.6))
+
+## The Gloamwell's Favor, above the gold: ours (seconds left), else the enemy's (false
+## when neither side holds it, and nothing is drawn).
+func _favor_chip(st: Dictionary, r: Rect2) -> bool:
 	var sh: Dictionary = battle.shrine
 	var favor: PackedFloat32Array = sh.get("favor", PackedFloat32Array([0, 0]))
 	var me := int(st.get("team", 0))
 	var t := me if favor[me] > 0.0 else 1 - me
 	if favor[t] <= 0.0:
-		return
+		return false
 	var col: Color = Battle.SHRINE_COL if t == me else Defs.TEAM[t].lightened(0.2)
 	Ui.panel(root, r, Color(Defs.INK, 0.92), col)
 	var left := clampf(favor[t] / maxf(float(sh.get("favor_time", 60.0)), 1.0), 0.0, 1.0)
@@ -1206,6 +1398,7 @@ func _favor_chip(st: Dictionary, r: Rect2) -> void:
 	var label := "Gloamwell's Favor" if t == me else "%s holds the Favor" % Defs.TEAM_NAME[t]
 	Ui.text(root, label, r.position + Vector2(12, 21), 15, col, Ui.bold())
 	Ui.right(root, "%d s" % ceili(favor[t]), r.end.x - 10, r.position.y + 21, 15, Defs.LIGHT, Ui.bold())
+	return true
 
 func _messages(st: Dictionary) -> void:
 	var cx := _vp.x * 0.5
@@ -1313,7 +1506,7 @@ func _ward_row(st: Dictionary, lay: Dictionary, m: Vector2) -> void:
 	var ic := Rect2(row.position + Vector2(4, 3), Vector2(row.size.y - 6, row.size.y - 6))
 	Ui.item_icon(root, ic, k)
 	root.draw_rect(ic, Defs.GOLD_DEEP, false, 1.0)
-	Ui.text(root, "V", ic.position + Vector2(3, 13), 13, Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
+	Ui.text(root, "T", ic.position + Vector2(3, 13), 13, Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
 	var tx := ic.end.x + 12
 	Ui.text(root, String(it[0]), Vector2(tx, row.position.y + 16), 17, Defs.LIGHT, Ui.bold())
 	Ui.text(root, "Plant within %d: sees %d around for %d min" % [int(info["range"]), int(info["sight"]), int(float(info["life"]) / 60.0)],
@@ -1467,70 +1660,70 @@ func _scoreboard() -> void:
 	_block("scoreboard", r)
 	Ui.frame(root, r)
 	Ui.mid(root, "Battle Report", cx, r.position.y + 56, 36, Defs.GOLD, Ui.display())
+	_player_table(r, r.position.y + 100)
+
+## The same ten players and columns on Tab and in the final report. The taller
+## results panel leaves room for team headings instead of respawn timers.
+func _player_table(r: Rect2, header_y: float, final := false) -> void:
 	var cols := ["Hero", "Lv", "K", "D", "A", "LH", "DN", "Gold", "Damage", "Items"]
 	var x0 := r.position.x
 	var xs := [x0 + 40, x0 + 350, x0 + 405, x0 + 455, x0 + 505, x0 + 565, x0 + 620, x0 + 690, x0 + 780, x0 + 850]
 	for j in cols.size():
 		if j == 0 or j == 9:
-			Ui.text(root, cols[j], Vector2(xs[j], r.position.y + 100), 16, Defs.SOFT)
+			Ui.text(root, cols[j], Vector2(xs[j], header_y), 16, Defs.SOFT)
 		else:
-			Ui.mid(root, cols[j], xs[j], r.position.y + 100, 16, Defs.SOFT)
+			Ui.mid(root, cols[j], xs[j], header_y, 16, Defs.SOFT)
 	for i in 10:
 		var hs: Dictionary = battle.bridge.hero_state(i)
 		var team := int(hs["team"])
-		var y := r.position.y + 140 + i * 46 + (18 if i >= 5 else 0)
+		var y := header_y + 40 + i * 46 + (18 if i >= 5 else 0)
+		if final:
+			y += 34 * (1 + i / 5)
+			if i % 5 == 0:
+				var band := Rect2(r.position.x + 20, y - 62, r.size.x - 40, 28)
+				root.draw_rect(band, Color(Defs.TEAM[team], 0.15))
+				Ui.text(root, Defs.TEAM_NAME[team], Vector2(xs[0], y - 42), 17, Defs.TEAM[team].lightened(0.2), Ui.bold())
 		if i == 0:
 			root.draw_rect(Rect2(r.position.x + 20, y - 30, r.size.x - 40, 42), Color(Defs.GOLD, 0.08))
 		var h := int(hs.get("hero", 0))
-		root.draw_circle(Vector2(xs[0] + 12, y - 8), 12, Defs.TEAM[team])
-		root.draw_circle(Vector2(xs[0] + 12, y - 8), 6, Defs.ACCENT[h % 10])
+		var face := Rect2(xs[0], y - 25, 36, 36)
+		_hero_badge(face, h, team)
+		root.draw_rect(face, Defs.GOLD if i == 0 else Defs.TEAM[team], false, 1.5)
 		var nm: String = Defs.HEROES[h % 10] + ("   (you)" if i == 0 else "")
-		Ui.text(root, nm, Vector2(xs[0] + 34, y), 20, Defs.TEAM[team].lightened(0.2), Ui.bold())
+		Ui.text(root, nm, Vector2(xs[0] + 48, y), 20, Defs.TEAM[team].lightened(0.2), Ui.bold())
+		if holds_ember(i):
+			ember_mark(Vector2(xs[0] + 33, y - 22), 7.0)
 		var vals := [hs["level"], hs["kills"], hs["deaths"], hs.get("assists", 0), hs["cs"], hs["denies"], hs["gold"], int(float(hs["dealt"]))]
 		for j in vals.size():
-			Ui.mid(root, str(vals[j]), xs[j + 1], y, 19, Defs.LIGHT)
+			Ui.mid(root, str(vals[j]), xs[j + 1], y, 19, Defs.GOLD if j == 6 else Defs.LIGHT)
 		var counts: PackedInt32Array = hs["items"]
 		var ix := 0
 		for k in counts.size():
 			for c in counts[k]:
 				Ui.item_icon(root, Rect2(xs[9] + ix * 26, y - 20, 22, 22), k)
 				ix += 1
-		if float(hs["hp"]) <= 0.0:
+		if not final and float(hs["hp"]) <= 0.0:
 			Ui.right(root, "%ds" % ceili(float(hs["respawn"])), xs[1] - 26, y, 15, Defs.TEAM[1].lightened(0.3), Ui.bold())
 
-func _modal(st: Dictionary) -> void:
+func _modal() -> void:
 	var a := 1.0 if _end == 0 else clampf(_end_t * 1.5, 0.0, 1.0)
 	root.draw_rect(Rect2(Vector2.ZERO, _vp), Color(0, 0, 0, 0.58 * a))
 	var cx := _vp.x * 0.5
+	if _end != 0:
+		_results_backdrop(a)
+		var report := Rect2(cx - 520, _vp.y * 0.5 - 424, 1040, 848)
+		Ui.frame(root, report)
+		var title := "Victory" if _end == 1 else "Defeat"
+		Ui.mid(root, title, cx, report.position.y + 80, 62, Defs.GOLD if _end == 1 else Defs.TEAM[1].lightened(0.2), Ui.display(), 5)
+		var sc := battle.bridge.score()
+		Ui.mid(root, "%s    •    Dawn %d  –  %d Dusk" % [Defs.clock(battle.bridge.time()), sc[0], sc[1]], cx, report.position.y + 122, 24, Defs.LIGHT)
+		_player_table(report, report.position.y + 166, true)
+		_button(Rect2(cx - 300, report.end.y - 96, 280, 62), "Rematch", "btn_rematch", true)
+		_button(Rect2(cx + 20, report.end.y - 96, 280, 62), "Choose hero", "btn_menu", false)
+		return
 	var r := Rect2(cx - 400, 110, 800, 720)
 	Ui.frame(root, r)
-	var title := "Paused"
-	if _end == 1:
-		title = "Victory"
-	elif _end == 2:
-		title = "Defeat"
-	Ui.mid(root, title, cx, r.position.y + 100, 68, Defs.GOLD if _end != 2 else Defs.TEAM[1].lightened(0.2), Ui.display(), 5)
-	if _end != 0:
-		var sc := battle.bridge.score()
-		Ui.mid(root, "%s    •    Dawn %d  –  %d Dusk" % [Defs.clock(battle.bridge.time()), sc[0], sc[1]], cx, r.position.y + 150, 24, Defs.LIGHT)
-		var pr := Rect2(cx - 120, r.position.y + 180, 240, 240)
-		root.draw_rect(pr, Color(0.04, 0.06, 0.08))
-		if portrait:
-			root.draw_texture_rect(portrait.get_texture(), pr, false)
-		root.draw_rect(pr, Defs.GOLD_DEEP, false, 2.0)
-		Ui.mid(root, "%s   •   Level %d   •   K / D / A  %d / %d / %d   •   LH / DN  %d / %d   •   %d damage" % [Defs.HEROES[battle.hero], st["level"], st["kills"], st["deaths"], st.get("assists", 0), st["cs"], st["denies"], int(float(st["dealt"]))], cx, r.position.y + 470, 20, Defs.LIGHT)
-		var slots := inventory_slots(st["items"])
-		for s in 6:
-			var ir := Rect2(cx - 3 * 58 + s * 58 + 5, r.position.y + 492, 48, 48)
-			root.draw_rect(ir.grow(2), Color(0, 0, 0, 0.9))
-			if s < slots.size():
-				Ui.item_icon(root, ir, slots[s])
-			else:
-				root.draw_rect(ir, Color(0.06, 0.09, 0.12))
-			root.draw_rect(ir, Color(Defs.GOLD_DEEP, 0.7), false, 1.5)
-		_button(Rect2(cx - 300, r.end.y - 120, 280, 62), "Rematch", "btn_rematch", true)
-		_button(Rect2(cx + 20, r.end.y - 120, 280, 62), "Choose hero", "btn_menu", false)
-		return
+	Ui.mid(root, "Paused", cx, r.position.y + 100, 68, Defs.GOLD, Ui.display(), 5)
 	var lines := [
 		["Left-click", "Select and inspect a unit   •   Casts an aimed spell"],
 		["Right-click", "Move, or attack the unit under the cursor"],
@@ -1552,6 +1745,24 @@ func _modal(st: Dictionary) -> void:
 	_button(Rect2(cx - 300, r.end.y - 196, 600, 62), "Resume", "btn_resume", true)
 	_button(Rect2(cx - 300, r.end.y - 116, 290, 58), "Restart", "btn_rematch", false)
 	_button(Rect2(cx + 10, r.end.y - 116, 290, 58), "Choose hero", "btn_menu", false)
+
+## Behind the final report, fading in with it: the painted vale (Battle requested it on a
+## worker thread while loading; nothing waits if it isn't there), dimmed, and washed in
+## the winning side's colour from that side's edge (Dawn holds the west, Dusk the east).
+func _results_backdrop(a: float) -> void:
+	var full := Rect2(Vector2.ZERO, _vp)
+	var tex := Art.peek(Art.MENU)
+	if tex:
+		Art.cover(root, tex, full, 1.0, Vector2(0.5, 0.5), Color(0.42, 0.42, 0.46, a))
+	var win := battle.bridge.winner()
+	if win < 0:
+		return
+	var tint := Defs.TEAM[win]
+	if win == 0:
+		Art.band(root, full, 0, 0.0, _vp.x * 0.7, tint, 0.3 * a, 0.0)
+	else:
+		Art.band(root, full, 0, _vp.x * 0.3, _vp.x, tint, 0.0, 0.3 * a)
+	Art.vignette(root, full, 0.7 * a)
 
 func _button(r: Rect2, label: String, key: String, primary: bool, size := 22) -> void:
 	rects[key] = r

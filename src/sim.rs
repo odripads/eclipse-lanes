@@ -44,7 +44,7 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 10] = [
             12.,
         ),
         (
-            "Earthsplitter",
+            "Ironquake",
             "Quake around you: heavy damage and a long stun",
             120.,
             70.,
@@ -65,7 +65,7 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 10] = [
         ),
         ("Blink", "Teleport 400 to 550 toward the cursor", 60., 13.),
         (
-            "Starfall",
+            "Cinder Comet",
             "After 0.8s a meteor crushes a wide area",
             150.,
             75.,
@@ -215,7 +215,7 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 10] = [
             14.,
         ),
         (
-            "Grave Chill",
+            "Barrow Frost",
             "Frost an area: damage, then a 3s field that slows 40%",
             80.,
             10.,
@@ -272,6 +272,18 @@ pub fn is_mobility(hero: usize, slot: usize) -> bool {
     )
 }
 
+/// Where a blink, dash or the Wayglass Shard from `from` aimed at `aim` lands:
+/// as far toward `aim` as `reach` allows, on the map, then onto the open ground
+/// nearest that spot that is still within `reach` of `from`
+/// (`nav::Grid::nearest_open_within`), so an aim into trees, rocks or a cliff face
+/// never carries the caster past the stated range. Casts, the item, the bots and
+/// both clients' aim previews all land here.
+pub fn landing(from: Vec2, aim: Vec2, reach: f32) -> Vec2 {
+    let to = (from + (aim - from).clamp_length_max(reach))
+        .clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
+    nav::grid().nearest_open_within(from, to, reach)
+}
+
 /// Nightbound: how far the bound hero may get from Sable before she steps
 /// behind it, the pause between steps, and the distance that snaps the bind.
 pub const BIND_LEASH: f32 = 300.;
@@ -281,6 +293,24 @@ pub const BIND_BREAK: f32 = 1000.;
 /// and the slow it starts and ends at.
 pub const PIN_TIME: f32 = 1.5;
 pub const PIN_SLOW: (f32, f32) = (0.2, 0.5);
+
+/// The counterplay state of one hero, as one side may know it (`Game::counterplay`):
+/// what a player needs to answer Stoneweight and Nightbound in a fight.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Counterplay {
+    /// Stoneweight: seconds stood in enemy heavy ground so far, towards `PIN_TIME`
+    /// (0 outside it, and once pinned).
+    pub pin: f32,
+    /// Nightbound: seconds of the bind left (0 when not bound).
+    pub bind: f32,
+    /// Steps behind it the binder has left.
+    pub steps: u32,
+    /// The binder, only while the asking side can see her (else None: a hidden Sable
+    /// gives nothing away), and how far the bound hero then stands from her (the
+    /// leash is `BIND_LEASH`).
+    pub binder: Option<usize>,
+    pub reach: f32,
+}
 
 /// Cast range of an ability that has one: unit-target spells and spells that
 /// land on a chosen point. A player's cast beyond it walks into range first
@@ -388,7 +418,7 @@ pub const SHOP: [(&str, &str, usize); ITEM_KINDS] = [
     ),
     (
         "Watchlight",
-        "Plant within 500 (V): a hidden eye that sees 1600 around, high ground included, for 6 min. Stacks in one slot; limited team stock",
+        "Plant within 500 (T): a hidden eye that sees 1600 around, high ground included, for 6 min. Stacks in one slot; limited team stock",
         75,
     ),
 ];
@@ -416,7 +446,7 @@ pub fn active_slot(k: usize) -> Option<usize> {
 
 // ---------------------------------------------------------------- the Watchlight
 
-/// The Watchlight: a ward a hero plants (`Order::Plant`, key V) up to
+/// The Watchlight: a ward a hero plants (`Order::Plant`, key T) up to
 /// `WARD_RANGE` away. It stands `WARD_LIFE` seconds as a `Kind::Ward` unit and
 /// sees `vision::WARD_SIGHT` around from above (over cliffs and trees). Enemies
 /// cannot see it unless one of their heroes stands within `WARD_SPOT` of it or it
@@ -503,8 +533,10 @@ impl WardSpot {
 
 /// The river shrine: it rises every `SHRINE_PERIOD` seconds from `SHRINE_FIRST`,
 /// alternating between these two river spots (north, then south). Both lie on the
-/// river, the line every point of which is as far from one base as the other.
-pub const SHRINE_SPOTS: [Vec2; 2] = [vec2(1640., 1640.), vec2(3160., 3160.)];
+/// river, the line every point of which is as far from one base as the other, the
+/// same way up and down river from the mid bridge, and the south one well clear of
+/// Tharvok's pit (`BOSS_PIT`).
+pub const SHRINE_SPOTS: [Vec2; 2] = [vec2(1760., 1760.), vec2(3040., 3040.)];
 pub const SHRINE_FIRST: f32 = 120.;
 pub const SHRINE_PERIOD: f32 = 120.;
 /// Heroes inside this radius claim it...
@@ -545,6 +577,221 @@ impl Shrine {
     pub fn pos(&self) -> Vec2 {
         SHRINE_SPOTS[self.spot % 2]
     }
+}
+
+// ---------------------------------------------------------------- the jungle
+
+/// A jungle creep's numbers (`Kind::Neutral(n)` is `NEUTRALS[n]`).
+#[derive(Clone, Copy, Debug)]
+pub struct NeutralStats {
+    pub name: &'static str,
+    /// Forge model name (`assets/models/<model>.glb`).
+    pub model: &'static str,
+    pub hp: f32,
+    pub damage: f32,
+    pub range: f32,
+    pub speed: f32,
+    /// Seconds between attacks.
+    pub period: f32,
+    /// Attack point and backswing (seconds); projectile speed (0 = melee).
+    pub point: f32,
+    pub back: f32,
+    pub missile: f32,
+    /// Click / reach radius and soft-collision body radius.
+    pub radius: f32,
+    pub body: f32,
+    /// Last-hit gold and experience (shared by the killer's team nearby).
+    pub gold: usize,
+    pub xp: f32,
+}
+
+pub const IMP: usize = 0;
+pub const LYNX: usize = 1;
+pub const SHAMAN: usize = 2;
+pub const WARDEN: usize = 3;
+pub const SPRITE: usize = 4;
+pub const DRAKE: usize = 5;
+
+const fn neutral(
+    name: &'static str,
+    model: &'static str,
+    hp: f32,
+    damage: f32,
+    range: f32,
+    speed: f32,
+    period: f32,
+    (point, back, missile): (f32, f32, f32),
+    (radius, body): (f32, f32),
+    (gold, xp): (usize, f32),
+) -> NeutralStats {
+    NeutralStats {
+        name,
+        model,
+        hp,
+        damage,
+        range,
+        speed,
+        period,
+        point,
+        back,
+        missile,
+        radius,
+        body,
+        gold,
+        xp,
+    }
+}
+
+/// The jungle's creatures. They don't grow with the clock (lane creeps do), so a
+/// camp that costs a level-5 hero some health falls to a farmed one in seconds.
+/// Bounties sit beside the lane creeps' (22 / 32 gold, 62 experience): a small camp
+/// pays about a third of a wave, an elder camp a wave and a bit.
+pub const NEUTRALS: [NeutralStats; 6] = [
+    neutral("Mire Imp", "neutral_imp", 260., 11., 80., 290., 1.0, (0.4, 0.4, 0.), (17., 15.), (13, 50.)),
+    neutral("Ridge Lynx", "neutral_lynx", 400., 17., 80., 350., 0.95, (0.35, 0.35, 0.), (20., 17.), (20, 70.)),
+    neutral("Hollow Shaman", "neutral_shaman", 320., 14., 450., 300., 1.2, (0.45, 0.4, 900.), (18., 15.), (26, 90.)),
+    neutral("Stone Warden", "neutral_warden", 1000., 34., 100., 280., 1.3, (0.5, 0.5, 0.), (34., 30.), (50, 160.)),
+    neutral("Shard Sprite", "neutral_sprite", 330., 16., 420., 300., 1.1, (0.4, 0.4, 950.), (16., 14.), (20, 70.)),
+    neutral("Elder Drake", "neutral_drake", 1150., 40., 480., 280., 1.4, (0.55, 0.5, 650.), (38., 32.), (66, 210.)),
+];
+
+/// Camp kinds: small, medium, large and the hard ("elder") camp.
+pub const CAMP_SMALL: usize = 0;
+pub const CAMP_MEDIUM: usize = 1;
+pub const CAMP_LARGE: usize = 2;
+pub const CAMP_HARD: usize = 3;
+pub const CAMP_NAMES: [&str; 4] = ["Small camp", "Medium camp", "Large camp", "Elder camp"];
+/// The creatures each camp kind spawns.
+pub const CAMP_UNITS: [&[usize]; 4] = [
+    &[IMP, IMP, IMP],
+    &[LYNX, LYNX, SHAMAN],
+    &[WARDEN, SPRITE, SPRITE],
+    &[DRAKE, DRAKE],
+];
+/// Every camp: (centre of its spawn box, kind). The first five lie in Dawn's
+/// jungle, the last five in Dusk's, mirrored across the river. All stand on level
+/// jungle ground off the lanes and the river: two glades in each side's jungle
+/// between its side lane and mid (an elder and a large camp up the top side, two
+/// medium camps down the bottom side), and a small pull camp beside the bottom lane.
+pub const CAMPS: [(Vec2, usize); 10] = [
+    (vec2(1700., 4000.), CAMP_SMALL),
+    (vec2(2600., 3150.), CAMP_MEDIUM),
+    (vec2(2200., 3550.), CAMP_MEDIUM),
+    (vec2(1200., 2650.), CAMP_LARGE),
+    (vec2(1600., 2300.), CAMP_HARD),
+    (vec2(4000., 1700.), CAMP_SMALL),
+    (vec2(3150., 2600.), CAMP_MEDIUM),
+    (vec2(3550., 2200.), CAMP_MEDIUM),
+    (vec2(2650., 1200.), CAMP_LARGE),
+    (vec2(2300., 1600.), CAMP_HARD),
+];
+/// Half the side of a camp's square spawn box.
+pub const CAMP_BOX: f32 = 150.;
+/// Camps first fill at 0:30, then on every minute mark when their box is empty
+/// (anyone standing in it, a creature of the camp included, blocks it): pulling a
+/// camp out just before the minute stacks a second set on it.
+pub const CAMP_FIRST: f32 = 30.;
+pub const CAMP_PERIOD: f32 = 60.;
+/// A creature gives up and walks home once it is this far from its camp...
+pub const NEUTRAL_LEASH: f32 = 1300.;
+/// ...or after this many seconds unhurt while it chases a target out of reach.
+pub const NEUTRAL_CALM: f32 = 4.;
+/// Health a creature regains per second (fraction of its maximum) on the way home
+/// and once it has stood unhurt at its camp for `NEUTRAL_CALM`.
+pub const NEUTRAL_REGEN: f32 = 0.05;
+/// Stone Warden slam: (cooldown, radius, damage, stun).
+pub const WARDEN_SLAM: (f32, f32, f32, f32) = (9., 210., 45., 0.8);
+/// Hollow Shaman mend: (cooldown, fraction of a hurt camp-mate's maximum health).
+pub const SHAMAN_MEND: (f32, f32) = (7., 0.22);
+/// Elder Drake splash: (radius, fraction of the hit, slow, slow seconds).
+pub const DRAKE_SPLASH: (f32, f32, f32, f32) = (170., 0.5, 0.25, 1.5);
+
+/// A jungle camp's state (see `CAMPS`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Camp {
+    pub pos: Vec2,
+    pub kind: usize,
+    /// Whose jungle it lies in (0 Dawn, 1 Dusk).
+    pub side: usize,
+    /// Sim time of the next spawn check.
+    pub next: f32,
+    /// Sets spawned, checks a unit in the box blocked, and sets spawned while
+    /// creatures of an earlier set still lived (stacks).
+    pub spawned: usize,
+    pub blocked: usize,
+    pub stacked: usize,
+    /// Creatures here last-hit by each team's heroes (or their summons), and by
+    /// anyone else (lane creeps, towers).
+    pub farmed: [usize; 2],
+    pub other: usize,
+    /// What each team last saw here: (creatures of the camp alive then, sim time).
+    pub seen: [(usize, f32); 2],
+}
+
+// ---------------------------------------------------------------- Tharvok
+
+/// The boss's name for the kill feed and the inspect panel.
+pub const BOSS_NAME: &str = "Tharvok, the Undertide";
+/// Forge model name of the boss.
+pub const BOSS_MODEL: &str = "boss_tharvok";
+/// Centre of Tharvok's pit: on the river, down river of the south Gloamwell, half
+/// way between the river's two southern plateaus and the bottom lane's corner.
+pub const BOSS_PIT: Vec2 = vec2(3700., 3700.);
+/// Tharvok never strays farther than this from the pit's centre.
+pub const BOSS_LEASH: f32 = 380.;
+/// Health, armour and attack damage: (at 0:00, added per minute of game time).
+pub const BOSS_HP: (f32, f32) = (6000., 250.);
+pub const BOSS_ARMOR: (f32, f32) = (10., 0.25);
+pub const BOSS_DAMAGE: (f32, f32) = (70., 5.);
+/// Spell damage taken (its hide shrugs off a quarter).
+pub const BOSS_SPELL_TAKEN: f32 = 0.75;
+/// Bash on its slam: (chance, stun seconds, bonus damage).
+pub const BOSS_BASH: (f32, f32, f32) = (0.15, 1.0, 40.);
+/// Shockwave round it while it fights: (cooldown, radius, damage, damage per
+/// minute, slow, slow seconds).
+pub const BOSS_WAVE: (f32, f32, f32, f32, f32, f32) = (7., 320., 60., 6., 0.4, 2.);
+/// Seconds without an attacker in reach before it wades home and heals.
+pub const BOSS_CALM: f32 = 3.;
+/// Rises again this many seconds after it falls (uniform, the match RNG).
+pub const BOSS_RESPAWN: (f32, f32) = (480., 660.);
+/// Bounty: gold to every hero of the killing team, more gold for the last hit, and
+/// experience shared by that team's heroes near.
+pub const BOSS_BOUNTY: (usize, usize, f32) = (150, 150, 500.);
+
+/// Ground items the boss leaves (`Drop::item`).
+pub const TIDE_EMBER: usize = 0;
+pub const DEEP_PEARL: usize = 1;
+pub const DROP_NAMES: [&str; 2] = ["Tide Ember", "Deep Pearl"];
+/// The Tide Ember fades this long after Tharvok falls, held or not.
+pub const EMBER_LIFE: f32 = 300.;
+/// Its holder, on dying, rises where it fell after this long.
+pub const EMBER_REVIVE: f32 = 5.;
+/// A Deep Pearl heals its user to full over this long; any damage breaks it.
+pub const PEARL_TIME: f32 = 5.;
+/// A hero picks up a drop from this close.
+pub const PICKUP_RANGE: f32 = 110.;
+
+/// Tharvok's state: the unit while it stands, when it rises again, its kills, and
+/// what each team last knew of it (only a team that sees the pit knows whether it
+/// is up; its fall is public news).
+#[derive(Clone, Debug, Default)]
+pub struct Boss {
+    pub unit: Option<(usize, usize)>,
+    pub next: f32,
+    /// (sim time, team) of each kill.
+    pub slain: Vec<(f32, usize)>,
+    /// Per team: (alive when last known, sim time of that knowledge).
+    pub known: [(bool, f32); 2],
+}
+
+/// An item lying on the ground (see `TIDE_EMBER`, `DEEP_PEARL`).
+#[derive(Clone, Copy, Debug)]
+pub struct Drop {
+    pub id: usize,
+    pub item: usize,
+    pub pos: Vec2,
+    /// Sim time it vanishes.
+    pub fade: f32,
 }
 
 /// Items `SHOP[..BASE_ITEMS]` are bought outright; the rest are upgrades.
@@ -686,6 +933,8 @@ pub enum Order {
     },
     /// Plant a Watchlight at the point: walk until it is within `WARD_RANGE`.
     Plant(Vec2),
+    /// Walk to ground item `Drop::id` and pick it up.
+    Pick(usize),
 }
 
 /// A basic attack in progress: windup until the attack point, then backswing.
@@ -839,14 +1088,52 @@ pub struct Ex {
     pub shop_step: usize,
     /// Heroes: seconds until each active item (`ACTIVE_ITEMS` order) is ready.
     pub item_cd: [f32; 3],
-    /// Bots: a team assignment (gank, defence, push) and the sim time it lapses.
+    /// Bots: a team assignment (gank, defence, push, jungle, boss) and the sim time it lapses.
     pub task: Option<(Task, f32)>,
     /// How this unit walks to its current goal round trees and cliffs (see `waypoint`).
     pub plan: Plan,
     /// Sim time until which this unit is revealed to each team (it attacked or cast
     /// down from high ground: `HIGH_GROUND_REVEAL`).
     pub revealed: [f32; 2],
+    /// Last time this unit took damage (heroes: breaks a Deep Pearl; neutrals:
+    /// keeps them chasing).
+    pub hurt_at: f32,
+    /// Heroes: holds the Tide Ember until this sim time (0: none).
+    pub ember: f32,
+    /// Heroes: died holding the Ember; it rises here.
+    pub ember_spot: Option<Vec2>,
+    /// Heroes: Deep Pearls held, and seconds of a Pearl's heal still to run.
+    pub pearls: usize,
+    pub pearl_t: f32,
+    /// Neutrals: home camp (index into `CAMPS`; None for the boss), the spot it
+    /// stands on there, and whether it is walking home (leashed).
+    pub camp: Option<usize>,
+    pub home: Vec2,
+    pub reset: bool,
+    /// Neutrals: who hurt it lately, ((index, id), sim time), the cooldown of its
+    /// skill (slam, mend, shockwave), and the last time its target stood in reach.
+    pub threats: Vec<((usize, usize), f32)>,
+    pub skill_cd: f32,
+    pub engaged_at: f32,
+    /// Bots: a pull or stack in progress: 0 walk to the camp, 1 strike it, 2 lead it away.
+    pub pull_phase: u8,
+    /// The player idles in place after a blink, dash or Wayglass step: like hold
+    /// position it attacks only what is already in reach and never gives chase,
+    /// until the next order (see `relocate`).
+    pub calm: bool,
+    /// Hero disables taken: stuns, roots and silences that landed on a free hero
+    /// (one that only lengthens a disable already on it is not counted), and of
+    /// them the roots and silences a Clearwater Charm washes off; when the last
+    /// landed; and deaths within `CC_DEATH_WINDOW` of one. Bots shop a cleanse on
+    /// these (`bot_active_pick`) and self-play reports them.
+    pub disables: u32,
+    pub washable: u32,
+    pub disabled_t: f32,
+    pub cc_deaths: u32,
 }
+
+/// A hero death this soon after a disable landed counts as a death after a disable.
+pub const CC_DEATH_WINDOW: f32 = 3.;
 
 /// A walking plan: the goal it was made for, when, where that goal is on open
 /// ground, and the corners still to walk through (none: straight at the goal).
@@ -872,6 +1159,15 @@ pub enum Task {
     Shrine,
     /// Plant a Watchlight at `WARD_SPOTS[.0]`.
     Ward(usize),
+    /// Farm jungle camp `.0` (an index into `CAMPS`).
+    Jungle(usize),
+    /// Pull camp `.0` into the lane wave, or stack it (`stack`: draw it out of its
+    /// box just before the minute so a second set spawns).
+    Pull { camp: usize, stack: bool },
+    /// Take Tharvok with the team.
+    Boss,
+    /// Pick up ground item `Drop::id`.
+    Pick(usize),
 }
 
 /// A delayed area strike (meteor, artillery shell). Lands after `t`.
@@ -1061,6 +1357,43 @@ pub enum Cue {
     ShrineClaim {
         team: usize,
     },
+    /// A jungle creature or the boss used its skill: 0 Stone Warden slam, 1 Hollow
+    /// Shaman mend, 2 Tharvok's shockwave, 3 Tharvok's bash.
+    NeutralSkill {
+        src: usize,
+        skill: usize,
+    },
+    /// Team `team` slew Tharvok (`killer` landed the blow; public news).
+    BossSlain {
+        team: usize,
+        killer: usize,
+    },
+    /// Hero `unit` picked up `item` (`TIDE_EMBER` is public news, `DEEP_PEARL` not).
+    Pickup {
+        unit: usize,
+        item: usize,
+    },
+    /// Hero `unit` fell holding the Tide Ember: it rises where it fell in
+    /// `EMBER_REVIVE` seconds (no kill, no bounty).
+    EmberSave {
+        unit: usize,
+        killer: usize,
+    },
+    /// Hero `unit` rose from the Tide Ember where it fell.
+    EmberRevive {
+        unit: usize,
+    },
+    /// Hero `unit`'s unused Tide Ember faded.
+    EmberFade {
+        unit: usize,
+    },
+    /// Hero `unit` began a Deep Pearl's heal; `PearlBreak`: damage broke it.
+    PearlUse {
+        unit: usize,
+    },
+    PearlBreak {
+        unit: usize,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1159,6 +1492,22 @@ pub struct State {
     /// Watchlights each team planted, and each team's that enemies broke.
     pub wards_planted: [usize; 2],
     pub wards_broken: [usize; 2],
+    /// The jungle camps (`CAMPS` order).
+    pub camps: Vec<Camp>,
+    /// Tharvok, the river boss.
+    pub boss: Boss,
+    /// Items on the ground, and the next drop id.
+    pub drops: Vec<Drop>,
+    pub drop_seq: usize,
+    /// Pulls and stacks bots made, per team: (pulls, stacks).
+    pub pulls: [(usize, usize); 2],
+    /// Jungle creatures each hero last-hit (its summons' kills included).
+    pub jungle_cs: [usize; 10],
+    /// Tide Embers picked up (all, and by a core), Embers burned, Pearls drunk.
+    pub relics: [usize; 4],
+    /// Bot planner: next boss check and next pull or stack try, per team.
+    pub boss_t: [f32; 2],
+    pub pull_t: [f32; 2],
 }
 
 struct Base {
@@ -1205,20 +1554,62 @@ const fn base(
 /// hp (+/level), attack damage (+/level), range, move speed, mana (+/level),
 /// attack period, damage-taken multiplier.
 const HERO_BASE: [Base; 10] = [
-    base(540., 85., 50., 4.5, 550., 330., 300., 35., 0.8, 1.),
-    base(620., 83., 49., 3.1, 160., 320., 260., 25., 0.9, 1.),
-    base(470., 76., 40., 3., 500., 325., 420., 45., 0.9, 1.),
+    base(520., 82., 48., 4.5, 550., 330., 300., 35., 0.8, 1.),
+    base(620., 83., 49., 3.1, 160., 320., 260., 25., 0.9, 1.03),
+    base(495., 76., 40., 3., 500., 325., 420., 45., 0.9, 0.95),
     base(700., 96., 58., 3.8, 150., 310., 280., 28., 1.05, 0.97),
-    base(640., 96., 63., 5.3, 150., 350., 260., 26., 0.68, 1.),
+    base(640., 96., 63., 5.3, 150., 350., 260., 26., 0.68, 1.03),
     base(590., 92., 45., 3.2, 575., 320., 440., 48., 0.95, 1.),
-    base(650., 100., 52., 3.8, 550., 320., 400., 42., 0.95, 0.92),
-    base(780., 120., 72., 6.6, 155., 340., 230., 22., 0.8, 0.89),
-    base(580., 90., 46., 3.3, 550., 315., 420., 45., 0.95, 0.94),
-    base(640., 97., 52., 4.2, 575., 305., 300., 32., 1.0, 1.),
+    base(650., 100., 52., 3.8, 550., 320., 400., 42., 0.95, 0.9),
+    base(780., 120., 70., 6.6, 155., 340., 230., 22., 0.8, 0.92),
+    base(580., 87., 46., 3.3, 550., 315., 420., 45., 0.95, 0.85),
+    base(640., 97., 52., 4.2, 575., 305., 300., 32., 1.0, 0.9),
 ];
 
 fn hero_base(h: usize) -> &'static Base {
     &HERO_BASE[h % HERO_BASE.len()]
+}
+
+/// The base-stats table of docs/heroes.md (between its `base-table` markers), generated
+/// from `HERO_BASE` and `HERO_ATTACK`; the kit test `docs_tables_are_the_sim` keeps the
+/// file in step (`ECLIPSE_WRITE_DOCS=1` rewrites it).
+pub fn docs_base_table() -> String {
+    const ROLES: [&str; 10] = [
+        "Marksman", "Vanguard", "Arcanist", "Initiator", "Assassin", "Nuker", "Warden",
+        "Berserker", "Hexer", "Artillery",
+    ];
+    let n = |v: f32| {
+        if (v - v.round()).abs() < 1e-3 {
+            format!("{}", v.round() as i64)
+        } else {
+            format!("{v:.2}").trim_end_matches('0').trim_end_matches('.').to_string()
+        }
+    };
+    let mut out = String::from(
+        "| # | Hero | Role | HP (+/lvl) | Attack (+/lvl) | Range | Speed | Mana (+/lvl) | Attack period | Attack point / backswing | Projectile | Damage taken |\n\
+         | - | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n",
+    );
+    for h in 0..HERO_BASE.len() {
+        let b = hero_base(h);
+        let (point, back, proj) = HERO_ATTACK[h];
+        out += &format!(
+            "| {h} | {} | {} | {} (+{}) | {} (+{}) | {} | {} | {} (+{}) | {:.2} s | {point:.2} / {back:.2} | {} | {}% |\n",
+            HEROES[h],
+            ROLES[h],
+            n(b.hp),
+            n(b.hp_l),
+            n(b.dmg),
+            n(b.dmg_l),
+            n(b.range),
+            n(b.speed),
+            n(b.mana),
+            n(b.mana_l),
+            b.period,
+            if proj > 0. { n(proj) } else { "melee".into() },
+            n(b.taken * 100.),
+        );
+    }
+    out
 }
 
 /// Basic attack timing per hero: (attack point, backswing, projectile speed).
@@ -1246,6 +1637,11 @@ pub fn attack_profile(k: Kind) -> (f32, f32, f32) {
         Kind::Tower => (0.25, 0.4, 750.),
         Kind::Core => (0.3, 0.5, 750.),
         Kind::Ward => (0., 0., 0.),
+        Kind::Neutral(n) => {
+            let s = &NEUTRALS[n % NEUTRALS.len()];
+            (s.point, s.back, s.missile)
+        }
+        Kind::Boss => (0.5, 0.55, 0.),
     }
 }
 
@@ -1253,6 +1649,8 @@ fn base_period(k: Kind) -> f32 {
     match k {
         Kind::Hero(h) => hero_base(h).period,
         Kind::Core => 1.2,
+        Kind::Neutral(n) => NEUTRALS[n % NEUTRALS.len()].period,
+        Kind::Boss => 1.15,
         _ => 1.0,
     }
 }
@@ -1265,6 +1663,8 @@ pub fn radius(k: Kind) -> f32 {
         Kind::Tower => 76.,
         Kind::Core => 160.,
         Kind::Ward => 14.,
+        Kind::Neutral(n) => NEUTRALS[n % NEUTRALS.len()].radius,
+        Kind::Boss => 64.,
     }
 }
 
@@ -1281,10 +1681,16 @@ fn body(k: Kind) -> (f32, f32) {
         Kind::Core => (150., 0.),
         // wards stand among the units without shouldering anyone
         Kind::Ward => (0., 0.),
+        // a warden or a drake shoulders lighter creatures aside; nobody shoves the boss
+        Kind::Neutral(n) => {
+            let b = NEUTRALS[n % NEUTRALS.len()].body;
+            (b, if b > 25. { 0.45 } else { 0.9 })
+        }
+        Kind::Boss => (56., 0.04),
     }
 }
 /// Largest sum of two body radii.
-const BODY_REACH: f32 = 150. + 24.;
+const BODY_REACH: f32 = 150. + 56.;
 
 pub fn fountain(team: usize) -> Vec2 {
     crate::contract::fountain(team)
@@ -1322,6 +1728,10 @@ fn is_minion(k: Kind) -> bool {
 }
 fn is_hero(k: Kind) -> bool {
     matches!(k, Kind::Hero(_))
+}
+/// A jungle creature or the boss.
+fn is_neutral(k: Kind) -> bool {
+    matches!(k, Kind::Neutral(_) | Kind::Boss)
 }
 
 fn mk(id: usize, team: usize, kind: Kind, pos: Vec2) -> Unit {
@@ -1413,6 +1823,28 @@ impl Game {
                 ward_restock: [WARD_STOCK.2; 2],
                 wards_planted: [0; 2],
                 wards_broken: [0; 2],
+                camps: CAMPS
+                    .iter()
+                    .enumerate()
+                    .map(|(k, &(pos, kind))| Camp {
+                        pos,
+                        kind,
+                        side: usize::from(k >= CAMPS.len() / 2),
+                        next: CAMP_FIRST,
+                        ..Default::default()
+                    })
+                    .collect(),
+                boss: Boss {
+                    known: [(true, 0.); 2],
+                    ..Default::default()
+                },
+                drops: vec![],
+                drop_seq: 0,
+                pulls: [(0, 0); 2],
+                jungle_cs: [0; 10],
+                relics: [0; 4],
+                boss_t: [0.; 2],
+                pull_t: [0.; 2],
             },
         };
         let picks = lineup(&mut g);
@@ -1461,6 +1893,8 @@ impl Game {
             u.range = 650.;
         }
         debug_assert_eq!(g.units.len(), FIRST_MINION);
+        // Tharvok is in his pit from the start (everyone knows it)
+        g.spawn_boss();
         g.update_sight();
         g
     }
@@ -1509,8 +1943,8 @@ impl Game {
         let id = self.inner.next_id;
         self.inner.next_id += 1;
         let u = mk(id, team, kind, pos);
-        // reuse a dead creep (or ward) slot when possible
-        if is_minion(kind) || kind == Kind::Ward {
+        // reuse a dead creep, creature or ward slot when possible
+        if is_minion(kind) || is_neutral(kind) || kind == Kind::Ward {
             if let Some(i) = (FIRST_MINION..self.units.len()).find(|&i| self.units[i].hp <= 0.) {
                 self.units[i] = u;
                 self.inner.ex[i] = Ex::default();
@@ -1562,6 +1996,8 @@ impl Game {
                     }
             }
             Kind::Melee | Kind::Ranged => 300.,
+            Kind::Neutral(n) => NEUTRALS[n % NEUTRALS.len()].speed,
+            Kind::Boss => 290.,
             _ => 0.,
         };
         let mut s = base;
@@ -1622,6 +2058,8 @@ impl Game {
     /// creep or summon outside `team`'s sight (fog of war; towers and cores are
     /// landmarks and always seen). Hidden units cannot be acquired, targeted or
     /// shown, and bots don't know about them.
+    ///
+    /// The jungle (team `NEUTRAL`) has no fog: creatures lose only invisible units.
     pub fn hidden(&self, j: usize, team: usize) -> bool {
         let u = &self.units[j];
         let e = &self.inner.ex[j];
@@ -1630,7 +2068,8 @@ impl Game {
         }
         u.team != team
             && (e.invis > 0.
-                || (!is_struct(u.kind)
+                || (team < 2
+                    && !is_struct(u.kind)
                     && e.revealed[team.min(1)] <= self.time
                     && !self.inner.sight.sees(team, u.pos)))
     }
@@ -1643,7 +2082,8 @@ impl Game {
             let u = &self.units[k];
             u.team == team && u.hp > 0. && u.pos.distance(p) <= r
         };
-        self.inner.sight.sees(team.min(1), p)
+        team < 2
+            && self.inner.sight.sees(team, p)
             && ((0..10).any(|k| near(k, WARD_SPOT))
                 || (STRUCT0..FIRST_MINION).any(|k| near(k, TRUE_SIGHT)))
     }
@@ -1654,13 +2094,54 @@ impl Game {
     }
 
     /// Unit `i`, on higher ground than `at`, attacked or cast down at it: the team
-    /// below sees it for a moment (`HIGH_GROUND_REVEAL`).
+    /// below sees it for a moment (`HIGH_GROUND_REVEAL`). The jungle has no fog, so
+    /// nothing is revealed to it.
     fn reveal_downhill(&mut self, i: usize, at: Vec2, to_team: usize) {
-        if self.tier(i) > crate::layout::tier_at(at) && self.units[i].team != to_team {
+        if to_team < 2 && self.tier(i) > crate::layout::tier_at(at) && self.units[i].team != to_team {
             let until = self.time + HIGH_GROUND_REVEAL;
             let r = &mut self.inner.ex[i].revealed[to_team.min(1)];
             *r = r.max(until);
         }
+    }
+
+    /// What `team` may know of hero `i`'s Stoneweight and Nightbound state: None while
+    /// `i` is hidden from `team`. The pin count is live (it grows between the heavy
+    /// ground's pulses while `i` stands inside, and reads 0 outside it); the binder
+    /// is named only while `team` sees her.
+    pub fn counterplay(&self, i: usize, team: usize) -> Option<Counterplay> {
+        if i >= 10 || !self.alive(i) || self.hidden(i, team) {
+            return None;
+        }
+        let e = &self.inner.ex[i];
+        let u = &self.units[i];
+        let heavy = self.inner.zones.iter().find(|z| {
+            z.pin_stun > 0.
+                && z.team != u.team
+                && seg_dist(u.pos, z.pos, z.to) <= z.r + radius(u.kind)
+        });
+        let pin = match heavy {
+            Some(z) if e.weight < PIN_TIME - 1e-3 => {
+                // the count the next pulse would keep, rising smoothly in between
+                let since = (self.time - e.weight_t).clamp(0., z.period);
+                let held = if self.time - e.weight_t > z.period + 0.05 { 0. } else { e.weight };
+                (held + since).min(PIN_TIME)
+            }
+            _ => 0.,
+        };
+        let mut c = Counterplay {
+            pin,
+            ..Default::default()
+        };
+        if e.mark > 0. {
+            c.bind = e.mark;
+            c.steps = e.mark_steps;
+            let s = e.mark_src;
+            if s < 10 && self.alive(s) && !self.hidden(s, team) {
+                c.binder = Some(s);
+                c.reach = self.units[s].pos.distance(u.pos);
+            }
+        }
+        Some(c)
     }
 
     /// Recompute both teams' sight from where their units stand now (the tick
@@ -1672,14 +2153,17 @@ impl Game {
         sight.clear(0);
         sight.clear(1);
         for (u, e) in units.iter().zip(&inner.ex).filter(|(u, _)| u.hp > 0.) {
-            let eyes = match u.kind {
-                Kind::Hero(_) => Eyes::Hero,
-                Kind::Melee | Kind::Ranged => Eyes::Creep,
-                Kind::Tower => Eyes::Tower,
-                Kind::Core => Eyes::Core,
-                Kind::Ward => Eyes::Ward,
-            };
-            sight.light(u.team, u.pos, eyes);
+            // the jungle's creatures lend nobody their eyes
+            if u.team < 2 {
+                let eyes = match u.kind {
+                    Kind::Hero(_) => Eyes::Hero,
+                    Kind::Melee | Kind::Ranged | Kind::Neutral(_) | Kind::Boss => Eyes::Creep,
+                    Kind::Tower => Eyes::Tower,
+                    Kind::Core => Eyes::Core,
+                    Kind::Ward => Eyes::Ward,
+                };
+                sight.light(u.team, u.pos, eyes);
+            }
             // revealed for attacking down from high ground: the team below sees it
             for t in 0..2 {
                 if t != u.team && e.revealed[t] > self.time {
@@ -1687,6 +2171,7 @@ impl Game {
                 }
             }
         }
+        self.learn_jungle();
     }
 
     /// Owner of a summoned unit (None for heroes, creeps and structures).
@@ -1787,12 +2272,38 @@ impl Game {
         self.units[i].range + radius(self.units[j].kind) + radius(self.units[i].kind) * 0.5
     }
 
+    /// Neutral unit `j` minds its own business: idle at its camp (or pit), or
+    /// walking home. Nobody acquires it on their own then; it must be struck first.
+    /// Structures of `team` leave the jungle's creatures alone unless one strikes
+    /// a hero of theirs (so a camp pulled onto a wave near a tower fights the
+    /// creeps, not the tower). True for every other unit.
+    fn tower_minds(&self, team: usize, j: usize) -> bool {
+        !is_neutral(self.units[j].kind)
+            || self.inner.ex[j]
+                .target
+                .is_some_and(|t| t.0 < 10 && self.units[t.0].team == team)
+    }
+
+    pub fn passive(&self, j: usize) -> bool {
+        let e = &self.inner.ex[j];
+        is_neutral(self.units[j].kind) && (e.reset || e.target.is_none())
+    }
+
     fn nearest(&self, i: usize, r: f32, f: impl Fn(&Unit) -> bool) -> Option<usize> {
         let team = self.units[i].team;
         let mut best = None;
         let mut bd = r;
+        // lane creeps and structures leave the boss alone even while it fights
+        let me = self.units[i].kind;
+        let no_boss = is_struct(me) || (is_minion(me) && self.inner.ex[i].owner.is_none());
         for j in 0..self.units.len() {
             if !self.targetable(j, team) || self.hidden(j, team) || !f(&self.units[j]) {
+                continue;
+            }
+            if self.passive(j)
+                || (no_boss && self.units[j].kind == Kind::Boss)
+                || (is_struct(me) && !self.tower_minds(team, j))
+            {
                 continue;
             }
             let d = self.edge(i, j);
@@ -1839,7 +2350,7 @@ impl Game {
 
     /// `team` sees the point `p` now.
     pub fn sees(&self, team: usize, p: Vec2) -> bool {
-        self.inner.sight.sees(team.min(1), p)
+        team >= 2 || self.inner.sight.sees(team, p)
     }
 
     /// Whether `team` perceives cue `c` happening at `pos` now. Its own units'
@@ -1871,6 +2382,16 @@ impl Game {
             }
             Cue::TowerUnderAttack { team: t } => t == team || sees,
             Cue::ShrineRise { .. } | Cue::ShrineClaim { .. } => true,
+            Cue::NeutralSkill { .. } => sees,
+            Cue::BossSlain { .. } | Cue::Pickup { item: TIDE_EMBER, .. } => true,
+            Cue::Pickup { unit, .. }
+            | Cue::EmberSave { unit, .. }
+            | Cue::EmberRevive { unit }
+            | Cue::EmberFade { unit }
+            | Cue::PearlUse { unit }
+            | Cue::PearlBreak { unit } => {
+                own(unit) || (sees && unit < self.units.len() && !self.hidden(unit, team))
+            }
             Cue::FirstBlood { .. }
             | Cue::MultiKill { .. }
             | Cue::Streak { .. }
@@ -1944,6 +2465,8 @@ impl Game {
                     let height = match u.kind {
                         Kind::Hero(_) => 62.,
                         Kind::Core | Kind::Tower => 95.,
+                        Kind::Boss => 130.,
+                        Kind::Neutral(n) if NEUTRALS[n % NEUTRALS.len()].body > 25. => 60.,
                         _ => 30.,
                     };
                     let d = p - u.pos;
@@ -1958,10 +2481,19 @@ impl Game {
             });
         // a ground order into the trees walks to the nearest open ground
         let ground = self.ground(p);
-        let o = match hit {
-            Some(j) => Order::Attack(j, self.units[j].id),
-            None if attack_move => Order::AttackMove(ground),
-            None => Order::Move(ground),
+        // a click on an item lying on the ground (that we see) picks it up
+        let drop = self
+            .inner
+            .drops
+            .iter()
+            .filter(|d| d.pos.distance(p) <= 70. && self.sees(self.units[0].team, d.pos))
+            .min_by(|a, b| a.pos.distance(p).total_cmp(&b.pos.distance(p)))
+            .map(|d| d.id);
+        let o = match (hit, drop) {
+            (Some(j), _) => Order::Attack(j, self.units[j].id),
+            (None, Some(d)) if !attack_move => Order::Pick(d),
+            (None, _) if attack_move => Order::AttackMove(ground),
+            (None, _) => Order::Move(ground),
         };
         self.inner.ex[0].order = o;
         self.inner.ex[0].target = None;
@@ -2003,6 +2535,7 @@ impl Game {
         self.break_channel(0);
         self.inner.ex[0].order = o;
         self.inner.ex[0].target = None;
+        self.inner.ex[0].calm = false;
     }
 
     /// Player: cast ability `slot` aimed at `p` (a ground point; unit-target
@@ -2051,7 +2584,7 @@ impl Game {
         true
     }
 
-    /// Player V: plant a Watchlight at `p`, walking until it is within
+    /// Player T: plant a Watchlight at `p`, walking until it is within
     /// `WARD_RANGE` first. Like a move order it cancels a cast point and ends a
     /// channel. False without a Watchlight in the inventory.
     pub fn plant(&mut self, p: Vec2) -> bool {
@@ -2222,15 +2755,14 @@ impl Game {
                 self.fx(pos, pos, 90., team, 0.6, 20);
             }
             // Wayglass Shard: step toward the point, landing on open ground
+            // within reach; whatever the hero was walking to (a move, a chase, a
+            // cast out of range) belongs to the spot it left, so it ends
             1 => {
-                let to = (pos + (p - pos).clamp_length_max(WAYGLASS_RANGE))
-                    .clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
-                let to = nav::grid().nearest_open(to);
+                let to = landing(pos, p, WAYGLASS_RANGE);
                 self.interrupt(i);
                 self.cancel_cast(i);
                 self.break_channel(i);
-                self.units[i].pos = to;
-                self.inner.ex[i].plan = Plan::default();
+                self.relocate(i, to, true);
                 self.fx(pos, pos, 40., team, 0.4, 14);
                 self.fx(to, to, 40., team, 0.4, 14);
             }
@@ -2451,13 +2983,15 @@ impl Game {
     }
 
     /// Hero `i` comes back at its fountain with full health and mana.
+    /// A hero that burned the Tide Ember rises where it fell instead.
     fn revive(&mut self, i: usize) {
+        let spot = self.inner.ex[i].ember_spot.take();
         let u = &mut self.units[i];
         u.respawn = 0.;
-        u.pos = fountain(u.team);
+        u.pos = spot.unwrap_or(fountain(u.team));
         u.hp = u.max_hp;
         u.mana = u.max_mana;
-        let at = u.pos;
+        let (at, team) = (u.pos, u.team);
         if i == 0 {
             self.inner.hits.clear();
         }
@@ -2465,7 +2999,13 @@ impl Game {
         e.order = Order::Idle;
         e.target = None;
         e.swing = None;
-        self.cue(at, Cue::Respawn { unit: i });
+        e.plan = Plan::default();
+        if spot.is_some() {
+            self.fx(at, at, 110., team, 1.0, 11);
+            self.cue(at, Cue::EmberRevive { unit: i });
+        } else {
+            self.cue(at, Cue::Respawn { unit: i });
+        }
     }
 
     pub fn xp(&self, i: usize) -> f32 {
@@ -2754,9 +3294,8 @@ impl Game {
                     2 => rv([400., 450., 500., 550.]),
                     _ => 500.,
                 };
-                let to = reach(r);
-                let to = nav::grid().nearest_open(to);
-                self.units[i].pos = to;
+                let to = landing(pos, p, r);
+                self.relocate(i, to, true);
                 self.fx(pos, to, 40., team, 0.3, if h == 9 { 21 } else { 3 });
             }
             (0, 3) => {
@@ -2787,9 +3326,8 @@ impl Game {
                 self.fx(pos, pos, 50., team, 4., 2);
             }
             (1, 2) => {
-                let to = reach(450.);
-                let to = nav::grid().nearest_open(to);
-                self.units[i].pos = to;
+                let to = landing(pos, p, 450.);
+                self.relocate(i, to, true);
                 let d = rv([80., 130., 180., 230.]) + 0.6 * ap;
                 let stun = rv([0.6, 0.8, 1.0, 1.2]);
                 for j in self.aoe_targets(team, to, 170.) {
@@ -2905,9 +3443,8 @@ impl Game {
                 self.fx(c, c, 250., team, 0.4, 10);
             }
             (5, 2) => {
-                let to = reach(400.);
-                let to = nav::grid().nearest_open(to);
-                self.units[i].pos = to;
+                let to = landing(pos, p, 400.);
+                self.relocate(i, to, true);
                 let z = self.add_zone(i, pos, 90., 3., 0.5, 10);
                 z.to = to;
                 z.dmg = 0.5 * (rv([20., 30., 40., 50.]) + 0.15 * ap);
@@ -2975,9 +3512,8 @@ impl Game {
                 self.fx(pos, pos, 60., team, 0.5, 2);
             }
             (7, 2) => {
-                let to = reach(550.);
-                let to = nav::grid().nearest_open(to);
-                self.units[i].pos = to;
+                let to = landing(pos, p, 550.);
+                self.relocate(i, to, true);
                 let d = rv([100., 150., 200., 250.]) + 0.5 * ap;
                 for j in self.aoe_targets(team, to, 200.) {
                     self.damage(i, j, d, true);
@@ -3130,20 +3666,38 @@ impl Game {
         }
     }
 
-    fn stun(&mut self, j: usize, t: f32) {
-        if is_struct(self.units[j].kind) || !self.alive(j) {
+    /// A disable is landing on unit `j` (a hero: counted in `Ex::disables`).
+    fn note_disable(&mut self, j: usize, washable: bool) {
+        if j >= 10 {
             return;
         }
+        let now = self.time;
+        let e = &mut self.inner.ex[j];
+        if e.stun <= 0. && e.root <= 0. && e.silence <= 0. {
+            e.disables += 1;
+            e.washable += washable as u32;
+        }
+        e.disabled_t = now;
+    }
+
+    fn stun(&mut self, j: usize, t: f32) {
+        // Tharvok shrugs off stuns, roots and shoves (slows still bite)
+        let k = self.units[j].kind;
+        if is_struct(k) || k == Kind::Boss || !self.alive(j) {
+            return;
+        }
+        self.note_disable(j, false);
         self.inner.ex[j].stun = self.inner.ex[j].stun.max(t);
         self.interrupt(j);
         self.break_channel(j);
     }
 
     fn root(&mut self, j: usize, t: f32) {
-        let e = &mut self.inner.ex[j];
-        if is_struct(self.units[j].kind) || e.rage > 0. {
+        if is_struct(self.units[j].kind) || self.units[j].kind == Kind::Boss || self.inner.ex[j].rage > 0. {
             return;
         }
+        self.note_disable(j, true);
+        let e = &mut self.inner.ex[j];
         e.root = e.root.max(t);
     }
 
@@ -3151,6 +3705,7 @@ impl Game {
         if is_struct(self.units[j].kind) {
             return;
         }
+        self.note_disable(j, true);
         self.inner.ex[j].silence = self.inner.ex[j].silence.max(t);
         self.break_channel(j);
     }
@@ -3177,7 +3732,7 @@ impl Game {
 
     /// Shove unit `j` `dist` units along `dir` over 0.25 s; it cannot act meanwhile.
     fn knock(&mut self, j: usize, dir: Vec2, dist: f32) {
-        if is_struct(self.units[j].kind) || !self.alive(j) {
+        if is_struct(self.units[j].kind) || self.units[j].kind == Kind::Boss || !self.alive(j) {
             return;
         }
         const T: f32 = 0.25;
@@ -3619,6 +4174,25 @@ impl Game {
         self.attack_on(s, j);
     }
 
+    /// Hero `i` blinked, dashed or stepped to `to`. Its walking plan is stale. With
+    /// `drop_order`, the order it had ends too: a move, a chase or a cast it was
+    /// walking into range for all aim at the place it just left, and carrying on
+    /// would walk an escaping hero straight back. The player then idles calmly
+    /// (`Ex::calm`: no chasing until the next order); a bot holds until its next
+    /// think picks a fresh order from where it stands.
+    fn relocate(&mut self, i: usize, to: Vec2, drop_order: bool) {
+        self.units[i].pos = to;
+        let rest = self.rest_order(i);
+        let player = i == 0 && !self.inner.autopilot;
+        let e = &mut self.inner.ex[i];
+        e.plan = Plan::default();
+        if drop_order {
+            e.order = rest;
+            e.target = None;
+            e.calm = player;
+        }
+    }
+
     /// Blink `i` to just behind `tgt` (as seen from where `i` stood, or along
     /// `dir` if on top of it); returns the way `i` then faces.
     fn step_behind(&mut self, i: usize, tgt: usize, dir: Vec2) -> Vec2 {
@@ -3626,8 +4200,10 @@ impl Game {
         let away = (tp - pos).try_normalize().unwrap_or(dir);
         let gap = radius(self.units[tgt].kind) + 20.;
         let to = (tp + away * gap).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
-        let to = nav::grid().nearest_open(to);
-        self.units[i].pos = to;
+        // never past the spot behind it: blocked ground there lands nearer
+        let to = landing(pos, to, pos.distance(to));
+        // the strike that follows sets the attack order (see `attack_on`)
+        self.relocate(i, to, false);
         self.fx(pos, pos, 50., team, 0.4, 14);
         self.fx(pos, to, 30., team, 0.25, 21);
         -away
@@ -3712,13 +4288,22 @@ impl Game {
         if !ability && self.inner.ex[tgt].armor_t > 0. && armor > 0. {
             a *= 1. - 0.06 * armor / (1. + 0.06 * armor);
         }
+        // Tharvok's hide: thick armour that grows with the clock, and spells blunted
+        if tk == Kind::Boss {
+            if ability {
+                a *= BOSS_SPELL_TAKEN;
+            } else {
+                let armor = self.boss_armor();
+                a *= 1. - 0.06 * armor / (1. + 0.06 * armor);
+            }
+        }
         // the Gloamwell's Favor: the heroes' spells hit harder
         let dealer = if src < 10 {
             Some(src)
         } else {
             self.inner.ex[src].owner
         };
-        if ability && dealer.is_some() && self.inner.shrine.favor[st] > 0. {
+        if ability && dealer.is_some() && st < 2 && self.inner.shrine.favor[st] > 0. {
             a *= 1. + FAVOR_DAMAGE;
         }
         // Nightbound: the binder's attacks bite deeper
@@ -3749,11 +4334,26 @@ impl Game {
                 Kind::Tower => "Tower",
                 Kind::Core => "Core",
                 Kind::Ward => "Watchlight",
+                Kind::Neutral(n) => NEUTRALS[n % NEUTRALS.len()].name,
+                Kind::Boss => "Tharvok",
             };
             self.record_hit(source, a.min(self.units[0].hp), self.units[src].pos);
         }
         self.units[tgt].hp -= a;
         let now = self.time;
+        if a > 0. && src != tgt {
+            self.inner.ex[tgt].hurt_at = now;
+            // a Deep Pearl's heal breaks on any hurt
+            if tgt < 10 && self.inner.ex[tgt].pearl_t > 0. {
+                self.inner.ex[tgt].pearl_t = 0.;
+                let at = self.units[tgt].pos;
+                self.cue(at, Cue::PearlBreak { unit: tgt });
+            }
+        }
+        // the jungle answers whoever strikes it
+        if is_neutral(tk) && self.units[tgt].hp > 0. {
+            self.provoke(tgt, src);
+        }
         // summons fight for their owner: damage and kill credit go to the hero
         let hero = if src < 10 {
             Some(src)
@@ -3813,10 +4413,19 @@ impl Game {
     fn on_death(&mut self, v: usize, killer: usize) {
         let vp = self.units[v].pos;
         let vt = self.units[v].team;
-        let et = 1 - vt;
+        // a hero holding the Tide Ember doesn't die: it rises where it fell
+        if v < 10 && self.inner.ex[v].ember > self.time {
+            self.ember_save(v, killer);
+            return;
+        }
         self.fx(vp, vp, radius(self.units[v].kind) * 2., vt, 0.8, 6);
         self.inner.ex[v].swing = None;
         self.cue(vp, Cue::Death { unit: v, killer });
+        if is_neutral(self.units[v].kind) {
+            self.neutral_death(v, killer);
+            return;
+        }
+        let et = 1 - vt;
         let now = self.time;
         let hero_killer = killer < 10 && self.units[killer].team == et;
         let denied = killer < 10 && killer != v && self.units[killer].team == vt;
@@ -3843,7 +4452,14 @@ impl Game {
             );
         }
         match self.units[v].kind {
-            Kind::Hero(_) => self.hero_death(v, credit),
+            Kind::Hero(_) => {
+                // a hero the jungle killed with no enemy hero near gives nobody a kill
+                let jungle = self.units[killer].team == NEUTRAL && credit.is_none();
+                self.hero_death(v, credit);
+                if jungle {
+                    self.score[et] -= 1;
+                }
+            }
             Kind::Ward => {
                 if hero_killer {
                     self.inner.wards_broken[vt] += 1;
@@ -3866,8 +4482,11 @@ impl Game {
                     self.bounty(killer, gold);
                     self.units[killer].cs += 1;
                 }
-                // a denied creep gives the enemy half experience and no gold
-                self.share_xp(et, vp, 1000., if denied { 31. } else { 62. });
+                // a denied creep gives the enemy half experience and no gold; one
+                // the jungle killed (a pull) gives the enemy nothing
+                if self.units[killer].team != NEUTRAL {
+                    self.share_xp(et, vp, 1000., if denied { 31. } else { 62. });
+                }
             }
             Kind::Tower => {
                 self.cue(vp, Cue::TowerFall { team: vt });
@@ -3885,6 +4504,7 @@ impl Game {
                     self.log(format!("{} destroyed a tower", ["Dawn", "Dusk"][et]));
                 }
             }
+            Kind::Neutral(_) | Kind::Boss => {}
             Kind::Core => {
                 self.winner = Some(et);
                 self.inner.projectiles.clear();
@@ -3901,6 +4521,12 @@ impl Game {
         let now = self.time;
         let lvl = self.units[v].level;
         let streak = self.inner.ex[v].streak;
+        if v < 10 {
+            let e = &mut self.inner.ex[v];
+            if e.disables > 0 && now - e.disabled_t <= CC_DEATH_WINDOW {
+                e.cc_deaths += 1;
+            }
+        }
         let u = &mut self.units[v];
         u.deaths += 1;
         // past 25 minutes a lost fight costs much longer, so late games close out
@@ -4163,6 +4789,7 @@ impl Game {
         self.inner.ex[i].hero_aggro = now;
         for c in FIRST_MINION..self.units.len() {
             if self.units[c].team != team
+                && !is_neutral(self.units[c].kind)
                 && self.alive(c)
                 && self.units[c].pos.distance(pos) <= CREEP_AGGRO_RANGE
             {
@@ -4282,6 +4909,9 @@ impl Game {
             self.fx(at, at, 48., team, 0.22, 6);
         }
         let dealt = self.damage(src, tgt, dmg, false);
+        if is_neutral(self.units[src].kind) {
+            self.neutral_hit(src, tgt, dmg);
+        }
         let e = &self.inner.ex[src];
         let ls = Self::item_stats(&self.units[src].items).lifesteal
             + if e.frenzy > 0. { e.lifesteal } else { 0. };
@@ -4441,6 +5071,9 @@ impl Game {
         self.timers(dt);
         self.tick_shrine(dt);
         self.tick_ward_stock();
+        self.tick_camps();
+        self.tick_boss();
+        self.tick_relics(dt);
         // delayed abilities
         let mut k = 0;
         while k < self.inner.pending.len() && self.winner.is_none() {
@@ -4525,8 +5158,9 @@ impl Game {
                     }
                 }
                 Kind::Melee | Kind::Ranged => self.act_minion(i, dt),
+                Kind::Neutral(_) | Kind::Boss => self.act_neutral(i, dt),
                 Kind::Ward => {}
-                Kind::Tower | Kind::Core => self.act_struct(i, dt),
+                _ => self.act_struct(i, dt),
             }
             if self.alive(i) && self.winner.is_none() {
                 self.tick_swing(i, dt);
@@ -4709,6 +5343,10 @@ impl Game {
             }
             return;
         }
+        // a new order ends the calm after a blink
+        if self.inner.ex[i].order != Order::Idle {
+            self.inner.ex[i].calm = false;
+        }
         // orders aimed into the trees or a building (bots pick raw points) end
         // on open ground
         match self.inner.ex[i].order {
@@ -4767,6 +5405,7 @@ impl Game {
                 // way; hold position (and a bot between orders) takes only what is
                 // in attack range, from where the hero stands
                 let hold = self.inner.ex[i].order == Order::HoldPosition
+                    || self.inner.ex[i].calm
                     || i != 0
                     || self.inner.autopilot;
                 let range = self.units[i].range + 30.;
@@ -4796,6 +5435,20 @@ impl Game {
                 }
             }
             Order::Hold => self.interrupt(i),
+            Order::Pick(id) => {
+                self.interrupt(i);
+                let Some(d) = self.inner.drops.iter().find(|d| d.id == id).copied() else {
+                    // gone: faded, or someone else took it
+                    self.inner.ex[i].order = self.rest_order(i);
+                    return;
+                };
+                if self.units[i].pos.distance(d.pos) <= PICKUP_RANGE - 10. {
+                    self.pick_up(i, id);
+                    self.inner.ex[i].order = self.rest_order(i);
+                } else {
+                    self.move_to(i, d.pos, dt);
+                }
+            }
             Order::Cast { slot, p, tgt } => {
                 self.interrupt(i);
                 let target = match tgt {
@@ -4983,6 +5636,7 @@ impl Game {
                     && self.targetable(t.0, team)
                     && !self.hidden(t.0, team)
                     && self.edge(i, t.0) <= range
+                    && self.tower_minds(team, t.0)
             });
             let t = cur.or_else(|| {
                 self.nearest(i, range, |u| is_minion(u.kind))
@@ -5001,6 +5655,637 @@ impl Game {
                 }
             }
             None => self.interrupt(i),
+        }
+    }
+
+    // ---------------------------------------------------------------- the jungle
+
+    /// Tharvok's armour now (it thickens with the clock).
+    pub fn boss_armor(&self) -> f32 {
+        BOSS_ARMOR.0 + BOSS_ARMOR.1 * self.time / 60.
+    }
+
+    /// The boss unit while it stands.
+    pub fn boss_unit(&self) -> Option<usize> {
+        self.inner.boss.unit.filter(|&t| self.valid(t)).map(|t| t.0)
+    }
+
+    /// What `team` knows of Tharvok: (up when last known, sim time of that
+    /// knowledge). Seeing the pit tells; its fall is public news; nobody hears it rise.
+    pub fn boss_known(&self, team: usize) -> (bool, f32) {
+        self.inner.boss.known[team.min(1)]
+    }
+
+    /// Living creatures of camp `k`.
+    pub fn camp_members(&self, k: usize) -> impl Iterator<Item = usize> + '_ {
+        (FIRST_MINION..self.units.len()).filter(move |&j| {
+            self.alive(j) && self.inner.ex[j].camp == Some(k) && is_neutral(self.units[j].kind)
+        })
+    }
+
+    /// Something stands in camp `k`'s spawn box (a hero, creep, summon or creature).
+    pub fn camp_box_taken(&self, k: usize) -> bool {
+        let c = self.inner.camps[k].pos;
+        (0..self.units.len()).any(|j| {
+            let d = (self.units[j].pos - c).abs();
+            self.alive(j) && !is_struct(self.units[j].kind) && d.x <= CAMP_BOX && d.y <= CAMP_BOX
+        })
+    }
+
+    /// Where creature `n` of `m` stands in its camp: round the box's middle.
+    fn camp_spot(n: usize, m: usize) -> Vec2 {
+        if m <= 1 {
+            return Vec2::ZERO;
+        }
+        let a = std::f32::consts::TAU * n as f32 / m as f32 + 0.6;
+        vec2(a.cos(), a.sin()) * if m == 2 { 48. } else { 62. }
+    }
+
+    /// Fill each camp on its schedule: 0:30, then every minute mark, when its box is
+    /// empty. A camp whose creatures were drawn out of the box gets a second set.
+    fn tick_camps(&mut self) {
+        let now = self.time;
+        for k in 0..self.inner.camps.len() {
+            if now < self.inner.camps[k].next {
+                continue;
+            }
+            self.inner.camps[k].next = ((now / CAMP_PERIOD).floor() + 1.) * CAMP_PERIOD;
+            if self.camp_box_taken(k) {
+                self.inner.camps[k].blocked += 1;
+                continue;
+            }
+            let earlier = self.camp_members(k).next().is_some();
+            let (pos, kind) = (self.inner.camps[k].pos, self.inner.camps[k].kind);
+            let units = CAMP_UNITS[kind];
+            for (n, &c) in units.iter().enumerate() {
+                let off = Self::camp_spot(n, units.len());
+                let spot = nav::grid().nearest_open(pos + off);
+                let i = self.push(NEUTRAL, Kind::Neutral(c), spot);
+                let st = &NEUTRALS[c];
+                let u = &mut self.units[i];
+                u.max_hp = st.hp;
+                u.hp = st.hp;
+                u.damage = st.damage;
+                u.range = st.range;
+                u.facing = off.try_normalize().unwrap_or(vec2(0., 1.));
+                let e = &mut self.inner.ex[i];
+                e.camp = Some(k);
+                e.home = spot;
+                e.skill_cd = 2. + n as f32;
+                e.atk_cd = n as f32 * 0.15;
+            }
+            let c = &mut self.inner.camps[k];
+            c.spawned += 1;
+            if earlier {
+                c.stacked += 1;
+            }
+        }
+    }
+
+    /// Tharvok in his pit, as strong as the clock makes him.
+    fn spawn_boss(&mut self) {
+        let i = self.push(NEUTRAL, Kind::Boss, BOSS_PIT);
+        let m = self.time / 60.;
+        let u = &mut self.units[i];
+        u.max_hp = BOSS_HP.0 + BOSS_HP.1 * m;
+        u.hp = u.max_hp;
+        u.damage = BOSS_DAMAGE.0 + BOSS_DAMAGE.1 * m;
+        u.range = 120.;
+        u.level = 1 + (m / 5.) as usize;
+        // facing up river, toward mid
+        u.facing = vec2(-1., -1.).normalize();
+        let e = &mut self.inner.ex[i];
+        e.home = BOSS_PIT;
+        e.skill_cd = BOSS_WAVE.0 * 0.5;
+        let tag = self.tag(i);
+        self.inner.boss.unit = Some(tag);
+    }
+
+    /// Grow Tharvok with the clock; raise him again when his time comes.
+    fn tick_boss(&mut self) {
+        let m = self.time / 60.;
+        if let Some(i) = self.boss_unit() {
+            let hp = BOSS_HP.0 + BOSS_HP.1 * m;
+            let u = &mut self.units[i];
+            if hp > u.max_hp {
+                u.hp += hp - u.max_hp;
+                u.max_hp = hp;
+            }
+            u.damage = BOSS_DAMAGE.0 + BOSS_DAMAGE.1 * m;
+            u.level = 1 + (m / 5.) as usize;
+        } else if self.inner.boss.unit.is_none() && self.time >= self.inner.boss.next {
+            self.spawn_boss();
+        }
+    }
+
+    /// What each team's eyes tell it about the jungle (called with the fog update).
+    fn learn_jungle(&mut self) {
+        let now = self.time;
+        let up = self.boss_unit().is_some();
+        for t in 0..2 {
+            if self.inner.sight.sees(t, BOSS_PIT) {
+                self.inner.boss.known[t] = (up, now);
+            }
+        }
+        for k in 0..self.inner.camps.len() {
+            let c = self.inner.camps[k].pos;
+            for t in 0..2 {
+                if self.inner.sight.sees(t, c) {
+                    let n = self.camp_members(k).count();
+                    self.inner.camps[k].seen[t] = (n, now);
+                }
+            }
+        }
+    }
+
+    /// Camp `k` likely holds creatures, as far as `team` knows: seen with some since
+    /// its last spawn check, or not looked at since (camps fill on a known clock).
+    pub fn camp_up(&self, team: usize, k: usize) -> bool {
+        let c = &self.inner.camps[k];
+        if self.time < CAMP_FIRST {
+            return false;
+        }
+        let last = (c.next - CAMP_PERIOD).max(CAMP_FIRST);
+        let (n, at) = c.seen[team.min(1)];
+        at < last || n > 0
+    }
+
+    /// `src` struck neutral `j`: it, and its camp-mates near, turn on the striker.
+    /// A creature walking home turns back only when struck near its camp.
+    fn provoke(&mut self, j: usize, src: usize) {
+        // towers' shots hurt but don't draw the jungle onto the tower
+        if self.units[src].team == NEUTRAL || !self.alive(src) || is_struct(self.units[src].kind) {
+            return;
+        }
+        let now = self.time;
+        let tag = self.tag(src);
+        let camp = self.inner.ex[j].camp;
+        let pos = self.units[j].pos;
+        let group: Vec<usize> = if camp.is_some() {
+            self.camp_members(camp.unwrap())
+                .filter(|&m| self.units[m].pos.distance(pos) < 800.)
+                .collect()
+        } else {
+            vec![j]
+        };
+        for m in group {
+            let far = self.units[m].pos.distance(self.inner.ex[m].home) > 500.;
+            let e = &mut self.inner.ex[m];
+            if e.reset && far {
+                continue;
+            }
+            e.reset = false;
+            e.hurt_at = now;
+            match e.threats.iter_mut().find(|t| t.0 == tag) {
+                Some(t) => t.1 = now,
+                None => {
+                    e.threats.push((tag, now));
+                    if e.threats.len() > 8 {
+                        e.threats.remove(0);
+                    }
+                }
+            }
+            if e.target.is_none() {
+                e.target = Some(tag);
+                e.retarget = 0.;
+                e.engaged_at = now;
+            }
+        }
+    }
+
+    /// Neutral `i` may go on fighting `t`: alive, an enemy, not invisible, not a
+    /// building (the jungle never fights towers).
+    fn neutral_can_hit(&self, i: usize, t: (usize, usize)) -> bool {
+        let _ = i;
+        self.valid(t)
+            && self.targetable(t.0, NEUTRAL)
+            && !self.hidden(t.0, NEUTRAL)
+            && !is_struct(self.units[t.0].kind)
+    }
+
+    /// Who neutral `i` fights: its target while that keeps striking it; else the
+    /// nearest attacker in reach that struck in the last moments (so a pulled camp
+    /// turns on the creeps that hit it once the puller stops); else its target
+    /// while in reach; else the nearest recent attacker; else its target while the
+    /// chase lasts. Tharvok only takes attackers he can reach from his pit.
+    fn neutral_target(&self, i: usize) -> Option<(usize, usize)> {
+        let now = self.time;
+        let pos = self.units[i].pos;
+        let e = &self.inner.ex[i];
+        let boss = self.units[i].kind == Kind::Boss;
+        let reachable = |t: (usize, usize)| {
+            !boss
+                || self.units[t.0].pos.distance(e.home)
+                    <= BOSS_LEASH + self.attack_reach(i, t.0) + 20.
+        };
+        let ok = |t: (usize, usize)| self.neutral_can_hit(i, t) && reachable(t);
+        let fresh = |t: &((usize, usize), f32)| now - t.1 < 2.5 && ok(t.0);
+        let dist = |t: (usize, usize)| self.units[t.0].pos.distance(pos);
+        let in_reach = |t: (usize, usize)| dist(t) <= self.attack_reach(i, t.0) + 10.;
+        let cur = e.target.filter(|&t| ok(t));
+        if let Some(c) = cur {
+            if e.threats.iter().any(|t| t.0 == c && fresh(t)) {
+                return Some(c);
+            }
+        }
+        let near = |f: &dyn Fn(&((usize, usize), f32)) -> bool| {
+            e.threats
+                .iter()
+                .filter(|t| f(t))
+                .min_by(|a, b| dist(a.0).total_cmp(&dist(b.0)))
+                .map(|t| t.0)
+        };
+        near(&|t: &((usize, usize), f32)| fresh(t) && in_reach(t.0))
+            .or(cur.filter(|&c| in_reach(c)))
+            .or_else(|| near(&fresh))
+            .or(cur)
+            .or_else(|| near(&|t: &((usize, usize), f32)| ok(t.0)))
+    }
+
+    /// Send neutral `i` home: it ignores blows far from its camp and heals on the way.
+    fn start_reset(&mut self, i: usize) {
+        self.interrupt(i);
+        let e = &mut self.inner.ex[i];
+        e.reset = true;
+        e.target = None;
+        e.threats.clear();
+    }
+
+    /// A jungle creature or the boss: stand at home until struck, then fight back,
+    /// chase, and leash home with health regen when drawn too far or left unhurt.
+    fn act_neutral(&mut self, i: usize, dt: f32) {
+        let now = self.time;
+        let boss = self.units[i].kind == Kind::Boss;
+        let home = self.inner.ex[i].home;
+        let pos = self.units[i].pos;
+        let e = &mut self.inner.ex[i];
+        e.skill_cd = (e.skill_cd - dt).max(0.);
+        let calm = now - e.hurt_at;
+        let regen = |g: &mut Game| {
+            let u = &mut g.units[i];
+            u.hp = (u.hp + u.max_hp * NEUTRAL_REGEN * dt).min(u.max_hp);
+        };
+        if self.inner.ex[i].reset {
+            self.interrupt(i);
+            regen(self);
+            if pos.distance(home) < 14. {
+                self.inner.ex[i].reset = false;
+                self.inner.ex[i].plan = Plan::default();
+                if boss {
+                    self.units[i].facing = vec2(-1., -1.).normalize();
+                }
+            } else {
+                self.move_to(i, home, dt);
+            }
+            return;
+        }
+        self.inner.ex[i].threats.retain(|t| now - t.1 < 8.);
+        if self.inner.ex[i].retarget <= 0. {
+            self.inner.ex[i].retarget = 0.3;
+            let t = self.neutral_target(i);
+            if t != self.inner.ex[i].target {
+                self.interrupt(i);
+            }
+            self.inner.ex[i].target = t;
+        }
+        let Some(t) = self.inner.ex[i].target.filter(|&t| self.neutral_can_hit(i, t)) else {
+            self.inner.ex[i].target = None;
+            self.interrupt(i);
+            if pos.distance(home) > 40. {
+                self.start_reset(i);
+            } else if calm > NEUTRAL_CALM {
+                regen(self);
+            }
+            return;
+        };
+        let d = pos.distance(self.units[t.0].pos);
+        if d <= self.attack_reach(i, t.0) + 10. {
+            self.inner.ex[i].engaged_at = now;
+        }
+        let idle = now - self.inner.ex[i].engaged_at;
+        let far = pos.distance(home) > if boss { BOSS_LEASH + 60. } else { NEUTRAL_LEASH };
+        // leash: drawn too far from home, or chasing unhurt (the boss: nobody in
+        // reach) too long
+        if far || (!boss && calm > NEUTRAL_CALM && idle > 0.5) || (boss && idle > BOSS_CALM) {
+            self.start_reset(i);
+            return;
+        }
+        self.neutral_skill(i, t.0);
+        if !self.alive(i) || self.winner.is_some() {
+            return;
+        }
+        if boss {
+            // stay in the pit: step toward the target only as far as the leash
+            if !self.attack(i, t.0) {
+                let tp = self.units[t.0].pos;
+                let goal = home + (tp - home).clamp_length_max(BOSS_LEASH);
+                if pos.distance(goal) > 8. {
+                    self.move_to(i, goal, dt);
+                }
+            }
+        } else {
+            self.engage(i, t.0, dt);
+        }
+    }
+
+    /// Enemies of the jungle (heroes, creeps, summons) within `r` of `c`.
+    fn jungle_victims(&self, c: Vec2, r: f32) -> Vec<usize> {
+        self.aoe_targets(NEUTRAL, c, r)
+            .into_iter()
+            .filter(|&j| !is_struct(self.units[j].kind))
+            .collect()
+    }
+
+    /// Creature skills, used while fighting `t`: the Stone Warden's slam, the
+    /// Hollow Shaman's mend, Tharvok's shockwave.
+    fn neutral_skill(&mut self, i: usize, t: usize) {
+        if self.inner.ex[i].skill_cd > 0. {
+            return;
+        }
+        let pos = self.units[i].pos;
+        match self.units[i].kind {
+            Kind::Neutral(WARDEN) => {
+                let (cd, r, dmg, stun) = WARDEN_SLAM;
+                if self.units[t].pos.distance(pos) > r + radius(self.units[t].kind) {
+                    return;
+                }
+                self.inner.ex[i].skill_cd = cd;
+                self.fx(pos, pos, r, NEUTRAL, 0.5, 18);
+                self.cue(pos, Cue::NeutralSkill { src: i, skill: 0 });
+                for j in self.jungle_victims(pos, r) {
+                    self.damage(i, j, dmg, true);
+                    self.stun(j, stun);
+                }
+            }
+            Kind::Neutral(SHAMAN) => {
+                let (cd, frac) = SHAMAN_MEND;
+                let camp = self.inner.ex[i].camp;
+                let hurt = (FIRST_MINION..self.units.len())
+                    .filter(|&m| {
+                        let u = &self.units[m];
+                        u.hp > 0.
+                            && is_neutral(u.kind)
+                            && self.inner.ex[m].camp == camp
+                            && u.pos.distance(pos) < 500.
+                            && u.hp < 0.7 * u.max_hp
+                    })
+                    .min_by(|&a, &b| {
+                        let f = |m: usize| self.units[m].hp / self.units[m].max_hp;
+                        f(a).total_cmp(&f(b))
+                    });
+                if let Some(m) = hurt {
+                    self.inner.ex[i].skill_cd = cd;
+                    let amount = frac * self.units[m].max_hp;
+                    self.heal(m, amount);
+                    let mp = self.units[m].pos;
+                    self.fx(pos, mp, 30., NEUTRAL, 0.6, 5);
+                    self.cue(mp, Cue::NeutralSkill { src: i, skill: 1 });
+                }
+            }
+            Kind::Boss => {
+                let (cd, r, base, per, slow, st) = BOSS_WAVE;
+                let hit = self.jungle_victims(pos, r);
+                if hit.is_empty() {
+                    return;
+                }
+                self.inner.ex[i].skill_cd = cd;
+                let dmg = base + per * self.time / 60.;
+                self.fx(pos, pos, r, NEUTRAL, 0.7, 18);
+                self.cue(pos, Cue::NeutralSkill { src: i, skill: 2 });
+                for j in hit {
+                    self.damage(i, j, dmg, true);
+                    self.slow(j, st, slow);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A basic attack of a creature landed: Elder Drake fire splashes and slows,
+    /// Tharvok's slam may bash.
+    fn neutral_hit(&mut self, src: usize, tgt: usize, dmg: f32) {
+        match self.units[src].kind {
+            Kind::Neutral(DRAKE) => {
+                let (r, frac, slow, t) = DRAKE_SPLASH;
+                let at = self.units[tgt].pos;
+                self.fx(at, at, r, NEUTRAL, 0.35, 10);
+                for j in self.jungle_victims(at, r) {
+                    if j != tgt {
+                        self.damage(src, j, dmg * frac, false);
+                    }
+                    self.slow(j, t, slow);
+                }
+            }
+            Kind::Boss => {
+                let (chance, stun, bonus) = BOSS_BASH;
+                if self.alive(tgt) && self.rand() < chance {
+                    let at = self.units[tgt].pos;
+                    self.fx(at, at, 40., NEUTRAL, 0.6, 7);
+                    self.cue(at, Cue::NeutralSkill { src, skill: 3 });
+                    self.damage(src, tgt, bonus, false);
+                    self.stun(tgt, stun);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A jungle creature or the boss fell to `killer`.
+    fn neutral_death(&mut self, v: usize, killer: usize) {
+        let vp = self.units[v].pos;
+        // summons fight for their owner: the bounty goes to the hero
+        let hero = if killer < 10 {
+            Some(killer)
+        } else {
+            self.inner.ex[killer].owner
+        };
+        let team = hero.map_or(self.units[killer].team, |h| self.units[h].team);
+        let e = &mut self.inner.ex[v];
+        e.target = None;
+        e.threats.clear();
+        match self.units[v].kind {
+            Kind::Boss => self.boss_death(v, killer, hero, team),
+            Kind::Neutral(n) => {
+                let st = NEUTRALS[n % NEUTRALS.len()];
+                if let Some(c) = self.inner.ex[v].camp {
+                    match hero {
+                        Some(_) if team < 2 => self.inner.camps[c].farmed[team] += 1,
+                        _ => self.inner.camps[c].other += 1,
+                    }
+                }
+                if let Some(h) = hero.filter(|_| team < 2) {
+                    self.bounty(h, st.gold);
+                    self.units[h].cs += 1;
+                    self.inner.jungle_cs[h] += 1;
+                }
+                // a creature lane creeps or a tower killed still teaches the
+                // heroes near (pulls feed the puller)
+                if team < 2 {
+                    self.share_xp(team, vp, 1000., st.xp);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Tharvok fell: bounty and experience to the killing team, the kill on the
+    /// news, the Tide Ember (and from the second kill a Deep Pearl) on the ground,
+    /// and his return set 8 to 11 minutes off.
+    fn boss_death(&mut self, v: usize, killer: usize, hero: Option<usize>, team: usize) {
+        let vp = self.units[v].pos;
+        let now = self.time;
+        let wait = BOSS_RESPAWN.0 + (BOSS_RESPAWN.1 - BOSS_RESPAWN.0) * self.rand();
+        let b = &mut self.inner.boss;
+        b.unit = None;
+        b.next = now + wait;
+        b.slain.push((now, team));
+        b.known = [(false, now); 2];
+        let kills = b.slain.len();
+        if team < 2 {
+            for j in 0..10 {
+                if self.units[j].team == team {
+                    let last = if Some(j) == hero { BOSS_BOUNTY.1 } else { 0 };
+                    self.bounty(j, BOSS_BOUNTY.0 + last);
+                }
+            }
+            self.share_xp(team, vp, 1400., BOSS_BOUNTY.2);
+        }
+        let grid = nav::grid();
+        self.drop_item(TIDE_EMBER, grid.nearest_open(vp + vec2(-30., -20.)), now + EMBER_LIFE);
+        if kills >= 2 {
+            self.drop_item(DEEP_PEARL, grid.nearest_open(vp + vec2(35., 25.)), now + 2. * EMBER_LIFE);
+        }
+        self.fx(vp, vp, 260., NEUTRAL, 1.2, 18);
+        self.cue(
+            vp,
+            Cue::BossSlain {
+                team,
+                killer: hero.unwrap_or(killer),
+            },
+        );
+        let line = match team {
+            0 | 1 => format!("{} slew {BOSS_NAME}", ["Dawn", "Dusk"][team]),
+            _ => format!("{BOSS_NAME} fell"),
+        };
+        self.log(line);
+    }
+
+    fn drop_item(&mut self, item: usize, pos: Vec2, fade: f32) {
+        let id = self.inner.drop_seq;
+        self.inner.drop_seq += 1;
+        self.inner.drops.push(Drop { id, item, pos, fade });
+    }
+
+    /// Hero `v` fell holding the Tide Ember: no death, no bounty, no streak lost;
+    /// it rises where it fell in `EMBER_REVIVE` seconds.
+    fn ember_save(&mut self, v: usize, killer: usize) {
+        let vp = self.units[v].pos;
+        let vt = self.units[v].team;
+        self.fx(vp, vp, 90., vt, 1.0, 11);
+        let spot = nav::grid().nearest_open(vp);
+        let e = &mut self.inner.ex[v];
+        e.ember = 0.;
+        e.ember_spot = Some(spot);
+        e.order = Order::Idle;
+        e.target = None;
+        e.retreat = false;
+        e.swing = None;
+        e.pearl_t = 0.;
+        e.dmg_by = [0.; 10];
+        e.assist_by = [0.; 10];
+        self.clear_status(v);
+        self.units[v].respawn = EMBER_REVIVE;
+        self.inner.relics[2] += 1;
+        self.cue(vp, Cue::EmberSave { unit: v, killer });
+        let name = HEROES[self.hero_kind(v).unwrap_or(0)];
+        self.log(format!("{name} ({}) burned the Tide Ember", ["Dawn", "Dusk"][vt.min(1)]));
+    }
+
+    /// Hero `i` takes ground item `id` if it stands in reach (one Ember at a time).
+    pub(crate) fn pick_up(&mut self, i: usize, id: usize) -> bool {
+        let Some(k) = self.inner.drops.iter().position(|d| d.id == id) else {
+            return false;
+        };
+        let d = self.inner.drops[k];
+        if i >= 10 || !self.alive(i) || self.units[i].pos.distance(d.pos) > PICKUP_RANGE {
+            return false;
+        }
+        if d.item == TIDE_EMBER && self.inner.ex[i].ember > 0. {
+            return false;
+        }
+        self.inner.drops.remove(k);
+        match d.item {
+            TIDE_EMBER => {
+                self.inner.ex[i].ember = d.fade;
+                self.inner.relics[0] += 1;
+                if matches!(self.hero_kind(i), Some(0 | 4 | 5 | 7 | 9)) {
+                    self.inner.relics[1] += 1;
+                }
+            }
+            _ => self.inner.ex[i].pearls += 1,
+        }
+        let at = self.units[i].pos;
+        self.cue(at, Cue::Pickup { unit: i, item: d.item });
+        if d.item == TIDE_EMBER {
+            let name = HEROES[self.hero_kind(i).unwrap_or(0)];
+            let side = ["Dawn", "Dusk"][self.units[i].team.min(1)];
+            self.log(format!("{name} ({side}) took the Tide Ember"));
+        }
+        true
+    }
+
+    /// Player: use a Deep Pearl (heals to full over `PEARL_TIME`; damage breaks it).
+    pub fn use_pearl(&mut self) -> bool {
+        self.use_pearl_by(0)
+    }
+
+    /// Hero `i` holds a Pearl and may use it now (alive, not stunned, not already healing).
+    pub fn pearl_ready(&self, i: usize) -> bool {
+        i < 10
+            && self.alive(i)
+            && self.winner.is_none()
+            && self.inner.ex[i].pearls > 0
+            && self.inner.ex[i].pearl_t <= 0.
+            && self.inner.ex[i].stun <= 0.
+    }
+
+    pub(crate) fn use_pearl_by(&mut self, i: usize) -> bool {
+        if !self.pearl_ready(i) {
+            return false;
+        }
+        self.inner.relics[3] += 1;
+        let e = &mut self.inner.ex[i];
+        e.pearls -= 1;
+        e.pearl_t = PEARL_TIME;
+        let (at, team) = (self.units[i].pos, self.units[i].team);
+        self.fx(at, at, 60., team, PEARL_TIME, 11);
+        self.cue(at, Cue::PearlUse { unit: i });
+        true
+    }
+
+    /// Ground items fade; held Embers fade; Pearls heal.
+    fn tick_relics(&mut self, dt: f32) {
+        let now = self.time;
+        self.inner.drops.retain(|d| d.fade > now);
+        for i in 0..10 {
+            let alive = self.units[i].hp > 0.;
+            let e = &mut self.inner.ex[i];
+            if e.ember > 0. && now >= e.ember {
+                e.ember = 0.;
+                let at = self.units[i].pos;
+                self.cue(at, Cue::EmberFade { unit: i });
+                continue;
+            }
+            let e = &mut self.inner.ex[i];
+            if e.pearl_t > 0. && alive {
+                let step = dt.min(e.pearl_t);
+                e.pearl_t -= dt;
+                let u = &mut self.units[i];
+                u.hp = (u.hp + u.max_hp * step / PEARL_TIME).min(u.max_hp);
+                u.mana = (u.mana + u.max_mana * step / PEARL_TIME).min(u.max_mana);
+            } else if !alive {
+                e.pearl_t = 0.;
+            }
         }
     }
 
@@ -5054,8 +6339,22 @@ mod tests {
         (g, cues)
     }
 
-    fn run(hero: usize, seed: u64, limit: f32) -> Game {
-        run_counting(hero, seed, limit).0
+    /// `run`, also returning how many active items each hero held at 8:00.
+    fn run_sampled(hero: usize, seed: u64, limit: f32) -> (Game, [usize; 10]) {
+        let mut g = Game::with_seed(hero, seed);
+        g.inner.autopilot = true;
+        let mut at8 = [0; 10];
+        let mut sampled = false;
+        while g.winner.is_none() && g.time < limit {
+            g.step(0.1);
+            if !sampled && g.time >= 480. {
+                sampled = true;
+                for (i, n) in at8.iter_mut().enumerate() {
+                    *n = ACTIVE_ITEMS.iter().map(|&k| g.units[i].items[k]).sum();
+                }
+            }
+        }
+        (g, at8)
     }
 
     fn summary(g: &Game) -> String {
@@ -5173,19 +6472,40 @@ mod tests {
         actives_held: usize,
         /// Active items held at the end, per hero and item.
         active_by_hero: [[usize; 3]; 10],
+        /// The jungle: creatures last-hit by heroes and by others (creeps, towers),
+        /// stacks, bot pulls and stacks, per-hero jungle last hits, matches where a
+        /// hero farmed the jungle; Tharvok's kills (sim time) per match; Embers
+        /// taken / by a core / burned, Pearls drunk.
+        jungle_hero: usize,
+        jungle_other: usize,
+        stacked: usize,
+        bot_pulls: usize,
+        bot_stacks: usize,
+        jungle_by_hero: [usize; 10],
+        boss_kills: Vec<Vec<f32>>,
+        relics: [usize; 4],
+        /// Heroes holding 0, 1, 2 or 3 active items at 8:00 and at the end.
+        actives_at8: [usize; 4],
+        actives_end: [usize; 4],
+        /// Hero disables landed (and of them washable roots and silences), deaths,
+        /// and deaths within `CC_DEATH_WINDOW` of a disable.
+        disables: usize,
+        washable: usize,
+        hero_deaths: usize,
+        cc_deaths: usize,
     }
 
     /// Play `n` matches (player hero `k % 10`) on all cores.
     fn roster(n: usize, salt: u64) -> Roster {
         let threads = std::thread::available_parallelism().map_or(4, |c| c.get());
-        let games: Vec<Game> = std::thread::scope(|s| {
+        let games: Vec<(Game, [usize; 10])> = std::thread::scope(|s| {
             let jobs: Vec<_> = (0..threads)
                 .map(|t| {
                     s.spawn(move || {
                         (t..n)
                             .step_by(threads)
                             .map(|k| {
-                                let g = run(k % 10, k as u64 * 7919 + salt, MATCH_LIMIT);
+                                let (g, at8) = run_sampled(k % 10, k as u64 * 7919 + salt, MATCH_LIMIT);
                                 if g.winner.is_none() {
                                     println!(
                                         "undecided: hero {} seed {}",
@@ -5193,7 +6513,7 @@ mod tests {
                                         k as u64 * 7919 + salt
                                     );
                                 }
-                                g
+                                (g, at8)
                             })
                             .collect::<Vec<_>>()
                     })
@@ -5202,7 +6522,17 @@ mod tests {
             jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
         });
         let mut r = Roster::default();
-        for g in &games {
+        for (g, at8) in &games {
+            for i in 0..10 {
+                let e = &g.inner.ex[i];
+                r.actives_at8[at8[i].min(3)] += 1;
+                let end: usize = ACTIVE_ITEMS.iter().map(|&k| g.units[i].items[k]).sum();
+                r.actives_end[end.min(3)] += 1;
+                r.disables += e.disables as usize;
+                r.washable += e.washable as usize;
+                r.hero_deaths += g.units[i].deaths;
+                r.cc_deaths += e.cc_deaths as usize;
+            }
             r.games += 1;
             r.lengths.push(g.time);
             let sh = &g.inner.shrine;
@@ -5229,6 +6559,22 @@ mod tests {
                         .sum::<usize>()
                 })
                 .sum::<usize>();
+            for c in &g.inner.camps {
+                r.jungle_hero += c.farmed[0] + c.farmed[1];
+                r.jungle_other += c.other;
+                r.stacked += c.stacked;
+            }
+            for t in 0..2 {
+                r.bot_pulls += g.inner.pulls[t].0;
+                r.bot_stacks += g.inner.pulls[t].1;
+            }
+            for i in 0..10 {
+                r.jungle_by_hero[g.hero_of(i).unwrap()] += g.inner.jungle_cs[i];
+            }
+            r.boss_kills.push(g.inner.boss.slain.iter().map(|k| k.0).collect());
+            for k in 0..4 {
+                r.relics[k] += g.inner.relics[k];
+            }
             if let Some(w) = g.winner {
                 r.decided += 1;
                 r.side_wins[w] += 1;
@@ -5281,14 +6627,50 @@ mod tests {
             r.item_uses[1] as f32 / n,
             r.item_uses[2] as f32 / n,
         );
+        let kills: Vec<f32> = r.boss_kills.iter().flatten().copied().collect();
+        let firsts: Vec<f32> = r.boss_kills.iter().filter_map(|k| k.first().copied()).collect();
+        let mut fs = firsts.clone();
+        fs.sort_by(|a, b| a.total_cmp(b));
+        let mm = |t: f32| format!("{}:{:02}", (t / 60.) as i32, (t % 60.) as i32);
         println!(
-            "| Hero | Win % | Damage / match | Kills / match | Deaths / match | Casts / match | Charm / Shard / Lantern held % |"
+            "Jungle: {:.1} creatures last-hit by heroes / match, {:.1} by creeps and towers; {:.2} stacks / match; bot pulls {:.2} / stacks {:.2} per match",
+            r.jungle_hero as f32 / n,
+            r.jungle_other as f32 / n,
+            r.stacked as f32 / n,
+            r.bot_pulls as f32 / n,
+            r.bot_stacks as f32 / n,
         );
-        println!("| --- | --- | --- | --- | --- | --- | --- |");
+        println!(
+            "Heroes by 0/1/2/3 actives held: at 8:00 {:?}, at the end {:?}; per match: {:.1} hero disables ({:.1} roots and silences), {:.1} hero deaths, {:.1} of them within {:.0} s of a disable",
+            r.actives_at8,
+            r.actives_end,
+            r.disables as f32 / n,
+            r.washable as f32 / n,
+            r.hero_deaths as f32 / n,
+            r.cc_deaths as f32 / n,
+            CC_DEATH_WINDOW,
+        );
+        println!(
+            "Tharvok: {:.2} kills / match, slain in {:.0}% of matches; first kill p10 {} p50 {} p90 {}; all kills avg {}; Embers taken {:.2} / match ({:.0}% by a core), burned {:.2}; Pearls drunk {:.2}",
+            kills.len() as f32 / n,
+            100. * firsts.len() as f32 / n,
+            fs.get(fs.len() / 10).map_or("-".into(), |&t| mm(t)),
+            fs.get(fs.len() / 2).map_or("-".into(), |&t| mm(t)),
+            fs.get(fs.len() * 9 / 10).map_or("-".into(), |&t| mm(t)),
+            if kills.is_empty() { "-".into() } else { mm(kills.iter().sum::<f32>() / kills.len() as f32) },
+            r.relics[0] as f32 / n,
+            100. * r.relics[1] as f32 / (r.relics[0].max(1)) as f32,
+            r.relics[2] as f32 / n,
+            r.relics[3] as f32 / n,
+        );
+        println!(
+            "| Hero | Win % | Damage / match | Kills / match | Deaths / match | Casts / match | Charm / Shard / Lantern held % | Jungle last hits / match |"
+        );
+        println!("| --- | --- | --- | --- | --- | --- | --- | --- |");
         for h in 0..10 {
             let held = r.active_by_hero[h].map(|c| 100. * c as f32 / n);
             println!(
-                "| {} | {:.1} | {:.0} | {:.1} | {:.1} | {:.0} | {:.0} / {:.0} / {:.0} |",
+                "| {} | {:.1} | {:.0} | {:.1} | {:.1} | {:.0} | {:.0} / {:.0} / {:.0} | {:.1} |",
                 HEROES[h],
                 100. * r.wins[h] as f32 / n,
                 r.dealt[h] / n,
@@ -5298,6 +6680,7 @@ mod tests {
                 held[0],
                 held[1],
                 held[2],
+                r.jungle_by_hero[h] as f32 / n,
             );
         }
     }
@@ -5880,6 +7263,69 @@ mod tests {
         assert!(m == 0 && h > 100, "flat: {m} misses of {}", m + h);
         let (m, h) = swing_tally(top, foot, 20.);
         assert!(m == 0 && h > 100, "downhill: {m} misses of {}", m + h);
+    }
+
+    /// Tharvok's pit is low ground: from its rim heroes see him and strike down at him
+    /// without a miss, while his blows up at the rim miss about one in four; a hero down
+    /// in the pit doesn't see up onto the rim.
+    #[test]
+    fn tharvok_swings_up_out_of_his_pit_and_is_seen_from_its_rim() {
+        let mut g = quiet(0);
+        let b = g.boss_unit().expect("Tharvok stands from the start");
+        assert_eq!(g.tier(b), crate::layout::LOW);
+        let grid = nav::grid();
+        // a point on the rim off the pit's gentle ways in, open, on mid ground
+        let rim = (0..64)
+            .map(|k| BOSS_PIT + Vec2::from_angle(k as f32 / 64. * std::f32::consts::TAU) * (crate::layout::tiers::PIT_R + 40.))
+            .find(|&p| {
+                grid.walkable(p)
+                    && crate::layout::tier_at(p) == crate::layout::MID
+                    && crate::layout::tiers::river_soft(p) == 0.
+                    && crate::layout::river_dist(p) > 250.
+            })
+            .expect("no rim spot");
+        for i in 1..10 {
+            g.inner.ex[i].ai_t = f32::INFINITY;
+            g.units[i].pos = fountain(g.units[i].team);
+        }
+        g.units[0].pos = rim;
+        g.units[0].hp = 1e9;
+        g.units[0].max_hp = 1e9;
+        g.units[b].hp = 1e9;
+        g.units[b].max_hp = 1e9;
+        g.update_sight();
+        assert!(!g.hidden(b, 0), "Tharvok unseen from the rim");
+        assert!(g.hidden(b, 1), "Dusk sees the pit from its fountain");
+        g.inner.ex[0].order = Order::Attack(b, g.units[b].id);
+        let (mut his, mut mine) = ((0, 0), (0, 0));
+        let mut seen = g.inner.cue_seq;
+        for _ in 0..(150. * 30.) as usize {
+            g.units[0].pos = rim;
+            g.step(1. / 30.);
+            for c in g.cues_since(seen) {
+                match c.cue {
+                    Cue::Miss { src, tgt: 0 } if src == b => his.0 += 1,
+                    Cue::AttackHit { src, tgt: 0 } if src == b => his.1 += 1,
+                    Cue::Miss { src: 0, tgt } if tgt == b => mine.0 += 1,
+                    Cue::AttackHit { src: 0, tgt } if tgt == b => mine.1 += 1,
+                    _ => {}
+                }
+            }
+            seen = g.inner.cue_seq;
+        }
+        let rate = his.0 as f32 / (his.0 + his.1).max(1) as f32;
+        println!("Tharvok up at the rim: {} misses of {} blows; the hero down: {:?}", his.0, his.0 + his.1, mine);
+        assert!(his.0 + his.1 >= 60, "Tharvok swung {} times", his.0 + his.1);
+        assert!((0.12..=0.4).contains(&rate), "Tharvok's uphill miss rate {:.1}%", rate * 100.);
+        assert!(mine.0 == 0 && mine.1 > 60, "the hero's blows down: {mine:?}");
+        // down in the pit a hero sees the pit but not up onto the rim
+        let foe = 5;
+        g.units[foe].pos = rim;
+        g.units[0].pos = grid.nearest_open(BOSS_PIT + (BOSS_PIT - rim).normalize() * 150.);
+        assert_eq!(g.tier(0), crate::layout::LOW);
+        g.update_sight();
+        assert!(!g.hidden(b, 0));
+        assert!(g.hidden(foe, 0), "seen up on the rim from the pit");
     }
 
     // ------------------------------------------------------------ the Watchlight
@@ -6699,6 +8145,55 @@ mod tests {
         assert!(!g.buyback());
     }
 
+    /// P1-9: a bot that keeps being held buys its Charm at once, even mid-opening; a
+    /// second active comes only for a pressing need and only ahead of an upgrade it
+    /// can't afford yet; there is never a third.
+    #[test]
+    fn bots_cleanse_early_and_take_a_second_active_only_when_it_pays() {
+        let g0 = Game::with_seed(0, 3);
+        let bot = (1..10)
+            .find(|&i| g0.bot_active_pick(i).is_none() && !matches!(g0.hero_of(i), Some(2 | 6 | 3 | 4 | 7)))
+            .expect("a bot with no active item planned");
+        let setup = |washable: u32, cc_deaths: u32, gold: usize, step: usize| {
+            let mut g = Game::with_seed(0, 3);
+            let h = g.hero_of(bot).unwrap();
+            g.units[bot].pos = fountain(g.units[bot].team);
+            g.units[bot].gold = gold;
+            let e = &mut g.inner.ex[bot];
+            (e.washable, e.disables, e.cc_deaths) = (washable, washable, cc_deaths);
+            e.shop_step = step.min(PLAN[h].len());
+            g
+        };
+        // held twice: not yet; three times: the Charm before the second opening item
+        let mut g = setup(2, 0, 800, 1);
+        assert_eq!(g.bot_active_pick(bot), None);
+        let mut g3 = setup(3, 0, 800, 1);
+        g3.bot_shop(bot);
+        assert_eq!(g3.units[bot].items[CLEARWATER], 1, "no early Charm: {:?}", g3.units[bot].items);
+        g.bot_shop(bot);
+        assert_eq!(g.units[bot].items[CLEARWATER], 0);
+        // the Charm held, disables still killing it: the Shard, ahead of an upgrade it
+        // can't afford yet
+        let mut g = setup(3, 3, 900, 99);
+        g.units[bot].items[CLEARWATER] = 1;
+        assert_eq!(g.bot_active_pick(bot), Some(WAYGLASS));
+        g.bot_shop(bot);
+        assert_eq!(g.units[bot].items[WAYGLASS], 1, "no second active: {:?}", g.units[bot].items);
+        // ...but not when the upgrade is affordable now
+        let mut g = setup(3, 3, 5000, 99);
+        g.units[bot].items[CLEARWATER] = 1;
+        assert_eq!(g.bot_active_pick(bot), None, "a second active over an affordable upgrade");
+        // no pressing need: no second active, however rich
+        let mut g = setup(0, 0, 900, 99);
+        g.units[bot].items[CLEARWATER] = 1;
+        assert_eq!(g.bot_active_pick(bot), None);
+        // never a third
+        let mut g = setup(9, 9, 5000, 99);
+        g.units[bot].items[CLEARWATER] = 1;
+        g.units[bot].items[WAYGLASS] = 1;
+        assert_eq!(g.bot_active_pick(bot), None);
+    }
+
     #[test]
     fn bots_upgrade_sell_and_buy_back() {
         // a bot whose opening plan is done combines its items into upgrades
@@ -7440,6 +8935,65 @@ mod tests {
         assert_eq!(g.inner.ex[e].mark, 0.);
     }
 
+    /// The counterplay readout: the pin count rises in step with the heavy ground's own
+    /// count while the enemy stands in it (0 outside, 0 once pinned); the bind shows
+    /// its time, steps and the binder while she is in sight, and a hidden binder is
+    /// never named (nor how far she is).
+    #[test]
+    fn counterplay_reads_the_pin_and_the_bind_and_hides_a_hidden_binder() {
+        let (mut g, e) = lab(3);
+        let foe_team = g.units[0].team;
+        let c = g.units[e].pos;
+        let x = &mut g.inner.ex[e];
+        (x.stun, x.root, x.silence) = (0., 1e6, 1e6);
+        g.units[e].max_hp = 5000.;
+        g.units[e].hp = 5000.;
+        g.update_sight();
+        assert_eq!(g.counterplay(e, foe_team).unwrap().pin, 0.);
+        assert!(cast_now!(g, 3, c));
+        let mut last = 0.;
+        let mut rose = 0;
+        for _ in 0..90 {
+            g.step(1. / 30.);
+            if g.inner.ex[e].stun > 0. {
+                break;
+            }
+            let pin = g.counterplay(e, foe_team).unwrap().pin;
+            assert!(pin + 1e-4 >= last, "the pin count fell from {last} to {pin}");
+            assert!(pin <= PIN_TIME);
+            assert!((pin - g.inner.ex[e].weight).abs() <= 0.5 + 0.06, "readout {pin}, sim {}", g.inner.ex[e].weight);
+            rose += (pin > last) as usize;
+            last = pin;
+        }
+        assert!(g.inner.ex[e].stun > 0. && last > 1.2 && rose > 20, "pinned at {last} after {rose} rises");
+        assert_eq!(g.counterplay(e, foe_team).unwrap().pin, 0., "the meter outlived the pin");
+        // outside the heavy ground: nothing
+        let (mut g, e) = lab(3);
+        g.update_sight();
+        assert!(cast_now!(g, 3, g.units[e].pos + vec2(900., 0.)));
+        steps(&mut g, 0.6);
+        assert_eq!(g.counterplay(e, foe_team).unwrap().pin, 0.);
+
+        // Nightbound, as the bound side sees it
+        let (mut g, e) = lab(4);
+        let bound_team = g.units[e].team;
+        g.units[e].max_hp = 8000.;
+        g.units[e].hp = 8000.;
+        assert!(cast_now!(g, 3, g.units[e].pos));
+        g.update_sight();
+        let seen = g.counterplay(e, bound_team).unwrap();
+        assert!(seen.bind > 3.5 && seen.steps == 3 && seen.binder == Some(0), "{seen:?}");
+        assert!((seen.reach - g.units[0].pos.distance(g.units[e].pos)).abs() < 0.01);
+        // she vanishes: the bound side keeps its timer and steps, and learns nothing of her
+        g.inner.ex[0].invis = 3.;
+        let hid = g.counterplay(e, bound_team).unwrap();
+        assert!(g.hidden(0, bound_team));
+        assert_eq!((hid.binder, hid.reach), (None, 0.), "a hidden binder was named: {hid:?}");
+        assert_eq!((hid.bind, hid.steps), (seen.bind, seen.steps));
+        // and a hero the asking side can't see gives nothing at all
+        assert_eq!(g.counterplay(0, bound_team), None);
+    }
+
     #[test]
     fn granite_skin_blunts_attacks_not_spells() {
         let (mut g, e) = lab(0);
@@ -7804,6 +9358,203 @@ mod tests {
         assert!(g.units[0].pos.distance(p) < 200.);
     }
 
+    /// The critic's seed-7 reproduction: Aethra orders Frost Lance out of range (she
+    /// starts walking toward it), then steps away with the Wayglass Shard. The walk
+    /// and the cast belong to the spot she left: six seconds with no input after the
+    /// step must see no movement back and no Frost Lance spent.
+    #[test]
+    fn wayglass_escape_drops_the_pending_cast_and_walk() {
+        let mut g = Game::with_seed(2, 7);
+        g.inner.next_wave = f32::INFINITY;
+        for i in 1..10 {
+            g.inner.ex[i].ai_t = 1e6;
+        }
+        g.units[0].items[WAYGLASS] = 1;
+        g.recompute(0);
+        g.inner.ex[0].ranks = [1, 0, 4, 0];
+        g.units[0].mana = g.units[0].max_mana;
+        g.units[0].pos = vec2(2200., 2600.);
+        g.hold();
+        assert!(g.cast(0, vec2(3150., 1650.)), "Frost Lance refused");
+        assert!(matches!(g.inner.ex[0].order, Order::Cast { slot: 0, .. }));
+        steps(&mut g, 0.2);
+        assert!(g.use_item(1, vec2(1500., 3300.)), "the Shard refused");
+        let landed = g.units[0].pos;
+        let mana = g.units[0].mana;
+        assert!(landed.distance(vec2(2200., 2600.)) > 300., "the Shard barely moved: {landed:?}");
+        assert!(!matches!(g.inner.ex[0].order, Order::Cast { .. }), "the cast order survived the step");
+        assert_eq!(g.inner.ex[0].target, None);
+        for t in 0..180 {
+            g.step(1. / 30.);
+            assert!(
+                g.units[0].pos.distance(landed) < 0.01,
+                "walked back {:.1} by tick {t}",
+                g.units[0].pos.distance(landed)
+            );
+        }
+        assert_eq!(g.units[0].cd[0], 0., "Frost Lance went off with no input");
+        assert!(g.units[0].mana >= mana, "mana spent with no input");
+        // the next order is obeyed as usual
+        g.order(landed + vec2(200., 0.), false);
+        steps(&mut g, 0.5);
+        assert!(g.units[0].pos.distance(landed) > 50.);
+    }
+
+    /// Every blink and dash used as an escape: a move order and an out-of-range cast
+    /// in progress, an enemy hero standing 400 from the landing spot (an idle hero
+    /// would chase it), then the escape. Six seconds without input: no step back,
+    /// no chase, nothing cast. A bot's order ends too (it holds until it thinks).
+    #[test]
+    fn every_escape_drops_the_old_order_and_never_walks_back() {
+        let dashes: Vec<(usize, usize)> = (0..10)
+            .flat_map(|h| (0..4).map(move |s| (h, s)))
+            .filter(|&(h, s)| crate::kit::ability(h, s).aim == crate::kit::Aim::Dash)
+            .collect();
+        assert_eq!(dashes.len(), 6, "{dashes:?}");
+        for &(h, slot) in &dashes {
+            for pending in ["move", "cast"] {
+                let mut g = Game::with_seed(h, 7);
+                g.inner.next_wave = f32::INFINITY;
+                for i in 1..10 {
+                    g.inner.ex[i].ai_t = 1e6;
+                }
+                let start = vec2(2000., 2800.);
+                g.units[0].pos = start;
+                g.units[0].level = 15;
+                g.recompute(0);
+                g.inner.ex[0].ranks = [4, 4, 4, 3];
+                g.units[0].mana = 10_000.;
+                let other = (0..4)
+                    .find(|&s| s != slot && cast_range(h, s).is_some() && !is_unit_target(h, s));
+                let toward = vec2(3150., 1650.);
+                match (pending, other) {
+                    ("cast", Some(s)) => {
+                        let far = start + (toward - start).normalize() * (cast_range(h, s).unwrap() + 600.);
+                        assert!(g.cast(s, far), "{h} {s} refused");
+                        assert!(matches!(g.inner.ex[0].order, Order::Cast { .. }));
+                    }
+                    _ => g.order(toward, false),
+                }
+                steps(&mut g, 0.2);
+                let away = vec2(1500., 3300.);
+                let reach = crate::kit::ability(h, slot).reach[3];
+                let want = landing(g.units[0].pos, away, reach);
+                // an enemy hero within idle acquire range of the landing spot, off to
+                // the side (clear of the caster's path)
+                let foe = (5..10).find(|&j| g.units[j].team != g.units[0].team).unwrap();
+                let side = (away - g.units[0].pos).normalize().perp();
+                g.units[foe].pos = nav::grid().nearest_open(want + side * 400.);
+                assert!(g.units[foe].pos.distance(want) < IDLE_ACQUIRE);
+                g.inner.ex[foe].stun = 1e6;
+                let cds = g.units[0].cd;
+                assert!(g.cast(slot, away), "{} refused", SPELLS[h][slot].0);
+                steps(&mut g, CAST_POINT[h][slot] + 0.05);
+                let landed = g.units[0].pos;
+                assert!(landed.distance(want) < 0.01, "{}: landed {landed:?}, preview {want:?}", SPELLS[h][slot].0);
+                for t in 0..180 {
+                    g.step(1. / 30.);
+                    assert!(
+                        g.units[0].pos.distance(landed) < 0.01,
+                        "{} after a {pending}: moved {:.1} by tick {t}",
+                        SPELLS[h][slot].0,
+                        g.units[0].pos.distance(landed)
+                    );
+                }
+                for s in (0..4).filter(|&s| s != slot) {
+                    assert_eq!(g.units[0].cd[s], cds[s], "{}: slot {s} went off with no input", SPELLS[h][slot].0);
+                }
+            }
+        }
+        // a bot that steps away holds where it lands until its next think
+        let mut g = quiet(0);
+        let b = 3;
+        g.units[b].items[WAYGLASS] = 1;
+        g.inner.ex[b].stun = 0.;
+        g.inner.ex[b].ai_t = 1e6;
+        g.units[b].pos = vec2(2000., 2800.);
+        g.inner.ex[b].order = Order::Move(vec2(2600., 2200.));
+        assert!(g.use_item_by(b, 1, vec2(1500., 3300.)));
+        assert_eq!(g.inner.ex[b].order, Order::Hold);
+        let landed = g.units[b].pos;
+        steps(&mut g, 1.);
+        assert!(g.units[b].pos.distance(landed) < 0.01);
+    }
+
+    /// Mobility range after terrain: from open ground all over the map (lanes past
+    /// groves, base corners, the rim), every dash at every rank and the Wayglass
+    /// Shard, aimed 900 out in 24 directions, land on open ground, exactly where the
+    /// shared `landing` (the aim preview) says, never past their reach.
+    #[test]
+    fn dashes_and_the_shard_land_in_reach_on_open_ground_as_previewed() {
+        let grid = nav::grid();
+        let mut kinds: Vec<(usize, Option<usize>)> = vec![(0, None)];
+        for h in 0..10 {
+            for s in 0..4 {
+                if crate::kit::ability(h, s).aim == crate::kit::Aim::Dash {
+                    kinds.push((h, Some(s)));
+                }
+            }
+        }
+        let origins: Vec<Vec2> = (0..12)
+            .flat_map(|j| (0..12).map(move |i| vec2(150. + i as f32 * 410., 150. + j as f32 * 410.)))
+            .chain([vec2(2000., 2800.), vec2(120., 2400.), vec2(4680., 2400.), vec2(2400., 4680.)])
+            .map(|p| grid.nearest_open(p))
+            .collect();
+        let (mut n, mut snapped, mut worst) = (0, 0, 0f32);
+        for &(h, slot) in &kinds {
+            let mut g = Game::with_seed(h, 3);
+            g.inner.next_wave = f32::INFINITY;
+            for i in 1..10 {
+                g.inner.ex[i].stun = 1e6;
+                g.units[i].pos = BASES[g.units[i].team];
+            }
+            g.units[0].items[WAYGLASS] = 1;
+            g.recompute(0);
+            // hundreds of dashes hit whatever stands near the origins: keep the
+            // buildings (and so the match) standing throughout
+            for j in 0..g.units.len() {
+                if is_struct(g.units[j].kind) {
+                    g.units[j].hp = 1e9;
+                }
+            }
+            let ranks = if slot.is_some() { 1..=4 } else { 1..=1 };
+            for rank in ranks {
+                if let Some(s) = slot {
+                    g.inner.ex[0].ranks[s] = rank;
+                }
+                let reach = slot.map_or(WAYGLASS_RANGE, |s| crate::kit::ability(h, s).reach[rank - 1]);
+                for &from in &origins {
+                    for k in 0..24 {
+                        let aim = from + Vec2::from_angle(k as f32 * std::f32::consts::TAU / 24.) * 900.;
+                        g.units[0].pos = from;
+                        g.units[0].mana = 10_000.;
+                        g.units[0].cd = [0.; 4];
+                        g.inner.ex[0].item_cd = [0.; 3];
+                        let want = landing(from, aim, reach);
+                        match slot {
+                            Some(s) => assert!(g.fire(0, s, aim, None)),
+                            None => assert!(g.use_item_by(0, 1, aim)),
+                        }
+                        let q = g.units[0].pos;
+                        n += 1;
+                        let what = slot.map_or("Wayglass Shard", |s| SPELLS[h][s].0);
+                        assert!(grid.walkable(q), "{what} r{rank} {from:?} -> {aim:?}: closed ground {q:?}");
+                        assert!(q.distance(want) < 0.01, "{what} r{rank}: landed {q:?}, preview {want:?}");
+                        let d = q.distance(from);
+                        worst = worst.max(d - reach);
+                        assert!(d <= reach + 0.01, "{what} r{rank} {from:?} -> {aim:?}: {d:.2} > {reach}");
+                        let straight = from + (aim - from).normalize() * reach;
+                        if q.distance(straight) > 1. {
+                            snapped += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(snapped > 200, "only {snapped} of {n} landings met trees, rocks or the rim");
+        assert!(worst <= 0.01, "overshoot {worst}");
+    }
+
     #[test]
     fn hearthward_lantern_shields_allied_heroes_in_reach_only() {
         let mut g = holding(0, HEARTHWARD);
@@ -7955,6 +9706,463 @@ mod tests {
             (Heard::Seen, Heard::Seen)
         );
     }
+
+    // ------------------------------------------------------- the jungle and Tharvok
+
+    /// Kill unit `j` outright, credited to `by`.
+    fn slay(g: &mut Game, by: usize, j: usize) {
+        g.damage(by, j, 1e7, false);
+        assert!(g.units[j].hp <= 0. || j < 10, "{j} survived");
+    }
+
+    /// Walking length of the nav path from `a` to `b`.
+    fn walk_len(a: Vec2, b: Vec2) -> f32 {
+        let path = nav::grid().path(a, b);
+        let mut at = a;
+        let mut len = 0.;
+        for q in path {
+            len += at.distance(q);
+            at = q;
+        }
+        len + at.distance(b)
+    }
+
+    #[test]
+    fn camps_and_the_pit_stand_in_open_reachable_ground() {
+        let grid = nav::grid();
+        for (k, &(c, kind)) in CAMPS.iter().enumerate() {
+            assert!(grid.walkable(c), "camp {k} in the trees");
+            assert!(crate::layout::river_dist(c) > 300., "camp {k} on the river");
+            assert!(crate::layout::lane_dist(c) > 350., "camp {k} on a lane");
+            assert!(crate::layout::elevation_at(c) < 1., "camp {k} on a plateau");
+            let n = CAMP_UNITS[kind].len();
+            for m in 0..n {
+                let want = c + Game::camp_spot(m, n);
+                let got = grid.nearest_open(want);
+                assert!(got.distance(want) < 40., "camp {k}: creature {m} has no room");
+            }
+            for team in 0..2 {
+                let from = grid.nearest_open(fountain(team));
+                let path = grid.path(from, c);
+                let end = path.last().copied().unwrap_or(from);
+                assert!(
+                    end.distance(c) < 60. || grid.line_clear(from, c),
+                    "camp {k} unreachable from team {team}'s fountain"
+                );
+            }
+            let own = walk_len(grid.nearest_open(fountain(k / 5)), c);
+            let straight = fountain(k / 5).distance(c);
+            eprintln!("camp {k}: walk {own:.0} from its side's fountain (straight {straight:.0})");
+            assert!(own < 1.45 * straight + 500., "camp {k}: a long way round ({own:.0})");
+        }
+        assert!(grid.walkable(BOSS_PIT));
+        for r in [150., 300.] {
+            let open = (0..16)
+                .filter(|&a| {
+                    let a = a as f32 / 16. * std::f32::consts::TAU;
+                    grid.walkable(BOSS_PIT + vec2(a.cos(), a.sin()) * r)
+                })
+                .count();
+            assert!(open >= 12, "the pit is cramped at {r}: {open}/16 open");
+        }
+        for team in 0..2 {
+            let from = grid.nearest_open(fountain(team));
+            let d = walk_len(from, BOSS_PIT);
+            eprintln!("pit: walk {d:.0} from team {team}");
+            assert!(d < 7000.);
+        }
+        // the Gloamwell's two spots stay clear of the pit
+        for s in SHRINE_SPOTS {
+            assert!(s.distance(BOSS_PIT) > BOSS_LEASH + 450.);
+        }
+    }
+
+    #[test]
+    fn camps_fill_at_half_a_minute_then_each_minute_their_box_is_empty() {
+        let mut g = quiet(0);
+        advance(&mut g, CAMP_FIRST - 0.5);
+        assert!(
+            (FIRST_MINION..g.units.len()).all(|j| !g.alive(j) || !matches!(g.units[j].kind, Kind::Neutral(_))),
+            "camps filled early"
+        );
+        advance(&mut g, 1.);
+        for k in 0..CAMPS.len() {
+            assert_eq!(g.camp_members(k).count(), CAMP_UNITS[CAMPS[k].1].len(), "camp {k}");
+            assert_eq!(g.inner.camps[k].spawned, 1);
+        }
+        // untouched camps block their own box: no second set at 1:00
+        advance(&mut g, 30.);
+        for k in 0..CAMPS.len() {
+            assert_eq!(g.camp_members(k).count(), CAMP_UNITS[CAMPS[k].1].len(), "camp {k}");
+            assert_eq!((g.inner.camps[k].spawned, g.inner.camps[k].blocked), (1, 1));
+        }
+        // a cleared camp fills again on the next minute, not before
+        let members: Vec<usize> = g.camp_members(0).collect();
+        for m in members {
+            slay(&mut g, 0, m);
+        }
+        let wait = 2. * CAMP_PERIOD - 0.5 - g.time;
+        advance(&mut g, wait);
+        assert_eq!(g.camp_members(0).count(), 0);
+        advance(&mut g, 1.);
+        assert_eq!(g.camp_members(0).count(), CAMP_UNITS[CAMP_SMALL].len());
+        // a hero standing in the box keeps it empty
+        let members: Vec<usize> = g.camp_members(0).collect();
+        for m in members {
+            slay(&mut g, 0, m);
+        }
+        g.units[0].pos = nav::grid().nearest_open(CAMPS[0].0 + vec2(60., 0.));
+        g.inner.ex[0].order = Order::Hold;
+        advance(&mut g, 60.);
+        assert_eq!(g.camp_members(0).count(), 0, "spawned on top of a hero");
+    }
+
+    /// The player, level 6 with a full purse of health, beside camp `k` just
+    /// before `t` on the clock, every other hero frozen and no waves.
+    fn at_camp(hero: usize, k: usize, t: f32) -> Game {
+        let mut g = quiet(hero);
+        g.units[0].level = 6;
+        g.recompute(0);
+        g.units[0].hp = g.units[0].max_hp;
+        advance(&mut g, CAMP_FIRST + 0.5);
+        let c = CAMPS[k].0;
+        // on the camp's far side from its own base (away from its towers)
+        let side = (fountain(1 - k / 5) - c).normalize();
+        g.units[0].pos = nav::grid().nearest_open(c + side * 380.);
+        g.inner.ex[0].order = Order::Idle;
+        g.update_sight();
+        while g.time < t {
+            g.step(1. / 30.);
+        }
+        g
+    }
+
+    #[test]
+    fn pulling_a_camp_out_at_53_stacks_a_second_set() {
+        let k = 0;
+        let mut g = at_camp(1, k, 52.8);
+        // into the jungle, out of every tower's reach
+        let away = nav::grid().nearest_open(vec2(2400., 3450.));
+        let imp = g.camp_members(k).next().unwrap();
+        g.inner.ex[0].order = Order::Attack(imp, g.units[imp].id);
+        let mut struck = false;
+        while g.time < 61. {
+            g.step(1. / 30.);
+            if !struck && g.inner.ex[imp].target.is_some_and(|t| t.0 == 0) {
+                struck = true;
+                g.inner.ex[0].order = Order::Move(away);
+                // the stacker only draws them out; it doesn't fight them
+                g.units[0].damage = 0.;
+            }
+        }
+        assert!(struck, "the imps never turned on the hero");
+        assert_eq!(g.inner.camps[k].stacked, 1, "no stack: {:?}", g.inner.camps[k]);
+        // the second set, plus the first one's survivors walking home
+        assert!(g.camp_members(k).count() >= CAMP_UNITS[CAMP_SMALL].len() + 2);
+        // a camp left alone at :53 isn't stacked
+        let g = at_camp(1, 1, 61.);
+        assert_eq!(g.inner.camps[1].stacked, 0);
+    }
+
+    #[test]
+    fn neutrals_chase_then_leash_home_and_heal() {
+        let k = 3; // the large camp: a Stone Warden and two Shard Sprites
+        let mut g = at_camp(1, k, 34.);
+        let warden = g
+            .camp_members(k)
+            .find(|&m| g.units[m].kind == Kind::Neutral(WARDEN))
+            .unwrap();
+        g.inner.ex[0].order = Order::Attack(warden, g.units[warden].id);
+        while g.units[warden].hp > 0.8 * g.units[warden].max_hp && g.time < 50. {
+            g.step(1. / 30.);
+        }
+        assert!(g.units[warden].hp < g.units[warden].max_hp, "never hurt it");
+        // run for it (down the footpath to the river, clear of the towers): they
+        // chase a while, give up and walk home, healing
+        let away = nav::grid().nearest_open(vec2(2600., 2200.));
+        g.inner.ex[0].order = Order::Move(away);
+        g.units[0].damage = 0.;
+        let mut chased = 0f32;
+        for _ in 0..(14. * 30.) as usize {
+            g.step(1. / 30.);
+            chased = chased.max(g.units[warden].pos.distance(g.inner.ex[warden].home));
+        }
+        assert!(chased > 150., "they never chased");
+        assert!(chased < NEUTRAL_LEASH + 80., "chased {chased:.0} past the leash");
+        advance(&mut g, 16.);
+        for m in g.camp_members(k).collect::<Vec<_>>() {
+            let (u, e) = (&g.units[m], &g.inner.ex[m]);
+            assert!(u.pos.distance(e.home) < 40., "{m} never went home");
+            assert!(u.hp > 0.97 * u.max_hp, "{m} never healed: {:.0}/{:.0}", u.hp, u.max_hp);
+            assert!(e.target.is_none() && !e.reset);
+        }
+        // and the player was in no danger once out of reach
+        assert!(g.alive(0));
+    }
+
+    #[test]
+    fn a_pulled_camp_fights_the_lane_wave() {
+        // the Dawn small camp sits beside the bottom lane: pull it onto our creeps
+        let k = 0;
+        let mut g = at_camp(1, k, 40.);
+        let c = CAMPS[k].0;
+        let lane = vec2(c.x + 40., 4380.);
+        // our wave walks up the bottom lane from the inner tower
+        let creeps: Vec<usize> = (0..3)
+            .map(|n| {
+                let p = nav::grid().nearest_open(vec2(1100. - n as f32 * 50., 4430.));
+                creep(&mut g, 0, Kind::Melee, p)
+            })
+            .collect();
+        for &m in &creeps {
+            g.inner.ex[m].lane = 2;
+            g.inner.ex[m].wp = 1;
+        }
+        g.units[0].pos = nav::grid().nearest_open(c + vec2(0., 260.));
+        g.update_sight();
+        let imp = g.camp_members(k).next().unwrap();
+        g.inner.ex[0].order = Order::Attack(imp, g.units[imp].id);
+        let xp0 = g.xp(0) + g.units[0].level as f32 * 1000.;
+        let away_from_imps = nav::grid().nearest_open(vec2(2400., 3450.));
+        let mut on_creeps = false;
+        let mut pulled = false;
+        for _ in 0..(25. * 30.) as usize {
+            g.step(1. / 30.);
+            if !pulled && g.inner.ex[imp].target.is_some_and(|t| t.0 == 0) {
+                pulled = true;
+                // lead them to the creeps' path, then step aside once the creeps
+                // take them on (and leave the kills to the creeps)
+                g.inner.ex[0].order = Order::Move(nav::grid().nearest_open(lane + vec2(40., -230.)));
+                g.units[0].damage = 0.;
+            }
+            let fought = creeps.iter().any(|&m| {
+                g.inner.ex[m].target.is_some_and(|t| is_neutral(g.units[t.0].kind))
+            });
+            if fought && g.inner.ex[0].order != Order::Move(away_from_imps) {
+                g.inner.ex[0].order = Order::Move(away_from_imps);
+            }
+            on_creeps |= g
+                .camp_members(k)
+                .any(|m| g.inner.ex[m].target.is_some_and(|t| creeps.contains(&t.0)));
+        }
+        assert!(pulled && on_creeps, "the imps never fought the creeps");
+        let c = g.inner.camps[k];
+        assert!(c.other > 0, "the creeps killed no imp: {c:?}");
+        assert_eq!(c.farmed, [0, 0]);
+        // the creeps' kills still teach the hero standing near
+        assert!(g.xp(0) + g.units[0].level as f32 * 1000. > xp0, "no experience from the pull");
+    }
+
+    #[test]
+    fn neutral_last_hits_pay_bounty_and_count() {
+        let mut g = at_camp(0, 4, 35.);
+        let (gold, cs, lvl_xp) = (g.units[0].gold, g.units[0].cs, g.xp(0));
+        let drake = g.camp_members(4).next().unwrap();
+        g.units[0].pos = nav::grid().nearest_open(g.units[drake].pos + vec2(-120., 60.));
+        g.update_sight();
+        slay(&mut g, 0, drake);
+        assert_eq!(g.units[0].gold, gold + NEUTRALS[DRAKE].gold);
+        assert_eq!(g.units[0].cs, cs + 1);
+        assert!(g.xp(0) > lvl_xp || g.units[0].level > 6);
+        assert_eq!(g.inner.camps[4].farmed, [1, 0]);
+        // 2015 proportions: a camp pays between a third of a wave and a wave and a half
+        let wave = 3. * 22. + 2. * 32.;
+        for kind in 0..4 {
+            let gold: usize = CAMP_UNITS[kind].iter().map(|&n| NEUTRALS[n].gold).sum();
+            assert!((0.25 * wave..1.3 * wave).contains(&(gold as f32)), "camp kind {kind}: {gold}");
+        }
+    }
+
+    #[test]
+    fn neutrals_and_tharvok_hide_in_the_fog() {
+        let mut g = quiet(0);
+        advance(&mut g, CAMP_FIRST + 1.);
+        g.update_sight();
+        let boss = g.boss_unit().unwrap();
+        let mut hidden = 0;
+        for k in 5..CAMPS.len() {
+            for m in g.camp_members(k).collect::<Vec<_>>() {
+                assert!(g.hidden(m, 0), "Dusk camp {k} creature {m} shows through the fog");
+                hidden += 1;
+            }
+        }
+        assert!(hidden > 0);
+        if !g.inner.sight.sees(0, BOSS_PIT) {
+            assert!(g.hidden(boss, 0));
+        }
+        let c = CAMPS[5].0;
+        // walk up and they show
+        g.units[0].pos = nav::grid().nearest_open(c + vec2(250., -250.));
+        g.update_sight();
+        assert!(g.camp_members(5).all(|m| !g.hidden(m, 0)));
+        // a neutral's slam out of sight reaches nobody
+        let warden = g
+            .camp_members(8)
+            .find(|&m| g.units[m].kind == Kind::Neutral(WARDEN))
+            .unwrap();
+        assert!(!g.cue_seen(0, CAMPS[8].0, &Cue::NeutralSkill { src: warden, skill: 0 }));
+        assert!(g.cue_seen(0, CAMPS[5].0, &Cue::NeutralSkill { src: warden, skill: 0 }));
+        // Tharvok's fall is news everywhere
+        assert!(g.cue_seen(0, BOSS_PIT, &Cue::BossSlain { team: 1, killer: 5 }));
+    }
+
+    #[test]
+    fn tharvok_grows_with_the_clock_and_leashes_to_his_pit() {
+        let mut g = quiet(1);
+        let b = g.boss_unit().expect("Tharvok stands from the start");
+        assert_eq!(g.units[b].max_hp, BOSS_HP.0);
+        assert_eq!(g.units[b].kind, Kind::Boss);
+        g.time = 600.;
+        g.step(1. / 30.);
+        let u = &g.units[b];
+        assert!((u.max_hp - (BOSS_HP.0 + 10. * BOSS_HP.1)).abs() < 2., "{}", u.max_hp);
+        assert!((u.damage - (BOSS_DAMAGE.0 + 10. * BOSS_DAMAGE.1)).abs() < 0.1);
+        assert!((g.boss_armor() - (BOSS_ARMOR.0 + 10. * BOSS_ARMOR.1)).abs() < 0.1);
+        // strike him, then back off: he stays in his pit and heals
+        g.units[0].level = 10;
+        g.recompute(0);
+        g.units[0].hp = g.units[0].max_hp;
+        g.units[0].pos = nav::grid().nearest_open(BOSS_PIT + vec2(-300., -300.));
+        g.update_sight();
+        g.inner.ex[0].order = Order::Attack(b, g.units[b].id);
+        let mut far = 0f32;
+        while g.units[b].hp > g.units[b].max_hp - 300. && g.time < 640. {
+            g.step(1. / 30.);
+        }
+        assert!(g.units[b].hp < g.units[b].max_hp, "never hurt him");
+        g.inner.ex[0].order = Order::Move(nav::grid().nearest_open(BOSS_PIT + vec2(-1500., -1500.)));
+        for _ in 0..(20. * 30.) as usize {
+            g.step(1. / 30.);
+            far = far.max(g.units[b].pos.distance(BOSS_PIT));
+        }
+        assert!(far <= BOSS_LEASH + 70., "left the pit: {far:.0}");
+        advance(&mut g, 20.);
+        assert!(g.units[b].pos.distance(BOSS_PIT) < 20.);
+        assert!(g.units[b].hp > 0.99 * g.units[b].max_hp, "never healed");
+        // spells bite less on his hide
+        let hp = g.units[b].hp;
+        g.damage(0, b, 100., true);
+        assert!((hp - g.units[b].hp - 100. * BOSS_SPELL_TAKEN).abs() < 1.);
+    }
+
+    #[test]
+    fn tharvok_falls_drops_the_ember_and_returns_in_his_window() {
+        let mut g = quiet(1);
+        let b = g.boss_unit().unwrap();
+        let gold: Vec<usize> = (0..10).map(|j| g.units[j].gold).collect();
+        g.time = 900.;
+        g.units[0].pos = nav::grid().nearest_open(BOSS_PIT + vec2(-200., -200.));
+        g.update_sight();
+        slay(&mut g, 0, b);
+        assert!(g.boss_unit().is_none());
+        assert!(cues(&g).contains(&Cue::BossSlain { team: 0, killer: 0 }));
+        for j in 0..10 {
+            let want = match (g.units[j].team, j) {
+                (0, 0) => BOSS_BOUNTY.0 + BOSS_BOUNTY.1,
+                (0, _) => BOSS_BOUNTY.0,
+                _ => 0,
+            };
+            assert_eq!(g.units[j].gold - gold[j], want, "hero {j}");
+        }
+        let wait = g.inner.boss.next - g.time;
+        assert!((BOSS_RESPAWN.0..=BOSS_RESPAWN.1).contains(&wait), "{wait}");
+        // both teams hear he fell
+        assert_eq!(g.boss_known(0), (false, g.time));
+        assert_eq!(g.boss_known(1), (false, g.time));
+        assert!(g.inner.events.iter().any(|l| l.1.contains("slew Tharvok")));
+        // one Ember, no Pearl on the first kill
+        assert_eq!(g.inner.drops.len(), 1);
+        let ember = g.inner.drops[0];
+        assert_eq!(ember.item, TIDE_EMBER);
+        // pick it up by walking to it
+        g.inner.ex[0].order = Order::Pick(ember.id);
+        advance(&mut g, 3.);
+        assert!(g.inner.drops.is_empty(), "never picked it up");
+        assert!(g.inner.ex[0].ember > g.time);
+        // he rises again inside his window, as strong as the clock says
+        while g.boss_unit().is_none() && g.time < 900. + BOSS_RESPAWN.1 + 1. {
+            g.step(0.25);
+        }
+        let b2 = g.boss_unit().expect("never rose again");
+        assert!(g.time >= 900. + BOSS_RESPAWN.0);
+        assert!(g.units[b2].max_hp > BOSS_HP.0 + 20. * BOSS_HP.1);
+        // the second kill also drops a Deep Pearl
+        slay(&mut g, 5, b2);
+        let items: Vec<usize> = g.inner.drops.iter().map(|d| d.item).collect();
+        assert_eq!(items, vec![TIDE_EMBER, DEEP_PEARL]);
+        // the waits differ from seed to seed, all inside the window
+        let waits: Vec<f32> = (0..6)
+            .map(|s| {
+                let mut g = Game::with_seed(0, 100 + s);
+                let b = g.boss_unit().unwrap();
+                slay(&mut g, 0, b);
+                g.inner.boss.next - g.time
+            })
+            .collect();
+        assert!(waits.iter().all(|w| (BOSS_RESPAWN.0..=BOSS_RESPAWN.1).contains(w)));
+        assert!(waits.iter().any(|&w| (w - waits[0]).abs() > 1.), "{waits:?}");
+    }
+
+    #[test]
+    fn the_tide_ember_revives_once_where_its_holder_fell_then_fades_unused() {
+        let mut g = quiet(1);
+        g.inner.ex[0].ember = g.time + EMBER_LIFE;
+        g.units[0].pos = at(1500., 1600.);
+        let spot = g.units[0].pos;
+        let score = g.score;
+        g.inner.ex[5].stun = 0.;
+        slay(&mut g, 5, 0);
+        assert!(g.units[0].hp <= 0.);
+        assert_eq!(g.inner.ex[0].ember, 0., "the Ember is spent");
+        assert_eq!(g.score, score, "a saved hero is no kill");
+        assert!(cues(&g).iter().any(|c| matches!(c, Cue::EmberSave { unit: 0, .. })));
+        assert!(!cues(&g).iter().any(|c| matches!(c, Cue::Death { unit: 0, .. })));
+        g.inner.ex[5].stun = 1e6;
+        advance(&mut g, EMBER_REVIVE - 0.3);
+        assert!(g.units[0].hp <= 0., "rose early");
+        advance(&mut g, 0.6);
+        assert!(g.units[0].hp >= g.units[0].max_hp * 0.99, "never rose");
+        assert!(g.units[0].pos.distance(spot) < 40., "rose away from where it fell");
+        assert!(cues(&g).contains(&Cue::EmberRevive { unit: 0 }));
+        // only once: the next death is a death
+        slay(&mut g, 5, 0);
+        assert_eq!(g.score[1], score[1] + 1);
+        // an unused Ember fades
+        let mut g = quiet(1);
+        g.inner.ex[0].ember = g.time + 10.;
+        advance(&mut g, 10.5);
+        assert_eq!(g.inner.ex[0].ember, 0.);
+        assert!(cues(&g).contains(&Cue::EmberFade { unit: 0 }));
+        // a dropped one on the ground too
+        let mut g = quiet(1);
+        g.drop_item(TIDE_EMBER, at(1700., 1600.), g.time + 5.);
+        advance(&mut g, 5.5);
+        assert!(g.inner.drops.is_empty());
+    }
+
+    #[test]
+    fn a_deep_pearl_heals_over_five_seconds_unless_struck() {
+        let mut g = quiet(1);
+        g.inner.ex[0].pearls = 2;
+        g.units[0].hp = 0.2 * g.units[0].max_hp;
+        assert!(g.use_pearl());
+        assert_eq!(g.inner.ex[0].pearls, 1);
+        advance(&mut g, PEARL_TIME / 2.);
+        let hp = g.units[0].hp / g.units[0].max_hp;
+        assert!((0.6..0.8).contains(&hp), "{hp}");
+        advance(&mut g, PEARL_TIME / 2. + 0.2);
+        assert!(g.units[0].hp >= 0.999 * g.units[0].max_hp);
+        // the second one, broken by a blow
+        g.units[0].hp = 0.2 * g.units[0].max_hp;
+        assert!(g.use_pearl());
+        advance(&mut g, 1.);
+        g.damage(5, 0, 10., false);
+        let hp = g.units[0].hp;
+        advance(&mut g, 2.);
+        assert!(g.units[0].hp < hp + 0.05 * g.units[0].max_hp, "kept healing");
+        assert!(cues(&g).contains(&Cue::PearlBreak { unit: 0 }));
+        assert!(!g.use_pearl(), "none left");
+    }
 }
 
 /// How much of the map Watchlights light up: run with
@@ -8003,5 +10211,3 @@ mod ward_vision_report {
         }
     }
 }
-
-

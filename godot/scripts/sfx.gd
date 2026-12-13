@@ -40,6 +40,29 @@ const OTHER_SFX := ["tower_shot", "sword_hit_a", "sword_hit_b", "claw_hit_a", "c
 	"vo_tower_lost", "vo_tower_won", "vo_tower_attack", "vo_victory", "vo_defeat", "vo_battle",
 	"vo_core_ours", "vo_core_theirs",
 	"music_battle", "forest_ambience"]
+## The jungle's own clips, each with the existing clip it falls back to until it exists
+## (see _or): Tharvok's bash, shockwave and fall, the Tide Ember taken, burning and
+## raising its holder, the Deep Pearl drunk and broken, and the announcer's lines.
+const JUNGLE_SFX := {
+	"boss_bash": "claw_hit_a@0.6", "boss_shockwave": "quake@0.7", "boss_death": "roar@0.6",
+	"ember_pickup": "level_up@0.8", "ember_burn": "inferno@0.8", "ember_revive": "level_up@0.7",
+	"pearl_drink": "heal@0.9", "pearl_break": "deny@0.8",
+}
+const JUNGLE_VO := ["vo_tharvok_slain", "vo_ember_burns", "vo_ember_taken"]
+## Ducking: incidental sounds (attacks, tower shots, creep deaths) drop to DUCK_GAIN for
+## DUCK_TIME after a big event (a hero or structure falling, an ultimate going off or
+## landing, a pin, a bind breaking, the Gloamwell claimed), easing back over the last half.
+const DUCK_GAIN := 0.45
+const DUCK_TIME := 0.7
+## Counterplay by ear (`counterplay`): a bind that ends with more than this left broke.
+const BIND_SNAP := 0.2
+## The Gloamwell claimed: ours a bright rising chime, theirs a dark low hit.
+const CLAIM_OURS := ["level_up@0.8", "shield@0.7"]
+const CLAIM_THEIRS := ["hex@0.6", "quake@1.5"]
+## Stoneweight's count passing its first and second third, and the pin; Nightbound breaking.
+const PIN_STEP_SFX := ["", "boulder@0.55", "boulder@0.7"]
+const PIN_SFX := "quake@1.35"
+const BIND_BREAK_SFX := ["blink@0.6", "hex@1.55"]
 const SCENES := {
 	"silent": [],
 	"menu": [["music_menu", 0.42]],
@@ -61,6 +84,10 @@ var _bus_pan := {}
 var _announcer: AudioStreamPlayer
 var _flips := {}             # a/b variant families -> which one played last
 var _rates := {}             # "clip@rate" -> [clip, rate]
+var _duck_until := 0.0
+var _pin_step := PackedInt32Array()
+var _bind_left := PackedFloat32Array()
+var _row_seen := PackedByteArray()
 ## The sim's streak-broken cue, if this build has one (-1 otherwise).
 var _cue_streak_broken: int = Defs.Cue.get("STREAK_BROKEN", -1)
 
@@ -113,9 +140,16 @@ func preload_all() -> void:
 	names.append_array(LANDING_SFX.values())
 	names.append_array(LAUNCH_SFX)
 	names.append_array(IMPACT_SFX)
+	names.append_array(JUNGLE_SFX.keys())
+	names.append_array(JUNGLE_SFX.values())
+	names.append_array(JUNGLE_VO)
 	for n in names:
 		if n != "":
 			_stream(_split(n)[0])
+
+## A jungle clip by name, or the existing clip it stands in for while it doesn't exist.
+func _or(name: String) -> String:
+	return name if _stream(name) != null else String(JUNGLE_SFX.get(name, name))
 
 ## Alternates between true and false per `family`, every call (a/b clip variants).
 func _flip(family: String) -> bool:
@@ -123,8 +157,23 @@ func _flip(family: String) -> bool:
 	_flips[family] = f
 	return f
 
+## Duck incidental sounds for DUCK_TIME from now.
+func duck() -> void:
+	_duck_until = _now() + DUCK_TIME
+
+## The gain incidental sounds get now: DUCK_GAIN just after a big event, back to 1 by
+## the end of DUCK_TIME.
+func duck_gain() -> float:
+	var left := _duck_until - _now()
+	if left <= 0.0:
+		return 1.0
+	return lerpf(1.0, DUCK_GAIN, clampf(left / (DUCK_TIME * 0.5), 0.0, 1.0))
+
 ## Play `name` at linear `volume` unless it played within `gap` seconds; `pan` -1..1.
-func play(name: String, volume: float, gap: float, pan := 0.0) -> void:
+## An `incidental` sound is ducked under big events (`duck`).
+func play(name: String, volume: float, gap: float, pan := 0.0, incidental := false) -> void:
+	if incidental:
+		volume *= duck_gain()
 	if muted or volume < 0.02 or name == "":
 		return
 	var now := _now()
@@ -226,6 +275,19 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 	var hero_of := func(i: int) -> int: return int(cur[i * st + Defs.U_HERO]) % 10 if i >= 0 and i < units else 0
 	var team_of := func(i: int) -> int: return int(cur[i * st + Defs.U_TEAM]) if i >= 0 and i < units else 0
 	var n := c.size() / Defs.C_STRIDE
+	# big events this frame duck the frame's incidental hits too
+	for k in n:
+		var b := k * Defs.C_STRIDE
+		var t := int(c[b])
+		var a := int(c[b + 4])
+		var x := int(c[b + 5])
+		var big: bool = t == Defs.Cue.SHRINE_CLAIM or t == Defs.Cue.TOWER_FALL \
+			or t == Defs.Cue.BOSS_SLAIN or t == Defs.Cue.EMBER_SAVE \
+			or (t == Defs.Cue.DEATH and kind_of.call(a) in [Defs.K_HERO, Defs.K_TOWER, Defs.K_CORE] and c[b + Defs.C_NEWS] == 0.0) \
+			or ((t == Defs.Cue.CAST or t == Defs.Cue.SPELL_IMPACT) and x == 3 and kind_of.call(a) == Defs.K_HERO)
+		if big:
+			duck()
+			break
 	for k in n:
 		var b := k * Defs.C_STRIDE
 		var t := int(c[b])
@@ -240,25 +302,42 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 				match kind_of.call(a):
 					Defs.K_HERO:
 						var name: String = LAUNCH_SFX[hero_of.call(a)]
-						play(name, 0.38 * v * (1.25 if a == 0 else 1.0), 0.05, pan)
+						play(name, 0.38 * v * (1.25 if a == 0 else 1.0), 0.05, pan, true)
 					Defs.K_TOWER, Defs.K_CORE:
-						play("tower_shot", 0.5 * v, 0.1, pan)
+						play("tower_shot", 0.5 * v, 0.1, pan, true)
 					Defs.K_RANGED:
-						play("magic_cast" if team_of.call(a) == 0 else "bow_shot", 0.12 * v, 0.12, pan)
+						play("magic_cast" if team_of.call(a) == 0 else "bow_shot", 0.12 * v, 0.12, pan, true)
+					Defs.K_NEUTRAL:
+						# the Hollow Shaman, Shard Sprite and Elder Drake shoot
+						var nk := int(cur[a * st + Defs.U_HERO])
+						if nk == 5:
+							play("fire_mote@0.8", 0.16 * v, 0.12, pan, true)
+						elif nk == 2 or nk == 4:
+							play("magic_cast@0.9", 0.12 * v, 0.12, pan, true)
 			Defs.Cue.ATTACK_HIT:
 				var boost := 1.3 if (a == 0 or x == 0) else 1.0
 				match kind_of.call(a):
 					Defs.K_HERO:
-						play(IMPACT_SFX[hero_of.call(a)], 0.42 * v * boost, 0.04, pan)
+						play(IMPACT_SFX[hero_of.call(a)], 0.42 * v * boost, 0.04, pan, true)
 					Defs.K_MELEE:
 						var team: int = team_of.call(a)
 						var even := _flip("melee%d" % team)
 						var name := ("sword_hit_a" if even else "sword_hit_b") if team == 0 else ("claw_hit_a" if even else "claw_hit_b")
-						play(name, 0.13 * v * boost, 0.09, pan)
+						play(name, 0.13 * v * boost, 0.09, pan, true)
 					Defs.K_TOWER, Defs.K_CORE:
-						play("magic_hit", 0.35 * v * boost, 0.1, pan)
+						play("magic_hit", 0.35 * v * boost, 0.1, pan, true)
+					Defs.K_NEUTRAL:
+						var nk := int(cur[a * st + Defs.U_HERO])
+						if nk == 0 or nk == 1 or nk == 3:
+							var even := _flip("wild")
+							var claw := "claw_hit_a" if even else "claw_hit_b"
+							play(claw + ("@0.8" if nk == 3 else ""), 0.14 * v * boost, 0.09, pan, true)
+						else:
+							play("magic_hit@1.2", 0.12 * v * boost, 0.1, pan, true)
+					Defs.K_BOSS:
+						play(_or("boss_bash"), 0.42 * v * boost, 0.1, pan, true)
 					_:
-						play("arrow_hit", 0.1 * v * boost, 0.1, pan)
+						play("arrow_hit", 0.1 * v * boost, 0.1, pan, true)
 			Defs.Cue.CAST:
 				if kind_of.call(a) == Defs.K_HERO:
 					var h: int = hero_of.call(a)
@@ -283,7 +362,7 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 					Defs.K_TOWER, Defs.K_CORE:
 						play("tower_fall", 0.8 * maxf(v, 0.4), 0.3, pan)
 					_:
-						play("creep_death_a" if _flip("creep_death") else "creep_death_b", 0.14 * v, 0.15, pan)
+						play("creep_death_a" if _flip("creep_death") else "creep_death_b", 0.14 * v, 0.15, pan, true)
 			Defs.Cue.BOUNTY:
 				if a == 0:
 					play("coins", 0.45, 0.05)
@@ -315,7 +394,42 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 				# public news, heard wherever the camera is
 				play("quake", 0.3, 1.0)
 			Defs.Cue.SHRINE_CLAIM:
-				play("heal" if x == my_team else "hex", 0.5, 1.0)
+				for clip in (CLAIM_OURS if x == my_team else CLAIM_THEIRS):
+					play(clip, 0.5, 1.0)
+			Defs.Cue.NEUTRAL_SKILL:
+				# 0 a Stone Warden's slam, 1 a Shaman's mend, 2 Tharvok's shockwave, 3 his bash
+				match x:
+					0:
+						play("quake@1.2", 0.35 * v, 0.3, pan)
+					1:
+						play("heal@1.2", 0.22 * v, 0.3, pan)
+					2:
+						play(_or("boss_shockwave"), 0.65 * v, 0.5, pan)
+					3:
+						play("quake@1.4", 0.4 * v, 0.3, pan)
+			Defs.Cue.BOSS_SLAIN:
+				# public news: heard wherever the camera is
+				play(_or("boss_death"), 0.7 * maxf(v, 0.45), 1.0, pan)
+				announce("vo_tharvok_slain")
+			Defs.Cue.PICKUP:
+				if x == Defs.DROP_EMBER:
+					play(_or("ember_pickup"), 0.5 * v, 0.5, pan)
+					if team_of.call(a) == my_team:
+						announce("vo_ember_taken")
+				else:
+					play("heal@1.3", 0.4 * v, 0.5, pan)
+			Defs.Cue.EMBER_SAVE:
+				play(_or("ember_burn"), 0.6 * maxf(v, 0.35), 0.5, pan)
+				announce("vo_ember_burns")
+			Defs.Cue.EMBER_REVIVE:
+				play(_or("ember_revive"), 0.6 * maxf(v, 0.35), 0.5, pan)
+			Defs.Cue.EMBER_FADE:
+				if a == 0:
+					play("hex@0.8", 0.4, 0.5)
+			Defs.Cue.PEARL_USE:
+				play(_or("pearl_drink"), 0.5 * v * (1.2 if a == 0 else 1.0), 0.3, pan)
+			Defs.Cue.PEARL_BREAK:
+				play(_or("pearl_break"), 0.5 * v * (1.2 if a == 0 else 1.0), 0.3, pan)
 			Defs.Cue.VICTORY:
 				set_scene("silent")
 				_voice.clear()
@@ -323,6 +437,42 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 			_:
 				if t == _cue_streak_broken:
 					announce("vo_streak_broken")
+
+## Stoneweight and Nightbound by ear, from `SimBridge.counterplay` (what Dawn may know,
+## so a hidden hero makes no sound): a stone grind, deeper at each third of a hero's pin
+## count, a sharp crack when it pins, and a snap when a bind breaks early (the bound
+## hero got away, or Sable fell). Call once a frame with the battle's `counter`.
+func counterplay(counter: PackedFloat32Array, cur: PackedFloat32Array) -> void:
+	var st := SimBridge.COUNTER_STRIDE
+	var n := mini(10, counter.size() / st)
+	if _pin_step.size() < n:
+		_pin_step.resize(n)
+		_bind_left.resize(n)
+		_row_seen.resize(n)
+	var third := SimBridge.pin_time() / 3.0
+	for i in n:
+		var o := i * st
+		var b := i * Defs.U_STRIDE
+		var seen := counter[o + 5] > 0.0
+		var pos := Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y]) if cur.size() > b + Defs.U_Y else listener
+		var v := maxf(_near(pos), 0.35 if i == 0 else 0.0)
+		var pan := _pan(pos)
+		var step := mini(int(counter[o] / third), 2) if seen else 0
+		var was := _pin_step[i]
+		if step > was:
+			play(PIN_STEP_SFX[step], 0.4 * v, 0.2, pan)
+		elif was == 2 and step == 0 and seen and cur.size() > b + Defs.U_FLAGS \
+				and int(cur[b + Defs.U_FLAGS]) & Defs.F_STUN != 0:
+			play(PIN_SFX, 0.55 * v, 0.3, pan)
+			duck()
+		_pin_step[i] = step
+		var bind := counter[o + 1] if seen else 0.0
+		if seen and _row_seen[i] == 1 and _bind_left[i] > BIND_SNAP and bind <= 0.0:
+			for clip in BIND_BREAK_SFX:
+				play(clip, 0.45 * v, 0.3, pan)
+			duck()
+		_bind_left[i] = bind
+		_row_seen[i] = 1 if seen else 0
 
 func wave_started() -> void:
 	play("horn", 0.5, 1.0)

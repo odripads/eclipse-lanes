@@ -269,6 +269,9 @@ fn weights(p: Vec2) -> [f32; 3] {
     let n = fbm(p * 0.02, 3, 31);
     let lane = smoothstep(104., 60., lane_distance(p) + n * 26.);
     let trail = smoothstep(46., 24., layout2d::trail_dist(p) + n * 10.) * 0.85;
+    // camp footpaths: narrower and fainter; the clearings get a worn patch
+    let camp = layout2d::camp_dist(p);
+    let trail = trail.max(smoothstep(34., 14., camp + n * 12.) * 0.6);
     // ramps are worn paths
     let ramp = ramp_mask(p, 10. + n * 8.) * 0.9;
     let dirt = lane.max(trail).max(ramp);

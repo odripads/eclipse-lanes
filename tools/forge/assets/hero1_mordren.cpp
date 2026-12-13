@@ -528,7 +528,7 @@ static void build(Asset& a) {
                   {7.5f / 11, follow, 0.8f},
                   {1.f, p0, 1.f}};
     }
-    // cast: raise the sword high, then drive it down into the ground (Earthsplitter)
+    // cast: raise the sword high, then drive it down into the ground (Ironquake)
     {
         Clip& c = a.clip("cast", 10, 16, false, 5);
         Pose p0 = stance(0, 0);

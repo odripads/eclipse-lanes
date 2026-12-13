@@ -48,6 +48,19 @@ extends SceneTree
 ##   items   the active items' shop rows (shop 12-14) sit in the Armory clear of the console
 ##           and buy one copy each; Z/X/C use them with cooldowns in hero_state(); the
 ##           Gloamwell rises on schedule with public cues and the shrine() state the HUD reads
+##   jungle  the neutral camps and Tharvok, the Undertide: names, kind codes and cue codes
+##           agree between the sim and Defs; Tharvok stands in his pit from the start (team 2,
+##           kind 6) and jungle() holds what the minimap and HUD read; the camps fill at
+##           0:30; every creature and the boss has a model (a forge one, or a recoloured
+##           creep body); a 12-minute bot match drawn through the real unit layer builds no
+##           view outside its pools; the inspect panel names creatures and Tharvok; a right
+##           click picks a ground item; hero_state() carries the Ember and the Pearls
+##   art     the painted key art: all 12 textures load (at once and on worker threads) at
+##           1280x720, imported lossless; the menu keeps the 3D world off and frees the
+##           splashes when a match starts; the loading screen holds and skips as stated
+##           and has 15+ tips that fit on one line; every text drawn straight onto the art
+##           (title, hero select with each of the ten splashes, loading) clears a contrast
+##           floor against the painting and scrims under it
 
 var fails := 0
 
@@ -81,12 +94,19 @@ func _run() -> void:
 	_deny_picks()
 	_core_rule()
 	_numbers()
+	_tooltips()
 	await _audio()
 	await _overlay_priority()
 	_freeze()
 	_fog()
 	_items()
+	_escapes()
+	_danger_info()
+	_counterplay()
+	await _art()
+	_jungle()
 	_tiers()
+	_freeze()
 	print("PROBE done: %d failed" % fails)
 	quit(1 if fails > 0 else 0)
 
@@ -301,6 +321,9 @@ func _aim_and_hidden_target() -> void:
 			var o := j * st
 			if u[o + Defs.U_HP] <= 0.0 or int(u[o + Defs.U_TEAM]) != 1 or int(u[o + Defs.U_KIND]) > Defs.K_RANGED:
 				continue
+			# a creep in the fog can't be clicked (nor taken by the spell): aim only at seen ones
+			if int(u[o + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0:
+				continue
 			var cp := Vector2(u[o + Defs.U_X], u[o + Defs.U_Y])
 			if me.distance_to(cp) > 690.0:
 				continue
@@ -383,6 +406,7 @@ func _select() -> void:
 	var rig := CameraRig.new()
 	rig.cam = cam
 	b.rig = rig
+	b.add_child(rig)
 	var units := UnitLayer.new()
 	view.add_child(units)
 	b.units = units
@@ -857,6 +881,7 @@ func _aim_battle(world: World, fx: Fx, layer: UnitLayer) -> void:
 	rig.cam = cam
 	rig.world = world
 	b.rig = rig
+	b.add_child(rig)
 	b.units = layer
 	b.fx = fx
 	b.world = world
@@ -1268,6 +1293,54 @@ func _core_rule() -> void:
 
 # ------------------------------------------------------------------ round 3: tooltip numbers
 
+## Measure every string again from the drawn baseline, including the four cells
+## of each stat row. Check containment and pairwise intersections independently.
+func _tooltip_bounds(tip: Hud.Tooltip, vp: Vector2, label: String, bad: PackedStringArray) -> void:
+	if tip.runs.is_empty() or not Rect2(Vector2.ZERO, vp).encloses(tip.panel) or tip.panel.intersects(Hud.console_rect(vp)):
+		bad.append("%s panel %s" % [label, tip.panel])
+	var boxes: Array[Rect2] = []
+	for run in tip.runs:
+		var font: Font = run.font
+		var size: int = run.size
+		var extent := font.get_string_size(run.text, HORIZONTAL_ALIGNMENT_LEFT, -1, size)
+		var box := Rect2(tip.panel.position + run.pos - Vector2(0, font.get_ascent(size)), extent)
+		if not tip.panel.grow(-8).encloses(box):
+			bad.append("%s overflow '%s' %s in %s" % [label, run.text, box, tip.panel])
+		for j in boxes.size():
+			if boxes[j].intersects(box):
+				bad.append("%s collision '%s' / '%s'" % [label, tip.runs[j].text, run.text])
+		boxes.append(box)
+
+func _tooltips() -> void:
+	var bad := PackedStringArray()
+	var shop := SimBridge.shop()
+	var checked := 0
+	var vp := Vector2(1920, 1080) # minimum canvas, other aspect ratios expand it
+	for cdr in [0, 40]:
+		for k in shop.size():
+			for sell in [false, true]:
+				_tooltip_bounds(Hud.item_tooltip(shop[k], k, sell, vp), vp, shop[k][0], bad)
+		for h in 10:
+			var g := SimBridge.new()
+			g.new_match(h, false, 7)
+			if cdr > 0:
+				g.test_gold(5000)
+				g.buy(8)
+				g.buy(8)
+			if roundi(float(g.hero_state(0)["cdr"]) * 100) != cdr:
+				bad.append("missing %d%% cooldown reduction" % cdr)
+			for slot in 4:
+				for rank in range(0, SimBridge.max_rank(slot) + 1):
+					if rank > 0:
+						g.test_ready(slot, rank)
+					var n := g.ability_numbers(slot)
+					_tooltip_bounds(Hud.spell_tooltip(n, slot, vp), vp, "%s rank %d %d%%" % [n.name, n.rank, cdr], bad)
+				checked += 1
+	var real_fonts := Ui.body() != ThemeDB.fallback_font and (Ui.display() as FontVariation).base_font != ThemeDB.fallback_font
+	_check("tooltips", real_fonts and shop.size() == 15 and checked == 80 and bad.is_empty(),
+		"%d items (sale on/off), %d spells (all ranks) at 0%% and 40%% CDR, game fonts %s, %d layout errors %s" % [
+			shop.size(), checked / 2, real_fonts, bad.size(), "; ".join(bad.slice(0, 5))])
+
 func _numbers() -> void:
 	var dt := 1.0 / 30.0
 	var bad := PackedStringArray()
@@ -1379,10 +1452,67 @@ func _audio() -> void:
 	_check("audio", in_match.size() == 3 and at_menu.is_empty() and not sfx._announcer.playing and sfx._voice == ["vo_welcome"],
 		"scene changes: in the match %s, at the menu %s (announcer playing %s), a new match %s" % [
 			in_match, at_menu, sfx._announcer.playing, sfx._voice])
+	# Round 4, P2-10: counterplay by ear and ducking. A foe beside the camera: its pin
+	# count passes a third, two thirds, then pins; a bind on it breaks with time left;
+	# the same rows unseen make no sound; a big event ducks incidental hits.
+	sfx.listener = Vector2(1000, 1000)
+	var st := SimBridge.COUNTER_STRIDE
+	var cur := PackedFloat32Array()
+	cur.resize(10 * Defs.U_STRIDE)
+	var foe := 5
+	cur[foe * Defs.U_STRIDE + Defs.U_X] = 1000.0
+	cur[foe * Defs.U_STRIDE + Defs.U_Y] = 1000.0
+	var row := func(pin: float, bind: float, seen: bool) -> PackedFloat32Array:
+		var c := PackedFloat32Array()
+		c.resize(10 * st)
+		c[foe * st] = pin
+		c[foe * st + 1] = bind
+		c[foe * st + 3] = -1.0
+		c[foe * st + 5] = 1.0 if seen else 0.0
+		return c
+	var heard := func() -> Array: return sfx._last.keys()
+	sfx._last.clear()
+	sfx.counterplay(row.call(0.6, 0.0, true), cur)
+	var third: Array = heard.call()
+	sfx.counterplay(row.call(1.1, 0.0, true), cur)
+	var two: Array = heard.call()
+	cur[foe * Defs.U_STRIDE + Defs.U_FLAGS] = Defs.F_STUN
+	sfx.counterplay(row.call(0.0, 0.0, true), cur)
+	var pinned: Array = heard.call()
+	var ducked := sfx.duck_gain()
+	cur[foe * Defs.U_STRIDE + Defs.U_FLAGS] = 0
+	sfx.counterplay(row.call(0.0, 3.0, true), cur)
+	sfx.counterplay(row.call(0.0, 0.0, true), cur)
+	var snapped: Array = heard.call()
+	sfx._last.clear()
+	sfx.counterplay(row.call(0.0, 3.0, false), cur)
+	sfx.counterplay(row.call(0.9, 0.0, false), cur)
+	var unseen: Array = heard.call()
+	_check("audio", third == ["boulder@0.55"] and two.has("boulder@0.7") and pinned.has(Sfx.PIN_SFX)
+			and ducked < 0.5 and snapped.has(Sfx.BIND_BREAK_SFX[0]) and snapped.has(Sfx.BIND_BREAK_SFX[1])
+			and unseen.is_empty(),
+		"counterplay by ear: a third %s, two thirds %s, the pin %s (incidental gain then %.2f), a broken bind %s, unseen rows %s" % [
+			third, two, pinned, ducked, snapped, unseen])
+	# the Gloamwell claim is its own sound, not a spell's
+	var claim := PackedFloat32Array()
+	claim.resize(Defs.C_STRIDE)
+	claim[0] = Defs.Cue.SHRINE_CLAIM
+	claim[4] = -1
+	claim[5] = 0
+	sfx._last.clear()
+	sfx._duck_until = 0.0
+	sfx.react(claim, cur)
+	var claimed: Array = heard.call()
+	var claim_duck := sfx.duck_gain()
+	_check("audio", claimed.has(Sfx.CLAIM_OURS[0]) and claimed.has(Sfx.CLAIM_OURS[1]) and not claimed.has("heal")
+			and claim_duck < 0.5,
+		"Gloamwell claimed by Dawn: %s (incidental gain %.2f)" % [claimed, claim_duck])
 	# stop the music match_start began before freeing the node (a player freed while
 	# playing leaves its stream to the audio server at exit)
 	for p in sfx._loops.values():
 		(p as AudioStreamPlayer).stop()
+	for p in sfx._pool:
+		p.stop()
 	sfx._announcer.stop()
 	await process_frame
 	sfx.free()
@@ -1428,7 +1558,12 @@ func _fog() -> void:
 			if key == "":
 				continue
 			counts[key] += 1
-			var fogged: bool = not sees.call(p) or (key == "level" and int(u[a * Defs.U_STRIDE + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0)
+			# F_HIDDEN is the end of the tick's: for a hero that stepped out of sight after
+			# levelling up where Dawn saw it (the cue's spot), it says fog, not invisibility,
+			# so it only counts while the hero still stands where Dawn sees
+			var at := Vector2(u[a * Defs.U_STRIDE + Defs.U_X], u[a * Defs.U_STRIDE + Defs.U_Y])
+			var invisible: bool = int(u[a * Defs.U_STRIDE + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0 and sees.call(at)
+			var fogged: bool = not sees.call(p) or (key == "level" and invisible)
 			# a hero's death in the fog may arrive only as news (no position to show)
 			if fogged and not (key == "hero" and c[b + Defs.C_NEWS] == 1.0):
 				leaks[key] += 1
@@ -1659,3 +1794,671 @@ func _tiers() -> void:
 				detail = "ramp %d: %.2f -> %.2f m (tiers %.2f -> %.2f), steady %s" % [k / 7, hs[0], hs[24], lo, hi, steady]
 	_check("tiers", ramps.size() == 70 and climb_bad == 0,
 		"%d ramps climb steadily from their foot to their top's tier height; %d not %s" % [ramps.size() / 7, climb_bad, detail])
+
+# ------------------------------------------------------------------ round 4: escapes
+
+## Round 4, P0-1 and P0-2. The critic's seed-7 retreat: Aethra orders Frost Lance out
+## of range, then steps away with the Wayglass Shard; six seconds without input must see
+## no walk back and no Frost Lance spent. Then the critic's Blink sweep (29 midlane
+## origins x 72 aims, 900 out) at every rank, and the Shard (item_landing): no preview
+## past the reach, and a real cast or step lands on the preview.
+static func _hero_at(g: SimBridge) -> Vector2:
+	var a := g.units()
+	return Vector2(a[Defs.U_X], a[Defs.U_Y])
+
+func _escape_match() -> SimBridge:
+	var g := SimBridge.new()
+	g.new_match(2, false, 7)
+	g.test_quiet()
+	g.test_ready(2, 4)
+	g.test_ready(0, 1)
+	g.test_gold(5000)
+	g.buy(13)
+	return g
+
+func _escapes() -> void:
+	var g := _escape_match()
+	g.test_place(0, 2200.0, 2600.0)
+	g.hold()
+	var queued := g.cast(0, 3150.0, 1650.0)
+	var stepped := g.use_item(1, 1500.0, 3300.0)
+	var landed := _hero_at(g)
+	var drift := 0.0
+	for t in 180:
+		g.tick()
+		drift = maxf(drift, _hero_at(g).distance_to(landed))
+	var qcd := float((g.hero_state(0)["cd"] as Array)[0])
+	_check("escape", queued and stepped and drift < 0.01 and qcd == 0.0,
+		"seed 7: Frost Lance queued %s, Shard step %s to (%.0f, %.0f); 6 s without input: moved %.2f, Q cooldown %.2f" % [
+			queued, stepped, landed.x, landed.y, drift, qcd])
+	# the Blink sweep, ranks 1-4, and the Shard: preview never past the reach
+	var reaches := SimBridge.ability(2, 2)["reach"] as PackedFloat32Array
+	var worst := 0.0
+	var over := 0
+	var n := 0
+	var mismatched := 0
+	var tried := 0
+	var unsettled := 0
+	var lines := []
+	for rank in [1, 2, 3, 4, 5]:
+		var shard: bool = rank == 5
+		var reach := 550.0 if shard else reaches[rank - 1]
+		g = _escape_match()
+		if not shard:
+			g.test_ready(2, rank)
+		for x in range(1000, 3850, 100):
+			var origin := Vector2(x, 4800 - x)
+			g.test_place(0, origin.x, origin.y)
+			if origin.distance_to(g.item_landing(origin.x, origin.y)) > 0.1:
+				continue
+			for i in 72:
+				var aim := origin + Vector2.RIGHT.rotated(TAU * i / 72.0) * 900.0
+				var dest: Vector2 = g.item_landing(aim.x, aim.y) if shard else g.aim_plan(2, aim.x, aim.y)["dest"]
+				var d := origin.distance_to(dest)
+				n += 1
+				worst = maxf(worst, d - reach)
+				if d > reach + 0.01:
+					over += 1
+				# every sixth aim: really cast (or step) and compare. Let the hero settle
+				# first (an origin on a tower's footprint is shoved off it), then preview
+				# from where it stands and cast at once.
+				if i % 6 == 0:
+					var ok := false
+					g.test_place(0, origin.x, origin.y)
+					var rest := _hero_at(g)
+					for t in 60:
+						g.fast_forward(1)
+						var now := _hero_at(g)
+						if now == rest:
+							break
+						rest = now
+					g.fast_forward(1)
+					if _hero_at(g) != rest:
+						unsettled += 1
+						continue
+					tried += 1
+					g.test_cooldowns_clear()
+					if shard:
+						dest = g.item_landing(aim.x, aim.y)
+						ok = g.use_item(1, aim.x, aim.y)
+					else:
+						g.test_ready(2, rank)
+						dest = g.aim_plan(2, aim.x, aim.y)["dest"]
+						ok = g.cast(2, aim.x, aim.y)
+						for t in 5:
+							g.tick()
+					var at := _hero_at(g)
+					if not ok or at.distance_to(dest) > 0.5:
+						mismatched += 1
+						if lines.size() < 3:
+							lines.append("%s r%d (%.0f, %.0f)->(%.0f, %.0f): preview (%.0f, %.0f) landed (%.0f, %.0f)" % [
+								"Shard" if shard else "Blink", mini(rank, 4), origin.x, origin.y, aim.x, aim.y, dest.x, dest.y, at.x, at.y])
+					g.test_place(0, origin.x, origin.y)
+	_check("escape", n > 8000 and over == 0 and mismatched == 0 and tried > 1500,
+		"Blink ranks 1-4 and the Shard, %d midlane aims 900 out: %d previews past reach (worst %+.3f), %d of %d casts from rest off their preview (%d skipped: hero still shoved) %s" % [
+			n, over, worst, mismatched, tried, unsettled, lines])
+
+# ------------------------------------------------------------------ round 4: danger and damage info
+
+## A Battle with a HUD that runs no frames of its own (the critic's hud_checks set-up).
+func _still_battle(hero: int, seed: int) -> Battle:
+	var b := Battle.new()
+	b.set_process(false)
+	b.set_process_unhandled_input(false)
+	b.bridge.new_match(hero, false, seed)
+	b.bridge.test_quiet()
+	var hud := Hud.new()
+	hud.set_process(false)
+	hud.battle = b
+	b.hud = hud
+	b.add_child(hud)
+	root.add_child(b)
+	return b
+
+## Claim the Gloamwell for Dawn with the player (it rises at 2:00 in the north river).
+static func _claim_shrine(g: SimBridge) -> void:
+	g.fast_forward(30 * 121)
+	var sh := g.shrine()
+	g.test_place(0, float(sh["x"]), float(sh["y"]))
+	g.fast_forward(95)
+
+## Round 4, P1-5. The enemy fountain warning and minimap use the burn radius (250), not
+## the 550 healing ring: at 249 the warning names the fountain; at 251 and 450, under
+## the Dusk core's lock, it names the core; unlocked, nothing. Tooltips keep the base
+## damage and add a "with Favor" row while the Favor lasts; the Gloamwell's world meter
+## names the claim, the contest and the reward, and a hidden enemy in the ring reveals
+## nothing.
+func _danger_info() -> void:
+	var b := _still_battle(2, 7)
+	var f := SimBridge.fountain(1)
+	var u := b.bridge.units()
+	var core := -1
+	for k in range(10, u.size() / Defs.U_STRIDE):
+		if int(u[k * Defs.U_STRIDE + Defs.U_KIND]) == Defs.K_CORE and int(u[k * Defs.U_STRIDE + Defs.U_TEAM]) == 1:
+			core = k
+	var cp := Vector2(u[core * Defs.U_STRIDE + Defs.U_X], u[core * Defs.U_STRIDE + Defs.U_Y])
+	var got := []
+	var ok := core >= 0
+	for d in [249, 251, 450]:
+		for lock in [core, -1]:
+			var p := f + f.direction_to(cp) * float(d)
+			b.bridge.test_place(0, p.x, p.y)
+			b.cur = b.bridge.units()
+			b.stats = b.bridge.hero_state(0)
+			b.last_lock = lock
+			var w: String = b.hud._warning(b.stats)
+			var want := "Enemy fountain" if d < 250 else ("Core targeting you" if lock >= 0 else "")
+			ok = ok and (w.begins_with(want) if want != "" else w == "")
+			got.append("%d%s: '%s'" % [d, " locked" if lock >= 0 else "", w.get_slice("    ", 0)])
+	b.last_lock = -1
+	var mm_ok := Hud.minimap_fountain_radius(1, 0) == SimBridge.fountain_burn_radius() \
+		and Hud.minimap_fountain_radius(0, 0) == SimBridge.fountain_radius()
+	_check("danger", ok and mm_ok, "enemy fountain warning (burn %.0f): %s; minimap rings: enemy %.0f, ours %.0f" % [
+		SimBridge.fountain_burn_radius(), ", ".join(got), Hud.minimap_fountain_radius(1, 0), Hud.minimap_fountain_radius(0, 0)])
+	b.queue_free()
+	# Favor: base and boosted numbers side by side
+	var g := SimBridge.new()
+	g.new_match(2, false, 7)
+	g.test_quiet()
+	g.test_ready(0, 1)
+	var before: Dictionary = Hud.ability_tip(g.ability_numbers(0))
+	_claim_shrine(g)
+	g.test_ready(0, 1)
+	var n: Dictionary = g.ability_numbers(0)
+	var tip: Dictionary = Hud.ability_tip(n)
+	var rows: Array = tip["rows"]
+	var dmg_row := -1
+	for k in rows.size():
+		if rows[k][0] == "Damage":
+			dmg_row = k
+	var fav_ok: bool = float(n["favor"]) > 0.0 and dmg_row >= 0 and dmg_row + 1 < rows.size() \
+		and String(rows[dmg_row + 1][0]).strip_edges() == "with Favor" \
+		and rows[dmg_row][1] == "%d" % roundi(95.0 + 1.1 * float(n["ap"])) \
+		and rows[dmg_row + 1][1] == "%d" % roundi((95.0 + 1.1 * float(n["ap"])) * 1.15) \
+		and (before["rows"] as Array).size() == rows.size() - 1
+	var shown := []
+	for r in rows:
+		shown.append("%s %s%s" % [String(r[0]).strip_edges(), r[1], (" -> " + r[2]) if r[2] != "" else ""])
+	_check("danger", fav_ok, "Frost Lance with %.0f s of Favor: %s (one more row than without: %d -> %d)" % [
+		float(n["favor"]), ", ".join(shown), (before["rows"] as Array).size(), rows.size()])
+	# the shrine meter: claiming, contested, a hidden enemy, the reward
+	g = SimBridge.new()
+	g.new_match(2, false, 7)
+	g.test_quiet()
+	g.fast_forward(30 * 121)
+	var sh := g.shrine()
+	var at := Vector2(float(sh["x"]), float(sh["y"]))
+	g.test_place(0, at.x, at.y)
+	g.fast_forward(40)
+	var claiming := Overlay.shrine_text(g.shrine())
+	var foe := 5
+	g.test_place(foe, at.x + 120.0, at.y)
+	g.fast_forward(2)
+	var contested := Overlay.shrine_text(g.shrine())
+	var c_flag := bool(g.shrine()["contested"])
+	# the same enemy, invisible (Sable's Smoke Veil, hero 4 of Dusk if dealt, else any
+	# enemy hidden by moving it out of sight): it must not show as a contest
+	g.test_place(foe, at.x + 1400.0, at.y + 1400.0)
+	g.fast_forward(2)
+	var away := g.shrine()
+	_check("danger", claiming[0].begins_with("Dawn claiming") and claiming[1] == "Favor: +15% spell damage  •  +20 speed  •  60 s"
+			and contested[0].begins_with("Contested") and c_flag and not bool(away["contested"]),
+		"Gloamwell meter: '%s' / '%s'; an enemy steps in: '%s' (contested %s); it leaves: contested %s" % [
+			claiming[0], claiming[1], contested[0], c_flag, away["contested"]])
+
+## Round 4, P1-6. Stoneweight's count and Nightbound's leash, as Dawn may know them.
+##   pin     the foe's pin strip fills without falling back towards the pin and leaves
+##           the moment it pins
+##   shield  a shield has a strip of its own, shown at full health
+##   leash   our Sable's bind shows its ring round her and the step pips on the foe
+##   hidden  an enemy Sable binding the player: seen, her ring and tether show; hidden,
+##           no binder, no ring, and standing in the Gloamwell she is no contest
+##   glow    at most three status looks show on one hero, the most urgent first
+func _counterplay() -> void:
+	var world := _light_world()
+	root.add_child(world)
+	var layer := UnitLayer.new()
+	layer.world = world
+	root.add_child(layer)
+	var fx := Fx.new()
+	root.add_child(fx)
+	fx.setup(world, layer)
+	var foe := 5
+	# Stoneweight (Grothak's R) under a rooted enemy hero
+	var b := _still_battle(3, 7)
+	var g := b.bridge
+	var ov := Overlay.new()
+	ov.battle = b
+	var at := Vector2(2200, 2600)
+	g.test_place(0, at.x, at.y)
+	g.test_place(foe, at.x + 250.0, at.y)
+	g.test_status(foe, "root", 1e6)
+	g.test_ready(3, 1)
+	var cast := g.cast(3, at.x + 250.0, at.y)
+	var last := 0.0
+	var peak := 0.0
+	var rose := 0
+	var fell := false
+	var strip := false
+	var pinned := false
+	for t in 150:
+		g.tick()
+		b.cur = g.units()
+		b.counter = g.counterplay()
+		if int(b.cur[foe * Defs.U_STRIDE + Defs.U_FLAGS]) & Defs.F_STUN != 0:
+			pinned = true
+			break
+		var f := ov.pin_frac(foe)
+		strip = strip or ov.hero_strips(foe).has("pin")
+		fell = fell or f + 1e-4 < last
+		rose += 1 if f > last else 0
+		peak = maxf(peak, f)
+		last = f
+	var after := ov.pin_frac(foe)
+	var gone := not ov.hero_strips(foe).has("pin")
+	_check("counterplay", cast and pinned and strip and not fell and peak > 0.8 and rose > 20 and after == 0.0 and gone,
+		"Stoneweight: cast %s, pinned %s; strip shown %s, rose %d times to %.2f of %.1f s, fell back %s; after the pin %.2f, strip gone %s" % [
+			cast, pinned, strip, rose, peak, SimBridge.pin_time(), fell, after, gone])
+	# a shield gets its own strip, at full health too
+	g.test_hp(0, b.cur[Defs.U_MHP])
+	g.test_status(0, "shield", 120.0)
+	b.cur = g.units()
+	var full := b.cur[Defs.U_HP] >= b.cur[Defs.U_MHP] - 0.5
+	var sh := ov.hero_strips(0)
+	_check("counterplay", full and sh.has("shield"), "a 120 shield at full health (%s): strips %s" % [full, sh])
+	# our Sable binds a foe: ring round her, pips on the foe
+	b = _still_battle(4, 7)
+	g = b.bridge
+	ov.battle = b
+	g.test_place(0, at.x, at.y)
+	g.test_place(foe, at.x + 200.0, at.y)
+	g.test_ready(3, 1)
+	var bound := g.cast(3, at.x + 200.0, at.y)
+	for t in 30:
+		g.tick()
+		if g.counterplay()[foe * SimBridge.COUNTER_STRIDE + 1] > 0.0:
+			break
+	b.cur = g.units()
+	b.counter = g.counterplay()
+	layer.update(b.cur, b.cur, 1.0, 0.0)
+	fx.update(0.0, PackedFloat32Array(), 1.0, b.cur, g, false, b.counter)
+	var o := foe * SimBridge.COUNTER_STRIDE
+	var ours := [b.counter[o + 1], int(b.counter[o + 2]), int(b.counter[o + 3]), ov.bind_steps(foe), fx.binds_shown()]
+	_check("counterplay", bound and ours[0] > 0.0 and ours[1] == 3 and ours[2] == 0 and ours[3] == 3 and ours[4] == 1,
+		"our Sable binds unit %d: %.1f s left, %d steps, binder %d, pips %d, leash rings %d" % ([foe] + ours))
+	# an enemy Sable binds the player
+	var seed := -1
+	var sable := -1
+	for sd in range(1, 80):
+		var probe := SimBridge.new()
+		probe.new_match(0, false, sd)
+		for i in range(5, 10):
+			if probe.hero_of(i) == 4:
+				seed = sd
+				sable = i
+		if sable >= 0:
+			break
+	if sable < 0:
+		_check("counterplay", false, "no seed in 1-79 deals Dusk a Sable")
+		ov.free()
+		return
+	b = _still_battle(0, seed)
+	g = b.bridge
+	ov.battle = b
+	g.test_place(0, at.x, at.y)
+	g.test_place(sable, at.x + 200.0, at.y)
+	var by_foe := g.test_cast(sable, 3, at.x, at.y)
+	for t in 30:
+		g.tick()
+		if g.counterplay()[1] > 0.0:
+			break
+	b.cur = g.units()
+	b.counter = g.counterplay()
+	layer.update(b.cur, b.cur, 1.0, 0.0)
+	fx.update(0.0, PackedFloat32Array(), 1.0, b.cur, g, false, b.counter)
+	var seen := [b.counter[1], int(b.counter[2]), int(b.counter[3]), b.counter[4], fx.binds_shown()]
+	g.test_status(sable, "invis", 3.0)
+	b.cur = g.units()
+	b.counter = g.counterplay()
+	layer.update(b.cur, b.cur, 1.0, 0.0)
+	fx.update(0.0, PackedFloat32Array(), 1.0, b.cur, g, false, b.counter)
+	var hid_flag := int(b.cur[sable * Defs.U_STRIDE + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0
+	var srow := b.counter.slice(sable * SimBridge.COUNTER_STRIDE, (sable + 1) * SimBridge.COUNTER_STRIDE)
+	var hid := [b.counter[1], int(b.counter[3]), b.counter[4], fx.binds_shown(), srow[5]]
+	_check("counterplay", by_foe and seen[0] > 0.0 and seen[2] == sable and seen[3] > 0.0 and seen[4] == 1
+			and hid_flag and hid[0] > 0.0 and hid[1] == -1 and hid[2] == 0.0 and hid[3] == 0 and hid[4] == 0.0,
+		"Dusk's Sable (unit %d, seed %d) binds the player: seen %.1f s, %d steps, binder %d at %.0f, rings %d; hidden (%s): %.1f s, binder %d at %.0f, rings %d, her row valid %.0f" % ([sable, seed] + seen + [hid_flag] + hid))
+	# hidden in the Gloamwell: no contest
+	g.fast_forward(30 * 121)
+	var shr := g.shrine()
+	var c := Vector2(float(shr["x"]), float(shr["y"]))
+	g.test_place(0, c.x, c.y)
+	g.test_place(sable, c.x + 120.0, c.y)
+	g.test_status(sable, "invis", 0.0)
+	var vis_contest := bool(g.shrine()["contested"])
+	g.test_status(sable, "invis", 3.0)
+	var hid_contest := bool(g.shrine()["contested"])
+	_check("counterplay", vis_contest and not hid_contest,
+		"the Sable 120 from the Gloamwell's heart: seen, contested %s; hidden, contested %s" % [vis_contest, hid_contest])
+	# glow: a hero stunned, rooted, silenced, shielded and slowed shows three looks
+	g.test_status(0, "stun", 2.0)
+	g.test_status(0, "root", 2.0)
+	g.test_status(0, "silence", 2.0)
+	g.test_status(0, "shield", 200.0)
+	b.cur = g.units()
+	layer.update(b.cur, b.cur, 1.0, 0.0)
+	var me := layer.view(0)
+	if me:
+		me._status_visuals(0.0)
+	var looks := me.status_shown() if me else -1
+	var top := me != null and me.status.has("stun") and (me.status["stun"] as Node3D).visible \
+		and me.status.has("root") and (me.status["root"] as Node3D).visible \
+		and not (me.status.has("shield") and (me.status["shield"] as Node3D).visible)
+	_check("counterplay", looks == UnitView.STATUS_MAX and top,
+		"stunned, rooted, silenced and shielded: %d looks (cap %d), stun and root shown, shield bubble left to its strip: %s" % [
+			looks, UnitView.STATUS_MAX, top])
+	ov.free()
+# ------------------------------------------------------------------ art: key art screens
+
+func _art() -> void:
+	_freeze()
+	# every texture loads at once, at 1280x720, imported lossless (never VRAM-compressed)
+	var bad := PackedStringArray()
+	for n in Art.names():
+		var p := Art.path(n)
+		var t: Texture2D = load(p) as Texture2D if ResourceLoader.exists(p) else null
+		var cfg := ConfigFile.new()
+		var mode := -1
+		if cfg.load(p + ".import") == OK:
+			mode = int(cfg.get_value("params", "compress/mode", -1))
+		if t == null or t.get_size() != Vector2(1280, 720) or mode != 0:
+			bad.append("%s (%s, compress mode %d)" % [n, "missing" if t == null else str(t.get_size()), mode])
+	_check("art", bad.is_empty(), "12 textures load at 1280x720 with compress mode 0 (lossless): %s" % [
+		"all of %s" % ", ".join(Art.names()) if bad.is_empty() else ", ".join(bad)])
+	# and on ResourceLoader's worker threads, as the menu asks for them
+	Art.clear()
+	var t0 := Time.get_ticks_msec()
+	for n in Art.names():
+		Art.request(n)
+	var waiting: Array = Array(Art.names())
+	while not waiting.is_empty() and Time.get_ticks_msec() - t0 < 15000:
+		waiting = waiting.filter(func(n): return Art.peek(n) == null)
+		await process_frame
+	var sized := Array(Art.names()).filter(func(n): return Art.peek(n) != null and Art.peek(n).get_size() == Vector2(1280, 720))
+	_check("art", waiting.is_empty() and sized.size() == 12,
+		"threaded loads: %d of 12 ready at 1280x720 after %d ms (still loading: %s)" % [
+			sized.size(), Time.get_ticks_msec() - t0, waiting])
+	# the menu: 3D off behind the art, the splashes freed when a match starts, back after
+	Art.clear()
+	var menu := Menu.new()
+	root.add_child(menu)
+	menu.setup(null, null)
+	var splashes := range(10).map(func(h): return Art.splash(h))
+	var held_menu := Array(Art.held())
+	var off_3d := root.disable_3d
+	menu.activate(false)
+	var held_match := Array(Art.held())
+	var on_3d := not root.disable_3d
+	menu.activate(true)
+	var held_back := Array(Art.held())
+	var all_in := func(held: Array) -> bool: return splashes.all(func(s): return held.has(s))
+	_check("art", all_in.call(held_menu) and off_3d and on_3d and splashes.all(func(s): return not held_match.has(s))
+			and all_in.call(held_back) and menu.screen == Menu.Screen.SELECT and held_match.has(Art.MENU),
+		"menu: 3D off behind it %s, on for the match %s; splashes held in the menu %s, after a match starts %s (menu art kept %s), back at hero select %s" % [
+			off_3d, on_3d, all_in.call(held_menu), splashes.filter(func(s): return held_match.has(s)),
+			held_match.has(Art.MENU), all_in.call(held_back)])
+	# the loading screen: it waits for the load, holds `hold` seconds, and a key ends the hold
+	var ls := LoadingScreen.new()
+	root.add_child(ls)
+	ls.setup(3, true, 2.0)
+	ls.progress = 0.6
+	var steps := func(seconds: float) -> void:
+		for k in int(seconds * 10.0):
+			ls._process(0.1)
+	steps.call(1.0)
+	var mid_load := ls.finished()
+	ls.progress = 1.0
+	steps.call(0.6)
+	var held := ls.finished()
+	steps.call(1.0)
+	var after_hold := ls.finished()
+	var ls2 := LoadingScreen.new()
+	root.add_child(ls2)
+	ls2.setup(3, true, 30.0)
+	ls2.progress = 1.0
+	for k in 15:
+		ls2._process(0.1)
+	var before_key := ls2.finished()
+	var key := InputEventKey.new()
+	key.pressed = true
+	key.physical_keycode = KEY_SPACE
+	ls2._input(key)
+	var quick := LoadingScreen.new()
+	root.add_child(quick)
+	quick.setup(3, true, 0.0)
+	quick.progress = 1.0
+	_check("art", not mid_load and not held and after_hold and not before_key and ls2.finished() and quick.finished(),
+		"loading screen: done mid-load %s, 1.6 s in with a 2 s hold %s, at 2.6 s %s; a 30 s hold %s until a key, then %s; no hold (harness) %s at once" % [
+			mid_load, held, after_hold, before_key, ls2.finished(), quick.finished()])
+	# 15+ tips, each on one line in the band (23 px, between the TIP label and the margin)
+	var long := LoadingScreen.TIPS.filter(func(s): return Ui.width_of(s, 23) > 1920.0 - 240.0 - 64.0)
+	_check("art", LoadingScreen.TIPS.size() >= 15 and long.is_empty(),
+		"%d loading tips, %d too wide for one line %s" % [LoadingScreen.TIPS.size(), long.size(), long])
+	# contrast of every text drawn straight onto the art, against the painting and scrims:
+	# at 16:9 (1920x1080, the layout a 720p or a 1080p window shows) and at 1920x1248 (an
+	# M2 Air's fullscreen, where the canvas grows taller and the art crops differently)
+	var report := []
+	var failed := 0
+	var drawn := true
+	for size: Vector2i in [Vector2i(1920, 1080), Vector2i(1920, 1248)]:
+		var view := SubViewport.new()
+		view.size = size
+		root.add_child(view)
+		var m2 := Menu.new()
+		view.add_child(m2)
+		m2.setup(null, null)
+		var l2 := LoadingScreen.new()
+		view.add_child(l2)
+		l2.setup(3, true, 0.0)
+		var vp := Vector2(size)
+		await process_frame
+		await process_frame
+		var screens := [
+			["title", Art.MENU, m2.said.duplicate(), Menu.title_scrims(vp), [Vector2(0.2, 0.35), Vector2(0.8, 0.65)], [1.01, 1.03]],
+			["loading", Art.LOADING, l2.said.duplicate(), LoadingScreen.scrims(vp), [Vector2(0.5, 0.4)], [1.0, 1.02]]]
+		m2.show_select()
+		for h in 10:
+			m2._select(h)
+			await process_frame
+			await process_frame
+			screens.append(["select %s" % Art.splash(h), Art.splash(h), m2.said.duplicate(), Menu.select_scrims(vp),
+				[Menu.SPLASH_FOCUS], [1.01, 1.03]])
+		var lines := []
+		for sc in screens:
+			var img := Image.new()
+			img.load_jpg_from_buffer(FileAccess.get_file_as_bytes(Art.path(sc[1])))
+			var margin := 99.0
+			var low := ""
+			var below := []
+			for box in sc[2]:
+				var c := 99.0
+				for focus in sc[4]:
+					for zoom in sc[5]:
+						c = minf(c, _contrast(img, vp, zoom, focus, sc[3], box[0], box[1]))
+				var need := 3.0 if int(box[2]) >= 24 else 4.5
+				if c < need:
+					below.append("\"%s\" %.1f:1" % [String(box[4]).left(24), c])
+				if c / need < margin:
+					margin = c / need
+					low = "%.1f:1 (%d px \"%s\")" % [c, int(box[2]), String(box[4]).left(24)]
+			failed += below.size()
+			# title: the name, the tagline and the key hint (its buttons sit on panels)
+			drawn = drawn and (sc[2] as Array).size() >= 3
+			lines.append("%s %d texts, lowest %s%s" % [sc[0], (sc[2] as Array).size(), low,
+				"" if below.is_empty() else ", below the floor: " + ", ".join(below)])
+		report.append("%dx%d: %s" % [size.x, size.y, "; ".join(lines)])
+		m2.activate(false)
+		view.queue_free()
+		await process_frame
+	_check("art", failed == 0 and drawn,
+		"text contrast over the art (WCAG floor 4.5:1, 3:1 from 24 px; 90th-percentile background, outlines ignored): %s" % [
+			" | ".join(report)])
+	for n in [ls, ls2, quick]:
+		n.queue_free()
+	menu.activate(false)
+	menu.queue_free()
+	await process_frame
+	Art.clear()
+
+## Contrast of `col` text against the art under `box` (screen coordinates in a `vp`
+## screen): the painting as `Art.cover` draws it at `zoom` and `focus`, darkened by the
+## screen's `scrims`, its 90th-percentile luminance (the bright patches behind the text).
+func _contrast(img: Image, vp: Vector2, zoom: float, focus: Vector2, scrims: Array, box: Rect2, col: Color) -> float:
+	var src := Art.cover_region(Vector2(img.get_size()), Rect2(Vector2.ZERO, vp), zoom, focus)
+	var lums := PackedFloat32Array()
+	var step := 3.0
+	var y := box.position.y + 1.0
+	while y < box.end.y:
+		var x := box.position.x + 1.0
+		while x < box.end.x:
+			var tp := src.position + Vector2(x, y) / vp * src.size
+			var c := img.get_pixel(clampi(int(tp.x), 0, img.get_width() - 1), clampi(int(tp.y), 0, img.get_height() - 1))
+			for s in scrims:
+				var a := Art.band_alpha(x if int(s[0]) == 0 else y, s[1], s[2], s[4], s[5])
+				c = c.lerp(Color(s[3], 1.0), a)
+			lums.append(c.srgb_to_linear().get_luminance())
+			x += step
+		y += step
+	if lums.is_empty():
+		return 99.0
+	lums.sort()
+	var bg := lums[mini(lums.size() - 1, int(lums.size() * 0.9))]
+	var fg := Color(col, 1.0).srgb_to_linear().get_luminance()
+	return (maxf(bg, fg) + 0.05) / (minf(bg, fg) + 0.05)
+
+# ------------------------------------------------------------------ the jungle
+
+func _jungle() -> void:
+	# names and codes: the sim's tables and the client's constants agree
+	var names_ok := SimBridge.neutral_names() == PackedStringArray(Defs.NEUTRAL_NAMES) \
+		and SimBridge.neutral_models() == PackedStringArray(Defs.NEUTRAL_MODELS) \
+		and SimBridge.boss_name() == Defs.BOSS_NAME and SimBridge.drop_names() == PackedStringArray(Defs.DROP_NAMES)
+	_check("jungle", names_ok and Defs.Cue.NEUTRAL_SKILL == 22 and Defs.Cue.PEARL_BREAK == 29,
+		"creature, boss and item names match the sim (%s); jungle cues are 22-29 (%d-%d)" % [
+			SimBridge.neutral_names(), Defs.Cue.NEUTRAL_SKILL, Defs.Cue.PEARL_BREAK])
+	# every creature and the boss resolves to a model: never a grey box
+	var missing := []
+	var forged := []
+	for name in Defs.NEUTRAL_MODELS + [Defs.BOSS_MODEL]:
+		var sp := Models.spec(name)
+		if sp.is_empty() or not sp.has("scene"):
+			missing.append(name)
+		elif Models.is_forge(name):
+			# (a borrowed body is a forge creep's, so spec "forge" can't tell them apart)
+			forged.append(name)
+	# Tharvok's forge model: uncapped (4.6 m authored, about 7.4 m drawn, never the lane
+	# creeps' 2.3 m), his attack is his bite, his skills have clips of their own
+	var bs := Models.spec(Defs.BOSS_MODEL)
+	var boss_ok := true
+	var boss_note := "borrowed body"
+	if Models.is_forge(Defs.BOSS_MODEL):
+		var tall := float(bs["height"]) * (bs["scale"] as Vector3).y * Models.CHARACTER_SCALE
+		var cl: Dictionary = bs["clips"]
+		boss_ok = tall > 6.0 and cl["attack"] == "bite" and cl["shockwave"] == "shockwave" and cl["slam"] == "slam" \
+			and cl["roar"] == "roar" and cl["death"] == "death" and float(bs["release"].get("slam", -1.0)) > 0.0
+		boss_note = "Tharvok %.1f m, attack %s, cast %s, slam release %.2f s" % [tall, cl["attack"], cl["cast"], float(bs["release"].get("slam", -1.0))]
+	_check("jungle", missing.is_empty() and boss_ok,
+		"models for every creature and Tharvok; forge %s, the rest borrow a creep body; missing %s; %s" % [forged, missing, boss_note])
+	# the opening board: Tharvok in his pit, the jungle dictionary the HUD reads
+	var g := SimBridge.new()
+	g.new_match(8, false, 7)
+	var st := Defs.U_STRIDE
+	var j := g.jungle()
+	var u := g.units()
+	var boss := -1
+	for i in u.size() / st:
+		if int(u[i * st + Defs.U_KIND]) == Defs.K_BOSS:
+			boss = i
+	var keys := ["camps", "pit", "boss_up", "boss_seen", "boss_visible", "boss", "drops", "embers", "slain"]
+	var have := keys.filter(func(k: String) -> bool: return j.has(k))
+	var pit: Vector2 = j.get("pit", Vector2.ZERO)
+	var at := Vector2(u[boss * st + Defs.U_X], u[boss * st + Defs.U_Y]) if boss >= 0 else Vector2(-1e4, 0)
+	_check("jungle", have.size() == keys.size() and boss >= 0 and int(u[boss * st + Defs.U_TEAM]) == Defs.NEUTRAL
+		and at.distance_to(pit) < 60.0 and (j["camps"] as PackedFloat32Array).size() == 50
+		and bool(j["boss_up"]) and (j["embers"] as PackedFloat32Array).size() == 10,
+		"Tharvok (unit %d, team %d) %.0f from his pit %s; jungle() keys %d of %d, %d camps, boss up %s" % [
+			boss, int(u[boss * st + Defs.U_TEAM]) if boss >= 0 else -1, at.distance_to(pit), pit,
+			have.size(), keys.size(), (j["camps"] as PackedFloat32Array).size() / 5, j.get("boss_up")])
+	# the camps fill at 0:30 with jungle creatures (kind 5, team 2, creature index 0-5)
+	var empty_before := 0
+	for i in u.size() / st:
+		if int(u[i * st + Defs.U_KIND]) == Defs.K_NEUTRAL and u[i * st + Defs.U_HP] > 0.0:
+			empty_before += 1
+	g.fast_forward(30 * 32)
+	u = g.units()
+	var wild := 0
+	var odd := 0
+	var kinds := {}
+	for i in u.size() / st:
+		var b := i * st
+		if int(u[b + Defs.U_KIND]) != Defs.K_NEUTRAL or u[b + Defs.U_HP] <= 0.0:
+			continue
+		wild += 1
+		var n := int(u[b + Defs.U_HERO])
+		kinds[n] = true
+		if int(u[b + Defs.U_TEAM]) != Defs.NEUTRAL or n < 0 or n > 5:
+			odd += 1
+	_check("jungle", empty_before == 0 and wild >= 20 and odd == 0 and kinds.size() == 6,
+		"no creatures before 0:30 (%d); at 0:32 %d creatures of %d kinds, %d with a wrong team or index" % [empty_before, wild, kinds.size(), odd])
+	# inspect panel: creatures and Tharvok are named, with their camp, bounty and skill
+	var hud := Hud.new()
+	var info_c := {}
+	for i in u.size() / st:
+		if int(u[i * st + Defs.U_KIND]) == Defs.K_NEUTRAL and int(u[i * st + Defs.U_HERO]) == 3:
+			info_c = g.unit_info(i)
+			break
+	var info_b := g.unit_info(boss)
+	var t_c: Array = hud._unit_title(info_c, Defs.K_NEUTRAL, Defs.NEUTRAL, false) if not info_c.is_empty() else ["", ""]
+	var t_b: Array = hud._unit_title(info_b, Defs.K_BOSS, Defs.NEUTRAL, false)
+	var s_c: Array = hud._unit_state(info_c, Defs.K_NEUTRAL, float(info_c.get("hp", 1.0))) if not info_c.is_empty() else ["", Color()]
+	_check("jungle", t_c[0] == "Stone Warden" and String(t_c[1]).begins_with("Large camp") and int(info_c.get("bounty", 0)) > 0
+		and t_b[0] == "Tharvok" and String(t_b[1]) == "The Undertide  •  150 g each" and int(info_b.get("bounty_last", 0)) == 150 and String(info_b.get("skill", "")) != "" and String(s_c[0]).begins_with("Slams"),
+		"inspect: %s / %s / %s; %s / %s" % [t_c[0], t_c[1], s_c[0], t_b[0], t_b[1]])
+	hud.free()
+	# a right click near a seen ground item picks it (id), and nothing far from one
+	var drops := PackedFloat32Array([7, Defs.DROP_EMBER, 1000, 1000, 200, 9, Defs.DROP_PEARL, 1400, 1400, 250])
+	var near := JungleMarks.drop_at(drops, Vector2(1040, 980), 90.0)
+	var near2 := JungleMarks.drop_at(drops, Vector2(1390, 1420), 90.0)
+	var far := JungleMarks.drop_at(drops, Vector2(1200, 1200), 90.0)
+	_check("jungle", near == 7 and near2 == 9 and far == -1, "drop picks: %d, %d, far %d" % [near, near2, far])
+	var hs := g.hero_state(0)
+	var rel := ["ember", "pearls", "pearl_heal", "pearl_ready"].filter(func(k: String) -> bool: return hs.has(k))
+	_check("jungle", rel.size() == 4 and float(hs["ember"]) == 0.0 and int(hs["pearls"]) == 0 and not g.use_pearl(),
+		"hero_state() relic keys %s; no Ember or Pearl yet, V refused" % [rel])
+	# pools: 12 minutes of a bot match drawn through the real unit layer (camps filling
+	# and stacking, pulls, the boss) never builds a view outside its pool
+	var world := _light_world()
+	root.add_child(world)
+	var layer := UnitLayer.new()
+	layer.world = world
+	root.add_child(layer)
+	layer.prewarm()
+	var m := SimBridge.new()
+	m.new_match(8, false, 7)
+	m.set_autopilot(true)
+	var prev := m.units()
+	var most := 0
+	for frame in 1440:
+		m.fast_forward(15)
+		var cur := m.units()
+		layer.update(prev, cur, 1.0, 0.5)
+		prev = cur
+		var live := 0
+		for i in cur.size() / st:
+			if int(cur[i * st + Defs.U_KIND]) == Defs.K_NEUTRAL and cur[i * st + Defs.U_HP] > 0.0:
+				live += 1
+		most = maxi(most, live)
+	_check("jungle", layer.unpooled == 0 and most > 0,
+		"12 min through the unit layer: %d views built outside the pools (up to %d creatures alive at once)" % [layer.unpooled, most])
+	layer.queue_free()
+	world.queue_free()

@@ -49,7 +49,14 @@ pub enum Kind {
     /// A planted Watchlight (`sim::WATCHLIGHT`): a hidden eye that only heroes can
     /// break, a hit at a time.
     Ward,
+    /// A jungle creep, `sim::NEUTRALS[n]` (team `NEUTRAL`).
+    Neutral(usize),
+    /// Tharvok, the Undertide: the river boss (team `NEUTRAL`).
+    Boss,
 }
+/// The jungle's team: camps and the river boss belong to neither side and fight
+/// whoever hits them.
+pub const NEUTRAL: usize = 2;
 #[derive(Clone, Debug)]
 pub struct Unit {
     pub id: usize,

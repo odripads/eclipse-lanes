@@ -16,17 +16,17 @@ fn translucent(c: Color, a: f32) -> Color {
     Color::new(c.r, c.g, c.b, a)
 }
 fn team_col(team: usize) -> Color {
-    if team == 0 {
-        col(33, 205, 190)
-    } else {
-        col(238, 77, 86)
+    match team {
+        0 => col(33, 205, 190),
+        1 => col(238, 77, 86),
+        _ => col(214, 166, 88),
     }
 }
 fn team_dark(team: usize) -> Color {
-    if team == 0 {
-        col(12, 91, 91)
-    } else {
-        col(116, 28, 46)
+    match team {
+        0 => col(12, 91, 91),
+        1 => col(116, 28, 46),
+        _ => col(104, 72, 34),
     }
 }
 fn diamond(p: Vec2, rx: f32, ry: f32, color: Color) {
@@ -329,6 +329,8 @@ pub fn unit(u: &Unit, time: f32, selected: bool, _attack: f32) {
         Kind::Tower => tower(u, time),
         Kind::Core => core(u, time),
         Kind::Ward => ward(u, time),
+        Kind::Neutral(n) => minion(u, time, eclipse_lanes::sim::NEUTRALS[n].missile > 0.),
+        Kind::Boss => minion(u, time, false),
     }
 }
 

@@ -100,6 +100,17 @@ func _process(dt: float) -> void:
 		_mat.set_shader_parameter("blend", _blend)
 	Perf.add_since("fog", t0)
 
+## Snap the fog mask to the sim's sight grid now (used after scripted time jumps).
+func sync() -> void:
+	if battle == null or not battle.bridge.has_match():
+		return
+	_read_at = battle.bridge.time()
+	_img.set_data(_n, _n, false, Image.FORMAT_LA8, battle.bridge.vision_fog_la8())
+	_old.update(_img)
+	_new.update(_img)
+	_blend = 1.0
+	_mat.set_shader_parameter("blend", 1.0)
+
 ## Shade the minimap rectangle `r` of canvas item `ci` with the fog (one call from the
 ## HUD's minimap draw, after the map image and before the unit dots).
 static func minimap(ci: CanvasItem, r: Rect2) -> void:

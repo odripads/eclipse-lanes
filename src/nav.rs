@@ -31,6 +31,8 @@ pub const N: usize = (SIZE / CELL) as usize;
 /// stays open whatever grows beside it.
 const LANE_OPEN: f32 = 96.;
 const TRAIL_OPEN: f32 = 42.;
+/// Width kept free of trees along the camp footpaths (half), and round the clearings.
+const CAMP_OPEN: f32 = 40.;
 const BASE_OPEN: f32 = 300.;
 /// The map rim (a cliff band) is closed this far in from each edge.
 const RIM_CLOSED: f32 = 64.;
@@ -57,6 +59,50 @@ pub fn grid() -> &'static Grid {
 
 fn center(i: usize, j: usize) -> Vec2 {
     vec2((i as f32 + 0.5) * CELL, (j as f32 + 0.5) * CELL)
+}
+
+/// The point of box `[lo, hi]` within distance `r` of `c` nearest `p` (with `p`
+/// itself within `r` of `c`), if box and disc overlap. The set is convex, so when
+/// the box's own nearest point lies outside the disc the answer sits on the circle:
+/// the point of the circle's arcs inside the box angularly nearest `p`, which is
+/// either straight toward `p` or where the circle crosses a box edge.
+fn nearest_in_box_and_disc(p: Vec2, lo: Vec2, hi: Vec2, c: Vec2, r: f32) -> Option<Vec2> {
+    let q = p.clamp(lo, hi);
+    if q.distance_squared(c) <= r * r {
+        return Some(q);
+    }
+    let inside = |v: Vec2| v.x >= lo.x && v.x <= hi.x && v.y >= lo.y && v.y <= hi.y;
+    let dir = (p - c).try_normalize().unwrap_or(Vec2::X);
+    let mut cands: Vec<Vec2> = Vec::with_capacity(9);
+    let toward = c + dir * r;
+    if inside(toward) {
+        cands.push(toward);
+    }
+    for (x, ylo, yhi) in [(lo.x, lo.y, hi.y), (hi.x, lo.y, hi.y)] {
+        let h = r * r - (x - c.x) * (x - c.x);
+        if h >= 0. {
+            for y in [c.y - h.sqrt(), c.y + h.sqrt()] {
+                if y >= ylo && y <= yhi {
+                    cands.push(vec2(x, y));
+                }
+            }
+        }
+    }
+    for (y, xlo, xhi) in [(lo.y, lo.x, hi.x), (hi.y, lo.x, hi.x)] {
+        let h = r * r - (y - c.y) * (y - c.y);
+        if h >= 0. {
+            for x in [c.x - h.sqrt(), c.x + h.sqrt()] {
+                if x >= xlo && x <= xhi {
+                    cands.push(vec2(x, y));
+                }
+            }
+        }
+    }
+    // pull each a hair toward the centre: never past the circle by rounding
+    cands
+        .into_iter()
+        .map(|v| c + (v - c).clamp_length_max(r))
+        .min_by(|a, b| a.distance_squared(p).total_cmp(&b.distance_squared(p)))
 }
 
 impl Grid {
@@ -98,7 +144,9 @@ impl Grid {
                 let kept = layout::lane_dist(p) < LANE_OPEN
                     || layout::trail_dist(p) < TRAIL_OPEN
                     || BASES.iter().any(|b| b.distance(p) < BASE_OPEN);
-                if kept {
+                // camp footpaths and clearings lose their trees but keep their
+                // cliffs (they don't carve the plateaus the way trails do)
+                if kept || layout::camp_dist(p) < CAMP_OPEN {
                     trees[k] = false;
                 }
                 open[k] = edge >= RIM_CLOSED && !cliff && (kept || !(trees[k] || rocks[k]));
@@ -218,6 +266,55 @@ impl Grid {
             }
         }
         best.map_or(p, |b| b.1)
+    }
+
+    /// Where a blink, dash or step from `from` aimed at `aim` lands: the open ground
+    /// nearest `aim` that is no farther than `reach` from `from`. `aim` itself is
+    /// first pulled into the reach circle and onto the map. Every closed cell (trees,
+    /// rocks, cliff faces, the rim, and whatever else `build` closes) is skipped,
+    /// and the reach circle is never left, so an aim into a grove can't push the
+    /// landing past the stated range. Falls back to `from` (snapped to open ground)
+    /// when no open cell lies within reach at all.
+    pub fn nearest_open_within(&self, from: Vec2, aim: Vec2, reach: f32) -> Vec2 {
+        let lim = Vec2::splat(SIZE - 0.01);
+        let from = from.clamp(Vec2::ZERO, lim);
+        // a hair inside the circle, so float error never reads as an overshoot
+        let r = (reach - 0.01).max(0.);
+        let p = (from + (aim - from).clamp_length_max(r)).clamp(Vec2::ZERO, lim);
+        if self.walkable(p) {
+            return p;
+        }
+        let (ci, cj) = ((p.x / CELL) as i32, (p.y / CELL) as i32);
+        let span = (r / CELL).ceil() as i32 + 2;
+        let mut best: Option<(f32, Vec2)> = None;
+        for ring in 1..=2 * span {
+            for j in cj - ring..=cj + ring {
+                for i in ci - ring..=ci + ring {
+                    let edge = (i - ci).abs() == ring || (j - cj).abs() == ring;
+                    if !edge || i < 0 || j < 0 || i >= N as i32 || j >= N as i32 {
+                        continue;
+                    }
+                    if !self.open[j as usize * N + i as usize] {
+                        continue;
+                    }
+                    let lo = vec2(i as f32, j as f32) * CELL + Vec2::splat(1.);
+                    let hi = lo + Vec2::splat(CELL - 2.);
+                    if let Some(q) = nearest_in_box_and_disc(p, lo, hi, from, r) {
+                        let d = q.distance(p);
+                        if best.map_or(true, |b| d < b.0) {
+                            best = Some((d, q));
+                        }
+                    }
+                }
+            }
+            // a nearer point can sit one ring further out, never two
+            if let Some((d, q)) = best {
+                if d <= (ring as f32 - 1.) * CELL {
+                    return q;
+                }
+            }
+        }
+        best.map_or_else(|| self.nearest_open(from), |b| b.1)
     }
 
     /// The straight segment `a`-`b` crosses only open cells.
@@ -632,6 +729,71 @@ mod tests {
         for s in crate::sim::SHRINE_SPOTS {
             assert!(reached(s, 60.), "Gloamwell spot {s:?}");
         }
+    }
+
+    /// Every reach a blink or dash has (300 to 550), aimed 900 out in 36 directions
+    /// from open ground all over the map (lanes beside groves, jungle, base corners,
+    /// the rim): the landing is open, never past the reach, the aimed spot itself
+    /// when that is open, and no farther from the aim than any open point the
+    /// brute-force check finds inside the circle.
+    #[test]
+    fn nearest_open_within_stays_in_reach_on_open_ground() {
+        let g = grid();
+        let mut n = 0;
+        let mut moved = 0;
+        for oy in (100..4800).step_by(260) {
+            for ox in (100..4800).step_by(260) {
+                let from = vec2(ox as f32, oy as f32);
+                if !g.walkable(from) {
+                    continue;
+                }
+                for reach in [300., 400., 450., 500., 550.] {
+                    for k in 0..36 {
+                        let dir = Vec2::from_angle(k as f32 * std::f32::consts::TAU / 36.);
+                        let aim = from + dir * 900.;
+                        let q = g.nearest_open_within(from, aim, reach);
+                        n += 1;
+                        assert!(g.walkable(q), "{from:?} -> {aim:?}: landed in a closed cell {q:?}");
+                        let d = q.distance(from);
+                        assert!(d <= reach + 1e-3, "{from:?} -> {aim:?}: {d} past reach {reach}");
+                        let want = (from + dir * reach).clamp(Vec2::ZERO, Vec2::splat(SIZE - 0.01));
+                        if g.walkable(want) && want.distance(from) <= reach - 0.02 {
+                            assert!(q.distance(want) < 0.05, "{from:?}: open aim {want:?} moved to {q:?}");
+                        } else {
+                            moved += 1;
+                        }
+                    }
+                }
+                // brute force, coarsely: no open sample point inside the circle sits
+                // nearer the aim than the landing (by more than the sample spacing)
+                if ox % 780 == 100 && oy % 780 == 100 {
+                    let reach = 550.;
+                    for k in 0..12 {
+                        let aim = from + Vec2::from_angle(k as f32 * 0.5236) * 900.;
+                        let q = g.nearest_open_within(from, aim, reach);
+                        // the aim is pulled into the reach circle, then onto the map
+                        let spot = (from + (aim - from).clamp_length_max(reach - 0.01))
+                            .clamp(Vec2::ZERO, Vec2::splat(SIZE - 0.01));
+                        let mut best = f32::INFINITY;
+                        let lo = ((from - Vec2::splat(reach)) / 8.).floor().max(Vec2::ZERO);
+                        for sy in lo.y as usize..(lo.y as usize + 140).min(600) {
+                            for sx in lo.x as usize..(lo.x as usize + 140).min(600) {
+                                let s = vec2(sx as f32 * 8. + 4., sy as f32 * 8. + 4.);
+                                if s.distance(from) <= reach - 0.01 && g.walkable(s) {
+                                    best = best.min(s.distance(spot));
+                                }
+                            }
+                        }
+                        assert!(
+                            q.distance(spot) <= best + 6.,
+                            "{from:?} -> {aim:?}: landed {q:?}, {:.1} from the spot; open ground {best:.1} away",
+                            q.distance(spot)
+                        );
+                    }
+                }
+            }
+        }
+        assert!(n > 20_000 && moved > 500, "the sweep never met blocked ground: {n} casts, {moved} moved");
     }
 
     #[test]
