@@ -151,35 +151,34 @@ fn build_fill() -> Vec<Filler> {
             let p = vec2(o, o) + (vec2(gx as f32, gy as f32) + Vec2::splat(0.5) + jit * 0.9) * step;
             let lane_d = lane_distance(p);
             let inside = edge(p) > 112.;
-            if inside {
-                let near = nearest(p);
-                if near > 125. || near < 48. {
-                    continue;
-                }
-                if lane_d < 122.
-                    || river_dist(p) < 120.
-                    || trail_distance(p) < 56.
-                    || base_d(p) < 300.
-                    || shrines.iter().any(|q| q.distance(p) < 130.)
-                {
-                    continue;
-                }
-            } else if lane_d < 260. || base_d(p) < 700. {
+            if !inside {
+                rim_trees(&mut out, p, gx, gy, step, &structures);
                 continue;
             }
-            let thin = if inside { 0.3 } else { 0.12 };
-            if structures.iter().any(|t| t.distance(p) < 260.) || hash(gx, gy, 13) < thin {
+            let near = nearest(p);
+            if near > 125. || near < 48. {
+                continue;
+            }
+            if lane_d < 122.
+                || river_dist(p) < 120.
+                || trail_distance(p) < 56.
+                || base_d(p) < 300.
+                || shrines.iter().any(|q| q.distance(p) < 130.)
+            {
+                continue;
+            }
+            if structures.iter().any(|t| t.distance(p) < 260.) || hash(gx, gy, 13) < 0.3 {
                 continue;
             }
             let r = hash(gx, gy, 14);
-            let variant = if !inside || r < 0.3 {
+            let variant = if r < 0.3 {
                 1.
             } else if r > 0.88 {
                 2.
             } else {
                 0.
             };
-            let scale = 0.8 + 0.45 * hash(gx, gy, 15) + if inside { 0. } else { 0.25 };
+            let scale = 0.8 + 0.45 * hash(gx, gy, 15);
             let rot = hash(gx, gy, 16) * tau;
             out.push(Filler {
                 pos: p,
@@ -191,4 +190,74 @@ fn build_fill() -> Vec<Filler> {
         }
     }
     out
+}
+
+/// The hill forest beyond the map edge for grid cell (gx, gy) at `p`: clumps and
+/// clearings from low-frequency noise, spacing well off the grid, mixed silhouettes and
+/// heights (a few old giants, a smaller companion beside some trees in the thick of a
+/// clump). Only the 3D client draws it and the walkability grid ignores it, so every tree
+/// stays outside the playable square (`edge > 112` is the grove filler's).
+fn rim_trees(out: &mut Vec<Filler>, p: Vec2, gx: i32, gy: i32, step: f32, structures: &[Vec2]) {
+    let edge = |p: Vec2| p.x.min(p.y).min(SIZE - p.x).min(SIZE - p.y);
+    let base_d = |p: Vec2| BASES.iter().map(|b| p.distance(*b)).fold(f32::MAX, f32::min);
+    let tau = std::f32::consts::TAU;
+    let q = p + (vec2(hash(gx, gy, 21), hash(gx, gy, 22)) - Vec2::splat(0.5)) * step * 0.8;
+    let clump = fbm(q.x * 0.0021, q.y * 0.0021, 23);
+    let keep = 0.18 + 0.82 * smoothstep(0.34, 0.6, clump);
+    if hash(gx, gy, 13) > keep {
+        return;
+    }
+    let mut push = |at: Vec2, scale: f32, variant: f32, rot: f32| {
+        if edge(at) <= 112.
+            && lane_distance(at) >= 260.
+            && base_d(at) >= 700.
+            && !structures.iter().any(|t| t.distance(at) < 260.)
+        {
+            out.push(Filler {
+                pos: at,
+                scale,
+                rot,
+                variant,
+                inside: false,
+            });
+        }
+    };
+    // conifer stands and broadleaf stands, with strays of the other
+    let kind = fbm(q.x * 0.0013 + 31., q.y * 0.0013 - 17., 24);
+    let r = hash(gx, gy, 14);
+    let variant = if r < smoothstep(0.38, 0.62, kind) * 0.85 + 0.08 {
+        1.
+    } else if r > 0.93 {
+        2.
+    } else {
+        0.
+    };
+    let giant = if hash(gx, gy, 25) > 0.94 { 0.45 } else { 0. };
+    let scale = 0.78 + 0.5 * hash(gx, gy, 15) + 0.3 * smoothstep(0.45, 0.75, clump) + giant;
+    push(q, scale, variant, hash(gx, gy, 16) * tau);
+    if clump > 0.55 && hash(gx, gy, 26) > 0.45 {
+        let a = hash(gx, gy, 27) * tau;
+        let at = q + vec2(a.cos(), a.sin()) * step * (0.42 + 0.2 * hash(gx, gy, 28));
+        let v = if hash(gx, gy, 29) < 0.7 { variant } else { 1. - variant.min(1.) };
+        push(at, 0.62 + 0.3 * hash(gx, gy, 30), v, hash(gx, gy, 31) * tau);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rim_trees_stay_outside_the_playable_square() {
+        let edge = |p: Vec2| p.x.min(p.y).min(SIZE - p.x).min(SIZE - p.y);
+        let fill = forest_fill();
+        let rim: Vec<_> = fill.iter().filter(|f| !f.inside).collect();
+        assert!(rim.len() > 2000, "only {} rim trees", rim.len());
+        for f in &rim {
+            assert!(edge(f.pos) <= 112., "rim tree at {:?} is inside", f.pos);
+        }
+        for f in fill.iter().filter(|f| f.inside) {
+            assert!(edge(f.pos) > 112.);
+        }
+    }
 }

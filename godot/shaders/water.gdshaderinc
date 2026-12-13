@@ -1,5 +1,5 @@
-// Shared body of the river shaders: depth-tinted, with flowing ripples, shore foam and sun
-// glints. water.gdshader (high quality) defines REFRACT and refracts the screen behind the
+// Shared body of the river shaders: depth-tinted (darkest along the river's winding deepest
+// line), with flowing ripples, lapping shore foam and sun glints. water.gdshader (high quality) defines REFRACT and refracts the screen behind the
 // water; water_clear.gdshader (balanced) blends with alpha instead, letting the pebble bed
 // show through shallow water, and doesn't sample the screen, so the renderer skips the
 // screen copy.
@@ -10,8 +10,13 @@ uniform sampler2D screen_tex : hint_screen_texture, filter_linear;
 uniform sampler2D ripple_a : hint_normal, filter_linear_mipmap, repeat_enable;
 uniform sampler2D ripple_b : hint_normal, filter_linear_mipmap, repeat_enable;
 uniform sampler2D foam_noise : filter_linear_mipmap, repeat_enable;
-uniform vec3 shallow : source_color = vec3(0.32, 0.78, 0.74);
-uniform vec3 deep : source_color = vec3(0.04, 0.28, 0.36);
+// MapGen's aux map (alpha: nearness to the river's deepest line), over the terrain square
+uniform sampler2D aux : filter_linear, repeat_disable;
+uniform vec2 aux_origin = vec2(0.0);
+uniform float aux_size = 1.0;
+uniform vec3 shallow : source_color = vec3(0.36, 0.8, 0.74);
+uniform vec3 middle : source_color = vec3(0.12, 0.52, 0.54);
+uniform vec3 deep : source_color = vec3(0.03, 0.22, 0.3);
 uniform vec3 foam_color : source_color = vec3(0.92, 0.98, 0.95);
 uniform vec2 flow = vec2(0.045, 0.045);
 uniform float clarity = 0.55;
@@ -49,15 +54,26 @@ void fragment() {
 	}
 #endif
 
-	float t = 1.0 - exp(-thick * 2.2);
-	vec3 body = mix(shallow, deep, smoothstep(0.0, 1.0, t));
+	// colour depth: the water's real depth, deepened along the deepest line (scaled, so the
+	// thin water at banks, stones and wading legs stays thin and bright)
+	float line = texture(aux, (wpos.xz - aux_origin) / aux_size).a;
+	float t = 1.0 - exp(-thick * (2.0 + 2.6 * line));
+	vec3 body = mix(shallow, middle, smoothstep(0.0, 0.55, t));
+	body = mix(body, deep, smoothstep(0.5, 1.0, t));
 	float transmit = clarity * (1.0 - t * 0.85);
 
 	float fn = texture(foam_noise, p * 0.35 + TIME * flow * 2.0).r;
 	float fn2 = texture(foam_noise, p * 0.9 - TIME * flow).r;
-	float shore = 1.0 - smoothstep(0.0, 0.22, thick);
-	float foam = smoothstep(0.45, 0.7, fn * shore + shore * 0.5) * shore;
-	foam += smoothstep(0.78, 0.92, fn2) * 0.12 * (1.0 - t);
+	// a crisp line where the water meets banks, stones and legs, a little broken
+	float foam = 1.0 - smoothstep(0.02, 0.05 + 0.05 * fn, thick);
+	// and two lines lapping out from it and fading, half a cycle apart, in broken pieces
+	for (int k = 0; k < 2; k++) {
+		float ph = fract(TIME * 0.21 + float(k) * 0.5 + fn * 0.3);
+		float ring = 0.05 + 0.2 * ph;
+		float lap = 1.0 - smoothstep(0.012, 0.03, abs(thick - ring));
+		foam = max(foam, lap * (1.0 - ph) * smoothstep(0.3, 0.55, fn2 + 0.25 * (1.0 - ph)) * 0.85);
+	}
+	foam += smoothstep(0.8, 0.93, fn2) * 0.1 * (1.0 - t);
 	foam = clamp(foam, 0.0, 1.0);
 
 	ROUGHNESS = mix(0.05, 0.6, foam);

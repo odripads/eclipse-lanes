@@ -51,7 +51,8 @@ or after new forge models land.
   impacts, announcer) and newly spawned effects. GDScript interpolates between the last two
   snapshots, so the 3D view is smooth at any frame rate.
 - **Scripts.** `main` (app shell), `battle` (match loop, input), `world` (terrain, water,
-  foliage MultiMeshes, landmarks), `units`/`unit_view` (pooled unit views, animation synced
+  foliage MultiMeshes, landmarks), `forest` (bakes the forge's trees, bush, rocks and stump
+  into light MultiMesh meshes at start-up), `units`/`unit_view` (pooled unit views, animation synced
   to the sim's attack release), `fx` (spells, missiles, zones, statuses), `hud`/`overlay`
   (HUD and health bars), `camera_rig`, `sfx` (audio), `harness` (shots, fps, hitches, smoke).
 
@@ -72,8 +73,14 @@ Any `assets/models/<name>.glb` (plus its `<name>.json` sidecar) replaces the pla
 for `<name>`; nothing else needs to change. Missing names keep the KayKit placeholders.
 
 - Names: `hero0` .. `hero9`, `creep_dawn_melee`, `creep_dawn_ranged`, `creep_dusk_melee`,
-  `creep_dusk_ranged`, `tower_dawn`, `tower_dusk`, `core_dawn`, `core_dusk`; and
-  `tree_pine` for the forest (the pines the 2D layout places).
+  `creep_dusk_ranged`, `tower_dawn`, `tower_dusk`, `core_dawn`, `core_dusk`; and the
+  scenery: `tree_oak`, `tree_birch`, `tree_autumn` (Dawn side), `tree_dusk`, `tree_pine`
+  (Dusk side, blended across the river), `bush`, `rock_a`, `rock_b`, `stump`.
+- Scenery models are static meshes drawn thousands of times, so `forest.gd` bakes each once
+  at start-up (about 0.6 to 1 s for all nine): welded by position, coloured per corner from
+  the baked texture, crown normals rounded, decimated to a budget (trees about 740
+  triangles, with a 180-triangle shadow proxy). A missing one falls back to the procedural
+  mesh it replaces.
 - glTF binary in metres, +Y up, facing +Z, feet at the origin, one skinned mesh.
 - Clips: `idle`, `run`, `attack`, `cast` (optional; `attack` stands in), `death`; towers
   and cores `idle`, `attack`, `destroyed`.

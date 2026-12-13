@@ -4,7 +4,7 @@ shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
 
 uniform sampler2D splat : filter_linear, repeat_disable;   // r dirt, g sand, b rock, a plaza
-uniform sampler2D aux : filter_linear, repeat_disable;     // r forest shade, g meadow, b wet
+uniform sampler2D aux : filter_linear, repeat_disable;     // r forest shade, g meadow, b wet, a river's deepest line
 uniform sampler2D macro_noise : filter_linear_mipmap, repeat_enable;
 uniform sampler2D grass_tex : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D grass_nrm : hint_normal, filter_linear_mipmap, repeat_enable;
@@ -119,9 +119,15 @@ void fragment() {
 		n = mix(n, vec3(0.5, 0.5, 1.0), wr * 0.6);
 	}
 
-	// wet darkening at the shoreline
+	// wet darkening at the shoreline, darkest in a seam right at the waterline
 	float wet = smoothstep(water_level + 0.35, water_level, wpos.y) * ax.b;
-	col *= 1.0 - 0.35 * wet;
+	float seam = smoothstep(water_level + 0.09, water_level + 0.015, wpos.y) * (1.0 - under) * ax.b;
+	col *= (1.0 - 0.32 * wet) * (1.0 - 0.18 * seam);
+	// the banks' faces a shade darker than the flats above and below them
+	col *= 1.0 - 0.16 * smoothstep(0.985, 0.88, wnrm.y) * ax.b * (1.0 - wr);
+	// the bed under the water: darker and cooler with depth, darkest along the deepest line
+	float depth = clamp((water_level - wpos.y) / 0.46, 0.0, 1.0) * ax.b;
+	col *= mix(vec3(1.0), vec3(0.62, 0.78, 0.8), depth) * (1.0 - 0.3 * depth * ax.a);
 
 	ALBEDO = col;
 	ROUGHNESS = mix(0.92, 0.55, wet + wpz * 0.2);

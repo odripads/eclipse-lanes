@@ -382,13 +382,18 @@ func _ablate(b: Battle) -> void:
 			inst += c.multimesh.instance_count
 			tris += c.multimesh.instance_count * c.multimesh.mesh.get_faces().size() / 3
 		return "%d chunks, %d instances, %dk tris" % [list.size(), inst, tris / 1000]
-	print("ABLATE trees: %s; shrubs: %s; rocks: %s; grass and flowers: %s; shadow proxies: %s" % [count.call(w.tree_nodes),
-		count.call(w.shrub_nodes), count.call(w.rock_nodes), count.call(w.grass_nodes), count.call(w.shadow_proxies)])
+	print("ABLATE trees: %s; shrubs: %s; rocks: %s; props: %s; grass and flowers: %s; shadow proxies: %s" % [count.call(w.tree_nodes),
+		count.call(w.shrub_nodes), count.call(w.rock_nodes), count.call(w.prop_nodes), count.call(w.grass_nodes),
+		count.call(w.shadow_proxies)])
+	# a shadow-only proxy stops casting by hiding (cast_shadow OFF would draw it in the main pass)
 	var casting := func(list: Array, on: bool) -> void:
 		for c: GeometryInstance3D in list:
 			if not c.has_meta("cast"):
 				c.set_meta("cast", c.cast_shadow)
-			c.cast_shadow = c.get_meta("cast") if on else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			if c.get_meta("cast") == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
+				c.visible = on
+			else:
+				c.cast_shadow = c.get_meta("cast") if on else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var showing := func(list: Array, on: bool) -> void:
 		for c: Node3D in list:
 			c.visible = on
@@ -444,6 +449,8 @@ func _ablate(b: Battle) -> void:
 		["trees", func(on): showing.call(w.tree_nodes + w.shadow_proxies, on)],
 		["shrubs", func(on): showing.call(w.shrub_nodes, on)],
 		["rocks", func(on): showing.call(w.rock_nodes, on)],
+		["props", func(on): showing.call(w.prop_nodes, on)],
+		["prop shadow casting", func(on): casting.call(w.prop_nodes, on)],
 		["grass and flowers", func(on): showing.call(w.grass_nodes, on)],
 		["2 shadow splits (1 split)", func(on): w.sun.directional_shadow_mode = split_mode if on else DirectionalLight3D.SHADOW_ORTHOGONAL],
 		["fxaa", func(on): get_viewport().screen_space_aa = ssaa if on else Viewport.SCREEN_SPACE_AA_DISABLED],

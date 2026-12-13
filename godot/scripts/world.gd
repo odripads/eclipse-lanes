@@ -34,6 +34,7 @@ var tree_nodes: Array = []
 var shrub_nodes: Array = []
 var rock_nodes: Array = []
 var grass_nodes: Array = []
+var prop_nodes: Array = []
 ## Shadow-only proxies that cast for detailed meshes (forge pines).
 var shadow_proxies: Array = []
 var canopy_fade: Flora.CanopyFade
@@ -42,6 +43,7 @@ var _floaters: Array = []
 var _clock := 0.0
 
 func build() -> void:
+	var t0 := Time.get_ticks_msec()
 	mg = MapGen.new()
 	mg.build(320, 1024)
 	origin_m = MapGen.extent_origin() * S
@@ -56,6 +58,7 @@ func build() -> void:
 	_build_grass()
 	_build_bases()
 	_build_landmarks()
+	print("WORLD %d ms (forged scenery baked in %d ms)" % [Time.get_ticks_msec() - t0, Forest.bake_ms])
 
 ## Render the battlefield straight down with an orthographic camera into a texture for the
 ## minimap (no fog, no units: call before any match spawns them).
@@ -395,6 +398,9 @@ func _build_water() -> void:
 	mat.set_shader_parameter("ripple_a", _noise_texture(256, 0.03, 3, 7, true))
 	mat.set_shader_parameter("ripple_b", _noise_texture(256, 0.05, 2, 11, true))
 	mat.set_shader_parameter("foam_noise", _noise_texture(256, 0.04, 3, 13))
+	mat.set_shader_parameter("aux", terrain_mat.get_shader_parameter("aux"))
+	mat.set_shader_parameter("aux_origin", Vector2(origin_m, origin_m))
+	mat.set_shader_parameter("aux_size", size_m)
 	var clear := mat.duplicate() as ShaderMaterial
 	clear.shader = load("res://shaders/water_clear.gdshader")
 	water_mats = [clear, mat]
@@ -404,82 +410,127 @@ func _build_water() -> void:
 
 # ------------------------------------------------------------------ flora
 
-## Forge tree model (assets/models/tree_pine.glb) if present: its mesh in rest pose, with
-## its own baked material. It is detailed (2.4k triangles), so only the pines the 2D layout
-## places use it; forest filler and the rim forest keep the light procedural pine.
-func _forge_mesh(name: String) -> Mesh:
-	if not Models.is_forge(name):
-		return null
-	var scene: PackedScene = load(Models.FORGE_DIR + name + ".glb")
-	if scene == null:
-		return null
-	var n := scene.instantiate()
-	var found: Array = n.find_children("*", "MeshInstance3D", true, false)
-	var mesh: Mesh = (found[0] as MeshInstance3D).mesh if not found.is_empty() else null
-	n.free()
-	if mesh == null:
-		return null
-	# the baked forge textures are darker than the painted procedural foliage: lift them so
-	# both read as one forest under the battlefield's sun
-	mesh = mesh.duplicate()
-	for s in mesh.get_surface_count():
-		var m := mesh.surface_get_material(s) as StandardMaterial3D
-		if m:
-			m = m.duplicate()
-			m.albedo_color = Color(1.55, 1.6, 1.4)
-			m.backlight_enabled = true
-			m.backlight = Color(0.25, 0.32, 0.1)
-			mesh.surface_set_material(s, m)
-	return mesh
+## The forest's species, by MultiMesh key: forged trees (assets/models, baked light by
+## Forest.bake) with the procedural tree each falls back to if its model is missing.
+## The Dawn half of the map grows oak with birch groves and autumn stands; the Dusk half
+## its violet dusk trees and pine; the two mix across the river.
+##   scale: metres per authored metre at instance scale 1 (canopies about as wide as the
+##     procedural trees', so groves stay closed); squash: height against width;
+##   lift: linear brightness on the baked colours (the forge's foliage is painted dark for
+##     its own renderer); backlight: light through the leaves, in their colour.
+const OAK := 0
+const BIRCH := 1
+const AUTUMN := 2
+const DUSK := 3
+const PINE := 4
+const SPECIES := [
+	{"name": "tree_oak", "scale": 0.62, "squash": 0.86, "lift": 3.3, "backlight": Vector3(0.2, 0.3, 0.08)},
+	{"name": "tree_birch", "scale": 0.6, "squash": 0.84, "lift": 3.05, "backlight": Vector3(0.22, 0.3, 0.1)},
+	{"name": "tree_autumn", "scale": 0.62, "squash": 0.86, "lift": 2.15, "backlight": Vector3(0.36, 0.22, 0.05)},
+	{"name": "tree_dusk", "scale": 0.66, "squash": 0.9, "lift": 4.1, "backlight": Vector3(0.24, 0.1, 0.26)},
+	{"name": "tree_pine", "scale": 0.52, "squash": 0.92, "lift": 3.2, "backlight": Vector3(0.12, 0.2, 0.08)},
+]
+## Triangles a forged tree is baked to, and its shadow proxy (snapped to the simplifier's
+## chain: the trees come out at about 740 and 180, the pine at 640 and 160).
+const TREE_TRIS := 740
+const TREE_SHADOW_TRIS := 180
+
+## Grove noise (species clusters), sampled in sim units.
+var _groves: FastNoiseLite
 
 func _build_trees() -> void:
-	var meshes := [Flora.broadleaf(1), Flora.broadleaf(7), Flora.pine(3), Flora.pine(9), Flora.poplar(5)]
-	var forge_pine := _forge_mesh("tree_pine")
-	if forge_pine:
-		meshes.append(forge_pine)
-	var mat := ShaderMaterial.new()
-	mat.shader = load("res://shaders/foliage.gdshader")
+	var leaf := _noise_texture(128, 0.09, 2, 21)
+	var shader: Shader = load("res://shaders/foliage.gdshader")
 	var fade_shader: Shader = load("res://shaders/foliage_fade.gdshader")
-	var noise := _noise_texture(128, 0.09, 2, 21)
-	mat.set_shader_parameter("leaf_noise", noise)
-	mat.set_shader_parameter("tint", Color(0.78, 0.86, 0.74))
-	var variant_materials := {}
-	if forge_pine:
-		var forge_mat := ShaderMaterial.new()
-		forge_mat.shader = mat.shader
-		forge_mat.set_shader_parameter("leaf_noise", noise)
-		forge_mat.set_shader_parameter("textured", true)
-		var source := forge_pine.surface_get_material(0) as StandardMaterial3D
-		if source:
-			forge_mat.set_shader_parameter("leaf_albedo", source.albedo_texture)
-			forge_mat.set_shader_parameter("tint", source.albedo_color)
-		variant_materials[5] = forge_mat
+	var fallback := [Flora.broadleaf(1), Flora.poplar(5), Flora.broadleaf(7), Flora.pine(3), Flora.pine(9)]
+	var meshes := []
+	var mats := {}
+	var proxies := {}
+	var looks := []   # per key: [scale, squash]
+	var proc_mat := ShaderMaterial.new()
+	proc_mat.shader = shader
+	proc_mat.set_shader_parameter("leaf_noise", leaf)
+	proc_mat.set_shader_parameter("tint", Color(0.78, 0.86, 0.74))
+	for key in SPECIES.size():
+		var sp: Dictionary = SPECIES[key]
+		var baked := Forest.bake(sp["name"], TREE_TRIS, TREE_SHADOW_TRIS)
+		if baked.is_empty():
+			meshes.append(fallback[key])
+			mats[key] = proc_mat
+			looks.append([TREE_SCALE, 1.0])
+			continue
+		meshes.append(baked[0])
+		proxies[key] = baked[1]
+		var m := ShaderMaterial.new()
+		m.shader = shader
+		m.set_shader_parameter("leaf_noise", leaf)
+		var lift: float = sp["lift"]
+		m.set_shader_parameter("tint", Color(lift, lift, lift).linear_to_srgb())
+		m.set_shader_parameter("leafy", 0.3)
+		m.set_shader_parameter("saturation", 1.35)
+		m.set_shader_parameter("hue_amount", 0.25)
+		m.set_shader_parameter("backlight_tint", sp["backlight"])
+		m.set_shader_parameter("canopy_from", (baked[0] as Mesh).get_meta("canopy_from", 2.0))
+		mats[key] = m
+		looks.append([sp["scale"], sp["squash"]])
+	_groves = FastNoiseLite.new()
+	_groves.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_groves.frequency = 0.0014
+	_groves.fractal_octaves = 2
+	_groves.seed = 5
 	var data := mg.scatter("trees")
 	_open_tree_sightlines(data)
-	var variant := func(v: float, i: int) -> int:
-		if int(v) == 3:
-			return 5 if forge_pine else 2 + (i % 2)
-		if int(v) == 1:
-			return 2 + (i % 2)
-		if int(v) == 2:
-			return 4
-		return i % 2
+	var species := PackedInt32Array()
+	species.resize(data.size() / 6)
+	for i in species.size():
+		species[i] = _species(data, i * 6)
+	var variant := func(_v: float, i: int) -> int: return species[i]
 	var xform := func(d: PackedFloat32Array, b: int) -> Transform3D:
-		var s := d[b + 3] * TREE_SCALE
-		var tall := 0.9 + 0.25 * Flora._hash(b, 5)
-		var basis := Basis(Vector3.UP, d[b + 4]).scaled(Vector3(s, s * tall, s))
+		var look: Array = looks[species[b / 6]]
+		var s: float = d[b + 3] * look[0]
+		var tall: float = look[1] * (0.9 + 0.2 * Flora._hash(b, 5))
+		var wide := 0.93 + 0.14 * Flora._hash(b, 6)
+		var basis := Basis(Vector3.UP, d[b + 4]).scaled(Vector3(s * wide, s * tall, s * wide))
 		return Transform3D(basis, Vector3(d[b], d[b + 1] - 0.15, d[b + 2]))
-	var trees := _multimesh(data, meshes, mat, true, variant, xform, true, 0.0, [], {5: meshes[2]}, variant_materials)
+	var trees := _multimesh(data, meshes, proc_mat, true, variant, xform, true, 0.0, [], proxies, mats)
 	tree_nodes = trees
 	# each tree material's twin with the dithered see-through canopy, for trees that fade
 	var fade_of := {}
-	for m: ShaderMaterial in [mat] + variant_materials.values():
+	for m: ShaderMaterial in mats.values():
+		if fade_of.has(m):
+			continue
 		var twin := m.duplicate() as ShaderMaterial
 		twin.shader = fade_shader
 		fade_of[m] = twin
 	canopy_fade = Flora.CanopyFade.new()
 	add_child(canopy_fade)
 	canopy_fade.setup(self, trees, fade_of)
+
+## The species of tree `b` (offset in the scatter data), from where it stands: its side of
+## the river (blended across it), grove noise for clusters of one kind, and the 2D layout's
+## own kind as a nudge (its pines stay conifers, its alders become birches).
+func _species(d: PackedFloat32Array, b: int) -> int:
+	var p := Vector2(d[b], d[b + 2]) / S
+	var kind := int(d[b + 5])
+	var cell := int(floorf(p.x)) * 73856093 ^ int(floorf(p.y)) * 19349663
+	var h := Flora._hash(cell, 17)
+	var h2 := Flora._hash(cell, 29)
+	var across := (p.y - p.x) * 0.7071  # Dawn side > 0
+	var g1 := _groves.get_noise_2d(p.x, p.y)
+	var g2 := _groves.get_noise_2d(p.x + 9000.0, p.y - 4000.0)
+	var dawn := smoothstep(-380.0, 380.0, across + g1 * 260.0)
+	if h < dawn:
+		var birch := 0.04 + 0.62 * smoothstep(0.2, 0.5, g2) + (0.3 if kind == 2 else 0.0)
+		var autumn := 0.7 * smoothstep(0.38, 0.62, -g1)
+		if kind == 3:
+			return PINE if h2 < 0.6 else OAK
+		if h2 < birch:
+			return BIRCH
+		if Flora._hash(cell, 41) < autumn:
+			return AUTUMN
+		return OAK
+	var pine := 0.3 + 0.55 * smoothstep(-0.25, 0.35, g2) + (0.15 if kind == 3 or kind == 1 else 0.0)
+	return PINE if h2 < pine else DUSK
 
 func _open_tree_sightlines(data: PackedFloat32Array) -> void:
 	var crossings := MapGen.bridges()
@@ -512,26 +563,104 @@ func _open_tree_sightlines(data: PackedFloat32Array) -> void:
 			1.0 - smoothstep(200.0, 280.0, crossing_d))
 		data[b + 3] *= lerpf(1.0, NEAR_LANE_CANOPY, near)
 
-func _build_rocks() -> void:
-	var meshes := [Flora.boulder(1), Flora.boulder(4), Flora.boulder(8)]
+## Forged dressing (Forest.bake): rocks for the 2D layout's rocks and the cliff and bank
+## boulders, the bush for its shrubs, and all four (bush, stump, two rocks) for the props
+## MapGen strews along grove edges. Each falls back to the procedural one if missing.
+const BUSH_TRIS := 340
+const ROCK_TRIS := 212
+const STUMP_TRIS := 200
+## Metres per authored metre: the forged rocks are smaller than the procedural boulders.
+const ROCK_SCALE := 1.3
+const BUSH_SCALE := 0.85
+const STUMP_SCALE := 0.62
+
+## Rock material: triplanar painted rock; `baked` takes the forged rocks' own colours.
+func _rock_mat(baked: bool) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/rock.gdshader")
 	mat.set_shader_parameter("rock_tex", _tex("res://assets/textures/cliff_albedo.jpg"))
-	var data := mg.scatter("rocks")
-	rock_nodes = _multimesh(data, meshes, mat, true,
-		func(v: float, _i: int) -> int: return int(v) % 3,
-		_std_xform)
+	mat.set_shader_parameter("baked", 1.0 if baked else 0.0)
+	return mat
 
-func _build_shrubs() -> void:
+## Vertex-coloured foliage material for the forged bush and stump (`leafy`: leaf breakup).
+func _prop_mat(leafy: float, lift: float, canopy_from: float) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/foliage.gdshader")
 	mat.set_shader_parameter("leaf_noise", _noise_texture(128, 0.09, 2, 21))
-	mat.set_shader_parameter("tint", Color(0.82, 0.9, 0.76))
+	mat.set_shader_parameter("tint", Color(lift, lift, lift).linear_to_srgb())
+	mat.set_shader_parameter("leafy", leafy)
+	mat.set_shader_parameter("hue_amount", 0.3)
 	mat.set_shader_parameter("sway_from", 0.1)
-	mat.set_shader_parameter("canopy_from", 0.12)
-	shrub_nodes = _multimesh(mg.scatter("shrubs"), [Flora.bush(2), Flora.bush(5), Flora.bush(8, true), Flora.bush(11, true)], mat, true,
-		func(v: float, _i: int) -> int: return int(v * 4.0) % 4,
-		_std_xform, true, 70.0)
+	mat.set_shader_parameter("canopy_from", canopy_from)
+	return mat
+
+func _build_rocks() -> void:
+	var a := Forest.bake("rock_a", ROCK_TRIS, 0)
+	var b := Forest.bake("rock_b", ROCK_TRIS, 0)
+	var data := mg.scatter("rocks")
+	if a.is_empty() or b.is_empty():
+		rock_nodes = _multimesh(data, [Flora.boulder(1), Flora.boulder(4), Flora.boulder(8)], _rock_mat(false), true,
+			func(v: float, _i: int) -> int: return int(v) % 3,
+			_std_xform)
+		return
+	# two forged rocks; the third variant is rock_a again, turned on its side
+	var xform := func(d: PackedFloat32Array, k: int) -> Transform3D:
+		var s := d[k + 3] * ROCK_SCALE
+		var basis := Basis(Vector3.UP, d[k + 4])
+		if int(d[k + 5]) % 3 == 2:
+			basis = basis * Basis(Vector3.RIGHT, 0.35)
+		basis = basis.scaled(Vector3(s, s * (0.85 + 0.3 * Flora._hash(k, 8)), s))
+		return Transform3D(basis, Vector3(d[k], d[k + 1], d[k + 2]))
+	rock_nodes = _multimesh(data, [a[0], b[0], a[0]], _rock_mat(true), true,
+		func(v: float, _i: int) -> int: return int(v) % 3, xform)
+
+func _build_shrubs() -> void:
+	var bush := Forest.bake("bush", BUSH_TRIS, 0)
+	if bush.is_empty():
+		var mat := ShaderMaterial.new()
+		mat.shader = load("res://shaders/foliage.gdshader")
+		mat.set_shader_parameter("leaf_noise", _noise_texture(128, 0.09, 2, 21))
+		mat.set_shader_parameter("tint", Color(0.82, 0.9, 0.76))
+		mat.set_shader_parameter("sway_from", 0.1)
+		mat.set_shader_parameter("canopy_from", 0.12)
+		shrub_nodes = _multimesh(mg.scatter("shrubs"), [Flora.bush(2), Flora.bush(5), Flora.bush(8, true), Flora.bush(11, true)], mat, true,
+			func(v: float, _i: int) -> int: return int(v * 4.0) % 4,
+			_std_xform, true, 70.0)
+		return
+	shrub_nodes = _multimesh(mg.scatter("shrubs"), [bush[0]], _prop_mat(0.35, 2.4, 0.12), true,
+		func(_v: float, _i: int) -> int: return 0,
+		func(d: PackedFloat32Array, k: int) -> Transform3D: return _scaled_xform(d, k, BUSH_SCALE),
+		true, 70.0)
+	_build_props(bush[0])
+
+## The grove-edge props (MapGen "props": 0 bush, 1 stump, 2 and 3 small rocks). Bushes and
+## stumps are drawn as the shrubs are, rocks as the rocks are (same shaders, instance data
+## and visibility range), so the props need no pipeline of their own.
+func _build_props(bush: Mesh) -> void:
+	var stump := Forest.bake("stump", STUMP_TRIS, 0)
+	var a := Forest.bake("rock_a", ROCK_TRIS, 0)
+	var b := Forest.bake("rock_b", ROCK_TRIS, 0)
+	if stump.is_empty() or a.is_empty() or b.is_empty():
+		return
+	var data := mg.scatter("props")
+	var green := PackedFloat32Array()
+	var stone := PackedFloat32Array()
+	for k in range(0, data.size(), 6):
+		(green if int(data[k + 5]) % 4 < 2 else stone).append_array(data.slice(k, k + 6))
+	var mats := {0: _prop_mat(0.35, 2.4, 0.12), 1: _prop_mat(0.0, 2.1, 9.0)}
+	prop_nodes = _multimesh(green, [bush, stump[0]], mats[0], true,
+		func(v: float, _i: int) -> int: return int(v) % 2,
+		func(d: PackedFloat32Array, k: int) -> Transform3D:
+			return _scaled_xform(d, k, BUSH_SCALE if int(d[k + 5]) % 2 == 0 else STUMP_SCALE),
+		true, 70.0, [], {}, mats)
+	prop_nodes += _multimesh(stone, [a[0], b[0]], _rock_mat(true), true,
+		func(v: float, _i: int) -> int: return int(v) % 2,
+		func(d: PackedFloat32Array, k: int) -> Transform3D: return _scaled_xform(d, k, ROCK_SCALE))
+
+func _scaled_xform(d: PackedFloat32Array, b: int, k: float) -> Transform3D:
+	var s := d[b + 3] * k
+	var basis := Basis(Vector3.UP, d[b + 4]).scaled(Vector3(s, s * (0.88 + 0.24 * Flora._hash(b, 9)), s))
+	return Transform3D(basis, Vector3(d[b], d[b + 1], d[b + 2]))
 
 func _build_grass() -> void:
 	var mat := ShaderMaterial.new()
