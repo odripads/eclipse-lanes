@@ -11,7 +11,9 @@ extends Node3D
 ## as seen only where the team's eyes on high ground or its wards see (the grid's
 ## luminance), and is fogged darker, so a plateau no one of the team stands on reads as
 ## a dark rampart from below with its fog edge on the cliff line, not on the 64-unit
-## cells; ground below a cliff ignores the cells whose centre is up on the plateau. Enemies in the fog are not
+## cells; ground below a cliff ignores the cells whose centre is up on the plateau, and the
+## cliff wall itself (steep and below the plateau's top) takes the fog of the ground below,
+## so from below the wall stands in the light under a dark top. Enemies in the fog are not
 ## drawn at all (F_HIDDEN); the HUD's minimap shades the same texture (`minimap()`).
 ##
 ## Cost: one quad and a few texture taps per pixel on the GPU, and on the CPU a 11 KB
@@ -24,7 +26,7 @@ const PERIOD := 0.2
 ## light before the filmic tonemapper, so 0.8 reads as about half brightness on screen.
 const STRENGTH := 0.8
 ## Fog darkness on unseen high ground.
-const STRENGTH_HIGH := 0.92
+const STRENGTH_HIGH := 0.87
 ## Texels a side of the tier map the pass reads (the sim's 16-unit tier grid).
 const TIER_RES := 300
 const MINIMAP_ALPHA := 0.68
@@ -63,6 +65,7 @@ func _ready() -> void:
 	_mat.set_shader_parameter("cells", float(_n))
 	_mat.set_shader_parameter("strength", STRENGTH)
 	_mat.set_shader_parameter("strength_high", STRENGTH_HIGH)
+	_mat.set_shader_parameter("top", MapGen.tier_heights()[2])
 	_mat.set_shader_parameter("tiers", ImageTexture.create_from_image(
 		Image.create_from_data(TIER_RES, TIER_RES, false, Image.FORMAT_L8, SimBridge.tier_map(TIER_RES))))
 	_mat.set_shader_parameter("blend", 1.0)
@@ -116,8 +119,9 @@ uniform float blend = 1.0;
 uniform float map_size = 96.0;
 uniform float cells = 75.0;
 uniform float strength = 0.8;
-uniform float strength_high = 0.92;
+uniform float strength_high = 0.87;
 uniform sampler2D tiers : filter_linear, repeat_disable;   // 0 river, 0.5 mid, 1 high
+uniform float top = 1.92;   // the high ground's height (m)
 uniform vec3 tint : source_color = vec3(0.03, 0.05, 0.09);
 
 void vertex() {
@@ -157,6 +161,11 @@ void fragment() {
 	// past the playable square the rim hills take the edge cells' fog
 	vec2 uv = clamp(world.xz / map_size, vec2(0.0), vec2(1.0));
 	float high = smoothstep(0.72, 0.95, texture(tiers, uv).r);
+	// a cliff wall (steep, below the plateau's top) is fogged as the ground below it:
+	// the ramps' walkable slope keeps the tier map's high-ness
+	vec3 n = normalize(cross(dFdx(world), dFdy(world)));
+	high *= smoothstep(0.55, 0.8, abs(n.y)) + smoothstep(top - 0.35, top - 0.1, world.y);
+	high = min(high, 1.0);
 	// which of the four cells round this pixel are centred on high ground
 	vec2 i0 = floor(uv * cells - 0.5);
 	vec4 up;
