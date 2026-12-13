@@ -108,6 +108,10 @@ pub struct Fx {
     pub life: f32,
     pub duration: f32,
     pub kind: usize,
+    /// Whether each team saw it go off (its own team always does; the other only
+    /// when either end was in its sight at that moment). Clients draw an effect
+    /// only for a team that saw it.
+    pub seen: [bool; 2],
 }
 pub struct Game {
     pub units: Vec<Unit>,

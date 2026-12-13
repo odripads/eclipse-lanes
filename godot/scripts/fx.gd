@@ -772,6 +772,9 @@ func hit_spark(at: Vector3, melee: bool, color := Color(-1, 0, 0)) -> void:
 	burst("hit_melee" if melee else "hit", at, color, 14 if melee else 10)
 
 func level_up(v: UnitView) -> void:
+	# a hidden unit's view is not drawn: its level-up must not show either (fog of war)
+	if not v.is_visible_in_tree():
+		return
 	burst("level", v.global_position + Vector3(0, 0.2, 0))
 	var pillar := MeshInstance3D.new()
 	var cyl := CylinderMesh.new()

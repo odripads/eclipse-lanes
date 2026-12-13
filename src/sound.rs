@@ -1,7 +1,7 @@
 //! Audio: recorded effects and announcer lines (generated with ElevenLabs, see assets/sfx/README.md),
 //! driven by the simulation's cue stream.
 use eclipse_lanes::contract::{Game, Kind};
-use eclipse_lanes::sim::Cue;
+use eclipse_lanes::sim::{Cue, Heard};
 use macroquad::audio::{load_sound_from_bytes, play_sound, stop_sound, PlaySoundParams, Sound};
 use macroquad::prelude::*;
 use std::cell::RefCell;
@@ -338,6 +338,12 @@ impl Audio {
         };
         let kind = |i: usize| g.units.get(i).map(|u| u.kind);
         for c in fresh {
+            // fog of war: only what our team saw happen; an enemy hero falling in
+            // the fog is announced without a sound from where it fell
+            let heard = c.heard_by(my_team);
+            if heard == Heard::Hidden {
+                continue;
+            }
             let v = near(c.pos);
             match c.cue {
                 Cue::AttackStart { .. } => {}
@@ -390,7 +396,9 @@ impl Audio {
                 }
                 Cue::Death { unit, killer } => match kind(unit) {
                     Some(Kind::Hero(_)) => {
-                        self.play("hero_death", 0.6 * v.max(0.35), 0.1);
+                        if heard == Heard::Seen {
+                            self.play("hero_death", 0.6 * v.max(0.35), 0.1);
+                        }
                         if unit == me {
                             self.announce("vo_you_fell");
                         } else if killer == me {

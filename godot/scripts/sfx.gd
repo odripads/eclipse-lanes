@@ -259,7 +259,9 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 			Defs.Cue.DEATH:
 				match kind_of.call(a):
 					Defs.K_HERO:
-						play("hero_death", 0.6 * maxf(v, 0.35), 0.1, pan)
+						# news (fell in the fog): the announcer only, no sound from there
+						if c[b + Defs.C_NEWS] == 0.0:
+							play("hero_death", 0.6 * maxf(v, 0.35), 0.1, pan)
 						if a == 0:
 							announce("vo_you_fell")
 						elif x == 0:

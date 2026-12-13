@@ -50,6 +50,9 @@ var _was_alive := true
 var loading := false
 signal loaded
 var _wave_seen := 0
+## The player's team's sight grid, read at most once per sim time (see `_sees`).
+var _vision := PackedByteArray()
+var _vision_t := -1.0
 ## Attack sync check: |clip time - authored release time| at each release cue (seconds).
 var sync_err_sum := 0.0
 var sync_err_n := 0
@@ -619,11 +622,14 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 				if a == 0:
 					overlay.popup("+%d" % x, world.at(pos.x, pos.y, 2.6), Defs.GOLD)
 			Defs.Cue.DENY:
-				var dt_team := int(cur[a * Defs.U_STRIDE + Defs.U_TEAM]) if a * Defs.U_STRIDE < cur.size() else 0
-				overlay.popup("!", world.at(pos.x, pos.y, 2.4), Defs.TEAM[dt_team].lightened(0.2), 1.4)
+				# the bridge drops denies the player's team didn't see; keep the marker
+				# off cells in the fog all the same (fog of war)
+				var dt_team := _team_of(a)
+				if dt_team == me_team or _sees(pos):
+					overlay.popup("!", world.at(pos.x, pos.y, 2.4), Defs.TEAM[dt_team].lightened(0.2), 1.4)
 			Defs.Cue.LEVEL_UP:
 				var v := units.view(a)
-				if v:
+				if v and not _hidden(a):
 					fx.level_up(v)
 				if a == 0:
 					hud.toast("Level %d reached" % int(stats["level"]))
@@ -642,7 +648,8 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 				if a == me_team:
 					hud.alert("Your tower is under attack", pos)
 			Defs.Cue.DEATH:
-				if a < 10:
+				# news: an enemy hero fell in the fog (kill feed only, no shake)
+				if a < 10 and c[b + Defs.C_NEWS] == 0.0:
 					rig.shake(0.15 if a != 0 else 0.3)
 					if a == 0:
 						hud.on_player_death(bridge.recent_hits())
@@ -698,6 +705,22 @@ func _handle_spawned(s: PackedFloat32Array) -> void:
 		fx.spell(int(s[b]), int(s[b + 1]), Vector2(s[b + 2], s[b + 3]), Vector2(s[b + 4], s[b + 5]),
 			s[b + 6], s[b + 8], int(s[b + 9]), int(s[b + 10]))
 		Perf.add_since("cues/spell%d" % int(s[b]), t0)
+
+## Fog of war for presentation: the player's team sees sim point `p` now.
+func _sees(p: Vector2) -> bool:
+	var n := bridge.vision_size()
+	var cell := bridge.vision_cell()
+	if _vision_t != bridge.time() or _vision.is_empty():
+		_vision = bridge.vision_grid()
+		_vision_t = bridge.time()
+	var i := clampi(int(p.x / cell), 0, n - 1)
+	var j := clampi(int(p.y / cell), 0, n - 1)
+	return _vision[j * n + i] != 0
+
+## Unit `i` is hidden from the player (an enemy in the fog or invisible).
+func _hidden(i: int) -> bool:
+	var b := i * Defs.U_STRIDE
+	return b < cur.size() and int(cur[b + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0
 
 func _hero_name(i: int) -> String:
 	if i < 0 or i >= 10:

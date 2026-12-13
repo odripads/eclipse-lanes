@@ -358,6 +358,10 @@ impl Match {
         a.react(&self.g, self.cam, 0);
         let near = |p: Vec2| (p.x - self.cam.x).abs() < 1300. && (p.y - self.cam.y).abs() < 950.;
         for c in self.g.cues_since(self.cast_seen) {
+            // fog of war: nothing Dawn didn't see happen
+            if c.heard_by(0) != sim::Heard::Seen {
+                continue;
+            }
             match c.cue {
                 sim::Cue::Cast { src, .. } => {
                     if self.cast_at.len() <= src {
@@ -517,7 +521,12 @@ impl Match {
         for p in &props[next_prop..] {
             terrain::draw_prop(p, g.time);
         }
-        for p in &g.inner.projectiles {
+        for p in g
+            .inner
+            .projectiles
+            .iter()
+            .filter(|p| g.shows_projectile(0, p))
+        {
             fx::projectile(p, g.time);
         }
         self.spell_missiles();
@@ -525,8 +534,9 @@ impl Match {
             fx::impact(at, dir, melee, (g.time - t0) / 0.3);
         }
         for e in &g.effects {
-            // Basic attacks are drawn as projectiles and impact sparks.
-            if e.kind == 0 && e.radius <= 0. {
+            // Basic attacks are drawn as projectiles and impact sparks; nothing
+            // Dawn didn't see go off is drawn (fog of war).
+            if (e.kind == 0 && e.radius <= 0.) || !e.seen[0] {
                 continue;
             }
             if e.kind >= 7 {

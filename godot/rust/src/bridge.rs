@@ -1,7 +1,7 @@
 //! `SimBridge`: owns one `Game`, steps it at the fixed 30 Hz tick and hands Godot packed
 //! snapshots (units, projectiles, effects, cues) plus every player order the 2D client has.
 use eclipse_lanes::contract::{Game, Kind, Unit, HEROES, SIZE};
-use eclipse_lanes::sim::{self, Cue, Order, ROLES, SHOP, SPELLS};
+use eclipse_lanes::sim::{self, Cue, Heard, Order, ROLES, SHOP, SPELLS};
 use eclipse_lanes::vision;
 use glam::{vec2, Vec2};
 use godot::prelude::*;
@@ -111,13 +111,17 @@ impl SimBridge {
                 Cue::SpellImpact { src, slot } => casts.push((c.pos, src, slot, false)),
                 _ => {}
             }
-            if Self::fogged_cue(g, c) {
-                continue;
-            }
+            // fog of war: the player's team (Dawn) gets only what it saw happen;
+            // an enemy hero falling in the fog is still public news (flag 1)
+            let news = match c.heard_by(0) {
+                Heard::Seen => 0.,
+                Heard::Announced => 1.,
+                Heard::Hidden => continue,
+            };
             let (t, a, b) = cue_code(&c.cue);
             let id = g.units.get(a.max(0.) as usize).map_or(-1., |u| u.id as f32);
             self.cues
-                .extend_from_slice(&[t, c.time, c.pos.x, c.pos.y, a, b, id, 0.]);
+                .extend_from_slice(&[t, c.time, c.pos.x, c.pos.y, a, b, id, news]);
         }
         self.seen = g.inner.cue_seq;
         let hero_of = |s: usize| match g.units[s].kind {
@@ -133,7 +137,7 @@ impl SimBridge {
                 continue;
             }
             // an enemy spell going off in the fog stays unseen
-            if e.team != 0 && !Self::seen(g, e.from) && !Self::seen(g, e.to) {
+            if !e.seen[0] {
                 continue;
             }
             let mut hero = -1.;
@@ -187,26 +191,6 @@ impl SimBridge {
                 src,
             ]);
         }
-    }
-
-    /// The player's team (Dawn, 0) sees `p`.
-    fn seen(g: &Game, p: Vec2) -> bool {
-        g.inner.sight.sees(0, p)
-    }
-
-    /// An enemy's attack or spell cue at a point the player's team can't see: it
-    /// would give away a hidden unit, so the client never hears it.
-    fn fogged_cue(g: &Game, c: &sim::CueAt) -> bool {
-        let src = match c.cue {
-            Cue::AttackStart { src }
-            | Cue::AttackRelease { src, .. }
-            | Cue::AttackHit { src, .. }
-            | Cue::CastStart { src, .. }
-            | Cue::Cast { src, .. }
-            | Cue::SpellImpact { src, .. } => src,
-            _ => return false,
-        };
-        g.units.get(src).is_some_and(|u| u.team != 0) && !Self::seen(g, c.pos)
     }
 
     fn unit_flags(g: &Game, i: usize) -> f32 {
@@ -448,7 +432,7 @@ impl SimBridge {
         let g = self.game();
         let mut out = Vec::with_capacity(g.inner.projectiles.len() * PROJ_STRIDE);
         for p in g.inner.projectiles.iter() {
-            if p.team != 0 && !Self::seen(g, p.pos) {
+            if !g.shows_projectile(0, p) {
                 continue;
             }
             let (k, h) = kind_code(p.kind);
@@ -475,7 +459,7 @@ impl SimBridge {
         let g = self.game();
         let mut out = vec![];
         for e in &g.effects {
-            if e.kind == 0 && e.radius <= 0. {
+            if (e.kind == 0 && e.radius <= 0.) || !e.seen[0] {
                 continue;
             }
             out.extend_from_slice(&[
@@ -503,7 +487,7 @@ impl SimBridge {
         let g = self.game();
         let mut out = Vec::with_capacity(g.inner.missiles.len() * MISSILE_STRIDE);
         for m in g.inner.missiles.iter() {
-            if m.team != 0 && !Self::seen(g, m.pos) {
+            if !g.shows_missile(0, m) {
                 continue;
             }
             let to = match m.tgt {
@@ -534,7 +518,7 @@ impl SimBridge {
         let g = self.game();
         let mut out = Vec::with_capacity(g.inner.zones.len() * ZONE_STRIDE);
         for z in g.inner.zones.iter() {
-            if z.team != 0 && !Self::seen(g, z.pos) && !Self::seen(g, z.to) {
+            if !g.shows_zone(0, z) {
                 continue;
             }
             let hero = match g.units.get(z.src).map(|u| u.kind) {
@@ -565,7 +549,7 @@ impl SimBridge {
         let g = self.game();
         let mut out = Vec::with_capacity(g.inner.dots.len() * DOT_STRIDE);
         for d in &g.inner.dots {
-            if g.units.get(d.tgt).is_some_and(|u| u.id == d.tgt_id) {
+            if g.shows_dot(0, d) {
                 out.extend_from_slice(&[d.tgt as f32, d.kind as f32, d.left, d.src as f32]);
             }
         }
@@ -618,7 +602,10 @@ impl SimBridge {
         PackedFloat32Array::from(std::mem::take(&mut self.spawned))
     }
 
-    /// Cues since the last call: type, time, x, y, a, b, id of unit a, 0.
+    /// Cues since the last call: type, time, x, y, a, b, id of unit a, news. Only what
+    /// the player's team saw happen arrives (fog of war, `CueAt::heard_by`); `news` is 1
+    /// for an enemy hero's death in the fog, which the client announces but must not
+    /// show or play at its position, else 0.
     #[func]
     fn take_cues(&mut self) -> PackedFloat32Array {
         PackedFloat32Array::from(std::mem::take(&mut self.cues))

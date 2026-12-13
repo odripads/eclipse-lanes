@@ -825,6 +825,34 @@ pub struct CueAt {
     pub time: f32,
     pub pos: Vec2,
     pub cue: Cue,
+    /// Whether each team perceived the cue where and when it happened (fog of war;
+    /// see `Game::cue_seen`). Clients read it through `heard_by`.
+    pub seen: [bool; 2],
+}
+
+/// How much of a cue a team's client may present.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Heard {
+    /// In sight (or the team's own unit): show it and play it where it happened.
+    Seen,
+    /// Out of sight but public news: an enemy hero fell in the fog. Announce it
+    /// (kill feed, announcer line), but draw and play nothing at its position.
+    Announced,
+    /// Out of sight: present nothing.
+    Hidden,
+}
+
+impl CueAt {
+    /// What `team`'s client may present of this cue.
+    pub fn heard_by(&self, team: usize) -> Heard {
+        if self.seen[team.min(1)] {
+            Heard::Seen
+        } else if matches!(self.cue, Cue::Death { unit, .. } if unit < 10) {
+            Heard::Announced
+        } else {
+            Heard::Hidden
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1450,6 +1478,8 @@ impl Game {
     }
 
     fn fx(&mut self, from: Vec2, to: Vec2, radius: f32, team: usize, duration: f32, kind: usize) {
+        let s = &self.inner.sight;
+        let seen = [0, 1].map(|t| t == team || s.sees(t, from) || s.sees(t, to));
         self.effects.push(Fx {
             from,
             to,
@@ -1458,11 +1488,13 @@ impl Game {
             life: duration,
             duration,
             kind,
+            seen,
         });
     }
 
-    /// Record a presentation cue at `pos`.
+    /// Record a presentation cue at `pos`, noting which teams saw it happen.
     pub fn cue(&mut self, pos: Vec2, cue: Cue) {
+        let seen = [0, 1].map(|t| self.cue_seen(t, pos, &cue));
         let c = &mut self.inner;
         if c.cues.len() >= 256 {
             c.cues.pop_front();
@@ -1471,8 +1503,81 @@ impl Game {
             time: self.time,
             pos,
             cue,
+            seen,
         });
         c.cue_seq += 1;
+    }
+
+    // ------------------------------------------------------------ fog for clients
+
+    /// `team` sees the point `p` now.
+    pub fn sees(&self, team: usize, p: Vec2) -> bool {
+        self.inner.sight.sees(team.min(1), p)
+    }
+
+    /// Whether `team` perceives cue `c` happening at `pos` now. Its own units'
+    /// events always; public news (kill streaks, first blood, tower falls, victory)
+    /// always; an alarm only for the tower's owner; anything else only where the
+    /// team sees, and a hero's level-up, bounty or skill only while that hero is
+    /// not hidden from the team (invisible or in the fog).
+    pub fn cue_seen(&self, team: usize, pos: Vec2, c: &Cue) -> bool {
+        let sees = self.sees(team, pos);
+        let own = |i: usize| self.units.get(i).is_some_and(|u| u.team == team);
+        match *c {
+            Cue::AttackStart { src }
+            | Cue::AttackRelease { src, .. }
+            | Cue::AttackHit { src, .. }
+            | Cue::CastStart { src, .. }
+            | Cue::Cast { src, .. }
+            | Cue::SpellImpact { src, .. }
+            | Cue::Deny { src, .. } => own(src) || sees,
+            Cue::Death { unit, .. } => {
+                own(unit) || sees || self.units.get(unit).is_some_and(|u| is_struct(u.kind))
+            }
+            Cue::LevelUp { unit } | Cue::Learn { unit, .. } | Cue::Bounty { src: unit, .. } => {
+                own(unit) || (sees && unit < self.units.len() && !self.hidden(unit, team))
+            }
+            Cue::Respawn { unit } => own(unit) || sees,
+            Cue::TowerUnderAttack { team: t } => t == team || sees,
+            Cue::FirstBlood { .. }
+            | Cue::MultiKill { .. }
+            | Cue::Streak { .. }
+            | Cue::StreakBroken { .. }
+            | Cue::TowerFall { .. }
+            | Cue::Victory { .. } => true,
+        }
+    }
+
+    /// A ranged attack in flight is drawn for `team`: its own, or where it sees.
+    pub fn shows_projectile(&self, team: usize, p: &Projectile) -> bool {
+        p.team == team || self.sees(team, p.pos)
+    }
+
+    /// An ability missile in flight is drawn for `team`: its own, or where it sees.
+    pub fn shows_missile(&self, team: usize, m: &Missile) -> bool {
+        m.team == team || self.sees(team, m.pos)
+    }
+
+    /// A lasting area is drawn for `team`: its own; an enemy's where either end
+    /// is in sight, unless it follows a unit hidden from the team (an aura must
+    /// not give away an invisible hero).
+    pub fn shows_zone(&self, team: usize, z: &Zone) -> bool {
+        if z.team == team {
+            return true;
+        }
+        if z.follow
+            .is_some_and(|f| f < self.units.len() && self.hidden(f, team))
+        {
+            return false;
+        }
+        self.sees(team, z.pos) || self.sees(team, z.to)
+    }
+
+    /// A damage-over-time on unit `d.tgt` is drawn for `team` while it can see that unit.
+    pub fn shows_dot(&self, team: usize, d: &Dot) -> bool {
+        self.units
+            .get(d.tgt)
+            .is_some_and(|u| u.id == d.tgt_id && (u.team == team || !self.hidden(d.tgt, team)))
     }
 
     /// Cues pushed after sequence number `seen` (pass the previous `cue_seq`).
@@ -6110,5 +6215,231 @@ mod tests {
             g.units[ally].hp
         };
         assert!(hurt(true) > hurt(false) + 60.);
+    }
+
+    // ------------------------------------------------------------ fog for clients
+
+    #[test]
+    fn fog_hides_unseen_level_ups_denies_deaths_and_effects() {
+        let mut g = quiet(0);
+        g.update_sight();
+        // Dusk's fountain lies in Dawn's fog; the player's spot is in Dawn's sight
+        let dark = fountain(1);
+        let lit = g.units[0].pos;
+        assert!(!g.sees(0, dark) && g.sees(0, lit) && g.sees(1, dark));
+        let enemy = 5;
+        g.units[enemy].pos = dark;
+        let foe_creep = creep(&mut g, 1, Kind::Melee, dark);
+        let heard = |g: &Game, team: usize| {
+            g.cues_since(g.inner.cue_seq - 1)
+                .last()
+                .unwrap()
+                .heard_by(team)
+        };
+        let hidden_from_dawn = [
+            Cue::LevelUp { unit: enemy },
+            Cue::Deny {
+                src: enemy,
+                victim: foe_creep,
+            },
+            Cue::Death {
+                unit: foe_creep,
+                killer: enemy,
+            },
+            Cue::Bounty {
+                src: enemy,
+                gold: 40,
+            },
+            Cue::Learn {
+                unit: enemy,
+                slot: 1,
+            },
+            Cue::Cast {
+                src: enemy,
+                slot: 0,
+            },
+            Cue::CastStart {
+                src: enemy,
+                slot: 0,
+            },
+            Cue::SpellImpact {
+                src: enemy,
+                slot: 3,
+            },
+            Cue::AttackHit {
+                src: enemy,
+                tgt: foe_creep,
+            },
+            Cue::Respawn { unit: enemy },
+        ];
+        for c in hidden_from_dawn {
+            g.cue(dark, c);
+            assert_eq!(
+                heard(&g, 0),
+                Heard::Hidden,
+                "{c:?} leaked through Dawn's fog"
+            );
+            assert_eq!(heard(&g, 1), Heard::Seen, "{c:?} hidden from its own team");
+        }
+        // an enemy hero falling in the fog is public news, but nothing to see there
+        g.cue(
+            dark,
+            Cue::Death {
+                unit: enemy,
+                killer: 0,
+            },
+        );
+        assert_eq!(heard(&g, 0), Heard::Announced);
+        // the team's own units, and public announcements, always reach it
+        for c in [
+            Cue::LevelUp { unit: 0 },
+            Cue::Death {
+                unit: 1,
+                killer: enemy,
+            },
+            Cue::Death {
+                unit: STRUCT0 + 7,
+                killer: enemy,
+            },
+            Cue::FirstBlood { killer: enemy },
+            Cue::MultiKill {
+                killer: enemy,
+                n: 2,
+            },
+            Cue::Streak {
+                killer: enemy,
+                n: 3,
+            },
+            Cue::StreakBroken {
+                victim: enemy,
+                n: 3,
+            },
+            Cue::TowerFall { team: 1 },
+            Cue::TowerUnderAttack { team: 0 },
+            Cue::Victory { team: 1 },
+        ] {
+            g.cue(dark, c);
+            assert_eq!(heard(&g, 0), Heard::Seen, "{c:?} kept from Dawn");
+        }
+        // an alarm is the owner's news only
+        g.cue(lit, Cue::TowerUnderAttack { team: 1 });
+        assert_eq!(heard(&g, 0), Heard::Seen, "in sight");
+        g.cue(dark, Cue::TowerUnderAttack { team: 1 });
+        assert_eq!(heard(&g, 0), Heard::Hidden);
+        // in sight but invisible: a level-up must not give the hero away
+        g.units[enemy].pos = lit;
+        g.inner.ex[enemy].invis = 5.;
+        g.cue(lit, Cue::LevelUp { unit: enemy });
+        assert_eq!(heard(&g, 0), Heard::Hidden, "invisible hero's level-up");
+        g.inner.ex[enemy].invis = 0.;
+        g.cue(lit, Cue::LevelUp { unit: enemy });
+        assert_eq!(heard(&g, 0), Heard::Seen);
+        // effects remember who saw them go off
+        g.fx(dark, dark, 120., 1, 0.5, 4);
+        assert_eq!(g.effects.last().unwrap().seen, [false, true]);
+        g.fx(dark, lit, 40., 1, 0.5, 21);
+        assert_eq!(
+            g.effects.last().unwrap().seen,
+            [true, true],
+            "a dash into sight"
+        );
+        g.fx(dark, dark, 120., 0, 0.5, 4);
+        assert_eq!(
+            g.effects.last().unwrap().seen,
+            [true, true],
+            "own effect in the fog"
+        );
+        // missiles, zones and auras
+        let m = Missile {
+            pos: dark,
+            to: lit,
+            tgt: None,
+            speed: 900.,
+            src: enemy,
+            team: 1,
+            hero: 0,
+            slot: 0,
+            rank: 1,
+            kind: 10,
+        };
+        assert!(!g.shows_missile(0, &m) && g.shows_missile(1, &m));
+        let mut z = Zone {
+            pos: dark,
+            to: dark,
+            r: 200.,
+            team: 1,
+            src: enemy,
+            left: 3.,
+            tick: 0.,
+            period: 0.5,
+            dmg: 10.,
+            heal: 0.,
+            slow: 0.,
+            follow: None,
+            channel: false,
+            single: false,
+            kind: 10,
+        };
+        assert!(!g.shows_zone(0, &z));
+        z.pos = lit;
+        z.to = lit;
+        assert!(g.shows_zone(0, &z));
+        z.follow = Some(enemy);
+        g.inner.ex[enemy].invis = 5.;
+        assert!(!g.shows_zone(0, &z), "an aura gave an invisible hero away");
+    }
+
+    /// The critic's round-3 measurement (player hero 8, seed 7, bots on both sides):
+    /// every enemy level-up, deny, creep or summon death and spell effect in a cell
+    /// Dawn can't see must stay hidden from Dawn's client.
+    #[test]
+    fn fog_leaks_nothing_over_a_whole_match() {
+        let mut g = Game::with_seed(8, 7);
+        g.inner.autopilot = true;
+        let mut seen = g.inner.cue_seq;
+        let (mut fogged, mut leaked) = ([0usize; 4], [0usize; 4]);
+        let mut fx_leaks = 0;
+        let mut announced = 0;
+        while g.winner.is_none() && g.time < 1500. {
+            g.step(1. / 30.);
+            for c in g.cues_since(seen) {
+                let (k, unit) = match c.cue {
+                    Cue::LevelUp { unit } => (0, unit),
+                    Cue::Deny { src, .. } => (1, src),
+                    Cue::Death { unit, .. } if unit >= FIRST_MINION => (2, unit),
+                    Cue::Death { unit, .. } if unit < 10 => (3, unit),
+                    _ => continue,
+                };
+                if g.units[unit].team != 1 || g.sees(0, c.pos) {
+                    continue;
+                }
+                fogged[k] += 1;
+                match c.heard_by(0) {
+                    Heard::Hidden => {}
+                    Heard::Announced if k == 3 => announced += 1,
+                    _ => leaked[k] += 1,
+                }
+            }
+            seen = g.inner.cue_seq;
+            for e in g
+                .effects
+                .iter()
+                .filter(|e| e.life >= e.duration && e.team == 1)
+            {
+                if !g.sees(0, e.from) && !g.sees(0, e.to) && e.seen[0] {
+                    fx_leaks += 1;
+                }
+            }
+        }
+        eprintln!(
+            "fog over {:.0} s: fogged level-ups/denies/deaths/hero deaths {fogged:?}, leaked {leaked:?}, effects leaked {fx_leaks}, hero deaths announced {announced}",
+            g.time
+        );
+        assert_eq!(leaked, [0; 4]);
+        assert_eq!(fx_leaks, 0);
+        assert!(
+            fogged[0] > 0 && fogged[2] > 0,
+            "the match never tested the fog: {fogged:?}"
+        );
     }
 }

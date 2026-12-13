@@ -18,6 +18,9 @@ extends SceneTree
 ##   canopy  a tree whose canopy hides part of a hero (the player, or an enemy hero up
 ##           the screen or off to the side) from the default camera fades, including trees
 ##           2-3.5 m south of the hero; trees north of an enemy hero don't
+##   fog     the critic's round-3 match (hero 8, seed 7, bots): no enemy level-up, deny,
+##           creep or summon death or spell effect the player's team couldn't see reaches
+##           the client; an enemy hero falling in the fog arrives as news only
 
 var fails := 0
 
@@ -37,6 +40,7 @@ func _run() -> void:
 	_camera()
 	_select()
 	_canopy()
+	_fog()
 	print("PROBE done: %d failed" % fails)
 	quit(1 if fails > 0 else 0)
 
@@ -558,3 +562,63 @@ func _canopy() -> void:
 		fade.covering(Vector3(fade.cx[id], fade.cy[id] - 2.0, fade.cz[id] - 2.5), chest, Vector3(fade.cx[id], 30, fade.cz[id] + 20), false, {})
 	print("PROBE canopy info  covering() %.1f us a unit (headless, 200 calls); %d checks run" % [(Time.get_ticks_usec() - us) / 200.0, calls])
 	world.free()
+
+# ------------------------------------------------------------------ round 3: fog leaks
+
+func _fog() -> void:
+	# The critic's measurement: every cue and spawned effect the client receives, checked
+	# against the player's team's sight at the tick it arrives.
+	var g := SimBridge.new()
+	g.new_match(8, false, 7)
+	g.set_autopilot(true)
+	var n := SimBridge.vision_size()
+	var cell := SimBridge.vision_cell()
+	var counts := {"level": 0, "deny": 0, "death": 0, "hero": 0, "effect": 0}
+	var leaks := {"level": 0, "deny": 0, "death": 0, "hero": 0, "effect": 0}
+	var t0 := Time.get_ticks_msec()
+	while g.winner() < 0 and g.time() < 1500.0:
+		g.tick()
+		var c := g.take_cues()
+		var s := g.take_spawned()
+		if c.is_empty() and s.is_empty():
+			continue
+		var grid := g.vision_grid()
+		var u := g.units()
+		var sees := func(p: Vector2) -> bool:
+			return grid[clampi(int(p.y / cell), 0, n - 1) * n + clampi(int(p.x / cell), 0, n - 1)] != 0
+		for b in range(0, c.size(), Defs.C_STRIDE):
+			var t := int(c[b])
+			var a := int(c[b + 4])
+			if t not in [Defs.Cue.LEVEL_UP, Defs.Cue.DENY, Defs.Cue.DEATH]:
+				continue
+			if int(u[a * Defs.U_STRIDE + Defs.U_TEAM]) != 1:
+				continue
+			var p := Vector2(c[b + 2], c[b + 3])
+			var key := ""
+			if t == Defs.Cue.LEVEL_UP:
+				key = "level"
+			elif t == Defs.Cue.DENY:
+				key = "deny"
+			elif a < 10:
+				key = "hero"
+			elif a >= 24:
+				key = "death"
+			if key == "":
+				continue
+			counts[key] += 1
+			var fogged: bool = not sees.call(p) or (key == "level" and int(u[a * Defs.U_STRIDE + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0)
+			# a hero's death in the fog may arrive only as news (no position to show)
+			if fogged and not (key == "hero" and c[b + Defs.C_NEWS] == 1.0):
+				leaks[key] += 1
+		for b in range(0, s.size(), Defs.E_STRIDE):
+			if int(s[b + 1]) != 1:
+				continue
+			counts["effect"] += 1
+			if not sees.call(Vector2(s[b + 2], s[b + 3])) and not sees.call(Vector2(s[b + 4], s[b + 5])):
+				leaks["effect"] += 1
+	var ok := true
+	for k in leaks:
+		ok = ok and leaks[k] == 0
+	_check("fog", ok and counts["level"] > 0 and counts["effect"] > 0,
+		"%.0f s of hero 8 seed 7 in %d ms: enemy cues and effects the client got %s, of them out of sight %s" % [
+			g.time(), Time.get_ticks_msec() - t0, counts, leaks])

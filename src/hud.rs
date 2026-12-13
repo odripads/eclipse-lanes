@@ -809,6 +809,9 @@ impl Match {
         let g = &self.g;
         let time = g.time;
         for (zi, z) in g.inner.zones.iter().enumerate() {
+            if !g.shows_zone(0, z) {
+                continue;
+            }
             let fade = (z.left / 0.4).min(1.);
             let p = z.pos;
             let seed = zi * 31;
@@ -941,7 +944,7 @@ impl Match {
     /// Ability missiles in flight.
     pub fn spell_missiles(&self) {
         let g = &self.g;
-        for m in &g.inner.missiles {
+        for m in g.inner.missiles.iter().filter(|m| g.shows_missile(0, m)) {
             let goal = m
                 .tgt
                 .and_then(|(j, id)| g.units.get(j).filter(|u| u.id == id).map(|u| u.pos))
