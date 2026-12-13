@@ -225,10 +225,9 @@ class CanopyFade:
 				continue
 			var feet := (view as Node3D).global_position
 			var chest := minf(view.height * 0.55, 1.6)
-			if not player:
-				var at := feet + Vector3.UP * chest
-				if cam.is_position_behind(at) or not screen.has_point(cam.unproject_position(at)):
-					continue
+			var at := feet + Vector3.UP * chest
+			if cam.is_position_behind(at) or not screen.has_point(cam.unproject_position(at)):
+				continue
 			covering(feet, chest, eye, player, next)
 		for id in next:
 			_write(id, move_toward(float(active.get(id, 0.0)), FADE_AMOUNT, dt * 7.0))

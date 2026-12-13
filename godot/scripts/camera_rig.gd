@@ -16,6 +16,8 @@ const ZMIN := 0.8
 const ZMAX := 1.25
 ## The follow focus sits this far south of the hero (sim units at zoom 1).
 const FOLLOW_OFFSET := 200.0
+## Scenic ground the viewport may show beyond the playable square, in sim units.
+const CAMERA_MARGIN := 120.0
 const PAN_SPEED := 1350.0        # sim units per second at zoom 1
 const EDGE := 10.0               # px from the window border that pans
 
@@ -146,9 +148,29 @@ func _follow_point(hero: Vector2) -> Vector2:
 static func follow_point(hero: Vector2, z: float) -> Vector2:
 	return hero + Vector2(0, FOLLOW_OFFSET * z)
 
+## Screen-corner rays intersected with the focus plane, as a rectangle relative to the
+## focus in sim units. Unlike a fixed focus clamp this accounts for zoom and aspect ratio.
+static func footprint(z: float, aspect: float) -> Rect2:
+	var xf := view_at(Vector3.ZERO, z)
+	var hy := tan(deg_to_rad(FOV) * 0.5)
+	var hx := hy * aspect
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	for ndc in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+		var d := xf.basis * Vector3(ndc.x * hx, ndc.y * hy, -1.0)
+		var t := xf.origin.y / maxf(-d.y, 0.0001)
+		var g := xf.origin + d * t
+		var p := Vector2(g.x, g.z) / Defs.S
+		lo = lo.min(p)
+		hi = hi.max(p)
+	return Rect2(lo, hi - lo)
+
+static func clamp_focus(p: Vector2, _z: float, _aspect: float) -> Vector2:
+	return p.clamp(Vector2.ONE * -CAMERA_MARGIN, Vector2.ONE * (Defs.SIZE + CAMERA_MARGIN))
+
 func _clamp() -> void:
-	focus.x = clampf(focus.x, 420.0, Defs.SIZE - 420.0)
-	focus.y = clampf(focus.y, 260.0, Defs.SIZE + 120.0)
+	var size := get_viewport().get_visible_rect().size
+	focus = clamp_focus(focus, zoom, size.x / maxf(size.y, 1.0))
 
 func _place() -> void:
 	var target := Vector3(focus.x * Defs.S, _focus_h, focus.y * Defs.S)

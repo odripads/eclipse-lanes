@@ -157,6 +157,9 @@ func _noise_texture(size: int, freq: float, octaves: int, seed: int, normal := f
 func _tex(path: String) -> Texture2D:
 	return load(path)
 
+func _lane_params(mat: ShaderMaterial) -> void:
+	mat.set_shader_parameter("lane_quiet", 1.0)
+
 func _chunk_of(x: float, z: float) -> int:
 	var cx := clampi(int((x - origin_m) / size_m * CHUNKS), 0, CHUNKS - 1)
 	var cz := clampi(int((z - origin_m) / size_m * CHUNKS), 0, CHUNKS - 1)
@@ -196,7 +199,9 @@ func _multimesh(data: PackedFloat32Array, meshes: Array, mat: Material, shadows:
 			xforms.append(xf)
 			mm.set_instance_transform(k, xf)
 			if custom:
-				mm.set_instance_custom_data(k, Color(Flora._hash(ids[k], 77), 0, 0, 0))
+				var lane_d := MapGen.lane_distance(data[b] / S, data[b + 2] / S)
+				var quiet := 1.0 - smoothstep(150.0, 360.0, lane_d)
+				mm.set_instance_custom_data(k, Color(Flora._hash(ids[k], 77), 0, quiet, 0))
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
 		mmi.set_meta("xforms", xforms)
@@ -444,6 +449,7 @@ func _build_trees() -> void:
 	var fade_shader: Shader = load("res://shaders/foliage_fade.gdshader")
 	var fallback := [Flora.broadleaf(1), Flora.poplar(5), Flora.broadleaf(7), Flora.pine(3), Flora.pine(9)]
 	var meshes := []
+	var rim_meshes := []
 	var mats := {}
 	var proxies := {}
 	var looks := []   # per key: [scale, squash]
@@ -451,15 +457,18 @@ func _build_trees() -> void:
 	proc_mat.shader = shader
 	proc_mat.set_shader_parameter("leaf_noise", leaf)
 	proc_mat.set_shader_parameter("tint", Color(0.78, 0.86, 0.74))
+	_lane_params(proc_mat)
 	for key in SPECIES.size():
 		var sp: Dictionary = SPECIES[key]
 		var baked := Forest.bake(sp["name"], TREE_TRIS, TREE_SHADOW_TRIS)
 		if baked.is_empty():
 			meshes.append(fallback[key])
+			rim_meshes.append(fallback[key])
 			mats[key] = proc_mat
 			looks.append([TREE_SCALE, 1.0])
 			continue
 		meshes.append(baked[0])
+		rim_meshes.append(baked[1])
 		proxies[key] = baked[1]
 		var m := ShaderMaterial.new()
 		m.shader = shader
@@ -471,6 +480,7 @@ func _build_trees() -> void:
 		m.set_shader_parameter("hue_amount", 0.25)
 		m.set_shader_parameter("backlight_tint", sp["backlight"])
 		m.set_shader_parameter("canopy_from", (baked[0] as Mesh).get_meta("canopy_from", 2.0))
+		_lane_params(m)
 		mats[key] = m
 		looks.append([sp["scale"], sp["squash"]])
 	_groves = FastNoiseLite.new()
@@ -505,6 +515,22 @@ func _build_trees() -> void:
 	canopy_fade = Flora.CanopyFade.new()
 	add_child(canopy_fade)
 	canopy_fade.setup(self, trees, fade_of)
+	var rim_data := mg.scatter("rim_trees")
+	if not rim_data.is_empty():
+		var rim_species := PackedInt32Array()
+		rim_species.resize(rim_data.size() / 6)
+		for i in rim_species.size():
+			rim_species[i] = _species(rim_data, i * 6)
+		var rim_variant := func(_v: float, i: int) -> int: return rim_species[i]
+		var rim_xform := func(d: PackedFloat32Array, b: int) -> Transform3D:
+			var look: Array = looks[rim_species[b / 6]]
+			var s: float = d[b + 3] * look[0]
+			var tall: float = look[1] * (0.9 + 0.2 * Flora._hash(b, 5))
+			var wide := 0.93 + 0.14 * Flora._hash(b, 6)
+			var basis := Basis(Vector3.UP, d[b + 4]).scaled(Vector3(s * wide, s * tall, s * wide))
+			return Transform3D(basis, Vector3(d[b], d[b + 1] - 0.15, d[b + 2]))
+		var rim := _multimesh(rim_data, rim_meshes, proc_mat, false, rim_variant, rim_xform, true, 0.0, [], {}, mats)
+		tree_nodes.append_array(rim)
 
 ## The species of tree `b` (offset in the scatter data), from where it stands: its side of
 ## the river (blended across it), grove noise for clusters of one kind, and the 2D layout's
@@ -592,6 +618,7 @@ func _prop_mat(leafy: float, lift: float, canopy_from: float) -> ShaderMaterial:
 	mat.set_shader_parameter("hue_amount", 0.3)
 	mat.set_shader_parameter("sway_from", 0.1)
 	mat.set_shader_parameter("canopy_from", canopy_from)
+	_lane_params(mat)
 	return mat
 
 func _build_rocks() -> void:
@@ -623,6 +650,7 @@ func _build_shrubs() -> void:
 		mat.set_shader_parameter("tint", Color(0.82, 0.9, 0.76))
 		mat.set_shader_parameter("sway_from", 0.1)
 		mat.set_shader_parameter("canopy_from", 0.12)
+		_lane_params(mat)
 		shrub_nodes = _multimesh(mg.scatter("shrubs"), [Flora.bush(2), Flora.bush(5), Flora.bush(8, true), Flora.bush(11, true)], mat, true,
 			func(v: float, _i: int) -> int: return int(v * 4.0) % 4,
 			_std_xform, true, 70.0)
