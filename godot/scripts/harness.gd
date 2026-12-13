@@ -355,7 +355,36 @@ func _ablate(b: Battle) -> void:
 			if not groups.has(key):
 				groups[key] = []
 			groups[key].append(c)
+	var count := func(list: Array) -> String:
+		var inst := 0
+		var tris := 0
+		for c: MultiMeshInstance3D in list:
+			inst += c.multimesh.instance_count
+			tris += c.multimesh.instance_count * c.multimesh.mesh.get_faces().size() / 3
+		return "%d chunks, %d instances, %dk tris" % [list.size(), inst, tris / 1000]
+	print("ABLATE trees: %s; shrubs: %s; rocks: %s; grass and flowers: %s; shadow proxies: %s" % [count.call(w.tree_nodes),
+		count.call(w.shrub_nodes), count.call(w.rock_nodes), count.call(w.grass_nodes), count.call(w.shadow_proxies)])
+	var casting := func(list: Array, on: bool) -> void:
+		for c: GeometryInstance3D in list:
+			if not c.has_meta("cast"):
+				c.set_meta("cast", c.cast_shadow)
+			c.cast_shadow = c.get_meta("cast") if on else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var showing := func(list: Array, on: bool) -> void:
+		for c: Node3D in list:
+			c.visible = on
+	var split_mode := w.sun.directional_shadow_mode
+	var ssaa := get_viewport().screen_space_aa
 	var steps := [
+		["opaque trees (all on fade twin)", func(on): w.canopy_fade.warm(not on)],
+		["tree shadow casting", func(on): casting.call(w.tree_nodes + w.shadow_proxies, on)],
+		["shrub shadow casting", func(on): casting.call(w.shrub_nodes, on)],
+		["rock shadow casting", func(on): casting.call(w.rock_nodes, on)],
+		["trees", func(on): showing.call(w.tree_nodes + w.shadow_proxies, on)],
+		["shrubs", func(on): showing.call(w.shrub_nodes, on)],
+		["rocks", func(on): showing.call(w.rock_nodes, on)],
+		["grass and flowers", func(on): showing.call(w.grass_nodes, on)],
+		["2 shadow splits (1 split)", func(on): w.sun.directional_shadow_mode = split_mode if on else DirectionalLight3D.SHADOW_ORTHOGONAL],
+		["fxaa", func(on): get_viewport().screen_space_aa = ssaa if on else Viewport.SCREEN_SPACE_AA_DISABLED],
 		["sun shadows", func(on): w.sun.shadow_enabled = on],
 		["ssao", func(on): e.ssao_enabled = on],
 		["glow", func(on): e.glow_enabled = on],
@@ -381,11 +410,13 @@ func _ablate(b: Battle) -> void:
 	for key in groups:
 		var list: Array = groups[key]
 		steps.append([key + " x%d chunks" % list.size(), func(on): for c in list: c.visible = on])
+	# paired: the fight keeps moving, so each step is measured against a fresh base
 	for st in steps:
+		var with_it: float = await gpu.call()
 		st[1].call(false)
 		var t: float = await gpu.call()
 		st[1].call(true)
-		print("ABLATE without %-28s gpu %.2f ms" % [st[0], t])
+		print("ABLATE without %-34s gpu %.2f ms  (with %.2f, saves %+.2f)" % [st[0], t, with_it, with_it - t])
 
 # ------------------------------------------------------------------ hitches
 
@@ -466,11 +497,15 @@ func _hitch() -> void:
 func _record(b: Battle, seconds: float, track: Callable) -> Dictionary:
 	var vp_rid := get_viewport().get_viewport_rid()
 	var frames := PackedFloat32Array()
+	var gpus := PackedFloat32Array()
+	var stamps := PackedFloat32Array()
+	var compiles := 0
 	var spikes: Array[String] = []
 	var causes := {}
 	# worst time per script section over the whole run, and frames with any section > 4 ms
 	var section_max := {}
 	var cpu_max := {}
+	var cpu_sum := {}
 	var over4 := 0
 	var over4_cpu := 0
 	# frames over 33 ms whose main thread ran on a CPU for under 60% of the frame, with
@@ -505,7 +540,10 @@ func _record(b: Battle, seconds: float, track: Callable) -> Dictionary:
 		var d_nodes := nodes - nodes_prev
 		pc_prev = pc
 		nodes_prev = nodes
+		compiles += d_pc
 		frames.append(ms)
+		gpus.append(RenderingServer.viewport_get_measured_render_time_gpu(vp_rid))
+		stamps.append((now - start) / 1000000.0)
 		if track.is_valid() and frames.size() % 15 == 0:
 			track.call()
 		var us: Dictionary = p["usec"]
@@ -519,6 +557,7 @@ func _record(b: Battle, seconds: float, track: Callable) -> Dictionary:
 				section_max[k] = v
 			if c > int(cpu_max.get(k, 0)):
 				cpu_max[k] = c
+			cpu_sum[k] = int(cpu_sum.get(k, 0)) + c
 			# top-level script sections (the sim tick is Rust, sub-sections hold a "/" or ":")
 			var top := k != "sim" and not ("/" in k or ":" in k)
 			heavy = heavy or (top and v > 4000)
@@ -557,9 +596,9 @@ func _record(b: Battle, seconds: float, track: Callable) -> Dictionary:
 			if tags.is_empty(): tags.append("other (render/OS)")
 			for t in tags:
 				causes[t] = int(causes.get(t, 0)) + 1
-	return {"frames": frames, "spikes": spikes, "causes": causes, "clock0": clock0,
+	return {"frames": frames, "gpus": gpus, "stamps": stamps, "compiles": compiles, "spikes": spikes, "causes": causes, "clock0": clock0,
 		"clock1": b.bridge.time(), "seconds": (Time.get_ticks_usec() - start) / 1000000.0,
-		"section_max": section_max, "over4": over4, "cpu_max": cpu_max, "over4_cpu": over4_cpu,
+		"section_max": section_max, "over4": over4, "cpu_max": cpu_max, "cpu_sum": cpu_sum, "over4_cpu": over4_cpu,
 		"preempted": preempted, "has_cpu": has_cpu}
 
 func _hitch_summary(label: String, r: Dictionary) -> Array[String]:
@@ -578,7 +617,32 @@ func _hitch_summary(label: String, r: Dictionary) -> Array[String]:
 		Defs.clock(r["clock0"]), Defs.clock(r["clock1"]), size.x, size.y, main.world.quality])
 	lines.append("HITCH %s frame ms: p50 %.1f  p90 %.1f  p99 %.1f  max %.1f  avg fps %.1f" % [label, _pct(sorted, 0.5), _pct(sorted, 0.9),
 		_pct(sorted, 0.99), sorted[sorted.size() - 1] if not sorted.is_empty() else 0.0, frames.size() / maxf(total_s, 0.001)])
-	lines.append("HITCH %s frames over 33 ms: %d, over 20 ms: %d" % [label, over33, over20])
+	lines.append("HITCH %s frames over 33 ms: %d, over 20 ms: %d; pipelines compiled: %d" % [label, over33, over20, r["compiles"]])
+	# GPU time per frame (the viewport's measured render time), overall and per 30 s of
+	# the run: a fanless laptop throttles under a long vsync-off run, so it drifts upward
+	var gpus: PackedFloat32Array = r["gpus"]
+	var stamps: PackedFloat32Array = r["stamps"]
+	var gs := gpus.duplicate()
+	gs.sort()
+	var gsum := 0.0
+	for g in gpus:
+		gsum += g
+	var windows := []
+	var w_sum := 0.0
+	var w_n := 0
+	var w_end := 30.0
+	for k in gpus.size():
+		if stamps[k] > w_end:
+			windows.append("%.1f" % (w_sum / maxf(w_n, 1)))
+			w_sum = 0.0
+			w_n = 0
+			w_end += 30.0
+		w_sum += gpus[k]
+		w_n += 1
+	if w_n > 0:
+		windows.append("%.1f" % (w_sum / w_n))
+	lines.append("HITCH %s gpu ms: avg %.1f  p50 %.1f  p90 %.1f  p99 %.1f  max %.1f; avg per 30 s: %s" % [label, gsum / maxf(gpus.size(), 1),
+		_pct(gs, 0.5), _pct(gs, 0.9), _pct(gs, 0.99), gs[gs.size() - 1] if not gs.is_empty() else 0.0, ", ".join(windows)])
 	if r["has_cpu"]:
 		lines.append("HITCH %s frames over 33 ms with the main thread parked by the OS (on a CPU under 60%% of the frame, GPU under 25 ms): %d" % [label, r["preempted"]])
 	var cl := []
@@ -597,6 +661,11 @@ func _hitch_summary(label: String, r: Dictionary) -> Array[String]:
 		for k: String in ["sim", "cues", "units", "fx", "hud", "bars", "canopy"]:
 			ctop.append("%s %.1f" % [k, int(cmax.get(k, 0)) / 1000.0])
 		lines.append("HITCH %s worst ms per section in any frame (main-thread CPU): %s; frames with a script section over 4 ms of CPU: %d" % [label, ", ".join(ctop), r["over4_cpu"]])
+		var csum: Dictionary = r["cpu_sum"]
+		var avg := []
+		for k: String in ["sim", "cues", "units", "fx", "hud", "bars", "canopy"]:
+			avg.append("%s %.2f" % [k, int(csum.get(k, 0)) / 1000.0 / maxf(frames.size(), 1)])
+		lines.append("HITCH %s average ms per frame per section (main-thread CPU): %s" % [label, ", ".join(avg)])
 	var subs := []
 	var keys := smax.keys()
 	keys.sort_custom(func(a, b): return int(smax[a]) > int(smax[b]))
