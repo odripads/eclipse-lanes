@@ -20,9 +20,18 @@ fn seeded_bot_matches_are_deterministic() {
         let first = play_match(hero, seed);
         let second = play_match(hero, seed);
         assert!(first.winner.is_some(), "seed {seed} did not finish");
-        assert_eq!(first.winner, second.winner, "winner differs for seed {seed}");
-        assert_eq!(first.final_tick, second.final_tick, "final tick differs for seed {seed}");
-        assert_eq!(first.hero_kills, second.hero_kills, "kills differ for seed {seed}");
+        assert_eq!(
+            first.winner, second.winner,
+            "winner differs for seed {seed}"
+        );
+        assert_eq!(
+            first.final_tick, second.final_tick,
+            "final tick differs for seed {seed}"
+        );
+        assert_eq!(
+            first.hero_kills, second.hero_kills,
+            "kills differ for seed {seed}"
+        );
         assert_eq!(first.gold, second.gold, "gold differs for seed {seed}");
         assert_eq!(first.xp, second.xp, "experience differs for seed {seed}");
     }
@@ -39,4 +48,145 @@ fn five_seeded_bot_matches_terminate_within_the_cap() {
             result.final_tick
         );
     }
+}
+
+#[test]
+fn full_match_preserves_per_tick_invariants() {
+    let (hero, seed) = SEEDED_MATCHES[4];
+    let mut g = Game::with_seed(hero, seed);
+    g.inner.autopilot = true;
+    let mut countdown_ticks = 0;
+    let mut fountain_respawns = 0;
+
+    while g.winner.is_none() && (g.time * 30.).round() as u64 <= MATCH_TICK_LIMIT {
+        let tick = (g.time * 30.).round() as u64 + 1;
+        let dead_before: Vec<bool> = g.units.iter().map(|u| u.hp <= 0.).collect();
+        let ids_before: Vec<usize> = g.units.iter().map(|u| u.id).collect();
+        let respawn_before: [f32; 10] = std::array::from_fn(|i| g.units[i].respawn);
+        let ember_before: [Option<Vec2>; 10] = std::array::from_fn(|i| g.inner.ex[i].ember_spot);
+        let seen = g.inner.cue_seq;
+        g.step(DT);
+        let fresh: Vec<CueAt> = g.cues_since(seen).copied().collect();
+        let mut revived = [false; 10];
+
+        for c in &fresh {
+            match c.cue {
+                Cue::AttackStart { src }
+                | Cue::AttackRelease { src, .. }
+                | Cue::CastStart { src, .. }
+                | Cue::Cast { src, .. } => {
+                    let returned = fresh.iter().any(|c| {
+                        matches!(c.cue, Cue::Respawn { unit } | Cue::EmberRevive { unit } if unit == src)
+                    });
+                    assert!(
+                        !dead_before[src] || g.units[src].id != ids_before[src] || returned,
+                        "dead unit {src} acted on tick {tick}: {:?}",
+                        c.cue
+                    );
+                }
+                Cue::Respawn { unit } => {
+                    revived[unit] = true;
+                    fountain_respawns += 1;
+                    assert!(dead_before[unit], "living hero {unit} emitted a respawn");
+                    assert!(
+                        c.pos.distance(fountain(g.units[unit].team)) < 1e-3,
+                        "hero {unit} respawned at {:?}, not its fountain",
+                        c.pos
+                    );
+                }
+                Cue::EmberRevive { unit } => {
+                    revived[unit] = true;
+                    let spot = ember_before[unit].expect("Ember revive without a death spot");
+                    assert!(
+                        c.pos.distance(spot) < 1e-3,
+                        "Ember revive moved hero {unit}"
+                    );
+                }
+                // A projectile released while alive may land after its owner dies.
+                _ => {}
+            }
+        }
+
+        for (i, u) in g.units.iter().enumerate() {
+            assert!(
+                u.hp.is_finite() && u.max_hp.is_finite(),
+                "unit {i} has invalid HP on tick {tick}"
+            );
+            assert!(
+                u.hp >= 0.,
+                "unit {i} has negative HP {} on tick {tick}",
+                u.hp
+            );
+            if u.hp > 0. {
+                assert!(
+                    u.hp <= u.max_hp,
+                    "unit {i} has HP {}/{} on tick {tick}",
+                    u.hp,
+                    u.max_hp
+                );
+            }
+            assert!(
+                u.mana.is_finite()
+                    && u.max_mana.is_finite()
+                    && (0. ..=u.max_mana).contains(&u.mana),
+                "unit {i} has mana {}/{} on tick {tick}",
+                u.mana,
+                u.max_mana
+            );
+            assert!(
+                u.pos.x.is_finite() && u.pos.y.is_finite(),
+                "unit {i} has a non-finite position on tick {tick}"
+            );
+            assert!(
+                (0. ..=SIZE).contains(&u.pos.x) && (0. ..=SIZE).contains(&u.pos.y),
+                "unit {i} left the map at {:?} on tick {tick}",
+                u.pos
+            );
+            assert!(
+                i128::try_from(u.gold).is_ok_and(|gold| gold >= 0),
+                "unit {i} has negative gold on tick {tick}"
+            );
+            for (slot, &cd) in u.cd.iter().enumerate() {
+                assert!(
+                    cd.is_finite() && cd >= 0.,
+                    "hero {i} spell {slot} cooldown is {cd}"
+                );
+            }
+            let e = &g.inner.ex[i];
+            for (slot, &cd) in e.item_cd.iter().enumerate() {
+                assert!(
+                    cd.is_finite() && cd >= 0.,
+                    "unit {i} item {slot} cooldown is {cd}"
+                );
+            }
+            assert!(
+                e.skill_cd.is_finite() && e.skill_cd >= 0.,
+                "unit {i} skill cooldown is negative"
+            );
+            if u.hp <= 0. {
+                assert!(e.swing.is_none(), "dead unit {i} has an attack in progress");
+                assert!(e.casting.is_none(), "dead unit {i} has a cast in progress");
+            }
+        }
+
+        for i in 0..10 {
+            if dead_before[i] && g.units[i].hp <= 0. && !revived[i] {
+                let before = respawn_before[i];
+                let after = g.units[i].respawn;
+                assert!(
+                    before > 0. && after >= 0.,
+                    "hero {i} has invalid respawn timers"
+                );
+                assert!(
+                    (before - after - DT).abs() < 1e-3,
+                    "hero {i} respawn timer went {before} -> {after} on tick {tick}"
+                );
+                countdown_ticks += 1;
+            }
+        }
+    }
+
+    assert!(g.winner.is_some(), "invariant match reached the tick cap");
+    assert!(fountain_respawns > 0, "match exercised no normal respawn");
+    assert!(countdown_ticks > 0, "match exercised no respawn countdown");
 }
