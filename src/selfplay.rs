@@ -325,6 +325,34 @@ pub(crate) mod bot_report {
         pub tick_us: Vec<f32>,
         pub think_us: Vec<f32>,
         pub calls_max: u32,
+        /// Idle ticks by cause: the bot's task, its order and the match phase.
+        pub idle_why: std::collections::BTreeMap<String, u32>,
+    }
+
+    /// Why hero `i` stands idle, for the report: task, order and phase.
+    fn idle_cause(g: &Game, i: usize) -> String {
+        let e = &g.inner.ex[i];
+        let task = match e.task {
+            Some((t, _)) => format!("{t:?}").split('(').next().unwrap_or("").to_string(),
+            None => "lane".into(),
+        };
+        let order = format!("{:?}", e.order);
+        let order = order.split(['(', ' ', '{']).next().unwrap_or("").to_string();
+        let phase = if g.time < 300. {
+            "laning"
+        } else if g.time < GROUP_TIME {
+            "mid"
+        } else if g.time < 1200. {
+            "grouped"
+        } else {
+            "late"
+        };
+        let home = g.units[i].pos.distance(fountain(g.units[i].team)) <= FOUNTAIN_RADIUS;
+        format!(
+            "{task}/{order}/{phase}{}{}",
+            if home { "/fountain" } else { "" },
+            if e.retreat { "/retreat" } else { "" }
+        )
     }
 
     /// Hero deaths further apart than this are separate fights.
@@ -444,6 +472,7 @@ pub(crate) mod bot_report {
                 m.alive[i] += 1;
                 if idle(&g, i, before[i]) {
                     m.idle[i] += 1;
+                    *m.idle_why.entry(idle_cause(&g, i)).or_insert(0) += 1;
                     if idle_since[i].is_nan() {
                         idle_since[i] = g.time;
                     }
@@ -575,6 +604,23 @@ pub(crate) mod bot_report {
             fights as f32 / n,
             deaths as f32 / fights.max(1) as f32,
             teamfights as f32 / n
+        );
+        let mut why: std::collections::BTreeMap<&str, u32> = Default::default();
+        for m in all {
+            for (k, v) in &m.idle_why {
+                *why.entry(k.as_str()).or_insert(0) += v;
+            }
+        }
+        let mut why: Vec<(&str, u32)> = why.into_iter().collect();
+        why.sort_by(|a, b| b.1.cmp(&a.1));
+        let total: u32 = why.iter().map(|w| w.1).sum();
+        println!(
+            "Idle causes (task/order/phase): {}",
+            why.iter()
+                .take(8)
+                .map(|(k, v)| format!("{k} {:.0}%", 100. * *v as f32 / total.max(1) as f32))
+                .collect::<Vec<_>>()
+                .join(", ")
         );
         let mut ticks: Vec<f32> = all.iter().flat_map(|m| m.tick_us.iter().cloned()).collect();
         let mut think: Vec<f32> = all
