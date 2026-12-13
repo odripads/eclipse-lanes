@@ -430,6 +430,8 @@ pub const TOWER_ALARM_PERIOD: f32 = 15.;
 const RANGE_BUFFER: f32 = 250.;
 /// After this many seconds creeps deal growing bonus damage to structures.
 const STALL_TIME: f32 = 840.;
+/// Respawn times start climbing steeply after this (see `hero_death`).
+const LATE_RESPAWN: f32 = 1500.;
 const STRUCT0: usize = 10; // towers/cores start index
 const FIRST_MINION: usize = 24;
 const LANE_OF_SLOT: [usize; 5] = [1, 0, 0, 2, 2];
@@ -581,6 +583,19 @@ pub struct Ex {
     pub buyback_at: f32,
     /// Bots: items of the opening shop plan bought so far.
     pub shop_step: usize,
+    /// Bots: a team assignment (gank, defence, push) and the sim time it lapses.
+    pub task: Option<(Task, f32)>,
+}
+
+/// A bot's team assignment, set by the team planner (see `plan_team`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Task {
+    /// Leave the lane to catch enemy hero `.0` with the allies sent along.
+    Gank(usize),
+    /// Stand by allied structure `.0` against a push.
+    Defend(usize),
+    /// Siege enemy structure `.0` while the team has the numbers after a fight.
+    Push(usize),
 }
 
 /// A delayed area strike (meteor, avalanche, artillery shell). Lands after `t`.
@@ -788,6 +803,9 @@ pub struct State {
     /// Items each hero sold and times each hero bought back.
     pub sold: [usize; 10],
     pub buybacks: [usize; 10],
+    /// Bot team planner: next defence check and next gank try, per team.
+    pub plan_t: [f32; 2],
+    pub gank_t: [f32; 2],
 }
 
 struct Base {
@@ -1023,6 +1041,8 @@ impl Game {
                 dots: vec![],
                 sold: [0; 10],
                 buybacks: [0; 10],
+                plan_t: [0.; 2],
+                gank_t: [0.; 2],
             },
         };
         let picks = lineup(&mut g);
@@ -2890,7 +2910,8 @@ impl Game {
         let streak = self.inner.ex[v].streak;
         let u = &mut self.units[v];
         u.deaths += 1;
-        u.respawn = 5. + 1.6 * lvl as f32 + now / 90.;
+        // past 25 minutes a lost fight costs much longer, so late games close out
+        u.respawn = 5. + 1.6 * lvl as f32 + now / 90. + ((now - LATE_RESPAWN) / 5.).max(0.);
         // dying costs unreliable gold
         u.gold = u.gold.saturating_sub(30 * lvl);
         let e = &mut self.inner.ex[v];
@@ -3326,6 +3347,12 @@ impl Game {
         // A fixed iteration order gives Dawn first strike on simultaneous attacks.
         // Use the match RNG to settle ties reproducibly on each simulation tick.
         let reverse = self.rand() < 0.5;
+        for team in 0..2 {
+            if self.time >= self.inner.plan_t[team] {
+                self.inner.plan_t[team] = self.time + 1.;
+                self.plan_team(team);
+            }
+        }
         for j in 0..10 {
             let i = if reverse { (j + 5) % 10 } else { j };
             if i == 0 && !self.inner.autopilot {
