@@ -46,6 +46,7 @@ var cards_done := false
 var said: Array = []
 var _t := 0.0
 var _rects := {}
+var _hover := ""
 var _cards: Array[Texture2D] = []
 var _focus := 0
 var _art_in := 0.0
@@ -82,7 +83,8 @@ func setup(w: World, a: Sfx) -> void:
 	_show(Screen.TITLE)
 	_set_3d(false)
 	if audio:
-		audio.set_scene("menu")
+		audio.preload_music()
+		audio.enter_menu()
 
 ## Card art: a head-and-shoulders render of each hero's model (forge or placeholder),
 ## so every card matches. Cards show a monogram until their render is ready.
@@ -113,12 +115,13 @@ func activate(on: bool) -> void:
 	set_process_input(on)
 	_set_3d(not on)
 	if on:
+		# the menu scene first: showing the hero select starts its music and line
+		if audio:
+			audio.enter_menu()
 		_request_splashes()
 		_select(hero)
 		_show(Screen.SELECT)
 		Cursors.use("point")
-		if audio:
-			audio.set_scene("menu")
 	else:
 		_shown = ""
 		_incoming = ""
@@ -148,6 +151,9 @@ func _show(s: Screen) -> void:
 	screen = s
 	if root:
 		root.queue_redraw()
+	# the title has its theme; the hero select its own, and the announcer asks for a hero
+	if audio:
+		audio.menu_screen("title" if s == Screen.TITLE else "select")
 
 func _select(h: int) -> void:
 	hero = h
@@ -170,6 +176,16 @@ func _process(dt: float) -> void:
 	_parallax = _parallax.lerp(aim, 1.0 - exp(-1.5 * dt))
 	_step_fade(dt)
 	root.queue_redraw()
+	# a soft tick when the pointer moves onto a card or a button
+	var over := ""
+	for key in _rects:
+		if (_rects[key] as Rect2).has_point(m):
+			over = key
+			break
+	if over != _hover:
+		_hover = over
+		if over != "" and audio:
+			audio.ui("ui_hover")
 
 ## Crossfade: a newly picked splash fades in over the one shown once it has loaded. A
 ## pick during a fade keeps whichever of the two is more visible underneath.

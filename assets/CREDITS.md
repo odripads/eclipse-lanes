@@ -5,24 +5,28 @@ comes from, or imitates, any commercial game. The Godot client copies these file
 `godot/assets/game/` (`godot/build.sh`); its own models, textures and procedural assets are
 credited in [`godot/assets/CREDITS.md`](../godot/assets/CREDITS.md).
 
-## Sound effects and announcer (`sfx/`)
+## Sound effects, voices and announcer (`sfx/`)
 
-Generated for Eclipse with ElevenLabs on the project owner's plan: text-to-sound for effects,
-speech with the library voice "Atlas – The Epic Voice" for the announcer. Clip list,
-processing and format: [`sfx/README.md`](sfx/README.md).
+Generated for Eclipse with ElevenLabs on the project owner's plan: text-to-sound
+(`eleven_text_to_sound_v3`) for effects and ambience loops, speech (`eleven_v4`) with ElevenLabs
+library voices for the announcer ("Atlas – The Epic Voice") and the first ten heroes' voice
+lines (`sfx/voice/<hero>/`). No voice imitates a real person. Clip list, processing and format:
+[`sfx/README.md`](sfx/README.md).
 
-## Hero voice lines (`vo/`)
+## The four newest heroes' voices (`sfx/voice/kessa`, `haldor`, `yselle`, `wenna`)
 
 Generated for Eclipse with ElevenLabs speech (eleven_v4) on the project owner's plan, in library
 voices: "Blondie – Intense Woman" (Kessa), "Rob – Tough, Calloused, British" (Haldor), "Lison –
 soft French accent" (Yselle) and "Emese – warm, mythic" (Wenna). Every line was checked with
-Whisper, trimmed and loudness-normalised; 44.1 kHz mono Ogg Vorbis. Only the Godot client plays
-them; the line list is in [`docs/heroes.md`](../docs/heroes.md#voice-lines-and-splash-art).
+Whisper, trimmed and loudness-normalised; 44.1 kHz mono Ogg Vorbis. Both clients play them like
+the other ten heroes' lines; the line list is in
+[`docs/heroes.md`](../docs/heroes.md#voice-lines-and-splash-art).
 
 ## Music (`music/`)
 
-`menu.ogg` (hero select theme) and `battle.ogg` (in-match loop): instrumental tracks generated
-for Eclipse with ElevenLabs Music on the project owner's plan.
+Instrumental tracks generated for Eclipse with ElevenLabs Music (`eleven_music_v2_5`) on the
+project owner's plan: `menu_theme`, `hero_select`, `loading`, `laning`, `laning_2`, `jungle`,
+`battle_mid`, `battle_late`, `siege`, `boss` (loops) and the `victory` / `defeat` stingers.
 
 ## Key art (`art/`)
 

@@ -51,6 +51,7 @@ Tharvok, the Undertide, waits in a pit in the southeast river: a basin of low gr
 | T | Hold to show the Watchlight's planting range, release (or left click) to plant one at the cursor; right click cancels |
 | Right click on a Tide Ember or Deep Pearl | Walk over and pick it up |
 | V | Drink a Deep Pearl |
+| L | Taunt: your hero laughs or taunts (a short cooldown stops spam) |
 | B then 1–6 | Open the shop and buy an upgrade |
 | Minimap | Left click to look, right click to order |
 | Screen edges or arrows | Pan freely |

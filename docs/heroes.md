@@ -558,17 +558,16 @@ The four newest heroes have painted splashes and recorded voice lines, made with
   window isn't 16:9 the crop keeps the hero, right of centre), and the 2D client crops each hero
   card around the face. A hero without a splash shows its card portrait over the dimmed vale
   instead.
-- **Voice lines** – `assets/vo/<hero>_<line>.ogg`, mono 44.1 kHz Vorbis, 27 recorded lines per
-  hero plus `cast_r`, a copy of `ult1`. The Godot client plays `spawn1` / `spawn2` (one of the
-  two as the match starts), `respawn`, `cast_q`, `cast_w`, `cast_e`, `cast_r`, `kill1` / `kill2`
-  (alternating, on a hero kill), `death` and `win`. Only the player's hero speaks; its lines are
-  loaded with the match (`Sfx.preload_all`), never mid-match, and each waits until the announcer
-  is quiet. The rest (`ult2`, `move1`, `move2`, `attack`, `level`, `notready`, `nomana`, `buy`,
-  `lowhp`, `deny`, `laugh`, `thanks`, `boss`, `ember`, `taunt`, `firstblood`) wait for the audio
-  branch to wire them for every hero; the older ten take the same file names. The voices are
-  ElevenLabs library voices: Kessa "Blondie – Intense Woman", Haldor "Rob – Tough, Calloused,
-  British", Yselle "Lison – soft French accent" and Wenna "Emese – warm, mythic". The 2D client
-  plays none of them.
+- **Voice lines** – `assets/sfx/voice/<hero>/<line>.ogg` like the other ten heroes' (mono
+  Vorbis, loudness matched to theirs), 27 recorded lines per hero plus `cast_r`, a copy of
+  `ult1`. They play through the same hero voice as the first ten (`assets/sfx/README.md`): the
+  24 shared lines (`spawn1-2`, `move1-2`, `attack`, `kill1-2`, `ult1-2`, `death`, `respawn`,
+  `level`, `notready`, `nomana`, `buy`, `lowhp`, `deny`, `laugh`, `thanks`, `boss`, `ember`,
+  `taunt`, `firstblood`, `win`) on the same events in both clients, and in the Godot client also
+  `cast_q`, `cast_w` and `cast_e` when the hero casts that spell (the ultimate keeps `ult1` /
+  `ult2`). Only the player's hero speaks; its lines load with the match, never mid-match. The
+  voices are ElevenLabs library voices: Kessa "Blondie – Intense Woman", Haldor "Rob – Tough,
+  Calloused, British", Yselle "Lison – soft French accent" and Wenna "Emese – warm, mythic".
 
 ---
 

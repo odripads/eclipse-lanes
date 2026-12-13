@@ -48,8 +48,9 @@ From [Poly Haven](https://polyhaven.com), CC0 1.0 ([licence](https://polyhaven.c
 - Sound effects, announcer and music: generated for Eclipse with ElevenLabs on the project
   owner's plan (see `../assets/sfx/README.md`).
 - Champion card art: `../assets/heroes/`.
-- Hero voice lines (Godot only): generated for Eclipse with ElevenLabs speech on the project
-  owner's plan (see `../assets/CREDITS.md`), copied to `assets/game/vo/`.
+- The four newest heroes' voice lines: generated for Eclipse with ElevenLabs speech on the
+  project owner's plan (see `../assets/CREDITS.md`), copied with the other voices to
+  `assets/game/sfx/voice/`.
 - Key art (title screen, loading screen, a splash per hero): generated for Eclipse with
   ElevenLabs image generation on the project owner's plan (see `../assets/CREDITS.md`),
   copied to `assets/game/art/` and imported lossless (no VRAM compression).

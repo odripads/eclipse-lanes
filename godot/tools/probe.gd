@@ -66,6 +66,21 @@ extends SceneTree
 ##           item tiers follow the recipes; the ability buttons, their frames and the effect
 ##           row fit the console; tooltip icons and glyphs stay inside their panels, clear of
 ##           the text (checked with the tooltips)
+##   audio   every clip Sfx names (effects and their takes, announcer, music) loads and all
+##           10 heroes' 24 voice lines resolve; announcer queue rules
+##   music   the front end's title, hero select and loading themes; the in-match music's
+##           priority-plus-hysteresis steps, its tracks, the laning
+##           beds alternating, the ending's stinger handing over to the loading theme
+##   voice   one hero line at a time (a weightier one cuts in), category cooldowns, acks
+##           sharing one, quiet under the announcer; the boss, Ember and camp hooks' lines
+##   sound   the jungle by ear: each jungle cue the sim sends (Tharvok's bite, bash,
+##           shockwave and fall, the creatures' shots, hits, skills and deaths, the Tide
+##           Ember taken, burning, rising and fading, the Deep Pearl taken, drunk and broken)
+##           plays the generated clips and announcer lines through one set of hooks, with no
+##           stand-in fallbacks; Tharvok's fall and an Ember save duck the mix; the boss
+##           music is wanted while he fights near the camera; jungle_tick() finds the pit,
+##           says the wilds awaken once, hears a camp fill only in sight near the camera,
+##           and says Tharvok is back once the team sees him
 
 var fails := 0
 
@@ -112,6 +127,9 @@ func _run() -> void:
 	_jungle()
 	_tiers()
 	_icons()
+	await _audio_assets()
+	await _audio_rules()
+	await _audio_jungle()
 	_freeze()
 	print("PROBE done: %d failed" % fails)
 	quit(1 if fails > 0 else 0)
@@ -1725,7 +1743,7 @@ func _audio() -> void:
 	sfx.counterplay(row.call(0.9, 0.0, false), cur)
 	var unseen: Array = heard.call()
 	_check("audio", third == ["boulder@0.55"] and two.has("boulder@0.7") and pinned.has(Sfx.PIN_SFX)
-			and ducked < 0.5 and snapped.has(Sfx.BIND_BREAK_SFX[0]) and snapped.has(Sfx.BIND_BREAK_SFX[1])
+			and ducked < 0.5 and Sfx.BIND_BREAK_SFX.all(func(c): return snapped.has(c))
 			and unseen.is_empty(),
 		"counterplay by ear: a third %s, two thirds %s, the pin %s (incidental gain then %.2f), a broken bind %s, unseen rows %s" % [
 			third, two, pinned, ducked, snapped, unseen])
@@ -1745,13 +1763,324 @@ func _audio() -> void:
 		"Gloamwell claimed by Dawn: %s (incidental gain %.2f)" % [claimed, claim_duck])
 	# stop the music match_start began before freeing the node (a player freed while
 	# playing leaves its stream to the audio server at exit)
-	for p in sfx._loops.values():
-		(p as AudioStreamPlayer).stop()
-	for p in sfx._pool:
-		p.stop()
-	sfx._announcer.stop()
+	await _free_sfx(sfx)
+
+## Stop an Sfx node's players, free it, and give the audio server time to drop their
+## playbacks (it does so over its next mixes and frames; quitting before that reports
+## their streams still in use at exit).
+func _free_sfx(sfx: Sfx) -> void:
+	sfx.stop_all()
 	await process_frame
+	await create_timer(0.1).timeout
 	sfx.free()
+	await create_timer(0.15).timeout
+	await process_frame
+
+## Every clip the client names (effects and their takes, announcer lines, music) loads,
+## and every hero's 24 voice lines resolve.
+func _audio_assets() -> void:
+	var sfx := Sfx.new()
+	root.add_child(sfx)
+	sfx.process_mode = Node.PROCESS_MODE_DISABLED
+	var names := Sfx.all_clips()
+	var missing: Array[String] = []
+	for n in names:
+		if sfx._stream(n) == null:
+			missing.append(n)
+	_check("audio", missing.is_empty() and names.size() > 150,
+		"files: %d clips named (effects, takes, announcer, music), missing %s" % [names.size(), missing])
+	var lines_missing: Array[String] = []
+	var short: Array[String] = []
+	for h in Sfx.VOICES.size():
+		for line in Sfx.VOICE_LINES:
+			var clip := Sfx.voice_clip(h, line)
+			var st := sfx._stream(clip)
+			if st == null:
+				lines_missing.append(clip)
+			elif st.get_length() < 0.2:
+				short.append(clip)
+	var unknown: Array[String] = []
+	for cat in Sfx.HERO_LINES:
+		for line in Sfx.HERO_LINES[cat][0]:
+			if not Sfx.VOICE_LINES.has(line) and not Sfx.CAST_LINES.has(line):
+				unknown.append("%s:%s" % [cat, line])
+	# spell lines (cast_q/w/e) are optional per hero, but a hero has all of them or none
+	var cast_voiced: Array[String] = []
+	for h in Sfx.VOICES.size():
+		var n := 0
+		for line in Sfx.CAST_LINES:
+			if sfx._stream(Sfx.voice_clip(h, line)) != null:
+				n += 1
+		if n == Sfx.CAST_LINES.size():
+			cast_voiced.append(Sfx.VOICES[h])
+		elif n > 0:
+			lines_missing.append("%s: %d of %d spell lines" % [Sfx.VOICES[h], n, Sfx.CAST_LINES.size()])
+	sfx.preload_hero(Sfx.VOICES.find("kessa"))
+	var kessa_casts := sfx.hero_has("cast_q")
+	sfx.preload_hero(0)
+	var veyra_casts := sfx.hero_has("cast_q")
+	sfx.hero_voice = -1
+	_check("audio", lines_missing.is_empty() and short.is_empty() and unknown.is_empty()
+		and Sfx.VOICES.size() == Defs.HEROES.size() and cast_voiced.size() >= 4 and kessa_casts and not veyra_casts,
+		"voices: %d heroes x %d lines (spell lines for %s), missing %s, under 0.2 s %s, categories naming unknown lines %s" % [
+			Sfx.VOICES.size(), Sfx.VOICE_LINES.size(), cast_voiced, lines_missing, short, unknown])
+	await _free_sfx(sfx)
+
+## The music state machine, the stinger's hand-over, the hero voice channel and the new
+## announcer hooks.
+func _audio_rules() -> void:
+	var sfx := Sfx.new()
+	root.add_child(sfx)
+	sfx.process_mode = Node.PROCESS_MODE_DISABLED
+	# the front end's flow (muted, so only the tracks move): the title's theme, the hero
+	# select's, then the loading screen's
+	sfx.muted = true
+	var flow := []
+	sfx.menu_screen("title")
+	sfx.enter_menu()
+	flow.append(sfx.music_track())
+	sfx.menu_screen("select")
+	flow.append(sfx.music_track())
+	sfx.loading_music()
+	flow.append(sfx.music_track())
+	_check("music", flow == ["menu_theme", "hero_select", "loading"],
+		"front end: title, hero select, loading play %s" % [flow])
+	# music: priority plus hysteresis (muted, so only the states and tracks move)
+	sfx._in_match = true
+	var t0 := 1000.0
+	sfx._set_music_state("laning", t0)
+	var steps := [
+		["fight", 1.0, "laning"],    # a fight can't cut in within MIN_SWITCH of a change
+		["fight", 6.5, "fight"],
+		["laning", 7.0, "fight"],    # calmer: wanted CALM_HOLD s and the state held DWELL s
+		["laning", 14.0, "fight"],
+		["laning", 25.0, "laning"],
+		["jungle", 32.0, "laning"],  # the jungle bed waits its MUSIC_ENTER 6 s
+		["jungle", 38.5, "jungle"],
+		["boss", 39.0, "jungle"],
+		["boss", 45.0, "boss"],
+		["siege", 46.0, "boss"],     # lower than the boss: holds
+		["laning", 50.0, "boss"],
+		["boss", 52.0, "boss"],      # flicker back: the calm clock restarts
+		["laning", 60.0, "boss"],
+		["laning", 66.5, "laning"],
+	]
+	var got: Array[String] = []
+	var bad := false
+	for s in steps:
+		sfx.music_step(s[0], t0 + float(s[1]))
+		got.append("%s@%s>%s" % [s[0], s[1], sfx.music_state()])
+		bad = bad or sfx.music_state() != s[2]
+	_check("music", not bad, "hysteresis: " + ", ".join(got))
+	sfx._set_music_state("fight", t0 + 100.0)
+	var fight_track := sfx.music_track()
+	sfx._set_music_state("boss", t0 + 120.0)
+	var boss_track := sfx.music_track()
+	_check("music", fight_track == "battle_mid" and boss_track == "boss"
+		and Sfx.next_pass("laning") == "laning_2" and Sfx.next_pass("laning_2") == "laning"
+		and Sfx.next_pass("battle_mid") == "battle_mid",
+		"tracks: fight %s, boss %s; laning beds alternate %s > %s > %s" % [fight_track, boss_track,
+			"laning", Sfx.next_pass("laning"), Sfx.next_pass("laning_2")])
+	# the ending: the stinger plays, then the loading theme, at the music volume setting
+	sfx.muted = false
+	sfx._tracks.clear()
+	sfx._music_name = ""
+	sfx.set_music_volume(0.5)
+	sfx.end_music(true)
+	var stinger := sfx.music_track()
+	var tr: Dictionary = sfx._tracks.back()
+	(tr["p"] as AudioStreamPlayer).stop()
+	tr["t0"] = sfx._now() - 2.0
+	sfx._fade_music(0.1)
+	var after := sfx.music_track()
+	sfx._fade_music(Sfx.XFADE)
+	var top: Dictionary = sfx._tracks.back()
+	var want_db := linear_to_db(float(Sfx.MUSIC["loading"][2]) * 0.5)
+	var db := (top["p"] as AudioStreamPlayer).volume_db
+	_check("music", stinger == "victory" and after == "loading" and not sfx._in_match and absf(db - want_db) < 0.1,
+		"ending: stinger %s, then %s at %.1f dB (want %.1f, music volume 0.5)" % [stinger, after, db, want_db])
+	for x in sfx._tracks:
+		(x["p"] as AudioStreamPlayer).stop()
+	sfx._tracks.clear()
+	# the hero voice: one line at a time; a weightier one cuts in, the rest wait their turn
+	sfx.preload_hero(3)
+	var said_kill := sfx.hero_say("kill", true)
+	var said_level := sfx.hero_say("level", true)
+	var said_death := sfx.hero_say("death", true)
+	var said_move := sfx.hero_say("move", true)
+	var voices := 1 if sfx._hero_player.playing else 0
+	for p in sfx._pool:
+		if p.playing and p.stream and p.stream.resource_path.contains("/voice/"):
+			voices += 1
+	var now_line: String = sfx._hero_player.stream.resource_path.get_file() if sfx._hero_player.stream else ""
+	sfx._hero_player.stop()
+	sfx._hero_busy_until = 0.0
+	var kill_again := sfx.hero_say("kill", true)
+	var said_ack := sfx.hero_say("move", true)
+	sfx._hero_busy_until = 0.0
+	var ack_again := sfx.hero_say("attack", true)
+	sfx._hero_busy_until = 0.0
+	sfx._hero_cd.clear()
+	sfx.announce("vo_battle")
+	var buy_over_announcer := sfx.hero_say("buy", true)
+	var lowhp_over_announcer := sfx.hero_say("lowhp", true)
+	_check("voice", said_kill and not said_level and said_death and not said_move and voices <= 1
+		and now_line == "death.ogg" and not kill_again and said_ack and not ack_again
+		and not buy_over_announcer and lowhp_over_announcer,
+		"kill %s, level while speaking %s, death cuts in %s (%s, %d voice), move while busy %s, kill on cooldown %s, move %s then attack %s (shared cooldown), buy over the announcer %s, low health %s" % [
+			said_kill, said_level, said_death, now_line, voices, said_move, kill_again, said_ack,
+			ack_again, buy_over_announcer, lowhp_over_announcer])
+	sfx._hero_player.stop()
+	# announcer hooks: queued once each, capped, a priority-0 line only when the announcer is free
+	sfx._quiet_announcer()
+	sfx._ann_cd.clear()
+	sfx.on_boss_event("death", Vector2(2400, 2400), 1)
+	sfx.on_ember_event("pickup", 3, Vector2(2400, 2400))
+	sfx.on_camp_spawn(Vector2.INF, true)
+	sfx.on_camp_spawn(Vector2.INF, true)
+	sfx.announce("vo_denied", 0)
+	var queued := sfx._voice.duplicate()
+	sfx._quiet_announcer()
+	sfx._horn_max = -1.0
+	sfx._said30 = false
+	sfx.pre_horn(45.0)
+	sfx.pre_horn(29.9)
+	var long_wait := sfx._voice.duplicate()
+	sfx._quiet_announcer()
+	sfx._horn_max = -1.0
+	sfx._said30 = false
+	sfx.pre_horn(8.0)
+	sfx.pre_horn(0.5)
+	_check("voice", queued == ["vo_boss_slain_dusk", "vo_ember_claimed", "vo_wilds_awaken"]
+		and long_wait == ["vo_thirty_seconds"] and sfx._voice.is_empty(),
+		"announcer: hooks queue %s; a 45 s wait for the horn says %s, an 8 s one %s" % [queued, long_wait, sfx._voice])
+	await _free_sfx(sfx)
+
+## A cue row for Sfx.react(): type, time, x, y, a, b, id(a), news.
+func _cue_row(t: int, p: Vector2, a: int, b: int) -> PackedFloat32Array:
+	return PackedFloat32Array([t, 0.0, p.x, p.y, a, b, a, 0.0])
+
+func _audio_jungle() -> void:
+	var sfx := Sfx.new()
+	root.add_child(sfx)
+	sfx.process_mode = Node.PROCESS_MODE_DISABLED
+	sfx.muted = false
+	sfx._in_match = true
+	sfx.listener = Vector2(3600, 3600)
+	# the board: ten heroes (the player at the camera), Tharvok, a Mire Imp, a Hollow Shaman
+	# and a Stone Warden by the camera, and an Elder Drake hidden in the fog
+	var st := Defs.U_STRIDE
+	var cur := PackedFloat32Array()
+	cur.resize(15 * st)
+	var put := func(i: int, team: int, kind: int, sub: int, p: Vector2, flags: int) -> void:
+		var b := i * st
+		cur[b + Defs.U_ID] = i
+		cur[b + Defs.U_TEAM] = team
+		cur[b + Defs.U_KIND] = kind
+		cur[b + Defs.U_HERO] = sub
+		cur[b + Defs.U_X] = p.x
+		cur[b + Defs.U_Y] = p.y
+		cur[b + Defs.U_HP] = 500.0
+		cur[b + Defs.U_MHP] = 500.0
+		cur[b + Defs.U_FLAGS] = flags
+	for i in 10:
+		put.call(i, 0 if i < 5 else 1, Defs.K_HERO, i, Vector2(3600, 3600) if i == 0 else Vector2(400 + 300 * i, 400), 0)
+	var pit := Vector2(3700, 3700)
+	put.call(10, Defs.NEUTRAL, Defs.K_BOSS, -1, pit, 0)
+	put.call(11, Defs.NEUTRAL, Defs.K_NEUTRAL, 0, Vector2(3550, 3650), 0)
+	put.call(12, Defs.NEUTRAL, Defs.K_NEUTRAL, 2, Vector2(3650, 3550), 0)
+	put.call(13, Defs.NEUTRAL, Defs.K_NEUTRAL, 3, Vector2(3650, 3650), 0)
+	put.call(14, Defs.NEUTRAL, Defs.K_NEUTRAL, 5, Vector2(4150, 3600), Defs.F_HIDDEN)
+	var at := Vector2(3620, 3620)
+	# each step: the cues, then the clips that must play and the announcer lines queued
+	var steps := [
+		["bite", [[Defs.Cue.ATTACK_HIT, at, 10, 0]], ["tharvok_bite", "tharvok_roar"], []],
+		["bash", [[Defs.Cue.NEUTRAL_SKILL, at, 10, 3]], ["tharvok_slam", "stun_bash"], []],
+		["shockwave", [[Defs.Cue.NEUTRAL_SKILL, pit, 10, 2]], ["tharvok_shockwave"], []],
+		["slam", [[Defs.Cue.NEUTRAL_SKILL, at, 13, 0]], ["warden_attack@0.8", "stun_bash"], []],
+		["mend", [[Defs.Cue.NEUTRAL_SKILL, at, 12, 1]], ["shaman_cast"], []],
+		["imp hit", [[Defs.Cue.ATTACK_HIT, at, 11, 0]], ["imp_attack"], []],
+		["shaman shot", [[Defs.Cue.ATTACK_RELEASE, at, 12, 0], [Defs.Cue.ATTACK_HIT, at, 12, 0]], ["shaman_cast@1.2", "magic_hit@1.2"], []],
+		["imp death", [[Defs.Cue.DEATH, at, 11, 0]], ["imp_death"], []],
+		["boss death", [[Defs.Cue.DEATH, pit, 10, 0]], [], []],
+		["slain", [[Defs.Cue.BOSS_SLAIN, pit, 0, 0]], ["tharvok_death"], ["vo_boss_slain_dawn"]],
+		["ember taken", [[Defs.Cue.PICKUP, pit, 0, Defs.DROP_EMBER]], ["ember_pickup"], ["vo_ember_claimed"]],
+		["pearl taken", [[Defs.Cue.PICKUP, pit, 0, Defs.DROP_PEARL]], ["pearl@1.25"], []],
+		["ember save", [[Defs.Cue.EMBER_SAVE, at, 0, 6]], ["ember_revive"], ["vo_ember_revive"]],
+		["ember rise", [[Defs.Cue.EMBER_REVIVE, at, 0, -1]], ["respawn"], []],
+		["ember fade", [[Defs.Cue.EMBER_FADE, at, 0, -1]], ["ember_fade"], ["vo_ember_fades"]],
+		["pearl drink", [[Defs.Cue.PEARL_USE, at, 0, -1]], ["pearl"], []],
+		["pearl break", [[Defs.Cue.PEARL_BREAK, at, 0, -1]], ["pearl@0.65", "ward_destroy@1.3"], []],
+	]
+	var bad: Array[String] = []
+	var heard := {}
+	var ducked := {}
+	var boss_music := false
+	for step in steps:
+		sfx._last.clear()
+		sfx._quiet_announcer()
+		sfx._duck_until = 0.0
+		var c := PackedFloat32Array()
+		for row in step[1]:
+			c.append_array(_cue_row(row[0], row[1], row[2], row[3]))
+		sfx.react(c, cur)
+		var played: Array = sfx._last.keys()
+		heard[step[0]] = played
+		ducked[step[0]] = sfx.duck_gain() < 1.0
+		if step[0] == "bite":
+			boss_music = sfx._music_wanted()[0] == "boss"
+		var want: Array = step[2]
+		var lines: Array = step[3]
+		var ok := played.size() == want.size() and want.all(func(n): return played.has(n)) and sfx._voice == lines
+		if not ok:
+			bad.append("%s: %s %s" % [step[0], played, sfx._voice])
+	var fallbacks := ["boss_bash", "boss_shockwave", "boss_death", "ember_pickup", "ember_burn",
+		"ember_revive", "pearl_drink", "pearl_break"]
+	var consts: Dictionary = sfx.get_script().get_script_constant_map()
+	_check("sound", bad.is_empty() and not consts.has("JUNGLE_SFX") and not consts.has("JUNGLE_VO")
+		and not sfx.has_method("_or") and not Sfx.all_clips().has("vo_tharvok_slain"),
+		"jungle cues play the generated clips through the hooks, no stand-ins (%s)%s" % [
+			", ".join(heard.keys().map(func(k): return "%s %s" % [k, heard[k]])),
+			("; wrong: " + "; ".join(bad)) if not bad.is_empty() else ""])
+	_check("sound", boss_music and ducked["slain"] and ducked["ember save"] and not ducked["pearl drink"]
+		and sfx._boss_until < 0.0,
+		"boss music wanted while Tharvok fights by the camera %s, then dropped at his fall %s; Tharvok slain ducks %s, an Ember save ducks %s, a Pearl drunk doesn't %s" % [
+			boss_music, sfx._boss_until < 0.0, ducked["slain"], ducked["ember save"], not ducked["pearl drink"]])
+	# jungle_tick: the pit, the wilds awakening once, a fill heard only in sight by the camera
+	sfx._last.clear()
+	sfx._quiet_announcer()
+	sfx._ann_cd.clear()
+	var camps := PackedFloat32Array([3650, 3650, 2, 0, 0,  4150, 3600, 3, 1, 0,  900, 900, 0, 0, 0])
+	var j := {"pit": pit, "boss_up": true, "camps": camps}
+	sfx.jungle_tick(j, cur)
+	var before: Array = sfx._last.keys()
+	for k in 3:
+		camps[k * 5 + 4] = 1.0
+	j["camps"] = camps
+	sfx.jungle_tick(j, cur)
+	var first_fill: Array = sfx._last.keys()
+	var first_lines := sfx._voice.duplicate()
+	sfx._last.clear()
+	sfx._quiet_announcer()
+	camps[4] = 0.0
+	sfx.jungle_tick(j, cur)
+	camps[4] = 1.0
+	sfx.jungle_tick(j, cur)
+	var refill: Array = sfx._last.keys()
+	var refill_lines := sfx._voice.duplicate()
+	sfx._quiet_announcer()
+	j["boss_up"] = false
+	sfx.jungle_tick(j, cur)
+	var gone_lines := sfx._voice.duplicate()
+	j["boss_up"] = true
+	sfx.jungle_tick(j, cur)
+	var back_lines := sfx._voice.duplicate()
+	_check("sound", sfx._boss_pit == pit and before.is_empty() and first_fill == ["camp_respawn"]
+		and first_lines == ["vo_wilds_awaken"] and refill == ["camp_respawn"] and refill_lines.is_empty()
+		and gone_lines.is_empty() and back_lines == ["vo_boss_respawn"],
+		"jungle_tick: pit %s; first fill plays %s and says %s (the fogged camp and the far one stay quiet); a refill in sight plays %s, says %s; Tharvok known gone says %s, seen back says %s" % [
+			sfx._boss_pit, first_fill, first_lines, refill, refill_lines, gone_lines, back_lines])
+	await _free_sfx(sfx)
 
 func _fog() -> void:
 	# The critic's measurement: every cue and spawned effect the client receives, checked
