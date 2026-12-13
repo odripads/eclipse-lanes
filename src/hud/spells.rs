@@ -297,7 +297,12 @@ impl Match {
     pub fn spell_ground(&self) {
         let g = &self.g;
         let time = g.time;
+        self.shrine_ground();
         for (zi, z) in g.inner.zones.iter().enumerate() {
+            // fog of war: an enemy's area only where Dawn sees it
+            if !g.shows_zone(0, z) {
+                continue;
+            }
             let fade = (z.left / 0.4).min(1.);
             let p = z.pos;
             let seed = zi * 31;
@@ -430,7 +435,7 @@ impl Match {
     /// Ability missiles in flight.
     pub fn spell_missiles(&self) {
         let g = &self.g;
-        for m in &g.inner.missiles {
+        for m in g.inner.missiles.iter().filter(|m| g.shows_missile(0, m)) {
             let goal = m
                 .tgt
                 .and_then(|(j, id)| g.units.get(j).filter(|u| u.id == id).map(|u| u.pos))
@@ -566,7 +571,7 @@ impl Match {
                 q,
                 24.,
                 -1.571,
-                std::f32::consts::TAU * (ex.mark / 3.).min(1.),
+                std::f32::consts::TAU * (ex.mark / 4.).min(1.),
                 3.,
                 BLOOD_C.with_alpha(0.7),
             );
@@ -648,7 +653,7 @@ impl Match {
             SLOW_C,
         );
         add(ex.dot > 0., format!("Poisoned {:.1}", ex.dot), POISON_C);
-        add(ex.mark > 0., format!("Marked {:.1}", ex.mark), BLOOD_C);
+        add(ex.mark > 0., format!("Bound {:.1}", ex.mark), BLOOD_C);
         add(ex.shield > 0., format!("Shield {:.0}", ex.shield), SKYBLUE);
         add(ex.haste > 0., format!("Haste {:.1}", ex.haste), GOLD);
         add(ex.armor_t > 0., format!("Armour +{:.0}", ex.armor), STONE_C);
@@ -657,6 +662,15 @@ impl Match {
         add(ex.frenzy > 0., format!("Frenzy {:.1}", ex.frenzy), BLOOD_C);
         add(ex.rage > 0., format!("Red Tempest {:.1}", ex.rage), BLOOD_C);
         add(ex.spin > 0., format!("Whirlwind {:.1}", ex.spin), LIGHT);
+        // the Gloamwell's Favor: ours, and a warning while the enemy carries it
+        let team = g.units[0].team;
+        let favor = g.inner.shrine.favor;
+        add(favor[team] > 0., format!("Favor {:.0}s", favor[team].ceil()), SHRINE_C);
+        add(
+            favor[1 - team] > 0.,
+            format!("{} Favor {:.0}s", ["Dawn", "Dusk"][1 - team], favor[1 - team].ceil()),
+            TEAM[1 - team],
+        );
         for (k, (s, c)) in chips.iter().take(8).enumerate() {
             let r = Rect::new(
                 360. + (k % 4) as f32 * 109.,

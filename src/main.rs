@@ -235,7 +235,10 @@ impl Match {
             ];
             for i in 0..SHOP.len() {
                 let key = keys[i % sim::BASE_ITEMS];
-                let pressed = is_key_pressed(key) && shift == (i >= sim::BASE_ITEMS);
+                // number keys buy base items and (with Shift) upgrades; actives are clicked
+                let pressed = sim::active_slot(i).is_none()
+                    && is_key_pressed(key)
+                    && shift == (i >= sim::BASE_ITEMS);
                 if right && hud::row(i).contains(m) {
                     // right-click sells one for half its price
                     if self.g.sell(i) {
@@ -256,6 +259,8 @@ impl Match {
                         let need = self.g.price(0, i).0;
                         self.toast(&if !self.g.can_shop(0) {
                             "Return to base to shop    •    Press H to walk home".to_string()
+                        } else if sim::active_slot(i).is_some() && self.g.units[0].items[i] > 0 {
+                            format!("You already carry the {}", SHOP[i].0)
                         } else if self.g.units[0].gold >= need {
                             "All six slots are full    •    Right-click an item to sell".to_string()
                         } else {
@@ -301,6 +306,20 @@ impl Match {
         if is_key_pressed(KeyCode::H) {
             self.g.walk_home();
             self.toast("Returning to base");
+        }
+        // Z X C: active items (the Wayglass Shard steps toward the cursor)
+        for (slot, key) in [KeyCode::Z, KeyCode::X, KeyCode::C].into_iter().enumerate() {
+            if is_key_pressed(key) && !self.g.use_item(slot, target) {
+                a.ui("error");
+                let k = sim::ACTIVE_ITEMS[slot];
+                self.toast(&if self.g.units[0].items[k] == 0 {
+                    format!("No {}    •    Buy it at the shop", SHOP[k].0)
+                } else if self.g.item_cooldown(0, slot) > 0. {
+                    format!("{} is recharging", SHOP[k].0)
+                } else {
+                    format!("{} can't be used now", SHOP[k].0)
+                });
+            }
         }
         if !over {
             let attack = is_key_pressed(KeyCode::A);
@@ -361,8 +380,27 @@ impl Match {
         }
         a.react(&self.g, self.cam, 0);
         let near = |p: Vec2| (p.x - self.cam.x).abs() < 1300. && (p.y - self.cam.y).abs() < 950.;
+        let mut news = None;
         for c in self.g.cues_since(self.cast_seen) {
+            // fog of war: nothing Dawn didn't see happen
+            if c.heard_by(0) != sim::Heard::Seen {
+                continue;
+            }
             match c.cue {
+                sim::Cue::ShrineRise { spot } => {
+                    news = Some(if spot == 0 {
+                        "The Gloamwell rises in the north river"
+                    } else {
+                        "The Gloamwell rises in the south river"
+                    })
+                }
+                sim::Cue::ShrineClaim { team } => {
+                    news = Some(if team == 0 {
+                        "Dawn claims the Gloamwell    •    Its Favor is yours"
+                    } else {
+                        "Dusk claims the Gloamwell"
+                    })
+                }
                 sim::Cue::Cast { src, .. } => {
                     if self.cast_at.len() <= src {
                         self.cast_at.resize(src + 1, f32::MIN);
@@ -377,6 +415,9 @@ impl Match {
                 }
                 _ => {}
             }
+        }
+        if let Some(n) = news {
+            self.toast(n);
         }
         let now = self.g.time;
         self.sparks.retain(|s| now - s.0 < 0.3);
@@ -403,6 +444,15 @@ impl Match {
             let burn = sim::FOUNTAIN_BURN_RADIUS;
             draw_circle(p.x, p.y, burn, TEAM[team].with_alpha(0.06));
             draw_circle_lines(p.x, p.y, burn, 4., TEAM[team].with_alpha(0.7));
+        }
+        // the Gloamwell: its claim ring while it stands, faintly just before it rises
+        let sh = &g.inner.shrine;
+        if sh.active || sh.next - g.time < 12. {
+            let p = g.shrine_target();
+            let a = if sh.active { 0.85 } else { 0.35 };
+            let (r, c) = (sim::SHRINE_RADIUS, hud::SHRINE_C);
+            draw_circle(p.x, p.y, r, c.with_alpha(0.08 * a));
+            draw_circle_lines(p.x, p.y, r, 5., c.with_alpha(a));
         }
         self.spell_ground();
         let mouse = self.cam + (ui.mouse - vec2(720., 450.)) * self.zoom;
@@ -480,7 +530,12 @@ impl Match {
         for p in &props[next_prop..] {
             sprites::scenery(p,g,&units);
         }
-        for p in &g.inner.projectiles {
+        for p in g
+            .inner
+            .projectiles
+            .iter()
+            .filter(|p| g.shows_projectile(0, p))
+        {
             fx::projectile(p, g.time);
         }
         self.spell_missiles();
@@ -488,8 +543,9 @@ impl Match {
             fx::impact(at, dir, melee, (g.time - t0) / 0.3);
         }
         for e in &g.effects {
-            // Basic attacks are drawn as projectiles and impact sparks.
-            if e.kind == 0 && e.radius <= 0. {
+            // Basic attacks are drawn as projectiles and impact sparks; nothing
+            // Dawn didn't see go off is drawn (fog of war).
+            if (e.kind == 0 && e.radius <= 0.) || !e.seen[0] {
                 continue;
             }
             if e.kind >= 7 {

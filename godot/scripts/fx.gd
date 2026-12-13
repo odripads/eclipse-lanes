@@ -31,6 +31,9 @@ var _click: Decal
 var _click_t := 9.0
 var _aim_cone: Decal
 var _aim_target: Decal
+## Out of cast range: the path the hero walks before casting, and where it stops.
+var _aim_walk: Decal
+var _aim_stand: Decal
 var _zones := {}           # key -> {node, kind, seen}
 var _missiles := {}        # key -> {node, first, seen}
 
@@ -428,7 +431,9 @@ func setup(w: World, u: UnitLayer) -> void:
 		add_child(d)
 	_aim_cone = decal("cone", Vector2.ONE, Color(1, 1, 1, 0.8))
 	_aim_target = decal("ring", Vector2(1.6, 1.6), Color(1, 1, 1, 0.9))
-	for d in [_aim_cone, _aim_target]:
+	_aim_walk = decal("line", Vector2.ONE, Color(1, 1, 1, 0.6))
+	_aim_stand = decal("ring", Vector2(1.4, 1.4), Color(1, 1, 1, 0.8))
+	for d in [_aim_cone, _aim_target, _aim_walk, _aim_stand]:
 		d.visible = false
 		add_child(d)
 	_click = decal("ring", Vector2(1.2, 1.2), Defs.GOLD)
@@ -467,7 +472,7 @@ func warm_up(at: Vector2) -> Array:
 		m.visible = true
 		m.global_position = world.at(at.x, at.y, 1.6)
 		made.append(m)
-	for kind in [10, 11, 19, 20, 22, 23]:
+	for kind in [10, 11, 18, 19, 20, 22, 23]:
 		var z := PackedFloat32Array([at.x, at.y, to.x, to.y, 220.0, 0, kind, 2.0, -1, -1, 0, 6])
 		made.append(_make_zone(z, 0))
 	var h := 2.2
@@ -772,6 +777,9 @@ func hit_spark(at: Vector3, melee: bool, color := Color(-1, 0, 0)) -> void:
 	burst("hit_melee" if melee else "hit", at, color, 14 if melee else 10)
 
 func level_up(v: UnitView) -> void:
+	# a hidden unit's view is not drawn: its level-up must not show either (fog of war)
+	if not v.is_visible_in_tree():
+		return
 	burst("level", v.global_position + Vector3(0, 0.2, 0))
 	var pillar := MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
@@ -1085,12 +1093,12 @@ func _spell_kind(kind: int, team: int, a: Vector3, b: Vector3, r: float, duratio
 			for k in 2:
 				burst("dust", b + Vector3(0, 0.4 + k * 0.6, 0), Color(Defs.SMOKE_C, 0.9), 30, 0.7)
 			burst("level", b + Vector3(0, 0.3, 0), Defs.SILENCE_C.darkened(0.2), 16)
-		15:  # death mark detonation
-			_ring(b, 2.4, Defs.BLOOD_C, 0.5, "blast")
-			_ring(b, 3.0, Color(1.0, 0.6, 0.5), 0.6)
-			burst("hit_melee", b + up, Defs.BLOOD_C, 48, 0.6)
-			_flash(b + up * 1.5, Defs.BLOOD_C, 7.0, 8.0, 0.45)
-			_shake(0.3)
+		15:  # Nightbound strike: Sable binds a hero, or steps behind it and cuts
+			_ring(b, 1.6, Defs.BLOOD_C, 0.4, "blast")
+			_ring(b, 2.0, Color(1.0, 0.6, 0.5), 0.45)
+			burst("hit_melee", b + up, Defs.BLOOD_C, 32, 0.5)
+			_flash(b + up * 1.5, Defs.BLOOD_C, 5.0, 6.0, 0.3)
+			_shake(0.12)
 		16:  # telegraph: a strike lands at b when the effect ends (duration = delay)
 			_ring(b, r, Color(1.0, 0.45, 0.2, 0.85), duration, "area", false)
 			var shrink := decal("ring", Vector2(r * 2.0, r * 2.0), Color(1.0, 0.8, 0.4))
@@ -1130,10 +1138,10 @@ func _spell_kind(kind: int, team: int, a: Vector3, b: Vector3, r: float, duratio
 		_:
 			burst("hit", b + up, col, 20)
 
-## Something falling from the sky onto b over `life` seconds (Avalanche rocks, a shell).
+## Something falling from the sky onto b over `life` seconds (a boulder, a shell).
 func _falling(b: Vector3, life: float, hero: int, slot: int) -> void:
 	# mesh and material are built once and shared (rebuilding the boulder on every
-	# Avalanche cast cost ~3 ms); nothing mutates them
+	# cast cost ~3 ms); nothing mutates them
 	var m := MeshInstance3D.new()
 	if hero == 3:
 		m.mesh = _shared("falling_boulder_mesh", func() -> Resource: return Flora.boulder(3))
@@ -1244,6 +1252,13 @@ func _make_zone(z: PackedFloat32Array, b: int) -> Node3D:
 			root.add_child(decal("ring", area, Color(0.6, 1.0, 0.55, 0.9)))
 			var p := _zone_particles(Color(0.6, 1.0, 0.5), 30, 1.4, 0.3, Vector3(r * 0.7, 0.1, r * 0.7), 1.2)
 			root.add_child(p)
+		18:  # Stoneweight: cracked, heavy ground with grit sinking into it
+			root.add_child(decal("cracks", area, Color(0.42, 0.3, 0.2, 0.95)))
+			root.add_child(decal("ring", area, Color(Defs.STONE_C.lightened(0.2), 0.9)))
+			var grit := _zone_particles(Color(Defs.STONE_C, 0.75), 28, 1.0, 0.3, Vector3(r * 0.7, 1.2, r * 0.7), 0.3)
+			(grit.process_material as ParticleProcessMaterial).direction = Vector3.DOWN
+			grit.position.y = 1.4
+			root.add_child(grit)
 		19:  # wraith swarm: pale spirits circling the hexer
 			root.add_child(decal("ring", area, Color(Defs.SOUL_C, 0.6)))
 			for k in 5:
@@ -1502,71 +1517,95 @@ var _last_lock := -1
 func set_lock(i: int) -> void:
 	_last_lock = i
 
-## Spell aim preview: shape from Defs.SPELL_SHAPES at the cursor.
-func aim(hero_pos: Vector2, cursor: Vector2, shape: Dictionary, rank: int, color: Color, target := -1) -> void:
-	_aim_area.visible = false
-	_aim_line.visible = false
-	_aim_range.visible = false
-	_aim_cone.visible = false
-	_aim_target.visible = false
-	if shape.is_empty():
+## Spell aim preview, drawn from SimBridge.aim_plan (the plan the cast itself follows,
+## see Battle.aim_at): the cast range (or dash reach) round the hero, the area where the
+## spell really lands, the unit a unit-target spell takes, and, out of range, the walk:
+## a pale path to the spot where the hero stops to cast, with the range ring pulsing.
+## `hero_at` is the hero's drawn (interpolated) position; an empty plan hides it all.
+func aim(plan: Dictionary, color: Color, hero_at := Vector3.INF) -> void:
+	for d in [_aim_area, _aim_line, _aim_range, _aim_cone, _aim_target, _aim_walk, _aim_stand]:
+		d.visible = false
+	if plan.is_empty():
 		return
-	var kind: String = shape["shape"]
-	var radius: float = shape["radius"]
-	var reach_v = shape.get("reach", 0.0)
-	var reach: float = reach_v[clampi(rank - 1, 0, 3)] if reach_v is Array else float(reach_v)
-	var hp := world.at(hero_pos.x, hero_pos.y)
+	var kind: String = plan["aim"]
+	var from: Vector2 = plan["from"]
+	var dest: Vector2 = plan["dest"]
+	var radius: float = plan["radius"]
+	var ring: float = plan["range"]
+	var walk: bool = plan["walk"]
+	var hp := hero_at if hero_at != Vector3.INF else world.at(from.x, from.y)
+	var hero2 := Defs.sim_of(hp)
+	var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.01)
+	if ring > 0.0 and kind != "line" and kind != "cone":
+		_aim_range.visible = true
+		_aim_range.global_position = hp
+		_aim_range.size = Vector3(ring * S * 2.0, 8.0, ring * S * 2.0)
+		# out of range the ring pulses pale: the hero will walk before it casts
+		_aim_range.modulate = Color(Defs.LIGHT, 0.4 + 0.4 * pulse) if walk else Color(color, 0.45)
 	match kind:
 		"self":
 			_aim_area.visible = true
 			_aim_area.global_position = hp
-			_aim_area.size = Vector3(radius * S * 2.0, 6.0, radius * S * 2.0)
+			var r := maxf(radius, 70.0)
+			_aim_area.size = Vector3(r * S * 2.0, 6.0, r * S * 2.0)
 			_aim_area.modulate = Color(color, 0.85)
 		"point", "dash":
-			var d := cursor - hero_pos
-			var p := hero_pos + d.limit_length(reach)
-			_aim_range.visible = true
-			_aim_range.global_position = hp
-			_aim_range.size = Vector3(reach * S * 2.0, 8.0, reach * S * 2.0)
-			_aim_range.modulate = Color(color, 0.45)
 			_aim_area.visible = true
-			_aim_area.global_position = world.at(p.x, p.y)
+			_aim_area.global_position = world.at(dest.x, dest.y)
 			var rr := maxf(radius, 60.0)
 			_aim_area.size = Vector3(rr * S * 2.0, 6.0, rr * S * 2.0)
 			_aim_area.modulate = Color(color, 0.9)
+			if kind == "dash":
+				# the dash's own path, hero to landing (clamped to its reach)
+				_path(_aim_walk, hero2, dest, 0.7, Color(color, 0.55))
 		"unit":
-			_aim_range.visible = true
-			_aim_range.global_position = hp
-			_aim_range.size = Vector3(reach * S * 2.0, 8.0, reach * S * 2.0)
-			_aim_range.modulate = Color(color, 0.45)
-			var tv := units.view(target)
+			var tv := units.view(int(plan["target"]))
 			if tv != null:
 				_aim_target.visible = true
 				_aim_target.global_position = tv.global_position
-				var pulse := 1.0 + 0.12 * sin(Time.get_ticks_msec() * 0.012)
-				_aim_target.size = Vector3(2.4 * pulse, 6.0, 2.4 * pulse)
+				var grow := 1.0 + 0.12 * sin(Time.get_ticks_msec() * 0.012)
+				_aim_target.size = Vector3(2.4 * grow, 6.0, 2.4 * grow)
 				_aim_target.modulate = Color(color.lightened(0.3), 1.0)
 			else:
+				var at: Vector2 = plan["at"]
 				_aim_area.visible = true
-				_aim_area.global_position = world.at(cursor.x, cursor.y)
+				_aim_area.global_position = world.at(at.x, at.y)
 				_aim_area.size = Vector3(1.4, 6.0, 1.4)
 				_aim_area.modulate = Color(0.8, 0.8, 0.8, 0.6)
 		"cone":
-			var dir2 := (cursor - hero_pos).normalized()
+			var dir2 := (dest - from).normalized()
 			if dir2 == Vector2.ZERO:
 				dir2 = Vector2.UP
 			_aim_cone.visible = true
 			_aim_cone.global_position = hp
-			_aim_cone.size = Vector3(reach * S * 2.0, 8.0, reach * S * 2.0)
+			_aim_cone.size = Vector3(ring * S * 2.0, 8.0, ring * S * 2.0)
 			_aim_cone.global_rotation = Vector3(0, atan2(dir2.x, dir2.y), 0)
 			_aim_cone.modulate = Color(color, 0.9)
 		"line":
-			var dir := (cursor - hero_pos).normalized()
+			var dir := (dest - from).normalized()
 			if dir == Vector2.ZERO:
 				dir = Vector2.UP
-			var mid := hero_pos + dir * reach * 0.5
+			var mid := hero2 + dir * ring * 0.5
 			_aim_line.visible = true
 			_aim_line.global_position = world.at(mid.x, mid.y)
-			_aim_line.size = Vector3(radius * S * 2.0, 8.0, reach * S)
+			_aim_line.size = Vector3(radius * S * 2.0, 8.0, ring * S)
 			_aim_line.global_rotation = Vector3(0, atan2(dir.x, dir.y), 0)
 			_aim_line.modulate = Color(color, 0.9)
+	if walk:
+		var stand: Vector2 = plan["stand"]
+		_path(_aim_walk, hero2, stand, 0.45, Color(Defs.LIGHT, 0.45 + 0.25 * pulse))
+		_aim_stand.visible = true
+		_aim_stand.global_position = world.at(stand.x, stand.y)
+		_aim_stand.modulate = Color(Defs.LIGHT, 0.9)
+
+## Lay line decal `d` flat from sim point `a` to `b`, `width_m` metres wide.
+func _path(d: Decal, a: Vector2, b: Vector2, width_m: float, col: Color) -> void:
+	var v := b - a
+	if v.length() < 4.0:
+		return
+	var mid := (a + b) * 0.5
+	d.visible = true
+	d.global_position = world.at(mid.x, mid.y)
+	d.size = Vector3(width_m, 8.0, v.length() * S)
+	d.global_rotation = Vector3(0, atan2(v.x, v.y), 0)
+	d.modulate = col

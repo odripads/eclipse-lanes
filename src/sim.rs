@@ -91,8 +91,8 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 10] = [
             9.,
         ),
         (
-            "Avalanche",
-            "After 0.6s rocks crush an area: damage and stun",
+            "Stoneweight",
+            "Heavy ground 3s: slows 20% rising to 50%, stuns after 1.5s in it",
             150.,
             80.,
         ),
@@ -117,8 +117,8 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 10] = [
             12.,
         ),
         (
-            "Death Mark",
-            "After 3s the hero takes damage plus 40% of damage taken",
+            "Nightbound",
+            "Strike, bind a hero 4s: hits +25-45%, step behind it past 300",
             120.,
             70.,
         ),
@@ -268,9 +268,19 @@ pub const ROLES: [&str; 10] = [
 pub fn is_mobility(hero: usize, slot: usize) -> bool {
     matches!(
         (hero, slot),
-        (0, 2) | (1, 2) | (2, 2) | (4, 0) | (5, 2) | (7, 2) | (9, 2)
+        (0, 2) | (1, 2) | (2, 2) | (4, 0) | (4, 3) | (5, 2) | (7, 2) | (9, 2)
     )
 }
+
+/// Nightbound: how far the bound hero may get from Sable before she steps
+/// behind it, the pause between steps, and the distance that snaps the bind.
+pub const BIND_LEASH: f32 = 300.;
+pub const BIND_STEP_CD: f32 = 0.5;
+pub const BIND_BREAK: f32 = 1000.;
+/// Stoneweight: seconds in the heavy ground before it pins (stuns) an enemy,
+/// and the slow it starts and ends at.
+pub const PIN_TIME: f32 = 1.5;
+pub const PIN_SLOW: (f32, f32) = (0.2, 0.5);
 
 /// Cast range of an ability that has one: unit-target spells and spells that
 /// land on a chosen point. A player's cast beyond it walks into range first
@@ -319,10 +329,11 @@ pub const CAST_POINT: [[f32; 4]; 10] = [
 ];
 
 /// (name, short description, gold). `Unit::items[k]` counts copies of SHOP[k].
-/// The first `BASE_ITEMS` are bought outright; the rest are upgrades, each made
-/// from two items plus recipe gold (see `RECIPES`). An upgrade's price here is
-/// its full price: both components plus the recipe.
-pub const SHOP: [(&str, &str, usize); 12] = [
+/// The first `BASE_ITEMS` are bought outright; then come the upgrades, each made
+/// from two items plus recipe gold (see `RECIPES`), whose price here is the full
+/// price: both components plus the recipe. The last three are the active items
+/// (`ACTIVE_ITEMS`): bought outright, one copy each, used with a key.
+pub const SHOP: [(&str, &str, usize); ITEM_KINDS] = [
     ("Ember Blade", "+16 attack damage", 400),
     ("Bastion Plate", "+220 max health", 450),
     ("Focus Prism", "+120 mana, -10% cooldowns", 350),
@@ -359,7 +370,91 @@ pub const SHOP: [(&str, &str, usize); 12] = [
         "+110 ability power  (2 Astral Orb + 650)",
         1550,
     ),
+    (
+        "Clearwater Charm",
+        "+150 max health. Use: wash off roots, silences, slows and poisons (32 s cooldown)",
+        800,
+    ),
+    (
+        "Wayglass Shard",
+        "+20 move speed. Use: step up to 550 toward the point; roots block it (18 s cooldown)",
+        850,
+    ),
+    (
+        "Hearthward Lantern",
+        "+200 max health, +100 mana. Use: you and allied heroes within 700 gain a 120 + 12 per level shield for 5 s (45 s cooldown)",
+        1050,
+    ),
 ];
+
+/// The active items, as `SHOP` indices, in key order (Z, X, C on both clients).
+pub const ACTIVE_ITEMS: [usize; 3] = [12, 13, 14];
+/// Clearwater Charm: a self-cleanse.
+pub const CLEARWATER: usize = 12;
+/// Wayglass Shard: a short step through space.
+pub const WAYGLASS: usize = 13;
+/// Hearthward Lantern: a shield for the nearby team.
+pub const HEARTHWARD: usize = 14;
+/// Cooldown of each active item (seconds, `ACTIVE_ITEMS` order). Item cooldowns
+/// are not cut by cooldown reduction.
+pub const ITEM_COOLDOWN: [f32; 3] = [32., 18., 45.];
+/// Wayglass Shard: longest step.
+pub const WAYGLASS_RANGE: f32 = 550.;
+/// Hearthward Lantern: reach, and shield = base + per level, lasting `.3` s.
+pub const HEARTHWARD_SHIELD: (f32, f32, f32, f32) = (700., 120., 12., 5.);
+
+/// The active slot (0 Z, 1 X, 2 C) of `SHOP[k]`, if it is an active item.
+pub fn active_slot(k: usize) -> Option<usize> {
+    ACTIVE_ITEMS.iter().position(|&a| a == k)
+}
+
+// ---------------------------------------------------------------- the Gloamwell
+
+/// The river shrine: it rises every `SHRINE_PERIOD` seconds from `SHRINE_FIRST`,
+/// alternating between these two river spots (north, then south). Both lie on the
+/// river, the line every point of which is as far from one base as the other.
+pub const SHRINE_SPOTS: [Vec2; 2] = [vec2(1640., 1640.), vec2(3160., 3160.)];
+pub const SHRINE_FIRST: f32 = 120.;
+pub const SHRINE_PERIOD: f32 = 120.;
+/// Heroes inside this radius claim it...
+pub const SHRINE_RADIUS: f32 = 260.;
+/// ...after this many seconds with no enemy hero inside (time builds up while
+/// one team holds it, freezes while both do, and drains while nobody does).
+pub const SHRINE_CLAIM: f32 = 3.;
+/// The claiming team's heroes then carry the Gloamwell's Favor this long: their
+/// spells hit for 1 + `FAVOR_DAMAGE` times as much and they move `FAVOR_SPEED`
+/// faster.
+pub const FAVOR_TIME: f32 = 60.;
+pub const FAVOR_DAMAGE: f32 = 0.15;
+pub const FAVOR_SPEED: f32 = 20.;
+
+/// The Gloamwell's state (see `SHRINE_SPOTS`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Shrine {
+    /// Risen and waiting to be claimed.
+    pub active: bool,
+    /// Where it stands (index into `SHRINE_SPOTS`).
+    pub spot: usize,
+    /// Sim time of the next rising (while dormant).
+    pub next: f32,
+    /// Claim time built up by each team.
+    pub claim: [f32; 2],
+    /// Seconds of the Favor left per team.
+    pub favor: [f32; 2],
+    /// Risings so far, claims per team, and risings both teams fought over
+    /// (heroes of both inside at once).
+    pub risen: usize,
+    pub claims: [usize; 2],
+    pub contested: usize,
+    /// Both teams have stood in this rising's ring together.
+    pub fought: bool,
+}
+
+impl Shrine {
+    pub fn pos(&self) -> Vec2 {
+        SHRINE_SPOTS[self.spot % 2]
+    }
+}
 
 /// Items `SHOP[..BASE_ITEMS]` are bought outright; the rest are upgrades.
 pub const BASE_ITEMS: usize = 6;
@@ -402,7 +497,7 @@ const fn stats(damage: f32, health: f32, mana: f32, cooldown: f32, speed: f32, l
 }
 
 /// `ItemStats` of each `SHOP` item.
-pub const ITEM_STATS: [ItemStats; 12] = [
+pub const ITEM_STATS: [ItemStats; ITEM_KINDS] = [
     stats(16., 0., 0., 0., 0., 0., 0.),
     stats(0., 220., 0., 0., 0., 0., 0.),
     stats(0., 0., 120., 0.1, 0., 0., 0.),
@@ -415,6 +510,9 @@ pub const ITEM_STATS: [ItemStats; 12] = [
     stats(0., 250., 0., 0., 70., 0., 0.),
     stats(30., 0., 0., 0., 0., 0.22, 0.),
     stats(0., 0., 0., 0., 0., 0., 110.),
+    stats(0., 150., 0., 0., 0., 0., 0.),
+    stats(0., 0., 0., 0., 20., 0., 0.),
+    stats(0., 200., 100., 0., 0., 0., 0.),
 ];
 
 /// Selling an item refunds this fraction of its full price.
@@ -586,12 +684,19 @@ pub struct Ex {
     /// Channelling ability `channel_slot`; moving, stuns and silences end it.
     pub channel: f32,
     pub channel_slot: usize,
-    /// Death mark: when `mark` runs out, `mark_src` deals `mark_base` plus 40% of
-    /// `mark_dmg` (damage taken while marked).
+    /// Nightbound: while `mark` lasts, `mark_src`'s attacks on this hero deal
+    /// `mark_amp` more, and whenever it strays past `BIND_LEASH` she steps behind
+    /// it and strikes for `mark_base` (`mark_steps` more times, `mark_cd` apart).
     pub mark: f32,
     pub mark_src: usize,
     pub mark_base: f32,
-    pub mark_dmg: f32,
+    pub mark_amp: f32,
+    pub mark_steps: u32,
+    pub mark_cd: f32,
+    /// Stoneweight: seconds this unit has stood in the heavy ground so far, and
+    /// when that last counted (stepping out starts the count over).
+    pub weight: f32,
+    pub weight_t: f32,
     /// Knocked back: displaced by `knock` units per second while `knock_t` lasts.
     pub knock: Vec2,
     pub knock_t: f32,
@@ -631,6 +736,8 @@ pub struct Ex {
     pub buyback_at: f32,
     /// Bots: items of the opening shop plan bought so far.
     pub shop_step: usize,
+    /// Heroes: seconds until each active item (`ACTIVE_ITEMS` order) is ready.
+    pub item_cd: [f32; 3],
     /// Bots: a team assignment (gank, defence, push) and the sim time it lapses.
     pub task: Option<(Task, f32)>,
     /// How this unit walks to its current goal round trees and cliffs (see `waypoint`).
@@ -657,9 +764,11 @@ pub enum Task {
     Defend(usize),
     /// Siege enemy structure `.0` while the team has the numbers after a fight.
     Push(usize),
+    /// Claim (or fight for) the Gloamwell in the river.
+    Shrine,
 }
 
-/// A delayed area strike (meteor, avalanche, artillery shell). Lands after `t`.
+/// A delayed area strike (meteor, artillery shell). Lands after `t`.
 pub struct Pending {
     pub t: f32,
     pub src: usize,
@@ -714,6 +823,10 @@ pub struct Zone {
     /// Ends when `src` stops channelling.
     pub channel: bool,
     pub single: bool,
+    /// Stoneweight: an enemy that stays inside for `PIN_TIME` is stunned for
+    /// `pin_stun` and takes `pin_dmg` (both 0 for other zones).
+    pub pin_dmg: f32,
+    pub pin_stun: f32,
     /// Fx kind to draw it with (see `Fx`).
     pub kind: usize,
 }
@@ -813,10 +926,24 @@ pub enum Cue {
         unit: usize,
     },
     /// A delayed or travelling ability of hero `src` (slot Q W E R) landed at the
-    /// cue position: a missile arrived, a shell fell, a death mark detonated.
+    /// cue position: a missile arrived, a shell fell, a Nightbound step struck.
     SpellImpact {
         src: usize,
         slot: usize,
+    },
+    /// Hero `src` used active item `slot` (0 Clearwater Charm, 1 Wayglass Shard,
+    /// 2 Hearthward Lantern) where it stood.
+    ItemUse {
+        src: usize,
+        slot: usize,
+    },
+    /// The Gloamwell rose at `SHRINE_SPOTS[spot]` (public news).
+    ShrineRise {
+        spot: usize,
+    },
+    /// Team `team` claimed the Gloamwell and carries its Favor (public news).
+    ShrineClaim {
+        team: usize,
     },
 }
 
@@ -825,6 +952,34 @@ pub struct CueAt {
     pub time: f32,
     pub pos: Vec2,
     pub cue: Cue,
+    /// Whether each team perceived the cue where and when it happened (fog of war;
+    /// see `Game::cue_seen`). Clients read it through `heard_by`.
+    pub seen: [bool; 2],
+}
+
+/// How much of a cue a team's client may present.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Heard {
+    /// In sight (or the team's own unit): show it and play it where it happened.
+    Seen,
+    /// Out of sight but public news: an enemy hero fell in the fog. Announce it
+    /// (kill feed, announcer line), but draw and play nothing at its position.
+    Announced,
+    /// Out of sight: present nothing.
+    Hidden,
+}
+
+impl CueAt {
+    /// What `team`'s client may present of this cue.
+    pub fn heard_by(&self, team: usize) -> Heard {
+        if self.seen[team.min(1)] {
+            Heard::Seen
+        } else if matches!(self.cue, Cue::Death { unit, .. } if unit < 10) {
+            Heard::Announced
+        } else {
+            Heard::Hidden
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -875,6 +1030,13 @@ pub struct State {
     /// What each team sees (fog of war), and when it is next brought up to date.
     pub sight: Sight,
     pub sight_t: f32,
+    /// The river shrine and the Favor it grants.
+    pub shrine: Shrine,
+    /// Damage enemy heroes (and their summons) dealt to each team's heroes, by
+    /// spells and by attacks: bots read it to shop against casters.
+    pub hero_dmg_taken: [[f32; 2]; 2],
+    /// Uses of each active item (`ACTIVE_ITEMS` order), both teams together.
+    pub item_uses: [usize; 3],
 }
 
 struct Base {
@@ -922,14 +1084,14 @@ const fn base(
 /// attack period, damage-taken multiplier.
 const HERO_BASE: [Base; 10] = [
     base(540., 85., 50., 4.5, 550., 330., 300., 35., 0.8, 1.),
-    base(660., 92., 50., 3.4, 160., 320., 260., 25., 0.9, 0.96),
+    base(640., 86., 49., 3.3, 160., 320., 260., 25., 0.9, 1.),
     base(470., 76., 40., 3., 500., 325., 420., 45., 0.9, 1.),
     base(700., 96., 58., 3.8, 150., 310., 280., 28., 1.05, 0.97),
-    base(660., 104., 64., 6.5, 150., 350., 260., 26., 0.68, 0.94),
-    base(540., 86., 43., 3.2, 575., 320., 440., 48., 0.95, 1.),
-    base(600., 94., 50., 3.6, 550., 320., 400., 42., 0.95, 0.94),
-    base(800., 125., 75., 7., 155., 340., 230., 22., 0.8, 0.85),
-    base(545., 85., 44., 3.3, 550., 315., 420., 45., 0.95, 0.94),
+    base(640., 100., 63., 6.2, 150., 350., 260., 26., 0.68, 0.97),
+    base(555., 88., 43., 3.2, 575., 320., 440., 48., 0.95, 1.),
+    base(630., 98., 52., 3.8, 550., 320., 400., 42., 0.95, 0.92),
+    base(780., 120., 72., 6.6, 155., 340., 230., 22., 0.8, 0.89),
+    base(555., 87., 44., 3.3, 550., 315., 420., 45., 0.95, 0.94),
     base(620., 97., 52., 4.2, 575., 300., 300., 32., 1.0, 1.),
 ];
 
@@ -1056,7 +1218,7 @@ fn mk(id: usize, team: usize, kind: Kind, pos: Vec2) -> Unit {
         cs: 0,
         respawn: 0.,
         cd: [0.; 4],
-        items: [0; 12],
+        items: [0; ITEM_KINDS],
     }
 }
 
@@ -1115,6 +1277,12 @@ impl Game {
                 gank_t: [0.; 2],
                 sight: Sight::default(),
                 sight_t: 0.,
+                shrine: Shrine {
+                    next: SHRINE_FIRST,
+                    ..Default::default()
+                },
+                hero_dmg_taken: [[0.; 2]; 2],
+                item_uses: [0; 3],
             },
         };
         let picks = lineup(&mut g);
@@ -1254,7 +1422,15 @@ impl Game {
         let u = &self.units[i];
         let e = &self.inner.ex[i];
         let base = match u.kind {
-            Kind::Hero(h) => hero_base(h).speed + Self::item_stats(&u.items).speed.min(110.),
+            Kind::Hero(h) => {
+                hero_base(h).speed
+                    + Self::item_stats(&u.items).speed.min(110.)
+                    + if self.inner.shrine.favor[u.team] > 0. {
+                        FAVOR_SPEED
+                    } else {
+                        0.
+                    }
+            }
             Kind::Melee | Kind::Ranged => 300.,
             _ => 0.,
         };
@@ -1352,7 +1528,7 @@ impl Game {
     }
 
     /// Summed `ItemStats` of an inventory.
-    pub fn item_stats(items: &[usize; 12]) -> ItemStats {
+    pub fn item_stats(items: &[usize; ITEM_KINDS]) -> ItemStats {
         let mut t = ItemStats::default();
         for (&n, s) in items.iter().zip(ITEM_STATS.iter()) {
             let n = n as f32;
@@ -1450,6 +1626,8 @@ impl Game {
     }
 
     fn fx(&mut self, from: Vec2, to: Vec2, radius: f32, team: usize, duration: f32, kind: usize) {
+        let s = &self.inner.sight;
+        let seen = [0, 1].map(|t| t == team || s.sees(t, from) || s.sees(t, to));
         self.effects.push(Fx {
             from,
             to,
@@ -1458,11 +1636,13 @@ impl Game {
             life: duration,
             duration,
             kind,
+            seen,
         });
     }
 
-    /// Record a presentation cue at `pos`.
+    /// Record a presentation cue at `pos`, noting which teams saw it happen.
     pub fn cue(&mut self, pos: Vec2, cue: Cue) {
+        let seen = [0, 1].map(|t| self.cue_seen(t, pos, &cue));
         let c = &mut self.inner;
         if c.cues.len() >= 256 {
             c.cues.pop_front();
@@ -1471,8 +1651,85 @@ impl Game {
             time: self.time,
             pos,
             cue,
+            seen,
         });
         c.cue_seq += 1;
+    }
+
+    // ------------------------------------------------------------ fog for clients
+
+    /// `team` sees the point `p` now.
+    pub fn sees(&self, team: usize, p: Vec2) -> bool {
+        self.inner.sight.sees(team.min(1), p)
+    }
+
+    /// Whether `team` perceives cue `c` happening at `pos` now. Its own units'
+    /// events always; public news (kill streaks, first blood, tower falls, victory)
+    /// always; an alarm only for the tower's owner; anything else only where the
+    /// team sees, and a hero's level-up, bounty or skill only while that hero is
+    /// not hidden from the team (invisible or in the fog).
+    pub fn cue_seen(&self, team: usize, pos: Vec2, c: &Cue) -> bool {
+        let sees = self.sees(team, pos);
+        let own = |i: usize| self.units.get(i).is_some_and(|u| u.team == team);
+        match *c {
+            Cue::AttackStart { src }
+            | Cue::AttackRelease { src, .. }
+            | Cue::AttackHit { src, .. }
+            | Cue::CastStart { src, .. }
+            | Cue::Cast { src, .. }
+            | Cue::SpellImpact { src, .. }
+            | Cue::Deny { src, .. } => own(src) || sees,
+            Cue::Death { unit, .. } => {
+                own(unit) || sees || self.units.get(unit).is_some_and(|u| is_struct(u.kind))
+            }
+            Cue::LevelUp { unit } | Cue::Learn { unit, .. } | Cue::Bounty { src: unit, .. } => {
+                own(unit) || (sees && unit < self.units.len() && !self.hidden(unit, team))
+            }
+            Cue::Respawn { unit } => own(unit) || sees,
+            Cue::ItemUse { src, .. } => {
+                own(src) || (sees && src < self.units.len() && !self.hidden(src, team))
+            }
+            Cue::TowerUnderAttack { team: t } => t == team || sees,
+            Cue::ShrineRise { .. } | Cue::ShrineClaim { .. } => true,
+            Cue::FirstBlood { .. }
+            | Cue::MultiKill { .. }
+            | Cue::Streak { .. }
+            | Cue::StreakBroken { .. }
+            | Cue::TowerFall { .. }
+            | Cue::Victory { .. } => true,
+        }
+    }
+
+    /// A ranged attack in flight is drawn for `team`: its own, or where it sees.
+    pub fn shows_projectile(&self, team: usize, p: &Projectile) -> bool {
+        p.team == team || self.sees(team, p.pos)
+    }
+
+    /// An ability missile in flight is drawn for `team`: its own, or where it sees.
+    pub fn shows_missile(&self, team: usize, m: &Missile) -> bool {
+        m.team == team || self.sees(team, m.pos)
+    }
+
+    /// A lasting area is drawn for `team`: its own; an enemy's where either end
+    /// is in sight, unless it follows a unit hidden from the team (an aura must
+    /// not give away an invisible hero).
+    pub fn shows_zone(&self, team: usize, z: &Zone) -> bool {
+        if z.team == team {
+            return true;
+        }
+        if z.follow
+            .is_some_and(|f| f < self.units.len() && self.hidden(f, team))
+        {
+            return false;
+        }
+        self.sees(team, z.pos) || self.sees(team, z.to)
+    }
+
+    /// A damage-over-time on unit `d.tgt` is drawn for `team` while it can see that unit.
+    pub fn shows_dot(&self, team: usize, d: &Dot) -> bool {
+        self.units
+            .get(d.tgt)
+            .is_some_and(|u| u.id == d.tgt_id && (u.team == team || !self.hidden(d.tgt, team)))
     }
 
     /// Cues pushed after sequence number `seen` (pass the previous `cue_seq`).
@@ -1606,7 +1863,7 @@ impl Game {
         }
         // a cast in range replaces a walk toward an earlier cast
         let walking = matches!(self.inner.ex[0].order, Order::Cast { .. });
-        if walking || (is_mobility(h, slot) && (h, slot) != (4, 0)) {
+        if walking || (is_mobility(h, slot) && !matches!((h, slot), (4, 0) | (4, 3))) {
             self.inner.ex[0].order = Order::Idle;
             self.inner.ex[0].target = None;
         }
@@ -1654,6 +1911,156 @@ impl Game {
         self.buyback_by(0)
     }
 
+    /// Player Z / X / C: use active item `slot` (0 Clearwater Charm, 1 Wayglass
+    /// Shard, 2 Hearthward Lantern), aimed at `p` (the Shard steps toward it).
+    /// Items go off at once, with no cast point, and silences don't stop them.
+    pub fn use_item(&mut self, slot: usize, p: Vec2) -> bool {
+        self.update_sight();
+        self.use_item_by(0, slot, p)
+    }
+
+    /// Seconds until hero `i` may use active item `slot` again.
+    pub fn item_cooldown(&self, i: usize, slot: usize) -> f32 {
+        self.inner
+            .ex
+            .get(i)
+            .and_then(|e| e.item_cd.get(slot))
+            .copied()
+            .unwrap_or(0.)
+    }
+
+    /// Hero `i` holds active item `slot` and may use it now: alive, not stunned,
+    /// off cooldown, and (for the Wayglass Shard) not rooted.
+    pub fn item_ready(&self, i: usize, slot: usize) -> bool {
+        let Some(&k) = ACTIVE_ITEMS.get(slot) else {
+            return false;
+        };
+        if i >= 10 || !self.alive(i) || self.winner.is_some() || self.units[i].items[k] == 0 {
+            return false;
+        }
+        let e = &self.inner.ex[i];
+        e.item_cd[slot] <= 0.
+            && e.stun <= 0.
+            && e.knock_t <= 0.
+            && !(slot == 1 && e.root > 0. && e.rage <= 0.)
+    }
+
+    pub(crate) fn use_item_by(&mut self, i: usize, slot: usize, p: Vec2) -> bool {
+        if !self.item_ready(i, slot) {
+            return false;
+        }
+        let pos = self.units[i].pos;
+        let team = self.units[i].team;
+        self.inner.ex[i].item_cd[slot] = ITEM_COOLDOWN[slot];
+        match slot {
+            // Clearwater Charm: shed roots, silences, slows and poisons
+            0 => {
+                let id = self.units[i].id;
+                self.inner.dots.retain(|d| !(d.tgt == i && d.tgt_id == id));
+                let e = &mut self.inner.ex[i];
+                e.root = 0.;
+                e.silence = 0.;
+                e.slow = 0.;
+                e.slow_pct = 0.;
+                e.dot = 0.;
+                self.fx(pos, pos, 90., team, 0.6, 20);
+            }
+            // Wayglass Shard: step toward the point, landing on open ground
+            1 => {
+                let to = (pos + (p - pos).clamp_length_max(WAYGLASS_RANGE))
+                    .clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
+                let to = nav::grid().nearest_open(to);
+                self.interrupt(i);
+                self.cancel_cast(i);
+                self.break_channel(i);
+                self.units[i].pos = to;
+                self.inner.ex[i].plan = Plan::default();
+                self.fx(pos, pos, 40., team, 0.4, 14);
+                self.fx(to, to, 40., team, 0.4, 14);
+            }
+            // Hearthward Lantern: shield every allied hero near
+            _ => {
+                let (r, base, per, t) = HEARTHWARD_SHIELD;
+                let amount = base + per * self.units[i].level as f32;
+                for j in 0..10 {
+                    let q = self.units[j].pos;
+                    if self.units[j].team == team && self.alive(j) && q.distance(pos) <= r {
+                        let e = &mut self.inner.ex[j];
+                        e.shield = e.shield.max(amount);
+                        e.shield_t = e.shield_t.max(t);
+                        self.fx(q, q, 40., team, 0.6, 5);
+                    }
+                }
+                self.fx(pos, pos, r, team, 0.7, 11);
+            }
+        }
+        self.inner.item_uses[slot] += 1;
+        self.cue(pos, Cue::ItemUse { src: i, slot });
+        true
+    }
+
+    /// The Gloamwell: rise on schedule, build up claims, grant the Favor.
+    fn tick_shrine(&mut self, dt: f32) {
+        let now = self.time;
+        let sh = &mut self.inner.shrine;
+        for f in &mut sh.favor {
+            *f = (*f - dt).max(0.);
+        }
+        if !sh.active {
+            if now >= sh.next {
+                sh.active = true;
+                sh.spot = sh.risen % 2;
+                sh.risen += 1;
+                sh.claim = [0.; 2];
+                sh.fought = false;
+                let (p, spot) = (sh.pos(), sh.spot);
+                self.cue(p, Cue::ShrineRise { spot });
+            }
+            return;
+        }
+        let p = sh.pos();
+        let mut inside = [0usize; 2];
+        for j in 0..10 {
+            if self.alive(j) && self.units[j].pos.distance(p) <= SHRINE_RADIUS {
+                inside[self.units[j].team] += 1;
+            }
+        }
+        let sh = &mut self.inner.shrine;
+        let holder = match inside {
+            [0, 0] => {
+                for c in &mut sh.claim {
+                    *c = (*c - 0.5 * dt).max(0.);
+                }
+                None
+            }
+            [_, 0] => Some(0),
+            [0, _] => Some(1),
+            _ => {
+                sh.fought = true;
+                None
+            }
+        };
+        let Some(t) = holder else {
+            return;
+        };
+        sh.claim[t] += dt;
+        sh.claim[1 - t] = (sh.claim[1 - t] - dt).max(0.);
+        if sh.claim[t] < SHRINE_CLAIM {
+            return;
+        }
+        sh.active = false;
+        sh.favor[t] = FAVOR_TIME;
+        sh.claims[t] += 1;
+        if sh.fought {
+            sh.contested += 1;
+        }
+        sh.next = ((now / SHRINE_PERIOD).floor() + 1.) * SHRINE_PERIOD;
+        self.fx(p, p, SHRINE_RADIUS, t, 0.8, 11);
+        self.cue(p, Cue::ShrineClaim { team: t });
+        let name = ["Dawn", "Dusk"][t];
+        self.log(format!("{name} claims the Gloamwell"));
+    }
+
     /// Items hero `i` holds (each takes one of the `MAX_ITEMS` slots).
     pub fn held(&self, i: usize) -> usize {
         self.units[i].items.iter().sum()
@@ -1690,6 +2097,10 @@ impl Game {
     /// Hero `i` could buy `SHOP[k]` right now (in reach of the shop, gold, a slot).
     pub fn can_buy(&self, i: usize, k: usize) -> bool {
         if k >= SHOP.len() || !self.can_shop(i) || self.winner.is_some() {
+            return false;
+        }
+        // one copy of each active item
+        if active_slot(k).is_some() && self.units[i].items[k] > 0 {
             return false;
         }
         let (cost, used) = self.price(i, k);
@@ -2171,27 +2582,17 @@ impl Game {
             }
             (3, 3) => {
                 let c = reach(800.);
-                let d = rv([260., 370., 480., 480.]) + 1.2 * ap;
-                self.pending(i, 3, c, 400., d, rv([1.5, 1.75, 2., 2.]), 0.6, 18);
-                self.fx(pos, c, 400., team, 0.6, 16);
+                let z = self.add_zone(i, c, 400., 3., 0.25, 18);
+                z.pin_dmg = rv([260., 370., 480., 480.]) + 1.2 * ap;
+                z.pin_stun = rv([1.5, 1.75, 2., 2.]);
+                self.fx(c, c, 400., team, 0.5, 18);
             }
             // ---- Sable
             (4, 0) => {
-                let away = (tp - pos).try_normalize().unwrap_or(dir);
-                let gap = radius(self.units[tgt].kind) + 20.;
-                let to = (tp + away * gap).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
-                let to = nav::grid().nearest_open(to);
-                self.units[i].pos = to;
-                face = -away;
-                self.fx(pos, pos, 50., team, 0.4, 14);
-                self.fx(pos, to, 30., team, 0.25, 21);
+                face = self.step_behind(i, tgt, dir);
                 let d = rv([90., 140., 190., 240.]) + 0.8 * ap + 0.6 * atk;
                 self.damage(i, tgt, d, true);
-                if self.alive(tgt) {
-                    let tag = self.tag(tgt);
-                    self.inner.ex[i].order = Order::Attack(tag.0, tag.1);
-                    self.inner.ex[i].target = Some(tag);
-                }
+                self.attack_on(i, tgt);
             }
             (4, 1) => {
                 let t = rv([3., 3.5, 4., 4.5]);
@@ -2209,12 +2610,19 @@ impl Game {
                 self.fx(pos, pos, 50., team, 0.5, 17);
             }
             (4, 3) => {
+                face = self.step_behind(i, tgt, dir);
                 let e = &mut self.inner.ex[tgt];
-                e.mark = 3.;
+                e.mark = 4.;
                 e.mark_src = i;
-                e.mark_dmg = 0.;
-                e.mark_base = rv([400., 560., 720., 720.]) + ap;
+                e.mark_amp = rv([0.25, 0.35, 0.45, 0.45]);
+                e.mark_steps = 3;
+                e.mark_cd = BIND_STEP_CD;
+                e.mark_base = rv([110., 160., 210., 210.]) + 0.4 * ap + 0.6 * atk;
+                let d = rv([150., 225., 300., 300.]) + 0.6 * ap + 0.6 * atk;
                 self.fx(tp, tp, 0., team, 0.5, 15);
+                self.cue(tp, Cue::SpellImpact { src: i, slot: 3 });
+                self.damage(i, tgt, d, true);
+                self.attack_on(i, tgt);
             }
             // ---- Pyra
             (5, 0) => self.launch(i, slot, rank, reach(900.), None, 1100., 10),
@@ -2576,6 +2984,8 @@ impl Game {
             follow: None,
             channel: false,
             single: false,
+            pin_dmg: 0.,
+            pin_stun: 0.,
             kind,
         });
         self.inner.zones.last_mut().unwrap()
@@ -2682,7 +3092,8 @@ impl Game {
         e.channel = 0.;
         e.casting = None;
         e.mark = 0.;
-        e.mark_dmg = 0.;
+        e.mark_steps = 0;
+        e.weight = 0.;
         e.knock_t = 0.;
         e.dot = 0.;
     }
@@ -2732,6 +3143,36 @@ impl Game {
         }
     }
 
+    /// Stoneweight pulse: enemies inside gather weight (stepping out starts it
+    /// over); the slow grows with it and at `PIN_TIME` the ground pins them
+    /// once: a stun and the zone's damage.
+    fn weigh(&mut self, z: &Zone) {
+        let inside = |g: &Game, j: usize| {
+            !is_struct(g.units[j].kind)
+                && seg_dist(g.units[j].pos, z.pos, z.to) <= z.r + radius(g.units[j].kind)
+        };
+        for j in self.enemies_where(z.team, inside) {
+            let now = self.time;
+            let e = &mut self.inner.ex[j];
+            if now - e.weight_t > z.period + 0.05 {
+                e.weight = 0.;
+            }
+            let was = e.weight;
+            e.weight += z.period;
+            e.weight_t = now;
+            let pinned = was < PIN_TIME - 1e-3 && e.weight >= PIN_TIME - 1e-3;
+            let (lo, hi) = PIN_SLOW;
+            self.slow(j, z.period + 0.3, lo + (hi - lo) * (was / PIN_TIME).min(1.));
+            if pinned {
+                let (p, src) = (self.units[j].pos, z.src);
+                self.stun(j, z.pin_stun);
+                self.fx(p, p, 90., z.team, 0.5, 18);
+                self.cue(p, Cue::SpellImpact { src, slot: 3 });
+                self.damage(z.src, j, z.pin_dmg, true);
+            }
+        }
+    }
+
     /// Pulse lasting areas and auras.
     fn tick_zones(&mut self, dt: f32) {
         let mut zones = std::mem::take(&mut self.inner.zones);
@@ -2762,6 +3203,10 @@ impl Game {
     }
 
     fn pulse(&mut self, z: &Zone) {
+        if z.pin_stun > 0. {
+            self.weigh(z);
+            return;
+        }
         let team = z.team;
         let inside = |g: &Game, j: usize| {
             seg_dist(g.units[j].pos, z.pos, z.to) <= z.r + radius(g.units[j].kind)
@@ -2835,9 +3280,9 @@ impl Game {
         self.inner.dots = dots;
     }
 
-    /// Knockback displacement, death-mark detonations and summon expiry.
+    /// Knockback displacement, Nightbound steps and summon expiry.
     fn tick_effects(&mut self, dt: f32) {
-        let mut boom = vec![];
+        let mut bound = vec![];
         for i in 0..self.units.len() {
             if !self.alive(i) {
                 continue;
@@ -2853,25 +3298,75 @@ impl Game {
             }
             if e.mark > 0. {
                 e.mark -= dt;
+                e.mark_cd -= dt;
                 if e.mark <= 0. {
                     e.mark = 0.;
-                    boom.push(i);
+                } else {
+                    bound.push(i);
                 }
             }
             if e.owner.is_some() && self.time >= e.expire {
                 self.unsummon(i);
             }
         }
-        for i in boom {
-            let e = &self.inner.ex[i];
-            let (src, d) = (e.mark_src, e.mark_base + 0.4 * e.mark_dmg);
-            let (p, team) = (self.units[i].pos, self.units[src].team);
-            self.fx(p, p, 140., team, 0.6, 15);
-            self.cue(p, Cue::SpellImpact { src, slot: 3 });
-            self.damage(src, i, d, true);
+        for j in bound {
+            self.bind_step(j);
             if self.winner.is_some() {
                 return;
             }
+        }
+    }
+
+    /// Nightbound: when the bound hero strays past the leash, Sable steps behind
+    /// it and strikes (while she can move and has steps left). The bind snaps
+    /// when she dies, it gets out of her side's sight, or it gets too far away.
+    fn bind_step(&mut self, j: usize) {
+        let s = self.inner.ex[j].mark_src;
+        let team = self.units[s].team;
+        let d = self.units[s].pos.distance(self.units[j].pos);
+        if !self.alive(s) || d > BIND_BREAK || self.hidden(j, team) {
+            self.inner.ex[j].mark = 0.;
+            return;
+        }
+        let (e, x) = (&self.inner.ex[j], &self.inner.ex[s]);
+        let held =
+            x.stun > 0. || x.root > 0. || x.knock_t > 0. || x.channel > 0. || x.casting.is_some();
+        if d <= BIND_LEASH || e.mark_steps == 0 || e.mark_cd > 0. || held {
+            return;
+        }
+        let facing = self.units[s].facing;
+        self.units[s].facing = self.step_behind(s, j, facing);
+        let e = &mut self.inner.ex[j];
+        e.mark_steps -= 1;
+        e.mark_cd = BIND_STEP_CD;
+        let dmg = e.mark_base;
+        let p = self.units[j].pos;
+        self.fx(p, p, 0., team, 0.4, 15);
+        self.cue(p, Cue::SpellImpact { src: s, slot: 3 });
+        self.damage(s, j, dmg, true);
+        self.attack_on(s, j);
+    }
+
+    /// Blink `i` to just behind `tgt` (as seen from where `i` stood, or along
+    /// `dir` if on top of it); returns the way `i` then faces.
+    fn step_behind(&mut self, i: usize, tgt: usize, dir: Vec2) -> Vec2 {
+        let (pos, tp, team) = (self.units[i].pos, self.units[tgt].pos, self.units[i].team);
+        let away = (tp - pos).try_normalize().unwrap_or(dir);
+        let gap = radius(self.units[tgt].kind) + 20.;
+        let to = (tp + away * gap).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
+        let to = nav::grid().nearest_open(to);
+        self.units[i].pos = to;
+        self.fx(pos, pos, 50., team, 0.4, 14);
+        self.fx(pos, to, 30., team, 0.25, 21);
+        -away
+    }
+
+    /// Order `i` to keep attacking `tgt` if it still stands.
+    fn attack_on(&mut self, i: usize, tgt: usize) {
+        if self.alive(tgt) {
+            let tag = self.tag(tgt);
+            self.inner.ex[i].order = Order::Attack(tag.0, tag.1);
+            self.inner.ex[i].target = Some(tag);
         }
     }
 
@@ -2933,8 +3428,25 @@ impl Game {
         if !ability && self.inner.ex[tgt].armor_t > 0. && armor > 0. {
             a *= 1. - 0.06 * armor / (1. + 0.06 * armor);
         }
+        // the Gloamwell's Favor: the heroes' spells hit harder
+        let dealer = if src < 10 {
+            Some(src)
+        } else {
+            self.inner.ex[src].owner
+        };
+        if ability && dealer.is_some() && self.inner.shrine.favor[st] > 0. {
+            a *= 1. + FAVOR_DAMAGE;
+        }
+        // Nightbound: the binder's attacks bite deeper
+        let e = &self.inner.ex[tgt];
+        if !ability && e.mark > 0. && e.mark_src == src {
+            a *= 1. + e.mark_amp;
+        }
         if tgt == 0 && self.inner.practice {
             a *= 0.60;
+        }
+        if dealer.is_some() && tgt < 10 && enemy {
+            self.inner.hero_dmg_taken[tt][ability as usize] += a;
         }
         let dealt = a;
         let e = &mut self.inner.ex[tgt];
@@ -2942,9 +3454,6 @@ impl Game {
             let s = e.shield.min(a);
             e.shield -= s;
             a -= s;
-        }
-        if e.mark > 0. {
-            e.mark_dmg += a;
         }
         if tgt == 0 {
             let summoned = self.inner.ex[src].owner.is_some();
@@ -3616,6 +4125,7 @@ impl Game {
             self.spawn_wave();
         }
         self.timers(dt);
+        self.tick_shrine(dt);
         // delayed abilities
         let mut k = 0;
         while k < self.inner.pending.len() && self.winner.is_none() {
@@ -3790,6 +4300,9 @@ impl Game {
             }
             if i >= 10 {
                 continue;
+            }
+            for c in &mut e.item_cd {
+                *c = (*c - dt).max(0.);
             }
             let u = &mut self.units[i];
             for c in &mut u.cd {
@@ -3985,8 +4498,10 @@ impl Game {
                 let stuck = target.is_none() && self.units[i].pos.distance(self.ground(aim)) < 24.;
                 if self.in_cast_range(i, slot, p, target) || stuck {
                     self.inner.ex[i].order = match target {
-                        // Shadow Step keeps attacking its victim
-                        Some(t) if (h, slot) == (4, 0) => Order::Attack(t, self.units[t].id),
+                        // Shadow Step and Nightbound keep attacking their victim
+                        Some(t) if matches!((h, slot), (4, 0) | (4, 3)) => {
+                            Order::Attack(t, self.units[t].id)
+                        }
                         _ => self.rest_order(i),
                     };
                     self.begin_cast(i, slot, p, target);
@@ -4313,6 +4828,18 @@ mod tests {
         deaths: [usize; 10],
         casts: [usize; 10],
         never_cast: usize,
+        /// The Gloamwell: risings, claims per side, risings fought over (both
+        /// teams in the ring at once), matches with a fight over it, matches where
+        /// both sides claimed it, and active item uses.
+        risen: usize,
+        claims: [usize; 2],
+        fought: usize,
+        fought_matches: usize,
+        both_claimed: usize,
+        item_uses: [usize; 3],
+        actives_held: usize,
+        /// Active items held at the end, per hero and item.
+        active_by_hero: [[usize; 3]; 10],
     }
 
     /// Play `n` matches (player hero `k % 10`) on all cores.
@@ -4345,6 +4872,30 @@ mod tests {
         for g in &games {
             r.games += 1;
             r.lengths.push(g.time);
+            let sh = &g.inner.shrine;
+            r.risen += sh.risen;
+            r.claims[0] += sh.claims[0];
+            r.claims[1] += sh.claims[1];
+            r.fought += sh.contested;
+            r.fought_matches += (sh.contested > 0) as usize;
+            r.both_claimed += (sh.claims[0] > 0 && sh.claims[1] > 0) as usize;
+            for k in 0..3 {
+                r.item_uses[k] += g.inner.item_uses[k];
+            }
+            for i in 0..10 {
+                let h = g.hero_of(i).unwrap();
+                for (a, &k) in ACTIVE_ITEMS.iter().enumerate() {
+                    r.active_by_hero[h][a] += g.units[i].items[k];
+                }
+            }
+            r.actives_held += (0..10)
+                .map(|i| {
+                    ACTIVE_ITEMS
+                        .iter()
+                        .map(|&k| g.units[i].items[k])
+                        .sum::<usize>()
+                })
+                .sum::<usize>();
             if let Some(w) = g.winner {
                 r.decided += 1;
                 r.side_wins[w] += 1;
@@ -4382,18 +4933,38 @@ mod tests {
             pct(0.1), pct(0.5), pct(0.9), pct(0.99)
         );
         println!(
-            "| Hero | Win % | Damage / match | Kills / match | Deaths / match | Casts / match |"
+            "Gloamwell: {:.1} risings / match, claims Dawn {:.2} / Dusk {:.2} per match, {:.1} fought over per match, fought over in {:.0}% of matches, both sides claimed in {:.0}%",
+            r.risen as f32 / n,
+            r.claims[0] as f32 / n,
+            r.claims[1] as f32 / n,
+            r.fought as f32 / n,
+            100. * r.fought_matches as f32 / n,
+            100. * r.both_claimed as f32 / n,
         );
-        println!("| --- | --- | --- | --- | --- | --- |");
+        println!(
+            "Active items: {:.1} held at the end / match; uses / match: Charm {:.1}, Shard {:.1}, Lantern {:.1}",
+            r.actives_held as f32 / n,
+            r.item_uses[0] as f32 / n,
+            r.item_uses[1] as f32 / n,
+            r.item_uses[2] as f32 / n,
+        );
+        println!(
+            "| Hero | Win % | Damage / match | Kills / match | Deaths / match | Casts / match | Charm / Shard / Lantern held % |"
+        );
+        println!("| --- | --- | --- | --- | --- | --- | --- |");
         for h in 0..10 {
+            let held = r.active_by_hero[h].map(|c| 100. * c as f32 / n);
             println!(
-                "| {} | {:.1} | {:.0} | {:.1} | {:.1} | {:.0} |",
+                "| {} | {:.1} | {:.0} | {:.1} | {:.1} | {:.0} | {:.0} / {:.0} / {:.0} |",
                 HEROES[h],
                 100. * r.wins[h] as f32 / n,
                 r.dealt[h] / n,
                 r.kills[h] as f32 / n,
                 r.deaths[h] as f32 / n,
                 r.casts[h] as f32 / n,
+                held[0],
+                held[1],
+                held[2],
             );
         }
     }
@@ -5134,6 +5705,26 @@ mod tests {
             assert!(close(x.lifesteal * 100., steal), "W rank {rank}: {} lifesteal, says {n:?}", x.lifesteal);
             assert!(close(x.haste, n[4]) && close(x.frenzy, n[4]));
         }
+
+        // Grothak R: the ground lasts the stated time, slows from the low to the
+        // high number and pins after the stated time inside
+        let n = desc(3, 3);
+        let (g, _) = fire_at_rank(3, 3, 1);
+        let z = g.inner.zones.iter().find(|z| z.pin_stun > 0.).expect("no heavy ground");
+        assert!(close(z.left, n[0]), "R lasts {}, says {n:?}", z.left);
+        assert!(close(PIN_SLOW.0 * 100., n[1]) && close(PIN_SLOW.1 * 100., n[2]));
+        assert!(close(PIN_TIME, n[3]));
+
+        // Sable R: binds for the stated time, sharpens her hits from the low to
+        // the high share, and steps in past the stated distance
+        let n = desc(4, 3);
+        for (rank, want) in [(1, n[1]), (4, n[2])] {
+            let (g, e) = fire_at_rank(4, 3, rank);
+            let x = &g.inner.ex[e];
+            assert!(close(x.mark, n[0]), "R rank {rank}: bound {}, says {n:?}", x.mark);
+            assert!(close(x.mark_amp * 100., want), "R rank {rank}: +{}, says {n:?}", x.mark_amp);
+        }
+        assert!(close(BIND_LEASH, n[3]));
     }
 
     #[test]
@@ -5426,23 +6017,28 @@ mod tests {
         }
         assert_eq!(g.held(bot), MAX_ITEMS);
         assert_eq!(g.inner.ex[bot].shop_step, PLAN[h].len());
-        g.units[bot].gold = 1200;
+        // (plus the price of the active item this lineup calls for, which comes first)
+        let active = g.bot_active_pick(bot).map_or(0, |k| SHOP[k].2);
+        g.units[bot].gold = 1200 + active;
         g.bot_shop(bot);
-        assert!(g.units[bot].items[BASE_ITEMS..].iter().sum::<usize>() >= 1, "no upgrade");
+        let upgrades: usize = g.units[bot].items[BASE_ITEMS..ACTIVE_ITEMS[0]].iter().sum();
+        assert!(upgrades >= 1, "no upgrade: {:?}", g.units[bot].items);
         assert!(g.held(bot) < MAX_ITEMS, "combining frees slots");
-        // full of finished items plus a spare one: sell it for the next upgrade
+        // full of finished items, her active item and a spare one: sell the spare
+        // for the next upgrade (a Duskglass Diadem), never the active item
         let mut g = Game::with_seed(0, 3);
         let aethra = (1..10).find(|&i| g.hero_of(i) == Some(2)).unwrap();
         g.inner.ex[aethra].shop_step = PLAN[2].len();
-        g.units[aethra].items = [0; 12];
+        g.units[aethra].items = [0; ITEM_KINDS];
         // Swift Boots are no part of Aethra's upgrades
-        for k in [3, 11, 8, 7, 11, 8] {
+        for k in [3, 11, 8, 7, 11, HEARTHWARD] {
             g.units[aethra].items[k] += 1;
         }
         g.units[aethra].gold = 1500;
         g.bot_shop(aethra);
         assert_eq!(g.units[aethra].items[3], 0, "the boots were kept");
-        assert_eq!(g.units[aethra].items[7], 2, "no second mantle");
+        assert_eq!(g.units[aethra].items[8], 2, "no second diadem");
+        assert_eq!(g.units[aethra].items[HEARTHWARD], 1, "sold the active item");
         assert_eq!(g.inner.sold[aethra], 1);
         // a dead bot buys back when enemies raid its base
         let mut g = quiet(0);
@@ -6058,26 +6654,96 @@ mod tests {
     }
 
     #[test]
-    fn death_mark_detonates_with_the_damage_taken() {
-        let (mut g, e) = lab(4);
-        g.units[e].max_hp = 5000.;
-        g.units[e].hp = 5000.;
+    fn stoneweight_pins_only_enemies_that_stay_in_it() {
+        let (mut g, e) = lab(3);
+        let other = 6;
+        let c = g.units[e].pos;
+        g.units[other].pos = c + vec2(0., 150.);
+        for j in [e, other] {
+            let x = &mut g.inner.ex[j];
+            x.stun = 0.;
+            x.root = 1e6;
+            x.silence = 1e6;
+            g.units[j].max_hp = 5000.;
+            g.units[j].hp = 5000.;
+        }
         let seen = g.inner.cue_seq;
-        assert!(cast_now!(g, 3, g.units[e].pos));
-        assert!(g.inner.ex[e].mark > 0.);
-        let base = g.inner.ex[e].mark_base;
-        g.damage(0, e, 500., true);
-        let before = g.units[e].hp;
-        steps(&mut g, 3.2);
-        let blast = before - g.units[e].hp;
+        assert!(cast_now!(g, 3, c));
+        // the slow starts light and grows while they stand in it
+        steps(&mut g, 0.3);
+        let early = g.inner.ex[e].slow_pct;
+        assert!((early - PIN_SLOW.0).abs() < 0.06, "early slow {early}");
+        steps(&mut g, 0.5);
+        // `other` steps out for a moment: its count starts over
+        let back = g.units[other].pos;
+        g.units[other].pos = c + vec2(0., 900.);
+        steps(&mut g, 0.4);
+        g.units[other].pos = back;
+        assert!(g.inner.ex[e].slow_pct > early + 0.1, "slow did not grow");
+        assert_eq!(g.inner.ex[e].stun, 0., "pinned too soon");
+        let hp = g.units[e].hp;
+        steps(&mut g, 0.5);
+        assert!(g.inner.ex[e].stun > 1., "not pinned after {PIN_TIME}s inside");
         let taken = hero_base(g.hero_of(e).unwrap()).taken;
-        // the target regenerates 0.6% of its (inflated) health a second meanwhile
-        let regen = 0.006 * 5000. * 3.2;
-        let want = (base + 0.4 * 500. * taken) * taken - regen;
-        assert!(blast >= 0.95 * want, "blast {blast}, expected {want}");
+        let hit = hp - g.units[e].hp;
+        assert!(hit > 0.9 * 260. * taken, "pin dealt {hit}");
         assert!(g
             .cues_since(seen)
             .any(|c| c.cue == Cue::SpellImpact { src: 0, slot: 3 }));
+        // it pins once: no second stun or blow while the ground lasts
+        g.inner.ex[e].stun = 0.;
+        let hp = g.units[e].hp;
+        steps(&mut g, 0.6);
+        assert_eq!(g.inner.ex[e].stun, 0.);
+        assert!(hp - g.units[e].hp < 0.1 * 260. * taken);
+        // `other` has been back inside for 1.1 s (1.6 s counting before it left):
+        // stepping out started its count over, so it is pinned only later
+        assert_eq!(g.inner.ex[other].stun, 0., "stepping out did not reset the count");
+        steps(&mut g, 0.5);
+        assert!(g.inner.ex[other].stun > 0., "a full {PIN_TIME}s inside did not pin");
+    }
+
+    #[test]
+    fn nightbound_strikes_sharpens_her_hits_and_follows_a_fleeing_hero() {
+        let (mut g, e) = lab(4);
+        g.units[e].max_hp = 8000.;
+        g.units[e].hp = 8000.;
+        let seen = g.inner.cue_seq;
+        let hp = g.units[e].hp;
+        assert!(cast_now!(g, 3, g.units[e].pos));
+        let x = &g.inner.ex[e];
+        assert!(x.mark > 3.5 && x.mark_src == 0 && x.mark_steps == 3);
+        assert!(g.units[0].pos.distance(g.units[e].pos) < 100., "did not step in");
+        assert!(hp - g.units[e].hp > 100., "no opening strike");
+        // her attacks on the bound hero hit harder; spells and allies' attacks don't
+        let amp = g.inner.ex[e].mark_amp;
+        let spell = g.damage(0, e, 100., true);
+        let hit = g.damage(0, e, 100., false);
+        let ally = g.damage(1, e, 100., false);
+        assert!((hit / spell - (1. + amp)).abs() < 1e-3, "{hit} vs {spell}");
+        assert!((ally / spell - 1.).abs() < 1e-3);
+        // it flees past the leash: she steps behind it and strikes
+        steps(&mut g, 0.6);
+        let away = g.units[0].pos + vec2(500., 0.);
+        g.units[e].pos = away;
+        let hp = g.units[e].hp;
+        steps(&mut g, 0.1);
+        assert!(g.units[0].pos.distance(away) < 100., "did not follow");
+        assert_eq!(g.inner.ex[e].mark_steps, 2);
+        assert!(hp - g.units[e].hp > 100., "no strike on the step");
+        assert!(g
+            .cues_since(seen)
+            .any(|c| c.cue == Cue::SpellImpact { src: 0, slot: 3 }));
+        // a root holds her
+        g.inner.ex[0].root = 2.;
+        g.units[e].pos = g.units[0].pos + vec2(500., 0.);
+        steps(&mut g, 0.7);
+        assert_eq!(g.inner.ex[e].mark_steps, 2, "stepped while rooted");
+        // too far: the bind snaps
+        g.inner.ex[0].root = 0.;
+        g.units[e].pos = g.units[0].pos + vec2(BIND_BREAK + 200., 0.);
+        steps(&mut g, 0.1);
+        assert_eq!(g.inner.ex[e].mark, 0.);
     }
 
     #[test]
@@ -6110,5 +6776,484 @@ mod tests {
             g.units[ally].hp
         };
         assert!(hurt(true) > hurt(false) + 60.);
+    }
+
+    // ------------------------------------------------------------ fog for clients
+
+    #[test]
+    fn fog_hides_unseen_level_ups_denies_deaths_and_effects() {
+        let mut g = quiet(0);
+        g.update_sight();
+        // Dusk's fountain lies in Dawn's fog; the player's spot is in Dawn's sight
+        let dark = fountain(1);
+        let lit = g.units[0].pos;
+        assert!(!g.sees(0, dark) && g.sees(0, lit) && g.sees(1, dark));
+        let enemy = 5;
+        g.units[enemy].pos = dark;
+        let foe_creep = creep(&mut g, 1, Kind::Melee, dark);
+        let heard = |g: &Game, team: usize| {
+            g.cues_since(g.inner.cue_seq - 1)
+                .last()
+                .unwrap()
+                .heard_by(team)
+        };
+        let hidden_from_dawn = [
+            Cue::LevelUp { unit: enemy },
+            Cue::Deny {
+                src: enemy,
+                victim: foe_creep,
+            },
+            Cue::Death {
+                unit: foe_creep,
+                killer: enemy,
+            },
+            Cue::Bounty {
+                src: enemy,
+                gold: 40,
+            },
+            Cue::Learn {
+                unit: enemy,
+                slot: 1,
+            },
+            Cue::Cast {
+                src: enemy,
+                slot: 0,
+            },
+            Cue::CastStart {
+                src: enemy,
+                slot: 0,
+            },
+            Cue::SpellImpact {
+                src: enemy,
+                slot: 3,
+            },
+            Cue::AttackHit {
+                src: enemy,
+                tgt: foe_creep,
+            },
+            Cue::Respawn { unit: enemy },
+        ];
+        for c in hidden_from_dawn {
+            g.cue(dark, c);
+            assert_eq!(
+                heard(&g, 0),
+                Heard::Hidden,
+                "{c:?} leaked through Dawn's fog"
+            );
+            assert_eq!(heard(&g, 1), Heard::Seen, "{c:?} hidden from its own team");
+        }
+        // an enemy hero falling in the fog is public news, but nothing to see there
+        g.cue(
+            dark,
+            Cue::Death {
+                unit: enemy,
+                killer: 0,
+            },
+        );
+        assert_eq!(heard(&g, 0), Heard::Announced);
+        // the team's own units, and public announcements, always reach it
+        for c in [
+            Cue::LevelUp { unit: 0 },
+            Cue::Death {
+                unit: 1,
+                killer: enemy,
+            },
+            Cue::Death {
+                unit: STRUCT0 + 7,
+                killer: enemy,
+            },
+            Cue::FirstBlood { killer: enemy },
+            Cue::MultiKill {
+                killer: enemy,
+                n: 2,
+            },
+            Cue::Streak {
+                killer: enemy,
+                n: 3,
+            },
+            Cue::StreakBroken {
+                victim: enemy,
+                n: 3,
+            },
+            Cue::TowerFall { team: 1 },
+            Cue::TowerUnderAttack { team: 0 },
+            Cue::Victory { team: 1 },
+        ] {
+            g.cue(dark, c);
+            assert_eq!(heard(&g, 0), Heard::Seen, "{c:?} kept from Dawn");
+        }
+        // an alarm is the owner's news only
+        g.cue(lit, Cue::TowerUnderAttack { team: 1 });
+        assert_eq!(heard(&g, 0), Heard::Seen, "in sight");
+        g.cue(dark, Cue::TowerUnderAttack { team: 1 });
+        assert_eq!(heard(&g, 0), Heard::Hidden);
+        // in sight but invisible: a level-up must not give the hero away
+        g.units[enemy].pos = lit;
+        g.inner.ex[enemy].invis = 5.;
+        g.cue(lit, Cue::LevelUp { unit: enemy });
+        assert_eq!(heard(&g, 0), Heard::Hidden, "invisible hero's level-up");
+        g.inner.ex[enemy].invis = 0.;
+        g.cue(lit, Cue::LevelUp { unit: enemy });
+        assert_eq!(heard(&g, 0), Heard::Seen);
+        // effects remember who saw them go off
+        g.fx(dark, dark, 120., 1, 0.5, 4);
+        assert_eq!(g.effects.last().unwrap().seen, [false, true]);
+        g.fx(dark, lit, 40., 1, 0.5, 21);
+        assert_eq!(
+            g.effects.last().unwrap().seen,
+            [true, true],
+            "a dash into sight"
+        );
+        g.fx(dark, dark, 120., 0, 0.5, 4);
+        assert_eq!(
+            g.effects.last().unwrap().seen,
+            [true, true],
+            "own effect in the fog"
+        );
+        // missiles, zones and auras
+        let m = Missile {
+            pos: dark,
+            to: lit,
+            tgt: None,
+            speed: 900.,
+            src: enemy,
+            team: 1,
+            hero: 0,
+            slot: 0,
+            rank: 1,
+            kind: 10,
+        };
+        assert!(!g.shows_missile(0, &m) && g.shows_missile(1, &m));
+        let mut z = Zone {
+            pos: dark,
+            to: dark,
+            r: 200.,
+            team: 1,
+            src: enemy,
+            left: 3.,
+            tick: 0.,
+            period: 0.5,
+            dmg: 10.,
+            heal: 0.,
+            slow: 0.,
+            follow: None,
+            channel: false,
+            single: false,
+            pin_dmg: 0.,
+            pin_stun: 0.,
+            kind: 10,
+        };
+        assert!(!g.shows_zone(0, &z));
+        z.pos = lit;
+        z.to = lit;
+        assert!(g.shows_zone(0, &z));
+        z.follow = Some(enemy);
+        g.inner.ex[enemy].invis = 5.;
+        assert!(!g.shows_zone(0, &z), "an aura gave an invisible hero away");
+    }
+
+    /// The critic's round-3 measurement (player hero 8, seed 7, bots on both sides):
+    /// every enemy level-up, deny, creep or summon death and spell effect in a cell
+    /// Dawn can't see must stay hidden from Dawn's client.
+    #[test]
+    fn fog_leaks_nothing_over_a_whole_match() {
+        let mut g = Game::with_seed(8, 7);
+        g.inner.autopilot = true;
+        let mut seen = g.inner.cue_seq;
+        let (mut fogged, mut leaked) = ([0usize; 4], [0usize; 4]);
+        let mut fx_leaks = 0;
+        let mut announced = 0;
+        while g.winner.is_none() && g.time < 1500. {
+            g.step(1. / 30.);
+            for c in g.cues_since(seen) {
+                let (k, unit) = match c.cue {
+                    Cue::LevelUp { unit } => (0, unit),
+                    Cue::Deny { src, .. } => (1, src),
+                    Cue::Death { unit, .. } if unit >= FIRST_MINION => (2, unit),
+                    Cue::Death { unit, .. } if unit < 10 => (3, unit),
+                    _ => continue,
+                };
+                if g.units[unit].team != 1 || g.sees(0, c.pos) {
+                    continue;
+                }
+                fogged[k] += 1;
+                match c.heard_by(0) {
+                    Heard::Hidden => {}
+                    Heard::Announced if k == 3 => announced += 1,
+                    _ => leaked[k] += 1,
+                }
+            }
+            seen = g.inner.cue_seq;
+            for e in g
+                .effects
+                .iter()
+                .filter(|e| e.life >= e.duration && e.team == 1)
+            {
+                if !g.sees(0, e.from) && !g.sees(0, e.to) && e.seen[0] {
+                    fx_leaks += 1;
+                }
+            }
+        }
+        eprintln!(
+            "fog over {:.0} s: fogged level-ups/denies/deaths/hero deaths {fogged:?}, leaked {leaked:?}, effects leaked {fx_leaks}, hero deaths announced {announced}",
+            g.time
+        );
+        assert_eq!(leaked, [0; 4]);
+        assert_eq!(fx_leaks, 0);
+        assert!(
+            fogged[0] > 0 && fogged[2] > 0,
+            "the match never tested the fog: {fogged:?}"
+        );
+    }
+
+    // ------------------------------------------------------- active items and the Gloamwell
+
+    /// Run `g` for `seconds` of sim time.
+    fn advance(g: &mut Game, seconds: f32) {
+        for _ in 0..(seconds * 30.).round() as usize {
+            g.step(1. / 30.);
+        }
+    }
+
+    /// `quiet(hero)` with the player holding active item `SHOP[k]`.
+    fn holding(hero: usize, k: usize) -> Game {
+        let mut g = quiet(hero);
+        g.units[0].items[k] = 1;
+        g.recompute(0);
+        g
+    }
+
+    #[test]
+    fn active_items_are_bought_once_each() {
+        let mut g = quiet(0);
+        g.units[0].pos = fountain(0);
+        g.units[0].gold = 5000;
+        assert!(g.buy(CLEARWATER));
+        assert!(!g.can_buy(0, CLEARWATER), "a second Charm");
+        assert!(g.buy(WAYGLASS) && g.buy(HEARTHWARD));
+        for (slot, &k) in ACTIVE_ITEMS.iter().enumerate() {
+            assert_eq!(active_slot(k), Some(slot));
+            assert!(g.item_ready(0, slot), "slot {slot} not ready after buying");
+        }
+        assert_eq!(active_slot(0), None);
+        // a stun stops every item; a hero without the item has nothing to use
+        g.inner.ex[0].stun = 1.;
+        assert!((0..3).all(|s| !g.item_ready(0, s)));
+        assert!(!quiet(0).use_item(0, ARENA));
+    }
+
+    #[test]
+    fn clearwater_charm_washes_off_disables_then_waits_out_its_cooldown() {
+        let mut g = holding(0, CLEARWATER);
+        let p = g.units[0].pos;
+        let id = g.units[0].id;
+        let e = &mut g.inner.ex[0];
+        (e.root, e.silence, e.slow, e.slow_pct, e.dot) = (3., 3., 3., 0.4, 3.);
+        g.inner.dots.push(Dot {
+            src: 5,
+            tgt: 0,
+            tgt_id: id,
+            dps: 30.,
+            left: 3.,
+            tick: 0.,
+            kind: 17,
+        });
+        let slowed = g.speed(0);
+        // a silence does not stop an item
+        assert!(g.use_item(0, p));
+        let e = &g.inner.ex[0];
+        assert_eq!((e.root, e.silence, e.slow, e.dot), (0., 0., 0., 0.));
+        assert!(
+            !g.inner.dots.iter().any(|d| d.tgt == 0),
+            "the poison stayed"
+        );
+        assert!(g.speed(0) > slowed);
+        assert!(cues(&g).contains(&Cue::ItemUse { src: 0, slot: 0 }));
+        assert_eq!(g.item_cooldown(0, 0), ITEM_COOLDOWN[0]);
+        assert!(!g.use_item(0, p), "used twice");
+        advance(&mut g, ITEM_COOLDOWN[0] - 1.);
+        assert!(!g.item_ready(0, 0), "ready early");
+        advance(&mut g, 1.2);
+        assert!(g.item_ready(0, 0), "cooldown never ran out");
+    }
+
+    #[test]
+    fn wayglass_shard_steps_at_most_its_range_and_a_root_holds_it() {
+        let mut g = holding(0, WAYGLASS);
+        let p = g.units[0].pos;
+        let far = p + vec2(2000., 0.);
+        g.inner.ex[0].root = 2.;
+        assert!(!g.use_item(1, far), "stepped while rooted");
+        g.inner.ex[0].root = 0.;
+        g.inner.ex[0].silence = 2.;
+        assert!(g.use_item(1, far), "a silence stopped the Shard");
+        let q = g.units[0].pos;
+        assert!(
+            q.distance(p) <= WAYGLASS_RANGE + 40.,
+            "stepped {:.0}",
+            q.distance(p)
+        );
+        assert!(
+            q.x - p.x > 0.6 * WAYGLASS_RANGE,
+            "stepped the wrong way: {q:?}"
+        );
+        assert_eq!(nav::grid().nearest_open(q), q, "landed off open ground");
+        // a short aim steps short
+        advance(&mut g, ITEM_COOLDOWN[1] + 0.5);
+        let p = g.units[0].pos;
+        assert!(g.use_item(1, p + vec2(0., 150.)));
+        assert!(g.units[0].pos.distance(p) < 200.);
+    }
+
+    #[test]
+    fn hearthward_lantern_shields_allied_heroes_in_reach_only() {
+        let mut g = holding(0, HEARTHWARD);
+        let p = g.units[0].pos;
+        let (r, base, per, t) = HEARTHWARD_SHIELD;
+        let (near, far, foe) = (1, 2, 5);
+        assert_eq!(
+            [g.units[near].team, g.units[far].team, g.units[foe].team],
+            [0, 0, 1]
+        );
+        g.units[near].pos = p + vec2(r - 100., 0.);
+        g.units[far].pos = p + vec2(r + 200., 0.);
+        g.units[foe].pos = p + vec2(0., 200.);
+        assert!(g.use_item(2, p));
+        let want = base + per * g.units[0].level as f32;
+        for (j, shielded) in [(0, true), (near, true), (far, false), (foe, false)] {
+            let e = &g.inner.ex[j];
+            assert_eq!(e.shield > 0., shielded, "hero {j}");
+            if shielded {
+                assert!((e.shield - want).abs() < 0.01 && (e.shield_t - t).abs() < 0.01);
+            }
+        }
+        // the shield soaks a hit
+        let hp = g.units[near].hp;
+        g.damage(foe, near, 50., true);
+        assert_eq!(g.units[near].hp, hp);
+        assert!(g.inner.ex[near].shield < want);
+    }
+
+    #[test]
+    fn the_gloamwell_rises_on_schedule_and_favors_whoever_claims_it() {
+        let mut g = quiet(0);
+        let base_speed = g.speed(0);
+        advance(&mut g, SHRINE_FIRST - 0.5);
+        assert!(!g.inner.shrine.active, "rose early");
+        advance(&mut g, 1.);
+        let sh = g.inner.shrine;
+        assert!(sh.active && sh.spot == 0 && sh.risen == 1);
+        assert!(cues(&g).contains(&Cue::ShrineRise { spot: 0 }));
+        // nobody stands in it: it waits
+        advance(&mut g, 2. * SHRINE_CLAIM);
+        assert!(g.inner.shrine.active);
+        g.units[0].pos = g.inner.shrine.pos();
+        advance(&mut g, SHRINE_CLAIM - 0.5);
+        assert!(g.inner.shrine.active, "claimed too soon");
+        advance(&mut g, 1.);
+        let sh = g.inner.shrine;
+        assert!(!sh.active, "never claimed");
+        assert_eq!((sh.claims, sh.contested), ([1, 0], 0));
+        assert!(sh.favor[0] > FAVOR_TIME - 1. && sh.favor[1] == 0.);
+        assert!(cues(&g).contains(&Cue::ShrineClaim { team: 0 }));
+        assert!((g.speed(0) - base_speed - FAVOR_SPEED).abs() < 0.01);
+        // the next rising: the next whole period, at the other spot
+        assert_eq!(sh.next, 2. * SHRINE_PERIOD);
+        advance(&mut g, FAVOR_TIME);
+        assert_eq!(g.inner.shrine.favor[0], 0.);
+        assert!(
+            (g.speed(0) - base_speed).abs() < 0.01,
+            "the Favor never ran out"
+        );
+        while g.time < 2. * SHRINE_PERIOD + 0.5 {
+            g.step(1. / 30.);
+        }
+        let sh = g.inner.shrine;
+        assert!(sh.active && sh.spot == 1 && sh.risen == 2);
+        assert_eq!(sh.claims, [1, 0], "claimed from the other spot");
+    }
+
+    #[test]
+    fn a_contested_gloamwell_waits_for_one_side_to_leave() {
+        let mut g = quiet(0);
+        g.inner.shrine.next = 0.;
+        g.step(1. / 30.);
+        assert!(g.inner.shrine.active);
+        let p = g.inner.shrine.pos();
+        let foe = 5;
+        // both heroes stunned in the ring, so neither fights
+        g.inner.ex[0].stun = 1e6;
+        g.units[0].pos = p;
+        g.units[foe].pos = p + vec2(120., 0.);
+        advance(&mut g, 3. * SHRINE_CLAIM);
+        let sh = g.inner.shrine;
+        assert!(sh.active && sh.fought && sh.claims == [0, 0]);
+        // Dawn alone builds a claim that drains when it leaves
+        g.units[foe].pos = fountain(1);
+        advance(&mut g, 2.);
+        let built = g.inner.shrine.claim[0];
+        assert!(built > 1.8, "claim {built}");
+        g.units[0].pos = ARENA;
+        advance(&mut g, 2.);
+        let left = g.inner.shrine.claim[0];
+        assert!(left < built - 0.8 && left > 0., "claim {built} -> {left}");
+        // back in: claimed, and counted as fought over
+        g.units[0].pos = p;
+        advance(&mut g, SHRINE_CLAIM);
+        let sh = g.inner.shrine;
+        assert_eq!((sh.claims, sh.contested), ([1, 0], 1));
+    }
+
+    #[test]
+    fn favor_sharpens_spells_not_attacks() {
+        let (mut g, e) = lab(0);
+        let spell = g.damage(0, e, 100., true);
+        let attack = g.damage(0, e, 100., false);
+        g.inner.shrine.favor[0] = 10.;
+        let favored = g.damage(0, e, 100., true);
+        assert!(
+            (favored - spell * (1. + FAVOR_DAMAGE)).abs() < 0.01,
+            "{favored} vs {spell}"
+        );
+        assert!((g.damage(0, e, 100., false) - attack).abs() < 0.01);
+        // the other team's Favor does nothing for us
+        g.inner.shrine.favor = [0., 10.];
+        assert!((g.damage(0, e, 100., true) - spell).abs() < 0.01);
+    }
+
+    #[test]
+    fn shrine_news_is_public_and_unseen_item_use_is_not() {
+        let mut g = quiet(0);
+        g.update_sight();
+        let enemy = 5;
+        let dark = fountain(1);
+        assert!(!g.sees(0, dark));
+        g.units[enemy].pos = dark;
+        g.units[enemy].items[CLEARWATER] = 1;
+        g.inner.ex[enemy].stun = 0.;
+        assert!(g.use_item_by(enemy, 0, dark));
+        let last = |g: &Game| *g.cues_since(g.inner.cue_seq - 1).last().unwrap();
+        let used = last(&g);
+        assert_eq!(
+            used.cue,
+            Cue::ItemUse {
+                src: enemy,
+                slot: 0
+            }
+        );
+        assert_eq!(used.heard_by(0), Heard::Hidden);
+        assert_eq!(used.heard_by(1), Heard::Seen);
+        // the Gloamwell's rising and its claim reach both teams wherever they are
+        g.inner.shrine.next = 0.;
+        g.step(1. / 30.);
+        let rise = g
+            .cues_since(0)
+            .find(|c| matches!(c.cue, Cue::ShrineRise { .. }))
+            .copied()
+            .unwrap();
+        assert_eq!(
+            (rise.heard_by(0), rise.heard_by(1)),
+            (Heard::Seen, Heard::Seen)
+        );
     }
 }

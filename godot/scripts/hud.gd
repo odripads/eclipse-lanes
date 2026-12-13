@@ -7,12 +7,20 @@ extends CanvasLayer
 ## death recap, shop, scoreboard (Tab), pause and victory/defeat screens.
 
 const SLOT_NAMES := ["Q", "W", "E", "R"]
+## The protection rules as the sim runs them (Game::invulnerable in src/sim.rs): an inner
+## tower is protected while the outer tower of its lane stands; the core while every inner
+## tower stands, so it opens once both towers of any one lane are down.
+const TOWER_RULE := "Destroy the outer tower of this lane first"
+const CORE_RULE := "Destroy both towers of any one lane first"
 
 var battle: Battle
 var root: Control
 var portrait: Portrait
 var minimap_tex: Texture2D
 var rects := {}
+## Blocking overlays drawn this frame over other panels (death recap, scoreboard), in
+## draw order: [name, rect]. A click inside one goes to it and nothing underneath.
+var _blockers: Array = []
 var _toast := ""
 var _toast_t := 0.0
 var _banners: Array = []      # [title, subtitle, team, age]
@@ -258,9 +266,13 @@ func _top_hero_click(i: int, double: bool) -> void:
 		else:
 			battle.rig.jump(Vector2(battle.cur[b + Defs.U_X], battle.cur[b + Defs.U_Y]))
 
-## The HUD element under canvas point `m`: the smallest rect holding it (buttons drawn
-## later sit on top of their panels), else "".
+## The HUD element under canvas point `m`: a blocking overlay (death recap, scoreboard)
+## holding it, topmost first, so nothing under one takes the click; else the smallest
+## rect holding it (buttons drawn later sit on top of their panels); else "".
 func hit_at(m: Vector2) -> String:
+	for k in range(_blockers.size() - 1, -1, -1):
+		if (_blockers[k][1] as Rect2).has_point(m):
+			return _blockers[k][0]
 	var hit := ""
 	for k in rects:
 		if (rects[k] as Rect2).has_point(m):
@@ -270,6 +282,22 @@ func hit_at(m: Vector2) -> String:
 
 func _map_rect() -> Rect2:
 	return map_rect(_vp)
+
+## Register a blocking overlay drawn now (see hit_at).
+func _block(name: String, r: Rect2) -> void:
+	rects[name] = r
+	_blockers.append([name, r])
+
+## The death recap's panel for `rows` damage sources: centred, or with the shop open,
+## left of the Upgrades panel when it fits there (shopping while dead stays possible).
+static func recap_rect(vp: Vector2, rows: int, shop_open: bool) -> Rect2:
+	var r := Rect2(vp.x * 0.5 - 290, 250, 580, 150 + rows * 32)
+	if shop_open:
+		var up: Rect2 = shop_rects(vp)["upgrade_panel"]
+		var x := up.position.x - 16 - r.size.x
+		if x >= 14.0:
+			r.position.x = x
+	return r
 
 # ------------------------------------------------------------------ layout (shared with probes)
 
@@ -309,16 +337,32 @@ static func inspect_rect(vp: Vector2) -> Rect2:
 	var m := map_rect(vp)
 	return Rect2(m.position.x - 8, m.position.y - 8 - 12 - 172, m.size.x + 16, 172)
 ## The shop: the Armory panel with the base item rows ("shop_panel", "shop_row0".."shop_row5")
-## and, to its left, the Upgrades panel with one row per upgrade ("upgrade_panel",
-## "shop_row6".."shop_row11"). Row keys are shop() indices, so a click on any row buys
-## the same way (right-click or double-click).
+## and the active item rows under them ("shop_row12".."shop_row14"), and, to its left, the
+## Upgrades panel with one row per upgrade ("upgrade_panel", "shop_row6".."shop_row11").
+## Row keys are shop() indices, so a click on any row buys the same way (right-click or
+## double-click).
+## Active items in the Armory: heading height, then one row step each.
+const ACTIVE_HEAD := 30.0
+const ACTIVE_STEP := 40.0
+## Keys of the active items, in SimBridge.active_items() order (battle.gd ITEM_KEYS).
+const ITEM_KEY_NAMES := ["Z", "X", "C"]
+## What each active item does, short enough for its shop row (the full text is the tooltip).
+const ACTIVE_LINES := ["Wash off roots, silences, slows and poisons",
+	"Step up to 550 toward the cursor", "Shield allied heroes within 700"]
 static func shop_rects(vp: Vector2) -> Dictionary:
 	var w := 560.0
 	var base := SimBridge.base_items()
-	var r := Rect2(vp.x - w - 16, 84, w, base * 88 + 108)
+	var act := SimBridge.active_items()
+	# (under the base rows: the actives heading and rows, then a short margin that keeps
+	# the panel above the gold bag, which closes the shop)
+	var r := Rect2(vp.x - w - 16, 84, w, 72 + base * 88 + ACTIVE_HEAD + act.size() * ACTIVE_STEP + 14)
 	var out := {"shop_panel": r}
 	for i in base:
 		out["shop_row%d" % i] = Rect2(r.position.x + 16, r.position.y + 72 + i * 88, w - 32, 80)
+	# the active items (shop 12-14): a compact row each under the Armory's own
+	var ay := r.position.y + 72 + base * 88 + ACTIVE_HEAD
+	for j in act.size():
+		out["shop_row%d" % act[j]] = Rect2(r.position.x + 16, ay + j * ACTIVE_STEP, w - 32, ACTIVE_STEP - 4)
 	var n := recipes().size()
 	var uw := 470.0
 	var u := Rect2(r.position.x - 16 - uw, 84, uw, n * 88 + 108)
@@ -340,10 +384,11 @@ static func bar_safe_top(vp: Vector2, x: float, follow_button: bool) -> float:
 	return TOP_SAFE
 
 ## The "Space  Follow hero" button shows: the camera roams, the hero lives, and neither
-## the shop nor an end screen covers the top of the screen.
+## the shop nor an end screen covers the top of the screen, and no core is falling (the
+## ending holds the camera on it).
 func follow_button_shown() -> bool:
 	return battle != null and battle.rig != null and not battle.rig.follow and battle.me_alive() \
-		and not _shop and _end == 0
+		and not _shop and _end == 0 and battle.finale_t < 0.0
 
 static var _recipes: Array = []
 
@@ -401,6 +446,7 @@ func _draw_hud() -> void:
 		return
 	_vp = root.get_viewport_rect().size
 	rects.clear()
+	_blockers.clear()
 	var st: Dictionary = battle.stats
 	_danger(st)
 	var t := Perf.start()
@@ -619,6 +665,7 @@ func _minimap() -> void:
 	for t in 2:
 		var f := _to_map(SimBridge.fountain(t))
 		root.draw_circle(f, SimBridge.fountain_radius() / Defs.SIZE * r.size.x, Color(Defs.TEAM[t], 0.18))
+	_mm_shrine()
 	var cur := battle.cur
 	var st := Defs.U_STRIDE
 	var n := cur.size() / st
@@ -669,6 +716,31 @@ func _minimap() -> void:
 	if pts.size() == 4:
 		pts.append(pts[0])
 		root.draw_polyline(pts, Color(1, 1, 1, 0.85), 1.5, true)
+
+## The Gloamwell on the minimap: a gem at its spot while it stands, with the claim Dawn
+## sees building as an arc around it, and a faint ring in the seconds before it rises.
+func _mm_shrine() -> void:
+	var sh: Dictionary = battle.shrine
+	if sh.is_empty():
+		return
+	var active: bool = sh["active"]
+	if not active and float(sh["next"]) > Battle.SHRINE_WARN:
+		return
+	var p := _to_map(Vector2(sh["x"], sh["y"]))
+	var s := 8.0
+	if not active:
+		root.draw_arc(p, s, 0, TAU, 20, Color(Battle.SHRINE_COL, 0.6), 2.0, true)
+		return
+	var pulse := 0.8 + 0.2 * sin(_t * 5.0)
+	var gem := func(k: float) -> PackedVector2Array:
+		return PackedVector2Array([p + Vector2(0, -k), p + Vector2(k, 0), p + Vector2(0, k), p + Vector2(-k, 0)])
+	root.draw_colored_polygon(gem.call(s + 2.0), Color(0, 0, 0, 0.9))
+	root.draw_colored_polygon(gem.call(s), Color(Battle.SHRINE_COL, pulse))
+	var need := maxf(float(sh["claim_time"]), 0.1)
+	for t in 2:
+		var c := float(sh["claim"]) if t == 0 else float(sh["enemy_claim"])
+		if c > 0.0:
+			root.draw_arc(p, s + 5.0 + 3.0 * t, -PI * 0.5, -PI * 0.5 + TAU * clampf(c / need, 0.0, 1.0), 20, Defs.TEAM[t], 2.5, true)
 
 ## The inspect panel for the unit a left click selected (Battle.selected), above the
 ## minimap: face or emblem, name, level, health and mana, damage, armour, attack and move
@@ -762,12 +834,12 @@ func _unit_state(u: Dictionary, kind: int, hp: float) -> Array:
 			return ["Respawning in %d" % ceili(float(u["respawn"])), Defs.TEAM[1].lightened(0.3)]
 		return ["Fallen", Defs.SOFT]
 	if bool(u["invulnerable"]):
-		return ["Protected    •    Destroy the tower in front first" if kind == Defs.K_TOWER else "Protected    •    Destroy all inner towers first", Defs.GOLD]
+		return ["Protected    •    " + (TOWER_RULE if kind == Defs.K_TOWER else CORE_RULE), Defs.GOLD]
 	var s: Dictionary = u["status"]
 	var parts := PackedStringArray()
 	var col := Defs.LIGHT
 	for e in [["stun", "Stunned", Defs.STUN_C], ["silence", "Silenced", Defs.SILENCE_C], ["root", "Rooted", Defs.ROOT_C],
-			["slow", "Slowed", Defs.SLOW_C], ["dot", "Poisoned", Defs.POISON_C], ["mark", "Marked", Defs.BLOOD_C],
+			["slow", "Slowed", Defs.SLOW_C], ["dot", "Poisoned", Defs.POISON_C], ["mark", "Bound", Defs.BLOOD_C],
 			["shield", "Shielded", Color8(140, 200, 255)], ["haste", "Hasted", Defs.GOLD], ["invis", "Hidden", Defs.SILENCE_C],
 			["rage", "Red Tempest", Defs.BLOOD_C], ["channel", "Channelling", Defs.LIGHT]]:
 		if float(s.get(e[0], 0.0)) > 0.0:
@@ -831,22 +903,85 @@ func _console(st: Dictionary) -> void:
 ## The hero's numbers under the bars, two rows of four: damage, armour, attack speed and
 ## move speed; ability power, cooldown reduction, lifesteal and attack range.
 func _stat_grid(st: Dictionary, x: float, y: float) -> void:
-	var arm := float(st.get("armor", 0.0))
-	var cells := [
-		["DMG", "%d" % float(st["damage"])],
-		["ARM", ("+%d" % roundi(arm)) if arm > 0.0 else "0"],
-		["AS", "%d%%" % roundi(float(st.get("attack_speed", 1.0)) * 100.0)],
-		["MS", "%d" % float(st["speed"])],
-		["AP", "%d" % float(st.get("ap", 0.0))],
-		["CDR", "%d%%" % roundi(float(st.get("cdr", 0.0)) * 100.0)],
-		["LS", "%d%%" % roundi(float(st.get("lifesteal", 0.0)) * 100.0)],
-		["RNG", "%d" % float(st["range"])],
-	]
+	var cells := stat_cells(st)
 	for k in 8:
 		var cx := x + (k % 4) * 84.0
 		var cy := y + (k / 4) * 24.0
 		Ui.text(root, cells[k][0], Vector2(cx, cy), 12, Color(Defs.SOFT, 0.8))
-		Ui.text(root, cells[k][1], Vector2(cx + 33, cy), 15, Defs.LIGHT, Ui.bold())
+		Ui.text(root, cells[k][1], Vector2(cx + 33, cy), 15, cells[k][2], Ui.bold())
+
+const BUFFED := Color8(130, 230, 120)
+
+## The console's stat cells for hero_state() `st`: [label, text, colour]. DMG is what a
+## basic attack deals now (green while a buff adds to it).
+static func stat_cells(st: Dictionary) -> Array:
+	var arm := float(st.get("armor", 0.0))
+	var dmg := float(st["damage"])
+	var up := dmg > float(st.get("damage_base", dmg)) + 0.5
+	return [
+		["DMG", "%d" % roundi(dmg), BUFFED if up else Defs.LIGHT],
+		["ARM", ("+%d" % roundi(arm)) if arm > 0.0 else "0", Defs.LIGHT],
+		["AS", "%d%%" % roundi(float(st.get("attack_speed", 1.0)) * 100.0), Defs.LIGHT],
+		["MS", "%d" % float(st["speed"]), Defs.LIGHT],
+		["AP", "%d" % float(st.get("ap", 0.0)), Defs.LIGHT],
+		["CDR", "%d%%" % roundi(float(st.get("cdr", 0.0)) * 100.0), Defs.LIGHT],
+		["LS", "%d%%" % roundi(float(st.get("lifesteal", 0.0)) * 100.0), Defs.LIGHT],
+		["RNG", "%d" % float(st["range"]), Defs.LIGHT],
+	]
+
+## Seconds as tooltips show them: "3 s", "1.5 s", "1.75 s".
+static func secs(v: float) -> String:
+	if absf(v - roundf(v)) < 0.005:
+		return "%d s" % roundi(v)
+	if absf(v * 10.0 - roundf(v * 10.0)) < 0.05:
+		return "%.1f s" % v
+	return "%.2f s" % v
+
+## One tooltip number in its measure ("flat", "s", "%", "dist").
+static func tip_value(v: float, measure: String) -> String:
+	match measure:
+		"s":
+			return secs(v)
+		"%":
+			return "%d%%" % roundi(v * 100.0)
+	return "%d" % roundi(v)
+
+## An ability's tooltip from SimBridge.ability_numbers(): "head" (rank, mana, cooldown
+## after cooldown reduction) and "rows", [label, now, next, scaling] each: range and area,
+## then the ability's own numbers at the learned rank and the next one, with the hero's
+## ability power and attack damage now. Every number comes from the sim.
+static func ability_tip(n: Dictionary) -> Dictionary:
+	var cdr := float(n["cdr"])
+	var head := "Rank %d of %d    •    %d mana    •    %s cooldown" % [
+		int(n["rank"]), int(n["max_rank"]), roundi(float(n["mana"])), secs(float(n["cooldown"]))]
+	if cdr > 0.0:
+		head += " (%s, −%d%%)" % [secs(float(n["cooldown_base"])), roundi(cdr * 100.0)]
+	var rows: Array = []
+	var aim := String(n["aim"])
+	var radius := float(n["radius"])
+	match aim:
+		"point", "unit":
+			rows.append(["Cast range", "%d" % roundi(float(n["range"])), "", ""])
+		"line":
+			rows.append(["Length", "%d" % roundi(float(n["range"])), "", "%d wide" % roundi(radius * 2.0)])
+		"cone":
+			rows.append(["Reach", "%d" % roundi(float(n["range"])), "", "60° cone"])
+	if radius > 0.0 and (aim == "point" or aim == "self" or (aim == "dash" and radius > 60.0)):
+		rows.append(["Area", "%d" % roundi(radius), "", "radius"])
+	for st in n["stats"]:
+		var now := float(st[2])
+		var nxt := float(st[3])
+		var now_s := tip_value(now, st[1]) if now >= 0.0 else "–"
+		var next_s := tip_value(nxt, st[1]) if nxt >= 0.0 else ""
+		if next_s == now_s:
+			next_s = ""
+		var scale := PackedStringArray()
+		if float(st[4]) > 0.0:
+			scale.append("+%d%% AP" % roundi(float(st[4]) * 100.0))
+		if float(st[5]) > 0.0:
+			scale.append("+%d%% ATK" % roundi(float(st[5]) * 100.0))
+		rows.append([String(st[0]), now_s, next_s, "  ".join(scale)])
+	return {"head": head, "rows": rows}
 
 ## The player's active effects as chips above the console, and the channel bar (the 2D
 ## client's hud.rs status_chips).
@@ -863,7 +998,7 @@ func _status_chips(st: Dictionary) -> void:
 	add.call(s["root"] > 0.0, "Rooted %.1f" % s["root"], Defs.ROOT_C)
 	add.call(s["slow"] > 0.0, "Slowed %d%%" % roundi(s["slow_pct"] * 100.0), Defs.SLOW_C)
 	add.call(s["dot"] > 0.0, "Poisoned %.1f" % s["dot"], Defs.POISON_C)
-	add.call(s["mark"] > 0.0, "Marked %.1f" % s["mark"], Defs.BLOOD_C)
+	add.call(s["mark"] > 0.0, "Bound %.1f" % s["mark"], Defs.BLOOD_C)
 	add.call(s["shield"] > 0.0, "Shield %d" % roundi(s["shield"]), Color8(140, 200, 255))
 	add.call(s["haste"] > 0.0, "Haste %.1f" % s["haste"], Defs.GOLD)
 	add.call(s["armor_t"] > 0.0, "Armour +%d" % roundi(s["armor"]), Defs.STONE_C)
@@ -952,15 +1087,27 @@ func _abilities(st: Dictionary, x: float, y: float) -> void:
 		Ui.mid(root, s, pr.get_center().x, pr.end.y - 9, 16, Defs.GOLD)
 	if hover >= 0:
 		var spell: Array = battle.spells[hover]
-		var tr := Rect2(x - 150, y - 150, 690, 112)
+		var tip := ability_tip(battle.bridge.ability_numbers(hover))
+		var rows: Array = tip["rows"]
+		var tr := Rect2(x - 150, 0, 690, 124 + rows.size() * 24)
+		tr.position.y = y - 38 - tr.size.y
 		Ui.panel(root, tr, Defs.INK, Defs.GOLD)
 		Ui.text(root, String(spell[0]), tr.position + Vector2(20, 36), 24, Defs.GOLD, Ui.display())
-		Ui.right(root, "Rank %d of %d    •    %d mana    •    %.0fs cooldown" % [ranks[hover], SimBridge.max_rank(hover), float(spell[2]), float(spell[3])], tr.end.x - 20, tr.position.y + 34, 16, Defs.SOFT)
+		Ui.right(root, tip["head"], tr.end.x - 20, tr.position.y + 34, 16, Defs.SOFT)
 		Ui.text(root, String(spell[1]), tr.position + Vector2(20, 72), 19, Defs.LIGHT)
+		for k in rows.size():
+			var ry := tr.position.y + 102 + k * 24
+			var row: Array = rows[k]
+			Ui.text(root, row[0], Vector2(tr.position.x + 20, ry), 15, Defs.SOFT)
+			Ui.text(root, row[1], Vector2(tr.position.x + 210, ry), 16, Defs.LIGHT, Ui.bold())
+			if row[2] != "":
+				Ui.text(root, "→ " + row[2], Vector2(tr.position.x + 300, ry), 16, BUFFED)
+			if row[3] != "":
+				Ui.text(root, row[3], Vector2(tr.position.x + 430, ry), 14, Color(Defs.GOLD, 0.85))
 		var key_hint := "Hold %s to aim, release to cast    •    Right-click cancels" % SLOT_NAMES[hover]
-		if battle._shape(hover).get("shape", "") == "self":
+		if battle.aim_kind(hover) == "self":
 			key_hint = "Press %s to cast" % SLOT_NAMES[hover]
-		Ui.text(root, key_hint, tr.position + Vector2(20, 98), 14, Color(Defs.SOFT, 0.8))
+		Ui.text(root, key_hint, Vector2(tr.position.x + 20, tr.end.y - 12), 14, Color(Defs.SOFT, 0.8))
 
 ## Item counts (one per shop() entry) as the inventory's slots: one shop index per item held.
 static func inventory_slots(counts: PackedInt32Array) -> Array:
@@ -980,6 +1127,7 @@ func _items(st: Dictionary, x: float, y: float) -> void:
 		if s < slots.size():
 			rects["inv%d" % s] = r
 			Ui.item_icon(root, r, slots[s])
+			_active_overlay(st, r, slots[s])
 			if r.has_point(m):
 				hover = slots[s]
 		else:
@@ -998,6 +1146,7 @@ func _items(st: Dictionary, x: float, y: float) -> void:
 	root.draw_circle(g.position + Vector2(22, 20), 5, Defs.GOLD_DEEP)
 	Ui.text(root, "%d" % int(st["gold"]), g.position + Vector2(38, 28), 22, Defs.GOLD, Ui.bold())
 	Ui.right(root, "Close  B" if _shop else "Shop  B", g.end.x - 12, g.position.y + 27, 16, Defs.LIGHT)
+	_favor_chip(st, Rect2(g.position.x, g.position.y - 40, g.size.x, 32))
 	if hover >= 0:
 		var it: Array = battle.shop_items[hover]
 		var tr := Rect2(x - 130, y - 140, 340, 76)
@@ -1006,6 +1155,34 @@ func _items(st: Dictionary, x: float, y: float) -> void:
 		Ui.text(root, String(it[1]), tr.position + Vector2(16, 58), 16, Defs.LIGHT)
 		if battle.bridge.can_shop():
 			Ui.right(root, "Right-click: sell %d g" % SimBridge.sell_value(hover), tr.end.x - 16, tr.position.y + 30, 14, Defs.SOFT)
+
+## An active item in the inventory: its key (Z, X, C) and its cooldown sweep.
+func _active_overlay(st: Dictionary, r: Rect2, k: int) -> void:
+	var j := SimBridge.active_items().find(k)
+	if j < 0:
+		return
+	var cd: PackedFloat32Array = st.get("item_cd", PackedFloat32Array())
+	var tot: PackedFloat32Array = st.get("item_cd_total", PackedFloat32Array())
+	if j < cd.size() and j < tot.size() and cd[j] > 0.0:
+		Ui.sweep(root, r, clampf(cd[j] / maxf(tot[j], 0.1), 0.0, 1.0))
+		Ui.mid(root, "%d" % ceili(cd[j]), r.get_center().x, r.get_center().y + 11, 30, Color.WHITE, Ui.display(), 3)
+	Ui.text(root, ITEM_KEY_NAMES[j], r.position + Vector2(4, 15), 13, Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
+
+## The Gloamwell's Favor, above the gold: ours (seconds left), else the enemy's.
+func _favor_chip(st: Dictionary, r: Rect2) -> void:
+	var sh: Dictionary = battle.shrine
+	var favor: PackedFloat32Array = sh.get("favor", PackedFloat32Array([0, 0]))
+	var me := int(st.get("team", 0))
+	var t := me if favor[me] > 0.0 else 1 - me
+	if favor[t] <= 0.0:
+		return
+	var col: Color = Battle.SHRINE_COL if t == me else Defs.TEAM[t].lightened(0.2)
+	Ui.panel(root, r, Color(Defs.INK, 0.92), col)
+	var left := clampf(favor[t] / maxf(float(sh.get("favor_time", 60.0)), 1.0), 0.0, 1.0)
+	root.draw_rect(Rect2(r.position + Vector2(2, r.size.y - 5), Vector2((r.size.x - 4) * left, 3)), col)
+	var label := "Gloamwell's Favor" if t == me else "%s holds the Favor" % Defs.TEAM_NAME[t]
+	Ui.text(root, label, r.position + Vector2(12, 21), 15, col, Ui.bold())
+	Ui.right(root, "%d s" % ceili(favor[t]), r.end.x - 10, r.position.y + 21, 15, Defs.LIGHT, Ui.bold())
 
 func _messages(st: Dictionary) -> void:
 	var cx := _vp.x * 0.5
@@ -1026,7 +1203,11 @@ func _messages(st: Dictionary) -> void:
 	elif battle.bridge.time() < 12.0:
 		msg = "Wait for your wave    •    Stay behind it    •    H to walk home"
 	elif battle.aim_slot >= 0:
-		msg = "%s    •    Release to cast    •    Right-click to cancel" % battle.spells[battle.aim_slot][0]
+		var spell_name: String = battle.spells[battle.aim_slot][0]
+		if bool(battle.aim_plan.get("walk", false)):
+			msg = "%s    •    Out of range: walks into range, then casts    •    Right-click to cancel" % spell_name
+		else:
+			msg = "%s    •    Release to cast    •    Right-click to cancel" % spell_name
 	elif battle.attack_armed:
 		msg = "Attack-move    •    Click a target or the ground"
 	if msg != "":
@@ -1082,7 +1263,40 @@ func _shop_panel(st: Dictionary) -> void:
 		Ui.right(root, "%d g" % int(it[2]), row.end.x - 16, row.position.y + 32, 20, Defs.GOLD if afford else Color(Defs.SOFT, 0.6), Ui.bold())
 		if counts[i] > 0:
 			Ui.right(root, "owned × %d" % counts[i], row.end.x - 16, row.position.y + 60, 14, Defs.TEAM[0])
+	_active_rows(st, lay, m)
 	_upgrade_panel(st, lay, m)
+
+## The active item rows under the Armory's: one copy each, used with Z, X and C.
+func _active_rows(st: Dictionary, lay: Dictionary, m: Vector2) -> void:
+	var act := SimBridge.active_items()
+	if act.is_empty() or not lay.has("shop_row%d" % act[0]):
+		return
+	var counts: PackedInt32Array = st["items"]
+	var gold := int(st["gold"])
+	var totals: PackedFloat32Array = st.get("item_cd_total", PackedFloat32Array([0, 0, 0]))
+	var first: Rect2 = lay["shop_row%d" % act[0]]
+	Ui.text(root, "Actives", Vector2(first.position.x + 4, first.position.y - 10), 22, Defs.GOLD, Ui.display())
+	Ui.right(root, "One of each    •    Use with Z   X   C", first.end.x - 4, first.position.y - 10, 14, Defs.SOFT)
+	for j in act.size():
+		var k := act[j]
+		var it: Array = battle.shop_items[k]
+		var row: Rect2 = lay["shop_row%d" % k]
+		var owned := counts[k] > 0
+		var afford := gold >= int(it[2]) and not owned
+		_shop_row_back(row, k, row.has_point(m), afford)
+		var ic := Rect2(row.position + Vector2(4, 3), Vector2(row.size.y - 6, row.size.y - 6))
+		Ui.item_icon(root, ic, k)
+		root.draw_rect(ic, Defs.GOLD_DEEP, false, 1.0)
+		Ui.text(root, ITEM_KEY_NAMES[j], ic.position + Vector2(3, 13), 13, Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
+		var tx := ic.end.x + 12
+		Ui.text(root, String(it[0]), Vector2(tx, row.position.y + 16), 17, Defs.LIGHT, Ui.bold())
+		Ui.text(root, ACTIVE_LINES[j], Vector2(tx, row.position.y + 31), 14, Defs.SOFT)
+		if owned:
+			Ui.right(root, "owned", row.end.x - 12, row.position.y + 16, 17, Defs.TEAM[0], Ui.bold())
+		else:
+			Ui.right(root, "%d g" % int(it[2]), row.end.x - 12, row.position.y + 16, 17, Defs.GOLD if afford else Color(Defs.SOFT, 0.6), Ui.bold())
+		if j < totals.size():
+			Ui.right(root, "%d s cooldown" % int(totals[j]), row.end.x - 12, row.position.y + 31, 14, Defs.SOFT)
 
 ## Row background: hover lightens it, the picked row (single left click) gets a gold
 ## outline, a warmer fill and a gold tab on its left edge.
@@ -1168,8 +1382,9 @@ func _death_recap(st: Dictionary) -> void:
 		last = src
 	order.sort_custom(func(a, b): return sources[a] > sources[b])
 	var rows := mini(order.size(), 4)
-	var cx := _vp.x * 0.5
-	var r := Rect2(cx - 290, 250, 580, 150 + rows * 32)
+	var r := recap_rect(_vp, rows, _shop)
+	var cx := r.get_center().x
+	_block("recap", r)
 	Ui.frame(root, r)
 	Ui.mid(root, "Respawning in %d" % ceili(float(st["respawn"])), cx, r.position.y + 50, 32, Defs.GOLD, Ui.display())
 	Ui.mid(root, "Final hit: %s    •    Last 8 seconds" % last.replace("minions", "creeps"), cx, r.position.y + 82, 17, Defs.LIGHT)
@@ -1194,6 +1409,7 @@ func _death_recap(st: Dictionary) -> void:
 func _scoreboard() -> void:
 	var cx := _vp.x * 0.5
 	var r := Rect2(cx - 520, 130, 1040, 640)
+	_block("scoreboard", r)
 	Ui.frame(root, r)
 	Ui.mid(root, "Battle Report", cx, r.position.y + 56, 36, Defs.GOLD, Ui.display())
 	var cols := ["Hero", "Lv", "K", "D", "A", "LH", "DN", "Gold", "Damage", "Items"]

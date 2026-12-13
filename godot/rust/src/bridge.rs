@@ -1,7 +1,9 @@
 //! `SimBridge`: owns one `Game`, steps it at the fixed 30 Hz tick and hands Godot packed
 //! snapshots (units, projectiles, effects, cues) plus every player order the 2D client has.
 use eclipse_lanes::contract::{Game, Kind, Unit, HEROES, SIZE};
-use eclipse_lanes::sim::{self, Cue, Order, ROLES, SHOP, SPELLS};
+use eclipse_lanes::kit::{self, Aim, Measure};
+use eclipse_lanes::nav;
+use eclipse_lanes::sim::{self, Cue, Heard, Order, ROLES, SHOP, SPELLS};
 use eclipse_lanes::vision;
 use glam::{vec2, Vec2};
 use godot::prelude::*;
@@ -54,7 +56,15 @@ fn cue_code(c: &Cue) -> (f32, f32, f32) {
         Cue::SpellImpact { src, slot } => (16., src as f32, slot as f32),
         Cue::CastStart { src, slot } => (17., src as f32, slot as f32),
         Cue::StreakBroken { victim, n } => (18., victim as f32, n as f32),
+        Cue::ItemUse { src, slot } => (19., src as f32, slot as f32),
+        Cue::ShrineRise { spot } => (20., -1., spot as f32),
+        Cue::ShrineClaim { team } => (21., -1., team as f32),
     }
+}
+
+/// Sim id of unit `i`.
+fn u_id(g: &Game, i: usize) -> usize {
+    g.units[i].id
 }
 
 /// A seed for a new default match: the clock mixed with a per-process counter,
@@ -111,13 +121,17 @@ impl SimBridge {
                 Cue::SpellImpact { src, slot } => casts.push((c.pos, src, slot, false)),
                 _ => {}
             }
-            if Self::fogged_cue(g, c) {
-                continue;
-            }
+            // fog of war: the player's team (Dawn) gets only what it saw happen;
+            // an enemy hero falling in the fog is still public news (flag 1)
+            let news = match c.heard_by(0) {
+                Heard::Seen => 0.,
+                Heard::Announced => 1.,
+                Heard::Hidden => continue,
+            };
             let (t, a, b) = cue_code(&c.cue);
             let id = g.units.get(a.max(0.) as usize).map_or(-1., |u| u.id as f32);
             self.cues
-                .extend_from_slice(&[t, c.time, c.pos.x, c.pos.y, a, b, id, 0.]);
+                .extend_from_slice(&[t, c.time, c.pos.x, c.pos.y, a, b, id, news]);
         }
         self.seen = g.inner.cue_seq;
         let hero_of = |s: usize| match g.units[s].kind {
@@ -133,7 +147,7 @@ impl SimBridge {
                 continue;
             }
             // an enemy spell going off in the fog stays unseen
-            if e.team != 0 && !Self::seen(g, e.from) && !Self::seen(g, e.to) {
+            if !e.seen[0] {
                 continue;
             }
             let mut hero = -1.;
@@ -189,26 +203,6 @@ impl SimBridge {
         }
     }
 
-    /// The player's team (Dawn, 0) sees `p`.
-    fn seen(g: &Game, p: Vec2) -> bool {
-        g.inner.sight.sees(0, p)
-    }
-
-    /// An enemy's attack or spell cue at a point the player's team can't see: it
-    /// would give away a hidden unit, so the client never hears it.
-    fn fogged_cue(g: &Game, c: &sim::CueAt) -> bool {
-        let src = match c.cue {
-            Cue::AttackStart { src }
-            | Cue::AttackRelease { src, .. }
-            | Cue::AttackHit { src, .. }
-            | Cue::CastStart { src, .. }
-            | Cue::Cast { src, .. }
-            | Cue::SpellImpact { src, .. } => src,
-            _ => return false,
-        };
-        g.units.get(src).is_some_and(|u| u.team != 0) && !Self::seen(g, c.pos)
-    }
-
     fn unit_flags(g: &Game, i: usize) -> f32 {
         let u = &g.units[i];
         let e = &g.inner.ex[i];
@@ -256,6 +250,17 @@ impl SimBridge {
             }
         }
         f as f32
+    }
+
+    fn aim_name(a: Aim) -> &'static str {
+        match a {
+            Aim::Line => "line",
+            Aim::Cone => "cone",
+            Aim::Point => "point",
+            Aim::Dash => "dash",
+            Aim::Unit => "unit",
+            Aim::SelfCast => "self",
+        }
     }
 
     /// Attack speed as a multiple of the unit's base rate (haste raises it).
@@ -448,7 +453,7 @@ impl SimBridge {
         let g = self.game();
         let mut out = Vec::with_capacity(g.inner.projectiles.len() * PROJ_STRIDE);
         for p in g.inner.projectiles.iter() {
-            if p.team != 0 && !Self::seen(g, p.pos) {
+            if !g.shows_projectile(0, p) {
                 continue;
             }
             let (k, h) = kind_code(p.kind);
@@ -475,7 +480,7 @@ impl SimBridge {
         let g = self.game();
         let mut out = vec![];
         for e in &g.effects {
-            if e.kind == 0 && e.radius <= 0. {
+            if (e.kind == 0 && e.radius <= 0.) || !e.seen[0] {
                 continue;
             }
             out.extend_from_slice(&[
@@ -503,7 +508,7 @@ impl SimBridge {
         let g = self.game();
         let mut out = Vec::with_capacity(g.inner.missiles.len() * MISSILE_STRIDE);
         for m in g.inner.missiles.iter() {
-            if m.team != 0 && !Self::seen(g, m.pos) {
+            if !g.shows_missile(0, m) {
                 continue;
             }
             let to = match m.tgt {
@@ -534,7 +539,7 @@ impl SimBridge {
         let g = self.game();
         let mut out = Vec::with_capacity(g.inner.zones.len() * ZONE_STRIDE);
         for z in g.inner.zones.iter() {
-            if z.team != 0 && !Self::seen(g, z.pos) && !Self::seen(g, z.to) {
+            if !g.shows_zone(0, z) {
                 continue;
             }
             let hero = match g.units.get(z.src).map(|u| u.kind) {
@@ -565,7 +570,7 @@ impl SimBridge {
         let g = self.game();
         let mut out = Vec::with_capacity(g.inner.dots.len() * DOT_STRIDE);
         for d in &g.inner.dots {
-            if g.units.get(d.tgt).is_some_and(|u| u.id == d.tgt_id) {
+            if g.shows_dot(0, d) {
                 out.extend_from_slice(&[d.tgt as f32, d.kind as f32, d.left, d.src as f32]);
             }
         }
@@ -618,7 +623,10 @@ impl SimBridge {
         PackedFloat32Array::from(std::mem::take(&mut self.spawned))
     }
 
-    /// Cues since the last call: type, time, x, y, a, b, id of unit a, 0.
+    /// Cues since the last call: type, time, x, y, a, b, id of unit a, news. Only what
+    /// the player's team saw happen arrives (fog of war, `CueAt::heard_by`); `news` is 1
+    /// for an enemy hero's death in the fog, which the client announces but must not
+    /// show or play at its position, else 0.
     #[func]
     fn take_cues(&mut self) -> PackedFloat32Array {
         PackedFloat32Array::from(std::mem::take(&mut self.cues))
@@ -644,6 +652,36 @@ impl SimBridge {
         g.order(Self::pt(x, y), attack_move);
         true
     }
+    /// Right click (or A-click) on a unit the client picked on screen: attack unit `i` by
+    /// its sim id, so the order goes to the unit the player clicked and not to whoever
+    /// stands nearest that spot. Returns 0 when ordered; 1 for a protected enemy
+    /// structure (nothing ordered); 2 when unit `i` is no longer sim id `id`, is dead or
+    /// hidden, or is an ally the player can't deny (order the ground instead).
+    #[func]
+    fn attack_unit(&mut self, i: i64, id: i64) -> i64 {
+        let g = self.game_mut();
+        let Some(u) = g.units.get(i.max(0) as usize) else {
+            return 2;
+        };
+        let i = i.max(0) as usize;
+        if g.units[0].hp <= 0. || i == 0 || u.id as i64 != id || u.hp <= 0. || g.hidden(i, 0) {
+            return 2;
+        }
+        let enemy = u.team != g.units[0].team;
+        if enemy && g.invulnerable(i) {
+            return 1;
+        }
+        if !enemy && !g.deniable(0, i) {
+            return 2;
+        }
+        // the ordinary order at the unit's feet (drops a cast point, ends a channel),
+        // then the attack pinned to the picked unit
+        let p = u.pos;
+        g.order(p, false);
+        g.inner.ex[0].order = Order::Attack(i, u_id(g, i));
+        g.inner.ex[0].target = None;
+        0
+    }
     /// S: stop, then idle (acquires and chases enemies that come near).
     #[func]
     fn stop(&mut self) {
@@ -664,12 +702,64 @@ impl SimBridge {
         self.harvest(Some(first));
         ok
     }
+    /// Z / X / C: use active item `slot` (0 Clearwater Charm, 1 Wayglass Shard,
+    /// 2 Hearthward Lantern) aimed at (x, y). Like `cast`, the cue and the effects it
+    /// spawns are collected at once.
+    #[func]
+    fn use_item(&mut self, slot: i64, x: f32, y: f32) -> bool {
+        let p = Self::pt(x, y);
+        let first = self.game().effects.len();
+        let ok = self.game_mut().use_item(slot.clamp(0, 2) as usize, p);
+        self.harvest(Some(first));
+        ok
+    }
+    /// `shop()` index of active item `slot` (Z, X, C order).
+    #[func]
+    fn active_items() -> PackedInt32Array {
+        PackedInt32Array::from(&sim::ACTIVE_ITEMS.map(|k| k as i32))
+    }
+    /// The Gloamwell, as Dawn may know it: whether it stands (`active`), where it
+    /// stands or rises next (`x`, `y`, `spot`), seconds to the next rising (`next`,
+    /// 0 while it stands), its ring (`radius`), Dawn's claim so far and the time a
+    /// claim takes (`claim`, `claim_time`), the enemy's claim only while Dawn sees
+    /// the ring (`enemy_claim`, else -1), and each team's Favor seconds (`favor`).
+    #[func]
+    fn shrine(&self) -> VarDictionary {
+        let g = self.game();
+        let sh = &g.inner.shrine;
+        let p = g.shrine_target();
+        let mut d = VarDictionary::new();
+        d.set("active", sh.active);
+        d.set("x", p.x);
+        d.set("y", p.y);
+        let spot = if sh.active { sh.spot } else { sh.risen % 2 };
+        let next = if sh.active {
+            0.
+        } else {
+            (sh.next - g.time).max(0.)
+        };
+        d.set("spot", spot as i64);
+        d.set("next", next);
+        d.set("radius", sim::SHRINE_RADIUS);
+        d.set("claim", sh.claim[0]);
+        d.set("claim_time", sim::SHRINE_CLAIM);
+        let enemy_claim = if sh.active && g.sees(0, p) {
+            sh.claim[1]
+        } else {
+            -1.
+        };
+        d.set("enemy_claim", enemy_claim);
+        d.set("favor", &PackedFloat32Array::from(&sh.favor));
+        d.set("favor_time", sim::FAVOR_TIME);
+        d
+    }
     #[func]
     fn learn(&mut self, slot: i64) -> bool {
         self.game_mut().learn(slot.clamp(0, 3) as usize)
     }
     /// Buy `shop()[slot]`: base items 0..5, upgrades 6..11 (an upgrade combines
-    /// held components and buys the missing ones as part of its price).
+    /// held components and buys the missing ones as part of its price), active
+    /// items 12..14 (one copy each).
     #[func]
     fn buy(&mut self, slot: i64) -> bool {
         self.game_mut()
@@ -759,7 +849,11 @@ impl SimBridge {
         d.set("denies", e.denies as i64);
         d.set("assists", e.assists as i64);
         d.set("respawn", u.respawn);
-        d.set("damage", u.damage);
+        // what a basic attack deals now (Red Tempest included); "damage_base" without
+        // temporary bonuses, "ambush" the next hit's bonus while invisible
+        d.set("damage", g.attack_damage(i));
+        d.set("damage_base", u.damage);
+        d.set("ambush", if e.invis > 0. { e.ambush } else { 0. });
         d.set("range", u.range);
         d.set("speed", g.speed(i));
         d.set("xp", g.xp(i));
@@ -782,6 +876,14 @@ impl SimBridge {
         d.set("can_learn", &PackedInt32Array::from(learn));
         let items: Vec<i32> = u.items.iter().map(|&n| n as i32).collect();
         d.set("items", &PackedInt32Array::from(items));
+        // active items (Z, X, C): seconds of cooldown left, full cooldown, usable now
+        let icd: Vec<f32> = (0..3).map(|s| g.item_cooldown(i, s)).collect();
+        d.set("item_cd", &PackedFloat32Array::from(icd));
+        let icd_total = PackedFloat32Array::from(&sim::ITEM_COOLDOWN);
+        d.set("item_cd_total", &icd_total);
+        let ready: Vec<i32> = (0..3).map(|s| g.item_ready(i, s) as i32).collect();
+        d.set("item_ready", &PackedInt32Array::from(ready));
+        d.set("favor", g.inner.shrine.favor[u.team]);
         d.set("buyback_cost", g.buyback_cost(i) as i64);
         d.set("buyback_cd", g.buyback_cooldown(i));
         d.set("can_buyback", g.can_buyback(i));
@@ -976,8 +1078,8 @@ impl SimBridge {
         }
         a
     }
-    /// [[name, description, cost] x12]: six base items, then six upgrades
-    /// (an upgrade's cost is its full price, components included).
+    /// [[name, description, cost] x15]: six base items, six upgrades (an upgrade's
+    /// cost is its full price, components included), then the three active items.
     #[func]
     fn shop() -> VarArray {
         let mut a = VarArray::new();
@@ -1045,6 +1147,256 @@ impl SimBridge {
             .preview_target(0, slot.clamp(0, 3) as usize, vec2(x, y))
             .map_or(-1, |t| t as i64)
     }
+    /// Hero `h`'s ability `slot` as data (`eclipse_lanes::kit`, checked against the sim by
+    /// its tests): "aim" ("line", "cone", "point", "dash", "unit" or "self"), "range" (cast
+    /// range, or a line's or cone's length), "reach" (dash distance per rank), "radius"
+    /// (area where it lands, or round the caster; a line's half width), and "stats", one
+    /// [label, measure, per-rank values, AP ratio, ATK ratio] per tooltip line, measure
+    /// "flat", "s", "%" or "dist".
+    #[func]
+    fn ability(h: i64, slot: i64) -> VarDictionary {
+        let a = kit::ability(h.clamp(0, 9) as usize, slot.clamp(0, 3) as usize);
+        let mut d = VarDictionary::new();
+        d.set("aim", Self::aim_name(a.aim));
+        d.set("range", a.range);
+        d.set("reach", &PackedFloat32Array::from(&a.reach));
+        d.set("radius", a.radius);
+        let mut stats = VarArray::new();
+        for s in a.stats {
+            let m = match s.measure {
+                Measure::Flat => "flat",
+                Measure::Seconds => "s",
+                Measure::Percent => "%",
+                Measure::Distance => "dist",
+            };
+            let mut row = VarArray::new();
+            row.push(&s.label.to_variant());
+            row.push(&m.to_variant());
+            row.push(&PackedFloat32Array::from(&s.base).to_variant());
+            row.push(&s.ap.to_variant());
+            row.push(&s.atk.to_variant());
+            stats.push(&row.to_variant());
+        }
+        d.set("stats", &stats);
+        d
+    }
+
+    /// The player's ability `slot` as its tooltip shows it now, every number from the sim
+    /// (`kit::ABILITIES`, checked against `Game::fire` by kit's tests): "name", "desc",
+    /// "rank", "max_rank", "mana", "cooldown" (with cooldown reduction, what a cast now
+    /// puts on the slot), "cooldown_base", "cdr", "ap", "atk" (attack damage now), "aim",
+    /// "range" and "range_next" (cast range, a line's length, or a dash's reach at this
+    /// rank and the next; -1 when there is no next rank), "radius", and "stats": one
+    /// [label, measure, now, next, AP ratio, ATK ratio] per line, "now" at the learned
+    /// rank (-1 before it is learned), "next" at the next rank (-1 at the top) with the
+    /// hero's ability power and attack damage now.
+    #[func]
+    fn ability_numbers(&self, slot: i64) -> VarDictionary {
+        let g = self.game();
+        let slot = slot.clamp(0, 3) as usize;
+        let h = self.hero;
+        let a = kit::ability(h, slot);
+        let rank = g.inner.ex[0].ranks[slot];
+        let top = sim::MAX_RANK[slot];
+        let it = Game::item_stats(&g.units[0].items);
+        let cdr = it.cooldown.min(0.4);
+        let (ap, atk) = (it.power, g.attack_damage(0));
+        let (name, desc, cost, cool) = SPELLS[h][slot];
+        let mut d = VarDictionary::new();
+        d.set("name", name);
+        d.set("desc", desc);
+        d.set("rank", rank as i64);
+        d.set("max_rank", top as i64);
+        d.set("mana", cost);
+        d.set("cooldown", cool * (1. - cdr));
+        d.set("cooldown_base", cool);
+        d.set("cdr", cdr);
+        d.set("ap", ap);
+        d.set("atk", atk);
+        d.set("aim", Self::aim_name(a.aim));
+        let at = |r: usize| -> f32 {
+            if r == 0 || r > top {
+                -1.
+            } else if a.aim == Aim::Dash {
+                a.reach[r - 1]
+            } else {
+                a.range
+            }
+        };
+        d.set("range", at(rank.max(1)));
+        d.set("range_next", at(rank + 1));
+        d.set("radius", a.radius);
+        let mut stats = VarArray::new();
+        for s in a.stats {
+            let m = match s.measure {
+                Measure::Flat => "flat",
+                Measure::Seconds => "s",
+                Measure::Percent => "%",
+                Measure::Distance => "dist",
+            };
+            let now = if rank > 0 { s.at(rank, ap, atk) } else { -1. };
+            let next = if rank < top { s.at(rank + 1, ap, atk) } else { -1. };
+            let mut row = VarArray::new();
+            row.push(&s.label.to_variant());
+            row.push(&m.to_variant());
+            row.push(&now.to_variant());
+            row.push(&next.to_variant());
+            row.push(&s.ap.to_variant());
+            row.push(&s.atk.to_variant());
+            stats.push(&row.to_variant());
+        }
+        d.set("stats", &stats);
+        d
+    }
+
+    /// The one targeting rule the aim preview and the cast share: what the player's
+    /// ability `slot` does when cast at sim point (x, y) now, mirroring `Game::cast` and
+    /// `Game::fire`. `cast(slot, x, y)` with the same point goes where this says.
+    ///
+    /// Keys: "aim" (as in `ability`), "at" (the point), "from" (the caster), "dest" (where
+    /// it lands: a point spell's spot, a dash's end, a line's or cone's far end, the
+    /// target unit's position, the caster for self casts), "range" (the ring to draw: cast
+    /// range, dash reach, or length), "radius", "walk" (out of cast range: the hero walks
+    /// first), "stand" (where that walk ends, roughly), "target" (the unit a unit-target
+    /// spell takes, else -1) and "ready" (the cast would be accepted now).
+    #[func]
+    fn aim_plan(&self, slot: i64, x: f32, y: f32) -> VarDictionary {
+        let g = self.game();
+        let slot = slot.clamp(0, 3) as usize;
+        let h = g.hero_of(0).unwrap_or(0).min(9);
+        let a = kit::ability(h, slot);
+        let (u, e) = (&g.units[0], &g.inner.ex[0]);
+        let rank = e.ranks[slot].clamp(1, 4);
+        let from = u.pos;
+        // the same point `cast` passes on (not clamped: `Game::cast` tests it as given)
+        let p = vec2(x, y);
+        let dir = (p - from).try_normalize().unwrap_or(u.facing);
+        let on_map = |q: Vec2| q.clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
+        let (mut dest, mut ring, mut walk, mut stand, mut target) = (from, 0., false, from, -1i64);
+        match a.aim {
+            Aim::SelfCast => {}
+            Aim::Line | Aim::Cone => {
+                ring = a.range;
+                dest = from + dir * a.range;
+            }
+            Aim::Dash => {
+                // Game::fire: as far as the dash reaches toward the cursor, onto open ground
+                ring = a.reach[rank - 1];
+                dest = nav::grid().nearest_open(on_map(from + (p - from).clamp_length_max(ring)));
+            }
+            Aim::Point => {
+                // Game::in_cast_range: beyond range - 8 the hero walks, then casts at `p`
+                let range = sim::cast_range(h, slot).unwrap_or(a.range);
+                ring = range;
+                dest = on_map(p);
+                if from.distance(p) > range - 8. {
+                    walk = true;
+                    let ground = nav::grid().nearest_open(p);
+                    if ground.distance(p) > range - 8. {
+                        // deep in the trees: cast from the nearest ground, as far as it reaches
+                        stand = ground;
+                        dest = on_map(ground + (p - ground).clamp_length_max(range));
+                    } else {
+                        stand = p + (from - p).normalize_or_zero() * (range - 8.);
+                    }
+                }
+            }
+            Aim::Unit => {
+                let range = sim::cast_range(h, slot).unwrap_or(a.range);
+                ring = range;
+                dest = p;
+                if let Some(t) = g.preview_target(0, slot, p) {
+                    target = t as i64;
+                    let tp = g.units[t].pos;
+                    dest = tp;
+                    let reach = range + sim::radius(g.units[t].kind) + 30.;
+                    if from.distance(tp) > reach {
+                        walk = true;
+                        stand = tp + (from - tp).normalize_or_zero() * reach;
+                    }
+                }
+            }
+        }
+        let blocked = e.stun > 0.
+            || e.knock_t > 0.
+            || e.silence > 0.
+            || (e.root > 0. && e.rage <= 0. && sim::is_mobility(h, slot));
+        let ready = u.hp > 0.
+            && e.ranks[slot] > 0
+            && u.cd[slot] <= 0.
+            && u.mana >= SPELLS[h][slot].2
+            && !blocked
+            && (a.aim != Aim::Unit || target >= 0);
+        let v = |q: Vec2| Vector2::new(q.x, q.y);
+        let mut d = VarDictionary::new();
+        d.set("slot", slot as i64);
+        d.set("rank", rank as i64);
+        d.set("aim", Self::aim_name(a.aim));
+        d.set("at", v(p));
+        d.set("from", v(from));
+        d.set("dest", v(dest));
+        d.set("range", ring);
+        d.set("radius", a.radius);
+        d.set("walk", walk);
+        d.set("stand", v(stand));
+        d.set("target", target);
+        d.set("ready", ready);
+        d
+    }
+
+    /// Probe set-up (never used in play): the player's ability `slot` learned at `rank`,
+    /// off cooldown, with the mana for it.
+    #[func]
+    fn test_ready(&mut self, slot: i64, rank: i64) {
+        let slot = slot.clamp(0, 3) as usize;
+        let g = self.game_mut();
+        let rank = (rank.max(1) as usize).min(sim::MAX_RANK[slot]);
+        g.inner.ex[0].ranks[slot] = rank;
+        let u = &mut g.units[0];
+        u.cd[slot] = 0.;
+        u.max_mana = u.max_mana.max(1000.);
+        u.mana = u.max_mana;
+    }
+
+    /// Probe set-up (never used in play): put unit `i` at (x, y). A bot hero stops
+    /// thinking, so it stays there.
+    #[func]
+    fn test_place(&mut self, i: i64, x: f32, y: f32) {
+        let g = self.game_mut();
+        let i = (i.max(0) as usize).min(g.units.len() - 1);
+        g.units[i].pos = vec2(x, y);
+        if (1..10).contains(&i) {
+            g.inner.ex[i].ai_t = 1e6;
+        }
+        g.update_sight();
+    }
+
+    /// Probe set-up (never used in play): the player's gold.
+    #[func]
+    fn test_gold(&mut self, gold: i64) {
+        self.game_mut().units[0].gold = gold.max(0) as usize;
+    }
+
+    /// Probe set-up (never used in play): set unit `i`'s health (a structure left on 1 hp
+    /// falls to the next hit, through the sim's own death path and cues).
+    #[func]
+    fn test_hp(&mut self, i: i64, hp: f32) {
+        let g = self.game_mut();
+        let i = (i.max(0) as usize).min(g.units.len() - 1);
+        g.units[i].hp = hp.max(0.);
+    }
+
+    /// Probe set-up (never used in play): no creep waves, and every bot hero stops
+    /// thinking where it stands.
+    #[func]
+    fn test_quiet(&mut self) {
+        let g = self.game_mut();
+        g.inner.next_wave = f32::INFINITY;
+        for i in 1..10 {
+            g.inner.ex[i].ai_t = 1e6;
+        }
+    }
+
     /// Why the player cannot cast right now: "" when nothing blocks it, else "stunned",
     /// "silenced" or "rooted" (mobility spells only).
     #[func]

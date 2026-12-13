@@ -9,6 +9,12 @@ signal leave(restart: bool)
 const TICK := Defs.TICK
 const SLOT_KEYS := [KEY_Q, KEY_W, KEY_E, KEY_R]
 const SHOP_KEYS := [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6]
+## Active items, in SimBridge.active_items() order: Clearwater Charm, Wayglass Shard,
+## Hearthward Lantern.
+const ITEM_KEYS := [KEY_Z, KEY_X, KEY_C]
+## The Gloamwell's colour, and how many seconds before a rising its spot is marked.
+const SHRINE_COL := Color8(150, 236, 214)
+const SHRINE_WARN := 12.0
 ## Kill-streak banners for 3..9+ kills, the announcer's words.
 const STREAK_NAMES := ["Bloodlust", "Relentless", "Untamed", "Merciless", "Ascendant", "Mythic", "Total Eclipse"]
 
@@ -38,18 +44,40 @@ var attack_armed := false
 var input_enabled := true
 var stats := {}
 var spells: Array = []
+## SimBridge.ability(hero, slot) for Q W E R: aim kind, ranges, tooltip numbers.
+var abilities: Array = []
+## While a spell is armed: SimBridge.aim_plan at the cursor, as drawn (see aim_at).
+var aim_plan := {}
 var shop_items: Array = []
+## SimBridge.shrine() this frame (the HUD's minimap and Favor chip read it).
+var shrine := {}
+var _shrine_mark: Node3D
+var _shrine_mat: StandardMaterial3D
 var last_lock := -1
 ## The unit a left click selected for the inspect panel (-1: none) and its sim id, so the
 ## selection drops when that unit dies and a new spawn takes its index.
 var selected := -1
 var selected_id := -1
 var ended := false
+## The ending: seconds since a core fell (-1 before), the fallen core's row, and the input
+## setting to restore once the results show. Orders stop, the camera eases to the core
+## and its collapse plays out (units and effects keep animating) for FINALE seconds.
+var finale_t := -1.0
+var finale_core := -1
+var _input_before := true
+var _collapse_t := 0.0
+const FINALE := 2.2
+## Each team's core is exposed (attackable), by the sim's rule (Game::invulnerable, read
+## through unit_info): set once, when the tower fall that exposed it is announced.
+var core_open := [false, false]
 var _was_alive := true
 ## True while the match loads (pools, warm-up); the sim waits.
 var loading := false
 signal loaded
 var _wave_seen := 0
+## The player's team's sight grid, read at most once per sim time (see `_sees`).
+var _vision := PackedByteArray()
+var _vision_t := -1.0
 ## Attack sync check: |clip time - authored release time| at each release cue (seconds).
 var sync_err_sum := 0.0
 var sync_err_n := 0
@@ -79,6 +107,9 @@ func start(w: World, a: Sfx, h: int, practice: bool, seed := -1) -> void:
 	cur = bridge.units()
 	prev = cur
 	stats = bridge.hero_state(0)
+	shrine = bridge.shrine()
+	_shrine_mark = _make_shrine_mark()
+	add_child(_shrine_mark)
 	rig.jump(_follow_target(), false)
 	rig.follow = true
 	overlay = Overlay.new()
@@ -135,6 +166,9 @@ func _load() -> void:
 		if ap and ap.get_animation_list().size() > 0:
 			ap.play(ap.get_animation_list()[0])
 	var made := fx.warm_up(at)
+	# the Gloamwell's marker, in view once so its material compiles behind the card
+	_shrine_mark.visible = true
+	_shrine_mark.global_position = world.at(at.x, at.y)
 	var heads := _start_heads()
 	shop_open = true
 	scoreboard = true
@@ -212,7 +246,11 @@ func _frame(dt: float) -> void:
 		return
 	dt = minf(dt, 0.1)
 	var running := not paused and bridge.winner() < 0
-	units.process_mode = Node.PROCESS_MODE_INHERIT if running else Node.PROCESS_MODE_DISABLED
+	if bridge.winner() >= 0 and finale_t < 0.0:
+		_begin_finale()
+	# the world keeps moving through the ending (the sim has stopped); a pause freezes it
+	var animating := not paused
+	units.process_mode = Node.PROCESS_MODE_INHERIT if animating else Node.PROCESS_MODE_DISABLED
 	fx.process_mode = units.process_mode
 	if running:
 		acc += (fixed_step if fixed_step > 0.0 else dt * time_scale * (0.82 if bridge.practice() else 1.0))
@@ -232,14 +270,16 @@ func _frame(dt: float) -> void:
 		Perf.add_since("sim", ts)
 	var alpha := clampf(acc / TICK, 0.0, 1.0)
 	stats = bridge.hero_state(0)
+	_update_shrine()
 	var tc := Perf.start()
 	_handle_cues(bridge.take_cues())
 	_handle_spawned(bridge.take_spawned())
 	Perf.add_since("cues", tc)
-	var udt := dt if running else 0.0
+	var udt := dt if animating else 0.0
 	_check_selection()
 	units.hovered = _hover_index()
-	units.cast_phases = bridge.cast_phases()
+	# (in the ending no cast is under way: the sim stopped mid wind-up)
+	units.cast_phases = bridge.cast_phases() if finale_t < 0.0 else PackedFloat32Array()
 	units.selected = selected
 	var tu := Perf.start()
 	units.update(prev, cur, alpha, udt)
@@ -249,6 +289,11 @@ func _frame(dt: float) -> void:
 		rig.follow = true
 	_was_alive = alive
 	rig.locked = not input_enabled
+	if finale_t >= 0.0 and finale_core >= 0 and not paused:
+		var b := finale_core * Defs.U_STRIDE
+		var want := CameraRig.follow_point(Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y]), rig.zoom)
+		rig.follow = false
+		rig.focus = rig.focus.lerp(want, 1.0 - exp(-3.5 * dt))
 	rig.update(dt, _follow_target(), alive, hud.blocks_edge_pan())
 	var lock := bridge.structure_lock() if alive else -1
 	fx.set_lock(lock)
@@ -263,9 +308,60 @@ func _frame(dt: float) -> void:
 	_update_cursor()
 	if audio:
 		audio.listener = rig.focus
-	if bridge.winner() >= 0 and not ended:
+	if finale_t >= 0.0 and not paused:
+		finale_t += dt
+		# the collapse keeps throwing dust and crystal shards until the results show
+		_collapse_t -= dt
+		if _collapse_t <= 0.0 and finale_t < FINALE and finale_core >= 0:
+			_collapse_t = 0.3
+			_collapse_fx(false)
+	if finale_t >= FINALE and not ended:
 		ended = true
+		input_enabled = _input_before
 		hud.show_end(bridge.winner() == int(cur[Defs.U_TEAM]))
+
+## A core fell: stop taking orders, settle every unit out of its swing (the sim no longer
+## moves them), and turn the camera to the fallen core while it collapses.
+func _begin_finale() -> void:
+	finale_t = 0.0
+	var loser := 1 - bridge.winner()
+	finale_core = core_row(loser)
+	_input_before = input_enabled
+	input_enabled = false
+	aim_slot = -1
+	attack_armed = false
+	select(-1)
+	if shop_open:
+		toggle_shop()
+	scoreboard = false
+	cur = settled(cur)
+	prev = cur
+	acc = 0.0
+	hud.banner("Core Destroyed", "The %s core has fallen" % Defs.TEAM_NAME[loser], 1 - loser)
+	if finale_core >= 0:
+		_collapse_fx(true)
+		_collapse_t = 0.3
+
+## Dust and the loser's crystal shards round the fallen core; `big` is the first blast.
+func _collapse_fx(big: bool) -> void:
+	var b := finale_core * Defs.U_STRIDE
+	var at := world.at(cur[b + Defs.U_X], cur[b + Defs.U_Y], 0.0)
+	var loser := 1 - bridge.winner()
+	for k in (3 if big else 2):
+		fx.burst("dust", at + Vector3(randf_range(-2.0, 2.0), 0.6 + randf() * 3.0, randf_range(-2.0, 2.0)),
+			Color(0.72, 0.64, 0.52, 0.85), 40, 2.5)
+	fx.burst("level", at + Vector3(randf_range(-1.0, 1.0), 1.0 + randf() * 2.5, randf_range(-1.0, 1.0)),
+		Defs.TEAM[loser].lightened(0.3), 60 if big else 24)
+	rig.shake(0.6 if big else 0.12)
+
+## `rows` with every swing and channel over (phase -1): what the views show once the sim
+## has stopped, so nobody holds an attack pose through the ending.
+static func settled(rows: PackedFloat32Array) -> PackedFloat32Array:
+	var out := rows.duplicate()
+	for b in range(0, out.size(), Defs.U_STRIDE):
+		out[b + Defs.U_PHASE] = -1.0
+		out[b + Defs.U_CHAN] = 0.0
+	return out
 
 func _hover_index() -> int:
 	if not input_enabled or hud.mouse_over_ui():
@@ -328,6 +424,11 @@ func _unhandled_input(e: InputEvent) -> void:
 			learn(slot)
 		else:
 			begin_aim(slot)
+		get_viewport().set_input_as_handled()
+		return
+	var item_slot := ITEM_KEYS.find(k.physical_keycode)
+	if item_slot >= 0:
+		use_item(item_slot, get_viewport().get_mouse_position())
 		get_viewport().set_input_as_handled()
 		return
 	var buy_slot := SHOP_KEYS.find(k.physical_keycode)
@@ -427,8 +528,12 @@ func toggle_shop() -> void:
 		audio.ui("ui_click")
 
 ## Right click / A-click at a screen point: units under the cursor win over the ground.
+## An enemy, or an ally you may deny, is attacked by its sim id (attack_unit); anything
+## else is a move (or attack-move) to where it stands or to the ground.
 func command(screen: Vector2, attack: bool) -> void:
 	var i := units.pick(rig.cam, screen, cur, int(cur[Defs.U_TEAM]))
+	if i > 0 and attack_unit(i):
+		return
 	var target: Vector2
 	if i >= 0:
 		var b := i * Defs.U_STRIDE
@@ -437,27 +542,71 @@ func command(screen: Vector2, attack: bool) -> void:
 		target = rig.sim_at(screen)
 	order_at(target, attack, i)
 
+## Unit `i` may be attacked by the player: a visible enemy, or an ally it may deny.
+func attackable(i: int) -> bool:
+	var b := i * Defs.U_STRIDE
+	if i <= 0 or b >= cur.size() or cur[b + Defs.U_HP] <= 0.0:
+		return false
+	var flags := int(cur[b + Defs.U_FLAGS])
+	if flags & Defs.F_HIDDEN != 0:
+		return false
+	return int(cur[b + Defs.U_TEAM]) != int(cur[Defs.U_TEAM]) or flags & Defs.F_DENY != 0
+
+## Order an attack on unit `i`, the unit picked on screen, by its sim id. False when it
+## can't be attacked (the caller orders the ground); a protected enemy structure says so.
+func attack_unit(i: int) -> bool:
+	if not attackable(i):
+		return false
+	var b := i * Defs.U_STRIDE
+	var at := Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y])
+	match bridge.attack_unit(i, int(cur[b + Defs.U_ID])):
+		0:
+			fx.click_marker(world.at(at.x, at.y), true)
+			return true
+		1:
+			hud.toast(protected_text(i))
+			if audio:
+				audio.ui("error")
+			fx.click_marker(world.at(at.x, at.y), true)
+			return true
+	return false
+
 func order_at(target: Vector2, attack: bool, picked := -1) -> void:
 	target = target.clamp(Vector2.ZERO, Vector2(Defs.SIZE, Defs.SIZE))
 	if not bridge.order(target.x, target.y, attack):
-		hud.toast("Protected    •    Break the preceding tower first")
+		hud.toast(protected_text(picked))
 		if audio:
 			audio.ui("error")
 	var enemy := picked >= 0 and int(cur[picked * Defs.U_STRIDE + Defs.U_TEAM]) != int(cur[Defs.U_TEAM])
 	fx.click_marker(world.at(target.x, target.y), attack or enemy)
 
+## Why enemy structure `i` can't be attacked yet, as the sim rules it (Game::invulnerable):
+## an inner tower until the outer tower of its lane falls; the core until both towers of
+## any one lane have fallen.
+func protected_text(i: int) -> String:
+	var b := i * Defs.U_STRIDE
+	if i >= 0 and b < cur.size() and int(cur[b + Defs.U_KIND]) == Defs.K_CORE:
+		return "Protected    •    " + Hud.CORE_RULE
+	return "Protected    •    " + Hud.TOWER_RULE
+
 func begin_aim(slot: int) -> void:
 	attack_armed = false
-	var shape: Dictionary = _shape(slot)
-	if shape.get("shape", "") == "self" or shape.is_empty():
+	if aim_kind(slot) == "self":
 		cast(slot, get_viewport().get_mouse_position())
 	else:
 		aim_slot = slot
 
-func _shape(slot: int) -> Dictionary:
-	if hero < Defs.SPELL_SHAPES.size():
-		return Defs.SPELL_SHAPES[hero][slot]
-	return {}
+## The player's ability `slot` as SimBridge.ability() describes it (fetched once).
+func ability(slot: int) -> Dictionary:
+	if abilities.size() != 4:
+		abilities = []
+		for s in 4:
+			abilities.append(SimBridge.ability(bridge.hero(), s))
+	return abilities[clampi(slot, 0, 3)]
+
+## How ability `slot` is aimed: "line", "cone", "point", "dash", "unit" or "self".
+func aim_kind(slot: int) -> String:
+	return String(ability(slot).get("aim", "self"))
 
 ## Where a cast aimed at screen point `screen` goes (sim units): the centre of the unit
 ## drawn under the cursor (picked in screen space, never a hidden one), else the ground.
@@ -470,9 +619,38 @@ func cast_point(screen: Vector2) -> Vector2:
 		return Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y])
 	return rig.sim_at(screen)
 
+## Ability `slot` aimed at screen point `screen`: SimBridge.aim_plan for cast_point(screen),
+## the one targeting rule for both the preview (what fx.aim draws) and the release
+## (cast() sends the plan's point), so the spell lands where the preview shows.
+func aim_at(slot: int, screen: Vector2) -> Dictionary:
+	var at := cast_point(screen)
+	return bridge.aim_plan(slot, at.x, at.y)
+
+## Z / X / C: use active item `slot` toward the ground under screen point `screen` (the
+## Wayglass Shard steps that way; the others go off where the hero stands). A refusal
+## says why: not held, recharging, or held by a stun or a root.
+func use_item(slot: int, screen: Vector2) -> void:
+	var target := rig.sim_at(screen) if rig else (me_pos() if cur.size() > Defs.U_Y else Vector2.ZERO)
+	if bridge.use_item(slot, target.x, target.y):
+		return
+	if audio:
+		audio.ui("error")
+	var k: int = SimBridge.active_items()[slot]
+	var item_name := String(shop_items[k][0]) if k < shop_items.size() else "That item"
+	var counts: PackedInt32Array = stats.get("items", PackedInt32Array())
+	var cd: PackedFloat32Array = stats.get("item_cd", PackedFloat32Array())
+	if k >= counts.size() or counts[k] == 0:
+		hud.toast("No %s    •    Buy it in the Armory (B)" % item_name)
+	elif slot < cd.size() and cd[slot] > 0.0:
+		hud.toast("%s is recharging    •    %d s" % [item_name, ceili(cd[slot])])
+	elif me_alive():
+		hud.toast("%s can't be used while stunned%s" % [item_name, " or rooted" if slot == 1 else ""])
+
 func cast(slot: int, screen: Vector2) -> void:
 	aim_slot = -1
-	var target := cast_point(screen)
+	aim_plan = {}
+	var plan := aim_at(slot, screen)
+	var target: Vector2 = plan["at"]
 	if bridge.cast(slot, target.x, target.y):
 		return
 	if audio:
@@ -497,7 +675,7 @@ func cast(slot: int, screen: Vector2) -> void:
 		msg = "On cooldown"
 	elif float(stats["mana"]) < float(spells[slot][2]):
 		msg = "Need more mana"
-	elif _shape(slot).get("shape", "") == "unit":
+	elif aim_kind(slot) == "unit":
 		msg = "No enemy there"
 	hud.toast(msg)
 
@@ -551,23 +729,17 @@ func minimap_click(p: Vector2, button: int) -> void:
 	else:
 		rig.jump(p)
 
+## The armed spell's preview: the plan a release at the cursor would follow (aim_at).
 func _update_aim() -> void:
 	if aim_slot < 0 or not me_alive():
 		aim_slot = -1 if not me_alive() else aim_slot
-		fx.aim(Vector2.ZERO, Vector2.ZERO, {}, 0, Color.WHITE)
+		aim_plan = {}
+		fx.aim({}, Color.WHITE)
 		return
-	var mouse := get_viewport().get_mouse_position()
-	var cursor := rig.sim_at(mouse)
-	var ranks: PackedInt32Array = stats["ranks"]
+	aim_plan = aim_at(aim_slot, get_viewport().get_mouse_position())
 	var col: Color = Defs.SPELL_COLORS[hero][aim_slot] if hero < Defs.SPELL_COLORS.size() else Defs.GOLD
 	var v := units.view(0)
-	var hp := Defs.sim_of(v.global_position) if v else me_pos()
-	var shape := _shape(aim_slot)
-	var target := -1
-	if shape.get("shape", "") == "unit":
-		var at := cast_point(mouse)
-		target = bridge.preview_target(aim_slot, at.x, at.y)
-	fx.aim(hp, cursor, shape, maxi(ranks[aim_slot], 1), col, target)
+	fx.aim(aim_plan, col, v.global_position if v else Vector3.INF)
 
 func _update_cursor() -> void:
 	var kind := "point"
@@ -575,7 +747,7 @@ func _update_cursor() -> void:
 		kind = "aim"
 	elif attack_armed:
 		kind = "attack"
-	elif units.hovered >= 0 and int(cur[units.hovered * Defs.U_STRIDE + Defs.U_TEAM]) != int(cur[Defs.U_TEAM]):
+	elif units.hovered >= 0 and attackable(units.hovered):
 		kind = "attack"
 	Cursors.use(kind)
 
@@ -585,6 +757,7 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 	Perf.cues += c.size() / 8
 	var n := c.size() / Defs.C_STRIDE
 	var me_team := int(cur[Defs.U_TEAM])
+	var fell: Array = []   # teams that lost a tower this batch
 	for k in n:
 		var b := k * Defs.C_STRIDE
 		var t := int(c[b])
@@ -619,11 +792,14 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 				if a == 0:
 					overlay.popup("+%d" % x, world.at(pos.x, pos.y, 2.6), Defs.GOLD)
 			Defs.Cue.DENY:
-				var dt_team := int(cur[a * Defs.U_STRIDE + Defs.U_TEAM]) if a * Defs.U_STRIDE < cur.size() else 0
-				overlay.popup("!", world.at(pos.x, pos.y, 2.4), Defs.TEAM[dt_team].lightened(0.2), 1.4)
+				# the bridge drops denies the player's team didn't see; keep the marker
+				# off cells in the fog all the same (fog of war)
+				var dt_team := _team_of(a)
+				if dt_team == me_team or _sees(pos):
+					overlay.popup("!", world.at(pos.x, pos.y, 2.4), Defs.TEAM[dt_team].lightened(0.2), 1.4)
 			Defs.Cue.LEVEL_UP:
 				var v := units.view(a)
-				if v:
+				if v and not _hidden(a):
 					fx.level_up(v)
 				if a == 0:
 					hud.toast("Level %d reached" % int(stats["level"]))
@@ -638,11 +814,13 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 					hud.banner(STREAK_NAMES[mini(x, 9) - 3], "%s · %d kills in a row" % [_hero_name(a), x], _team_of(a))
 			Defs.Cue.TOWER_FALL:
 				hud.banner("Tower Destroyed", "%s lost a tower" % Defs.TEAM_NAME[a], 1 - a)
+				fell.append(a)
 			Defs.Cue.TOWER_UNDER_ATTACK:
 				if a == me_team:
 					hud.alert("Your tower is under attack", pos)
 			Defs.Cue.DEATH:
-				if a < 10:
+				# news: an enemy hero fell in the fog (kill feed only, no shake)
+				if a < 10 and c[b + Defs.C_NEWS] == 0.0:
 					rig.shake(0.15 if a != 0 else 0.3)
 					if a == 0:
 						hud.on_player_death(bridge.recent_hits())
@@ -658,6 +836,11 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 				# a travelling or delayed ability landed: the big ones shake the camera
 				if x == 3:
 					rig.shake(0.35)
+			Defs.Cue.SHRINE_RISE:
+				hud.alert("The Gloamwell rises in the %s river" % ("north" if x % 2 == 0 else "south"), pos)
+			Defs.Cue.SHRINE_CLAIM:
+				var claimed := clampi(x, 0, 1)
+				hud.banner("Gloamwell Claimed", "%s carries its Favor" % Defs.TEAM_NAME[claimed], claimed)
 	if audio:
 		var ta := Perf.start()
 		audio.react(c, cur)
@@ -666,6 +849,73 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 		if _wave_seen == 0 and wave > 0:
 			audio.wave_started()
 		_wave_seen = wave
+	# after the tower's own banner and announcer line
+	for team in fell:
+		_core_check(team)
+
+## The Gloamwell in the world: a glowing ring on the ground the size of its claim
+## circle and a pale pillar of light while it stands, a faint ring in the seconds
+## before it rises. The ring takes on the colour of the side whose claim is building.
+func _make_shrine_mark() -> Node3D:
+	var mark := Node3D.new()
+	mark.name = "Gloamwell"
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.albedo_color = SHRINE_COL
+	_shrine_mat = mat
+	var r := float(shrine.get("radius", 260.0)) * Defs.S
+	var ring := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = r - 0.18
+	tm.outer_radius = r + 0.18
+	tm.rings = 48
+	tm.ring_segments = 6
+	ring.mesh = tm
+	ring.material_override = mat
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ring.position.y = 0.6
+	mark.add_child(ring)
+	var pillar := MeshInstance3D.new()
+	pillar.name = "Pillar"
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.35
+	cm.bottom_radius = 0.7
+	cm.height = 6.0
+	cm.cap_top = false
+	cm.cap_bottom = false
+	cm.radial_segments = 16
+	pillar.mesh = cm
+	pillar.material_override = mat
+	pillar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pillar.position.y = 3.0
+	mark.add_child(pillar)
+	mark.visible = false
+	return mark
+
+func _update_shrine() -> void:
+	shrine = bridge.shrine()
+	if _shrine_mark == null:
+		return
+	var active: bool = shrine["active"]
+	_shrine_mark.visible = active or float(shrine["next"]) < SHRINE_WARN
+	if not _shrine_mark.visible:
+		return
+	_shrine_mark.global_position = world.at(shrine["x"], shrine["y"])
+	(_shrine_mark.get_node("Pillar") as Node3D).visible = active
+	var need := maxf(float(shrine["claim_time"]), 0.1)
+	var mine := clampf(float(shrine["claim"]) / need, 0.0, 1.0)
+	var theirs := clampf(float(shrine["enemy_claim"]) / need, 0.0, 1.0)
+	var col := SHRINE_COL
+	if mine > theirs:
+		col = col.lerp(Defs.TEAM[0], mine)
+	elif theirs > 0.0:
+		col = col.lerp(Defs.TEAM[1], theirs)
+	var pulse := 0.75 + 0.25 * sin(Time.get_ticks_msec() * 0.004)
+	col.a = (0.8 if active else 0.3) * pulse
+	_shrine_mat.albedo_color = col
 
 func _hit(src: int, tgt: int, pos: Vector2) -> void:
 	var tv := units.view(tgt)
@@ -698,6 +948,49 @@ func _handle_spawned(s: PackedFloat32Array) -> void:
 		fx.spell(int(s[b]), int(s[b + 1]), Vector2(s[b + 2], s[b + 3]), Vector2(s[b + 4], s[b + 5]),
 			s[b + 6], s[b + 8], int(s[b + 9]), int(s[b + 10]))
 		Perf.add_since("cues/spell%d" % int(s[b]), t0)
+
+## Row of team `team`'s core in `cur`, or -1.
+func core_row(team: int) -> int:
+	for i in range(10, cur.size() / Defs.U_STRIDE):
+		var b := i * Defs.U_STRIDE
+		if int(cur[b + Defs.U_KIND]) == Defs.K_CORE and int(cur[b + Defs.U_TEAM]) == team:
+			return i
+	return -1
+
+## Team `team` lost a tower: if that left its core attackable (in the sim), say so once,
+## with a banner and the announcer.
+func _core_check(team: int) -> void:
+	if team < 0 or team > 1 or core_open[team]:
+		return
+	var core := core_row(team)
+	if core < 0:
+		return
+	var info: Dictionary = bridge.unit_info(core)
+	if bool(info.get("invulnerable", true)) or float(info.get("hp", 0.0)) <= 0.0:
+		return
+	core_open[team] = true
+	var mine := team == int(cur[Defs.U_TEAM])
+	var sub := "Your base lost both towers of a lane: defend the core" if mine \
+		else "%s lost both towers of a lane: their core can be attacked" % Defs.TEAM_NAME[team]
+	hud.banner("Core Exposed", sub, 1 - team)
+	if audio:
+		audio.announce("vo_core_ours" if mine else "vo_core_theirs")
+
+## Fog of war for presentation: the player's team sees sim point `p` now.
+func _sees(p: Vector2) -> bool:
+	var n := bridge.vision_size()
+	var cell := bridge.vision_cell()
+	if _vision_t != bridge.time() or _vision.is_empty():
+		_vision = bridge.vision_grid()
+		_vision_t = bridge.time()
+	var i := clampi(int(p.x / cell), 0, n - 1)
+	var j := clampi(int(p.y / cell), 0, n - 1)
+	return _vision[j * n + i] != 0
+
+## Unit `i` is hidden from the player (an enemy in the fog or invisible).
+func _hidden(i: int) -> bool:
+	var b := i * Defs.U_STRIDE
+	return b < cur.size() and int(cur[b + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0
 
 func _hero_name(i: int) -> String:
 	if i < 0 or i >= 10:

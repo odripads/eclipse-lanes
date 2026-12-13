@@ -147,6 +147,58 @@ impl Match {
                 _ => draw_circle(p.x,p.y,1.9,c),
             }
         }
+        // the Gloamwell: a gem while it stands, a ring in the 12 s before it rises,
+        // and each side's claim as an arc (the enemy's only while it is in sight)
+        let g=&self.g;
+        let sh=&g.inner.shrine;
+        if sh.active || sh.next-g.time<12. {
+            let p=map(g.shrine_target());
+            if sh.active {
+                diamond(p,8.,INK);
+                diamond(p,6.,SHRINE_C);
+                for (t,frac) in self.shrine_claims() {
+                    arc(p,10.,-1.571,std::f32::consts::TAU*frac,2.5,TEAM[t]);
+                }
+            } else {
+                let pulse=0.45+0.25*(g.time*4.).sin();
+                draw_circle_lines(p.x,p.y,6.,1.5,SHRINE_C.with_alpha(pulse));
+            }
+        }
+    }
+
+    /// Claim progress (0..1) per team that Dawn may know about.
+    pub(super) fn shrine_claims(&self) -> Vec<(usize,f32)> {
+        let g=&self.g;
+        let sh=&g.inner.shrine;
+        let seen=g.sees(0,g.shrine_target());
+        (0..2)
+            .filter(|&t| sh.claim[t]>0. && (t==g.units[0].team || seen))
+            .map(|t| (t,(sh.claim[t]/sim::SHRINE_CLAIM).min(1.)))
+            .collect()
+    }
+
+    /// The Gloamwell on the ground, under the units: a glowing gem while it
+    /// stands, with each side's claim around the ring (main.rs draws the ring).
+    pub(super) fn shrine_ground(&self) {
+        let g=&self.g;
+        let sh=&g.inner.shrine;
+        if !sh.active {
+            return;
+        }
+        let p=g.shrine_target();
+        let bob=(g.time*2.2).sin()*4.;
+        draw_ellipse(p.x,p.y+6.,46.,16.,0.,Color::new(0.,0.,0.,0.3));
+        draw_circle(p.x,p.y-40.+bob,40.,SHRINE_C.with_alpha(0.12));
+        let top=vec2(p.x,p.y-74.+bob);
+        let mid=vec2(p.x,p.y-40.+bob);
+        let bot=vec2(p.x,p.y-12.+bob);
+        let side=vec2(18.,0.);
+        draw_triangle(top,mid-side,mid+side,icons::lighten(SHRINE_C,0.35));
+        draw_triangle(bot,mid-side,mid+side,SHRINE_C);
+        draw_triangle(top,mid,mid+side,Color::new(1.,1.,1.,0.25));
+        for (t,frac) in self.shrine_claims() {
+            arc(p,sim::SHRINE_RADIUS+10.,-1.571,std::f32::consts::TAU*frac,7.,TEAM[t]);
+        }
     }
 
     pub fn plates(&self)->Vec<Plate> {

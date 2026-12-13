@@ -17,8 +17,8 @@ const SPELL_SFX := [
 	["bow_shot", "dash@1.2", "dash", "arrow_rain"],
 	["sword_hit_b", "shield", "dash", "quake"],
 	["frost", "heal", "blink", "magic_cast@0.8"],
-	["dash@0.8", "shield", "quake", "roar@0.75"],
-	["shadow_strike", "blink", "poison", "hex"],
+	["dash@0.8", "shield", "quake", "quake@0.8"],
+	["shadow_strike", "blink", "poison", "blink@0.8"],
 	["fire_mote", "inferno@1.4", "dash", "inferno"],
 	["roots", "heal", "roots@0.7", "whirlwind@0.75"],
 	["whirlwind", "roar", "quake@1.2", "roar@0.8"],
@@ -38,6 +38,7 @@ const OTHER_SFX := ["tower_shot", "sword_hit_a", "sword_hit_b", "claw_hit_a", "c
 	"vo_first_blood", "vo_double", "vo_triple", "vo_quad", "vo_penta", "vo_streak3", "vo_streak4",
 	"vo_streak5", "vo_streak6", "vo_streak7", "vo_streak8", "vo_streak9", "vo_streak_broken",
 	"vo_tower_lost", "vo_tower_won", "vo_tower_attack", "vo_victory", "vo_defeat", "vo_battle",
+	"vo_core_ours", "vo_core_theirs",
 	"music_battle", "forest_ambience"]
 const SCENES := {
 	"silent": [],
@@ -150,26 +151,37 @@ func ui(name: String) -> void:
 		v = 0.3
 	play(name, v, 0.05)
 
+## Queue an announcer line. Muted, it is dropped (not saved up for the unmute).
 func announce(line: String) -> void:
+	if muted:
+		return
 	if not _voice.has(line) and _voice.size() < 3:
 		_voice.append(line)
 
 func match_start() -> void:
 	_wave_seen = 0
-	_voice.clear()
-	_voice_until = 0.0
-	announce("vo_welcome")
 	set_scene("battle")
+	_quiet_announcer()
+	announce("vo_welcome")
 
+## A new scene (menu, battle, the silence after a match) drops the lines still queued
+## or playing from the one before.
 func set_scene(scene: String) -> void:
+	if scene != _scene:
+		_quiet_announcer()
 	_scene = scene
 	_sync_loops()
+
+func _quiet_announcer() -> void:
+	_voice.clear()
+	_voice_until = 0.0
+	if _announcer:
+		_announcer.stop()
 
 func toggle_mute() -> void:
 	muted = not muted
 	if muted:
-		_voice.clear()
-		_announcer.stop()
+		_quiet_announcer()
 	_sync_loops()
 
 func _sync_loops() -> void:
@@ -177,7 +189,9 @@ func _sync_loops() -> void:
 	var names := want.map(func(l): return l[0])
 	for name in _loops.keys():
 		if not names.has(name):
-			(_loops[name] as AudioStreamPlayer).queue_free()
+			var old := _loops[name] as AudioStreamPlayer
+			old.stop()
+			old.queue_free()
 			_loops.erase(name)
 	for l in want:
 		if _loops.has(l[0]):
@@ -259,7 +273,9 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 			Defs.Cue.DEATH:
 				match kind_of.call(a):
 					Defs.K_HERO:
-						play("hero_death", 0.6 * maxf(v, 0.35), 0.1, pan)
+						# news (fell in the fog): the announcer only, no sound from there
+						if c[b + Defs.C_NEWS] == 0.0:
+							play("hero_death", 0.6 * maxf(v, 0.35), 0.1, pan)
 						if a == 0:
 							announce("vo_you_fell")
 						elif x == 0:
@@ -289,6 +305,15 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 				if a == my_team:
 					play("alarm", 0.35, 5.0)
 					announce("vo_tower_attack")
+			Defs.Cue.ITEM_USE:
+				# Clearwater Charm, Wayglass Shard, Hearthward Lantern
+				var item_sfx: String = ["heal", "blink", "shield"][clampi(x, 0, 2)]
+				play(item_sfx, 0.5 * v * (1.2 if a == 0 else 1.0), 0.05, pan)
+			Defs.Cue.SHRINE_RISE:
+				# public news, heard wherever the camera is
+				play("quake", 0.3, 1.0)
+			Defs.Cue.SHRINE_CLAIM:
+				play("heal" if x == my_team else "hex", 0.5, 1.0)
 			Defs.Cue.VICTORY:
 				set_scene("silent")
 				_voice.clear()

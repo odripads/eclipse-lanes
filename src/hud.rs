@@ -18,6 +18,9 @@ pub fn preload() {
 
 // ---------------------------------------------------------------- layout
 
+/// The Gloamwell's colour (river shrine, its Favor).
+pub const SHRINE_C: Color = Color::new(0.59, 0.93, 0.84, 1.);
+
 /// The console along the bottom of the screen.
 const CONSOLE: Rect = Rect::new(236., 764., 1188., 130.);
 /// Shop panel columns: upgrades on the left, the armory on the right.
@@ -26,29 +29,44 @@ const SHOP_TOP: f32 = 66.;
 const ROW_H: f32 = 66.;
 const ROW_W: f32 = 384.;
 
-/// Shop column and row of `SHOP[i]`: base items (and any outright buys the sim
-/// adds) in the armory, upgrades with a recipe in the upgrades column.
+/// Width of one active-item cell: three share the width of both columns.
+const ACTIVE_W: f32 = (ROW_W * 2. + 8. - 16.) / 3.;
+
+/// Shop section and row of `SHOP[i]`: upgrades with a recipe in column 0, base
+/// items (and any outright buys the sim adds) in column 1, and the active items
+/// (Z X C) side by side in a band under both, section 2.
 fn shop_cell(i: usize) -> (usize, usize) {
-    if Game::recipe(i).is_some() {
+    if let Some(slot) = sim::active_slot(i) {
+        (2, slot)
+    } else if Game::recipe(i).is_some() {
         (0, (0..i).filter(|&k| Game::recipe(k).is_some()).count())
     } else {
-        (1, (0..i).filter(|&k| Game::recipe(k).is_none()).count())
+        (1, (0..i).filter(|&k| Game::recipe(k).is_none() && sim::active_slot(k).is_none()).count())
     }
 }
 
+/// Rows in the two columns.
 fn shop_rows() -> usize {
-    (0..SHOP.len()).map(|i| shop_cell(i).1 + 1).max().unwrap_or(6)
+    (0..SHOP.len()).filter(|&i| shop_cell(i).0 < 2).map(|i| shop_cell(i).1 + 1).max().unwrap_or(6)
+}
+
+/// Top of the active-item band.
+fn actives_top() -> f32 {
+    SHOP_TOP + 62. + shop_rows() as f32 * ROW_H + 30.
 }
 
 /// The open shop's panel.
 pub fn store() -> Rect {
-    Rect::new(SHOP_X[0] - 8., SHOP_TOP, ROW_W * 2. + 24., 70. + shop_rows() as f32 * ROW_H + 40.)
+    let actives = if sim::ACTIVE_ITEMS.is_empty() { 0. } else { 30. + ROW_H };
+    Rect::new(SHOP_X[0] - 8., SHOP_TOP, ROW_W * 2. + 24., 70. + shop_rows() as f32 * ROW_H + actives + 40.)
 }
 
-/// Shop row `i` (`sim::SHOP` order: six base items, then six upgrades).
+/// Shop row `i` (`sim::SHOP` order: six base items, six upgrades, three actives).
 pub fn row(i: usize) -> Rect {
-    let (col, r) = shop_cell(i);
-    Rect::new(SHOP_X[col], SHOP_TOP + 62. + r as f32 * ROW_H, ROW_W, ROW_H - 6.)
+    match shop_cell(i) {
+        (2, slot) => Rect::new(SHOP_X[0] + slot as f32 * (ACTIVE_W + 8.), actives_top(), ACTIVE_W, ROW_H - 6.),
+        (col, r) => Rect::new(SHOP_X[col], SHOP_TOP + 62. + r as f32 * ROW_H, ROW_W, ROW_H - 6.),
+    }
 }
 
 /// Ability box for slot `i` (Q W E R).
@@ -459,7 +477,22 @@ impl Match {
             draw_rectangle(r.x, r.y, r.w, r.h, Color::from_hex(0x0d1820));
             draw_rectangle_lines(r.x, r.y, r.w, r.h, 1.5, SOFT.with_alpha(0.25));
             if let Some(&item) = items.get(k) {
-                icons::item(item, r, 1.);
+                let slot = sim::active_slot(item);
+                let left = slot.map_or(0., |s| g.item_cooldown(0, s));
+                icons::item(item, r, if left > 0. { 0.6 } else { 1. });
+                if let Some(s) = slot {
+                    // active: its key, and the recharge as a clock sweep with seconds
+                    let full = sim::ITEM_COOLDOWN.get(s).copied().unwrap_or(1.);
+                    sweep(r, left / full.max(0.1), Color::new(0.01, 0.02, 0.04, 0.62));
+                    if left > 0. {
+                        let t = format!("{:.0}", left.ceil());
+                        ui.mid(&t, r.center().x + 1., r.center().y + 8., 20., BLACK);
+                        ui.mid(&t, r.center().x, r.center().y + 7., 20., LIGHT);
+                    }
+                    draw_rectangle(r.x + 1., r.y + 1., 14., 14., INK.with_alpha(0.85));
+                    let c = if left > 0. { SOFT } else { icons::item_color(item) };
+                    ui.mid(["Z", "X", "C"][s], r.x + 8., r.y + 12., 12., c);
+                }
                 if r.contains(m) {
                     item_tip = Some(item);
                 }
@@ -508,11 +541,17 @@ impl Match {
             let key = ["Q", "W", "E", "R"][i];
             ui.mid(&format!("{key} cast    •    Ctrl + {key} learn"), r.center().x, r.y + 118., 13., SOFT);
         } else if let Some(item) = item_tip {
-            let r = Rect::new(780., 680., 400., 78.);
+            // actives carry a long use line, so their tooltip is wider
+            let w = if sim::active_slot(item).is_some() { 620. } else { 400. };
+            let r = Rect::new(1180. - w, 680., w, 78.);
             panel(r, INK, GOLD);
             icons::item(item, Rect::new(r.x + 10., r.y + 10., 44., 44.), 1.);
             ui.text(SHOP[item].0, r.x + 66., r.y + 28., 18., GOLD);
-            ui.fit(SHOP[item].1, r.x + 66. + 160., r.y + 50., 14., LIGHT, 320.);
+            if let Some(s) = sim::active_slot(item) {
+                let key = ["Z", "X", "C"][s];
+                ui.text(&format!("{key} to use"), r.right() - 90., r.y + 28., 15., icons::item_color(item));
+            }
+            ui.fit(SHOP[item].1, r.x + 66. + (w - 80.) / 2., r.y + 50., 14., LIGHT, w - 80.);
             ui.text(
                 &format!("Right-click at the fountain to sell for {} gold", Game::sell_value(item)),
                 r.x + 66.,
@@ -542,13 +581,26 @@ impl Match {
             15.,
             if shop { SOFT } else { TEAM[1] },
         );
+        if let Some(&first) = sim::ACTIVE_ITEMS.first() {
+            let y = row(first).y - 10.;
+            ui.title("Actives", SHOP_X[0] + 52., y, 24., GOLD);
+            ui.text("Z  X  C  to use    •    one of each    •    click to buy", SHOP_X[0] + 116., y - 1., 14., SOFT);
+        }
         let owned = u.items;
+        let mut active_tip = None;
         for i in 0..SHOP.len() {
             let r = row(i);
             let (name, desc, _) = SHOP[i];
             let (cost, _) = g.price(0, i);
             let can = g.can_buy(0, i);
             let hot = r.contains(m);
+            if let Some(slot) = sim::active_slot(i) {
+                self.active_cell(ui, i, slot, r, hot, can);
+                if hot {
+                    active_tip = Some(desc);
+                }
+                continue;
+            }
             panel(
                 r,
                 if hot { Color::from_hex(0x1f3341) } else { Color::from_hex(0x0f1b25) },
@@ -586,17 +638,58 @@ impl Match {
             }
         }
         let foot = Rect::new(p.x + 12., p.bottom() - 34., p.w - 24., 26.);
-        ui.mid(
-            &format!(
-                "{} of {} slots used    •    Selling refunds half    •    Upgrades use the parts you hold",
-                g.held(0),
-                sim::MAX_ITEMS
-            ),
-            foot.center().x,
-            foot.y + 18.,
-            14.,
-            SOFT,
+        if let Some(desc) = active_tip {
+            // an active's full use line, in place of the slot count
+            ui.fit(desc, foot.center().x, foot.y + 18., 14., LIGHT, foot.w);
+        } else {
+            ui.mid(
+                &format!(
+                    "{} of {} slots used    •    Selling refunds half    •    Upgrades use the parts you hold",
+                    g.held(0),
+                    sim::MAX_ITEMS
+                ),
+                foot.center().x,
+                foot.y + 18.,
+                14.,
+                SOFT,
+            );
+        }
+    }
+
+    /// One active item in the shop's band: icon with its key, name, stats,
+    /// price (or "Owned") and cooldown.
+    fn active_cell(&self, ui: &Ui, i: usize, slot: usize, r: Rect, hot: bool, can: bool) {
+        let g = &self.g;
+        let u = &g.units[0];
+        let (name, desc, _) = SHOP[i];
+        let (cost, _) = g.price(0, i);
+        let have = u.items[i] > 0;
+        let col = icons::item_color(i);
+        panel(
+            r,
+            if hot { Color::from_hex(0x1f3341) } else { Color::from_hex(0x0f1b25) },
+            if have {
+                col.with_alpha(0.7)
+            } else if can {
+                GOLD.with_alpha(if hot { 1. } else { 0.55 })
+            } else {
+                SOFT.with_alpha(0.25)
+            },
         );
+        let icon = Rect::new(r.x + 8., r.y + 8., 44., 44.);
+        icons::item(i, icon, if can || have { 1. } else { 0.55 });
+        draw_rectangle(icon.x, icon.y, 15., 15., INK.with_alpha(0.85));
+        ui.mid(["Z", "X", "C"][slot], icon.x + 7.5, icon.y + 12., 12., col);
+        ui.text(name, r.x + 60., r.y + 20., 15., if can || have { LIGHT } else { SOFT });
+        let stat = desc.split(". Use:").next().unwrap_or(desc);
+        ui.text(stat, r.x + 60., r.y + 36., 11., SOFT);
+        if have {
+            ui.text("Owned", r.x + 60., r.y + 53., 13., col);
+        } else {
+            ui.text(&format!("{cost} g"), r.x + 60., r.y + 53., 13., if u.gold >= cost { GOLD } else { SOFT });
+        }
+        let cd = sim::ITEM_COOLDOWN.get(slot).copied().unwrap_or(0.);
+        ui.text(&format!("{cd:.0} s cooldown"), r.right() - 92., r.y + 53., 12., SOFT);
     }
 
     fn recap(&self, ui: &Ui) {

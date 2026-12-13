@@ -317,9 +317,11 @@ static func glyph(ci: CanvasItem, kind: String, c: Vector2, s: float, g: Color, 
 
 ## Item colours, in SimBridge.shop() order. The last three also cover future active items.
 const ITEM_COLS := [Color8(255, 140, 80), Color8(140, 180, 220), Color8(170, 150, 255), Color8(170, 220, 120),
-	Color8(230, 80, 90), Color8(120, 200, 255), Color8(255, 168, 96), Color8(168, 184, 200),
-	Color8(196, 140, 255), Color8(130, 228, 176), Color8(240, 72, 108), Color8(126, 196, 255),
-	Color8(255, 211, 105), Color8(105, 225, 210), Color8(235, 120, 165)]
+	Color8(230, 80, 90), Color8(120, 200, 255),
+	Color8(255, 168, 96), Color8(168, 184, 200), Color8(196, 140, 255), Color8(130, 228, 176),
+	Color8(240, 72, 108), Color8(126, 196, 255),
+	# active items (12-14): Clearwater Charm, Wayglass Shard, Hearthward Lantern
+	Color8(110, 220, 230), Color8(200, 170, 255), Color8(255, 196, 110)]
 
 static func _shape(ci: CanvasItem, pts: PackedVector2Array, fill: Color, edge := Color(0.025, 0.035, 0.05, 0.9), width := 1.2) -> void:
 	ci.draw_colored_polygon(pts, fill)
@@ -433,12 +435,35 @@ static func item_icon(ci: CanvasItem, r: Rect2, item: int) -> void:
 	elif idx < 12:
 		_upgrade_icon(ci, r, idx, col)
 	else:
-		_item_orb(ci, c, s * 0.85, col, true)
-		ci.draw_arc(c, s * 0.76, 0, TAU, 24, Color(col, 0.65), 1.5, true)
+		_active_icon(ci, r, idx, col)
 	if idx >= 6:
 		_item_gold_frame(ci, r)
 	else:
 		ci.draw_rect(r.grow(-1.0), Color(col.lightened(0.4), 0.22), false, 1.0)
+
+## Placeholder glyphs for the active items (shop 12-14), ringed so they read as
+## usable: a droplet charm, a shard with a step arrow, a lantern.
+static func _active_icon(ci: CanvasItem, r: Rect2, item: int, col: Color) -> void:
+	var c := r.get_center()
+	var s := r.size.x * 0.5
+	var P := func(x: float, y: float) -> Vector2: return c + Vector2(x, y) * s
+	var g := col.lightened(0.3)
+	var lw := maxf(1.0, s * 0.08)
+	ci.draw_arc(c, s * 0.78, 0.0, TAU, 32, Color(col, 0.55), lw, true)
+	match item:
+		12:  # Clearwater Charm: a droplet
+			ci.draw_circle(P.call(0, 0.15), s * 0.36, g)
+			ci.draw_colored_polygon(PackedVector2Array([P.call(-0.31, 0.0), P.call(0, -0.6), P.call(0.31, 0.0)]), g)
+			ci.draw_circle(P.call(-0.12, 0.05), s * 0.1, Color(1, 1, 1, 0.75))
+		13:  # Wayglass Shard: a tall shard and a step arrow
+			ci.draw_colored_polygon(PackedVector2Array([P.call(-0.3, 0.55), P.call(-0.12, -0.55), P.call(0.06, 0.55)]), g)
+			ci.draw_line(P.call(0.12, 0.0), P.call(0.55, 0.0), Color(1, 1, 1, 0.85), lw, true)
+			ci.draw_colored_polygon(PackedVector2Array([P.call(0.4, -0.15), P.call(0.6, 0.0), P.call(0.4, 0.15)]), Color(1, 1, 1, 0.85))
+		_:  # Hearthward Lantern: a lantern with its flame
+			ci.draw_rect(Rect2(P.call(-0.3, -0.35), Vector2(0.6, 0.8) * s), g)
+			ci.draw_rect(Rect2(P.call(-0.18, -0.22), Vector2(0.36, 0.54) * s), col.darkened(0.5))
+			ci.draw_circle(P.call(0, 0.08), s * 0.13, Color(1, 0.95, 0.7))
+			ci.draw_line(P.call(-0.2, -0.5), P.call(0.2, -0.5), g, lw, true)
 
 ## Upgrades keep their components' motifs, adding gold metalwork and the second ingredient.
 static func _upgrade_icon(ci: CanvasItem, r: Rect2, item: int, col: Color) -> void:

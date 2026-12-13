@@ -78,11 +78,14 @@ const F_KNOCK := 1048576
 const P_STRIDE := 10
 # --- effects (FX_STRIDE): kind, team, fx, fy, tx, ty, radius, life, duration, hero, slot, src
 const E_STRIDE := 12
-# --- cues (CUE_STRIDE): type, time, x, y, a, b, id(a), 0
+# --- cues (CUE_STRIDE): type, time, x, y, a, b, id(a), news
+#     Only cues the player's team saw happen arrive (fog of war). news = 1 marks an
+#     enemy hero's death in the fog: announce it, but show and play nothing at x, y.
 const C_STRIDE := 8
+const C_NEWS := 7
 enum Cue { ATTACK_START, ATTACK_RELEASE, ATTACK_HIT, CAST, DEATH, BOUNTY, DENY, LEVEL_UP,
 	FIRST_BLOOD, MULTI_KILL, STREAK, TOWER_FALL, TOWER_UNDER_ATTACK, VICTORY, LEARN, RESPAWN,
-	SPELL_IMPACT, CAST_START, STREAK_BROKEN }
+	SPELL_IMPACT, CAST_START, STREAK_BROKEN, ITEM_USE, SHRINE_RISE, SHRINE_CLAIM }
 # --- travelling spells (MISSILE_STRIDE): x, y, to x, to y, team, kind, hero, slot, speed, src
 const M_STRIDE := 10
 # --- lasting areas (ZONE_STRIDE): x, y, to x, to y, radius, team, kind, left, src, follow,
@@ -135,39 +138,6 @@ const ROLES: Array[String] = ["Ranged · Carry", "Melee · Tank", "Ranged · Cas
 const ACCENT: Array[Color] = [Color8(150, 214, 120), Color8(235, 195, 124), Color8(150, 170, 255),
 	Color8(214, 160, 92), Color8(190, 130, 230), Color8(255, 140, 70), Color8(170, 220, 110),
 	Color8(230, 90, 70), Color8(140, 230, 150), Color8(240, 190, 90)]
-
-## Ability targeting for the aim indicators (mirrors Game::cast_by in src/sim.rs).
-## shape: "line" (reach, radius = half width), "point" (reach, radius), "self" (radius),
-## "dash" (reach per rank, radius at the landing), "unit" (reach: an enemy near the cursor),
-## "cone" (reach = length, 60 degrees wide). Self-cast abilities fire on key press.
-const SPELL_SHAPES := [
-	[{"shape": "line", "reach": 900.0, "radius": 60.0}, {"shape": "self", "radius": 70.0},
-		{"shape": "dash", "reach": [300.0, 350.0, 400.0, 450.0], "radius": 40.0},
-		{"shape": "point", "reach": 1000.0, "radius": 300.0}],
-	[{"shape": "self", "radius": 270.0}, {"shape": "self", "radius": 70.0},
-		{"shape": "dash", "reach": [450.0, 450.0, 450.0, 450.0], "radius": 170.0},
-		{"shape": "self", "radius": 380.0}],
-	[{"shape": "point", "reach": 800.0, "radius": 150.0}, {"shape": "self", "radius": 500.0},
-		{"shape": "dash", "reach": [400.0, 450.0, 500.0, 550.0], "radius": 40.0},
-		{"shape": "point", "reach": 900.0, "radius": 320.0}],
-	[{"shape": "unit", "reach": 700.0, "radius": 40.0}, {"shape": "self", "radius": 70.0},
-		{"shape": "self", "radius": 300.0}, {"shape": "point", "reach": 800.0, "radius": 400.0}],
-	[{"shape": "unit", "reach": 700.0, "radius": 40.0}, {"shape": "self", "radius": 70.0},
-		{"shape": "self", "radius": 60.0}, {"shape": "unit", "reach": 600.0, "radius": 40.0}],
-	[{"shape": "point", "reach": 900.0, "radius": 220.0}, {"shape": "point", "reach": 700.0, "radius": 250.0},
-		{"shape": "dash", "reach": [400.0, 400.0, 400.0, 400.0], "radius": 90.0},
-		{"shape": "self", "radius": 450.0}],
-	[{"shape": "unit", "reach": 650.0, "radius": 40.0}, {"shape": "self", "radius": 450.0},
-		{"shape": "point", "reach": 400.0, "radius": 70.0}, {"shape": "self", "radius": 600.0}],
-	[{"shape": "self", "radius": 250.0}, {"shape": "self", "radius": 70.0},
-		{"shape": "dash", "reach": [550.0, 550.0, 550.0, 550.0], "radius": 200.0},
-		{"shape": "self", "radius": 80.0}],
-	[{"shape": "unit", "reach": 700.0, "radius": 40.0}, {"shape": "unit", "reach": 600.0, "radius": 40.0},
-		{"shape": "point", "reach": 750.0, "radius": 300.0}, {"shape": "self", "radius": 500.0}],
-	[{"shape": "cone", "reach": 500.0, "radius": 60.0}, {"shape": "point", "reach": 750.0, "radius": 220.0},
-		{"shape": "dash", "reach": [500.0, 500.0, 500.0, 500.0], "radius": 40.0},
-		{"shape": "point", "reach": 2500.0, "radius": 300.0}],
-]
 
 ## Spell colour per hero and slot (VFX and HUD icons).
 const SPELL_COLORS := [

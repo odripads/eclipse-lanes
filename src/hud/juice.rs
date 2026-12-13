@@ -100,7 +100,6 @@ impl Juice {
         let now = g.time;
         let fresh: Vec<_> = g.cues_since(self.seen).copied().collect();
         self.seen = g.inner.cue_seq;
-        let seen = |p: Vec2| g.inner.sight.sees(0, p);
         let near = |p: Vec2| (p.x - cam.x).abs() < 900. && (p.y - cam.y).abs() < 600.;
         let who = |i: usize| match g.units.get(i).map(|u| u.kind) {
             Some(Kind::Hero(h)) => Who::Hero(h),
@@ -110,6 +109,13 @@ impl Juice {
         };
         let name = |i: usize| g.hero_of(i).map_or("", |h| HEROES[h]);
         for c in fresh {
+            // fog of war, by the sim's rule: Hidden shows nothing; Announced (an
+            // enemy hero falling in the fog) only reaches the kill feed
+            let heard = c.heard_by(0);
+            if heard == sim::Heard::Hidden {
+                continue;
+            }
+            let visible = heard == sim::Heard::Seen;
             match c.cue {
                 Cue::AttackHit { tgt, .. } => {
                     if let Some(u) = g.units.get(tgt) {
@@ -118,7 +124,6 @@ impl Juice {
                 }
                 Cue::Death { unit, killer } => {
                     let u = &g.units[unit];
-                    let visible = u.team == 0 || seen(c.pos) || matches!(u.kind, Kind::Tower | Kind::Core);
                     if visible {
                         self.bursts.push(Burst {
                             t: now,
@@ -186,24 +191,22 @@ impl Juice {
                         size: if gold >= 100 { 26. } else { 20. },
                     });
                 }
-                Cue::Deny { src, victim } => {
-                    if seen(c.pos) || g.units[src].team == 0 {
-                        let team = g.units.get(victim).map_or(0, |v| v.team);
-                        self.pops.push(Pop {
-                            t: now,
-                            at: c.pos - vec2(0., 74.),
-                            text: "!".into(),
-                            col: icons::lighten(TEAM[team], 0.25),
-                            size: 34.,
-                        });
-                    }
+                Cue::Deny { victim, .. } => {
+                    let team = g.units.get(victim).map_or(0, |v| v.team);
+                    self.pops.push(Pop {
+                        t: now,
+                        at: c.pos - vec2(0., 74.),
+                        text: "!".into(),
+                        col: icons::lighten(TEAM[team], 0.25),
+                        size: 34.,
+                    });
                 }
                 Cue::LevelUp { unit } => {
-                    if g.units.get(unit).is_some_and(|u| u.team == 0 || seen(u.pos)) {
+                    if unit < g.units.len() {
                         self.levels.push((now, unit));
                     }
                 }
-                Cue::SpellImpact { slot: 3, .. } if near(c.pos) && seen(c.pos) => self.kick(now, 7.),
+                Cue::SpellImpact { slot: 3, .. } if near(c.pos) => self.kick(now, 7.),
                 Cue::FirstBlood { killer } => {
                     let team = g.units[killer].team;
                     self.banner(now, "First Blood", name(killer).to_string(), team);

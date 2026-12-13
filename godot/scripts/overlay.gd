@@ -51,7 +51,7 @@ var _creep_order := PackedInt32Array()
 var _follow_shown := false
 
 ## Disable and mark tags, most important first; drawn in a pill on the frame's top edge.
-const TAGS := ["STUNNED", "SILENCED", "ROOTED", "MARKED", "HIDDEN"]
+const TAGS := ["STUNNED", "SILENCED", "ROOTED", "BOUND", "HIDDEN"]
 const TAG_H := 12.0
 const CHAN_H := 5.0
 
@@ -132,6 +132,7 @@ func _draw_bars() -> void:
 	_hero_anchor.clear()
 	_hero_tag.clear()
 	_hero_chan.clear()
+	battle.units.clear_bars()
 	# Creeps are collected first so nearby bars can be staggered instead of merging.
 	_creep_i.clear()
 	_creep_anchor.clear()
@@ -295,6 +296,7 @@ func _small_bar(i: int, b: int, p: Vector2, kind: int, me_team: int, dt: float, 
 		h = 4.0
 	var ally := team == me_team
 	var r := Rect2(roundf(p.x - w * 0.5), roundf(p.y - h), roundf(w), h)
+	battle.units.note_bar(i, r)
 	var tr := _trail_of(i, int(cur[b + Defs.U_ID]), frac, dt)
 	var view: UnitView = battle.units.view(i)
 	var hovered := view != null and view.hover
