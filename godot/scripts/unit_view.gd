@@ -536,12 +536,21 @@ func _set_translucent(t: float) -> void:
 	for mi in model.find_children("*", "GeometryInstance3D", true, false):
 		(mi as GeometryInstance3D).transparency = t
 
-func set_hover(on: bool) -> void:
-	if on == hover:
+var picked := false
+
+## Hover brightens the unit's ring; the inspect panel's selection turns it gold.
+func set_hover(on: bool, sel := false) -> void:
+	if on == hover and sel == picked:
 		return
 	hover = on
+	picked = sel
 	if ring:
-		ring.modulate = (Defs.TEAM[team] * Color(1.4, 1.4, 1.4, 1.0)) if on else Defs.TEAM[team] * Color(1, 1, 1, 0.95 if kind == Defs.K_HERO else 0.45)
+		if sel:
+			ring.modulate = Defs.GOLD * Color(1.35, 1.25, 1.0, 1.0)
+		elif on:
+			ring.modulate = Defs.TEAM[team] * Color(1.4, 1.4, 1.4, 1.0)
+		else:
+			ring.modulate = Defs.TEAM[team] * Color(1, 1, 1, 0.95 if kind == Defs.K_HERO else 0.45)
 
 ## Screen anchor for bars and popups.
 func head() -> Vector3:

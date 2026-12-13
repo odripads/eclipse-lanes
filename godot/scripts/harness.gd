@@ -223,8 +223,10 @@ func _shoot() -> void:
 		var t := _tower_on_hero(b)
 		var tgt := int(b.cur[t * Defs.U_STRIDE + Defs.U_TGT])
 		_look(b, _pos(b, t).lerp(_pos(b, tgt), 0.5), 0.95)
+		b.select(t)
 		await _wait(0.9)
 		await _snap("06_tower_dive")
+		b.select(-1)
 	# teamfight: hold out for six heroes, settle for four late in the game
 	fight_size = 6
 	var found := _until(b, func(bb): return not _heroes_fighting(bb).is_empty(), 1100.0, 10)
@@ -245,7 +247,14 @@ func _shoot() -> void:
 				for i in g2:
 					c += _pos(b, i)
 				_look(b, c / g2.size(), 1.0)
+		# the inspect panel: an enemy hero in the fight
+		for i in _heroes_fighting(b):
+			if int(b.cur[i * Defs.U_STRIDE + Defs.U_TEAM]) != int(b.cur[Defs.U_TEAM]):
+				b.select(i)
+				break
+		await _wait(0.1)
 		await _snap("07_teamfight")
+		b.select(-1)
 	# assault on a base: a core under attack
 	var core_hit := func(bb: Battle) -> bool:
 		var n := bb.cur.size() / Defs.U_STRIDE

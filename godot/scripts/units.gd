@@ -8,6 +8,8 @@ var views := {}            # id -> UnitView
 var by_index: Array = []   # sim index -> UnitView (null when none)
 var _gone := {}            # ids whose views finished dying
 var hovered := -1
+## The unit selected for the inspect panel (its ring turns gold), else -1.
+var selected := -1
 ## Parked creep views by "kind|team", reused for new spawns (see prewarm).
 var _pool := {}
 ## Creep views kept parked per kind and team; a frame tops a short pool up by one view.
@@ -107,7 +109,7 @@ func update(prev: PackedFloat32Array, cur: PackedFloat32Array, alpha: float, dt:
 		if pp.distance_to(cp) > 250.0:
 			pp = cp
 		v.drive(cur, b, pp.lerp(cp, alpha), pp.distance_to(cp) / Defs.TICK, dt)
-		v.set_hover(i == hovered)
+		v.set_hover(i == hovered, i == selected)
 	for id in views.keys():
 		var v: UnitView = views[id]
 		if v.index >= by_index.size() or by_index[v.index] != v:

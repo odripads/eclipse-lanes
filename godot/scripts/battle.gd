@@ -38,6 +38,10 @@ var stats := {}
 var spells: Array = []
 var shop_items: Array = []
 var last_lock := -1
+## The unit a left click selected for the inspect panel (-1: none) and its sim id, so the
+## selection drops when that unit dies and a new spawn takes its index.
+var selected := -1
+var selected_id := -1
 var ended := false
 var _was_alive := true
 ## True while the match loads (pools, warm-up); the sim waits.
@@ -122,11 +126,13 @@ func _load() -> void:
 		if ap and ap.get_animation_list().size() > 0:
 			ap.play(ap.get_animation_list()[0])
 	var made := fx.warm_up(at)
+	var heads := _start_heads()
 	shop_open = true
 	scoreboard = true
 	hud.warm_text()
 	for k in 4:
 		await get_tree().process_frame
+	_keep_heads(heads)
 	shop_open = false
 	scoreboard = false
 	hud.end_warm_text()
@@ -142,6 +148,33 @@ func _load() -> void:
 	if audio:
 		audio.match_start()
 	loaded.emit()
+
+## The ten heroes' faces for the HUD: one small Portrait viewport each, all rendering at
+## once behind the loading card; _keep_heads() stores the stills and frees them.
+func _start_heads() -> Array:
+	var ports: Array = []
+	if DisplayServer.get_name() == "headless":
+		return ports
+	for i in mini(10, cur.size() / Defs.U_STRIDE):
+		var b := i * Defs.U_STRIDE
+		var h := int(cur[b + Defs.U_HERO])
+		var team := int(cur[b + Defs.U_TEAM])
+		if Portrait.head(h, team) != null:
+			continue
+		var p := Portrait.new()
+		add_child(p)
+		p.setup(Vector2i(132, 100), false)
+		p.show_unit(Models.name_for(Defs.K_HERO, h, team), team)
+		ports.append([h * 2 + team, p])
+	return ports
+
+func _keep_heads(ports: Array) -> void:
+	for e in ports:
+		var p: Portrait = e[1]
+		var img := p.get_texture().get_image()
+		if img:
+			Portrait.heads[e[0]] = ImageTexture.create_from_image(img)
+		p.queue_free()
 
 func me_pos() -> Vector2:
 	return Vector2(cur[Defs.U_X], cur[Defs.U_Y])
@@ -195,7 +228,9 @@ func _frame(dt: float) -> void:
 	_handle_spawned(bridge.take_spawned())
 	Perf.add_since("cues", tc)
 	var udt := dt if running else 0.0
+	_check_selection()
 	units.hovered = _hover_index()
+	units.selected = selected
 	var tu := Perf.start()
 	units.update(prev, cur, alpha, udt)
 	Perf.add_since("units", tu)
@@ -248,6 +283,8 @@ func _unhandled_input(e: InputEvent) -> void:
 				else:
 					command(mb.position, false)
 			MOUSE_BUTTON_LEFT:
+				# left click selects and inspects; with a spell armed it confirms the cast,
+				# after A it attack-moves. Right click gives orders.
 				if mb.shift_pressed:
 					return
 				if aim_slot >= 0:
@@ -256,7 +293,7 @@ func _unhandled_input(e: InputEvent) -> void:
 					attack_armed = false
 					command(mb.position, true)
 				else:
-					command(mb.position, false)
+					select_at(mb.position)
 		return
 	if not (e is InputEventKey):
 		return
@@ -308,11 +345,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		KEY_B:
 			toggle_shop()
 		KEY_Y:
-			if not me_alive():
-				if bridge.buyback():
-					hud.toast("Bought back")
-				else:
-					hud.toast("Buyback needs %d gold" % int(stats["buyback_cost"]) if float(stats["buyback_cd"]) <= 0.0 else "Buyback ready in %ds" % ceili(float(stats["buyback_cd"])))
+			try_buyback()
 		KEY_TAB:
 			scoreboard = true
 		KEY_ESCAPE:
@@ -321,8 +354,53 @@ func _unhandled_input(e: InputEvent) -> void:
 			elif aim_slot >= 0 or attack_armed:
 				aim_slot = -1
 				attack_armed = false
+			elif selected >= 0:
+				select(-1)
 			elif bridge.winner() < 0:
 				set_paused(not paused)
+
+## Left click at a screen point: select the unit drawn there for the inspect panel; the
+## ground or your own hero clears it (the console already shows your hero).
+func select_at(screen: Vector2) -> void:
+	select(units.pick(rig.cam, screen, cur, int(cur[Defs.U_TEAM])))
+
+func select(i: int) -> void:
+	if i <= 0 or i * Defs.U_STRIDE >= cur.size():
+		selected = -1
+		selected_id = -1
+		return
+	selected = i
+	selected_id = int(cur[i * Defs.U_STRIDE + Defs.U_ID])
+	if audio:
+		audio.ui("ui_click")
+
+## Drop the selection once its unit is gone: a new unit in its slot, a dead creep or
+## structure, or an enemy that turned invisible. Dead heroes stay selected (respawn timer).
+func _check_selection() -> void:
+	if selected < 0:
+		return
+	var b := selected * Defs.U_STRIDE
+	if b >= cur.size() or int(cur[b + Defs.U_ID]) != selected_id \
+			or int(cur[b + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0 \
+			or (selected >= 10 and cur[b + Defs.U_HP] <= 0.0):
+		selected = -1
+		selected_id = -1
+
+## Y or the death screen's banner: pay to come back now.
+func try_buyback() -> void:
+	if me_alive() or ended:
+		return
+	if bridge.buyback():
+		hud.toast("Bought back")
+		if audio:
+			audio.ui("buy")
+		return
+	if audio:
+		audio.ui("error")
+	if float(stats["buyback_cd"]) > 0.0:
+		hud.toast("Buyback ready in %ds" % ceili(float(stats["buyback_cd"])))
+	else:
+		hud.toast("Buyback needs %d gold" % int(stats["buyback_cost"]))
 
 func set_paused(on: bool) -> void:
 	paused = on
@@ -446,7 +524,7 @@ func sell(slot: int) -> void:
 	if bridge.sell(slot):
 		if audio:
 			audio.ui("buy")
-		hud.toast("Sold %s for %d gold" % [shop_items[slot][0], int(shop_items[slot][2]) / 2])
+		hud.toast("Sold %s for %d gold" % [shop_items[slot][0], SimBridge.sell_value(slot)])
 	else:
 		if audio:
 			audio.ui("error")

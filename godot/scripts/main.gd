@@ -98,6 +98,7 @@ func _exit_tree() -> void:
 	Fx._quads.clear()
 	Fx._ramp_tex = null
 	Cursors._tex.clear()
+	Portrait.heads.clear()
 	Ui._boxes.clear()
 	UnitView._ring_tex = null
 	UnitView._sel_tex = null

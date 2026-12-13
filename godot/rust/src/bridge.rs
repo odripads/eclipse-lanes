@@ -229,6 +229,15 @@ impl SimBridge {
         f as f32
     }
 
+    /// Attack speed as a multiple of the unit's base rate (haste raises it).
+    fn attack_speed(e: &sim::Ex) -> f32 {
+        if e.haste > 0. {
+            1. + e.haste_as.max(0.)
+        } else {
+            1.
+        }
+    }
+
     fn write_unit(g: &Game, i: usize, out: &mut Vec<f32>) {
         let u: &Unit = &g.units[i];
         let e = &g.inner.ex[i];
@@ -594,6 +603,11 @@ impl SimBridge {
     fn buyback(&mut self) -> bool {
         self.game_mut().buyback()
     }
+    /// Gold back for selling one `shop()[slot]`.
+    #[func]
+    fn sell_value(slot: i64) -> i64 {
+        Game::sell_value(slot.clamp(0, SHOP.len() as i64 - 1) as usize) as i64
+    }
     /// What `shop()[slot]` costs the player now (held components count).
     #[func]
     fn price(&self, slot: i64) -> i64 {
@@ -660,6 +674,7 @@ impl SimBridge {
         d.set("deaths", u.deaths as i64);
         d.set("cs", u.cs as i64);
         d.set("denies", e.denies as i64);
+        d.set("assists", e.assists as i64);
         d.set("respawn", u.respawn);
         d.set("damage", u.damage);
         d.set("range", u.range);
@@ -694,6 +709,21 @@ impl SimBridge {
         }
         d.set("can_shop", g.can_shop(i));
         d.set("dealt", g.inner.dealt[i]);
+        // item and buff stats for the console
+        let it = Game::item_stats(&u.items);
+        let cdr = it.cooldown.min(0.4);
+        d.set("ap", it.power);
+        d.set("cdr", cdr);
+        d.set(
+            "lifesteal",
+            it.lifesteal + if e.frenzy > 0. { e.lifesteal } else { 0. },
+        );
+        d.set("attack_speed", Self::attack_speed(e));
+        d.set("armor", if e.armor_t > 0. { e.armor } else { 0. });
+        // cooldown totals as the sim set them (cooldown x (1 - CDR)), for the sweeps
+        let h = g.hero_of(i).unwrap_or(0).min(SPELLS.len() - 1);
+        let totals: Vec<f32> = (0..4).map(|s| SPELLS[h][s].3 * (1. - cdr)).collect();
+        d.set("cd_total", &PackedFloat32Array::from(totals));
         // status timers (seconds left) for the console chips and the channel bar
         let mut st = VarDictionary::new();
         st.set("stun", e.stun.max(e.knock_t));
@@ -722,6 +752,72 @@ impl SimBridge {
         st.set("cast_slot", cast_slot);
         d.set("status", &st);
         d
+    }
+
+    /// What the inspect panel shows about any unit `i` (hero, creep, summon or
+    /// structure): kind and hero codes as in `units()`, team, level, health, mana,
+    /// attack damage, range, move speed, attack speed, armour, respawn, tower tier, the
+    /// owner of a summon, and the same status timers as `hero_state()["status"]`.
+    #[func]
+    fn unit_info(&self, i: i64) -> VarDictionary {
+        let g = self.game();
+        let mut d = VarDictionary::new();
+        let Some(u) = g.units.get(i.max(0) as usize) else {
+            return d;
+        };
+        let i = i.max(0) as usize;
+        let e = &g.inner.ex[i];
+        let (k, h) = kind_code(u.kind);
+        d.set("id", u.id as i64);
+        d.set("kind", k as i64);
+        d.set("hero", h as i64);
+        d.set("team", u.team as i64);
+        d.set("level", u.level as i64);
+        d.set("hp", u.hp);
+        d.set("max_hp", u.max_hp);
+        d.set("mana", u.mana);
+        d.set("max_mana", u.max_mana);
+        d.set("damage", g.attack_damage(i));
+        d.set("range", u.range);
+        d.set("speed", g.speed(i));
+        d.set("attack_speed", Self::attack_speed(e));
+        d.set("armor", if e.armor_t > 0. { e.armor } else { 0. });
+        d.set("respawn", u.respawn);
+        d.set("tier", e.wp as i64);
+        d.set("lane", e.lane as i64);
+        d.set("owner", e.owner.map_or(-1, |o| o as i64));
+        d.set("invulnerable", u.hp > 0. && g.invulnerable(i));
+        let mut st = VarDictionary::new();
+        st.set("stun", e.stun.max(e.knock_t));
+        st.set("silence", e.silence);
+        st.set("root", if e.rage > 0. { 0. } else { e.root });
+        st.set("slow", if e.rage > 0. { 0. } else { e.slow });
+        st.set("slow_pct", e.slow_pct);
+        st.set("dot", e.dot);
+        st.set("mark", e.mark);
+        st.set("shield", if e.shield_t > 0. { e.shield } else { 0. });
+        st.set("haste", e.haste);
+        st.set("invis", e.invis);
+        st.set("rage", e.rage);
+        st.set("channel", e.channel);
+        d.set("status", &st);
+        d
+    }
+
+    /// Spell wind-ups of the ten heroes, 3 floats each: slot (-1 when not casting),
+    /// seconds into the cast point, and the cast point's length. Read once a frame to
+    /// sync cast animations (cue 17 marks a wind-up starting, cue 3 the spell going off).
+    #[func]
+    fn cast_phases(&self) -> PackedFloat32Array {
+        let g = self.game();
+        let mut out = Vec::with_capacity(30);
+        for i in 0..10 {
+            match g.cast_phase(i) {
+                Some((s, t, p)) => out.extend_from_slice(&[s as f32, t, p]),
+                None => out.extend_from_slice(&[-1., 0., 0.]),
+            }
+        }
+        PackedFloat32Array::from(out)
     }
 
     /// Kill feed: [[time, text], ...] oldest first.

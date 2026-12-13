@@ -424,6 +424,9 @@ pub const CREEP_AGGRO_RANGE: f32 = 500.;
 pub const CREEP_AGGRO_TIME: f32 = 2.3;
 /// Hero kills closer together than this chain into a multi-kill.
 pub const MULTI_KILL_WINDOW: f32 = 18.;
+/// Enemy heroes who hurt or debuffed a hero this many seconds before it died, other
+/// than the killer, are credited an assist.
+pub const ASSIST_WINDOW: f32 = 15.;
 /// "Tower under attack" is announced at most this often per team.
 pub const TOWER_ALARM_PERIOD: f32 = 15.;
 /// A ranged attack still releases if the target is at most this far beyond attack range.
@@ -557,6 +560,8 @@ pub struct Ex {
     pub owner: Option<usize>,
     pub expire: f32,
     pub dmg_by: [f32; 10],
+    /// Last time each hero damaged or debuffed this unit (assist credit).
+    pub assist_by: [f32; 10],
     /// Last time this hero started a basic attack on an enemy hero.
     pub hero_aggro: f32,
     pub retreat: bool,
@@ -579,6 +584,8 @@ pub struct Ex {
     pub last_kill: f32,
     /// Heroes: allied creeps and towers denied.
     pub denies: usize,
+    /// Heroes: enemy hero deaths this hero helped with (see `ASSIST_WINDOW`).
+    pub assists: usize,
     /// Heroes: sim time from which buyback is available again.
     pub buyback_at: f32,
     /// Bots: items of the opening shop plan bought so far.
@@ -2063,6 +2070,7 @@ impl Game {
             // ---- Thorne
             (6, 0) => {
                 let t = rv([1.2, 1.6, 2., 2.4]);
+                self.assist_tag(i, tgt);
                 self.root(tgt, t);
                 self.add_dot(i, tgt, rv([30., 42., 54., 66.]) + 0.2 * ap, t, 8);
                 self.fx(pos, tp, 40., team, 0.5, 8);
@@ -2134,6 +2142,7 @@ impl Game {
             (8, 0) => self.launch(i, slot, rank, tp, target, 1000., 19),
             (8, 1) => {
                 let t = rv([1.5, 2., 2.5, 3.]);
+                self.assist_tag(i, tgt);
                 self.silence(tgt, t);
                 self.slow(tgt, t, 0.5);
                 self.fx(tp, tp, 40., team, 0.6, 9);
@@ -2256,6 +2265,13 @@ impl Game {
         let u = &mut self.units[j];
         if u.hp > 0. {
             u.hp = (u.hp + amount.max(0.)).min(u.max_hp);
+        }
+    }
+
+    /// Hero `src` debuffed enemy `tgt` without damaging it: counts toward an assist.
+    fn assist_tag(&mut self, src: usize, tgt: usize) {
+        if src < 10 && tgt < self.units.len() && self.units[src].team != self.units[tgt].team {
+            self.inner.ex[tgt].assist_by[src] = self.time;
         }
     }
 
@@ -2773,6 +2789,7 @@ impl Game {
         if let Some(h) = hero.filter(|_| enemy) {
             self.inner.dealt[h] += dealt;
             self.inner.ex[tgt].dmg_by[h] = now;
+            self.inner.ex[tgt].assist_by[h] = now;
         }
         if self.units[tgt].hp <= 0. {
             self.units[tgt].hp = 0.;
@@ -2984,8 +3001,15 @@ impl Game {
                 self.bounty(j, 80);
             }
         }
+        for j in 0..10 {
+            let t = self.inner.ex[v].assist_by[j];
+            if Some(j) != credit && self.units[j].team == et && t > 0. && now - t < ASSIST_WINDOW {
+                self.inner.ex[j].assists += 1;
+            }
+        }
         self.share_xp(et, vp, 1200., 140. + 45. * lvl as f32);
         self.inner.ex[v].dmg_by = [0.; 10];
+        self.inner.ex[v].assist_by = [0.; 10];
     }
 
     fn move_to(&mut self, i: usize, p: Vec2, dt: f32) {
@@ -4789,6 +4813,32 @@ mod tests {
         g.damage(5, bot, 1e6, true);
         g.bot_dead(bot);
         assert!(!g.alive(bot));
+    }
+
+    #[test]
+    fn assists_credit_recent_damage_and_debuffs_but_not_the_killer() {
+        let mut g = quiet(0);
+        g.time = 100.;
+        // Dawn: 1 hits the victim, 3 only debuffs it, 2 hit it too long ago; 0 kills
+        assert!((0..5).all(|j| g.units[j].team == 0) && g.units[5].team == 1);
+        g.damage(2, 5, 1., true);
+        g.time += ASSIST_WINDOW + 1.;
+        g.damage(1, 5, 1., true);
+        g.assist_tag(3, 5);
+        g.time += 2.;
+        g.damage(0, 5, 1e5, true);
+        let a = |g: &Game, j: usize| g.inner.ex[j].assists;
+        assert_eq!(g.units[0].kills, 1);
+        assert_eq!((a(&g, 0), a(&g, 1), a(&g, 3), a(&g, 2)), (0, 1, 1, 0));
+        // credit is cleared with the death: the next kill needs fresh help
+        g.time += 60.;
+        g.units[5].hp = g.units[5].max_hp;
+        g.damage(0, 5, 1e5, true);
+        assert_eq!((a(&g, 1), a(&g, 3)), (1, 1));
+        // allies of the victim never earn assists on it
+        g.damage(6, 7, 1., true);
+        g.damage(0, 7, 1e5, true);
+        assert_eq!(a(&g, 6), 0);
     }
 
     #[test]
