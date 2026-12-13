@@ -39,7 +39,10 @@ const OTHER_SFX := ["tower_shot", "sword_hit_a", "sword_hit_b", "claw_hit_a", "c
 	"vo_streak5", "vo_streak6", "vo_streak7", "vo_streak8", "vo_streak9", "vo_streak_broken",
 	"vo_tower_lost", "vo_tower_won", "vo_tower_attack", "vo_victory", "vo_defeat", "vo_battle",
 	"vo_core_ours", "vo_core_theirs",
-	"music_battle", "forest_ambience"]
+	"music_battle", "forest_ambience",
+	# the item economy's own clips (silent until a build ships them): the shop opening,
+	# critical strikes, bashes, misses and a big bounty; ITEM_SFX holds the actives'
+	"ui_shop_open", "crit", "stun_bash", "miss", "bounty"]
 const SCENES := {
 	"silent": [],
 	"menu": [["music_menu", 0.42]],
@@ -61,6 +64,9 @@ var _bus_pan := {}
 var _announcer: AudioStreamPlayer
 var _flips := {}             # a/b variant families -> which one played last
 var _rates := {}             # "clip@rate" -> [clip, rate]
+## Per item with a use (SimBridge.active_items() order): [its clip, the clip played while
+## that one is missing] (SimBridge.item_sound).
+var _item_sfx: Array = []
 ## The sim's streak-broken cue, if this build has one (-1 otherwise).
 var _cue_streak_broken: int = Defs.Cue.get("STREAK_BROKEN", -1)
 
@@ -105,9 +111,18 @@ func _split(name: String) -> Array:
 		_rates[name] = r
 	return r
 
+## The clips of the items with a use, looked up once.
+func _item_clips() -> Array:
+	if _item_sfx.is_empty():
+		for k in SimBridge.active_items():
+			_item_sfx.append(Array(SimBridge.item_sound(k)))
+	return _item_sfx
+
 ## Load every clip a match can play now (behind the loading card), not on first use.
 func preload_all() -> void:
 	var names: Array = OTHER_SFX.duplicate()
+	for pair in _item_clips():
+		names.append_array(pair)
 	for row in SPELL_SFX:
 		names.append_array(row)
 	names.append_array(LANDING_SFX.values())
@@ -150,6 +165,14 @@ func ui(name: String) -> void:
 	elif name == "error":
 		v = 0.3
 	play(name, v, 0.05)
+
+## `name`, or `fallback` while this build has no `name` clip.
+func ui_or(name: String, fallback: String) -> void:
+	ui(name if _stream(name) != null else fallback)
+
+## `name` if this build has it, else `fallback` (clip names, "@rate" allowed).
+func _or(name: String, fallback: String) -> String:
+	return name if _stream(_split(name)[0]) != null else fallback
 
 ## Queue an announcer line. Muted, it is dropped (not saved up for the unmute).
 func announce(line: String) -> void:
@@ -286,7 +309,8 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 						play("creep_death_a" if _flip("creep_death") else "creep_death_b", 0.14 * v, 0.15, pan)
 			Defs.Cue.BOUNTY:
 				if a == 0:
-					play("coins", 0.45, 0.05)
+					# a hero or courier kill pays far more than a creep: its own chime
+					play(_or("bounty", "coins") if x >= 100 else "coins", 0.45, 0.05)
 			Defs.Cue.DENY:
 				play("deny", 0.4 * v * (1.0 if a == 0 else 0.5), 0.1, pan)
 			Defs.Cue.LEVEL_UP:
@@ -306,9 +330,19 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 					play("alarm", 0.35, 5.0)
 					announce("vo_tower_attack")
 			Defs.Cue.ITEM_USE:
-				# Clearwater Charm, Wayglass Shard, Hearthward Lantern
-				var item_sfx: String = ["heal", "blink", "shield"][clampi(x, 0, 2)]
-				play(item_sfx, 0.5 * v * (1.2 if a == 0 else 1.0), 0.05, pan)
+				var clips := _item_clips()
+				if x >= 0 and x < clips.size():
+					var pair: Array = clips[x]
+					play(_or(pair[0], pair[1]), 0.5 * v * (1.2 if a == 0 else 1.0), 0.05, pan)
+			Defs.Cue.MISS:
+				play("miss", 0.4 * v * (1.2 if a == 0 or x == 0 else 1.0), 0.08, pan)
+			Defs.Cue.CRIT:
+				play("crit", 0.5 * v * (1.2 if a == 0 or x == 0 else 1.0), 0.06, pan)
+			Defs.Cue.BASH:
+				play(_or("stun_bash", "boulder@1.3"), 0.5 * v * (1.2 if a == 0 or x == 0 else 1.0), 0.06, pan)
+			Defs.Cue.DELIVERED:
+				if a == 0:
+					play("buy", 0.4, 0.2)
 			Defs.Cue.SHRINE_RISE:
 				# public news, heard wherever the camera is
 				play("quake", 0.3, 1.0)
