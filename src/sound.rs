@@ -1,7 +1,7 @@
 //! Audio: recorded effects and announcer lines (generated with ElevenLabs, see assets/sfx/README.md),
 //! driven by the simulation's cue stream.
 use eclipse_lanes::contract::{Game, Kind};
-use eclipse_lanes::sim::Cue;
+use eclipse_lanes::sim::{Cue, Heard};
 use macroquad::audio::{load_sound_from_bytes, play_sound, stop_sound, PlaySoundParams, Sound};
 use macroquad::prelude::*;
 use std::cell::RefCell;
@@ -338,6 +338,12 @@ impl Audio {
         };
         let kind = |i: usize| g.units.get(i).map(|u| u.kind);
         for c in fresh {
+            // fog of war: only what our team saw happen; an enemy hero falling in
+            // the fog is announced without a sound from where it fell
+            let heard = c.heard_by(my_team);
+            if heard == Heard::Hidden {
+                continue;
+            }
             let v = near(c.pos);
             match c.cue {
                 Cue::AttackStart { .. } => {}
@@ -390,7 +396,9 @@ impl Audio {
                 }
                 Cue::Death { unit, killer } => match kind(unit) {
                     Some(Kind::Hero(_)) => {
-                        self.play("hero_death", 0.6 * v.max(0.35), 0.1);
+                        if heard == Heard::Seen {
+                            self.play("hero_death", 0.6 * v.max(0.35), 0.1);
+                        }
                         if unit == me {
                             self.announce("vo_you_fell");
                         } else if killer == me {
@@ -413,6 +421,17 @@ impl Audio {
                 Cue::Deny { src, .. } => {
                     let mine = if src == me { 1. } else { 0.5 };
                     self.play("deny", 0.4 * v * mine, 0.1)
+                }
+                // Clearwater Charm, Wayglass Shard, Hearthward Lantern
+                Cue::ItemUse { src, slot } => {
+                    let mine = if src == me { 1.2 } else { 1. };
+                    let name = ["heal", "blink", "shield"][slot.min(2)];
+                    self.play(name, 0.5 * v * mine, 0.05)
+                }
+                // the Gloamwell: public news, heard wherever the camera is
+                Cue::ShrineRise { .. } => self.play("quake", 0.3, 1.),
+                Cue::ShrineClaim { team } => {
+                    self.play(if team == my_team { "heal" } else { "hex" }, 0.5, 1.)
                 }
                 Cue::LevelUp { unit } if unit == me => self.play("level_up", 0.5, 0.2),
                 Cue::FirstBlood { .. } => self.announce("vo_first_blood"),

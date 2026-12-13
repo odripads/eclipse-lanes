@@ -1,5 +1,7 @@
 use macroquad::prelude::*;
 pub const SIZE: f32 = 4800.;
+/// Entries in `sim::SHOP` (the length of `Unit::items`).
+pub const ITEM_KINDS: usize = 15;
 pub const BASES: [Vec2; 2] = [vec2(320., 4480.), vec2(4480., 320.)];
 /// How far behind its core, toward its corner, each team's fountain stands: clear
 /// of the core's plinth, on a terrace of its own (`terrain.rs`).
@@ -65,8 +67,8 @@ pub struct Unit {
     pub cs: usize,
     pub respawn: f32,
     pub cd: [f32; 4],
-    /// Copies held of each `sim::SHOP` item (base items, then upgrades).
-    pub items: [usize; 12],
+    /// Copies held of each `sim::SHOP` item (base items, upgrades, then active items).
+    pub items: [usize; ITEM_KINDS],
     // simulation may use parallel private state in Game.inner
 }
 /// A short-lived visual. `kind` picks the look:
@@ -85,10 +87,10 @@ pub struct Unit {
 /// | 12 | summon appears at `to` |
 /// | 13 | cone blast from `from` toward `to` (`radius` = length, 60° wide) |
 /// | 14 | smoke puff: a hero vanishes or reappears at `to` |
-/// | 15 | death-mark detonation on a unit at `to` |
+/// | 15 | Nightbound strike on a unit at `to` |
 /// | 16 | telegraph: a delayed strike lands at `to` (`radius`) when the effect ends |
 /// | 17 | poison splash at `to` |
-/// | 18 | earth / stone shockwave at `to` (`radius`) |
+/// | 18 | earth / stone shockwave at `to` (`radius`); as a zone, Stoneweight ground |
 /// | 19 | soul streak `from`→`to` (drain bolt, wraith strike) |
 /// | 20 | frost / chill burst at `to` (`radius`) |
 /// | 21 | dash or leap trail `from`→`to` |
@@ -108,6 +110,10 @@ pub struct Fx {
     pub life: f32,
     pub duration: f32,
     pub kind: usize,
+    /// Whether each team saw it go off (its own team always does; the other only
+    /// when either end was in its sight at that moment). Clients draw an effect
+    /// only for a team that saw it.
+    pub seen: [bool; 2],
 }
 pub struct Game {
     pub units: Vec<Unit>,

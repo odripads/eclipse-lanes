@@ -51,7 +51,7 @@ var _creep_order := PackedInt32Array()
 var _follow_shown := false
 
 ## Disable and mark tags, most important first; drawn in a pill on the frame's top edge.
-const TAGS := ["STUNNED", "SILENCED", "ROOTED", "MARKED", "HIDDEN"]
+const TAGS := ["STUNNED", "SILENCED", "ROOTED", "BOUND", "HIDDEN"]
 const TAG_H := 12.0
 const CHAN_H := 5.0
 

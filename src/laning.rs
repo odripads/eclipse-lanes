@@ -40,8 +40,8 @@ enum Ai {
     Vanish,
     /// Summon a guardian.
     Summon,
-    /// Mark a hero within range.
-    Mark(f32),
+    /// Bind a wounded hero within range (it would get away otherwise).
+    Bind(f32),
     /// Channel on an area within range (.0) of radius (.1).
     Channel(f32, f32),
     /// Strike an area of radius (.1) anywhere within (.0).
@@ -57,7 +57,7 @@ const BOT_USE: [[Ai; 4]; 10] = [
     [Around(270.), Guard, Leap(450.), Around(380.)],
     [Area(800., 150.), Heal(500.), Dash(500.), Area(900., 320.)],
     [Disable(700.), Guard, Around(300.), Area(800., 400.)],
-    [Jump(700.), Vanish, Buff(400.), Mark(600.)],
+    [Jump(700.), Vanish, Buff(400.), Bind(600.)],
     [Area(900., 220.), Area(700., 250.), Dash(400.), Around(450.)],
     [Disable(650.), Heal(450.), Summon, Around(600.)],
     [Spin(250.), Buff(400.), Leap(550.), Buff(500.)],
@@ -374,6 +374,7 @@ impl Game {
         if self.inner.ex[i].channel > 0. || self.inner.ex[i].casting.is_some() {
             return;
         }
+        self.ai_items(i);
         self.ai_support(i);
         // retreat when low, or earlier when nearby enemy heroes could burst us
         if hpf < if early { 0.35 } else { 0.28 }
@@ -447,6 +448,7 @@ impl Game {
                 let sp = self.units[s].pos;
                 sp + (f - sp).normalize_or_zero() * 300.
             }
+            Some(Task::Shrine) => self.shrine_target(),
             None => self.lane_anchor(i, lane),
         };
         let ganking = matches!(task, Some(Task::Gank(_)));
@@ -504,6 +506,7 @@ impl Game {
         if let Some((t, key)) = prey {
             // never trade our life for it: they must not out-burst us first
             if danger < hp * (0.8 + 0.5 * (key - 1.).max(0.)) {
+                self.ai_blink_at(i, t, key);
                 self.ai_spells(i, t);
                 if self.inner.ex[i].casting.is_none() && self.inner.ex[i].channel <= 0. {
                     self.inner.ex[i].order = Order::Attack(t, self.units[t].id);
@@ -536,6 +539,26 @@ impl Game {
                 return;
             }
             self.inner.ex[i].task = None;
+        }
+        // To the Gloamwell: walk into its ring and hold it, fighting whoever comes.
+        // While laning it is worth no death: outnumbered there, or facing burst
+        // near our health, a bot gives it up and goes back to its lane.
+        if task == Some(Task::Shrine) {
+            let sp = anchor;
+            if early
+                && (danger > 0.7 * hp
+                    || self.heroes_near(team, sp, 900.) > self.allies_near(team, sp, 900.))
+            {
+                self.inner.ex[i].task = None;
+                self.inner.ex[i].order = Order::Move(self.route(i, self.lane_anchor(i, lane)));
+                return;
+            }
+            self.inner.ex[i].order = if pos.distance(sp) > 0.5 * SHRINE_RADIUS {
+                Order::Move(self.route(i, sp))
+            } else {
+                Order::AttackMove(sp)
+            };
+            return;
         }
         let farm = self.farm_order(i, early);
         let urgent = farm.is_some_and(|(_, now)| now);
@@ -679,12 +702,14 @@ impl Game {
                 Some((Task::Defend(s), until)) | Some((Task::Push(s), until)) => {
                     now < until && self.alive(j) && self.alive(s)
                 }
+                Some((Task::Shrine, until)) => now < until && self.alive(j) && self.shrine_live(),
                 None => true,
             };
             if !keep {
                 self.inner.ex[j].task = None;
             }
         }
+        self.plan_shrine(team);
         if self.laning() {
             return;
         }
@@ -855,6 +880,168 @@ impl Game {
             for j in helpers {
                 self.inner.ex[j].task = Some((Task::Gank(t), now + 25.));
             }
+        }
+    }
+
+    // ------------------------------------------------------------ the Gloamwell
+
+    /// The Gloamwell stands now, or rises within a few seconds.
+    pub fn shrine_live(&self) -> bool {
+        let sh = &self.inner.shrine;
+        sh.active || sh.next - self.time < 12.
+    }
+
+    /// Where the Gloamwell stands, or where it rises next.
+    pub fn shrine_target(&self) -> Vec2 {
+        let sh = &self.inner.shrine;
+        if sh.active {
+            sh.pos()
+        } else {
+            SHRINE_SPOTS[sh.risen % 2]
+        }
+    }
+
+    /// Send bots to the Gloamwell from a few seconds before it rises until it is
+    /// claimed: while laning the one healthy bot nearest it (if close) and only
+    /// while no enemy hero is seen there; later two, and one more for each enemy
+    /// hero seen there (up to four).
+    fn plan_shrine(&mut self, team: usize) {
+        if !self.shrine_live() {
+            return;
+        }
+        let now = self.time;
+        let spot = self.shrine_target();
+        let laning = self.laning();
+        let seen = self.heroes_near(team, spot, 900.);
+        let want = if laning {
+            usize::from(seen == 0)
+        } else {
+            (2 + seen).min(4)
+        };
+        let have = (0..10)
+            .filter(|&j| {
+                self.units[j].team == team
+                    && matches!(self.inner.ex[j].task, Some((Task::Shrine, _)))
+            })
+            .count();
+        if have >= want {
+            return;
+        }
+        let reach = if laning { 2000. } else { 3600. };
+        let mut cands: Vec<usize> = (0..10)
+            .filter(|&j| {
+                self.units[j].team == team
+                    && self.free_bot(j)
+                    && self.inner.ex[j].task.is_none()
+                    && self.units[j].hp > 0.6 * self.units[j].max_hp
+                    && self.units[j].pos.distance(spot) < reach
+            })
+            .collect();
+        cands.sort_by(|&a, &b| {
+            self.units[a].pos.distance(spot).total_cmp(&self.units[b].pos.distance(spot))
+        });
+        for j in cands.into_iter().take(want - have) {
+            self.inner.ex[j].task = Some((Task::Shrine, now + 40.));
+        }
+    }
+
+    // ------------------------------------------------------------ active items
+
+    /// Active items in a fight: the Clearwater Charm breaks a root, silence or
+    /// heavy slow with enemy heroes near (or a poison while running home); the
+    /// Hearthward Lantern goes up when enemy heroes are near and we or an ally
+    /// beside us are hurt. (The Wayglass Shard: `ai_escape` and `ai_blink_at`.)
+    fn ai_items(&mut self, i: usize) {
+        let team = self.units[i].team;
+        let pos = self.units[i].pos;
+        let foes = self.heroes_near(team, pos, 900.);
+        let e = &self.inner.ex[i];
+        let caught = e.root > 0.6 || e.silence > 0.8 || (e.slow > 1. && e.slow_pct >= 0.3);
+        let poisoned = e.dot > 1.5 && e.retreat;
+        if self.item_ready(i, 0) && ((foes > 0 && caught) || poisoned) {
+            self.use_item_by(i, 0, pos);
+        }
+        if self.item_ready(i, 2) && foes > 0 {
+            let (r, ..) = HEARTHWARD_SHIELD;
+            let hurt = (0..10)
+                .filter(|&j| {
+                    self.units[j].team == team
+                        && self.alive(j)
+                        && self.units[j].pos.distance(pos) <= r
+                        && self.units[j].hp < 0.6 * self.units[j].max_hp
+                })
+                .count();
+            let allies = self.allies_near(team, pos, r);
+            if hurt >= 2 || (hurt >= 1 && allies >= 2 && foes >= 2) || self.units[i].hp < 0.35 * self.units[i].max_hp {
+                self.use_item_by(i, 2, pos);
+            }
+        }
+    }
+
+    /// Step onto prey `t` with the Wayglass Shard when it stands just past our
+    /// reach and the kill is sure (`key`: the kill margin less a distance term),
+    /// never into an enemy tower.
+    fn ai_blink_at(&mut self, i: usize, t: usize, key: f32) {
+        if !self.item_ready(i, 1) || key < 1.3 {
+            return;
+        }
+        let team = self.units[i].team;
+        let pos = self.units[i].pos;
+        let tp = self.units[t].pos;
+        let d = pos.distance(tp);
+        let reach = self.units[i].range + 150.;
+        if d <= reach || d > WAYGLASS_RANGE + reach || self.under_enemy_tower(team, tp).is_some() {
+            return;
+        }
+        let land = tp + (pos - tp).normalize_or_zero() * (self.units[i].range * 0.5).min(120.);
+        self.use_item_by(i, 1, land);
+    }
+
+    /// The active item hero `i` should carry against this enemy lineup, if any.
+    /// Against three disablers, or a fed one, everyone wants the Charm. Otherwise
+    /// supports carry the Lantern and divers the Shard; the rest take the Lantern
+    /// when enemy spells dominate the damage our heroes take (or the team is well
+    /// behind), and when they keep getting caught the Charm (two disablers) or
+    /// the Shard.
+    pub(crate) fn bot_active_pick(&self, i: usize) -> Option<usize> {
+        let team = self.units[i].team;
+        let et = 1 - team;
+        let h = self.hero_kind(i)?;
+        if ACTIVE_ITEMS.iter().any(|&k| self.units[i].items[k] > 0) {
+            return None;
+        }
+        let enemies: Vec<usize> = (0..10).filter(|&j| self.units[j].team == et).collect();
+        let disabler = |j: usize| {
+            let eh = self.hero_kind(j).unwrap_or(0);
+            DISABLES.iter().any(|&(dh, _)| dh == eh)
+        };
+        let fed = |j: usize| self.units[j].kills >= self.units[j].deaths + 4;
+        let disablers = enemies.iter().filter(|&&j| disabler(j)).count();
+        let fed_disabler = enemies.iter().any(|&j| disabler(j) && fed(j));
+        let [spell, attack] = {
+            let d = self.inner.hero_dmg_taken[team];
+            [d[1], d[0]]
+        };
+        // spells always lead hero-on-hero damage (about 0.73 of it in a typical
+        // match); casters dominate when they deal well over that
+        let casters = spell + attack > 12000. && spell > 0.78 * (spell + attack);
+        let behind = self.score[et] >= self.score[team] + 5;
+        let me = &self.units[i];
+        let caught = me.deaths >= me.kills + 3;
+        let support = matches!(h, 2 | 6);
+        let diver = matches!(h, 3 | 4 | 7);
+        if fed_disabler || disablers >= 3 {
+            Some(CLEARWATER)
+        } else if support {
+            Some(HEARTHWARD)
+        } else if diver {
+            Some(WAYGLASS)
+        } else if casters || behind {
+            Some(HEARTHWARD)
+        } else if caught {
+            Some(if disablers >= 2 { CLEARWATER } else { WAYGLASS })
+        } else {
+            None
         }
     }
 
@@ -1127,7 +1314,7 @@ impl Game {
                 // close in unseen on a weakened hero; otherwise keep it to escape
                 Vanish => (hpf > 0.5 && tf < 0.45 && d > 400. && d < 900.).then_some(pos),
                 Summon => (d < 900.).then_some(tp),
-                Mark(r) => (d < r && tf > 0.25).then_some(tp),
+                Bind(r) => (d < r && tf < 0.75).then_some(tp),
                 Channel(r, _) => (d < r
                     && (clustered >= 2 || tf < 0.5)
                     && hpf > 0.45
@@ -1151,6 +1338,12 @@ impl Game {
         let home = |len: f32| pos + (f - pos).normalize_or_zero() * len;
         let cp = self.units[chaser].pos;
         let d = pos.distance(cp);
+        // a chaser on our heels: step away along the way home
+        if d < 450. && self.item_ready(i, 1) {
+            let step = self.route(i, f);
+            let dir = (step - pos).normalize_or((f - pos).normalize_or_zero());
+            self.use_item_by(i, 1, pos + dir * WAYGLASS_RANGE);
+        }
         for slot in 0..4 {
             if !self.ready(i, slot) {
                 continue;
@@ -1416,10 +1609,22 @@ impl Game {
         let h = self.hero_kind(i).unwrap() % PLAN.len();
         let step = self.inner.ex[i].shop_step;
         if step < PLAN[h].len() {
+            // from the fifth opening item on, this lineup's active item comes first
+            if step >= 4 {
+                if let Some(k) = self.bot_active_pick(i) {
+                    if self.buy_by(i, k) {
+                        return true;
+                    }
+                }
+            }
             let k = PLAN[h][step];
             if self.buy_by(i, k) {
                 self.inner.ex[i].shop_step += 1;
                 return true;
+            }
+            // no slot left for the rest of the opening: go on to the upgrades
+            if self.held(i) >= MAX_ITEMS {
+                self.inner.ex[i].shop_step = PLAN[h].len();
             }
             return false;
         }
@@ -1429,6 +1634,23 @@ impl Game {
             0
         };
         let gold = self.units[i].gold.saturating_sub(reserve);
+        // situational: one active item against this enemy lineup, ahead of the
+        // next upgrade (selling a spare item for the slot if need be)
+        if let Some(k) = self.bot_active_pick(i) {
+            let cost = SHOP[k].2;
+            if cost <= gold {
+                if self.held(i) < MAX_ITEMS {
+                    return self.buy_by(i, k);
+                }
+                let (_, spare) = self.next_upgrade(i);
+                if let Some(&w) = spare.iter().min_by_key(|&&w| SHOP[w].2) {
+                    return self.sell_by(i, w) && self.buy_by(i, k);
+                }
+            }
+            if self.time < 900. {
+                return false;
+            }
+        }
         let (target, spare) = self.next_upgrade(i);
         let Some(k) = target else {
             return false;
@@ -1488,7 +1710,9 @@ impl Game {
                 }
             }
         }
+        // an active item is never spare: it was bought for this lineup
         let spare = (0..SHOP.len())
+            .filter(|&k| active_slot(k).is_none())
             .flat_map(|k| std::iter::repeat(k).take(free[k]))
             .collect();
         (target, spare)
@@ -1640,6 +1864,8 @@ mod laning_tests {
         let (mut g, _) = bots(11, 70.);
         g.inner.autopilot = false;
         g.time = 700.;
+        // the Gloamwell stays down, so only the towers drive the plan
+        g.inner.shrine.next = f32::INFINITY;
         let tower = tower_index(0, 0, 0);
         let tp = g.units[tower].pos;
         for i in 0..10 {

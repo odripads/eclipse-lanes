@@ -39,6 +39,12 @@ extends SceneTree
 ##   overlay (round 3) with the real HUD drawn, a click inside the death recap or the
 ##           scoreboard never reaches a shop row under it (no gold spent); the recap moves
 ##           clear of the shop panels while the shop is open
+##   fog     the critic's round-3 match (hero 8, seed 7, bots): no enemy level-up, deny,
+##           creep or summon death or spell effect the player's team couldn't see reaches
+##           the client; an enemy hero falling in the fog arrives as news only
+##   items   the active items' shop rows (shop 12-14) sit in the Armory clear of the console
+##           and buy one copy each; Z/X/C use them with cooldowns in hero_state(); the
+##           Gloamwell rises on schedule with public cues and the shrine() state the HUD reads
 
 var fails := 0
 
@@ -75,6 +81,8 @@ func _run() -> void:
 	await _audio()
 	await _overlay_priority()
 	_freeze()
+	_fog()
+	_items()
 	print("PROBE done: %d failed" % fails)
 	quit(1 if fails > 0 else 0)
 
@@ -1057,6 +1065,9 @@ func _overlay_priority() -> void:
 		if float(b.bridge.hero_state(0)["hp"]) <= 0.0:
 			break
 		b.bridge.tick()
+	# the death costs gold: top it back up so every item stays affordable
+	if int(b.bridge.hero_state(0)["gold"]) < top:
+		b.bridge.test_gold(top + 100)
 	b.cur = b.bridge.units()
 	b.stats = b.bridge.hero_state(0)
 	b.spells = SimBridge.spells(8)
@@ -1096,7 +1107,7 @@ func _overlay_priority() -> void:
 		if name != "recap" and (name.begins_with("shop") or name == "upgrade_panel" or name == "buyback_btn") \
 				and recap.intersects(hud.rects[k]):
 			clash.append(name)
-	_check("overlay", dead and b.shop_open and rows.size() == 12 and recap.size.x > 0.0 and clash.is_empty(),
+	_check("overlay", dead and b.shop_open and rows.size() == SimBridge.shop().size() and recap.size.x > 0.0 and clash.is_empty(),
 		"dead (respawn %.0f s, gold %d, every item affordable) with the shop open: the drawn recap %s overlaps %s" % [
 			float(st["respawn"]), int(st["gold"]), recap, clash if not clash.is_empty() else "no shop row, panel or the buyback button"])
 	var spent := 0
@@ -1365,3 +1376,150 @@ func _audio() -> void:
 	sfx._announcer.stop()
 	await process_frame
 	sfx.free()
+
+func _fog() -> void:
+	# The critic's measurement: every cue and spawned effect the client receives, checked
+	# against the player's team's sight at the tick it arrives.
+	var g := SimBridge.new()
+	g.new_match(8, false, 7)
+	g.set_autopilot(true)
+	var n := SimBridge.vision_size()
+	var cell := SimBridge.vision_cell()
+	var counts := {"level": 0, "deny": 0, "death": 0, "hero": 0, "effect": 0}
+	var leaks := {"level": 0, "deny": 0, "death": 0, "hero": 0, "effect": 0}
+	var t0 := Time.get_ticks_msec()
+	while g.winner() < 0 and g.time() < 1500.0:
+		g.tick()
+		var c := g.take_cues()
+		var s := g.take_spawned()
+		if c.is_empty() and s.is_empty():
+			continue
+		var grid := g.vision_grid()
+		var u := g.units()
+		var sees := func(p: Vector2) -> bool:
+			return grid[clampi(int(p.y / cell), 0, n - 1) * n + clampi(int(p.x / cell), 0, n - 1)] != 0
+		for b in range(0, c.size(), Defs.C_STRIDE):
+			var t := int(c[b])
+			var a := int(c[b + 4])
+			if t not in [Defs.Cue.LEVEL_UP, Defs.Cue.DENY, Defs.Cue.DEATH]:
+				continue
+			if int(u[a * Defs.U_STRIDE + Defs.U_TEAM]) != 1:
+				continue
+			var p := Vector2(c[b + 2], c[b + 3])
+			var key := ""
+			if t == Defs.Cue.LEVEL_UP:
+				key = "level"
+			elif t == Defs.Cue.DENY:
+				key = "deny"
+			elif a < 10:
+				key = "hero"
+			elif a >= 24:
+				key = "death"
+			if key == "":
+				continue
+			counts[key] += 1
+			var fogged: bool = not sees.call(p) or (key == "level" and int(u[a * Defs.U_STRIDE + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0)
+			# a hero's death in the fog may arrive only as news (no position to show)
+			if fogged and not (key == "hero" and c[b + Defs.C_NEWS] == 1.0):
+				leaks[key] += 1
+		for b in range(0, s.size(), Defs.E_STRIDE):
+			if int(s[b + 1]) != 1:
+				continue
+			counts["effect"] += 1
+			if not sees.call(Vector2(s[b + 2], s[b + 3])) and not sees.call(Vector2(s[b + 4], s[b + 5])):
+				leaks["effect"] += 1
+	var ok := true
+	for k in leaks:
+		ok = ok and leaks[k] == 0
+	_check("fog", ok and counts["level"] > 0 and counts["effect"] > 0,
+		"%.0f s of hero 8 seed 7 in %d ms: enemy cues and effects the client got %s, of them out of sight %s" % [
+			g.time(), Time.get_ticks_msec() - t0, counts, leaks])
+
+# ------------------------------------------------------------------ items and the Gloamwell
+
+func _items() -> void:
+	var act := SimBridge.active_items()
+	_check("items", act == PackedInt32Array([12, 13, 14]) and SimBridge.shop().size() == 15,
+		"active items are shop 12-14 of %d: %s" % [SimBridge.shop().size(), act])
+	# layout: the active rows lie inside the Armory, apart, and above the console
+	var vp := Vector2(1920, 1080)
+	var lay := Hud.shop_rects(vp)
+	var panel: Rect2 = lay["shop_panel"]
+	var console := Hud.console_rect(vp)
+	var ok := true
+	var last := Rect2()
+	for k in act:
+		var r: Rect2 = lay.get("shop_row%d" % k, Rect2())
+		ok = ok and panel.encloses(r) and r.size.y > 20.0 and not r.intersects(console)
+		ok = ok and not r.intersects(lay["shop_row%d" % (SimBridge.base_items() - 1)])
+		if last.size.y > 0.0:
+			ok = ok and not r.intersects(last)
+		last = r
+	# ...and the panel stops above the gold bag (a click there closes the shop)
+	var bag := Rect2(console.position.x + console.size.x - 222 - 2, console.position.y + 16 - 56, 212, 40)
+	_check("items", ok and not panel.intersects(console) and not panel.intersects(bag),
+		"active rows inside the Armory %s, apart, clear of the console %s and the gold bag %s" % [panel, console, bag])
+	# buy the Clearwater Charm with a right click on its row, once
+	var b := Battle.new()
+	b.set_process(false)
+	b.set_process_unhandled_input(false)
+	b.bridge.new_match(8, false, 7)
+	b.bridge.fast_forward(30 * 420)
+	b.shop_items = SimBridge.shop()
+	b.stats = b.bridge.hero_state(0)
+	b.cur = b.bridge.units()
+	var hud := Hud.new()
+	hud.set_process(false)
+	hud.battle = b
+	hud.root = Control.new()
+	hud.root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hud.add_child(hud.root)
+	b.hud = hud
+	b.add_child(hud)
+	root.add_child(b)
+	b.set_process(false)
+	b.toggle_shop()
+	hud.rects = lay
+	var st := func() -> Dictionary: return b.bridge.hero_state(0)
+	var g0 := int(st.call()["gold"])
+	var charm := act[0]
+	_click(hud, (lay["shop_row%d" % charm] as Rect2).get_center(), MOUSE_BUTTON_RIGHT)
+	var g1 := int(st.call()["gold"])
+	_click(hud, (lay["shop_row%d" % charm] as Rect2).get_center(), MOUSE_BUTTON_RIGHT)
+	var held := (st.call()["items"] as PackedInt32Array)[charm]
+	_check("items", g1 == g0 - int(b.shop_items[charm][2]) and int(st.call()["gold"]) == g1 and held == 1,
+		"right click on the Clearwater Charm buys one copy: gold %d -> %d -> %d, held %d" % [g0, g1, int(st.call()["gold"]), held])
+	# Z: use it; its cooldown shows in hero_state() and a second press is refused
+	b.stats = st.call()
+	b.use_item(0, Vector2.ZERO)
+	var cd := st.call()["item_cd"] as PackedFloat32Array
+	var total := st.call()["item_cd_total"] as PackedFloat32Array
+	var ready := st.call()["item_ready"] as PackedInt32Array
+	var used := false
+	var cues := b.bridge.take_cues()
+	for k in cues.size() / Defs.C_STRIDE:
+		var i := k * Defs.C_STRIDE
+		used = used or (int(cues[i]) == Defs.Cue.ITEM_USE and int(cues[i + 4]) == 0 and int(cues[i + 5]) == 0)
+	_check("items", used and absf(cd[0] - total[0]) < 0.01 and ready[0] == 0 and not b.bridge.use_item(0, 0.0, 0.0),
+		"Z uses the Charm: ITEM_USE cue %s, cooldown %.1f of %.1f, ready %d, second use refused" % [used, cd[0], total[0], ready[0]])
+	b.queue_free()
+	# the Gloamwell: dormant, then risen at 2:00 with a public SHRINE_RISE cue
+	var g := SimBridge.new()
+	g.new_match(8, false, 7)
+	g.fast_forward(30 * 110)
+	var before := g.shrine()
+	var rose := -1
+	var after := {}
+	var at := 0.0
+	for t in 30 * 15:
+		g.tick()
+		var c := g.take_cues()
+		for k in c.size() / Defs.C_STRIDE:
+			if int(c[k * Defs.C_STRIDE]) == Defs.Cue.SHRINE_RISE and rose < 0:
+				rose = int(c[k * Defs.C_STRIDE + 5])
+				after = g.shrine()
+				at = g.time()
+	_check("items", not bool(before["active"]) and float(before["next"]) > 0.0 and rose == 0
+			and bool(after.get("active", false)) and int(after["spot"]) == 0 and absf(at - 120.0) < 0.1,
+		"the Gloamwell rises at %.1f s with a public cue (spot %d): before active %s next %.1f s, then active %s at (%.0f, %.0f)" % [
+			at, rose, before["active"], before["next"], after.get("active", false), after.get("x", 0.0), after.get("y", 0.0)])

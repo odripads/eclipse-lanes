@@ -3,7 +3,7 @@
 use eclipse_lanes::contract::{Game, Kind, Unit, HEROES, SIZE};
 use eclipse_lanes::kit::{self, Aim, Measure};
 use eclipse_lanes::nav;
-use eclipse_lanes::sim::{self, Cue, Order, ROLES, SHOP, SPELLS};
+use eclipse_lanes::sim::{self, Cue, Heard, Order, ROLES, SHOP, SPELLS};
 use eclipse_lanes::vision;
 use glam::{vec2, Vec2};
 use godot::prelude::*;
@@ -56,6 +56,9 @@ fn cue_code(c: &Cue) -> (f32, f32, f32) {
         Cue::SpellImpact { src, slot } => (16., src as f32, slot as f32),
         Cue::CastStart { src, slot } => (17., src as f32, slot as f32),
         Cue::StreakBroken { victim, n } => (18., victim as f32, n as f32),
+        Cue::ItemUse { src, slot } => (19., src as f32, slot as f32),
+        Cue::ShrineRise { spot } => (20., -1., spot as f32),
+        Cue::ShrineClaim { team } => (21., -1., team as f32),
     }
 }
 
@@ -118,13 +121,17 @@ impl SimBridge {
                 Cue::SpellImpact { src, slot } => casts.push((c.pos, src, slot, false)),
                 _ => {}
             }
-            if Self::fogged_cue(g, c) {
-                continue;
-            }
+            // fog of war: the player's team (Dawn) gets only what it saw happen;
+            // an enemy hero falling in the fog is still public news (flag 1)
+            let news = match c.heard_by(0) {
+                Heard::Seen => 0.,
+                Heard::Announced => 1.,
+                Heard::Hidden => continue,
+            };
             let (t, a, b) = cue_code(&c.cue);
             let id = g.units.get(a.max(0.) as usize).map_or(-1., |u| u.id as f32);
             self.cues
-                .extend_from_slice(&[t, c.time, c.pos.x, c.pos.y, a, b, id, 0.]);
+                .extend_from_slice(&[t, c.time, c.pos.x, c.pos.y, a, b, id, news]);
         }
         self.seen = g.inner.cue_seq;
         let hero_of = |s: usize| match g.units[s].kind {
@@ -140,7 +147,7 @@ impl SimBridge {
                 continue;
             }
             // an enemy spell going off in the fog stays unseen
-            if e.team != 0 && !Self::seen(g, e.from) && !Self::seen(g, e.to) {
+            if !e.seen[0] {
                 continue;
             }
             let mut hero = -1.;
@@ -194,26 +201,6 @@ impl SimBridge {
                 src,
             ]);
         }
-    }
-
-    /// The player's team (Dawn, 0) sees `p`.
-    fn seen(g: &Game, p: Vec2) -> bool {
-        g.inner.sight.sees(0, p)
-    }
-
-    /// An enemy's attack or spell cue at a point the player's team can't see: it
-    /// would give away a hidden unit, so the client never hears it.
-    fn fogged_cue(g: &Game, c: &sim::CueAt) -> bool {
-        let src = match c.cue {
-            Cue::AttackStart { src }
-            | Cue::AttackRelease { src, .. }
-            | Cue::AttackHit { src, .. }
-            | Cue::CastStart { src, .. }
-            | Cue::Cast { src, .. }
-            | Cue::SpellImpact { src, .. } => src,
-            _ => return false,
-        };
-        g.units.get(src).is_some_and(|u| u.team != 0) && !Self::seen(g, c.pos)
     }
 
     fn unit_flags(g: &Game, i: usize) -> f32 {
@@ -466,7 +453,7 @@ impl SimBridge {
         let g = self.game();
         let mut out = Vec::with_capacity(g.inner.projectiles.len() * PROJ_STRIDE);
         for p in g.inner.projectiles.iter() {
-            if p.team != 0 && !Self::seen(g, p.pos) {
+            if !g.shows_projectile(0, p) {
                 continue;
             }
             let (k, h) = kind_code(p.kind);
@@ -493,7 +480,7 @@ impl SimBridge {
         let g = self.game();
         let mut out = vec![];
         for e in &g.effects {
-            if e.kind == 0 && e.radius <= 0. {
+            if (e.kind == 0 && e.radius <= 0.) || !e.seen[0] {
                 continue;
             }
             out.extend_from_slice(&[
@@ -521,7 +508,7 @@ impl SimBridge {
         let g = self.game();
         let mut out = Vec::with_capacity(g.inner.missiles.len() * MISSILE_STRIDE);
         for m in g.inner.missiles.iter() {
-            if m.team != 0 && !Self::seen(g, m.pos) {
+            if !g.shows_missile(0, m) {
                 continue;
             }
             let to = match m.tgt {
@@ -552,7 +539,7 @@ impl SimBridge {
         let g = self.game();
         let mut out = Vec::with_capacity(g.inner.zones.len() * ZONE_STRIDE);
         for z in g.inner.zones.iter() {
-            if z.team != 0 && !Self::seen(g, z.pos) && !Self::seen(g, z.to) {
+            if !g.shows_zone(0, z) {
                 continue;
             }
             let hero = match g.units.get(z.src).map(|u| u.kind) {
@@ -583,7 +570,7 @@ impl SimBridge {
         let g = self.game();
         let mut out = Vec::with_capacity(g.inner.dots.len() * DOT_STRIDE);
         for d in &g.inner.dots {
-            if g.units.get(d.tgt).is_some_and(|u| u.id == d.tgt_id) {
+            if g.shows_dot(0, d) {
                 out.extend_from_slice(&[d.tgt as f32, d.kind as f32, d.left, d.src as f32]);
             }
         }
@@ -636,7 +623,10 @@ impl SimBridge {
         PackedFloat32Array::from(std::mem::take(&mut self.spawned))
     }
 
-    /// Cues since the last call: type, time, x, y, a, b, id of unit a, 0.
+    /// Cues since the last call: type, time, x, y, a, b, id of unit a, news. Only what
+    /// the player's team saw happen arrives (fog of war, `CueAt::heard_by`); `news` is 1
+    /// for an enemy hero's death in the fog, which the client announces but must not
+    /// show or play at its position, else 0.
     #[func]
     fn take_cues(&mut self) -> PackedFloat32Array {
         PackedFloat32Array::from(std::mem::take(&mut self.cues))
@@ -712,12 +702,64 @@ impl SimBridge {
         self.harvest(Some(first));
         ok
     }
+    /// Z / X / C: use active item `slot` (0 Clearwater Charm, 1 Wayglass Shard,
+    /// 2 Hearthward Lantern) aimed at (x, y). Like `cast`, the cue and the effects it
+    /// spawns are collected at once.
+    #[func]
+    fn use_item(&mut self, slot: i64, x: f32, y: f32) -> bool {
+        let p = Self::pt(x, y);
+        let first = self.game().effects.len();
+        let ok = self.game_mut().use_item(slot.clamp(0, 2) as usize, p);
+        self.harvest(Some(first));
+        ok
+    }
+    /// `shop()` index of active item `slot` (Z, X, C order).
+    #[func]
+    fn active_items() -> PackedInt32Array {
+        PackedInt32Array::from(&sim::ACTIVE_ITEMS.map(|k| k as i32))
+    }
+    /// The Gloamwell, as Dawn may know it: whether it stands (`active`), where it
+    /// stands or rises next (`x`, `y`, `spot`), seconds to the next rising (`next`,
+    /// 0 while it stands), its ring (`radius`), Dawn's claim so far and the time a
+    /// claim takes (`claim`, `claim_time`), the enemy's claim only while Dawn sees
+    /// the ring (`enemy_claim`, else -1), and each team's Favor seconds (`favor`).
+    #[func]
+    fn shrine(&self) -> VarDictionary {
+        let g = self.game();
+        let sh = &g.inner.shrine;
+        let p = g.shrine_target();
+        let mut d = VarDictionary::new();
+        d.set("active", sh.active);
+        d.set("x", p.x);
+        d.set("y", p.y);
+        let spot = if sh.active { sh.spot } else { sh.risen % 2 };
+        let next = if sh.active {
+            0.
+        } else {
+            (sh.next - g.time).max(0.)
+        };
+        d.set("spot", spot as i64);
+        d.set("next", next);
+        d.set("radius", sim::SHRINE_RADIUS);
+        d.set("claim", sh.claim[0]);
+        d.set("claim_time", sim::SHRINE_CLAIM);
+        let enemy_claim = if sh.active && g.sees(0, p) {
+            sh.claim[1]
+        } else {
+            -1.
+        };
+        d.set("enemy_claim", enemy_claim);
+        d.set("favor", &PackedFloat32Array::from(&sh.favor));
+        d.set("favor_time", sim::FAVOR_TIME);
+        d
+    }
     #[func]
     fn learn(&mut self, slot: i64) -> bool {
         self.game_mut().learn(slot.clamp(0, 3) as usize)
     }
     /// Buy `shop()[slot]`: base items 0..5, upgrades 6..11 (an upgrade combines
-    /// held components and buys the missing ones as part of its price).
+    /// held components and buys the missing ones as part of its price), active
+    /// items 12..14 (one copy each).
     #[func]
     fn buy(&mut self, slot: i64) -> bool {
         self.game_mut()
@@ -834,6 +876,14 @@ impl SimBridge {
         d.set("can_learn", &PackedInt32Array::from(learn));
         let items: Vec<i32> = u.items.iter().map(|&n| n as i32).collect();
         d.set("items", &PackedInt32Array::from(items));
+        // active items (Z, X, C): seconds of cooldown left, full cooldown, usable now
+        let icd: Vec<f32> = (0..3).map(|s| g.item_cooldown(i, s)).collect();
+        d.set("item_cd", &PackedFloat32Array::from(icd));
+        let icd_total = PackedFloat32Array::from(&sim::ITEM_COOLDOWN);
+        d.set("item_cd_total", &icd_total);
+        let ready: Vec<i32> = (0..3).map(|s| g.item_ready(i, s) as i32).collect();
+        d.set("item_ready", &PackedInt32Array::from(ready));
+        d.set("favor", g.inner.shrine.favor[u.team]);
         d.set("buyback_cost", g.buyback_cost(i) as i64);
         d.set("buyback_cd", g.buyback_cooldown(i));
         d.set("can_buyback", g.can_buyback(i));
@@ -1028,8 +1078,8 @@ impl SimBridge {
         }
         a
     }
-    /// [[name, description, cost] x12]: six base items, then six upgrades
-    /// (an upgrade's cost is its full price, components included).
+    /// [[name, description, cost] x15]: six base items, six upgrades (an upgrade's
+    /// cost is its full price, components included), then the three active items.
     #[func]
     fn shop() -> VarArray {
         let mut a = VarArray::new();

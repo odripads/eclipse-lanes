@@ -303,9 +303,9 @@ pub const ABILITIES: [[Ability; 4]; 10] = [
             800.,
             400.,
             &[
-                sc("Damage", Hit, [260., 370., 480., 480.], 1.2, 0.),
-                st("Stun", Stun, Seconds, [1.5, 1.75, 2., 2.]),
-                st("Delay", Delay, Seconds, [0.6; 4]),
+                sc("Pin damage", Hit, [260., 370., 480., 480.], 1.2, 0.),
+                st("Pin stun", Stun, Seconds, [1.5, 1.75, 2., 2.]),
+                st("Heavy ground", ZoneTime, Seconds, [3.; 4]),
             ],
         ),
     ],
@@ -336,8 +336,9 @@ pub const ABILITIES: [[Ability; 4]; 10] = [
             600.,
             40.,
             &[
-                sc("Damage", MarkBase, [400., 560., 720., 720.], 1.0, 0.),
-                st("Delay", Mark, Seconds, [3.; 4]),
+                sc("Damage", Hit, [150., 225., 300., 300.], 0.6, 0.6),
+                sc("Step strike", MarkBase, [110., 160., 210., 210.], 0.4, 0.6),
+                st("Bind", Mark, Seconds, [4.; 4]),
             ],
         ),
     ],
@@ -552,7 +553,7 @@ mod tests {
                     }
                     _ => assert_eq!(sim::cast_range(h, s), None, "{what}: has no cast range"),
                 }
-                let moves = a.aim == Aim::Dash || (h, s) == (4, 0);
+                let moves = a.aim == Aim::Dash || matches!((h, s), (4, 0) | (4, 3));
                 assert_eq!(moves, sim::is_mobility(h, s), "{what}: moves the caster");
                 assert_eq!(a.reach != [0.; 4], a.aim == Aim::Dash, "{what}: dash reach");
             }

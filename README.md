@@ -17,8 +17,8 @@ Break both towers in one lane to expose the enemy core. Gold diamonds mark prote
 | 1 | Veyra · marksman | Piercing Arrow | Gale Step | Vault | Sky Barrage (channel) |
 | 2 | Mordren · vanguard | Crescent Cleave | Bulwark | Charge | Earthsplitter |
 | 3 | Aethra · arcanist | Frost Lance | Mending Light | Blink | Starfall |
-| 4 | Grothak · initiator | Boulder Toss | Granite Skin | Tremor | Avalanche |
-| 5 | Sable · assassin | Shadow Step | Smoke Veil (invisibility) | Venom Edge | Death Mark |
+| 4 | Grothak · initiator | Boulder Toss | Granite Skin | Tremor | Stoneweight |
+| 5 | Sable · assassin | Shadow Step | Smoke Veil (invisibility) | Venom Edge | Nightbound |
 | 6 | Pyra · nuker | Fireball | Ignite | Flame Dash | Inferno |
 | 7 | Thorne · warden | Entangle | Wild Growth | Grove Sentinel (summon) | Wrath of the Grove |
 | 8 | Grimjaw · berserker | Whirlwind | Battle Fervor | Leap | Red Tempest |

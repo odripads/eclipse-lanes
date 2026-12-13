@@ -17,8 +17,8 @@ const SPELL_SFX := [
 	["bow_shot", "dash@1.2", "dash", "arrow_rain"],
 	["sword_hit_b", "shield", "dash", "quake"],
 	["frost", "heal", "blink", "magic_cast@0.8"],
-	["dash@0.8", "shield", "quake", "roar@0.75"],
-	["shadow_strike", "blink", "poison", "hex"],
+	["dash@0.8", "shield", "quake", "quake@0.8"],
+	["shadow_strike", "blink", "poison", "blink@0.8"],
 	["fire_mote", "inferno@1.4", "dash", "inferno"],
 	["roots", "heal", "roots@0.7", "whirlwind@0.75"],
 	["whirlwind", "roar", "quake@1.2", "roar@0.8"],
@@ -273,7 +273,9 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 			Defs.Cue.DEATH:
 				match kind_of.call(a):
 					Defs.K_HERO:
-						play("hero_death", 0.6 * maxf(v, 0.35), 0.1, pan)
+						# news (fell in the fog): the announcer only, no sound from there
+						if c[b + Defs.C_NEWS] == 0.0:
+							play("hero_death", 0.6 * maxf(v, 0.35), 0.1, pan)
 						if a == 0:
 							announce("vo_you_fell")
 						elif x == 0:
@@ -303,6 +305,15 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 				if a == my_team:
 					play("alarm", 0.35, 5.0)
 					announce("vo_tower_attack")
+			Defs.Cue.ITEM_USE:
+				# Clearwater Charm, Wayglass Shard, Hearthward Lantern
+				var item_sfx: String = ["heal", "blink", "shield"][clampi(x, 0, 2)]
+				play(item_sfx, 0.5 * v * (1.2 if a == 0 else 1.0), 0.05, pan)
+			Defs.Cue.SHRINE_RISE:
+				# public news, heard wherever the camera is
+				play("quake", 0.3, 1.0)
+			Defs.Cue.SHRINE_CLAIM:
+				play("heal" if x == my_team else "hex", 0.5, 1.0)
 			Defs.Cue.VICTORY:
 				set_scene("silent")
 				_voice.clear()

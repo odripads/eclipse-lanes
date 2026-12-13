@@ -78,11 +78,14 @@ const F_KNOCK := 1048576
 const P_STRIDE := 10
 # --- effects (FX_STRIDE): kind, team, fx, fy, tx, ty, radius, life, duration, hero, slot, src
 const E_STRIDE := 12
-# --- cues (CUE_STRIDE): type, time, x, y, a, b, id(a), 0
+# --- cues (CUE_STRIDE): type, time, x, y, a, b, id(a), news
+#     Only cues the player's team saw happen arrive (fog of war). news = 1 marks an
+#     enemy hero's death in the fog: announce it, but show and play nothing at x, y.
 const C_STRIDE := 8
+const C_NEWS := 7
 enum Cue { ATTACK_START, ATTACK_RELEASE, ATTACK_HIT, CAST, DEATH, BOUNTY, DENY, LEVEL_UP,
 	FIRST_BLOOD, MULTI_KILL, STREAK, TOWER_FALL, TOWER_UNDER_ATTACK, VICTORY, LEARN, RESPAWN,
-	SPELL_IMPACT, CAST_START, STREAK_BROKEN }
+	SPELL_IMPACT, CAST_START, STREAK_BROKEN, ITEM_USE, SHRINE_RISE, SHRINE_CLAIM }
 # --- travelling spells (MISSILE_STRIDE): x, y, to x, to y, team, kind, hero, slot, speed, src
 const M_STRIDE := 10
 # --- lasting areas (ZONE_STRIDE): x, y, to x, to y, radius, team, kind, left, src, follow,

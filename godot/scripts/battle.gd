@@ -9,6 +9,12 @@ signal leave(restart: bool)
 const TICK := Defs.TICK
 const SLOT_KEYS := [KEY_Q, KEY_W, KEY_E, KEY_R]
 const SHOP_KEYS := [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6]
+## Active items, in SimBridge.active_items() order: Clearwater Charm, Wayglass Shard,
+## Hearthward Lantern.
+const ITEM_KEYS := [KEY_Z, KEY_X, KEY_C]
+## The Gloamwell's colour, and how many seconds before a rising its spot is marked.
+const SHRINE_COL := Color8(150, 236, 214)
+const SHRINE_WARN := 12.0
 ## Kill-streak banners for 3..9+ kills, the announcer's words.
 const STREAK_NAMES := ["Bloodlust", "Relentless", "Untamed", "Merciless", "Ascendant", "Mythic", "Total Eclipse"]
 
@@ -43,6 +49,10 @@ var abilities: Array = []
 ## While a spell is armed: SimBridge.aim_plan at the cursor, as drawn (see aim_at).
 var aim_plan := {}
 var shop_items: Array = []
+## SimBridge.shrine() this frame (the HUD's minimap and Favor chip read it).
+var shrine := {}
+var _shrine_mark: Node3D
+var _shrine_mat: StandardMaterial3D
 var last_lock := -1
 ## The unit a left click selected for the inspect panel (-1: none) and its sim id, so the
 ## selection drops when that unit dies and a new spawn takes its index.
@@ -65,6 +75,9 @@ var _was_alive := true
 var loading := false
 signal loaded
 var _wave_seen := 0
+## The player's team's sight grid, read at most once per sim time (see `_sees`).
+var _vision := PackedByteArray()
+var _vision_t := -1.0
 ## Attack sync check: |clip time - authored release time| at each release cue (seconds).
 var sync_err_sum := 0.0
 var sync_err_n := 0
@@ -94,6 +107,9 @@ func start(w: World, a: Sfx, h: int, practice: bool, seed := -1) -> void:
 	cur = bridge.units()
 	prev = cur
 	stats = bridge.hero_state(0)
+	shrine = bridge.shrine()
+	_shrine_mark = _make_shrine_mark()
+	add_child(_shrine_mark)
 	rig.jump(_follow_target(), false)
 	rig.follow = true
 	overlay = Overlay.new()
@@ -150,6 +166,9 @@ func _load() -> void:
 		if ap and ap.get_animation_list().size() > 0:
 			ap.play(ap.get_animation_list()[0])
 	var made := fx.warm_up(at)
+	# the Gloamwell's marker, in view once so its material compiles behind the card
+	_shrine_mark.visible = true
+	_shrine_mark.global_position = world.at(at.x, at.y)
 	var heads := _start_heads()
 	shop_open = true
 	scoreboard = true
@@ -251,6 +270,7 @@ func _frame(dt: float) -> void:
 		Perf.add_since("sim", ts)
 	var alpha := clampf(acc / TICK, 0.0, 1.0)
 	stats = bridge.hero_state(0)
+	_update_shrine()
 	var tc := Perf.start()
 	_handle_cues(bridge.take_cues())
 	_handle_spawned(bridge.take_spawned())
@@ -404,6 +424,11 @@ func _unhandled_input(e: InputEvent) -> void:
 			learn(slot)
 		else:
 			begin_aim(slot)
+		get_viewport().set_input_as_handled()
+		return
+	var item_slot := ITEM_KEYS.find(k.physical_keycode)
+	if item_slot >= 0:
+		use_item(item_slot, get_viewport().get_mouse_position())
 		get_viewport().set_input_as_handled()
 		return
 	var buy_slot := SHOP_KEYS.find(k.physical_keycode)
@@ -601,6 +626,26 @@ func aim_at(slot: int, screen: Vector2) -> Dictionary:
 	var at := cast_point(screen)
 	return bridge.aim_plan(slot, at.x, at.y)
 
+## Z / X / C: use active item `slot` toward the ground under screen point `screen` (the
+## Wayglass Shard steps that way; the others go off where the hero stands). A refusal
+## says why: not held, recharging, or held by a stun or a root.
+func use_item(slot: int, screen: Vector2) -> void:
+	var target := rig.sim_at(screen) if rig else (me_pos() if cur.size() > Defs.U_Y else Vector2.ZERO)
+	if bridge.use_item(slot, target.x, target.y):
+		return
+	if audio:
+		audio.ui("error")
+	var k: int = SimBridge.active_items()[slot]
+	var item_name := String(shop_items[k][0]) if k < shop_items.size() else "That item"
+	var counts: PackedInt32Array = stats.get("items", PackedInt32Array())
+	var cd: PackedFloat32Array = stats.get("item_cd", PackedFloat32Array())
+	if k >= counts.size() or counts[k] == 0:
+		hud.toast("No %s    •    Buy it in the Armory (B)" % item_name)
+	elif slot < cd.size() and cd[slot] > 0.0:
+		hud.toast("%s is recharging    •    %d s" % [item_name, ceili(cd[slot])])
+	elif me_alive():
+		hud.toast("%s can't be used while stunned%s" % [item_name, " or rooted" if slot == 1 else ""])
+
 func cast(slot: int, screen: Vector2) -> void:
 	aim_slot = -1
 	aim_plan = {}
@@ -747,11 +792,14 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 				if a == 0:
 					overlay.popup("+%d" % x, world.at(pos.x, pos.y, 2.6), Defs.GOLD)
 			Defs.Cue.DENY:
-				var dt_team := int(cur[a * Defs.U_STRIDE + Defs.U_TEAM]) if a * Defs.U_STRIDE < cur.size() else 0
-				overlay.popup("!", world.at(pos.x, pos.y, 2.4), Defs.TEAM[dt_team].lightened(0.2), 1.4)
+				# the bridge drops denies the player's team didn't see; keep the marker
+				# off cells in the fog all the same (fog of war)
+				var dt_team := _team_of(a)
+				if dt_team == me_team or _sees(pos):
+					overlay.popup("!", world.at(pos.x, pos.y, 2.4), Defs.TEAM[dt_team].lightened(0.2), 1.4)
 			Defs.Cue.LEVEL_UP:
 				var v := units.view(a)
-				if v:
+				if v and not _hidden(a):
 					fx.level_up(v)
 				if a == 0:
 					hud.toast("Level %d reached" % int(stats["level"]))
@@ -771,7 +819,8 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 				if a == me_team:
 					hud.alert("Your tower is under attack", pos)
 			Defs.Cue.DEATH:
-				if a < 10:
+				# news: an enemy hero fell in the fog (kill feed only, no shake)
+				if a < 10 and c[b + Defs.C_NEWS] == 0.0:
 					rig.shake(0.15 if a != 0 else 0.3)
 					if a == 0:
 						hud.on_player_death(bridge.recent_hits())
@@ -787,6 +836,11 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 				# a travelling or delayed ability landed: the big ones shake the camera
 				if x == 3:
 					rig.shake(0.35)
+			Defs.Cue.SHRINE_RISE:
+				hud.alert("The Gloamwell rises in the %s river" % ("north" if x % 2 == 0 else "south"), pos)
+			Defs.Cue.SHRINE_CLAIM:
+				var claimed := clampi(x, 0, 1)
+				hud.banner("Gloamwell Claimed", "%s carries its Favor" % Defs.TEAM_NAME[claimed], claimed)
 	if audio:
 		var ta := Perf.start()
 		audio.react(c, cur)
@@ -798,6 +852,70 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 	# after the tower's own banner and announcer line
 	for team in fell:
 		_core_check(team)
+
+## The Gloamwell in the world: a glowing ring on the ground the size of its claim
+## circle and a pale pillar of light while it stands, a faint ring in the seconds
+## before it rises. The ring takes on the colour of the side whose claim is building.
+func _make_shrine_mark() -> Node3D:
+	var mark := Node3D.new()
+	mark.name = "Gloamwell"
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.albedo_color = SHRINE_COL
+	_shrine_mat = mat
+	var r := float(shrine.get("radius", 260.0)) * Defs.S
+	var ring := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = r - 0.18
+	tm.outer_radius = r + 0.18
+	tm.rings = 48
+	tm.ring_segments = 6
+	ring.mesh = tm
+	ring.material_override = mat
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ring.position.y = 0.6
+	mark.add_child(ring)
+	var pillar := MeshInstance3D.new()
+	pillar.name = "Pillar"
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.35
+	cm.bottom_radius = 0.7
+	cm.height = 6.0
+	cm.cap_top = false
+	cm.cap_bottom = false
+	cm.radial_segments = 16
+	pillar.mesh = cm
+	pillar.material_override = mat
+	pillar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pillar.position.y = 3.0
+	mark.add_child(pillar)
+	mark.visible = false
+	return mark
+
+func _update_shrine() -> void:
+	shrine = bridge.shrine()
+	if _shrine_mark == null:
+		return
+	var active: bool = shrine["active"]
+	_shrine_mark.visible = active or float(shrine["next"]) < SHRINE_WARN
+	if not _shrine_mark.visible:
+		return
+	_shrine_mark.global_position = world.at(shrine["x"], shrine["y"])
+	(_shrine_mark.get_node("Pillar") as Node3D).visible = active
+	var need := maxf(float(shrine["claim_time"]), 0.1)
+	var mine := clampf(float(shrine["claim"]) / need, 0.0, 1.0)
+	var theirs := clampf(float(shrine["enemy_claim"]) / need, 0.0, 1.0)
+	var col := SHRINE_COL
+	if mine > theirs:
+		col = col.lerp(Defs.TEAM[0], mine)
+	elif theirs > 0.0:
+		col = col.lerp(Defs.TEAM[1], theirs)
+	var pulse := 0.75 + 0.25 * sin(Time.get_ticks_msec() * 0.004)
+	col.a = (0.8 if active else 0.3) * pulse
+	_shrine_mat.albedo_color = col
 
 func _hit(src: int, tgt: int, pos: Vector2) -> void:
 	var tv := units.view(tgt)
@@ -857,6 +975,22 @@ func _core_check(team: int) -> void:
 	hud.banner("Core Exposed", sub, 1 - team)
 	if audio:
 		audio.announce("vo_core_ours" if mine else "vo_core_theirs")
+
+## Fog of war for presentation: the player's team sees sim point `p` now.
+func _sees(p: Vector2) -> bool:
+	var n := bridge.vision_size()
+	var cell := bridge.vision_cell()
+	if _vision_t != bridge.time() or _vision.is_empty():
+		_vision = bridge.vision_grid()
+		_vision_t = bridge.time()
+	var i := clampi(int(p.x / cell), 0, n - 1)
+	var j := clampi(int(p.y / cell), 0, n - 1)
+	return _vision[j * n + i] != 0
+
+## Unit `i` is hidden from the player (an enemy in the fog or invisible).
+func _hidden(i: int) -> bool:
+	var b := i * Defs.U_STRIDE
+	return b < cur.size() and int(cur[b + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0
 
 func _hero_name(i: int) -> String:
 	if i < 0 or i >= 10:

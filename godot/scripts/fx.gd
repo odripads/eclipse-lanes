@@ -472,7 +472,7 @@ func warm_up(at: Vector2) -> Array:
 		m.visible = true
 		m.global_position = world.at(at.x, at.y, 1.6)
 		made.append(m)
-	for kind in [10, 11, 19, 20, 22, 23]:
+	for kind in [10, 11, 18, 19, 20, 22, 23]:
 		var z := PackedFloat32Array([at.x, at.y, to.x, to.y, 220.0, 0, kind, 2.0, -1, -1, 0, 6])
 		made.append(_make_zone(z, 0))
 	var h := 2.2
@@ -777,6 +777,9 @@ func hit_spark(at: Vector3, melee: bool, color := Color(-1, 0, 0)) -> void:
 	burst("hit_melee" if melee else "hit", at, color, 14 if melee else 10)
 
 func level_up(v: UnitView) -> void:
+	# a hidden unit's view is not drawn: its level-up must not show either (fog of war)
+	if not v.is_visible_in_tree():
+		return
 	burst("level", v.global_position + Vector3(0, 0.2, 0))
 	var pillar := MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
@@ -1090,12 +1093,12 @@ func _spell_kind(kind: int, team: int, a: Vector3, b: Vector3, r: float, duratio
 			for k in 2:
 				burst("dust", b + Vector3(0, 0.4 + k * 0.6, 0), Color(Defs.SMOKE_C, 0.9), 30, 0.7)
 			burst("level", b + Vector3(0, 0.3, 0), Defs.SILENCE_C.darkened(0.2), 16)
-		15:  # death mark detonation
-			_ring(b, 2.4, Defs.BLOOD_C, 0.5, "blast")
-			_ring(b, 3.0, Color(1.0, 0.6, 0.5), 0.6)
-			burst("hit_melee", b + up, Defs.BLOOD_C, 48, 0.6)
-			_flash(b + up * 1.5, Defs.BLOOD_C, 7.0, 8.0, 0.45)
-			_shake(0.3)
+		15:  # Nightbound strike: Sable binds a hero, or steps behind it and cuts
+			_ring(b, 1.6, Defs.BLOOD_C, 0.4, "blast")
+			_ring(b, 2.0, Color(1.0, 0.6, 0.5), 0.45)
+			burst("hit_melee", b + up, Defs.BLOOD_C, 32, 0.5)
+			_flash(b + up * 1.5, Defs.BLOOD_C, 5.0, 6.0, 0.3)
+			_shake(0.12)
 		16:  # telegraph: a strike lands at b when the effect ends (duration = delay)
 			_ring(b, r, Color(1.0, 0.45, 0.2, 0.85), duration, "area", false)
 			var shrink := decal("ring", Vector2(r * 2.0, r * 2.0), Color(1.0, 0.8, 0.4))
@@ -1135,10 +1138,10 @@ func _spell_kind(kind: int, team: int, a: Vector3, b: Vector3, r: float, duratio
 		_:
 			burst("hit", b + up, col, 20)
 
-## Something falling from the sky onto b over `life` seconds (Avalanche rocks, a shell).
+## Something falling from the sky onto b over `life` seconds (a boulder, a shell).
 func _falling(b: Vector3, life: float, hero: int, slot: int) -> void:
 	# mesh and material are built once and shared (rebuilding the boulder on every
-	# Avalanche cast cost ~3 ms); nothing mutates them
+	# cast cost ~3 ms); nothing mutates them
 	var m := MeshInstance3D.new()
 	if hero == 3:
 		m.mesh = _shared("falling_boulder_mesh", func() -> Resource: return Flora.boulder(3))
@@ -1249,6 +1252,13 @@ func _make_zone(z: PackedFloat32Array, b: int) -> Node3D:
 			root.add_child(decal("ring", area, Color(0.6, 1.0, 0.55, 0.9)))
 			var p := _zone_particles(Color(0.6, 1.0, 0.5), 30, 1.4, 0.3, Vector3(r * 0.7, 0.1, r * 0.7), 1.2)
 			root.add_child(p)
+		18:  # Stoneweight: cracked, heavy ground with grit sinking into it
+			root.add_child(decal("cracks", area, Color(0.42, 0.3, 0.2, 0.95)))
+			root.add_child(decal("ring", area, Color(Defs.STONE_C.lightened(0.2), 0.9)))
+			var grit := _zone_particles(Color(Defs.STONE_C, 0.75), 28, 1.0, 0.3, Vector3(r * 0.7, 1.2, r * 0.7), 0.3)
+			(grit.process_material as ParticleProcessMaterial).direction = Vector3.DOWN
+			grit.position.y = 1.4
+			root.add_child(grit)
 		19:  # wraith swarm: pale spirits circling the hexer
 			root.add_child(decal("ring", area, Color(Defs.SOUL_C, 0.6)))
 			for k in 5:
