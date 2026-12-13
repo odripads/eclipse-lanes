@@ -275,8 +275,10 @@ fn weights(p: Vec2) -> [f32; 3] {
     // ramps are worn paths
     let ramp = ramp_mask(p, 10. + n * 8.) * 0.9;
     let dirt = lane.max(trail).max(ramp);
-    // sand in the river and on its gentle banks; cliff banks keep grass up to the lip
-    let sand = smoothstep(170., 115., river_distance(p) + n * 30.) * (1. - 0.6 * dirt) * low_ground(p);
+    // sand in the river and on its gentle banks; cliff banks keep grass up to the lip;
+    // Tharvok's pit is a sandy floor all over
+    let pit = smoothstep(tiers::PIT_R + 10., tiers::PIT_R - 50., p.distance(eclipse_lanes::sim::BOSS_PIT) + n * 20.);
+    let sand = smoothstep(170., 115., river_distance(p) + n * 30.).max(pit) * (1. - 0.6 * dirt) * low_ground(p);
     let plaza = smoothstep(330., 270., base_distance(p) + n * 24.);
     [dirt, sand, plaza]
 }
