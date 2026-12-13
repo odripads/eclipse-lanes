@@ -633,19 +633,29 @@ func _build_shrubs() -> void:
 		true, 70.0)
 	_build_props(bush[0])
 
-## The grove-edge props (MapGen "props": 0 bush, 1 stump, 2 and 3 small rocks).
+## The grove-edge props (MapGen "props": 0 bush, 1 stump, 2 and 3 small rocks). Bushes and
+## stumps are drawn as the shrubs are, rocks as the rocks are (same shaders, instance data
+## and visibility range), so the props need no pipeline of their own.
 func _build_props(bush: Mesh) -> void:
 	var stump := Forest.bake("stump", STUMP_TRIS, 0)
 	var a := Forest.bake("rock_a", ROCK_TRIS, 0)
 	var b := Forest.bake("rock_b", ROCK_TRIS, 0)
 	if stump.is_empty() or a.is_empty() or b.is_empty():
 		return
-	var scales := [BUSH_SCALE, STUMP_SCALE, ROCK_SCALE, ROCK_SCALE]
-	var mats := {0: _prop_mat(0.35, 2.0, 0.12), 1: _prop_mat(0.0, 1.8, 9.0), 2: _rock_mat(true), 3: _rock_mat(true)}
-	prop_nodes = _multimesh(mg.scatter("props"), [bush, stump[0], a[0], b[0]], mats[0], true,
-		func(v: float, _i: int) -> int: return int(v) % 4,
-		func(d: PackedFloat32Array, k: int) -> Transform3D: return _scaled_xform(d, k, scales[int(d[k + 5]) % 4]),
+	var data := mg.scatter("props")
+	var green := PackedFloat32Array()
+	var stone := PackedFloat32Array()
+	for k in range(0, data.size(), 6):
+		(green if int(data[k + 5]) % 4 < 2 else stone).append_array(data.slice(k, k + 6))
+	var mats := {0: _prop_mat(0.35, 2.0, 0.12), 1: _prop_mat(0.0, 1.8, 9.0)}
+	prop_nodes = _multimesh(green, [bush, stump[0]], mats[0], true,
+		func(v: float, _i: int) -> int: return int(v) % 2,
+		func(d: PackedFloat32Array, k: int) -> Transform3D:
+			return _scaled_xform(d, k, BUSH_SCALE if int(d[k + 5]) % 2 == 0 else STUMP_SCALE),
 		true, 70.0, [], {}, mats)
+	prop_nodes += _multimesh(stone, [a[0], b[0]], _rock_mat(true), true,
+		func(v: float, _i: int) -> int: return int(v) % 2,
+		func(d: PackedFloat32Array, k: int) -> Transform3D: return _scaled_xform(d, k, ROCK_SCALE))
 
 func _scaled_xform(d: PackedFloat32Array, b: int, k: float) -> Transform3D:
 	var s := d[b + 3] * k
