@@ -696,6 +696,7 @@ impl Game {
             return;
         }
         self.ai_items(i);
+        self.ai_ward(i);
         self.ai_support(i);
         // retreat when low, or earlier when nearby enemy heroes could burst us
         if hpf < if early { 0.35 } else { 0.28 }
@@ -2362,8 +2363,46 @@ impl Game {
         }
     }
 
+    /// The Watchlight ward, where this build's shop sells one. Wards come on
+    /// another branch: on this base the lookup finds nothing, so supports never
+    /// buy or plant one, and the hooks below stay inert until the item lands.
+    fn ward_item() -> Option<usize> {
+        SHOP.iter().position(|it| it.0.starts_with("Watchlight"))
+    }
+
+    /// Where support `i` plants a ward: on its own side of the river crossing
+    /// nearer its lane (the Gloamwell spots lie on the river).
+    fn ward_spot(&self, i: usize) -> Vec2 {
+        let team = self.units[i].team;
+        let spot = SHRINE_SPOTS[if self.inner.ex[i].lane == 0 { 0 } else { 1 }];
+        spot + (fountain(team) - spot).normalize_or_zero() * 200.
+    }
+
+    /// Plant a ward when support `i` passes near its spot holding a ready one
+    /// (only where the ward is an active item, used at a point).
+    fn ai_ward(&mut self, i: usize) {
+        let Some(slot) = Self::ward_item().and_then(active_slot) else {
+            return;
+        };
+        let spot = self.ward_spot(i);
+        if self.inner.ex[i].role.is_support()
+            && self.item_ready(i, slot)
+            && self.units[i].pos.distance(spot) < 600.
+        {
+            self.use_item_by(i, slot, spot);
+        }
+    }
+
     /// One purchase (or a sale and a purchase). False when nothing was bought.
     fn bot_shop_step(&mut self, i: usize) -> bool {
+        // supports keep a ward on hand where the shop sells them
+        if self.inner.ex[i].role.is_support() {
+            if let Some(k) = Self::ward_item() {
+                if self.units[i].items[k] == 0 && self.held(i) < MAX_ITEMS && self.buy_by(i, k) {
+                    return true;
+                }
+            }
+        }
         let h = self.hero_kind(i).unwrap() % PLAN.len();
         let step = self.inner.ex[i].shop_step;
         if step < PLAN[h].len() {
