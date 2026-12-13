@@ -558,4 +558,287 @@ mod tests {
             }
         }
     }
+
+    use crate::contract::{Game, Kind, SIZE};
+    use crate::nav;
+    use crate::sim::Order;
+    use macroquad::prelude::{vec2, Vec2};
+
+    const DT: f32 = 1. / 30.;
+    /// The enemy every ability is cast at: hero row 5, made a Veyra (her frame takes
+    /// damage unscaled) with health to spare, no attack and no thoughts of its own.
+    const DUMMY: usize = 5;
+
+    /// Open ground for the trials: walkable 900 units along `dir` (and beside that line),
+    /// clear of towers and cores (their shots are zeroed anyway).
+    fn arena(g: &Game, dir: Vec2) -> Vec2 {
+        let open = |p: Vec2| nav::grid().walkable(p);
+        let side = vec2(-dir.y, dir.x);
+        let mut y = 1000.;
+        while y < SIZE - 1000. {
+            let mut x = 1000.;
+            while x < SIZE - 1000. {
+                let c = vec2(x, y);
+                let clear = (0..=18).all(|k| {
+                    let p = c + dir * (k as f32 * 50.);
+                    open(p) && open(p + side * 80.) && open(p - side * 80.)
+                });
+                let far = g
+                    .units
+                    .iter()
+                    .filter(|u| matches!(u.kind, Kind::Tower | Kind::Core))
+                    .all(|u| u.pos.distance(c) > 900. && u.pos.distance(c + dir * 900.) > 900.);
+                if clear && far {
+                    return c;
+                }
+                x += 50.;
+            }
+            y += 50.;
+        }
+        panic!("no open ground for the ability trials");
+    }
+
+    /// What one cast did, read from the sim tick by tick.
+    #[derive(Default, Debug)]
+    struct Seen {
+        fired: bool,
+        /// Ability power and attack damage when it went off.
+        ap: f32,
+        atk: f32,
+        /// The dummy's first health loss after the cast went off (the ability, not a
+        /// basic attack that may follow), the seconds it took, and the caster's healing
+        /// on that tick (regeneration taken out).
+        hit: Option<(f32, f32, f32)>,
+        /// Health the caster gained on the tick the cast went off (regeneration out).
+        heal_now: f32,
+        moved: f32,
+        pushed: f32,
+        stun: f32,
+        root: f32,
+        silence: f32,
+        slow: f32,
+        slow_pct: f32,
+        mark: f32,
+        mark_base: f32,
+        buff: [f32; 16],
+        zone: Option<(f32, f32, f32, f32)>,
+        zone_left: f32,
+        dot: f32,
+        summon: Option<(f32, f32)>,
+        summon_life: f32,
+    }
+
+    /// Cast hero `h`'s ability `slot` at `rank` in a quiet match, with `ap` ability power
+    /// (items) and `atk` attack damage, at an enemy placed where the ability lands.
+    fn trial(h: usize, slot: usize, rank: usize, power: [usize; 2], atk: f32) -> Seen {
+        let mut g = Game::with_seed(h, 7);
+        g.inner.next_wave = f32::INFINITY;
+        for i in 1..10 {
+            g.inner.ex[i].ai_t = 1e6;
+        }
+        for u in g.units.iter_mut() {
+            if matches!(u.kind, Kind::Tower | Kind::Core) {
+                u.damage = 0.;
+            }
+        }
+        let dir = vec2(1., -1.).normalize();
+        let c = arena(&g, dir);
+        let a = ability(h, slot);
+        // the caster (the player, no autopilot: nothing picks its next move) holds its
+        // ground and can't reach anything with a swing, so only the ability lands
+        g.inner.ex[0].order = Order::Hold;
+        let me = &mut g.units[0];
+        me.pos = c;
+        me.range = 1.;
+        me.damage = atk;
+        me.max_hp = 1e5;
+        me.hp = 500.;
+        me.max_mana = 1e4;
+        me.mana = 1e4;
+        me.cd = [0.; 4];
+        me.items[5] = power[0];
+        me.items[11] = power[1];
+        g.inner.ex[0].ranks[slot] = rank;
+        let near = match a.aim {
+            Aim::Line | Aim::Cone | Aim::SelfCast => 200.,
+            Aim::Point | Aim::Unit => (a.range * 0.6).min(500.),
+            Aim::Dash => a.reach[rank - 1],
+        };
+        let aim = c + dir * if a.aim == Aim::Dash { near + 300. } else { near };
+        for (k, u) in g.units.iter_mut().enumerate() {
+            if k >= 1 && k < 10 && k != DUMMY {
+                // everyone else far away, by their fountains
+                u.pos = if u.team == 0 { vec2(500., 4300.) } else { vec2(4300., 500.) };
+            }
+        }
+        // beside a dash's landing, not on it (units shove each other apart), still inside
+        // its area
+        let beside = if a.aim == Aim::Dash { vec2(-dir.y, dir.x) * 100. } else { Vec2::ZERO };
+        let d = &mut g.units[DUMMY];
+        d.kind = Kind::Hero(0);
+        d.pos = c + dir * near + beside;
+        d.max_hp = 1e6;
+        d.hp = 1e6;
+        d.damage = 0.;
+        d.range = 1.;
+        g.update_sight();
+        let ex0 = g.units[DUMMY].pos;
+        assert!(g.cast_by(0, slot, aim), "{} rank {rank}: cast refused", sim::SPELLS[h][slot].0);
+        let mut s = Seen::default();
+        let mut fired_at = 0.;
+        let (mut hp, mut my_hp) = (g.units[DUMMY].hp, g.units[0].hp);
+        let mut regen = 0.;
+        let casts = g.inner.casts[0];
+        for _ in 0..(6.0 / DT) as usize {
+            let before = g.units[0].pos;
+            g.step(DT);
+            let gain = g.units[0].hp - my_hp;
+            my_hp = g.units[0].hp;
+            let lost = hp - g.units[DUMMY].hp;
+            hp = g.units[DUMMY].hp;
+            if !s.fired {
+                if g.inner.casts[0] == casts {
+                    regen = gain;
+                    continue;
+                }
+                s.fired = true;
+                fired_at = g.time;
+                s.ap = 35. * power[0] as f32 + 110. * power[1] as f32;
+                s.atk = g.attack_damage(0);
+                s.heal_now = gain - regen;
+                s.moved = g.units[0].pos.distance(before);
+            }
+            if s.hit.is_none() && lost > 0. {
+                s.hit = Some((lost, g.time - fired_at, gain - regen));
+            }
+            let e = &g.inner.ex[DUMMY];
+            s.pushed = s.pushed.max(g.units[DUMMY].pos.distance(ex0));
+            s.stun = s.stun.max(e.stun);
+            s.root = s.root.max(e.root);
+            s.silence = s.silence.max(e.silence);
+            s.slow = s.slow.max(e.slow);
+            s.slow_pct = s.slow_pct.max(e.slow_pct);
+            s.mark = s.mark.max(e.mark);
+            s.mark_base = s.mark_base.max(e.mark_base);
+            let m = &g.inner.ex[0];
+            let buffs = [
+                m.haste, m.haste_ms, m.haste_as, m.shield, m.shield_t, m.armor, m.armor_t, m.thorns,
+                m.invis, m.ambush, m.venom, m.venom_dps, m.frenzy, m.lifesteal, m.rage, m.rage_dmg,
+            ];
+            for (k, v) in buffs.iter().enumerate() {
+                s.buff[k] = s.buff[k].max(*v);
+            }
+            for z in g.inner.zones.iter().filter(|z| z.src == 0) {
+                s.zone.get_or_insert((z.dmg, z.heal, z.slow, z.period));
+                s.zone_left = s.zone_left.max(z.left);
+            }
+            for t in g.inner.dots.iter().filter(|t| t.src == 0) {
+                s.dot = s.dot.max(t.dps);
+            }
+            for j in 10..g.units.len() {
+                if g.summon_owner(j) == Some(0) && g.units[j].hp > 0. {
+                    s.summon.get_or_insert((g.units[j].max_hp, g.units[j].damage));
+                    s.summon_life = s.summon_life.max(g.inner.ex[j].expire - g.time);
+                }
+            }
+            if g.time - fired_at > 3.6 {
+                break;
+            }
+        }
+        s
+    }
+
+    /// Every number a tooltip shows is what the sim does: each ability is cast at each
+    /// rank (and at its top rank again with ability power and more attack damage), and
+    /// each `Stat` is read back from the sim: the damage the enemy takes, the status
+    /// timers and strengths, zones, damage over time, summons, distances and delays.
+    #[test]
+    fn tooltip_numbers_match_the_sim() {
+        let mut bad = Vec::new();
+        let mut checked = 0;
+        // KIT_ONLY=h,slot checks one ability
+        let only: Option<(usize, usize)> = std::env::var("KIT_ONLY").ok().map(|v| {
+            let mut it = v.split(',').map(|x| x.parse().unwrap());
+            (it.next().unwrap(), it.next().unwrap())
+        });
+        for h in 0..10 {
+            for slot in 0..4 {
+                if only.is_some_and(|o| o != (h, slot)) {
+                    continue;
+                }
+                let a = ability(h, slot);
+                let top = sim::MAX_RANK[slot];
+                let mut runs: Vec<(usize, [usize; 2], f32)> = (1..=top).map(|r| (r, [0, 0], 60.)).collect();
+                runs.push((top, [1, 1], 140.));
+                for (rank, power, atk) in runs {
+                    let s = trial(h, slot, rank, power, atk);
+                    let name = sim::SPELLS[h][slot].0;
+                    assert!(s.fired, "{name} rank {rank}: never went off");
+                    for st in a.stats {
+                        let want = st.at(rank, s.ap, s.atk);
+                        let hit = s.hit.unwrap_or((0., 0., 0.));
+                        let got = match st.probe {
+                            Probe::Hit => hit.0,
+                            Probe::Delay => hit.1,
+                            Probe::Stun => s.stun,
+                            Probe::Root => s.root,
+                            Probe::Silence => s.silence,
+                            Probe::Slow => s.slow_pct,
+                            Probe::SlowTime => s.slow,
+                            Probe::ZonePulse => s.zone.map_or(0., |z| z.0),
+                            Probe::ZoneRate => s.zone.map_or(0., |z| z.0 / z.3),
+                            Probe::ZoneHealRate => s.zone.map_or(0., |z| z.1 / z.3),
+                            Probe::ZoneSlow => s.zone.map_or(0., |z| z.2),
+                            Probe::ZoneTime => s.zone_left,
+                            Probe::DotRate => s.dot,
+                            Probe::Heal => s.heal_now,
+                            Probe::HealShare => {
+                                // healed on the tick the damage landed
+                                if hit.0 > 0. { hit.2 / hit.0 } else { 0. }
+                            }
+                            Probe::Haste => s.buff[0],
+                            Probe::HasteMove => s.buff[1],
+                            Probe::HasteAttack => s.buff[2],
+                            Probe::Shield => s.buff[3],
+                            Probe::ShieldTime => s.buff[4],
+                            Probe::Armor => s.buff[5],
+                            Probe::ArmorTime => s.buff[6],
+                            Probe::Thorns => s.buff[7],
+                            Probe::Invis => s.buff[8],
+                            Probe::Ambush => s.buff[9],
+                            Probe::Venom => s.buff[10],
+                            Probe::VenomRate => s.buff[11],
+                            Probe::Frenzy => s.buff[12],
+                            Probe::Lifesteal => s.buff[13],
+                            Probe::Rage => s.buff[14],
+                            Probe::RageDamage => s.buff[15],
+                            Probe::Mark => s.mark,
+                            Probe::MarkBase => s.mark_base,
+                            Probe::SummonHealth => s.summon.map_or(0., |m| m.0),
+                            Probe::SummonDamage => s.summon.map_or(0., |m| m.1),
+                            Probe::SummonTime => s.summon_life,
+                            Probe::Knock => s.pushed,
+                            Probe::Reach => s.moved,
+                        };
+                        // timers are read a tick after they start (or land a tick apart)
+                        let ok = match st.measure {
+                            Measure::Seconds => got <= want + DT + 0.002 && got >= want - DT - 0.002,
+                            Measure::Percent => (got - want).abs() <= 0.002,
+                            Measure::Distance => (got - want).abs() <= 2.,
+                            Measure::Flat => (got - want).abs() <= 0.005 * want.abs() + 0.05,
+                        };
+                        checked += 1;
+                        if !ok {
+                            bad.push(format!(
+                                "{name} ({h}, {slot}) rank {rank} ap {} atk {}: {} shows {want:.3}, the sim did {got:.3}",
+                                s.ap, s.atk, st.label
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{} of {checked} tooltip numbers differ from the sim:\n{}", bad.len(), bad.join("\n"));
+        assert!(checked > 300, "only {checked} numbers checked");
+    }
 }

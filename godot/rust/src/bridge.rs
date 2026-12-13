@@ -807,7 +807,11 @@ impl SimBridge {
         d.set("denies", e.denies as i64);
         d.set("assists", e.assists as i64);
         d.set("respawn", u.respawn);
-        d.set("damage", u.damage);
+        // what a basic attack deals now (Red Tempest included); "damage_base" without
+        // temporary bonuses, "ambush" the next hit's bonus while invisible
+        d.set("damage", g.attack_damage(i));
+        d.set("damage_base", u.damage);
+        d.set("ambush", if e.invis > 0. { e.ambush } else { 0. });
         d.set("range", u.range);
         d.set("speed", g.speed(i));
         d.set("xp", g.xp(i));
@@ -1127,6 +1131,74 @@ impl SimBridge {
         d
     }
 
+    /// The player's ability `slot` as its tooltip shows it now, every number from the sim
+    /// (`kit::ABILITIES`, checked against `Game::fire` by kit's tests): "name", "desc",
+    /// "rank", "max_rank", "mana", "cooldown" (with cooldown reduction, what a cast now
+    /// puts on the slot), "cooldown_base", "cdr", "ap", "atk" (attack damage now), "aim",
+    /// "range" and "range_next" (cast range, a line's length, or a dash's reach at this
+    /// rank and the next; -1 when there is no next rank), "radius", and "stats": one
+    /// [label, measure, now, next, AP ratio, ATK ratio] per line, "now" at the learned
+    /// rank (-1 before it is learned), "next" at the next rank (-1 at the top) with the
+    /// hero's ability power and attack damage now.
+    #[func]
+    fn ability_numbers(&self, slot: i64) -> VarDictionary {
+        let g = self.game();
+        let slot = slot.clamp(0, 3) as usize;
+        let h = self.hero;
+        let a = kit::ability(h, slot);
+        let rank = g.inner.ex[0].ranks[slot];
+        let top = sim::MAX_RANK[slot];
+        let it = Game::item_stats(&g.units[0].items);
+        let cdr = it.cooldown.min(0.4);
+        let (ap, atk) = (it.power, g.attack_damage(0));
+        let (name, desc, cost, cool) = SPELLS[h][slot];
+        let mut d = VarDictionary::new();
+        d.set("name", name);
+        d.set("desc", desc);
+        d.set("rank", rank as i64);
+        d.set("max_rank", top as i64);
+        d.set("mana", cost);
+        d.set("cooldown", cool * (1. - cdr));
+        d.set("cooldown_base", cool);
+        d.set("cdr", cdr);
+        d.set("ap", ap);
+        d.set("atk", atk);
+        d.set("aim", Self::aim_name(a.aim));
+        let at = |r: usize| -> f32 {
+            if r == 0 || r > top {
+                -1.
+            } else if a.aim == Aim::Dash {
+                a.reach[r - 1]
+            } else {
+                a.range
+            }
+        };
+        d.set("range", at(rank.max(1)));
+        d.set("range_next", at(rank + 1));
+        d.set("radius", a.radius);
+        let mut stats = VarArray::new();
+        for s in a.stats {
+            let m = match s.measure {
+                Measure::Flat => "flat",
+                Measure::Seconds => "s",
+                Measure::Percent => "%",
+                Measure::Distance => "dist",
+            };
+            let now = if rank > 0 { s.at(rank, ap, atk) } else { -1. };
+            let next = if rank < top { s.at(rank + 1, ap, atk) } else { -1. };
+            let mut row = VarArray::new();
+            row.push(&s.label.to_variant());
+            row.push(&m.to_variant());
+            row.push(&now.to_variant());
+            row.push(&next.to_variant());
+            row.push(&s.ap.to_variant());
+            row.push(&s.atk.to_variant());
+            stats.push(&row.to_variant());
+        }
+        d.set("stats", &stats);
+        d
+    }
+
     /// The one targeting rule the aim preview and the cast share: what the player's
     /// ability `slot` does when cast at sim point (x, y) now, mirroring `Game::cast` and
     /// `Game::fire`. `cast(slot, x, y)` with the same point goes where this says.
@@ -1247,6 +1319,12 @@ impl SimBridge {
             g.inner.ex[i].ai_t = 1e6;
         }
         g.update_sight();
+    }
+
+    /// Probe set-up (never used in play): the player's gold.
+    #[func]
+    fn test_gold(&mut self, gold: i64) {
+        self.game_mut().units[0].gold = gold.max(0) as usize;
     }
 
     /// Probe set-up (never used in play): set unit `i`'s health (a structure left on 1 hp

@@ -860,22 +860,85 @@ func _console(st: Dictionary) -> void:
 ## The hero's numbers under the bars, two rows of four: damage, armour, attack speed and
 ## move speed; ability power, cooldown reduction, lifesteal and attack range.
 func _stat_grid(st: Dictionary, x: float, y: float) -> void:
-	var arm := float(st.get("armor", 0.0))
-	var cells := [
-		["DMG", "%d" % float(st["damage"])],
-		["ARM", ("+%d" % roundi(arm)) if arm > 0.0 else "0"],
-		["AS", "%d%%" % roundi(float(st.get("attack_speed", 1.0)) * 100.0)],
-		["MS", "%d" % float(st["speed"])],
-		["AP", "%d" % float(st.get("ap", 0.0))],
-		["CDR", "%d%%" % roundi(float(st.get("cdr", 0.0)) * 100.0)],
-		["LS", "%d%%" % roundi(float(st.get("lifesteal", 0.0)) * 100.0)],
-		["RNG", "%d" % float(st["range"])],
-	]
+	var cells := stat_cells(st)
 	for k in 8:
 		var cx := x + (k % 4) * 84.0
 		var cy := y + (k / 4) * 24.0
 		Ui.text(root, cells[k][0], Vector2(cx, cy), 12, Color(Defs.SOFT, 0.8))
-		Ui.text(root, cells[k][1], Vector2(cx + 33, cy), 15, Defs.LIGHT, Ui.bold())
+		Ui.text(root, cells[k][1], Vector2(cx + 33, cy), 15, cells[k][2], Ui.bold())
+
+const BUFFED := Color8(130, 230, 120)
+
+## The console's stat cells for hero_state() `st`: [label, text, colour]. DMG is what a
+## basic attack deals now (green while a buff adds to it).
+static func stat_cells(st: Dictionary) -> Array:
+	var arm := float(st.get("armor", 0.0))
+	var dmg := float(st["damage"])
+	var up := dmg > float(st.get("damage_base", dmg)) + 0.5
+	return [
+		["DMG", "%d" % roundi(dmg), BUFFED if up else Defs.LIGHT],
+		["ARM", ("+%d" % roundi(arm)) if arm > 0.0 else "0", Defs.LIGHT],
+		["AS", "%d%%" % roundi(float(st.get("attack_speed", 1.0)) * 100.0), Defs.LIGHT],
+		["MS", "%d" % float(st["speed"]), Defs.LIGHT],
+		["AP", "%d" % float(st.get("ap", 0.0)), Defs.LIGHT],
+		["CDR", "%d%%" % roundi(float(st.get("cdr", 0.0)) * 100.0), Defs.LIGHT],
+		["LS", "%d%%" % roundi(float(st.get("lifesteal", 0.0)) * 100.0), Defs.LIGHT],
+		["RNG", "%d" % float(st["range"]), Defs.LIGHT],
+	]
+
+## Seconds as tooltips show them: "3 s", "1.5 s", "1.75 s".
+static func secs(v: float) -> String:
+	if absf(v - roundf(v)) < 0.005:
+		return "%d s" % roundi(v)
+	if absf(v * 10.0 - roundf(v * 10.0)) < 0.05:
+		return "%.1f s" % v
+	return "%.2f s" % v
+
+## One tooltip number in its measure ("flat", "s", "%", "dist").
+static func tip_value(v: float, measure: String) -> String:
+	match measure:
+		"s":
+			return secs(v)
+		"%":
+			return "%d%%" % roundi(v * 100.0)
+	return "%d" % roundi(v)
+
+## An ability's tooltip from SimBridge.ability_numbers(): "head" (rank, mana, cooldown
+## after cooldown reduction) and "rows", [label, now, next, scaling] each: range and area,
+## then the ability's own numbers at the learned rank and the next one, with the hero's
+## ability power and attack damage now. Every number comes from the sim.
+static func ability_tip(n: Dictionary) -> Dictionary:
+	var cdr := float(n["cdr"])
+	var head := "Rank %d of %d    •    %d mana    •    %s cooldown" % [
+		int(n["rank"]), int(n["max_rank"]), roundi(float(n["mana"])), secs(float(n["cooldown"]))]
+	if cdr > 0.0:
+		head += " (%s, −%d%%)" % [secs(float(n["cooldown_base"])), roundi(cdr * 100.0)]
+	var rows: Array = []
+	var aim := String(n["aim"])
+	var radius := float(n["radius"])
+	match aim:
+		"point", "unit":
+			rows.append(["Cast range", "%d" % roundi(float(n["range"])), "", ""])
+		"line":
+			rows.append(["Length", "%d" % roundi(float(n["range"])), "", "%d wide" % roundi(radius * 2.0)])
+		"cone":
+			rows.append(["Reach", "%d" % roundi(float(n["range"])), "", "60° cone"])
+	if radius > 0.0 and (aim == "point" or aim == "self" or (aim == "dash" and radius > 60.0)):
+		rows.append(["Area", "%d" % roundi(radius), "", "radius"])
+	for st in n["stats"]:
+		var now := float(st[2])
+		var nxt := float(st[3])
+		var now_s := tip_value(now, st[1]) if now >= 0.0 else "–"
+		var next_s := tip_value(nxt, st[1]) if nxt >= 0.0 else ""
+		if next_s == now_s:
+			next_s = ""
+		var scale := PackedStringArray()
+		if float(st[4]) > 0.0:
+			scale.append("+%d%% AP" % roundi(float(st[4]) * 100.0))
+		if float(st[5]) > 0.0:
+			scale.append("+%d%% ATK" % roundi(float(st[5]) * 100.0))
+		rows.append([String(st[0]), now_s, next_s, "  ".join(scale)])
+	return {"head": head, "rows": rows}
 
 ## The player's active effects as chips above the console, and the channel bar (the 2D
 ## client's hud.rs status_chips).
@@ -981,15 +1044,27 @@ func _abilities(st: Dictionary, x: float, y: float) -> void:
 		Ui.mid(root, s, pr.get_center().x, pr.end.y - 9, 16, Defs.GOLD)
 	if hover >= 0:
 		var spell: Array = battle.spells[hover]
-		var tr := Rect2(x - 150, y - 150, 690, 112)
+		var tip := ability_tip(battle.bridge.ability_numbers(hover))
+		var rows: Array = tip["rows"]
+		var tr := Rect2(x - 150, 0, 690, 124 + rows.size() * 24)
+		tr.position.y = y - 38 - tr.size.y
 		Ui.panel(root, tr, Defs.INK, Defs.GOLD)
 		Ui.text(root, String(spell[0]), tr.position + Vector2(20, 36), 24, Defs.GOLD, Ui.display())
-		Ui.right(root, "Rank %d of %d    •    %d mana    •    %.0fs cooldown" % [ranks[hover], SimBridge.max_rank(hover), float(spell[2]), float(spell[3])], tr.end.x - 20, tr.position.y + 34, 16, Defs.SOFT)
+		Ui.right(root, tip["head"], tr.end.x - 20, tr.position.y + 34, 16, Defs.SOFT)
 		Ui.text(root, String(spell[1]), tr.position + Vector2(20, 72), 19, Defs.LIGHT)
+		for k in rows.size():
+			var ry := tr.position.y + 102 + k * 24
+			var row: Array = rows[k]
+			Ui.text(root, row[0], Vector2(tr.position.x + 20, ry), 15, Defs.SOFT)
+			Ui.text(root, row[1], Vector2(tr.position.x + 210, ry), 16, Defs.LIGHT, Ui.bold())
+			if row[2] != "":
+				Ui.text(root, "→ " + row[2], Vector2(tr.position.x + 300, ry), 16, BUFFED)
+			if row[3] != "":
+				Ui.text(root, row[3], Vector2(tr.position.x + 430, ry), 14, Color(Defs.GOLD, 0.85))
 		var key_hint := "Hold %s to aim, release to cast    •    Right-click cancels" % SLOT_NAMES[hover]
 		if battle.aim_kind(hover) == "self":
 			key_hint = "Press %s to cast" % SLOT_NAMES[hover]
-		Ui.text(root, key_hint, tr.position + Vector2(20, 98), 14, Color(Defs.SOFT, 0.8))
+		Ui.text(root, key_hint, Vector2(tr.position.x + 20, tr.end.y - 12), 14, Color(Defs.SOFT, 0.8))
 
 ## Item counts (one per shop() entry) as the inventory's slots: one shop index per item held.
 static func inventory_slots(counts: PackedInt32Array) -> Array:

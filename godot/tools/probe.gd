@@ -30,6 +30,10 @@ extends SceneTree
 ##           tower is protected until its lane's outer tower falls, and a core until both
 ##           towers of any one lane fall (all three outer towers down leaves it protected);
 ##           the fall that exposes a core brings the Core Exposed banner and announcer line
+##   numbers (round 3) every ability's tooltip, at every rank with ability power and
+##           cooldown items: its numbers are the sim's (SimBridge.ability data with the
+##           hero's AP and attack damage now) and its cooldown is the one a cast leaves;
+##           the console's DMG is the damage a basic attack deals now (buffs included)
 ##   overlay (round 3) with the real HUD drawn, a click inside the death recap or the
 ##           scoreboard never reaches a shop row under it (no gold spent); the recap moves
 ##           clear of the shop panels while the shop is open
@@ -64,6 +68,7 @@ func _run() -> void:
 	_aim_truth()
 	_deny_picks()
 	_core_rule()
+	_numbers()
 	await _overlay_priority()
 	_freeze()
 	print("PROBE done: %d failed" % fails)
@@ -1208,3 +1213,87 @@ func _core_rule() -> void:
 			"%s lane %d inner tower down: core attackable (sim %s, panel \"%s\"), banners [%s] \"%s\", announcer %s" % [
 				side, lane, not guarded.call(core), shown.call(core), banner.call(), sub, sfx._voice])
 		b.queue_free()
+
+# ------------------------------------------------------------------ round 3: tooltip numbers
+
+func _numbers() -> void:
+	var dt := 1.0 / 30.0
+	var bad := PackedStringArray()
+	var rows_checked := 0
+	var casts_checked := 0
+	var ap_seen := 0.0
+	var cdr_seen := 0.0
+	for h in 10:
+		var g := SimBridge.new()
+		g.new_match(h, false, 7)
+		g.test_quiet()
+		g.test_gold(20000)
+		# Duskglass Diadem (power, cooldown), a cooldown item, the big power item
+		for k in [8, 4, 11]:
+			g.buy(k)
+		var hs: Dictionary = g.hero_state(0)
+		ap_seen = float(hs["ap"])
+		cdr_seen = float(hs["cdr"])
+		for slot in 4:
+			var raw: Array = SimBridge.ability(h, slot)["stats"]
+			var name: String = SimBridge.spells(h)[slot][0]
+			for rank in range(1, SimBridge.max_rank(slot) + 1):
+				g.test_ready(slot, rank)
+				hs = g.hero_state(0)
+				var n: Dictionary = g.ability_numbers(slot)
+				var tip := Hud.ability_tip(n)
+				var shown: Array = (tip["rows"] as Array).slice((tip["rows"] as Array).size() - raw.size())
+				var totals: PackedFloat32Array = hs["cd_total"]
+				if absf(float(n["cooldown"]) - totals[slot]) > 0.001 or not String(tip["head"]).contains(Hud.secs(totals[slot])):
+					bad.append("%s rank %d: cooldown %s, console %.2f" % [name, rank, tip["head"], totals[slot]])
+				for k in raw.size():
+					var r: Array = raw[k]
+					var base: PackedFloat32Array = r[2]
+					var want := func(rk: int) -> String:
+						return Hud.tip_value(base[rk - 1] + float(r[3]) * float(hs["ap"]) + float(r[4]) * float(hs["damage"]), r[1])
+					var now: String = want.call(rank)
+					var nxt: String = want.call(rank + 1) if rank < SimBridge.max_rank(slot) else ""
+					if nxt == now:
+						nxt = ""
+					rows_checked += 1
+					if shown[k][0] != r[0] or shown[k][1] != now or shown[k][2] != nxt:
+						bad.append("%s rank %d %s: shows %s -> %s, sim %s -> %s" % [name, rank, r[0], shown[k][1], shown[k][2], now, nxt])
+			# the cooldown a cast leaves is the one the tooltip states
+			_open_start(g, slot)
+			var me: Vector2 = g.aim_plan(slot, 0, 0)["from"]
+			var at := me + Vector2(1, -1).normalized() * 260.0
+			g.test_place(5, at.x, at.y)
+			g.test_ready(slot, SimBridge.max_rank(slot))
+			var want_cd := float(g.ability_numbers(slot)["cooldown"])
+			g.cast(slot, at.x, at.y)
+			var seen := -1.0
+			for t in 60:
+				g.tick()
+				var cd: float = (g.hero_state(0)["cd"] as PackedFloat32Array)[slot]
+				if cd > 0.0:
+					seen = cd
+					break
+			casts_checked += 1
+			if seen < want_cd - dt - 0.002 or seen > want_cd + 0.002:
+				bad.append("%s: tooltip cooldown %.2f, the cast left %.2f" % [name, want_cd, seen])
+			g.test_place(5, 4300, 500)
+	_check("numbers", bad.is_empty() and rows_checked > 300 and casts_checked == 40,
+		"%d tooltip numbers at every rank (with %d AP and %d%% cooldown reduction) and %d cast cooldowns match the sim%s" % [
+			rows_checked, roundi(ap_seen), roundi(cdr_seen * 100.0), casts_checked, "" if bad.is_empty() else ": " + "; ".join(bad.slice(0, 6))])
+	# the console's DMG: Grimjaw's Red Tempest adds its bonus damage
+	var gj := SimBridge.new()
+	gj.new_match(7, false, 7)
+	gj.test_quiet()
+	gj.test_ready(3, 1)
+	var before: Dictionary = gj.hero_state(0)
+	gj.cast(3, 0, 0)
+	for t in 30:
+		gj.tick()
+	var after: Dictionary = gj.hero_state(0)
+	var c0: Array = Hud.stat_cells(before)[0]
+	var c1: Array = Hud.stat_cells(after)[0]
+	var bonus := float(SimBridge.ability(7, 3)["stats"][0][2][0])
+	_check("numbers", c0[1] == "%d" % roundi(float(before["damage_base"])) and c1[1] == "%d" % roundi(float(after["damage_base"]) + bonus)
+			and c1[2] == Hud.BUFFED,
+		"console DMG: %s before Red Tempest, %s during it (base %d + %d bonus, shown green %s)" % [
+			c0[1], c1[1], roundi(float(after["damage_base"])), roundi(bonus), c1[2] == Hud.BUFFED])
