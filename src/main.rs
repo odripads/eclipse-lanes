@@ -581,6 +581,7 @@ impl Match {
             }
         }
         self.fog();
+        self.ground_relics(ui, mouse);
         if u.hp > 0. {
             for hit in g
                 .inner

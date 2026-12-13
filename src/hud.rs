@@ -271,6 +271,33 @@ impl Match {
         }
     }
 
+    /// Painted relics stay visible above the terrain, with a single nearest hover label.
+    pub fn ground_relics(&self, ui: &Ui, mouse: Vec2) {
+        let g = &self.g;
+        if g.inner.drops.is_empty() {
+            return;
+        }
+        let team = g.units[0].team;
+        let hover = if self.on_hud(ui.mouse) { None } else { g.drop_at(team, mouse) };
+        for d in g.visible_drops(team) {
+            let col = if d.item == sim::TIDE_EMBER { TIDE_C } else { PEARL_C };
+            let hot = hover.is_some_and(|h| h.id == d.id);
+            let p = d.pos;
+            let size = if hot { 42. } else { 36. };
+            let rect = Rect::new(p.x - size * 0.5, p.y - size * 0.5, size, size);
+            paint::glow(rect, col.with_alpha(0.65), 1.4);
+            draw_circle_lines(p.x, p.y, size * 0.72, 3., if hot { WHITE } else { col });
+            relic_icon(rect, d.item, 1.);
+        }
+        if let Some(d) = hover {
+            let label = format!("{}    •    {}", sim::DROP_NAMES[d.item], clock((d.fade - g.time).ceil()));
+            let p = d.pos - vec2(0., 55. * self.zoom);
+            let sz = vec2(200., 32.) * self.zoom;
+            panel(Rect::new(p.x - sz.x * 0.5, p.y - sz.y * 0.5, sz.x, sz.y), INK, GOLD);
+            ui.mid(&label, p.x, p.y + 6. * self.zoom, 17. * self.zoom, LIGHT);
+        }
+    }
+
     pub fn on_hud(&self, m: Vec2) -> bool {
         self.pointer_layer(m, is_key_down(KeyCode::Tab)) != Layer::World
     }

@@ -2297,6 +2297,17 @@ impl Game {
 
     // ---------------------------------------------------------------- public API
 
+    /// Ground markers and their hit targets use the same sight and expiry rules.
+    pub fn visible_drops(&self, team: usize) -> impl Iterator<Item = &Drop> {
+        self.inner.drops.iter().filter(move |d| d.fade > self.time && self.sees(team, d.pos))
+    }
+
+    pub fn drop_at(&self, team: usize, p: Vec2) -> Option<&Drop> {
+        self.visible_drops(team)
+            .filter(|d| d.pos.distance(p) <= 70.)
+            .min_by(|a, b| a.pos.distance(p).total_cmp(&b.pos.distance(p)))
+    }
+
     /// Player right-click: attack a clicked enemy (or a deniable ally), else move
     /// (or attack-move).
     pub fn order(&mut self, p: Vec2, attack_move: bool) {
@@ -2330,13 +2341,7 @@ impl Game {
         // a ground order into the trees walks to the nearest open ground
         let ground = self.ground(p);
         // a click on an item lying on the ground (that we see) picks it up
-        let drop = self
-            .inner
-            .drops
-            .iter()
-            .filter(|d| d.pos.distance(p) <= 70. && self.sees(self.units[0].team, d.pos))
-            .min_by(|a, b| a.pos.distance(p).total_cmp(&b.pos.distance(p)))
-            .map(|d| d.id);
+        let drop = self.drop_at(self.units[0].team, p).map(|d| d.id);
         let o = match (hit, drop) {
             (Some(j), _) => Order::Attack(j, self.units[j].id),
             (None, Some(d)) if !attack_move => Order::Pick(d),
@@ -9531,6 +9536,34 @@ mod tests {
             .collect();
         assert!(waits.iter().all(|w| (BOSS_RESPAWN.0..=BOSS_RESPAWN.1).contains(w)));
         assert!(waits.iter().any(|&w| (w - waits[0]).abs() > 1.), "{waits:?}");
+    }
+
+    #[test]
+    fn second_kill_relic_markers_have_separate_visible_pick_targets() {
+        let mut g = quiet(0);
+        g.inner.boss.slain.push((0., 1));
+        let b = g.boss_unit().unwrap();
+        g.units[0].pos = BOSS_PIT;
+        slay(&mut g, 0, b);
+        g.update_sight();
+        let drops: Vec<_> = g.visible_drops(0).copied().collect();
+        assert_eq!(drops.len(), 2);
+        assert!(drops[0].pos.distance(drops[1].pos) > 50.);
+        for (item, d) in drops.iter().enumerate() {
+            assert_eq!(g.drop_at(0, d.pos).unwrap().item, item);
+            g.order(d.pos, false);
+            assert_eq!(g.inner.ex[0].order, Order::Pick(d.id));
+        }
+        g.units[0].pos = fountain(0);
+        g.update_sight();
+        assert_eq!(g.visible_drops(0).count(), 0);
+        assert!(g.drop_at(0, drops[0].pos).is_none());
+        g.units[0].pos = BOSS_PIT;
+        g.update_sight();
+        g.time = drops[0].fade;
+        assert_eq!(g.visible_drops(0).next().unwrap().item, DEEP_PEARL);
+        g.time = drops[1].fade;
+        assert_eq!(g.visible_drops(0).count(), 0);
     }
 
     #[test]
