@@ -350,7 +350,7 @@ pub const ABILITIES: [[Ability; 4]; 10] = [
             700.,
             250.,
             &[
-                sc("Burn per second", ZoneRate, [30., 45., 60., 75.], 0.2, 0.),
+                sc("Burn per second", ZoneRate, [35., 52., 69., 86.], 0.2, 0.),
                 st("Duration", ZoneTime, Seconds, [4.; 4]),
             ],
         ),
