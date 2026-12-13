@@ -1,8 +1,8 @@
 # Eclipse hero roster
 
-Ten heroes, all original. Every match fields all ten: the player picks one and the other nine are
-dealt to the bots (four allies, five enemies), so no hero ever appears twice. The deal is a
-splitmix64 shuffle of the match seed, so the same seed always gives the same lineup
+Fourteen heroes, all original. A match fields ten of them: the player picks one and nine of the
+other thirteen are dealt to the bots (four allies, five enemies), so no hero ever appears twice.
+The deal is a splitmix64 shuffle of the match seed, so the same seed always gives the same lineup
 (`Game::with_seed`); `Game::with_lineup` fixes one by hand. Index order below is the hero id used
 in code (`Kind::Hero(id)`).
 
@@ -35,6 +35,10 @@ release frame marked), `cast` (spell gesture, release frame marked), `death` (fa
 | 7 | Grimjaw | Berserker | 800 (+125) | 75 (+7) | 155 | 340 | 230 (+22) | 0.80 s | 0.35 / 0.35 | melee | 85% |
 | 8 | Morwen | Hexer | 545 (+85) | 44 (+3.3) | 550 | 315 | 420 (+45) | 0.95 s | 0.45 / 0.40 | 900 | 94% |
 | 9 | Brannoc | Artillery | 620 (+97) | 52 (+4.2) | 575 | 300 | 300 (+32) | 1.00 s | 0.45 / 0.45 | 850 | 100% |
+| 10 | Kessa | Hunter | 600 (+92) | 56 (+5.2) | 150 | 345 | 280 (+28) | 0.72 s | 0.30 / 0.30 | melee | 92% |
+| 11 | Haldor | Duelist | 610 (+96) | 46 (+4.6) | 175 | 320 | 250 (+24) | 0.85 s | 0.35 / 0.40 | melee | 92% |
+| 12 | Yselle | Controller | 500 (+80) | 42 (+3.1) | 525 | 315 | 430 (+46) | 0.95 s | 0.45 / 0.40 | 950 | 100% |
+| 13 | Wenna | Protector | 560 (+88) | 44 (+3.2) | 500 | 315 | 400 (+42) | 0.95 s | 0.40 / 0.45 | 900 | 97% |
 
 "Damage taken" is a hidden sturdiness multiplier for the melee frames. Attack point and backswing
 scale with attack speed; damage lands (melee) or the projectile leaves (ranged) at the attack point.
@@ -64,9 +68,15 @@ client from there.
 | Weight (Stoneweight) | `weight`, `weight_t` | Seconds spent in heavy ground so far; a pulse missed while outside starts it over. |
 | Damage over time | `dot` (+ `inner.dots`) | Ticks every 0.5 s; the same kind from the same source refreshes instead of stacking. |
 | Summon | `owner`, `expire` | Fights for its owner (follows, takes its attack target, leashes at 1100), vanishes at `expire` without a bounty; a kill of it pays 25 gold / 40 xp. |
+| Aloft (Skyfall) | `aloft`, `aloft_to`, `aloft_dmg`, `aloft_stun` | Gliding to `aloft_to`: cannot act, and attacks, spells and statuses cannot touch it. When the flight runs out it lands there and strikes the ground. |
+| Frailty (Refraction) | `frail`, `frail_amp` | Takes `frail_amp` more damage from everything. |
+| Cleave (Unbound Edge) | `cleave`, `cleave_pct` | Each basic attack also hits the other enemies (not structures) within 225 of its target for `cleave_pct` of its damage. |
+| Whetted Edge | `edge` | Notches on Haldor's glaive (passive): + notches × the rank's value to his attack damage. |
+| Glass wall | zone `wall` | Enemies of the caster cannot walk, be shoved or be pushed through it; blinks and leaps still cross. One that ends up inside steps out to the nearer side. |
 
-Lasting areas are `inner.zones`, travelling spells `inner.missiles`, delayed strikes
-`inner.pending`. Their `kind` is the `Fx` kind that draws them (see `contract::Fx`).
+Lasting areas are `inner.zones` (glass walls too: capsules with `wall` set), travelling spells
+`inner.missiles`, delayed strikes and lifts `inner.pending`. Their `kind` is the `Fx` kind that
+draws them (see `contract::Fx`).
 
 ---
 
@@ -227,6 +237,90 @@ Lasting areas are `inner.zones`, travelling spells `inner.missiles`, delayed str
   250/375/500 + 1.5 AP. Bots fire it at clumps of two or more heroes, or at a hero below 40%.
 - *Changed from the draft:* Q knocks back (his signature, and the roster's only displacement);
   Q damage lowered; grenade stun scales.
+
+## 10 · Kessa, the Sky Talon — melee, agility ganker
+- **Look:** lean raptor huntress. A pair of great storm-grey wings folded high behind her
+  shoulders, their tips rising well above her head (the silhouette: two swept wing points), a
+  bone-white beaked half-mask, a short crest of saffron feathers, copper talon gauntlets with three
+  hooked claws on each hand, wrapped leggings and soft boots. Crouched, forward-leaning stance.
+  Palette: storm grey, saffron gold, bone white, copper.
+- **Attack:** talon rake. Range 150. Fast (0.72 s, 0.3 s attack point).
+- **Q Razor Feathers** (60 / 8 s) – feathers fly down a line 800 long: every enemy on it takes
+  80/125/170/215 + 0.7 AP and is slowed 25% for 2 s.
+- **W Talon Dive** (70 / 12 s) – leap up to 450/500/550/600 toward the cursor; enemies within 175
+  of the landing take 70/110/150/190 + 0.5 AP + 0.5 ATK.
+- **E Shrike Cry** (80 / 16 s) – enemies within 325 are silenced for 1.25/1.5/1.75/2 s.
+- **R Skyfall** (130 / 65 s) – she takes wing for 1 s, out of reach of attacks, spells and
+  statuses, and glides to a point up to 1600 away; landing, she crashes down on everything within
+  260: 200/300/400 + AP and a 1/1.25/1.5 s stun. A shadow marks the landing for the whole flight.
+  Roots stop the cast.
+- **Identity:** the ganker who arrives from the sky. Skyfall crosses a lane in a second and opens
+  with a stun; the dive and the cry keep the prey from leaving or answering.
+- **Counterplay:** the landing is shown a full second ahead, so step out of the shadow; she has no
+  escape once her dive and Skyfall are spent; the cry only reaches 325, so keep your distance.
+
+## 11 · Haldor, the Tempered Glaive — melee, agility carry
+- **Look:** tall, rangy duellist in a long ash-grey coat over a dark leather jerkin, one shoulder
+  in a steel pauldron, the other under a tattered half-cape, close-cropped greying hair and
+  beard. He carries a long glaive (a curved single-edged blade on a haft longer than he is)
+  slanted across his back and swings it two-handed (the silhouette: the long pole and its blade),
+  with a whetstone on a chain at his belt. Palette: ash grey, umber leather, steel, ember-amber glow
+  along the edge.
+- **Attack:** glaive sweep. Range 175, the roster's longest melee reach (0.85 s, 0.35 s attack
+  point).
+- **Q Reaping Arc** (45 / 7 s) – a sweeping cut in a 60° arc 325 long: 50/80/110/140 + 0.4 AP
+  + 0.7 ATK to every enemy in it.
+- **W Sidestep** (50 / 13 s) – dash 300/350/400/450 toward the cursor, shedding slows.
+- **E Whetted Edge** (passive) – every enemy creep he kills whets the glaive one notch, every enemy
+  hero he kills or helps kill four. Each notch adds 0.3/0.4/0.5/0.6 attack damage. Dying dulls a
+  third of the notches. Notches only count once the passive is learned.
+- **R Unbound Edge** (100 / 60 s) – for 8 s: +30% attack speed, and his attacks cleave: 40/55/70%
+  of their damage to the other enemies within 225 of the target.
+- **Identity:** the hard carry. Weak early (low base damage, no disable), he grows with every last
+  hit and kill, and late in a match the cleave turns a teamfight.
+- **Counterplay:** pressure him early and kill him to dull the edge; kite him (his only gap closer
+  is Sidestep); spread out against Unbound Edge.
+
+## 12 · Yselle, the Glasswright — ranged, intelligence controller
+- **Look:** slender sorceress in a long ivory gown banded with leaded panes. A great round disc of
+  stained glass stands upright behind her shoulders like a halo (the silhouette), and a thin staff
+  ends in a prism. Shards drift around her hands as she casts. Palette: ivory, rose glass, pale
+  gold leading, lead grey, rose-white glow.
+- **Attack:** glass shard (projectile 950). Range 525.
+- **Q Shardburst** (85 / 10 s) – glass erupts at a point up to 800 away after 0.5 s: enemies within
+  175 take 80/125/170/215 + 0.8 AP and are rooted 1/1.2/1.4/1.6 s.
+- **W Glass Wall** (90 / 16 s) – a wall of glass 600 long rises across a point up to 800 away,
+  square to her aim, for 3/3.5/4/4.5 s. Her enemies cannot walk or be shoved through it; blinks and
+  leaps still cross. An enemy standing where it rises steps out to the nearer side. Allies pass
+  freely.
+- **E Refraction** (80 / 12 s) – a prism field of radius 275 up to 750 away, for 4 s: enemies inside
+  are slowed 25% and take 10/14/18/22% more damage from everything.
+- **R Glass Cage** (150 / 80 s) – a ring of glass of radius 330 rises around a point up to 800 away
+  for 2.5/3/3.5 s. Her enemies cannot cross it either way, and those inside when it rises take
+  150/250/350 + AP.
+- **Identity:** she shapes the ground. Walls cut escape routes and wall off divers, the cage holds
+  a clump in place for her team, and the field makes everyone inside it easier to kill.
+- **Counterplay:** blinks and leaps cross her glass; the Shardburst shows half a second ahead; she
+  has no escape of her own, so dive her before she walls you off.
+
+## 13 · Wenna, the Bellkeeper — ranged, intelligence support
+- **Look:** sturdy temple keeper in layered cream robes and a sky-blue mantle, with braided hair
+  under a plain coif and a ring of small brass chimes at her belt. She leans on a tall shepherd's
+  crook, and a big bronze bell hangs from its hook above her head (the silhouette). Palette: cream,
+  sky blue, bronze, warm gold light.
+- **Attack:** chime note (projectile 900). Range 500.
+- **Q Peal** (70 / 9 s) – a ringing wave along a line 700 long: every enemy on it takes
+  70/110/150/190 + 0.7 AP and is shoved 140 along the line, away from her.
+- **W Ward Chime** (75 / 10 s) – shield an allied hero within 750 (or herself) for 90/140/190/240
+  + AP, lasting 4 s.
+- **E Beckon** (90 / 18 s) – after 0.5 s, an allied hero within 1100 is lifted to her side, and its
+  slows are washed off.
+- **R Choir of Bells** (150 / 75 s) – she and every allied hero within 700 gain a 180/280/380 +
+  1.5 AP shield for 5 s, and their slows, roots and silences are washed off.
+- **Identity:** the save support. She shields one ally, pulls a caught one out of a gank, and
+  shields the whole team out of a lost fight.
+- **Counterplay:** Beckon takes half a second, so burst or stun the ally before it lands, or follow
+  it to her side. Silence or stun her before Choir of Bells, and break the shields with burst.
 
 ## Bots
 
