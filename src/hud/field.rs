@@ -1,0 +1,207 @@
+//! World-space fog, minimap and clickable, screen-space unit plates.
+use super::*;
+use eclipse_lanes::{layout, nav};
+use std::cell::RefCell;
+
+struct Maps {
+    terrain: Texture2D,
+    fog: Texture2D,
+    pixels: Image,
+    last: Vec<u64>,
+}
+impl Maps {
+    fn new() -> Self {
+        let n = (nav::N * 2) as u16;
+        let mut map = Image::gen_image_color(n, n, BLACK);
+        for j in 0..n as u32 {
+            for i in 0..n as u32 {
+                let p = (vec2(i as f32, j as f32) + Vec2::splat(0.5)) * (SIZE / n as f32);
+                let col = if layout::lane_dist(p) < 69. {
+                    0xba9c68
+                } else if layout::river_dist(p) < 89. {
+                    0x2687a2
+                } else if nav::grid().tree(p) {
+                    if p.x > p.y { 0x392c48 } else { 0x183f34 }
+                } else if !nav::grid().walkable(p) {
+                    0x253739
+                } else if layout::trail_dist(p) < 42. {
+                    0x8c8a5e
+                } else if p.x > p.y { 0x62526a } else { 0x487448 };
+                map.set_pixel(i,j,Color::from_hex(col));
+            }
+        }
+        let terrain=Texture2D::from_image(&map);
+        let pixels=Image::gen_image_color(vision::N as u16, vision::N as u16,BLACK);
+        let fog=Texture2D::from_image(&pixels);
+        terrain.set_filter(FilterMode::Linear);
+        fog.set_filter(FilterMode::Linear);
+        Self {terrain,fog,pixels,last:Vec::new()}
+    }
+    fn update(&mut self, sight:&vision::Sight) {
+        if self.last == sight.bits[0] { return; }
+        self.last.clone_from(&sight.bits[0]);
+        for (k,p) in self.pixels.get_image_data_mut().iter_mut().enumerate() {
+            *p = [5,10,26,if sight.cell(0, k%vision::N, k/vision::N) {0} else {163}];
+        }
+        self.fog.update(&self.pixels);
+    }
+}
+thread_local! { static MAPS: RefCell<Maps> = RefCell::new(Maps::new()); }
+pub fn preload() { MAPS.with(|_| ()); }
+
+fn stretch(tex:&Texture2D, r:Rect) {
+    draw_texture_ex(tex,r.x,r.y,WHITE,DrawTextureParams {dest_size:Some(r.size()),..Default::default()});
+}
+
+#[derive(Debug)]
+pub struct Plate {
+    index:usize,
+    rect:Rect,
+    foot:Vec2,
+    height:f32,
+    radius:f32,
+}
+
+fn separate(mut r:Rect, placed:&[Plate], top:f32) -> Rect {
+    // Place each plate at the closest free vertical interval. Keep hero
+    // and structure anchors stable when the wave around them changes.
+    let ideal=r.y.max(top);
+    let (mut up,mut down)=(ideal,ideal);
+    for _ in 0..=placed.len() {
+        let mut changed=false;
+        for b in placed {
+            if r.right()+2.<b.rect.x || r.x>b.rect.right()+2. {continue;}
+            for (dy,step) in [(&mut up,-1.),(&mut down,1.)] {
+                if *dy+r.h+2.>b.rect.y && *dy<b.rect.bottom()+2. {
+                    *dy=if step<0. {b.rect.y-r.h-2.} else {b.rect.bottom()+2.};
+                    changed=true;
+                }
+            }
+        }
+        if !changed {break;}
+    }
+    r.y=if up>=top && ideal-up<=down-ideal+4. {up} else {down};
+    r
+}
+
+impl Match {
+    pub fn fog(&self) {
+        MAPS.with(|maps| {
+            let mut maps=maps.borrow_mut();
+            maps.update(&self.g.inner.sight);
+            stretch(&maps.fog,Rect::new(0.,0.,SIZE,SIZE));
+        });
+    }
+
+    pub(super) fn minimap(&self) {
+        panel(Rect::new(MAP.x-5.,MAP.y-5.,MAP.w+10.,MAP.h+10.),INK,GOLD);
+        MAPS.with(|maps| {
+            let maps=maps.borrow();
+            stretch(&maps.terrain,MAP);
+            stretch(&maps.fog,MAP);
+        });
+        let map=|p:Vec2| MAP.point()+p*(MAP.w/SIZE);
+        let d=vec2(720.,450.)*self.zoom;
+        let lo=map(self.cam-d).max(MAP.point());
+        let hi=map(self.cam+d).min(MAP.point()+MAP.size());
+        draw_rectangle_lines(lo.x,lo.y,hi.x-lo.x,hi.y-lo.y,2.,LIGHT.with_alpha(0.85));
+        for (i,u) in self.g.units.iter().enumerate().rev() {
+            if u.hp<=0. || self.g.hidden(i,0) { continue; }
+            let p=map(u.pos);
+            let c=TEAM[u.team];
+            match u.kind {
+                Kind::Hero(_) => {
+                    draw_circle(p.x,p.y,5.5,INK);
+                    draw_circle(p.x,p.y,4.2,if i==0 {GOLD} else {c});
+                    if i==0 {draw_circle_lines(p.x,p.y,7.,2.,LIGHT);}
+                }
+                Kind::Tower => panel(Rect::new(p.x-3.5,p.y-3.5,7.,7.),c,INK),
+                Kind::Core => { diamond(p,9.,INK); diamond(p,7.,c); },
+                _ => draw_circle(p.x,p.y,1.9,c),
+            }
+        }
+    }
+
+    pub fn plates(&self)->Vec<Plate> {
+        let mut out=Vec::with_capacity(28);
+        for (i,u) in self.g.units.iter().enumerate() {
+            if u.hp<=0. || self.g.hidden(i,0) {continue;}
+            let foot=vec2(720.,450.)+(u.pos-self.cam)/self.zoom;
+            let summon=self.g.summon_owner(i).is_some();
+            let height=sprites::size(u.kind,summon).1/self.zoom;
+            if foot.x<0. || foot.x>1440. || foot.y<55. || foot.y-height>800. { continue; }
+            let (w,h,r)=match u.kind {
+                Kind::Hero(3|7)=>(108.,32.,46.),
+                Kind::Hero(_)=>(108.,32.,31.),
+                Kind::Core=>(125.,13.,100.),
+                Kind::Tower=>(95.,12.,62.),
+                _ if summon=>(53.,8.,36.),
+                _ => ((37./self.zoom).clamp(26.,41.),6.,19.),
+            };
+            let top=if !self.follow && foot.x>550. && foot.x<890. {119.} else {67.};
+            let desired=Rect::new(foot.x-w*0.5,foot.y-height-h-6.,w,h);
+            if desired.bottom()<top && foot.y < top+20. {continue;}
+            let rect=separate(desired,&out,top);
+            out.push(Plate{index:i,rect,foot,height,radius:r/self.zoom});
+        }
+        out
+    }
+
+    pub fn pick(&self, plates:&[Plate], m:Vec2) -> Option<usize> {
+        if MAP.contains(m) || self.on_hud(m) {return None;}
+        if let Some(hit)=plates.iter().find(|b| b.rect.contains(m)) {return Some(hit.index);}
+        plates.iter().filter_map(|b| {
+            let d=m-b.foot;
+            let score=vec2(d.x/b.radius,(d.y+0.45*b.height)/(0.65*b.height)).length_squared();
+            (score<=1.).then_some((score,b.index))
+        }).min_by(|a,b|a.0.total_cmp(&b.0)).map(|(_,i)|i)
+    }
+
+    pub fn highlighted(&self,i:usize,hover:Option<usize>) -> Option<Color> {
+        let u=&self.g.units[i];
+        if hover==Some(i) {Some(LIGHT)}
+        else if self.selected==Some(u.id) {Some(if self.g.deniable(0,i) {GOLD} else {TEAM[u.team]})}
+        else if i==0 { Some(GOLD.with_alpha(0.58)) }
+        else {None}
+    }
+
+    pub fn draw_plates(&self,ui:&Ui,plates:&[Plate],hover:Option<usize>) {
+        set_camera(&view_camera(Rect::new(0.,0.,1440.,900.)));
+        for b in plates {
+            let i=b.index;
+            let u=&self.g.units[i];
+            let c=if i==0 {GOLD} else {TEAM[u.team]};
+            let r=b.rect;
+            let marked=hover==Some(i)||self.selected==Some(u.id);
+            let border=if marked {LIGHT} else {c.with_alpha(0.58)};
+            if let Kind::Hero(h)=u.kind {
+                panel(r,INK,border);
+                let word=self.status_word(i).unwrap_or(if i==0 {"YOU"} else {HEROES[h]});
+                ui.fit(word,r.x+65.,r.y+13.,14.,if i==0 {GOLD} else {LIGHT},79.);
+                draw_rectangle(r.x+3.,r.y+3.,21.,26.,c.with_alpha(0.22));
+                ui.mid(&u.level.to_string(),r.x+13.5,r.y+21.,14.,LIGHT);
+                bar(Rect::new(r.x+27.,r.y+16.,r.w-31.,7.),u.hp/u.max_hp,c);
+                bar(Rect::new(r.x+27.,r.y+25.,r.w-31.,3.),u.mana/u.max_mana.max(1.),BLUE);
+            } else {
+                bar(Rect::new(r.x+1.,r.y+1.,r.w-2.,r.h-2.),u.hp/u.max_hp,c);
+                if marked { draw_rectangle_lines(r.x-1.,r.y-1.,r.w+2.,r.h+2.,2.,LIGHT); }
+                if self.g.invulnerable(i) {
+                    diamond(vec2(r.x-10.,r.center().y),8.,INK);
+                    diamond(vec2(r.x-10.,r.center().y),6.,GOLD);
+                }
+                if self.g.deniable(0,i) {
+                    diamond(vec2(r.right()+4.,r.center().y),4.,INK);
+                    diamond(vec2(r.right()+4.,r.center().y),2.8,GOLD);
+                }
+            }
+        }
+        if let Some(i)=hover {
+            let u=&self.g.units[i];
+            if self.g.deniable(0,i) {
+                ui.mid("DENY",ui.mouse.x,ui.mouse.y-16.,16.,GOLD);
+            } else if u.kind==Kind::Core && self.g.invulnerable(i) {
+                ui.mid("Destroy any inner tower to expose this core",720.,144.,18.,LIGHT);
+            }
+        }
+    }
+}
