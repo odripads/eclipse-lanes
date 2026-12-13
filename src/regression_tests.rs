@@ -190,3 +190,128 @@ fn full_match_preserves_per_tick_invariants() {
     assert!(fountain_respawns > 0, "match exercised no normal respawn");
     assert!(countdown_ticks > 0, "match exercised no respawn countdown");
 }
+
+fn hero_gold(g: &Game) -> [usize; 10] {
+    std::array::from_fn(|i| g.units[i].gold)
+}
+
+fn lane_creep(g: &mut Game, team: usize, kind: Kind) -> usize {
+    let i = g.push(team, kind, vec2(1000., 490.));
+    let (hp, damage, range) = match kind {
+        Kind::Melee => (420., 17., 70.),
+        Kind::Ranged => (290., 25., 420.),
+        _ => unreachable!(),
+    };
+    g.units[i].max_hp = hp;
+    g.units[i].hp = hp;
+    g.units[i].damage = damage;
+    g.units[i].range = range;
+    i
+}
+
+#[test]
+fn last_hit_pays_gold_to_the_killer_only() {
+    let mut g = Game::with_seed(0, 5);
+    let victim = lane_creep(&mut g, 1, Kind::Melee);
+    let before = hero_gold(&g);
+    g.damage(0, victim, 1e7, false);
+
+    assert_eq!(g.units[victim].hp, 0.);
+    assert_eq!(g.units[0].gold, before[0] + 22);
+    assert_eq!(g.units[0].cs, 1);
+    for i in 1..10 {
+        assert_eq!(
+            g.units[i].gold, before[i],
+            "hero {i} shared the last-hit gold"
+        );
+    }
+}
+
+#[test]
+fn deny_pays_the_enemy_no_gold() {
+    let mut g = Game::with_seed(0, 5);
+    let ally = lane_creep(&mut g, 0, Kind::Ranged);
+    g.units[ally].hp = 0.4 * g.units[ally].max_hp;
+    let before = hero_gold(&g);
+    g.damage(0, ally, 1e7, false);
+
+    assert_eq!(g.units[ally].hp, 0.);
+    assert_eq!(g.inner.ex[0].denies, 1);
+    assert_eq!(g.units[0].cs, 0);
+    for i in 0..10 {
+        assert_eq!(g.units[i].gold, before[i], "deny changed hero {i}'s gold");
+    }
+    assert!(g.cues_since(0).any(|c| c.cue
+        == Cue::Deny {
+            src: 0,
+            victim: ally
+        }));
+    assert!(!g.cues_since(0).any(|c| matches!(c.cue, Cue::Bounty { .. })));
+}
+
+#[test]
+fn neutral_camp_kill_pays_its_listed_bounty() {
+    let mut g = Game::with_seed(0, 5);
+    g.time = CAMP_FIRST;
+    g.tick_camps();
+    let victim = g.camp_members(0).next().expect("camp did not spawn");
+    let Kind::Neutral(kind) = g.units[victim].kind else {
+        panic!("camp member was not neutral");
+    };
+    let before = hero_gold(&g);
+    g.damage(0, victim, 1e7, false);
+
+    assert_eq!(g.units[0].gold, before[0] + NEUTRALS[kind].gold);
+    assert_eq!(g.units[0].cs, 1);
+    assert_eq!(g.inner.jungle_cs[0], 1);
+    assert_eq!(g.inner.camps[0].farmed, [1, 0]);
+    for i in 1..10 {
+        assert_eq!(
+            g.units[i].gold, before[i],
+            "hero {i} shared the camp bounty"
+        );
+    }
+}
+
+#[test]
+fn tharvok_drops_the_tide_ember_when_killed() {
+    let mut g = Game::with_seed(0, 5);
+    let boss = g.boss_unit().expect("Tharvok did not spawn");
+    g.damage(0, boss, 1e7, false);
+
+    assert!(g.boss_unit().is_none());
+    assert_eq!(g.inner.boss.slain, vec![(g.time, 0)]);
+    assert_eq!(g.inner.drops.len(), 1);
+    assert_eq!(g.inner.drops[0].item, TIDE_EMBER);
+    assert!(g.inner.drops[0].pos.x.is_finite() && g.inner.drops[0].pos.y.is_finite());
+    assert!(g
+        .cues_since(0)
+        .any(|c| c.cue == Cue::BossSlain { team: 0, killer: 0 }));
+}
+
+#[test]
+fn buying_each_item_deducts_exactly_its_current_price() {
+    for item in 0..SHOP.len() {
+        let mut g = Game::with_seed(0, 5);
+        g.units[0].gold = 10_000;
+        let (cost, _) = g.price(0, item);
+        assert_eq!(cost, SHOP[item].2, "unexpected base price for item {item}");
+        assert!(g.buy(item), "could not buy item {item}");
+        assert_eq!(
+            g.units[0].gold,
+            10_000 - cost,
+            "wrong price for item {item}"
+        );
+        assert_eq!(g.units[0].items[item], 1, "item {item} was not added");
+    }
+
+    let mut g = Game::with_seed(0, 5);
+    g.units[0].items[0] = 1;
+    g.recompute(0);
+    g.units[0].gold = 10_000;
+    let (cost, used) = g.price(0, 6);
+    assert_eq!((cost, used), (SHOP[6].2 - SHOP[0].2, 1));
+    assert!(g.buy(6));
+    assert_eq!(g.units[0].gold, 10_000 - cost);
+    assert_eq!((g.units[0].items[0], g.units[0].items[6]), (0, 1));
+}
