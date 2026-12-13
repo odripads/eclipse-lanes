@@ -1206,15 +1206,15 @@ const fn base(
 /// attack period, damage-taken multiplier.
 const HERO_BASE: [Base; 10] = [
     base(540., 85., 50., 4.5, 550., 330., 300., 35., 0.8, 1.),
-    base(640., 86., 49., 3.3, 160., 320., 260., 25., 0.9, 1.),
+    base(620., 83., 49., 3.1, 160., 320., 260., 25., 0.9, 1.),
     base(470., 76., 40., 3., 500., 325., 420., 45., 0.9, 1.),
     base(700., 96., 58., 3.8, 150., 310., 280., 28., 1.05, 0.97),
-    base(640., 100., 63., 6.2, 150., 350., 260., 26., 0.68, 0.97),
-    base(555., 88., 43., 3.2, 575., 320., 440., 48., 0.95, 1.),
-    base(630., 98., 52., 3.8, 550., 320., 400., 42., 0.95, 0.92),
+    base(640., 96., 63., 5.3, 150., 350., 260., 26., 0.68, 1.),
+    base(590., 92., 45., 3.2, 575., 320., 440., 48., 0.95, 1.),
+    base(650., 100., 52., 3.8, 550., 320., 400., 42., 0.95, 0.92),
     base(780., 120., 72., 6.6, 155., 340., 230., 22., 0.8, 0.89),
-    base(555., 87., 44., 3.3, 550., 315., 420., 45., 0.95, 0.94),
-    base(620., 97., 52., 4.2, 575., 300., 300., 32., 1.0, 1.),
+    base(580., 90., 46., 3.3, 550., 315., 420., 45., 0.95, 0.94),
+    base(640., 97., 52., 4.2, 575., 305., 300., 32., 1.0, 1.),
 ];
 
 fn hero_base(h: usize) -> &'static Base {
@@ -5387,6 +5387,91 @@ mod tests {
         }
     }
 
+    /// The height tiers never stop a wave: a lone creep walks each lane from its own
+    /// base plateau down the ramp, over the river and up the enemy's ramp to both of
+    /// the enemy's towers (outer one razed for the second leg); and in autopilot
+    /// matches no lane creep stands stalled, out of any fight, at 3 or 6 minutes.
+    #[test]
+    fn creeps_cross_the_tiers_to_the_towers_and_none_stall() {
+        for team in 0..2 {
+            for lane in 0..3 {
+                let mut g = quiet(0);
+                g.units[0].pos = fountain(0);
+                let start = lane_pt(team, lane, 0).lerp(lane_pt(team, lane, 1), 0.12);
+                let c = creep(&mut g, team, Kind::Melee, start);
+                g.inner.ex[c].lane = lane;
+                g.units[c].max_hp = 1e7;
+                g.units[c].hp = 1e7;
+                let foe = 1 - team;
+                let tower = |tier: usize| {
+                    (STRUCT0..FIRST_MINION)
+                        .find(|&s| g.units[s].kind == Kind::Tower && g.units[s].pos.distance(tower_pos(foe, lane, tier)) < 1.)
+                        .unwrap()
+                };
+                let (outer, inner) = (tower(0), tower(1));
+                let mut reached = [f32::NAN; 2];
+                for t in 0..30 * 240 {
+                    g.step(1. / 30.);
+                    let d0 = g.units[c].pos.distance(g.units[outer].pos);
+                    if reached[0].is_nan() && d0 < 700. {
+                        reached[0] = g.time;
+                        // raze the outer tower: the creep goes on to the inner one
+                        g.units[outer].hp = 0.;
+                        g.on_death(outer, c);
+                    }
+                    // the inner tower stands up on the base plateau: the creep has
+                    // climbed the ramp when it stands beside it on high ground
+                    let up = crate::layout::tier_at(g.units[c].pos) == crate::layout::HIGH;
+                    if !reached[0].is_nan() && up && g.units[c].pos.distance(g.units[inner].pos) < 300. {
+                        reached[1] = g.time;
+                        break;
+                    }
+                    assert!(t < 30 * 240 - 1, "team {team} lane {lane}: creep stalled at {:?} (outer reached {:?})", g.units[c].pos, reached[0]);
+                }
+                assert!(
+                    crate::layout::tier_at(tower_pos(foe, lane, 1)) == crate::layout::HIGH,
+                    "the inner tower stands on high ground"
+                );
+                eprintln!("team {team} lane {lane}: outer tower at {:.0} s, inner at {:.0} s", reached[0], reached[1]);
+            }
+        }
+        for (hero, seed) in [(3usize, 2931u64), (7, 11), (0, 0xC0FF_EE11), (5, 77)] {
+            let mut g = Game::with_seed(hero, seed);
+            g.inner.autopilot = true;
+            for t in [180., 360.] {
+                while g.time < t - 6. && g.winner.is_none() {
+                    g.step(1. / 30.);
+                }
+                let lane_creep = |g: &Game, i: usize| {
+                    matches!(g.units[i].kind, Kind::Melee | Kind::Ranged) && g.alive(i) && g.inner.ex[i].owner.is_none()
+                };
+                let before: Vec<(usize, Vec2)> = (FIRST_MINION..g.units.len())
+                    .filter(|&i| lane_creep(&g, i))
+                    .map(|i| (g.units[i].id, g.units[i].pos))
+                    .collect();
+                while g.time < t && g.winner.is_none() {
+                    g.step(1. / 30.);
+                }
+                let mut stalled = vec![];
+                for i in FIRST_MINION..g.units.len() {
+                    if !lane_creep(&g, i) {
+                        continue;
+                    }
+                    let Some(&(_, was)) = before.iter().find(|b| b.0 == g.units[i].id) else { continue };
+                    let p = g.units[i].pos;
+                    let team = g.units[i].team;
+                    let fighting = g.units.iter().enumerate().any(|(j, u)| {
+                        u.team != team && g.alive(j) && u.kind != Kind::Ward && u.pos.distance(p) < 900.
+                    });
+                    if p.distance(was) < 25. && !fighting {
+                        stalled.push((i, p));
+                    }
+                }
+                assert!(stalled.is_empty(), "seed {seed} t={t}: lane creeps stalled out of any fight: {stalled:?}");
+            }
+        }
+    }
+
     /// Each fountain stands on flat, open ground of its own behind its core: a hero
     /// respawning there is clear of the core's plinth, and the burn ward doesn't
     /// reach the core's centre.
@@ -7918,3 +8003,5 @@ mod ward_vision_report {
         }
     }
 }
+
+
