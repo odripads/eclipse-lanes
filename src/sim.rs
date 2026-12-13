@@ -853,15 +853,15 @@ const fn base(
 /// attack period, damage-taken multiplier.
 const HERO_BASE: [Base; 10] = [
     base(540., 85., 50., 4.5, 550., 330., 300., 35., 0.8, 1.),
-    base(700., 105., 56., 4., 160., 335., 260., 25., 0.9, 0.92),
-    base(500., 80., 42., 3., 500., 325., 420., 45., 0.9, 1.),
-    base(730., 110., 60., 4., 150., 310., 280., 28., 1.05, 0.9),
+    base(660., 92., 50., 3.4, 160., 320., 260., 25., 0.9, 0.94),
+    base(470., 76., 40., 3., 500., 325., 420., 45., 0.9, 1.),
+    base(700., 96., 58., 3.8, 150., 310., 280., 28., 1.05, 0.93),
     base(660., 104., 64., 6.5, 150., 350., 260., 26., 0.68, 0.88),
-    base(480., 75., 41., 3., 575., 320., 440., 48., 0.95, 1.),
-    base(520., 82., 42., 3., 550., 320., 400., 42., 0.95, 1.),
-    base(760., 118., 64., 6.5, 155., 340., 230., 22., 0.85, 0.86),
-    base(500., 78., 43., 3.2, 550., 315., 420., 45., 0.95, 1.),
-    base(580., 90., 50., 4., 575., 300., 300., 32., 1.0, 1.),
+    base(540., 86., 43., 3.2, 575., 320., 440., 48., 0.95, 1.),
+    base(600., 94., 50., 3.6, 550., 320., 400., 42., 0.95, 0.94),
+    base(800., 125., 75., 7., 155., 340., 230., 22., 0.8, 0.85),
+    base(545., 85., 44., 3.3, 550., 315., 420., 45., 0.95, 1.),
+    base(620., 97., 52., 4.2, 575., 300., 300., 32., 1.0, 1.),
 ];
 
 fn hero_base(h: usize) -> &'static Base {
@@ -1920,12 +1920,12 @@ impl Game {
                 for j in self.aoe_targets(team, pos, 270.) {
                     tot += self.damage(i, j, d, true);
                 }
-                self.heal(i, 0.15 * tot);
+                self.heal(i, 0.1 * tot);
                 self.fx(pos, pos, 270., team, 0.35, 1);
             }
             (1, 1) => {
                 let e = &mut self.inner.ex[i];
-                e.shield = rv([150., 230., 310., 390.]) + 1.2 * ap;
+                e.shield = rv([120., 190., 260., 330.]) + 1.2 * ap;
                 e.shield_t = 4.;
                 self.fx(pos, pos, 50., team, 4., 2);
             }
@@ -1933,7 +1933,7 @@ impl Game {
                 let to = reach(450.);
                 self.units[i].pos = to;
                 let d = rv([80., 130., 180., 230.]) + 0.6 * ap;
-                let stun = rv([0.8, 1.0, 1.2, 1.4]);
+                let stun = rv([0.6, 0.8, 1.0, 1.2]);
                 for j in self.aoe_targets(team, to, 170.) {
                     self.damage(i, j, d, true);
                     self.stun(j, stun);
@@ -1941,8 +1941,8 @@ impl Game {
                 self.fx(pos, to, 170., team, 0.4, 3);
             }
             (1, 3) => {
-                let d = rv([300., 450., 600., 600.]) + 1.4 * ap;
-                let stun = rv([1.25, 1.5, 1.75, 1.75]);
+                let d = rv([260., 390., 520., 520.]) + 1.4 * ap;
+                let stun = rv([1.0, 1.25, 1.5, 1.5]);
                 for j in self.aoe_targets(team, pos, 380.) {
                     self.damage(i, j, d, true);
                     self.stun(j, stun);
@@ -1952,15 +1952,15 @@ impl Game {
             // ---- Aethra
             (2, 0) => {
                 let c = reach(800.);
-                let d = rv([120., 180., 240., 300.]) + 1.1 * ap;
+                let d = rv([95., 155., 215., 275.]) + 1.1 * ap;
                 for j in self.aoe_targets(team, c, 150.) {
                     self.damage(i, j, d, true);
-                    self.slow(j, 2., 0.35);
+                    self.slow(j, 1.5, 0.25);
                 }
                 self.fx(pos, c, 150., team, 0.4, 1);
             }
             (2, 1) => {
-                let heal = rv([100., 155., 210., 265.]) + ap;
+                let heal = rv([65., 105., 145., 185.]) + ap;
                 for j in 0..10 {
                     let u = &self.units[j];
                     if u.team == team && u.hp > 0. && u.pos.distance(pos) <= 500. {
@@ -1973,7 +1973,7 @@ impl Game {
             }
             (2, 3) => {
                 let c = reach(900.);
-                let d = rv([420., 630., 840., 840.]) + 2. * ap;
+                let d = rv([280., 420., 560., 560.]) + 2. * ap;
                 self.pending(i, 3, c, 320., d, 0., 0.8, 4);
                 self.fx(pos, c, 320., team, 0.8, 4);
             }
@@ -1996,7 +1996,7 @@ impl Game {
             }
             (3, 3) => {
                 let c = reach(800.);
-                let d = rv([300., 425., 550., 550.]) + 1.2 * ap;
+                let d = rv([260., 370., 480., 480.]) + 1.2 * ap;
                 self.pending(i, 3, c, 400., d, rv([1.5, 1.75, 2., 2.]), 0.6, 18);
                 self.fx(pos, c, 400., team, 0.6, 16);
             }
@@ -2057,7 +2057,7 @@ impl Game {
                 self.fx(pos, to, 40., team, 0.3, 21);
             }
             (5, 3) => {
-                let d = rv([280., 420., 560., 560.]) + 1.5 * ap;
+                let d = rv([320., 470., 620., 620.]) + 1.5 * ap;
                 for j in self.aoe_targets(team, pos, 450.) {
                     self.damage(i, j, d, true);
                     self.slow(j, 2.5, 0.3);
@@ -2068,7 +2068,7 @@ impl Game {
             (6, 0) => {
                 let t = rv([1.2, 1.6, 2., 2.4]);
                 self.root(tgt, t);
-                self.add_dot(i, tgt, rv([20., 30., 40., 50.]) + 0.2 * ap, t, 8);
+                self.add_dot(i, tgt, rv([30., 42., 54., 66.]) + 0.2 * ap, t, 8);
                 self.fx(pos, tp, 40., team, 0.5, 8);
             }
             (6, 1) => {
@@ -2090,8 +2090,8 @@ impl Game {
                 self.fx(c, c, 60., team, 0.6, 12);
             }
             (6, 3) => {
-                let t = rv([1.5, 2., 2.5, 2.5]);
-                let d = rv([200., 300., 400., 400.]) + 1.2 * ap;
+                let t = rv([1.75, 2.25, 2.75, 2.75]);
+                let d = rv([240., 350., 460., 460.]) + 1.2 * ap;
                 for j in self.aoe_targets(team, pos, 600.) {
                     self.damage(i, j, d, true);
                     if self.alive(j) && !is_struct(self.units[j].kind) {
@@ -2106,7 +2106,7 @@ impl Game {
             (7, 0) => {
                 self.inner.ex[i].spin = 2.;
                 let z = self.add_zone(i, pos, 250., 2., 0.25, 22);
-                z.dmg = rv([18., 28., 38., 48.]) + 0.1 * ap;
+                z.dmg = rv([22., 33., 44., 55.]) + 0.1 * ap;
                 z.follow = Some(i);
             }
             (7, 1) => {
@@ -3987,9 +3987,13 @@ mod tests {
             .lengths
             .iter()
             .fold((f32::MAX, 0f32), |(a, b), &t| (a.min(t), b.max(t)));
+        let mut sorted = r.lengths.clone();
+        sorted.sort_by(|a, b| a.total_cmp(b));
+        let pct = |p: f32| sorted[((sorted.len() - 1) as f32 * p) as usize];
         println!(
-            "{} matches, {} decided; Dawn {} / Dusk {}; length avg {:.0}s min {:.0}s max {:.0}s",
-            r.games, r.decided, r.side_wins[0], r.side_wins[1], avg, lo, hi
+            "{} matches, {} decided; Dawn {} / Dusk {}; length avg {:.0}s min {:.0}s max {:.0}s (p10 {:.0}s p50 {:.0}s p90 {:.0}s p99 {:.0}s)",
+            r.games, r.decided, r.side_wins[0], r.side_wins[1], avg, lo, hi,
+            pct(0.1), pct(0.5), pct(0.9), pct(0.99)
         );
         println!(
             "| Hero | Win % | Damage / match | Kills / match | Deaths / match | Casts / match |"
@@ -4019,9 +4023,12 @@ mod tests {
         assert_eq!(r.never_cast, 0, "a hero never cast a spell");
     }
 
-    /// Every hero against every other over 200 seeded matches: each hero wins
+    /// Every hero against every other over 400 seeded matches: each hero wins
     /// 35–65% of its games, sides stay near even and matches last 12–25 minutes.
-    /// Release builds only (it plays 200 full matches).
+    /// 400 rather than 200 puts the 43–57% side band's edges near three
+    /// standard errors out: with 200, an even matchup misses it about one run
+    /// in twenty.
+    /// Release builds only (it plays 400 full matches).
     #[test]
     #[cfg_attr(debug_assertions, ignore)]
     fn balance_roster() {
@@ -4029,7 +4036,7 @@ mod tests {
         let n = std::env::var("ECLIPSE_ROSTER")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(200);
+            .unwrap_or(400);
         let r = roster(n, 0xB417);
         print_roster(&r);
         let n = r.games as f32;
