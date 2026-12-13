@@ -12,9 +12,9 @@ godot --path godot                # play: hero select, then a match
 godot --path godot -- --hero 3 --play         # skip the menu
 ```
 
-`build.sh` copies the shared sfx, music, fonts, hero art and forge models from `../assets`
-into `assets/game/` (git-ignored) and runs one headless import. Rebuild after a sim change,
-or after new forge models land.
+`build.sh` copies the shared sfx, music, fonts, hero art, painted key art and forge models
+from `../assets` into `assets/game/` (git-ignored) and runs one headless import. Rebuild
+after a sim change, or after new forge models land.
 
 ## Controls
 
@@ -38,6 +38,11 @@ or after new forge models land.
 | G | quality: balanced / high |
 | M, F, Esc | mute, fullscreen, pause |
 
+In the menus: Enter plays, Up/Down choose on the title, 1-0 or the arrows pick a hero (a
+number on the title jumps straight to that hero), P toggles practice pace. Esc goes from
+hero select back to the title, and quits from the title. Once a match has loaded, a key
+or click ends the loading screen's short hold.
+
 ## How it fits together
 
 - **Scale.** 1 sim unit = 0.02 m, so the 4800-unit map is 96 m across. World X = sim x, world
@@ -50,11 +55,21 @@ or after new forge models land.
   32 floats a row, missiles 10, zones 12, dots 4), the cue stream (hits, casts, deaths, spell
   impacts, announcer) and newly spawned effects. GDScript interpolates between the last two
   snapshots, so the 3D view is smooth at any frame rate.
-- **Scripts.** `main` (app shell), `battle` (match loop, input), `world` (terrain, water,
-  foliage MultiMeshes, landmarks), `forest` (bakes the forge's trees, bush, rocks and stump
-  into light MultiMesh meshes at start-up), `units`/`unit_view` (pooled unit views, animation synced
-  to the sim's attack release), `fx` (spells, missiles, zones, statuses), `hud`/`overlay`
-  (HUD and health bars), `camera_rig`, `sfx` (audio), `harness` (shots, fps, hitches, smoke).
+- **Scripts.** `main` (app shell), `menu` (title and hero select), `loading` (the match's
+  loading screen), `art` (key art: threaded loads, cover-fit drift, scrims), `battle` (match
+  loop, input), `world` (terrain, water, foliage MultiMeshes, landmarks), `forest` (bakes the
+  forge's trees, bush, rocks and stump into light MultiMesh meshes at start-up),
+  `units`/`unit_view` (pooled unit views, animation synced to the sim's attack release), `fx`
+  (spells, missiles, zones, statuses), `hud`/`overlay` (HUD and health bars), `camera_rig`,
+  `sfx` (audio), `harness` (shots, fps, hitches, smoke).
+- **Key art.** The title, hero select, loading and results screens are drawn over the
+  painted key art in `../assets/art` (1280x720 JPEGs, imported lossless). `Art` loads each
+  one once on ResourceLoader's worker threads: the title and loading art when the app
+  starts, the ten hero splashes when the menu opens. The splashes are freed when a match
+  starts and requested again on the way back to hero select. While the menu covers the
+  screen, the root viewport skips 3D rendering (`disable_3d`). Hero select crossfades the
+  splashes (0.35 s); the hero cards keep the renders of each hero's 3D model. Gradient
+  scrims keep the text legible.
 
 The one sim change is a read-only accessor, `Game::preview_target` in `src/sim.rs`, so
 the aim indicator can highlight the unit a unit-target cast would hit.
@@ -97,6 +112,7 @@ for `<name>`; nothing else needs to change. Missing names keep the KayKit placeh
 
 ```sh
 bash godot/tools/shoot.sh                   # shots into shots/latest, then a headless smoke match
+bash godot/tools/shoot.sh OUT --select-all --no-smoke   # hero select with each of the ten splashes
 bash godot/tools/shoot.sh --quality high    # screenshot preset
 bash godot/tools/shoot.sh --fps --no-shots  # fps in a midlane fight and a teamfight
 bash godot/tools/shoot.sh OUT --no-shots --no-smoke --hitch 180   # frame-time recorder
@@ -112,8 +128,20 @@ cast does (in range, out of range, cancelled; every point, dash and unit-target 
 clicks on a creep's chest or bar pick that creep among real overlapping models, the
 structure rules the inspect panel states are the sim's, every tooltip number and
 cooldown equals the sim's, muted or stale announcer lines never play, and overlays take
-clicks before the shop rows under them. It prints one `PROBE` line per check and exits
-non-zero when one fails.
+clicks before the shop rows under them. The `art` section loads all twelve key art
+textures (directly and on worker threads) and checks they are 1280x720 and lossless,
+that the menu frees the splashes when a match starts, that the loading screen holds and
+skips as stated with 15+ one-line tips, and that every text drawn straight onto the art
+(title, loading, hero select over each splash) clears WCAG contrast (4.5:1, or 3:1 from
+24 px) against the painting and scrims under it, at 1920x1080 and at an M2 Air's
+fullscreen 1920x1248. It prints one `PROBE` line per check and exits non-zero when one
+fails.
+
+The screenshot run starts with the front end: `00_title`, `00_menu` (hero select;
+`--select-all` shoots `00_select_<hero>` for all ten instead) and `00_loading` (the
+match's loading screen, held a moment for the shot). Those and the results screens
+(`11_end`, `ending_results`) are also saved at 1280x720 (`<name>_720.png`), the scale a
+720p window shows the same layout at, to judge small text.
 
 The smoke match also watches the ending: once a core falls, orders stop, the camera eases
 to the core while it collapses (`Battle.FINALE`, 2.2 s), and only then do the results show.
@@ -193,5 +221,5 @@ Hitch fixes:
 
 See [`assets/CREDITS.md`](assets/CREDITS.md) for this client's models, textures and
 procedural assets, and [`../assets/CREDITS.md`](../assets/CREDITS.md) for the assets shared with
-the 2D client (sound, announcer, music, fonts, forge models). Placeholder characters and
+the 2D client (sound, announcer, music, fonts, key art, forge models). Placeholder characters and
 buildings: KayKit (CC0).
