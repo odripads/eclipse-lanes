@@ -16,6 +16,15 @@ processing and format: [`sfx/README.md`](sfx/README.md).
 `menu.ogg` (hero select theme) and `battle.ogg` (in-match loop): instrumental tracks generated
 for Eclipse with ElevenLabs Music on the project owner's plan.
 
+## Key art (`art/`)
+
+`menu.jpg` (title screen), `loading.jpg` (match loading screen) and the ten hero splashes
+(`veyra.jpg` ... `brannoc.jpg`, hero select): painted key art generated for Eclipse with
+ElevenLabs image generation (the gpt-image-2.6-sunburst model) on the project owner's plan.
+Delivered as 1280x720 PNGs and encoded here as progressive 4:4:4 JPEG (libjpeg-turbo,
+quality 86-92, each under 300 KB). Both clients use them: Godot copies them in through `godot/build.sh`,
+and the 2D client embeds them (`src/keyart.rs`).
+
 ## Fonts
 
 | File | Font | Licence |
