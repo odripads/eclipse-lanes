@@ -819,6 +819,15 @@ func _build_landmarks() -> void:
 		add_child(node)
 		var piece: Node3D = made[1]
 		_floaters.append([piece, piece.position.y, i * 1.3])
+	# the side and hidden shops: a stall facing the map's centre at each site
+	var sites := SimBridge.shop_sites()
+	for j in sites.size() / 3:
+		var p := Vector2(sites[j * 3 + 1], sites[j * 3 + 2])
+		var stall := Landmarks.shop_stall(sites[j * 3] > 1.5)
+		stall.position = at(p.x, p.y)
+		var to_mid := (Vector2(Defs.SIZE, Defs.SIZE) * 0.5 - p)
+		stall.rotation.y = atan2(to_mid.x, to_mid.y)
+		add_child(stall)
 	var burn: float = SimBridge.fountain_burn_radius() * S
 	for team in 2:
 		var f: Vector2 = SimBridge.fountain(team)

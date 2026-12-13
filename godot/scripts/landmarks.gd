@@ -383,6 +383,40 @@ static func shrine(lane: int, node: int, y: float) -> Array:
 
 static var _ward_tex := {}
 
+## A shop stall away from the bases (SimBridge.shop_sites): four posts, a counter with
+## a few wares, a sloped awning (teal for a side shop, violet for a hidden one) and a
+## glowing lantern. Built once per site when the world loads.
+static func shop_stall(hidden: bool) -> Node3D:
+	var awning := Color8(170, 120, 230) if hidden else Color8(80, 180, 160)
+	var wood := Color8(110, 78, 52)
+	var st := _st()
+	for q: Vector2 in [Vector2(-1.3, -0.9), Vector2(1.3, -0.9), Vector2(1.3, 0.9), Vector2(-1.3, 0.9)]:
+		_beam(st, Vector3(q.x, -0.2, q.y), Vector3(q.x, 2.5 if q.y < 0.0 else 2.08, q.y), 0.07, wood)
+	_box(st, Vector3(0, 0.45, 0.9), Vector3(1.35, 0.6, 0.25), wood.lightened(0.1))
+	_box(st, Vector3(0, 1.08, 0.9), Vector3(1.45, 0.04, 0.32), wood.darkened(0.2))
+	_box(st, Vector3(-0.7, 1.27, 0.85), Vector3(0.18, 0.15, 0.15), Color8(200, 160, 90))
+	_box(st, Vector3(-0.25, 1.22, 0.9), Vector3(0.12, 0.1, 0.12), Color8(150, 110, 70))
+	_crystal(st, Vector3(0.6, 1.34, 0.85), 0.12, 0.4, awning.lightened(0.3))
+	var cloth := _st()
+	_hexa(cloth, [Vector3(-1.55, 2.48, -1.15), Vector3(1.55, 2.48, -1.15), Vector3(1.55, 2.02, 1.3), Vector3(-1.55, 2.02, 1.3),
+		Vector3(-1.55, 2.56, -1.15), Vector3(1.55, 2.56, -1.15), Vector3(1.55, 2.1, 1.3), Vector3(-1.55, 2.1, 1.3)], awning)
+	var mesh := MeshInstance3D.new()
+	mesh.mesh = _mesh([[st, wood_material()], [cloth, wood_material()]])
+	var node := Node3D.new()
+	node.name = "HiddenShop" if hidden else "SideShop"
+	node.add_child(mesh)
+	var lamp := MeshInstance3D.new()
+	var bulb := SphereMesh.new()
+	bulb.radius = 0.14
+	bulb.height = 0.28
+	bulb.radial_segments = 10
+	bulb.rings = 5
+	lamp.mesh = bulb
+	lamp.material_override = glow_material(Color(1.0, 0.85, 0.5) if not hidden else Color(0.85, 0.7, 1.0), 2.2)
+	lamp.position = Vector3(1.25, 1.78, 1.08)
+	node.add_child(lamp)
+	return node
+
 ## Decal textures of the fountain burn ring (albedo, and emission black where transparent):
 ## a bright rim, a dashed inner line and rune ticks. `cut` (centre and radius as fractions
 ## of the ring's radius) clears a disc: the core's plinth, which the ring passes behind.

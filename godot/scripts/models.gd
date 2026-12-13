@@ -61,6 +61,9 @@ const PLACEHOLDERS := {
 	"rubble": {"file": "hex/building_destroyed.gltf", "scale": 2.6, "structure": true},
 	# Thorne's Grove Sentinel: forge auto-loads the rigged model; sticks are only a missing-file fallback.
 	"summon_treant": {"file": "summon_treant.glb", "procedural": "treant", "scale": 1.0},
+	# the team couriers: a floating lantern wisp with a satchel (no forge model yet)
+	"courier_dawn": {"file": "", "procedural": "courier", "scale": 1.0, "team": ["CourierRing"]},
+	"courier_dusk": {"file": "", "procedural": "courier", "scale": 1.0, "team": ["CourierRing"]},
 }
 
 const DEFAULT_CLIPS := {"idle": "Idle", "run": "Running_A", "death": "Death_A", "victory": "Cheer"}
@@ -88,6 +91,7 @@ static func name_for(kind: int, hero: int, team: int) -> String:
 		Defs.K_MELEE: return "creep_%s_melee" % side
 		Defs.K_RANGED: return "creep_%s_ranged" % side
 		Defs.K_TOWER: return "tower_%s" % side
+		Defs.K_COURIER: return "courier_%s" % side
 		_: return "core_%s" % side
 
 ## Registry name for a summoned unit, by its owner's hero id.
@@ -158,6 +162,8 @@ static func instantiate(name: String) -> Node3D:
 	var s := spec(name)
 	if s.get("procedural", "") == "treant":
 		return _treant()
+	if s.get("procedural", "") == "courier":
+		return _courier()
 	var path: String = s["scene"]
 	if path.is_empty():
 		return Node3D.new()
@@ -209,6 +215,57 @@ static func _treant() -> Node3D:
 		arm.position = Vector3(side * 0.45, 1.15, 0.1)
 		arm.rotation = Vector3(0.5, 0, side * 0.9)
 		root.add_child(arm)
+	return root
+
+static var _courier_mats: Array = []
+
+## A courier: a lantern wisp floating at chest height, a team-coloured ring around
+## it (dress() tints "CourierRing") and a satchel slung under it. Its three
+## materials are shared by both couriers and made once.
+static func _courier() -> Node3D:
+	if _courier_mats.is_empty():
+		var glow := StandardMaterial3D.new()
+		glow.albedo_color = Color(1.0, 0.86, 0.55)
+		glow.emission_enabled = true
+		glow.emission = Color(1.0, 0.78, 0.4)
+		glow.emission_energy_multiplier = 2.4
+		var ring := StandardMaterial3D.new()
+		ring.albedo_color = Color(0.85, 0.85, 0.85)
+		ring.metallic = 0.6
+		ring.roughness = 0.35
+		var bag := StandardMaterial3D.new()
+		bag.albedo_color = Color(0.42, 0.28, 0.17)
+		bag.roughness = 0.9
+		_courier_mats = [glow, ring, bag]
+	var root := Node3D.new()
+	var wisp := MeshInstance3D.new()
+	var sph := SphereMesh.new()
+	sph.radius = 0.32
+	sph.height = 0.64
+	wisp.mesh = sph
+	wisp.material_override = _courier_mats[0]
+	wisp.position.y = 1.35
+	wisp.name = "CourierWisp"
+	root.add_child(wisp)
+	var ring := MeshInstance3D.new()
+	var tor := TorusMesh.new()
+	tor.inner_radius = 0.42
+	tor.outer_radius = 0.52
+	ring.mesh = tor
+	# a surface material, not an override: dress() swaps in the team-tinted copy
+	ring.set_surface_override_material(0, _courier_mats[1])
+	ring.position.y = 1.35
+	ring.rotation.x = 0.35
+	ring.name = "CourierRing"
+	root.add_child(ring)
+	var bag := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(0.38, 0.3, 0.26)
+	bag.mesh = box
+	bag.material_override = _courier_mats[2]
+	bag.position = Vector3(0, 0.88, -0.08)
+	bag.name = "CourierBag"
+	root.add_child(bag)
 	return root
 
 ## Meshes inside a character that are weapons/props (hidden unless listed in "props").
