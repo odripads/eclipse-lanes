@@ -24,7 +24,10 @@ func run(m: Node, a: Dictionary) -> void:
 	else:
 		dir = String(a["shoot"])
 		DirAccess.make_dir_recursive_absolute(dir)
-		await _shoot()
+		if a.has("ending"):
+			await _shoot_ending()
+		else:
+			await _shoot()
 	get_tree().quit(code)
 
 # ------------------------------------------------------------------ helpers
@@ -277,9 +280,43 @@ func _shoot() -> void:
 		await _snap("08_base_assault")
 	_until(b, func(bb): return bb.bridge.winner() >= 0, 4000.0, 60)
 	b.cur = b.bridge.units()
-	await _wait(2.0)
-	await _snap("09_end")
+	# the ending: the camera on the fallen core as it collapses, then the results
+	while b.finale_t < 1.4:
+		await get_tree().process_frame
+	await _snap("09_finale")
+	await _wait(Battle.FINALE + 0.8)
+	await _snap("11_end")
 	print("shoot done: winner=", b.bridge.winner(), " time=", Defs.clock(b.bridge.time()))
+
+## --shoot DIR --ending: an autopilot match played to its end at once, then the ending as
+## the player sees it: the fallen core 0.4, 1.2 and 2.0 s into the finale, and the results.
+func _shoot_ending() -> void:
+	var b: Battle = await _new(int(args.get("hero", "0")), int(args.get("seed", "7")))
+	# skip to a core near death, watch its last seconds live, as the main shoot does
+	var low := func(bb: Battle) -> int:
+		var n := bb.cur.size() / Defs.U_STRIDE
+		for i in range(10, n):
+			var o := i * Defs.U_STRIDE
+			if int(bb.cur[o + Defs.U_KIND]) == Defs.K_CORE and bb.cur[o + Defs.U_HP] > 0.0 and bb.cur[o + Defs.U_HP] < bb.cur[o + Defs.U_MHP] * 0.25:
+				return i
+		return -1
+	if _until(b, func(bb): return low.call(bb) >= 0, 4000.0, 30):
+		_look(b, _pos(b, low.call(b)), 1.0)
+		var t0 := Time.get_ticks_msec()
+		while b.bridge.winner() < 0 and Time.get_ticks_msec() - t0 < 60000:
+			await get_tree().process_frame
+	_until(b, func(bb): return bb.bridge.winner() >= 0, 4000.0, 60)
+	for t in [0.4, 1.2, 2.0]:
+		while b.finale_t < t:
+			await get_tree().process_frame
+		await _snap("ending_%.1f" % t)
+	while not b.ended:
+		await get_tree().process_frame
+	await _wait(0.8)
+	await _snap("ending_results")
+	print("shoot ending: winner=%d at %s, camera %.0f units from the fallen core" % [
+		b.bridge.winner(), Defs.clock(b.bridge.time()),
+		b.rig.focus.distance_to(CameraRig.follow_point(Vector2(b.cur[b.finale_core * Defs.U_STRIDE + Defs.U_X], b.cur[b.finale_core * Defs.U_STRIDE + Defs.U_Y]), b.rig.zoom))])
 
 # ------------------------------------------------------------------ fps
 
@@ -911,9 +948,46 @@ func _smoke() -> int:
 				b.rig.follow = true
 	await _frames(3)
 	var w := b.bridge.winner()
+	var end_ok := await _smoke_ending(b) if w >= 0 else false
 	print("SMOKE %s winner=%d time=%s score=%s frames=%d views=%d wall=%.1fs" % [
-		"OK" if w >= 0 else "FAIL", w, Defs.clock(b.bridge.time()), b.bridge.score(), frames,
+		"OK" if w >= 0 and end_ok else "FAIL", w, Defs.clock(b.bridge.time()), b.bridge.score(), frames,
 		b.units.views.size(), (Time.get_ticks_msec() - t0) / 1000.0])
 	print("SMOKE sync: attack release mean %.3f s over %d; cast release mean %.3f s, max %.3f s over %d wound-up casts" % [
 		b.sync_err_sum / maxf(b.sync_err_n, 1), b.sync_err_n, b.cast_err_sum / maxf(b.cast_err_n, 1), b.cast_err_max, b.cast_err_n])
-	return 0 if w >= 0 else 1
+	return 0 if w >= 0 and end_ok else 1
+
+## The ending, watched frame by frame once a core has fallen: player input is off, the
+## camera closes on the fallen core while its collapse plays (its view keeps animating),
+## the results wait out Battle.FINALE, then input comes back for the results panel.
+func _smoke_ending(b: Battle) -> bool:
+	var core := b.finale_core
+	if core < 0:
+		print("SMOKE ending: no fallen core found")
+		return false
+	var cb := core * Defs.U_STRIDE
+	var want := CameraRig.follow_point(Vector2(b.cur[cb + Defs.U_X], b.cur[cb + Defs.U_Y]), b.rig.zoom)
+	var d0 := b.rig.focus.distance_to(want)
+	var early := false
+	var input_on := false
+	var t := Time.get_ticks_msec()
+	while not b.ended and Time.get_ticks_msec() - t < 8000:
+		early = early or b.hud._end != 0
+		input_on = input_on or b.input_enabled
+		await get_tree().process_frame
+	var waited := (Time.get_ticks_msec() - t) / 1000.0
+	# the rig keeps its focus off the map edge: a corner core is reached as near as that allows
+	var at := b.rig.focus
+	b.rig.focus = want
+	b.rig._clamp()
+	var reach := b.rig.focus
+	b.rig.focus = at
+	var d1 := at.distance_to(reach)
+	var v := b.units.view(core)
+	var dying := v.dying if v else 0.0
+	await _frames(2)
+	var ok := b.ended and b.hud._end != 0 and not early and not input_on and b.input_enabled \
+		and d1 < 60.0 and dying > Battle.FINALE * 0.6
+	print("SMOKE ending %s: %s core fell; orders off through the finale (%s), camera %.0f -> %.0f units from it (%.0f short of the core where the map edge stops it), collapse played %.1f s, results after %.1f s more (shown early %s)" % [
+		"OK" if ok else "FAIL", Defs.TEAM_NAME[1 - b.bridge.winner()], not input_on, d0, d1,
+		reach.distance_to(want), dying, waited, early])
+	return ok

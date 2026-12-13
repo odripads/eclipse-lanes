@@ -368,10 +368,11 @@ static func bar_safe_top(vp: Vector2, x: float, follow_button: bool) -> float:
 	return TOP_SAFE
 
 ## The "Space  Follow hero" button shows: the camera roams, the hero lives, and neither
-## the shop nor an end screen covers the top of the screen.
+## the shop nor an end screen covers the top of the screen, and no core is falling (the
+## ending holds the camera on it).
 func follow_button_shown() -> bool:
 	return battle != null and battle.rig != null and not battle.rig.follow and battle.me_alive() \
-		and not _shop and _end == 0
+		and not _shop and _end == 0 and battle.finale_t < 0.0
 
 static var _recipes: Array = []
 

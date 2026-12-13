@@ -49,6 +49,14 @@ var last_lock := -1
 var selected := -1
 var selected_id := -1
 var ended := false
+## The ending: seconds since a core fell (-1 before), the fallen core's row, and the input
+## setting to restore once the results show. Orders stop, the camera eases to the core
+## and its collapse plays out (units and effects keep animating) for FINALE seconds.
+var finale_t := -1.0
+var finale_core := -1
+var _input_before := true
+var _collapse_t := 0.0
+const FINALE := 2.2
 ## Each team's core is exposed (attackable), by the sim's rule (Game::invulnerable, read
 ## through unit_info): set once, when the tower fall that exposed it is announced.
 var core_open := [false, false]
@@ -219,7 +227,11 @@ func _frame(dt: float) -> void:
 		return
 	dt = minf(dt, 0.1)
 	var running := not paused and bridge.winner() < 0
-	units.process_mode = Node.PROCESS_MODE_INHERIT if running else Node.PROCESS_MODE_DISABLED
+	if bridge.winner() >= 0 and finale_t < 0.0:
+		_begin_finale()
+	# the world keeps moving through the ending (the sim has stopped); a pause freezes it
+	var animating := not paused
+	units.process_mode = Node.PROCESS_MODE_INHERIT if animating else Node.PROCESS_MODE_DISABLED
 	fx.process_mode = units.process_mode
 	if running:
 		acc += (fixed_step if fixed_step > 0.0 else dt * time_scale * (0.82 if bridge.practice() else 1.0))
@@ -243,10 +255,11 @@ func _frame(dt: float) -> void:
 	_handle_cues(bridge.take_cues())
 	_handle_spawned(bridge.take_spawned())
 	Perf.add_since("cues", tc)
-	var udt := dt if running else 0.0
+	var udt := dt if animating else 0.0
 	_check_selection()
 	units.hovered = _hover_index()
-	units.cast_phases = bridge.cast_phases()
+	# (in the ending no cast is under way: the sim stopped mid wind-up)
+	units.cast_phases = bridge.cast_phases() if finale_t < 0.0 else PackedFloat32Array()
 	units.selected = selected
 	var tu := Perf.start()
 	units.update(prev, cur, alpha, udt)
@@ -256,6 +269,11 @@ func _frame(dt: float) -> void:
 		rig.follow = true
 	_was_alive = alive
 	rig.locked = not input_enabled
+	if finale_t >= 0.0 and finale_core >= 0 and not paused:
+		var b := finale_core * Defs.U_STRIDE
+		var want := CameraRig.follow_point(Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y]), rig.zoom)
+		rig.follow = false
+		rig.focus = rig.focus.lerp(want, 1.0 - exp(-3.5 * dt))
 	rig.update(dt, _follow_target(), alive, hud.blocks_edge_pan())
 	var lock := bridge.structure_lock() if alive else -1
 	fx.set_lock(lock)
@@ -270,9 +288,60 @@ func _frame(dt: float) -> void:
 	_update_cursor()
 	if audio:
 		audio.listener = rig.focus
-	if bridge.winner() >= 0 and not ended:
+	if finale_t >= 0.0 and not paused:
+		finale_t += dt
+		# the collapse keeps throwing dust and crystal shards until the results show
+		_collapse_t -= dt
+		if _collapse_t <= 0.0 and finale_t < FINALE and finale_core >= 0:
+			_collapse_t = 0.3
+			_collapse_fx(false)
+	if finale_t >= FINALE and not ended:
 		ended = true
+		input_enabled = _input_before
 		hud.show_end(bridge.winner() == int(cur[Defs.U_TEAM]))
+
+## A core fell: stop taking orders, settle every unit out of its swing (the sim no longer
+## moves them), and turn the camera to the fallen core while it collapses.
+func _begin_finale() -> void:
+	finale_t = 0.0
+	var loser := 1 - bridge.winner()
+	finale_core = core_row(loser)
+	_input_before = input_enabled
+	input_enabled = false
+	aim_slot = -1
+	attack_armed = false
+	select(-1)
+	if shop_open:
+		toggle_shop()
+	scoreboard = false
+	cur = settled(cur)
+	prev = cur
+	acc = 0.0
+	hud.banner("Core Destroyed", "The %s core has fallen" % Defs.TEAM_NAME[loser], 1 - loser)
+	if finale_core >= 0:
+		_collapse_fx(true)
+		_collapse_t = 0.3
+
+## Dust and the loser's crystal shards round the fallen core; `big` is the first blast.
+func _collapse_fx(big: bool) -> void:
+	var b := finale_core * Defs.U_STRIDE
+	var at := world.at(cur[b + Defs.U_X], cur[b + Defs.U_Y], 0.0)
+	var loser := 1 - bridge.winner()
+	for k in (3 if big else 2):
+		fx.burst("dust", at + Vector3(randf_range(-2.0, 2.0), 0.6 + randf() * 3.0, randf_range(-2.0, 2.0)),
+			Color(0.72, 0.64, 0.52, 0.85), 40, 2.5)
+	fx.burst("level", at + Vector3(randf_range(-1.0, 1.0), 1.0 + randf() * 2.5, randf_range(-1.0, 1.0)),
+		Defs.TEAM[loser].lightened(0.3), 60 if big else 24)
+	rig.shake(0.6 if big else 0.12)
+
+## `rows` with every swing and channel over (phase -1): what the views show once the sim
+## has stopped, so nobody holds an attack pose through the ending.
+static func settled(rows: PackedFloat32Array) -> PackedFloat32Array:
+	var out := rows.duplicate()
+	for b in range(0, out.size(), Defs.U_STRIDE):
+		out[b + Defs.U_PHASE] = -1.0
+		out[b + Defs.U_CHAN] = 0.0
+	return out
 
 func _hover_index() -> int:
 	if not input_enabled or hud.mouse_over_ui():
