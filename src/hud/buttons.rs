@@ -637,8 +637,16 @@ impl Match {
                 ui.text(&format!("→  {next}"), r.x + 196. + ui.width(now, 15.) + 12., y, 14., BUFFED);
             }
             let mut sx = r.x + 372.;
+            // scalings in their stat's colour; a note such as "120 wide" in gold, as hud.gd
             for part in scale.split("  ").filter(|p| !p.is_empty()) {
-                ui.text(part, sx, y, 13., if part.ends_with("AP") { AP_C } else { ATK_C });
+                let c = if part.ends_with(" AP") {
+                    AP_C
+                } else if part.ends_with(" ATK") {
+                    ATK_C
+                } else {
+                    GOLD.with_alpha(0.85)
+                };
+                ui.text(part, sx, y, 13., c);
                 sx += ui.width(part, 13.) + 12.;
             }
             y += 21.;
