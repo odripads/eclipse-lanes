@@ -35,8 +35,23 @@ var _end := 0                 # 0 playing, 1 victory, 2 defeat
 var _end_t := 0.0
 var _recap: Array = []
 var _drag_map := false
-## Shop row the last single left click picked (-1 none); a right-click or a double-click buys.
+## Shop item the last single left click picked (-1 none): the details pane shows it;
+## a right-click or a double-click on an item buys.
 var _shop_pick := -1
+## The shop's open tab: 0 Basics, 1 Upgrades, 2 Consumables.
+var _shop_tab := 0
+## Stash slot a right click armed for selling at the base shop (-1 none), its item,
+## and the seconds left to confirm.
+var _stash_slot := -1
+var _stash_item := -1
+var _stash_t := 0.0
+## The hero's suggested items (SimBridge.builds), how many of them are early ones, and
+## stash slots per hero: fixed for the match, fetched once.
+var _build := PackedInt32Array()
+var _early := 3
+var _stash_n := 6
+## SimBridge.shop_sites(): [site (1 side, 2 hidden), x, y] per shop away from the bases.
+var _sites := PackedFloat32Array()
 ## Inventory slot a right click armed for selling (-1 none), the item in it, and the
 ## seconds left to confirm with a second right click on it.
 var _sell_slot := -1
@@ -86,6 +101,20 @@ func setup(b: Battle) -> void:
 	portrait.setup(Vector2i(300, 300), false)
 	portrait.show_unit(Models.name_for(Defs.K_HERO, b.hero, 0), 0)
 	minimap_tex = b.world.minimap
+	init_shop(b.hero)
+
+## The shop's fixed data for hero `hero`: its suggested items, the stash's size and the
+## shops away from the bases (setup calls it; probes without a world call it directly).
+func init_shop(hero: int) -> void:
+	_build = SimBridge.builds(hero)
+	_early = SimBridge.build_early()
+	_stash_n = SimBridge.stash_slots()
+	_sites = SimBridge.shop_sites()
+	var n := actives().size()
+	for a in [_item_ready_t, _item_fail_t, _item_press_t, _item_cd_prev]:
+		a.resize(n)
+		a.fill(0.0)
+	_shop_data()
 
 # ------------------------------------------------------------------ api used by Battle
 
@@ -115,7 +144,8 @@ func end_warm_text() -> void:
 ## unit inspected): drawn once while loading so no glyph is rasterised mid-fight.
 const WARM_FONTS := [[28, "display", 4], [19, "bold", 0], [17, "bold", 0], [15, "bold", 0],
 	[14, "body", 0], [13, "bold", 2], [12, "body", 0], [30, "display", 3], [30, "display", 4],
-	[16, "bold", 0], [14, "bold", 0], [13, "bold", 0], [15, "body", 0], [17, "bold", 3]]
+	[34, "display", 0], [20, "display", 0], [20, "bold", 0], [16, "bold", 0], [16, "body", 0],
+	[14, "bold", 0], [13, "body", 0], [13, "bold", 0], [15, "body", 0], [17, "bold", 3]]
 
 func _warm_fonts() -> void:
 	var abc := "ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789 •·%+-/:!?'()"
@@ -145,16 +175,26 @@ func press_slot(i: int) -> void:
 
 ## Active item `j` (SimBridge.active_items() index) was refused, or went off.
 func fail_item(j: int) -> void:
-	if j >= 0 and j < 3:
+	if j >= 0 and j < _item_fail_t.size():
 		_item_fail_t[j] = 1.0
 
 func press_item(j: int) -> void:
-	if j >= 0 and j < 3:
+	if j >= 0 and j < _item_press_t.size():
 		_item_press_t[j] = 1.0
 
+## Open or close the shop; it opens on the hero's next suggested item.
 func show_shop(on: bool) -> void:
 	_shop = on
 	_shop_pick = -1
+	if on and battle != null and not battle.stats.is_empty():
+		var next := _build_done(_have(battle.stats)).find(0)
+		if next >= 0:
+			pick_item(_build[next])
+
+## Open the shop on item `k`: its tab, picked, details showing.
+func pick_item(k: int) -> void:
+	_shop_pick = k
+	_shop_tab = item_tab(k)
 
 func show_pause(on: bool) -> void:
 	_pause = on
@@ -228,15 +268,50 @@ func _input(e: InputEvent) -> void:
 		return
 	get_viewport().set_input_as_handled()
 	var left := mb.button_index == MOUSE_BUTTON_LEFT
-	if hit.begins_with("shop_row"):
-		# buying is deliberate: right-click or double-click a row (or keys 1-6); a single
-		# left click only picks the row. Headings, gaps and the frame never buy.
-		var i := int(hit.substr(8))
+	if hit.begins_with("shop_row") or hit.begins_with("shop_rec") or hit.begins_with("shop_part") \
+			or hit.begins_with("shop_into"):
+		# buying is deliberate: right-click or double-click an item; a single left
+		# click only picks it (the details pane shows its recipe). Headings, gaps and
+		# the frame never buy.
+		var i := shop_item_at(hit)
+		if i < 0:
+			return
 		if mb.button_index == MOUSE_BUTTON_RIGHT or (left and mb.double_click):
 			battle.buy(i)
 		elif left:
-			_shop_pick = i
-			toast("%s    •    %d g    •    Right-click or double-click to buy" % [battle.shop_items[i][0], battle.bridge.price(i)])
+			pick_item(i)
+			if battle.audio:
+				battle.audio.ui("ui_click")
+		return
+	if hit.begins_with("shop_tab"):
+		if left:
+			_shop_tab = clampi(int(hit.substr(8)), 0, 2)
+			if battle.audio:
+				battle.audio.ui("ui_click")
+		return
+	if hit == "shop_buy":
+		if left and _shop_pick >= 0:
+			battle.buy(_shop_pick)
+		return
+	if hit == "shop_goal":
+		if left and _shop_pick >= 0:
+			battle.toggle_goal(_shop_pick)
+		return
+	if hit == "quick_buy":
+		if left:
+			battle.quick_buy()
+		elif mb.button_index == MOUSE_BUTTON_RIGHT:
+			battle.clear_goal()
+		return
+	if hit == "courier_go" or hit == "courier_home":
+		if left:
+			battle.courier(hit == "courier_go")
+		return
+	if hit.begins_with("stash"):
+		if mb.button_index == MOUSE_BUTTON_RIGHT:
+			_stash_click(int(hit.substr(5)))
+		elif left:
+			battle.courier(true)
 		return
 	if hit == "minimap":
 		var p := _map_point(m)
@@ -249,6 +324,12 @@ func _input(e: InputEvent) -> void:
 	if hit.begins_with("inv"):
 		if mb.button_index == MOUSE_BUTTON_RIGHT:
 			_sell_click(int(hit.substr(3)))
+		elif left and _shop:
+			# with the shop open, a click on a held item shows its recipe
+			var slots: PackedInt32Array = battle.stats.get("slots", PackedInt32Array())
+			var s := int(hit.substr(3))
+			if s < slots.size() and slots[s] >= 0:
+				pick_item(slots[s])
 		return
 	if hit.begins_with("top_hero"):
 		if left:
@@ -271,15 +352,31 @@ func _input(e: InputEvent) -> void:
 	elif hit == "buyback_btn":
 		battle.try_buyback()
 
+## The shop item a shop hit name stands for: a grid cell ("shop_row<k>"), a suggested
+## item ("shop_rec<j>"), a part in the picked item's recipe ("shop_part<j>") or what the
+## picked item builds into ("shop_into<j>"); -1 for none.
+func shop_item_at(hit: String) -> int:
+	var n := battle.shop_items.size()
+	if hit.begins_with("shop_row"):
+		var k := int(hit.substr(8))
+		return k if k >= 0 and k < n else -1
+	var j := int(hit.substr(8)) if hit.begins_with("shop_rec") else int(hit.substr(9))
+	if hit.begins_with("shop_rec"):
+		return _build[j] if j >= 0 and j < _build.size() else -1
+	if _shop_pick < 0 or _shop_pick >= n:
+		return -1
+	var list: PackedInt32Array = battle.shop_items[_shop_pick][4] if hit.begins_with("shop_part") else _into[_shop_pick]
+	return list[j] if j >= 0 and j < list.size() else -1
+
 ## Right click on inventory slot `s`: the first click arms the sale and says what it pays,
 ## a second one on the same slot within the toast's time sells. Away from the shop the
 ## click only says why it can't.
 func _sell_click(s: int) -> void:
-	var slots := inventory_slots(battle.stats["items"])
-	if s >= slots.size():
+	var slots: PackedInt32Array = battle.stats.get("slots", PackedInt32Array())
+	if s >= slots.size() or slots[s] < 0:
 		return
 	var item: int = slots[s]
-	if not battle.bridge.can_shop():
+	if int(battle.stats.get("reach", 0)) == 0:
 		battle.sell(item)
 		_sell_slot = -1
 		return
@@ -292,6 +389,29 @@ func _sell_click(s: int) -> void:
 	_sell_item = item
 	_sell_t = 2.4
 	toast("Sell %s for %d g?    •    Right-click again to confirm" % [battle.shop_items[item][0], SimBridge.sell_value(item)])
+	if battle.audio:
+		battle.audio.ui("ui_click")
+
+## Right click on stash slot `s`: like an inventory slot, at the base shop the first
+## click arms the sale and a second one sells; away from it the click says why not.
+func _stash_click(s: int) -> void:
+	var stash := stash_slots(battle.stats.get("stash", PackedInt32Array()))
+	if s >= stash.size():
+		return
+	var item: int = stash[s]
+	if int(battle.stats.get("reach", 0)) & 1 == 0:
+		battle.sell_stash(item)
+		_stash_slot = -1
+		return
+	if _stash_slot == s and _stash_item == item and _stash_t > 0.0:
+		_stash_slot = -1
+		_stash_t = 0.0
+		battle.sell_stash(item)
+		return
+	_stash_slot = s
+	_stash_item = item
+	_stash_t = 2.4
+	toast("Sell %s from the stash for %d g?    •    Right-click again to confirm" % [battle.shop_items[item][0], SimBridge.sell_value(item)])
 	if battle.audio:
 		battle.audio.ui("ui_click")
 
@@ -339,7 +459,7 @@ func _block(name: String, r: Rect2) -> void:
 static func recap_rect(vp: Vector2, rows: int, shop_open: bool) -> Rect2:
 	var r := Rect2(vp.x * 0.5 - 290, 250, 580, 150 + rows * 32)
 	if shop_open:
-		var up: Rect2 = shop_rects(vp)["upgrade_panel"]
+		var up: Rect2 = shop_panel_rect(vp)
 		var x := up.position.x - 16 - r.size.x
 		if x >= 14.0:
 			r.position.x = x
@@ -384,10 +504,10 @@ static func status_origin(vp: Vector2) -> Vector2:
 	return Vector2(con.position.x + 190.0, con.position.y - 46.0)
 
 ## Screen areas the HUD always covers during play (frames included): the top bar, the
-## personal tally, the pause button, the minimap and the console.
+## personal tally, the pause button, the minimap, the console and the satchel.
 static func covered_rects(vp: Vector2) -> Array[Rect2]:
 	return [top_rect(vp), Rect2(8, 6, 342, 56), Rect2(vp.x - 142, 6, 134, 56),
-		map_rect(vp).grow(14), console_rect(vp).grow(6)]
+		map_rect(vp).grow(14), console_rect(vp).grow(6), satchel_rect(vp).grow(6)]
 
 ## The top bar: score and clock in the middle, five hero portraits a side.
 static func top_rect(vp: Vector2) -> Rect2:
@@ -409,39 +529,67 @@ static func top_slot(vp: Vector2, team: int, k: int) -> Rect2:
 static func inspect_rect(vp: Vector2) -> Rect2:
 	var m := map_rect(vp)
 	return Rect2(m.position.x - 8, m.position.y - 8 - 12 - 172, m.size.x + 16, 172)
-## The shop: the Armory panel with the base item rows ("shop_panel", "shop_row0".."shop_row5")
-## and the active item rows under them ("shop_row12".."shop_row14"), and, to its left, the
-## Upgrades panel with one row per upgrade ("upgrade_panel", "shop_row6".."shop_row11").
-## Row keys are shop() indices, so a click on any row buys the same way (right-click or
-## double-click).
-## Active items in the Armory: heading height, then one row step each.
-const ACTIVE_HEAD := 30.0
-const ACTIVE_STEP := 40.0
-## Keys of the active items, in SimBridge.active_items() order (battle.gd ITEM_KEYS).
-const ITEM_KEY_NAMES := ["Z", "X", "C"]
-## What each active item does, short enough for its shop row (the full text is the tooltip).
-const ACTIVE_LINES := ["Wash off roots, silences, slows and poisons",
-	"Step up to 550 toward the cursor", "Shield allied heroes within 700"]
-static func shop_rects(vp: Vector2) -> Dictionary:
-	var w := 560.0
-	var base := SimBridge.base_items()
-	var act := SimBridge.active_items()
-	# (under the base rows: the actives heading and rows, then a short margin that keeps
-	# the panel above the gold bag, which closes the shop)
-	var r := Rect2(vp.x - w - 16, 84, w, 72 + base * 88 + ACTIVE_HEAD + act.size() * ACTIVE_STEP + 14)
+## The shop ("shop_panel"), right of centre under the top bar: its title and the shops
+## in reach, the hero's suggested items ("shop_rec0".."shop_rec7", SimBridge.builds),
+## three tabs ("shop_tab0".."shop_tab2": Basics, Upgrades, Consumables), the open tab's
+## items as a grid ("shop_row<k>", k a shop() index) and, right of the grid, the picked
+## item's details ("shop_details"): its recipe tree with owned and missing parts, what
+## it builds into ("shop_into0".."), "shop_buy" and, for an upgrade, "shop_goal" (make
+## it the quick-buy goal). A right-click or a double-click on any item buys it; a single
+## left click picks it.
+const SHOP_W := 1000.0
+const SHOP_H := 492.0
+const SHOP_COLS := 7
+const SHOP_CELL := Vector2(78, 94)
+const SHOP_STEP := Vector2(84, 100)
+const TAB_NAMES := ["Basics", "Upgrades", "Consumables"]
+const REC_STEP := 52.0
+
+static func shop_panel_rect(vp: Vector2) -> Rect2:
+	return Rect2(vp.x - 16 - SHOP_W, 84, SHOP_W, SHOP_H)
+
+## The picked item's details, right of the grid.
+static func details_rect(vp: Vector2) -> Rect2:
+	var r := shop_panel_rect(vp)
+	var x := r.position.x + 24 + SHOP_COLS * SHOP_STEP.x + 8
+	return Rect2(x, r.position.y + 116, r.end.x - 20 - x, r.size.y - 116 - 18)
+
+## Every clickable piece of the shop with tab `tab` open (see shop_panel_rect).
+static func shop_rects(vp: Vector2, tab := 0) -> Dictionary:
+	var r := shop_panel_rect(vp)
 	var out := {"shop_panel": r}
-	for i in base:
-		out["shop_row%d" % i] = Rect2(r.position.x + 16, r.position.y + 72 + i * 88, w - 32, 80)
-	# the active items (shop 12-14): a compact row each under the Armory's own
-	var ay := r.position.y + 72 + base * 88 + ACTIVE_HEAD
-	for j in act.size():
-		out["shop_row%d" % act[j]] = Rect2(r.position.x + 16, ay + j * ACTIVE_STEP, w - 32, ACTIVE_STEP - 4)
-	var n := recipes().size()
-	var uw := 470.0
-	var u := Rect2(r.position.x - 16 - uw, 84, uw, n * 88 + 108)
-	out["upgrade_panel"] = u
-	for i in n:
-		out["shop_row%d" % (base + i)] = Rect2(u.position.x + 16, u.position.y + 72 + i * 88, uw - 32, 80)
+	var x0 := r.position.x
+	var y0 := r.position.y
+	var early := SimBridge.build_early()
+	for j in 8:
+		out["shop_rec%d" % j] = Rect2(x0 + 150 + j * REC_STEP + (12 if j >= early else 0), y0 + 62, 44, 44)
+	for t in 3:
+		out["shop_tab%d" % t] = Rect2(x0 + 24 + t * 196, y0 + 124, 188, 38)
+	var items: Array = tab_items(tab)
+	for n in items.size():
+		out["shop_row%d" % items[n]] = Rect2(x0 + 24 + (n % SHOP_COLS) * SHOP_STEP.x,
+			y0 + 174 + (n / SHOP_COLS) * SHOP_STEP.y, SHOP_CELL.x, SHOP_CELL.y)
+	var d := details_rect(vp)
+	out["shop_details"] = d
+	out["shop_buy"] = Rect2(d.position.x + 14, d.end.y - 52, 196, 40)
+	out["shop_goal"] = Rect2(d.position.x + 220, d.end.y - 52, d.size.x - 234, 40)
+	return out
+
+## The satchel, right of the console: the quick-buy slot ("quick_buy"), the stash
+## ("stash0".."stash5") and the courier's buttons ("courier_go", "courier_home").
+static func satchel_rect(vp: Vector2) -> Rect2:
+	var con := console_rect(vp)
+	var x := con.end.x + 12
+	return Rect2(x, con.position.y, minf(vp.x - 14 - x, 400.0), con.size.y)
+
+static func satchel_rects(vp: Vector2) -> Dictionary:
+	var r := satchel_rect(vp)
+	var out := {"satchel": r, "quick_buy": Rect2(r.position.x + 12, r.position.y + 12, 46, 46)}
+	for s in SimBridge.stash_slots():
+		out["stash%d" % s] = Rect2(r.position.x + 74 + s * 44, r.position.y + 70, 38, 38)
+	var w := (r.size.x - 34) * 0.5
+	out["courier_go"] = Rect2(r.position.x + 12, r.end.y - 46, w, 34)
+	out["courier_home"] = Rect2(r.position.x + 22 + w, r.end.y - 46, w, 34)
 	return out
 
 ## Projected unit bars stay below this screen y: the top HUD (score, clock, hero
@@ -463,13 +611,82 @@ func follow_button_shown() -> bool:
 	return battle != null and battle.rig != null and not battle.rig.follow and battle.me_alive() \
 		and not _shop and _end == 0 and battle.finale_t < 0.0
 
-static var _recipes: Array = []
+static var _tabs: Array = []          # shop indices per tab, cheapest first (hidden-shop basics last)
+static var _inside: Array = []        # per shop index: PackedByteArray, 1 for every item in its tree
+static var _into: Array = []          # per shop index: the completed items it is a direct part of
+static var _active_of := PackedInt32Array()   # per shop index: its active_items() index, -1 none
 
-## SimBridge.recipes(), fetched once: [[upgrade, component, component, recipe gold], ...].
-static func recipes() -> Array:
-	if _recipes.is_empty():
-		_recipes = SimBridge.recipes()
-	return _recipes
+## SimBridge.shop() worked into the tables the shop draws from, once.
+static func _shop_data() -> void:
+	if not _tabs.is_empty():
+		return
+	var shop := SimBridge.shop()
+	var n := shop.size()
+	var tabs: Array = [[], [], []]
+	_into = []
+	_active_of.resize(n)
+	for k in n:
+		var it: Array = shop[k]
+		tabs[clampi(int(it[3]), 0, 2)].append(k)
+		_into.append(PackedInt32Array())
+		_active_of[k] = int(it[7])
+	for u in n:
+		for p in (shop[u][4] as PackedInt32Array):
+			var into: PackedInt32Array = _into[p]
+			into.append(u)
+			_into[p] = into
+	for u in n:
+		var row := PackedByteArray()
+		row.resize(n)
+		var stack: Array = [u]
+		while not stack.is_empty():
+			var v: int = stack.pop_back()
+			for p in (shop[v][4] as PackedInt32Array):
+				row[p] = 1
+				stack.append(p)
+		_inside.append(row)
+	var key := func(k: int) -> int:
+		return (100000 if int(shop[k][6]) == 4 else 0) + int(shop[k][2]) * 64 + k
+	for t in 3:
+		tabs[t].sort_custom(func(a: int, b: int) -> bool: return key.call(a) < key.call(b))
+	_tabs = tabs
+
+## Shop indices on tab `t` (0 Basics, 1 Upgrades, 2 Consumables), in grid order.
+static func tab_items(t: int) -> Array:
+	_shop_data()
+	return _tabs[clampi(t, 0, 2)]
+
+## The tab item `k` sits on.
+static func item_tab(k: int) -> int:
+	_shop_data()
+	for t in 3:
+		if (_tabs[t] as Array).has(k):
+			return t
+	return 0
+
+## Item `k` goes into completed item `u`, directly or inside one of its parts.
+static func goes_into(u: int, k: int) -> bool:
+	_shop_data()
+	return u >= 0 and u < _inside.size() and k >= 0 and (_inside[u] as PackedByteArray)[k] == 1
+
+## Item `k`'s index into SimBridge.active_items() (its cooldown slot), -1 without a use.
+static func active_of(k: int) -> int:
+	_shop_data()
+	return _active_of[k] if k >= 0 and k < _active_of.size() else -1
+
+## Stash counts (one per shop() entry) as its slots: a stack takes one.
+static func stash_slots(counts: PackedInt32Array) -> Array:
+	_shop_data()
+	var slots: Array = []
+	for k in counts.size():
+		if counts[k] <= 0:
+			continue
+		if (_tabs[2] as Array).has(k):
+			slots.append(k)
+		else:
+			for c in counts[k]:
+				slots.append(k)
+	return slots
 
 ## Whether the minimap shows the unit at row `b`: alive and not hidden from the player.
 static func minimap_shows(cur: PackedFloat32Array, b: int) -> bool:
@@ -497,6 +714,10 @@ func _process(dt: float) -> void:
 		_sell_t -= dt
 		if _sell_t <= 0.0:
 			_sell_slot = -1
+	if _stash_slot >= 0:
+		_stash_t -= dt
+		if _stash_t <= 0.0:
+			_stash_slot = -1
 	if not _banners.is_empty():
 		_banners[0][3] += dt
 		if _banners[0][3] > 2.8:
@@ -515,7 +736,7 @@ func _feedback(dt: float) -> void:
 		_ready_t[k] = maxf(_ready_t[k] - dt * 1.8, 0.0)
 		_fail_t[k] = maxf(_fail_t[k] - dt * 2.4, 0.0)
 		_press_t[k] = maxf(_press_t[k] - dt * 6.0, 0.0)
-	for j in 3:
+	for j in _item_ready_t.size():
 		_item_ready_t[j] = maxf(_item_ready_t[j] - dt * 1.8, 0.0)
 		_item_fail_t[j] = maxf(_item_fail_t[j] - dt * 2.4, 0.0)
 		_item_press_t[j] = maxf(_item_press_t[j] - dt * 6.0, 0.0)
@@ -532,7 +753,7 @@ func _feedback(dt: float) -> void:
 		var hot := (rects.get("ability%d" % k, Rect2()) as Rect2).has_point(m)
 		_lift[k] = move_toward(_lift[k], 1.0 if hot else 0.0, dt * 9.0)
 	var icd: PackedFloat32Array = st.get("item_cd", PackedFloat32Array())
-	for j in mini(3, icd.size()):
+	for j in mini(_item_cd_prev.size(), icd.size()):
 		if _item_cd_prev[j] > 0.0 and icd[j] <= 0.0:
 			_item_ready_t[j] = 1.0
 		_item_cd_prev[j] = icd[j]
@@ -608,6 +829,7 @@ func _draw_hud() -> void:
 	Perf.add_since("hud/inspect", t)
 	t = Perf.start()
 	_console(st)
+	_satchel(st)
 	Perf.add_since("hud/console", t)
 	t = Perf.start()
 	_status_row(st)
@@ -834,6 +1056,7 @@ func _minimap() -> void:
 			root.draw_arc(f, fr, 0, TAU, 24, Color(Defs.TEAM[t].lightened(0.3), 0.9), 1.5, true)
 	_mm_shrine()
 	_mm_jungle()
+	_mm_shops()
 	var cur := battle.cur
 	var st := Defs.U_STRIDE
 	var n := cur.size() / st
@@ -851,6 +1074,13 @@ func _minimap() -> void:
 			_mm_creeps.append(i)
 		elif kind == Defs.K_HERO:
 			_mm_heroes.append(i)
+		elif kind == Defs.K_COURIER:
+			# a courier: a small diamond in its team's colour
+			var p := _to_map(Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y]))
+			var d := PackedVector2Array([p + Vector2(0, -6), p + Vector2(5, 0), p + Vector2(0, 6), p + Vector2(-5, 0)])
+			root.draw_colored_polygon(d, Color(0, 0, 0, 0.9))
+			var e := PackedVector2Array([p + Vector2(0, -4.5), p + Vector2(3.5, 0), p + Vector2(0, 4.5), p + Vector2(-3.5, 0)])
+			root.draw_colored_polygon(e, Defs.TEAM[int(cur[b + Defs.U_TEAM])].lightened(0.25))
 	for i in _mm_creeps:
 		var b := i * st
 		var p := _to_map(Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y]))
@@ -954,6 +1184,16 @@ func _mm_jungle() -> void:
 ## A camp emblem's ring: the jungle's ochre, gold round the elder camps.
 static func camp_ring(kind: int) -> Color:
 	return Defs.GOLD if kind >= 3 else Defs.TEAM[Defs.NEUTRAL]
+
+## The side and hidden shops on the minimap (SimBridge.shop_sites): a small coin, teal
+## for a side shop and violet for a hidden one.
+func _mm_shops() -> void:
+	for j in _sites.size() / 3:
+		var p := _to_map(Vector2(_sites[j * 3 + 1], _sites[j * 3 + 2]))
+		var c: Color = HIDDEN_C if _sites[j * 3] > 1.5 else SIDE_C
+		root.draw_circle(p, 5.5, Color(0, 0, 0, 0.85))
+		root.draw_circle(p, 4.0, c)
+		root.draw_circle(p, 1.6, Color(0.05, 0.06, 0.08))
 
 ## The Gloamwell on the minimap: a gem at its spot while it stands, with the claim Dawn
 ## sees building as an arc around it, and a faint ring in the seconds before it rises.
@@ -1073,6 +1313,8 @@ func _unit_title(u: Dictionary, kind: int, team: int, mine: bool) -> Array:
 			return [u.get("name", "Wild creature"), "%s    •    %d gold" % [camp if camp != "" else "Jungle", int(u.get("bounty", 0))]]
 		Defs.K_BOSS:
 			return ["Tharvok", "The Undertide  •  %d g each" % int(u.get("bounty", 0))]
+		Defs.K_COURIER:
+			return ["%s courier" % side, "Carries your stash    •    C" if mine else "Kill it for a bounty"]
 	var owner := int(u["owner"])
 	if owner >= 0 and owner < 10:
 		var oh := posmod(int(battle.cur[owner * Defs.U_STRIDE + Defs.U_HERO]), 10)
@@ -1086,7 +1328,7 @@ static func _emblem(kind: int, owner: int) -> String:
 	match kind:
 		Defs.K_TOWER:
 			return "shield"
-		Defs.K_CORE:
+		Defs.K_CORE, Defs.K_COURIER:
 			return "orb"
 		Defs.K_RANGED:
 			return "arrow"
@@ -1745,7 +1987,7 @@ static func item_tooltip(it: Array, k: int, can_sell: bool, vp: Vector2) -> Tool
 	layout.place(Vector2(console.end.x - 120, console.position.y - 90), vp)
 	return layout
 
-## Item counts (one per shop() entry) as the inventory's slots: one shop index per item held.
+## Item counts (one per shop() entry) as inventory indices: one shop index per item held.
 static func inventory_slots(counts: PackedInt32Array) -> Array:
 	var slots: Array = []
 	for k in counts.size():
@@ -1753,7 +1995,8 @@ static func inventory_slots(counts: PackedInt32Array) -> Array:
 			slots.append(k)
 	return slots
 
-## The inventory: six slots, three to a row, ITEM_SIZE px ITEM_STEP apart.
+## The inventory, slots 1 to 6 (SimBridge hero_state "slots"): each item keeps the slot it
+## landed in; keys 1-6 use it, a right-click sells it at a shop.
 const ITEM_SIZE := 62.0
 const ITEM_STEP := 70.0
 static var _actives := PackedInt32Array()
@@ -1763,22 +2006,24 @@ static func actives() -> PackedInt32Array:
 	if _actives.is_empty():
 		_actives = SimBridge.active_items()
 	return _actives
-
 func _items(st: Dictionary, x: float, y: float) -> void:
-	var slots := inventory_slots(st["items"])
+	var slots: PackedInt32Array = st.get("slots", PackedInt32Array())
+	var counts: PackedInt32Array = st["items"]
 	var m := root.get_local_mouse_position()
 	var hover := -1
 	for s in 6:
 		var base := Rect2(x + (s % 3) * ITEM_STEP, y + (s / 3) * ITEM_STEP, ITEM_SIZE, ITEM_SIZE)
-		if s < slots.size():
+		var k: int = slots[s] if s < slots.size() else -1
+		if k >= 0:
 			rects["inv%d" % s] = base
-			_item_slot(st, s, slots[s], base)
+			_item_slot(st, s, k, base)
 			if base.has_point(m):
-				hover = slots[s]
+				hover = k
 		else:
 			root.draw_rect(base.grow(2), Color(0, 0, 0, 0.9))
 			Icons.draw_empty_slot(root, base)
 			Icons.draw_bevel(root, base, Color(0.36, 0.4, 0.45))
+		Ui.text(root, "%d" % (s + 1), base.position + Vector2(4, 15), 13, Defs.LIGHT if k >= 0 else Color(Defs.SOFT, 0.5), Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
 	var g := Rect2(x - 2, y - 56, 212, 40)
 	rects["bag"] = g
 	var hot := g.has_point(m)
@@ -1790,7 +2035,7 @@ func _items(st: Dictionary, x: float, y: float) -> void:
 	var up := 80.0 if _favor_chip(st, Rect2(g.position.x, g.position.y - 40, g.size.x, 32)) else 40.0
 	_relic_chips(st, Rect2(g.position.x, g.position.y - up, g.size.x, 32))
 	if hover >= 0:
-		_tooltip = item_tooltip(battle.shop_items[hover], hover, battle.bridge.can_shop(), _vp)
+		_tooltip = item_tooltip(battle.shop_items[hover], hover, int(st.get("reach", 0)) != 0, _vp)
 
 ## Inventory slot `s` holding item `k` on rect `base`: the icon in a bevel tinted by the
 ## item's tier, lifted on hover. A passive item catches a slow sheen now and then; an
@@ -1829,7 +2074,7 @@ func _item_slot(st: Dictionary, s: int, k: int, base: Rect2) -> void:
 		var key := Rect2(r.position + Vector2(2, 2), Vector2(17, 17))
 		root.draw_rect(key, Color(0.02, 0.03, 0.04, 0.84))
 		root.draw_rect(key, Color(Icons.TIER_COLS[Icons.Tier.ACTIVE], 0.55), false, 1.0)
-		Ui.mid(root, ITEM_KEY_NAMES[j], key.get_center().x, key.end.y - 4, 13, Defs.LIGHT, Ui.bold())
+		Ui.mid(root, "%d" % (s + 1), key.get_center().x, key.end.y - 4, 13, Defs.LIGHT, Ui.bold())
 		if cooling:
 			Ui.mid(root, "%d" % ceili(cd[j]), r.get_center().x, r.get_center().y + 11, 30, Color.WHITE, Ui.display(), 4)
 		if rt > 0.0:
@@ -2021,68 +2266,348 @@ func _banner() -> void:
 	root.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	Ui.mid(root, String(b[1]), cx, y + 28, 20, Color(team_col.lightened(0.3), a), Ui.bold(), 3)
 
+## Copies of each item the player owns: the inventory and the stash.
+func _have(st: Dictionary) -> PackedInt32Array:
+	var have: PackedInt32Array = (st["items"] as PackedInt32Array).duplicate()
+	var stash: PackedInt32Array = st.get("stash", PackedInt32Array())
+	for k in mini(have.size(), stash.size()):
+		have[k] += stash[k]
+	return have
+
+## The shop (see shop_rects): title and shops in reach, the suggested items, the tabs,
+## the open tab's grid and the picked item's details.
 func _shop_panel(st: Dictionary) -> void:
-	var lay := shop_rects(_vp)
+	var lay := shop_rects(_vp, _shop_tab)
 	rects.merge(lay, true)
 	var r: Rect2 = lay["shop_panel"]
 	Ui.frame(root, r)
-	Ui.text(root, "Armory", r.position + Vector2(24, 48), 34, Defs.GOLD, Ui.display())
-	var can := bool(st["can_shop"])
-	Ui.right(root, "Right-click, double-click or 1 – 6 to buy" if can else "Return to your fountain to buy", r.end.x - 24, r.position.y + 44, 16, Defs.SOFT if can else Defs.TEAM[1].lightened(0.2))
-	var counts: PackedInt32Array = st["items"]
-	var gold := int(st["gold"])
+	Ui.text(root, "Armory", r.position + Vector2(24, 46), 34, Defs.GOLD, Ui.display())
+	var reach := int(st.get("reach", 0))
+	var where := "Away from shops    •    What you buy waits in your stash"
+	if reach & 1:
+		where = "At your fountain    •    Right-click or double-click an item to buy"
+	elif reach & 4:
+		where = "Hidden shop    •    Its rare parts here, the rest to your stash"
+	elif reach & 2:
+		where = "Side shop    •    Its wares here, the rest to your stash"
+	Ui.right(root, where, r.end.x - 24, r.position.y + 42, 16, Defs.SOFT if reach != 0 else Color8(240, 190, 120))
 	var m := root.get_local_mouse_position()
-	var base := SimBridge.base_items()
-	for i in base:
-		var it: Array = battle.shop_items[i]
-		var row: Rect2 = lay["shop_row%d" % i]
-		var afford := gold >= int(it[2])
-		_shop_row_back(row, i, row.has_point(m), afford)
-		var ic := Rect2(row.position + Vector2(8, 8), Vector2(64, 64))
-		Ui.item_icon(root, ic, i)
-		Icons.draw_bevel(root, ic, Icons.tier_colour(i))
-		Ui.text(root, "%d" % (i + 1), ic.position + Vector2(4, 16), 14, Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
-		Ui.text(root, String(it[0]), row.position + Vector2(88, 32), 22, Defs.LIGHT, Ui.bold())
-		Ui.text(root, String(it[1]), row.position + Vector2(88, 60), 16, Defs.SOFT)
-		Ui.right(root, "%d g" % int(it[2]), row.end.x - 16, row.position.y + 32, 20, Defs.GOLD if afford else UNAFFORD_C, Ui.bold())
-		if counts[i] > 0:
-			Ui.right(root, "owned × %d" % counts[i], row.end.x - 16, row.position.y + 60, 14, Defs.TEAM[0])
-	_active_rows(st, lay, m)
-	_upgrade_panel(st, lay, m)
+	var have := _have(st)
+	_suggested(lay, have, m)
+	for t in 3:
+		var tr: Rect2 = lay["shop_tab%d" % t]
+		var on := t == _shop_tab
+		var fill := Defs.GOLD_DEEP.darkened(0.3) if on else (Defs.SLATE_HI if tr.has_point(m) else Defs.SLATE)
+		Ui.panel(root, tr, fill, Defs.GOLD if on else Color(Defs.GOLD, 0.45), 5, 2 if on else 1, false)
+		Ui.mid(root, TAB_NAMES[t], tr.get_center().x, tr.end.y - 12, 17, Color.WHITE if on else Defs.LIGHT, Ui.bold())
+	_grid(st, lay, have, m)
+	_details(st, lay, have, m)
 
-## The active item rows under the Armory's: one copy each, used with Z, X and C.
-func _active_rows(st: Dictionary, lay: Dictionary, m: Vector2) -> void:
-	var act := SimBridge.active_items()
-	if act.is_empty() or not lay.has("shop_row%d" % act[0]):
-		return
-	var counts: PackedInt32Array = st["items"]
+## The hero's suggested items in buying order: owned ones (or ones gone into an owned
+## upgrade) dimmed with a green pip, the next one outlined in gold.
+func _suggested(lay: Dictionary, have: PackedInt32Array, m: Vector2) -> void:
+	var first: Rect2 = lay["shop_rec0"]
+	Ui.text(root, "Suggested", Vector2(first.position.x - 126, first.position.y + 29), 17, Defs.GOLD, Ui.bold())
+	var done := _build_done(have)
+	var next := done.find(0)
+	for j in _build.size():
+		var k := _build[j]
+		var c: Rect2 = lay["shop_rec%d" % j]
+		root.draw_rect(c.grow(2), Color(0, 0, 0, 0.9))
+		Ui.item_icon(root, c, k)
+		if done[j] == 1:
+			root.draw_rect(c, Color(0.02, 0.03, 0.05, 0.6))
+			_pip(Vector2(c.end.x - 2, c.position.y + 2), true)
+		if j == next:
+			root.draw_rect(c.grow(3), Color(Defs.GOLD, 0.65 + 0.35 * sin(_t * 4.0)), false, 2.0)
+		elif k == _shop_pick:
+			root.draw_rect(c.grow(2), Defs.GOLD, false, 1.5)
+		if c.has_point(m):
+			root.draw_rect(c, Color(1, 1, 1, 0.12))
+			_shop_tip(k, c)
+
+## Which suggested items are done: owned, gone into an owned upgrade, or (the starting
+## consumable and early parts) passed by a later suggestion already owned.
+func _build_done(have: PackedInt32Array) -> PackedByteArray:
+	var done := PackedByteArray()
+	done.resize(_build.size())
+	var later := false
+	for j in range(_build.size() - 1, -1, -1):
+		var k := _build[j]
+		var d := have[k] > 0
+		if not d:
+			for u in have.size():
+				if have[u] > 0 and goes_into(u, k):
+					d = true
+					break
+		if j < _early and later:
+			d = true
+		done[j] = 1 if d else 0
+		later = later or d
+	return done
+
+## The open tab's items: icon, what each costs the player now (owned parts count),
+## owned copies, and marks for items of the quick-buy goal and those sold away from base.
+func _grid(st: Dictionary, lay: Dictionary, have: PackedInt32Array, m: Vector2) -> void:
 	var gold := int(st["gold"])
-	var totals: PackedFloat32Array = st.get("item_cd_total", PackedFloat32Array([0, 0, 0]))
-	var first: Rect2 = lay["shop_row%d" % act[0]]
-	Ui.text(root, "Actives", Vector2(first.position.x + 4, first.position.y - 10), 22, Defs.GOLD, Ui.display())
-	Ui.right(root, "One of each    •    Use with Z   X   C", first.end.x - 4, first.position.y - 10, 14, Defs.SOFT)
-	for j in act.size():
-		var k := act[j]
-		var it: Array = battle.shop_items[k]
-		var row: Rect2 = lay["shop_row%d" % k]
-		var owned := counts[k] > 0
-		var afford := gold >= int(it[2]) and not owned
-		_shop_row_back(row, k, row.has_point(m), afford)
-		var ic := Rect2(row.position + Vector2(4, 3), Vector2(row.size.y - 6, row.size.y - 6))
+	var goal := int(st.get("goal", -1))
+	for k in tab_items(_shop_tab):
+		var c: Rect2 = lay["shop_row%d" % k]
+		var hot := c.has_point(m)
+		var price := battle.bridge.price(k)
+		var afford := gold >= price
+		_shop_row_back(c, k, hot, afford)
+		var ic := Rect2(c.position.x + 9, c.position.y + 6, 60, 60)
+		root.draw_rect(ic.grow(1.5), Color(0, 0, 0, 0.9))
 		Ui.item_icon(root, ic, k)
 		Icons.draw_bevel(root, ic, Icons.tier_colour(k))
-		Ui.text(root, ITEM_KEY_NAMES[j], ic.position + Vector2(3, 13), 13, Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
-		var tx := ic.end.x + 12
-		Ui.text(root, String(it[0]), Vector2(tx, row.position.y + 16), 17, Defs.LIGHT, Ui.bold())
-		Ui.text(root, ACTIVE_LINES[j], Vector2(tx, row.position.y + 31), 14, Defs.SOFT)
-		if owned:
-			Ui.right(root, "owned", row.end.x - 12, row.position.y + 16, 17, Defs.TEAM[0], Ui.bold())
-		else:
-			Ui.right(root, "%d g" % int(it[2]), row.end.x - 12, row.position.y + 16, 17, Defs.GOLD if afford else UNAFFORD_C, Ui.bold())
-		if j < totals.size():
-			Ui.right(root, "%d s cooldown" % int(totals[j]), row.end.x - 12, row.position.y + 31, 14, Defs.SOFT)
+		var sold := int(battle.shop_items[k][6])
+		if sold == 4:
+			_corner(ic, HIDDEN_C)
+		elif sold & 2:
+			_corner(ic, SIDE_C)
+		if goal >= 0 and (k == goal or goes_into(goal, k)):
+			root.draw_circle(ic.position + Vector2(7, 7), 5.0, Color(0, 0, 0, 0.9))
+			root.draw_circle(ic.position + Vector2(7, 7), 3.5, Defs.GOLD)
+		if have[k] > 0:
+			_pip(Vector2(ic.end.x - 2, ic.position.y + 2), true)
+			if have[k] > 1:
+				Ui.right(root, "%d" % have[k], ic.end.x - 4, ic.end.y - 4, 13, Color.WHITE, Ui.bold(), 2)
+		Ui.mid(root, "%d" % price, c.get_center().x, c.end.y - 9, 16, Defs.GOLD if afford else Color(Defs.SOFT, 0.6), Ui.bold())
+		if hot and k != _shop_pick:
+			_shop_tip(k, c)
 
-## Row background: hover lightens it, the picked row (single left click) gets a gold
+## Corner marks: sold at the side shops too, or only at the hidden ones.
+const SIDE_C := Color8(110, 214, 196)
+const HIDDEN_C := Color8(196, 140, 255)
+
+func _corner(r: Rect2, c: Color) -> void:
+	var p := Vector2(r.position.x, r.end.y)
+	root.draw_colored_polygon(PackedVector2Array([p, p + Vector2(0, -15), p + Vector2(15, 0)]), c)
+
+## An owned (green dot) or missing (red ring) pip.
+func _pip(at: Vector2, owned: bool) -> void:
+	root.draw_circle(at, 5.5, Color(0, 0, 0, 0.9))
+	if owned:
+		root.draw_circle(at, 4.0, OWNED_C)
+	else:
+		root.draw_arc(at, 3.6, 0, TAU, 12, MISSING_C, 1.6, true)
+
+const OWNED_C := Color8(96, 222, 120)
+const MISSING_C := Color8(232, 84, 74)
+
+## Hover card for shop item `k`, left of the shop panel level with `cell`.
+func _shop_tip(k: int, cell: Rect2) -> void:
+	var it: Array = battle.shop_items[k]
+	var tip := Tooltip.new()
+	tip.line(String(it[0]), 20, Defs.GOLD, Ui.display())
+	tip.line(_kind_line(k), 14, Defs.SOFT)
+	tip.y += 4
+	tip.wrap(String(it[1]), 15, 360)
+	tip.y += 4
+	tip.line("Right-click or double-click to buy    •    Click for its recipe", 13, Defs.SOFT)
+	var panel: Rect2 = rects.get("shop_panel", shop_panel_rect(_vp))
+	var w := tip.panel.size.x
+	tip.place(Vector2(panel.position.x - 14 - w * 0.5, maxf(cell.end.y, panel.position.y + tip.panel.size.y)), _vp)
+	_tooltip = tip
+
+## "Basic    •    Base and side shops", "Upgrade    •    2 450 g in all", ...
+func _kind_line(k: int) -> String:
+	var it: Array = battle.shop_items[k]
+	var sold := int(it[6])
+	var where := "Hidden shops only" if sold == 4 else ("Base and side shops" if sold & 2 else "Base shop")
+	match int(it[3]):
+		1:
+			return "Upgrade    •    %d g in all" % int(it[2])
+		2:
+			return "Consumable    •    %s    •    Stacks" % where
+	return "Basic    •    %s" % where
+
+## Description lines for the details pane, wrapped once per item and size.
+var _wraps := {}
+
+func _wrapped(s: String, size: int, width: float) -> PackedStringArray:
+	var key := "%d|%d|%s" % [size, int(width), s]
+	if _wraps.has(key):
+		return _wraps[key]
+	var out := PackedStringArray()
+	var part := ""
+	for word in s.split(" ", false):
+		var candidate := word if part.is_empty() else part + " " + word
+		if not part.is_empty() and Ui.width_of(candidate, size) > width:
+			out.append(part)
+			part = word
+		else:
+			part = candidate
+	if not part.is_empty():
+		out.append(part)
+	_wraps[key] = out
+	return out
+
+## The picked item: name, kind and where it is sold, what it does, its recipe tree
+## (owned parts green, missing red, then the recipe's gold) or what it builds into, and
+## the buy and quick-buy buttons.
+func _details(st: Dictionary, lay: Dictionary, have: PackedInt32Array, m: Vector2) -> void:
+	var d: Rect2 = lay["shop_details"]
+	Ui.panel(root, d, Color(Defs.SLATE, 0.55), Color(Defs.GOLD, 0.35), 6, 1, false)
+	var k := _shop_pick
+	if k < 0 or k >= battle.shop_items.size():
+		rects.erase("shop_buy")
+		rects.erase("shop_goal")
+		var lines := ["Click an item to see its recipe", "Right-click or double-click buys it",
+			"T buys your quick-buy goal's next part", "Away from shops, buys wait in the stash",
+			"C sends the courier with your stash"]
+		for j in lines.size():
+			Ui.mid(root, lines[j], d.get_center().x, d.position.y + 48 + j * 30, 15 if j == 0 else 14, Defs.LIGHT if j == 0 else Defs.SOFT)
+		_legend(Vector2(d.position.x + 18, d.end.y - 30))
+		return
+	var it: Array = battle.shop_items[k]
+	var x := d.position.x + 14
+	var y := d.position.y + 12
+	var ic := Rect2(x, y, 56, 56)
+	root.draw_rect(ic.grow(2), Color(0, 0, 0, 0.9))
+	Ui.item_icon(root, ic, k)
+	Ui.text(root, String(it[0]), Vector2(x + 68, y + 24), 20, Defs.LIGHT, Ui.bold())
+	Ui.text(root, _kind_line(k), Vector2(x + 68, y + 46), 14, Defs.SOFT)
+	var ty := y + 86
+	var lines := _wrapped(String(it[1]), 15, d.size.x - 28)
+	for j in mini(lines.size(), 5):
+		Ui.text(root, lines[j], Vector2(x, ty + j * 18), 15, Defs.LIGHT)
+	ty += mini(lines.size(), 5) * 18 + 4
+	if int(it[3]) == 1:
+		_recipe_tree(st, k, Vector2(x, ty), have, m)
+	else:
+		_builds_into(k, Vector2(x, ty), m)
+	# where it stands now, then the buttons
+	var gold := int(st["gold"])
+	var price := battle.bridge.price_now(k)
+	var reach := int(st.get("reach", 0))
+	var sold := int(it[6])
+	var status := ""
+	var sc := Defs.SOFT
+	if price < 0:
+		sc = MISSING_C
+		if sold == 4 and reach & 4 == 0:
+			status = "Sold only at the hidden shops"
+		elif int(it[7]) >= 0 and have[k] > 0 and int(it[3]) != 2:
+			status = "You own one already"
+		else:
+			status = "No room in the inventory or the stash"
+	elif price > gold:
+		sc = MISSING_C
+		status = "Need %d more gold" % (price - gold)
+	elif reach == 0 or (int(it[3]) != 1 and sold & reach == 0):
+		status = "Goes to your stash    •    C sends the courier"
+	else:
+		sc = OWNED_C
+		status = "Lands in your bag"
+	if have[k] > 0:
+		status = "Owned × %d    •    %s" % [have[k], status]
+	Ui.text(root, status, Vector2(x, d.end.y - 64), 14, sc)
+	var b: Rect2 = lay["shop_buy"]
+	var ok := price >= 0 and price <= gold
+	_button(b, ("Buy    %d g" % price) if price >= 0 else "Can't buy here", "shop_buy", ok, 17)
+	if not ok:
+		root.draw_rect(b, Color(0.02, 0.03, 0.05, 0.35))
+	if int(it[3]) == 1:
+		var is_goal := int(st.get("goal", -1)) == k
+		_button(lay["shop_goal"], "Quick-buy set" if is_goal else "Quick-buy", "shop_goal", is_goal, 15)
+	else:
+		rects.erase("shop_goal")
+
+## The recipe tree of completed item `k` as the details pane shows it, for a player who
+## owns `have` (inventory and stash) and has paid `paid` recipes: [parts, recipe paid],
+## each part [item, owned, its own parts as [[item, owned], ...], its recipe paid].
+## Parts count as the sim plans a purchase: owned copies first, left to right, a
+## missing completed part's own parts before the next part.
+static func recipe_marks(shop: Array, k: int, have: PackedInt32Array, paid: PackedInt32Array) -> Array:
+	var free := have.duplicate()
+	var parts: Array = []
+	for p in (shop[k][4] as PackedInt32Array):
+		var owned := free[p] > 0
+		if owned:
+			free[p] -= 1
+		var sub: Array = []
+		for q in (shop[p][4] as PackedInt32Array):
+			var o2 := owned or free[q] > 0
+			if not owned and free[q] > 0:
+				free[q] -= 1
+			sub.append([q, o2])
+		parts.append([p, owned, sub, owned or (p < paid.size() and paid[p] > 0)])
+	return [parts, k < paid.size() and paid[k] > 0]
+
+## Recipe tree of completed item `k` (recipe_marks): its parts left to right
+## ("shop_part<j>", owned green, missing red; a completed part shows its own parts in a
+## strip under it), then the recipe gold (paid or not).
+func _recipe_tree(st: Dictionary, k: int, at: Vector2, have: PackedInt32Array, m: Vector2) -> void:
+	var marks := recipe_marks(battle.shop_items, k, have, st.get("recipes", PackedInt32Array()))
+	Ui.text(root, "Recipe", at + Vector2(0, 14), 15, Defs.GOLD, Ui.bold())
+	var x := at.x
+	var y := at.y + 22
+	var parts: Array = marks[0]
+	for j in parts.size():
+		var part: Array = parts[j]
+		var p: int = part[0]
+		var c := Rect2(x, y, 40, 40)
+		rects["shop_part%d" % j] = c
+		_recipe_chip(c, p, part[1])
+		if c.has_point(m):
+			root.draw_rect(c, Color(1, 1, 1, 0.12))
+			_shop_tip(p, c)
+		var sub: Array = part[2]
+		if not sub.is_empty():
+			# a completed part: its own recipe in a strip under it
+			root.draw_rect(Rect2(x - 4, y + 46, sub.size() * 30 + 56, 32), Color(0, 0, 0, 0.35))
+			root.draw_line(Vector2(x + 20, y + 41), Vector2(x + 20, y + 46), Color(Defs.GOLD, 0.6), 1.5)
+			var sx := x
+			for q: Array in sub:
+				_recipe_chip(Rect2(sx, y + 50, 24, 24), q[0], q[1])
+				sx += 30
+			_recipe_gold(Rect2(sx, y + 50, 46, 24), int(battle.shop_items[p][5]), part[3], 13)
+		x += 40
+		Ui.mid(root, "+", x + 10, y + 27, 17, Defs.SOFT, Ui.bold())
+		x += 20
+	_recipe_gold(Rect2(x, y + 4, 64, 32), int(battle.shop_items[k][5]), marks[1], 14)
+	var into: PackedInt32Array = _into[k]
+	if not into.is_empty():
+		var names := PackedStringArray()
+		for u in into:
+			names.append(String(battle.shop_items[u][0]))
+		Ui.text(root, "Builds into " + ", ".join(names), Vector2(at.x, y + 102), 13, Defs.SOFT)
+
+## The recipe's own gold in a tree: a tag, green-edged once paid.
+func _recipe_gold(r: Rect2, gold: int, paid: bool, size: int) -> void:
+	Ui.panel(root, r, Color(0.16, 0.12, 0.05, 0.95), OWNED_C if paid else Color(Defs.GOLD, 0.7), 4, 1, false)
+	Ui.mid(root, "%d g" % gold, r.get_center().x, r.get_center().y + size * 0.36, size, Defs.GOLD, Ui.bold())
+	_pip(Vector2(r.end.x - 1, r.position.y + 1), paid)
+
+## What basic item `k` builds into ("shop_into<j>": a click picks one).
+func _builds_into(k: int, at: Vector2, m: Vector2) -> void:
+	var into: PackedInt32Array = _into[k]
+	if into.is_empty():
+		if int(battle.shop_items[k][3]) == 2:
+			Ui.text(root, "Used up as you use it    •    Stacks in one slot", at + Vector2(0, 14), 14, Defs.SOFT)
+		return
+	Ui.text(root, "Builds into", at + Vector2(0, 14), 15, Defs.GOLD, Ui.bold())
+	for j in mini(into.size(), 7):
+		var c := Rect2(at.x + j * 46, at.y + 22, 40, 40)
+		rects["shop_into%d" % j] = c
+		root.draw_rect(c.grow(1.5), Color(0, 0, 0, 0.9))
+		Ui.item_icon(root, c, into[j])
+		if c.has_point(m):
+			root.draw_rect(c, Color(1, 1, 1, 0.12))
+			_shop_tip(into[j], c)
+
+## Corner marks and pips, explained under the empty details pane.
+func _legend(at: Vector2) -> void:
+	_corner(Rect2(at + Vector2(0, -16), Vector2(16, 16)), SIDE_C)
+	Ui.text(root, "Side shops too", at + Vector2(22, -2), 13, Defs.SOFT)
+	_corner(Rect2(at + Vector2(118, -16), Vector2(16, 16)), HIDDEN_C)
+	Ui.text(root, "Hidden shops", at + Vector2(140, -2), 13, Defs.SOFT)
+	_pip(at + Vector2(252, -8), true)
+	Ui.text(root, "Owned", at + Vector2(262, -2), 13, Defs.SOFT)
+
+## Item background: hover lightens it, the picked item (single left click) gets a gold
 ## outline, a warmer fill and a gold tab on its left edge.
 func _shop_row_back(row: Rect2, k: int, hot: bool, afford: bool) -> void:
 	var picked := k == _shop_pick
@@ -2094,65 +2619,92 @@ func _shop_row_back(row: Rect2, k: int, hot: bool, afford: bool) -> void:
 		root.draw_rect(row.grow(1.0), Defs.GOLD, false, 2.0)
 		root.draw_rect(Rect2(row.position.x - 5, row.position.y + 10, 4, row.size.y - 20), Defs.GOLD)
 
-## The Upgrades panel (left of the Armory): each row shows the upgrade's gold-trimmed
-## icon, its stats, what it costs now, and its recipe as two component chips with an
-## owned (green) or missing (red) pip, plus the recipe gold.
-func _upgrade_panel(st: Dictionary, lay: Dictionary, m: Vector2) -> void:
-	var u: Rect2 = lay["upgrade_panel"]
-	Ui.frame(root, u)
-	Ui.text(root, "Upgrades", u.position + Vector2(24, 48), 34, Defs.GOLD, Ui.display())
-	Ui.right(root, "Shift + 1 – 6    •    Alt sells", u.end.x - 24, u.position.y + 44, 16, Defs.SOFT)
-	var counts: PackedInt32Array = st["items"]
-	var gold := int(st["gold"])
-	var base := SimBridge.base_items()
-	for rec: Array in recipes():
-		var k := int(rec[0])
-		var it: Array = battle.shop_items[k]
-		var row: Rect2 = lay["shop_row%d" % k]
-		var price := battle.bridge.price(k)
-		var afford := gold >= price
-		_shop_row_back(row, k, row.has_point(m), afford)
-		var ic := Rect2(row.position + Vector2(8, 8), Vector2(64, 64))
-		Ui.item_icon(root, ic, k)
-		Icons.draw_bevel(root, ic, Icons.tier_colour(k))
-		Ui.text(root, "%d" % (k - base + 1), ic.position + Vector2(5, 17), 14, Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
-		Ui.text(root, String(it[0]), row.position + Vector2(88, 26), 20, Defs.LIGHT, Ui.bold())
-		Ui.right(root, "%d g" % price, row.end.x - 14, row.position.y + 26, 19, Defs.GOLD if afford else UNAFFORD_C, Ui.bold())
-		var stats := String(it[1]).get_slice("  (", 0)
-		Ui.text(root, stats, row.position + Vector2(88, 47), 14, Defs.SOFT)
-		# recipe: the two components with owned / missing pips, then the recipe gold
-		var left := counts.duplicate()
-		var x := row.position.x + 88.0
-		var y := row.position.y + 54.0
-		for j in 2:
-			var c := int(rec[1 + j])
-			var owned := left[c] > 0
-			if owned:
-				left[c] -= 1
-			if j == 1:
-				Ui.mid(root, "+", x + 6, y + 15, 15, Defs.SOFT, Ui.bold())
-				x += 14.0
-			_recipe_chip(Rect2(x, y, 20, 20), c, owned)
-			x += 30.0
-		Ui.text(root, "+  %d g" % int(rec[3]), Vector2(x + 2, y + 15), 14, Color(Defs.GOLD, 0.85))
-		if counts[k] > 0:
-			Ui.right(root, "owned × %d" % counts[k], row.end.x - 14, row.position.y + 70, 14, Defs.TEAM[0])
-
-## One recipe component: its icon, dimmed when missing, and a pip on the corner.
+## One recipe part: its icon, dimmed when missing, and a pip on the corner.
 func _recipe_chip(r: Rect2, item: int, owned: bool) -> void:
 	root.draw_rect(r.grow(1.5), Color(0, 0, 0, 0.9))
 	Ui.item_icon(root, r, item)
 	if not owned:
 		root.draw_rect(r, Color(0.02, 0.03, 0.05, 0.55))
-	var ok := Color8(96, 222, 120)
-	var miss := Color8(232, 84, 74)
-	root.draw_rect(r, Color(ok if owned else miss, 0.9), false, 1.5)
-	var pc := Vector2(r.end.x + 1, r.position.y - 1)
-	root.draw_circle(pc, 5.5, Color(0, 0, 0, 0.9))
-	if owned:
-		root.draw_circle(pc, 4.0, ok)
+	root.draw_rect(r, Color(OWNED_C if owned else MISSING_C, 0.9), false, 1.5)
+	_pip(Vector2(r.end.x + 1, r.position.y - 1), owned)
+
+## Right of the console: the quick-buy slot (T buys the goal's next part), the stash
+## (what the courier carries out) and the courier's state and buttons.
+func _satchel(st: Dictionary) -> void:
+	var lay := satchel_rects(_vp)
+	rects.merge(lay, true)
+	var r: Rect2 = lay["satchel"]
+	Ui.frame(root, r, Color(Defs.INK, 0.96))
+	var m := root.get_local_mouse_position()
+	var q: Rect2 = lay["quick_buy"]
+	var goal := int(st.get("goal", -1))
+	var next := int(st.get("quick_next", -1))
+	var qp := int(st.get("quick_price", -1))
+	root.draw_rect(q.grow(2), Color(0, 0, 0, 0.9))
+	if next >= 0:
+		Ui.item_icon(root, q, next)
 	else:
-		root.draw_arc(pc, 3.6, 0, TAU, 12, miss, 1.6, true)
+		root.draw_rect(q, Color(0.06, 0.09, 0.12))
+	var qhot := q.has_point(m)
+	root.draw_rect(q, Defs.GOLD if qhot else Color(Defs.GOLD_DEEP, 0.8), false, 1.5)
+	Ui.text(root, "T", q.position + Vector2(4, 15), 13, Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
+	var tx := q.end.x + 12
+	if goal >= 0 and next >= 0:
+		Ui.text(root, String(battle.shop_items[goal][0]), Vector2(tx, q.position.y + 18), 15, Defs.GOLD, Ui.bold())
+		var line := "Next: %s    •    %d g" % [battle.shop_items[next][0], qp] if qp >= 0 else "Next: %s    •    not sold here" % battle.shop_items[next][0]
+		Ui.text(root, line, Vector2(tx, q.position.y + 40), 13, Defs.LIGHT if qp >= 0 and qp <= int(st["gold"]) else Defs.SOFT)
+	else:
+		Ui.text(root, "Quick-buy", Vector2(tx, q.position.y + 18), 15, Defs.LIGHT, Ui.bold())
+		Ui.text(root, "Pick an upgrade in the shop, then Quick-buy", Vector2(tx, q.position.y + 40), 13, Defs.SOFT)
+	if qhot and goal >= 0:
+		_tooltip = _small_tip("Click or T buys the next part    •    Right-click clears the goal", q)
+	# the stash
+	Ui.text(root, "Stash", Vector2(r.position.x + 14, r.position.y + 95), 15, Defs.SOFT, Ui.bold())
+	var counts: PackedInt32Array = st.get("stash", PackedInt32Array())
+	var stash := stash_slots(counts)
+	for s in _stash_n:
+		var c: Rect2 = lay["stash%d" % s]
+		root.draw_rect(c.grow(1.5), Color(0, 0, 0, 0.9))
+		if s < stash.size():
+			var k: int = stash[s]
+			Ui.item_icon(root, c, k)
+			if counts[k] > 1 and (_tabs[2] as Array).has(k):
+				Ui.right(root, "%d" % counts[k], c.end.x - 3, c.end.y - 3, 13, Color.WHITE, Ui.bold(), 2)
+			if s == _stash_slot and k == _stash_item:
+				root.draw_rect(c.grow(2), Color(Defs.TEAM[1], 0.65 + 0.35 * sin(_t * 9.0)), false, 3.0)
+			if c.has_point(m):
+				root.draw_rect(c, Color(1, 1, 1, 0.12))
+				_tooltip = _small_tip("%s    •    Click or C: courier brings it    •    Right-click at your fountain sells" % battle.shop_items[k][0], c)
+		else:
+			root.draw_rect(c, Color(0.06, 0.09, 0.12))
+		root.draw_rect(c, Color(Defs.GOLD_DEEP, 0.6), false, 1.0)
+	# the courier
+	var cr := battle.courier_state
+	var errand := String(cr.get("errand", "idle"))
+	var status := "Courier at the fountain"
+	var sc := Defs.SOFT
+	match errand:
+		"dead":
+			status = "Courier slain    •    back in %d s" % ceili(float(cr.get("back_in", 0.0)))
+			sc = MISSING_C
+		"deliver":
+			var who := int(cr.get("for", -1))
+			status = "Courier bringing your items" if who == 0 else "Courier busy for %s" % Defs.HEROES[battle.bridge.hero_of(who) % 10]
+			sc = OWNED_C if who == 0 else Defs.SOFT
+		"return":
+			status = "Courier heading home"
+	if errand != "dead" and (cr.get("queue", PackedInt32Array()) as PackedInt32Array).has(0):
+		status += "    •    you're queued"
+	Ui.text(root, status, Vector2(r.position.x + 14, r.end.y - 56), 13, sc)
+	_button(lay["courier_go"], "Deliver    C", "courier_go", not stash.is_empty() and errand != "dead", 15)
+	_button(lay["courier_home"], "Home    Shift C", "courier_home", false, 15)
+
+## A one-line hover card above rect `r`.
+func _small_tip(s: String, r: Rect2) -> Tooltip:
+	var tip := Tooltip.new()
+	tip.line(s, 14, Defs.LIGHT)
+	tip.place(Vector2(r.get_center().x, r.position.y - 8), _vp)
+	return tip
 
 func _death_recap(st: Dictionary) -> void:
 	var sources := {}
@@ -2233,10 +2785,10 @@ func _player_table(r: Rect2, header_y: float, final := false) -> void:
 		var vals := [hs["level"], hs["kills"], hs["deaths"], hs.get("assists", 0), hs["cs"], hs["denies"], hs["gold"], int(float(hs["dealt"]))]
 		for j in vals.size():
 			Ui.mid(root, str(vals[j]), xs[j + 1], y, 19, Defs.GOLD if j == 6 else Defs.LIGHT)
-		var counts: PackedInt32Array = hs["items"]
+		var slots: PackedInt32Array = hs.get("slots", PackedInt32Array())
 		var ix := 0
-		for k in counts.size():
-			for c in counts[k]:
+		for k in slots:
+			if k >= 0:
 				var ir := Rect2(xs[9] + ix * 26, y - 20, 22, 22)
 				Ui.item_icon(root, ir, k)
 				root.draw_rect(ir, Color(Icons.tier_colour(k), 0.85), false, 1.0)
@@ -2268,8 +2820,10 @@ func _modal() -> void:
 		["Right-click", "Move, or attack the unit under the cursor"],
 		["A  then click   /   S   /   D", "Attack-move   /   Stop   /   Hold"],
 		["Q W E R", "Hold to aim, release to cast   •   Ctrl + key to learn"],
-		["B  /  1 – 6   /   H", "Shop  /  Buy   /   Walk home"],
-		["Right-click an item", "Sell it at the shop   •   Twice to confirm"],
+		["B  /  T   /   H", "Shop  /  Quick-buy   /   Walk home"],
+		["1 – 6", "Use the item in that slot"],
+		["C  /  Shift + C", "Courier: bring your stash  /  send it home"],
+		["Right-click an item", "Sell it at a shop   •   Twice to confirm"],
 		["Y", "Buy back while dead   •   Or click the banner"],
 		["Tab   /   Alt", "Scores   /   Show attack range"],
 		["Arrows, screen edge", "Pan camera   •   Middle-drag or Shift + drag"],

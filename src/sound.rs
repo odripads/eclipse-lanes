@@ -1,6 +1,7 @@
 //! Audio: recorded effects and announcer lines (generated with ElevenLabs, see assets/sfx/README.md),
 //! driven by the simulation's cue stream.
 use eclipse_lanes::contract::{Game, Kind};
+use eclipse_lanes::items;
 use eclipse_lanes::sim::{Cue, Heard, PIN_TIME};
 use macroquad::audio::{load_sound_from_bytes, play_sound, stop_sound, PlaySoundParams, Sound};
 use macroquad::prelude::*;
@@ -259,6 +260,15 @@ impl Audio {
         self.play(name, volume * k, gap);
     }
 
+    /// `name` when this build has that clip, else `fallback`.
+    fn or_else(&self, name: &'static str, fallback: &'static str) -> &'static str {
+        if self.clips.contains_key(name) {
+            name
+        } else {
+            fallback
+        }
+    }
+
     /// Play a clip now at `volume` unless it played within `gap` seconds.
     fn play(&self, name: &'static str, volume: f32, gap: f64) {
         let mut st = self.st.borrow_mut();
@@ -481,17 +491,35 @@ impl Audio {
                         self.play_minor(name, 0.14 * v, 0.15);
                     }
                 },
-                Cue::Bounty { src, .. } if src == me => self.play("coins", 0.45, 0.05),
+                // a hero or courier kill pays far more than a creep: its own chime
+                Cue::Bounty { src, gold } if src == me => {
+                    let name = if gold >= 100 { self.or_else("bounty", "coins") } else { "coins" };
+                    self.play(name, 0.45, 0.05)
+                }
                 Cue::Deny { src, .. } => {
                     let mine = if src == me { 1. } else { 0.5 };
                     self.play("deny", 0.4 * v * mine, 0.1)
                 }
-                // Clearwater Charm, Wayglass Shard, Hearthward Lantern
+                // each item with a use has its clip (an older one while it is missing)
                 Cue::ItemUse { src, slot } => {
                     let mine = if src == me { 1.2 } else { 1. };
-                    let name = ["heal", "blink", "shield"][slot.min(2)];
-                    self.play(name, 0.5 * v * mine, 0.05)
+                    let k = items::ACTIVE_ITEMS[slot.min(items::ACTIVES - 1)];
+                    let (name, fallback) = items::item_sound(k);
+                    self.play(self.or_else(name, fallback), 0.5 * v * mine, 0.05)
                 }
+                Cue::Miss { src, tgt } => {
+                    let mine = if src == me || tgt == me { 1.2 } else { 1. };
+                    self.play("miss", 0.4 * v * mine, 0.08)
+                }
+                Cue::Crit { src, tgt } => {
+                    let mine = if src == me || tgt == me { 1.2 } else { 1. };
+                    self.play("crit", 0.5 * v * mine, 0.06)
+                }
+                Cue::Bash { src, tgt } => {
+                    let mine = if src == me || tgt == me { 1.2 } else { 1. };
+                    self.play(self.or_else("stun_bash", "boulder"), 0.5 * v * mine, 0.06)
+                }
+                Cue::Delivered { unit } if unit == me => self.play("buy", 0.4, 0.2),
                 // the Gloamwell: public news, heard wherever the camera is
                 Cue::ShrineRise { .. } => self.play("quake", 0.3, 1.),
                 Cue::ShrineClaim { team } => {

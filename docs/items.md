@@ -1,0 +1,358 @@
+# Eclipse items
+
+Every item, recipe and shop in the game is original. The data lives in one table,
+`ITEMS` in `src/items.rs`; the sim's rules for buying, selling, the stash, the
+courier and what items do are in `src/economy.rs`, and the bots' shopping is in
+`src/bot_items.rs`. The tables below are generated from `ITEMS`.
+
+There are 39 items:
+
+- **16 basic components.** Thirteen are sold at the base shops, eight of those
+  at the side shops too. Three rare parts (Penumbra Silk, Sunforged Core,
+  Eventide Heartstone) are sold only at the hidden shops.
+- **20 completed items.** Each is made from two or three parts plus a
+  recipe. Two of them are built from another completed item: Bloodmoon Fang
+  from Gloamfang Saber, Starwell Orb from Duskglass Diadem.
+- **3 consumables.** They stack in one slot.
+
+Twelve items have an active you use with keys 1 to 6. Four have a unique
+passive: critical strike, bash, cleave and true strike. If you hold more than
+one copy, only the strongest counts. Lifesteal adds up across items. Evasion
+from several items stacks multiplicatively: a Wraithsilk Cloak and a Penumbra
+Silk together dodge 36% of attacks.
+
+## Shops
+
+| Shop | Where | Sells | Who |
+| --- | --- | --- | --- |
+| Base shop | each team's fountain, within 700 | every item except the three rare parts | its own team, alive or dead |
+| Side shops | two barges moored on the river line just past the top and bottom lanes' bridges, toward the map corner: (360, 360) and (4440, 4440) | boots, the attribute, armour, regeneration and attack speed parts, and the consumables | both teams |
+| Hidden shops | a mirrored pair deep in each team's top jungle, between the river and the hard camp: (1500, 1880) on Dawn's side, (1880, 1500) on Dusk's | the three rare parts | both teams |
+
+You use a side or hidden shop by standing within 360 of it. The side shops
+sit on the river line, so both teams walk the same distance to them, and each
+one covers its lane's bend. They stay clear of the bridge decks and of the
+river boss's pit in the bottom river. The hidden shops are about 1000 from
+every lane, on flat ground. They avoid the jungle plateaus and their cliffs,
+the river's low ground, the Gloamwell's banks, and the jungle camps and their
+footpaths. Trees, rocks and shrubs keep a clearing round every stall
+(`SHOP_CLEARING`). `shop_sites_are_open_and_clear` checks the parts of this
+that the map on this branch knows about.
+
+- **Buying.** You can buy base-shop items from anywhere, even while dead.
+  - At a shop that sells the item, it goes into your inventory (into the stash
+    if the inventory is full).
+  - Away from such a shop, it waits in the stash. The courier brings it out,
+    or it moves into your inventory the next time you are home.
+  - The rare parts can only be bought at a hidden shop.
+- **Selling.** You can sell any held item at any shop in reach for half its
+  full price. For a completed item, that is half of everything that went into
+  it. Items in the stash can be sold at the base shop. A recipe you paid for
+  can be taken back for half its gold.
+- **Limits.** You have six inventory slots and six stash slots. You can own
+  only one of each item with an active; consumables stack.
+
+## Recipes and quick-buy
+
+A completed item's price is its parts plus its recipe gold. Parts you already
+own in the inventory or the stash count toward it, so buying the item pays
+only for what is missing, two levels deep. A paid recipe combines with its
+parts where they meet: in the inventory, in the stash, or across both at the
+base shop.
+
+Pick a completed item as your **quick-buy goal**. **T**, or the quick-buy
+slot beside the console, buys its next missing part in recipe order. When you
+buy the last part, the recipe is paid and the item completes, in the
+inventory or in the stash. The goal then clears.
+
+## The courier
+
+Each team has one courier. It moves at 380, has 300 health, and waits beside
+its fountain.
+
+- **C** sends it out with your stash. It takes one hero's order at a time,
+  first come first served, and carries up to six slots. It hands over what
+  fits in your inventory, then walks home.
+- **Shift+C** calls it home. Whatever it still carries goes back into your
+  stash.
+- **If it is killed**, its load goes back to its owner's stash, and the enemy
+  hero who killed it (or whose summon did) earns 100 gold. It comes back after
+  90 s. Orders made while it is dead wait until it returns.
+
+Bots work through their hero's suggested build (the table at the end) one
+quick-buy goal at a time. They buy parts wherever they are, walk to a hidden
+shop for a rare part, and send the courier for whatever waits in their stash.
+
+## Actives and passives
+
+- Items go off at once, with no cast point.
+- A stun stops items; a silence does not. A root stops only the Wayglass Shard.
+- Cooldown reduction does not shorten item cooldowns.
+- A consumable uses up one charge per use.
+
+The passives:
+
+- **Critical strike** (Dawnsplitter): 20% of attacks deal double damage.
+- **Bash** (Stonefall Maul): 20% of melee attacks, or 10% of ranged ones,
+  stun for 0.9 s and deal 50 more. There are 2 s between bashes, and it never
+  works on buildings.
+- **Cleave** (Brightiron Cleaver, melee only): 40% of each attack also hits
+  the other enemies within 200 of the target.
+- **True strike** (Horizon Glaive): your attacks can't miss.
+- **Evasion** (Penumbra Silk 15%, Wraithsilk Cloak 25%): that share of basic
+  attacks against you miss.
+
+Sounds are looked up by name. Clips that the audio work adds later are picked
+up automatically. Until then a missing clip falls back to an older one or
+stays silent:
+
+| Sound | When | Fallback |
+| --- | --- | --- |
+| `ui_shop_open` | the shop opens | `ui_click` |
+| `charm`, `wayglass`, `lantern` | Clearwater Charm, Wayglass Shard, Hearthward Lantern | `heal`, `blink`, `shield` |
+| `crit` | a critical strike | silent |
+| `stun_bash` | a bash | `boulder` |
+| `miss` | an attack misses | silent |
+| `bounty` | a bounty of 100 gold or more | `coins` |
+
+The other actives use existing clips (see the table below).
+
+## Controls
+
+| Input | 3D client (Godot) | 2D client |
+| --- | --- | --- |
+| B | open or close the shop (tabs: Basics, Upgrades, Consumables) | open or close the shop list |
+| Left click an item | pick it: the details pane shows its recipe tree, marking parts you own and parts you're missing | buy it |
+| Right click or double click an item | buy it (a recipe item buys its missing parts) | right click a completed item: make it the quick-buy goal |
+| Goal button in the details pane | make the picked item the quick-buy goal | |
+| T, or the quick-buy slot | buy the goal's next part (right click the slot to clear the goal) | buy the goal's next part |
+| 1 to 6 | use the item in that slot, aimed at the cursor | the same |
+| Right click an inventory item at a shop | sell it (click twice to confirm) | sell it |
+| Right click a stash slot | sell it (at the base shop) | |
+| C / Shift+C, or the satchel's buttons | send the courier with your stash / call it home | the same |
+
+## Balance
+
+`balance_roster` in `src/sim.rs` plays 400 seeded bot matches. Each match deals
+all ten heroes. The test fails if any of these happens:
+
+- a hero's win rate leaves 35–65%, or a side's leaves 43–57%;
+- the cores' (Veyra, Mordren, Sable, Grimjaw, Brannoc) median first completed
+  item falls outside 7.5–12 minutes;
+- one completed item makes up more than 22% of all completed items held at
+  the end (the second-active-item pass makes the Clearwater Charm more common).
+
+`balance_both_teams_can_win` plays 12 matches with looser item-pace limits.
+
+The last run: 400 matches, all decided, Dawn 210 / Dusk 190, 931 s on average.
+
+| Hero | Win % | First completed item (median) | Most often held at the end |
+| --- | ---: | ---: | --- |
+| Veyra | 51.0 | 7.8 min | Hasteweave Boots 99%, Gloamfang Saber 80%, Clearwater Charm 62% |
+| Mordren | 63.5 | 8.5 min | Galeborne Greaves 98%, Cairnstone Mantle 82%, Brightiron Cleaver 42% |
+| Aethra | 42.2 | 7.8 min | Sunstride Sabatons 98%, Duskglass Diadem 75%, Hearthward Lantern 45% |
+| Grothak | 51.2 | 10.0 min | Galeborne Greaves 91%, Wayglass Shard 60%, Cairnstone Mantle 36% |
+| Sable | 58.8 | 7.5 min | Hasteweave Boots 99%, Gloamfang Saber 94%, Wayglass Shard 87% |
+| Pyra | 40.0 | 7.5 min | Sunstride Sabatons 99%, Duskglass Diadem 70%, Clearwater Charm 69% |
+| Thorne | 47.8 | 8.2 min | Sunstride Sabatons 98%, Hearthward Lantern 72%, Frostveil Halo 44% |
+| Grimjaw | 57.8 | 8.2 min | Hasteweave Boots 99%, Gloamfang Saber 84%, Wayglass Shard 66% |
+| Morwen | 45.5 | 7.7 min | Sunstride Sabatons 99%, Hushfall Scepter 62%, Clearwater Charm 40% |
+| Brannoc | 42.2 | 9.0 min | Galeborne Greaves 96%, Clearwater Charm 88%, Hushfall Scepter 52% |
+
+- **Item mix.** Heroes hold 2.8 completed items each at the end. The most common
+  is Sunstride Sabatons, at 13.9% of all of them. The late hidden-shop items are
+  rare in a 15-minute bot match: Horizon Glaive 0.4%, Starwell Orb 0.2%,
+  Wraithsilk Cloak 0.0%.
+- **Uses per match.** Dawnmilk Flask 18.8, Wayglass Shard 14.4, Clearwater
+  Charm 10.2, Hushfall Scepter 9.0, Hearthward Lantern 8.7, Bloodmoon Fang 8.2
+  (toggles), Cairnstone Mantle 5.7 and Frostveil Halo 2.6. Bots never run short
+  of mana and buy no tea, and they don't buy Sunflare Powder.
+- **Compared with no items.** Before the item economy the spread was 45–56%.
+  Melee heroes gain the most from lifesteal and health: Mordren went from 55%
+  to 63.5%. Casters lose a little: Pyra went from 46% to 40%.
+
+## The items
+
+### Basic components
+
+| Item | Cost | Sold at | Gives | Builds into |
+| --- | ---: | --- | --- | --- |
+| Ember Blade | 450 | base | +16 attack damage | Brightiron Cleaver, Gloamfang Saber, Dawnsplitter, Stonefall Maul |
+| Bastion Plate | 500 | base | +220 max health | Cairnstone Mantle, Galeborne Greaves, Hearthward Lantern, Stonefall Maul |
+| Focus Prism | 450 | base | +120 mana, -10% ability cooldowns | Duskglass Diadem, Wayglass Shard, Twinlight Mirror |
+| Swift Boots | 400 | base, side shops | +40 move speed | Galeborne Greaves, Hasteweave Boots, Sunstride Sabatons |
+| Thirst Fang | 550 | base | +12% lifesteal on attacks | Gloamfang Saber |
+| Astral Orb | 500 | base | +35 ability power | Duskglass Diadem, Hushfall Scepter |
+| Cairn Belt | 300 | base, side shops | +8 strength | Brightiron Cleaver, Cairnstone Mantle, Clearwater Charm, Bloodmoon Fang, Stonefall Maul |
+| Galefeather Sash | 300 | base, side shops | +8 agility | Wayglass Shard, Dawnsplitter, Wraithsilk Cloak |
+| Starlit Torc | 300 | base, side shops | +8 intelligence | Hearthward Lantern, Sunstride Sabatons, Hushfall Scepter, Frostveil Halo, Twinlight Mirror |
+| Duskhide Vest | 400 | base, side shops | +4 armour | Cairnstone Mantle, Dawnchime Censer, Frostveil Halo, Twinlight Mirror |
+| Dewleaf Sprig | 250 | base, side shops | +3 health regen | Clearwater Charm, Dawnchime Censer, Frostveil Halo |
+| Moondew Bead | 200 | base, side shops | +2 mana regen | Sunstride Sabatons, Dawnchime Censer, Hushfall Scepter |
+| Quickthorn Gloves | 450 | base, side shops | +20% attack speed | Brightiron Cleaver, Hasteweave Boots, Horizon Glaive |
+| Penumbra Silk | 900 | hidden shops | +15% evasion | Wraithsilk Cloak |
+| Sunforged Core | 1300 | hidden shops | +40 attack damage | Dawnsplitter, Horizon Glaive |
+| Eventide Heartstone | 1400 | hidden shops | +10 to every attribute | Starwell Orb |
+
+### Completed items
+
+| Item | Total | Recipe | Parts | Gives |
+| --- | ---: | ---: | --- | --- |
+| Clearwater Charm | 900 | 350 | Dewleaf Sprig + Cairn Belt | +10 strength, +4 health regen. Use: wash off roots, silences, slows and poisons (32 s cooldown) |
+| Wayglass Shard | 1200 | 450 | Galefeather Sash + Focus Prism | +10 agility, +150 mana, +20 move speed. Use: step up to 550 toward the point; roots block it (18 s cooldown) |
+| Hearthward Lantern | 1200 | 400 | Bastion Plate + Starlit Torc | +250 max health, +10 intelligence. Use: you and allied heroes within 700 gain a 120 + 12 per level shield for 5 s (45 s cooldown) |
+| Sunstride Sabatons | 1300 | 400 | Swift Boots + Starlit Torc + Moondew Bead | +60 move speed, +12 intelligence, +2.5 mana regen |
+| Dawnchime Censer | 1300 | 450 | Dewleaf Sprig + Duskhide Vest + Moondew Bead | +4 health regen, +5 armour, +2.5 mana regen. Use: allied heroes within 650 heal 150 + 10 per level (45 s cooldown) |
+| Galeborne Greaves | 1450 | 550 | Swift Boots + Bastion Plate | +70 move speed, +250 max health |
+| Hasteweave Boots | 1450 | 600 | Swift Boots + Quickthorn Gloves | +60 move speed, +30% attack speed |
+| Gloamfang Saber | 1500 | 500 | Thirst Fang + Ember Blade | +30 attack damage, +15% lifesteal |
+| Duskglass Diadem | 1550 | 600 | Focus Prism + Astral Orb | +250 mana, -20% ability cooldowns, +95 ability power |
+| Frostveil Halo | 1550 | 600 | Duskhide Vest + Starlit Torc + Dewleaf Sprig | +5 armour, +10 intelligence, +4 health regen. Use: a frost ring hits enemies within 600 for 120 + 5 per level and slows them 40% for 3 s (26 s cooldown) |
+| Hushfall Scepter | 1650 | 650 | Starlit Torc + Astral Orb + Moondew Bead | +12 intelligence, +65 ability power, +2.5 mana regen. Use: silence the enemy hero nearest the point, within 700, for 3 s (24 s cooldown) |
+| Cairnstone Mantle | 1750 | 550 | Bastion Plate + Duskhide Vest + Cairn Belt | +300 max health, +4 armour, +10 strength. Use, Stoneshell: for 6 s every hit you take is 40 lower (30 s cooldown) |
+| Wraithsilk Cloak | 1800 | 600 | Penumbra Silk + Galefeather Sash | +25% evasion, +12 agility |
+| Twinlight Mirror | 1900 | 750 | Focus Prism + Duskhide Vest + Starlit Torc | +150 mana, -10% ability cooldowns, +5 armour, +12 intelligence. Use: for 4 s enemy spells hurt you 25% less and half their damage rebounds on the caster (35 s cooldown) |
+| Stonefall Maul | 1950 | 700 | Cairn Belt + Ember Blade + Bastion Plate | +25 attack damage, +12 strength, +250 max health. Bash: 20% of melee attacks (10% ranged) stun for 0.9 s and deal 50 more; 2 s between bashes |
+| Brightiron Cleaver | 2000 | 800 | Ember Blade + Cairn Belt + Quickthorn Gloves | +30 attack damage, +10 strength, +25% attack speed. Cleave: melee attacks hit enemies within 200 of the target for 40% |
+| Bloodmoon Fang | 2350 | 550 | Gloamfang Saber + Cairn Belt | +40 attack damage, +20% lifesteal, +12 strength. Use (toggle), Blood Moon: +25 attack damage and +15% lifesteal, but lose 20 health a second (never below 1) |
+| Horizon Glaive | 2400 | 650 | Quickthorn Gloves + Sunforged Core | +45 attack damage, +35% attack speed. True strike: your attacks can't miss |
+| Dawnsplitter | 2750 | 700 | Sunforged Core + Ember Blade + Galefeather Sash | +60 attack damage, +10 agility. Critical strike: 20% of attacks deal double damage |
+| Starwell Orb | 3750 | 800 | Duskglass Diadem + Eventide Heartstone | +350 mana, -25% ability cooldowns, +110 ability power, +14 to every attribute |
+
+### Consumables
+
+| Item | Cost | Sold at | Does |
+| --- | ---: | --- | --- |
+| Dawnmilk Flask | 90 | base, side shops | Use: restore 250 health over 8 s; enemy hero or tower damage ends it. Stacks in one slot |
+| Duskberry Tea | 60 | base, side shops | Use: restore 120 mana over 20 s; enemy hero or tower damage ends it. Stacks in one slot |
+| Sunflare Powder | 80 | base, side shops | Use: invisible enemies within 1000 are revealed and slowed 20% for 12 s. Stacks in one slot |
+
+### Recipe trees
+
+- **Clearwater Charm** (900 g in all)
+  - Dewleaf Sprig (250 g, base, side shops)
+  - Cairn Belt (300 g, base, side shops)
+  - recipe 350 g
+- **Wayglass Shard** (1200 g in all)
+  - Galefeather Sash (300 g, base, side shops)
+  - Focus Prism (450 g, base)
+  - recipe 450 g
+- **Hearthward Lantern** (1200 g in all)
+  - Bastion Plate (500 g, base)
+  - Starlit Torc (300 g, base, side shops)
+  - recipe 400 g
+- **Sunstride Sabatons** (1300 g in all)
+  - Swift Boots (400 g, base, side shops)
+  - Starlit Torc (300 g, base, side shops)
+  - Moondew Bead (200 g, base, side shops)
+  - recipe 400 g
+- **Dawnchime Censer** (1300 g in all)
+  - Dewleaf Sprig (250 g, base, side shops)
+  - Duskhide Vest (400 g, base, side shops)
+  - Moondew Bead (200 g, base, side shops)
+  - recipe 450 g
+- **Galeborne Greaves** (1450 g in all)
+  - Swift Boots (400 g, base, side shops)
+  - Bastion Plate (500 g, base)
+  - recipe 550 g
+- **Hasteweave Boots** (1450 g in all)
+  - Swift Boots (400 g, base, side shops)
+  - Quickthorn Gloves (450 g, base, side shops)
+  - recipe 600 g
+- **Gloamfang Saber** (1500 g in all)
+  - Thirst Fang (550 g, base)
+  - Ember Blade (450 g, base)
+  - recipe 500 g
+- **Duskglass Diadem** (1550 g in all)
+  - Focus Prism (450 g, base)
+  - Astral Orb (500 g, base)
+  - recipe 600 g
+- **Frostveil Halo** (1550 g in all)
+  - Duskhide Vest (400 g, base, side shops)
+  - Starlit Torc (300 g, base, side shops)
+  - Dewleaf Sprig (250 g, base, side shops)
+  - recipe 600 g
+- **Hushfall Scepter** (1650 g in all)
+  - Starlit Torc (300 g, base, side shops)
+  - Astral Orb (500 g, base)
+  - Moondew Bead (200 g, base, side shops)
+  - recipe 650 g
+- **Cairnstone Mantle** (1750 g in all)
+  - Bastion Plate (500 g, base)
+  - Duskhide Vest (400 g, base, side shops)
+  - Cairn Belt (300 g, base, side shops)
+  - recipe 550 g
+- **Wraithsilk Cloak** (1800 g in all)
+  - Penumbra Silk (900 g, hidden shops)
+  - Galefeather Sash (300 g, base, side shops)
+  - recipe 600 g
+- **Twinlight Mirror** (1900 g in all)
+  - Focus Prism (450 g, base)
+  - Duskhide Vest (400 g, base, side shops)
+  - Starlit Torc (300 g, base, side shops)
+  - recipe 750 g
+- **Stonefall Maul** (1950 g in all)
+  - Cairn Belt (300 g, base, side shops)
+  - Ember Blade (450 g, base)
+  - Bastion Plate (500 g, base)
+  - recipe 700 g
+- **Brightiron Cleaver** (2000 g in all)
+  - Ember Blade (450 g, base)
+  - Cairn Belt (300 g, base, side shops)
+  - Quickthorn Gloves (450 g, base, side shops)
+  - recipe 800 g
+- **Bloodmoon Fang** (2350 g in all)
+  - **Gloamfang Saber** (1500 g in all)
+    - Thirst Fang (550 g, base)
+    - Ember Blade (450 g, base)
+    - recipe 500 g
+  - Cairn Belt (300 g, base, side shops)
+  - recipe 550 g
+- **Horizon Glaive** (2400 g in all)
+  - Quickthorn Gloves (450 g, base, side shops)
+  - Sunforged Core (1300 g, hidden shops)
+  - recipe 650 g
+- **Dawnsplitter** (2750 g in all)
+  - Sunforged Core (1300 g, hidden shops)
+  - Ember Blade (450 g, base)
+  - Galefeather Sash (300 g, base, side shops)
+  - recipe 700 g
+- **Starwell Orb** (3750 g in all)
+  - **Duskglass Diadem** (1550 g in all)
+    - Focus Prism (450 g, base)
+    - Astral Orb (500 g, base)
+    - recipe 600 g
+  - Eventide Heartstone (1400 g, hidden shops)
+  - recipe 800 g
+
+### Actives and cooldowns
+
+| Item | Cooldown | Sound |
+| --- | ---: | --- |
+| Clearwater Charm | 32 s | `charm` |
+| Wayglass Shard | 18 s | `wayglass` |
+| Hearthward Lantern | 45 s | `lantern` |
+| Cairnstone Mantle | 30 s | `shield` |
+| Dawnchime Censer | 45 s | `heal` |
+| Hushfall Scepter | 24 s | `hex` |
+| Frostveil Halo | 26 s | `frost` |
+| Twinlight Mirror | 35 s | `magic_cast` |
+| Bloodmoon Fang | 1 s | `roar` |
+| Dawnmilk Flask | 1 s | `heal` |
+| Duskberry Tea | 1 s | `heal` |
+| Sunflare Powder | 1 s | `magic_hit` |
+
+### Suggested builds
+
+| Hero | Start | Early parts | Boots | Then |
+| --- | --- | --- | --- | --- |
+| Veyra | Dawnmilk Flask | Thirst Fang, Galefeather Sash | Hasteweave Boots | Gloamfang Saber, Dawnsplitter, Horizon Glaive, Wraithsilk Cloak |
+| Mordren | Dawnmilk Flask | Cairn Belt, Duskhide Vest | Galeborne Greaves | Cairnstone Mantle, Brightiron Cleaver, Stonefall Maul, Clearwater Charm |
+| Aethra | Dawnmilk Flask | Astral Orb, Moondew Bead | Sunstride Sabatons | Duskglass Diadem, Hearthward Lantern, Dawnchime Censer, Starwell Orb |
+| Grothak | Dawnmilk Flask | Cairn Belt, Duskhide Vest | Galeborne Greaves | Wayglass Shard, Cairnstone Mantle, Frostveil Halo, Twinlight Mirror |
+| Sable | Dawnmilk Flask | Ember Blade, Galefeather Sash | Hasteweave Boots | Gloamfang Saber, Wayglass Shard, Dawnsplitter, Bloodmoon Fang |
+| Pyra | Dawnmilk Flask | Astral Orb, Moondew Bead | Sunstride Sabatons | Duskglass Diadem, Hushfall Scepter, Wayglass Shard, Starwell Orb |
+| Thorne | Dawnmilk Flask | Dewleaf Sprig, Duskhide Vest | Sunstride Sabatons | Hearthward Lantern, Frostveil Halo, Dawnchime Censer, Twinlight Mirror |
+| Grimjaw | Dawnmilk Flask | Thirst Fang, Cairn Belt | Hasteweave Boots | Gloamfang Saber, Brightiron Cleaver, Bloodmoon Fang, Stonefall Maul |
+| Morwen | Dawnmilk Flask | Astral Orb, Moondew Bead | Sunstride Sabatons | Hushfall Scepter, Twinlight Mirror, Duskglass Diadem, Starwell Orb |
+| Brannoc | Dawnmilk Flask | Dewleaf Sprig, Cairn Belt | Galeborne Greaves | Clearwater Charm, Hushfall Scepter, Horizon Glaive, Cairnstone Mantle |

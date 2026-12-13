@@ -169,6 +169,8 @@ func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -
 			bar_lift = top + 0.35
 		Defs.K_CORE:
 			bar_lift = top + 0.45
+		_:
+			bar_lift = top + 0.25
 	anim = model.find_child("AnimationPlayer", true, false) as AnimationPlayer
 	if anim:
 		for loop in ["idle", "run"]:
@@ -185,7 +187,7 @@ func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -
 		# flat ground only: not stretched up river banks and slopes
 		ring.normal_fade = 0.55
 		add_child(ring)
-	elif kind == Defs.K_MELEE or kind == Defs.K_RANGED or kind == Defs.K_NEUTRAL:
+	elif kind == Defs.K_MELEE or kind == Defs.K_RANGED or kind == Defs.K_NEUTRAL or kind == Defs.K_COURIER:
 		ring = make_decal(ring_texture(), r * S * 2.0 * 2.0, Defs.TEAM[team] * Color(1, 1, 1, 0.45))
 		add_child(ring)
 	elif kind == Defs.K_BOSS:
@@ -420,6 +422,9 @@ func drive(cur: PackedFloat32Array, b: int, pos: Vector2, speed: float, dt: floa
 	var target_yaw := atan2(fx, fy)
 	yaw = lerp_angle(yaw, target_yaw, 1.0 - exp(-14.0 * dt))
 	model.rotation.y = yaw
+	if kind == Defs.K_COURIER:
+		# the wisp bobs as it floats along
+		model.position.y = sin(_time * 2.4 + float(id)) * 0.08
 	# animation
 	var phase := cur[b + Defs.U_PHASE]
 	if kind == Defs.K_BOSS:
@@ -570,6 +575,12 @@ func drive_orphan(dt: float) -> void:
 
 func _drive_dead(dt: float) -> void:
 	dying += dt
+	if kind == Defs.K_COURIER:
+		# the courier's lantern gutters and sinks; it comes back by its fountain
+		model.position.y = -minf(dying * 0.9, 1.6)
+		if dying > 1.8:
+			visible = false
+		return
 	if kind == Defs.K_HERO:
 		# heroes lie still, then fade into the ground until they respawn
 		if dying > 3.0:

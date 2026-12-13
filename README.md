@@ -25,7 +25,7 @@ Break both towers in one lane to expose the enemy core. Gold diamonds mark prote
 | 9 | Morwen · hexer | Soul Drain | Hex | Barrow Frost | Wraith Swarm |
 | 0 | Brannoc · artillery | Scatter Shot (knockback) | Clockwork Grenade | Rocket Boots | Big Bertha |
 
-The kits use stuns, roots, silences, slows, knockback, invisibility, a summon, damage over time, lifesteal, channels, auras, delayed strikes and map-wide artillery. Your active effects show as icons above the console, each sweeping round as its time runs out, and rings and icons mark them on every unit. [docs/heroes.md](docs/heroes.md) lists every number. Hover a spell to see its effect, mana cost, cooldown and reach, and its numbers at this rank and the next. Earn gold from last hits (lane creeps and jungle creatures), kills, assists, towers and passive income. You share experience with nearby allies. Buy up to six upgrades at home or while waiting to respawn.
+The kits use stuns, roots, silences, slows, knockback, invisibility, a summon, damage over time, lifesteal, channels, auras, delayed strikes and map-wide artillery. Your active effects show as icons above the console, each sweeping round as its time runs out, and rings and icons mark them on every unit. [docs/heroes.md](docs/heroes.md) lists every number. Hover a spell to see its effect, mana cost, cooldown and reach, and its numbers at this rank and the next. Earn gold from last hits (lane creeps and jungle creatures), kills, assists, towers and passive income. You share experience with nearby allies. Shop at your fountain, at the two side shops on the river or at the hidden shops deep in the jungle. Basic parts combine into 20 completed items, twelve of them with an active. Purchases made away from a shop wait in your stash until the team courier brings them out. [docs/items.md](docs/items.md) lists every item, recipe and price.
 
 ## The jungle and the Undertide
 
@@ -44,7 +44,12 @@ Tharvok, the Undertide, waits in a pit in the southeast river. He grows tougher 
 | H | Walk back to your fountain to heal |
 | Right click on a Tide Ember or Deep Pearl | Walk over and pick it up |
 | V | Drink a Deep Pearl |
-| B then 1–6 | Open the shop and buy an upgrade |
+| B | Open the shop: click an item to buy it, right-click a completed item to make it your quick-buy goal |
+| T | Buy the next part of your quick-buy goal |
+| 1–6 | Use the item in that slot (aimed at the cursor) |
+| Right click an inventory item at a shop | Sell it for half its price |
+| C / Shift + C | Send the courier with your stash / call it home |
+| Y | Buy back while dead |
 | Minimap | Left click to look, right click to order |
 | Screen edges or arrows | Pan freely |
 | Shift + left drag or middle drag | Grab the map and move it |
@@ -69,7 +74,7 @@ On macOS, `sh scripts/package-mac.sh` creates a locally signed app and ZIP under
 
 ## Scope
 
-Version 0.1 has three lanes, ten hero kits, six stackable items, fog of war (each team sees only what its heroes, creeps and buildings see, and groves block sight) and rule-based bots that play every kit with only their own team's vision. Each match deals all ten heroes, so no hero appears twice. Veyra, Mordren and Aethra have their own sprites and portraits. The other seven use a tinted stand-in body and an emblem portrait until their art is ready. Groves, cliffs and deep water block movement: units path round them. It also has ten neutral camps and a river boss (see above). Online play is future work.
+Version 0.1 has three lanes, ten hero kits, 39 items (parts, recipes, actives and consumables) with side and hidden shops, a stash and team couriers, fog of war (each team sees only what its heroes, creeps, couriers and buildings see, and groves block sight) and rule-based bots that play every kit with only their own team's vision. Each match deals all ten heroes, so no hero appears twice. Veyra, Mordren and Aethra have their own sprites and portraits. The other seven use a tinted stand-in body and an emblem portrait until their art is ready. Groves, cliffs and deep water block movement: units path round them. It also has ten neutral camps and a river boss (see above). Online play is future work.
 
 The simulation runs at 30 ticks per second independently of the renderer. Units are pre-rendered 3D sprites. Sound effects, the announcer and the music were generated for the game with ElevenLabs (see [assets/sfx](assets/sfx/README.md)). See [Contributing](CONTRIBUTING.md) for the code guide and test commands.
 

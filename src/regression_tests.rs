@@ -291,11 +291,33 @@ fn tharvok_drops_the_tide_ember_when_killed() {
 
 #[test]
 fn buying_each_item_deducts_exactly_its_current_price() {
+    fn supply_hidden_parts(g: &mut Game, item: usize, expected: &mut usize) {
+        for &part in ITEMS[item].parts {
+            if ITEMS[part].category == Category::Basic && ITEMS[part].sold == AT_HIDDEN {
+                if g.units[0].items[part] == 0 {
+                    g.units[0].items[part] = 1;
+                    *expected -= SHOP[part].2;
+                }
+            } else {
+                supply_hidden_parts(g, part, expected);
+            }
+        }
+    }
     for item in 0..SHOP.len() {
         let mut g = Game::with_seed(0, 5);
         g.units[0].gold = 10_000;
-        let (cost, _) = g.price(0, item);
-        assert_eq!(cost, SHOP[item].2, "unexpected base price for item {item}");
+        let mut expected = SHOP[item].2;
+        supply_hidden_parts(&mut g, item, &mut expected);
+        g.recompute(0);
+        if ITEMS[item].sold == AT_HIDDEN {
+            g.units[0].pos = SHOP_SITES
+                .iter()
+                .find(|(site, _)| *site == Site::Hidden)
+                .unwrap()
+                .1;
+        }
+        let cost = g.price(0, item);
+        assert_eq!(cost, expected, "unexpected current price for item {item}");
         assert!(g.buy(item), "could not buy item {item}");
         assert_eq!(
             g.units[0].gold,
@@ -309,8 +331,8 @@ fn buying_each_item_deducts_exactly_its_current_price() {
     g.units[0].items[0] = 1;
     g.recompute(0);
     g.units[0].gold = 10_000;
-    let (cost, used) = g.price(0, 6);
-    assert_eq!((cost, used), (SHOP[6].2 - SHOP[0].2, 1));
+    let cost = g.price(0, 6);
+    assert_eq!(cost, SHOP[6].2 - SHOP[0].2);
     assert!(g.buy(6));
     assert_eq!(g.units[0].gold, 10_000 - cost);
     assert_eq!((g.units[0].items[0], g.units[0].items[6]), (0, 1));

@@ -26,8 +26,11 @@ after a sim change, or after new forge models land.
 | S / D / H | stop (then idle: attacks what comes near) / hold position (attacks only what is in range) / walk home |
 | Q W E R | hold to aim, release (or left click) to cast; right click cancels. Out of range, the hero walks into range first |
 | Ctrl + Q W E R | learn the ability |
-| B, then 1-6 (or right-click / double-click an item) | shop, buy |
-| Right click an inventory item, twice, at the shop | sell |
+| B | shop: Basics, Upgrades and Consumables tabs; left click picks an item and shows its recipe tree, right-click or double-click buys it |
+| Goal button in the shop, then T (or the quick-buy slot) | set a quick-buy goal, then buy its next part; right-click the slot clears the goal |
+| 1-6 | use the item in that slot, aimed at the cursor |
+| Right click an inventory item, twice, at a shop | sell (stash items: right-click them at the base) |
+| C / Shift+C (or the satchel's buttons) | courier: bring the stash out / call it home |
 | Y (or click the banner) while dead | buy back |
 | Tab (hold) | scoreboard |
 | Alt (hold) | attack range |

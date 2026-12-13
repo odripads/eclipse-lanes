@@ -132,6 +132,12 @@ impl Match {
         let lo=map(self.cam-d).max(MAP.point());
         let hi=map(self.cam+d).min(MAP.point()+MAP.size());
         draw_rectangle_lines(lo.x,lo.y,hi.x-lo.x,hi.y-lo.y,2.,LIGHT.with_alpha(0.85));
+        // the side and hidden shops: a coin each
+        for (site,at) in sim::SHOP_SITES {
+            let p=map(at);
+            draw_circle(p.x,p.y,4.,INK);
+            draw_circle(p.x,p.y,2.8,shop_colour(site));
+        }
         for (i,u) in self.g.units.iter().enumerate().rev() {
             if u.hp<=0. || self.g.hidden(i,0) { continue; }
             let p=map(u.pos);

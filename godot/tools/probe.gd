@@ -175,6 +175,7 @@ func _shop() -> void:
 	b.bridge.fast_forward(30 * 400)
 	b.shop_items = SimBridge.shop()
 	b.stats = b.bridge.hero_state(0)
+	b.courier_state = b.bridge.courier(0)
 	var hud := Hud.new()
 	hud.set_process(false)
 	hud.battle = b
@@ -184,17 +185,52 @@ func _shop() -> void:
 	b.hud = hud
 	b.add_child(hud)
 	root.add_child(b)
-	b.toggle_shop()
-	hud.rects = Hud.shop_rects(Vector2(1920, 1080))
-	var panel: Rect2 = hud.rects["shop_panel"]
-	var row := func(i: int) -> Rect2: return hud.rects["shop_row%d" % i]
+	hud.init_shop(b.bridge.hero())
+	var vp := Vector2(1920, 1080)
+	# no draw here: the probe lays the rects out as a draw would, after each change
+	var relay := func() -> void:
+		b.stats = b.bridge.hero_state(0)
+		b.courier_state = b.bridge.courier(0)
+		hud.rects = Hud.shop_rects(vp, hud._shop_tab)
+		hud.rects.merge(Hud.satchel_rects(vp))
+	var st := func() -> Dictionary: return b.bridge.hero_state(0)
 	var gold := func() -> int: return int(b.bridge.hero_state(0)["gold"])
+	var count := func(k: int) -> int: return (b.bridge.hero_state(0)["items"] as PackedInt32Array)[k]
+	b.toggle_shop()
+	# it opens on the hero's next suggestion, on that item's tab
+	var build := SimBridge.builds(b.bridge.hero())
+	_check("shop", b.shop_open and build.size() == 8 and hud._shop_pick == build[0] and hud._shop_tab == Hud.item_tab(build[0]),
+		"the shop opens on the first suggestion, %s (tab %d): pick %d, tab %d" % [
+			b.shop_items[build[0]][0], Hud.item_tab(build[0]), hud._shop_pick, hud._shop_tab])
+	# tabs: a click opens one, and the grid holds exactly that tab's items
+	for t in [1, 0]:
+		relay.call()
+		_click(hud, (hud.rects["shop_tab%d" % t] as Rect2).get_center())
+	relay.call()
+	var basics: Array = Hud.tab_items(0)
+	var grid_ok := hud._shop_tab == 0
+	for k in b.shop_items.size():
+		grid_ok = grid_ok and hud.rects.has("shop_row%d" % k) == (int(b.shop_items[k][3]) == 0)
+	var panel: Rect2 = hud.rects["shop_panel"]
+	var cells := 0
+	for k in basics:
+		var r: Rect2 = hud.rects["shop_row%d" % k]
+		grid_ok = grid_ok and panel.encloses(r) and not r.intersects(hud.rects["shop_details"])
+		for k2 in basics:
+			grid_ok = grid_ok and (k2 == k or not r.intersects(hud.rects["shop_row%d" % k2]))
+		cells += 1
+	_check("shop", grid_ok and basics.size() >= 12 and Hud.tab_items(1).size() >= 20 and Hud.tab_items(2).size() == 3,
+		"tab clicks: the Basics grid holds its %d items apart inside the panel and nothing else; Upgrades %d, Consumables %d" % [
+			cells, Hud.tab_items(1).size(), Hud.tab_items(2).size()])
+	var row := func(i: int) -> Rect2: return hud.rects["shop_row%d" % i]
 	var g0: int = gold.call()
+	var c0: Rect2 = row.call(basics[0])
 	var misses := {
 		"heading": panel.position + Vector2(100, 35),
 		"title bar right": panel.position + Vector2(panel.size.x - 40, 50),
-		"gap between rows": Vector2(row.call(0).get_center().x, row.call(0).end.y + 4),
-		"below the last row": Vector2(panel.get_center().x, panel.end.y - 10),
+		"gap between items": Vector2(c0.end.x + 3, c0.get_center().y),
+		"gap between rows": Vector2(c0.get_center().x, c0.end.y + 3),
+		"below the grid": Vector2(c0.get_center().x, panel.end.y - 8),
 	}
 	for what: String in misses:
 		_click(hud, misses[what])
@@ -203,48 +239,91 @@ func _shop() -> void:
 		_check("shop", gold.call() == g0, "left, right and double click on the %s: gold %d -> %d" % [what, g0, gold.call()])
 	_click(hud, row.call(0).get_center())
 	_check("shop", gold.call() == g0 and hud._shop_pick == 0,
-		"single left click on Ember Blade picks the row without buying: gold %d -> %d" % [g0, gold.call()])
+		"single left click on Ember Blade picks it without buying: gold %d -> %d" % [g0, gold.call()])
 	var cost3 := int(b.shop_items[3][2])
 	_click(hud, row.call(3).get_center(), MOUSE_BUTTON_RIGHT)
 	var g1: int = gold.call()
-	_check("shop", g1 == g0 - cost3, "right click on Swift Boots buys it: gold %d -> %d (cost %d)" % [g0, g1, cost3])
+	_check("shop", g1 == g0 - cost3 and count.call(3) == 1,
+		"right click on Swift Boots buys it into the bag: gold %d -> %d (cost %d)" % [g0, g1, cost3])
 	var cost2 := int(b.shop_items[2][2])
 	_click(hud, row.call(2).get_center())
 	_click(hud, row.call(2).get_center(), MOUSE_BUTTON_LEFT, true)
 	var g2: int = gold.call()
 	_check("shop", g2 == g1 - cost2, "double click on Focus Prism buys it once: gold %d -> %d (cost %d)" % [g1, g2, cost2])
-	# upgrades: their rows share the layout and the click rules. Galeborne Greaves uses the
-	# Swift Boots bought above, so it costs its full price minus the boots.
+	# the recipe tree: Galeborne Greaves with the boots held shows them owned, the Bastion
+	# Plate and the recipe missing, and costs its price less the boots; Starwell Orb's
+	# Duskglass Diadem shows its own parts, the Focus Prism bought above owned
 	var up := 9
+	var marks := Hud.recipe_marks(b.shop_items, up, hud._have(st.call()), st.call()["recipes"])
+	var parts: Array = marks[0]
+	var deep := Hud.recipe_marks(b.shop_items, 11, hud._have(st.call()), st.call()["recipes"])
+	var dparts: Array = deep[0]
+	var tree_ok: bool = parts.size() == 2 and parts[0][0] == 3 and parts[0][1] and parts[1][0] == 1 and not parts[1][1] \
+		and not marks[1] and b.bridge.price(up) == int(b.shop_items[up][2]) - cost3
+	var deep_ok: bool = dparts.size() == 2 and dparts[0][0] == 8 and not dparts[0][1] and (dparts[0][2] as Array).size() == 2 \
+		and dparts[0][2][0] == [2, true] and dparts[0][2][1] == [5, false] and dparts[1][0] == 24 and not dparts[1][1]
+	_check("shop", tree_ok and deep_ok,
+		"recipe trees: Greaves %s (price %d of %d), Starwell Orb %s" % [marks, b.bridge.price(up), int(b.shop_items[up][2]), deep])
+	# what a part builds into: the details of a basic list its upgrades; clicking one picks it
+	hud.pick_item(1)
+	relay.call()
+	var into: Array = []
+	for u in b.shop_items.size():
+		if (b.shop_items[u][4] as PackedInt32Array).has(1):
+			into.append(u)
+	hud.rects["shop_into0"] = Rect2(1540, 400, 40, 40)
+	_click(hud, Vector2(1560, 420))
+	_check("shop", into.size() >= 3 and hud._shop_pick == into[0] and gold.call() == g2,
+		"Bastion Plate builds into %s; a click on the first picks %s without buying" % [
+			into.map(func(u): return b.shop_items[u][0]), b.shop_items[hud._shop_pick][0]])
+	# quick-buy: the Greaves' Quick-buy button makes it the goal; the satchel's slot buys
+	# its next part, and with the last part in, the recipe is paid and the Greaves form
+	hud.pick_item(up)
+	relay.call()
+	_click(hud, (hud.rects["shop_goal"] as Rect2).get_center())
+	var hs: Dictionary = st.call()
+	_check("shop", int(hs["goal"]) == up and int(hs["quick_next"]) == 1 and int(hs["quick_price"]) == int(b.shop_items[1][2]),
+		"the Quick-buy button sets %s as the goal: next %d, %d g" % [b.shop_items[up][0], int(hs["quick_next"]), int(hs["quick_price"])])
 	var waited := 0
 	while gold.call() < b.bridge.price(up) and waited < 40:
 		b.bridge.fast_forward(30 * 30)
 		waited += 1
-	var count := func(k: int) -> int: return (b.bridge.hero_state(0)["items"] as PackedInt32Array)[k]
 	var g3: int = gold.call()
 	var price: int = b.bridge.price(up)
-	_check("shop", hud.rects.has("shop_row%d" % up) and hud.rects.has("upgrade_panel") and price < int(b.shop_items[up][2]),
-		"upgrade rows share Hud.shop_rects: shop_row%d in layout, Galeborne Greaves costs %d of %d with Swift Boots held" % [up, price, int(b.shop_items[up][2])])
-	_click(hud, row.call(up).get_center())
-	_check("shop", gold.call() == g3 and hud._shop_pick == up and count.call(up) == 0,
-		"single left click on Galeborne Greaves picks the upgrade row without buying: gold %d -> %d, pick %d" % [g3, gold.call(), hud._shop_pick])
-	_click(hud, row.call(up).get_center(), MOUSE_BUTTON_RIGHT)
-	var g4: int = gold.call()
-	_check("shop", g4 == g3 - price and count.call(up) == 1 and count.call(3) == 0,
-		"right click on Galeborne Greaves buys the upgrade: gold %d -> %d (price %d), greaves %d, boots left %d" % [g3, g4, price, count.call(up), count.call(3)])
-	# sell the greaves back (half price) so the next upgrade is affordable before the
-	# idle player's match ends
+	var home := SimBridge.fountain(0)
+	b.bridge.test_place(0, home.x, home.y)
+	relay.call()
+	_click(hud, (hud.rects["quick_buy"] as Rect2).get_center())
+	_check("shop", count.call(up) == 1 and count.call(3) == 0 and count.call(1) == 0 and g3 - gold.call() == price,
+		"a click on the quick-buy slot buys the Bastion Plate, pays the recipe and forms the Greaves: held %d, boots %d, plate %d, gold %d -> %d (price %d)" % [
+			count.call(up), count.call(3), count.call(1), g3, gold.call(), price])
 	b.sell(up)
-	var up2 := 8
-	while gold.call() < b.bridge.price(up2) and waited < 160:
-		b.bridge.fast_forward(30 * 30)
-		waited += 1
-	var g5: int = gold.call()
-	var price2: int = b.bridge.price(up2)
-	_click(hud, row.call(up2).get_center())
-	_click(hud, row.call(up2).get_center(), MOUSE_BUTTON_LEFT, true)
-	_check("shop", gold.call() == g5 - price2 and count.call(up2) == 1,
-		"double click on Duskglass Diadem (Focus Prism held) buys the upgrade once: gold %d -> %d (price %d)" % [g5, gold.call(), price2])
+	# away from every shop a purchase waits in the stash, and the courier brings it
+	var f := SimBridge.fountain(0)
+	var away := f + (Vector2(2400, 2400) - f).normalized() * (SimBridge.shop_radius() + 500.0)
+	b.bridge.test_place(0, away.x, away.y)
+	hud._shop_tab = 0
+	relay.call()
+	var reach := int(st.call()["reach"])
+	var held0: int = count.call(0)
+	var g4: int = gold.call()
+	_click(hud, row.call(0).get_center(), MOUSE_BUTTON_RIGHT)
+	hs = st.call()
+	var stash: PackedInt32Array = hs["stash"]
+	_check("shop", reach == 0 and stash[0] == 1 and count.call(0) == held0 and g4 - gold.call() == int(b.shop_items[0][2]),
+		"away from shops (reach %d) a right-click buys Ember Blade into the stash: stash %d, bag %d -> %d, gold %d -> %d" % [
+			reach, stash[0], held0, count.call(0), g4, gold.call()])
+	relay.call()
+	_click(hud, (hud.rects["courier_go"] as Rect2).get_center())
+	var cr: Dictionary = b.bridge.courier(0)
+	var sent := String(cr["errand"]) == "deliver" or (cr["queue"] as PackedInt32Array).has(0)
+	var t := 0
+	while t < 30 * 90 and (st.call()["stash"] as PackedInt32Array)[0] > 0:
+		b.bridge.tick()
+		t += 1
+	_check("shop", sent and (st.call()["stash"] as PackedInt32Array)[0] == 0 and count.call(0) == held0 + 1,
+		"Deliver sends the courier (%s) and it hands the Ember Blade over in %.1f s: stash %d, bag %d" % [
+			cr["errand"], t / 30.0, (st.call()["stash"] as PackedInt32Array)[0], count.call(0)])
 	b.free()
 
 # ------------------------------------------------------------------ 3: hidden enemies
@@ -317,7 +396,7 @@ func _aim_and_hidden_target() -> void:
 			var o := j * st
 			if u[o + Defs.U_HP] <= 0.0 or int(u[o + Defs.U_TEAM]) != 1 or int(u[o + Defs.U_KIND]) > Defs.K_RANGED:
 				continue
-			# a creep in the fog can't be clicked (nor taken by the spell): aim only at seen ones
+			# a creep in the fog can't be clicked or aimed at: use only seen ones
 			if int(u[o + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0:
 				continue
 			var cp := Vector2(u[o + Defs.U_X], u[o + Defs.U_Y])
@@ -1088,9 +1167,8 @@ func _overlay_priority() -> void:
 	var top := 0
 	for i in SimBridge.shop().size():
 		top = maxi(top, b.bridge.price(i))
-	b.bridge.fast_forward(30 * 600)
-	while int(b.bridge.hero_state(0)["gold"]) < top and b.bridge.winner() < 0 and b.bridge.time() < 1500.0:
-		b.bridge.fast_forward(30 * 30)
+	# (gold comes from test_gold below: waiting for it could outlast the match)
+	b.bridge.fast_forward(30 * 420)
 	b.bridge.test_place(0, 4680.0, 120.0)
 	for t in 900:
 		if float(b.bridge.hero_state(0)["hp"]) <= 0.0:
@@ -1135,28 +1213,30 @@ func _overlay_priority() -> void:
 	var clash: Array = []
 	for k in hud.rects:
 		var name := String(k)
-		if name != "recap" and (name.begins_with("shop") or name == "upgrade_panel" or name == "buyback_btn") \
+		if name != "recap" and (name.begins_with("shop") or name == "satchel" or name == "buyback_btn") \
 				and recap.intersects(hud.rects[k]):
 			clash.append(name)
-	_check("overlay", dead and b.shop_open and rows.size() == SimBridge.shop().size() and recap.size.x > 0.0 and clash.is_empty(),
-		"dead (respawn %.0f s, gold %d, every item affordable) with the shop open: the drawn recap %s overlaps %s" % [
-			float(st["respawn"]), int(st["gold"]), recap, clash if not clash.is_empty() else "no shop row, panel or the buyback button"])
+	_check("overlay", dead and b.shop_open and rows.size() == Hud.tab_items(hud._shop_tab).size() and recap.size.x > 0.0 and clash.is_empty(),
+		"dead %s (respawn %.0f s, gold %d, every item affordable, winner %d) with the shop open (%d items drawn): the drawn recap %s overlaps %s" % [
+			dead, float(st["respawn"]), int(st["gold"]), b.bridge.winner(), rows.size(), recap,
+			clash if not clash.is_empty() else "no shop item, panel or the buyback button"])
 	var spent := 0
 	for at in [recap.get_center(), recap.position + Vector2(20, 20), recap.end - Vector2(20, 20)]:
 		spent += _spend_at(hud, b, at)
 	_check("overlay", spent == 0 and hud.hit_at(recap.get_center()) == "recap",
 		"clicks inside the recap: hit \"%s\", gold spent %d" % [hud.hit_at(recap.get_center()), spent])
-	# the critic's click: the recap where it was drawn before (centred), over the Upgrades
-	# panel. A blocking overlay keeps the row under it from buying.
+	# the critic's click: the recap where it was drawn before (centred), over the shop's
+	# grid. A blocking overlay keeps the item under it from buying.
 	var g0 := int(b.bridge.hero_state(0)["gold"])
 	var items0: PackedInt32Array = b.bridge.hero_state(0)["items"]
 	var old := Rect2(1920 * 0.5 - 290, 250, 580, 150 + 2 * 32)
 	hud._block("recap", old)
-	var critic := Vector2(1093, 362)
+	var critic := Vector2.ZERO
 	var under := ""
 	for k in rows:
-		if (hud.rects[k] as Rect2).has_point(critic):
+		if under == "" and old.has_point((hud.rects[k] as Rect2).get_center()):
 			under = k
+			critic = (hud.rects[k] as Rect2).get_center()
 	var hit := hud.hit_at(critic)
 	spent = _spend_at(hud, b, critic)
 	_check("overlay", under != "" and hit == "recap" and spent == 0 and b.bridge.hero_state(0)["items"] == items0,
@@ -1346,7 +1426,7 @@ func _tooltips() -> void:
 					_tooltip_bounds(Hud.spell_tooltip(n, slot, vp, h), vp, "%s rank %d %d%%" % [n.name, n.rank, cdr], bad)
 				checked += 1
 	var real_fonts := Ui.body() != ThemeDB.fallback_font and (Ui.display() as FontVariation).base_font != ThemeDB.fallback_font
-	_check("tooltips", real_fonts and shop.size() == 15 and checked == 80 and bad.is_empty(),
+	_check("tooltips", real_fonts and shop.size() == 39 and checked == 80 and bad.is_empty(),
 		"%d items (sale on/off), %d spells (all ranks) at 0%% and 40%% CDR, game fonts %s, %d layout errors %s" % [
 			shop.size(), checked / 2, real_fonts, bad.size(), "; ".join(bad.slice(0, 5))])
 
@@ -1426,8 +1506,10 @@ func _icons() -> void:
 	# item tiers follow the recipes: components basic, recipe outputs upgraded, actives active
 	var tiers := PackedStringArray()
 	var ups := {}
-	for rec: Array in SimBridge.recipes():
-		ups[int(rec[0])] = true
+	var shop := SimBridge.shop()
+	for k in shop.size():
+		if int(shop[k][3]) == 1:
+			ups[k] = true
 	var act := SimBridge.active_items()
 	for k in SimBridge.shop().size():
 		var t := Icons.item_tier(k)
@@ -1534,6 +1616,12 @@ func _icons() -> void:
 		"relics: tier %s, effect rows %s, times %s, tooltips and chips laid out; minimap: %d camp emblems and the pit, closest gap %.0f px, clear of %d towers%s" % [
 			Icons.TIER_NAMES[Icons.Tier.RELIC], Icons.RELICS, times, camps.size() / 5, closest, keeps.size(),
 			"" if rel.is_empty() else ": " + "; ".join(rel.slice(0, 6))])
+var _f32buf := PackedFloat32Array([0.0])
+
+## `x` rounded to single precision, as the sim's f32 arithmetic leaves it.
+func _f32(x: float) -> float:
+	_f32buf[0] = x
+	return _f32buf[0]
 
 func _numbers() -> void:
 	var dt := 1.0 / 30.0
@@ -1568,8 +1656,11 @@ func _numbers() -> void:
 				for k in raw.size():
 					var r: Array = raw[k]
 					var base: PackedFloat32Array = r[2]
+					# in single precision, step by step, as the sim works it out (a value
+					# on a rounding tie must round the way the sim's does)
 					var want := func(rk: int) -> String:
-						return Hud.tip_value(base[rk - 1] + float(r[3]) * float(hs["ap"]) + float(r[4]) * float(hs["damage"]), r[1])
+						var v := _f32(_f32(base[rk - 1] + _f32(float(r[3]) * float(hs["ap"]))) + _f32(float(r[4]) * float(hs["damage"])))
+						return Hud.tip_value(v, r[1])
 					var now: String = want.call(rank)
 					var nxt: String = want.call(rank + 1) if rank < SimBridge.max_rank(slot) else ""
 					if nxt == now:
@@ -1778,33 +1869,44 @@ func _fog() -> void:
 
 func _items() -> void:
 	var act := SimBridge.active_items()
-	_check("items", act == PackedInt32Array([12, 13, 14]) and SimBridge.shop().size() == 15,
-		"active items are shop 12-14 of %d: %s" % [SimBridge.shop().size(), act])
-	# layout: the active rows lie inside the Armory, apart, and above the console
+	var shop := SimBridge.shop()
+	var act_ok := act.size() == 12
+	for j in act.size():
+		act_ok = act_ok and int(shop[act[j]][7]) == j
+	_check("items", act_ok and shop.size() == 39,
+		"%d items with a use among %d, each knowing its cooldown slot: %s" % [act.size(), shop.size(), act])
+	# layout: every tab's grid inside the shop and apart; the shop clear of the console, the
+	# gold bag (a click there closes it) and the satchel; the satchel on screen, clear of the
+	# console and the minimap
 	var vp := Vector2(1920, 1080)
-	var lay := Hud.shop_rects(vp)
-	var panel: Rect2 = lay["shop_panel"]
 	var console := Hud.console_rect(vp)
-	var ok := true
-	var last := Rect2()
-	for k in act:
-		var r: Rect2 = lay.get("shop_row%d" % k, Rect2())
-		ok = ok and panel.encloses(r) and r.size.y > 20.0 and not r.intersects(console)
-		ok = ok and not r.intersects(lay["shop_row%d" % (SimBridge.base_items() - 1)])
-		if last.size.y > 0.0:
-			ok = ok and not r.intersects(last)
-		last = r
-	# ...and the panel stops above the gold bag (a click there closes the shop)
 	var bag := Rect2(console.position.x + console.size.x - 222 - 2, console.position.y + 16 - 56, 212, 40)
-	_check("items", ok and not panel.intersects(console) and not panel.intersects(bag),
-		"active rows inside the Armory %s, apart, clear of the console %s and the gold bag %s" % [panel, console, bag])
-	# buy the Clearwater Charm with a right click on its row, once
+	var sat := Hud.satchel_rect(vp)
+	var ok := true
+	var panel := Rect2()
+	for t in 3:
+		var lay := Hud.shop_rects(vp, t)
+		panel = lay["shop_panel"]
+		for k in Hud.tab_items(t):
+			var r: Rect2 = lay.get("shop_row%d" % k, Rect2())
+			ok = ok and panel.encloses(r) and r.size.y > 60.0 and not r.intersects(lay["shop_details"])
+		for j in 8:
+			ok = ok and panel.encloses(lay["shop_rec%d" % j])
+		ok = ok and panel.encloses(lay["shop_details"]) and (lay["shop_details"] as Rect2).encloses(lay["shop_buy"])
+	var sl := Hud.satchel_rects(vp)
+	for k in sl:
+		ok = ok and sat.encloses(sl[k])
+	_check("items", ok and not panel.intersects(console) and not panel.intersects(bag) and not panel.intersects(sat)
+			and Rect2(Vector2.ZERO, vp).encloses(sat) and not sat.intersects(console) and not sat.intersects(Hud.map_rect(vp)),
+		"shop %s with every tab's grid inside, clear of the console %s, the gold bag %s and the satchel %s" % [panel, console, bag, sat])
+	# buy the Clearwater Charm with a right click on its cell, once: its parts come with it
 	var b := Battle.new()
 	b.set_process(false)
 	b.set_process_unhandled_input(false)
 	b.bridge.new_match(8, false, 7)
 	b.bridge.fast_forward(30 * 420)
-	b.shop_items = SimBridge.shop()
+	b.bridge.test_gold(2000)
+	b.shop_items = shop
 	b.stats = b.bridge.hero_state(0)
 	b.cur = b.bridge.units()
 	var hud := Hud.new()
@@ -1817,20 +1919,27 @@ func _items() -> void:
 	b.add_child(hud)
 	root.add_child(b)
 	b.set_process(false)
+	hud.init_shop(b.bridge.hero())
 	b.toggle_shop()
-	hud.rects = lay
+	var charm := act[0]
+	hud._shop_tab = Hud.item_tab(charm)
+	hud.rects = Hud.shop_rects(vp, hud._shop_tab)
 	var st := func() -> Dictionary: return b.bridge.hero_state(0)
 	var g0 := int(st.call()["gold"])
-	var charm := act[0]
-	_click(hud, (lay["shop_row%d" % charm] as Rect2).get_center(), MOUSE_BUTTON_RIGHT)
+	var full := int(b.shop_items[charm][2])
+	_click(hud, (hud.rects["shop_row%d" % charm] as Rect2).get_center(), MOUSE_BUTTON_RIGHT)
 	var g1 := int(st.call()["gold"])
-	_click(hud, (lay["shop_row%d" % charm] as Rect2).get_center(), MOUSE_BUTTON_RIGHT)
+	_click(hud, (hud.rects["shop_row%d" % charm] as Rect2).get_center(), MOUSE_BUTTON_RIGHT)
 	var held := (st.call()["items"] as PackedInt32Array)[charm]
-	_check("items", g1 == g0 - int(b.shop_items[charm][2]) and int(st.call()["gold"]) == g1 and held == 1,
-		"right click on the Clearwater Charm buys one copy: gold %d -> %d -> %d, held %d" % [g0, g1, int(st.call()["gold"]), held])
-	# Z: use it; its cooldown shows in hero_state() and a second press is refused
+	_check("items", g1 == g0 - full and int(st.call()["gold"]) == g1 and held == 1,
+		"right click on the Clearwater Charm buys one, parts and recipe included: gold %d -> %d -> %d (full %d), held %d" % [
+			g0, g1, int(st.call()["gold"]), full, held])
+	# keys 1-6: use the item in that slot; its cooldown shows in hero_state() and a second
+	# press is refused
 	b.stats = st.call()
-	b.use_item(0, Vector2.ZERO)
+	var slots: PackedInt32Array = b.stats["slots"]
+	var s := slots.find(charm)
+	b.use_slot(s, Vector2.ZERO)
 	var cd := st.call()["item_cd"] as PackedFloat32Array
 	var total := st.call()["item_cd_total"] as PackedFloat32Array
 	var ready := st.call()["item_ready"] as PackedInt32Array
@@ -1839,8 +1948,8 @@ func _items() -> void:
 	for k in cues.size() / Defs.C_STRIDE:
 		var i := k * Defs.C_STRIDE
 		used = used or (int(cues[i]) == Defs.Cue.ITEM_USE and int(cues[i + 4]) == 0 and int(cues[i + 5]) == 0)
-	_check("items", used and absf(cd[0] - total[0]) < 0.01 and ready[0] == 0 and not b.bridge.use_item(0, 0.0, 0.0),
-		"Z uses the Charm: ITEM_USE cue %s, cooldown %.1f of %.1f, ready %d, second use refused" % [used, cd[0], total[0], ready[0]])
+	_check("items", s >= 0 and used and absf(cd[0] - total[0]) < 0.01 and ready[0] == 0 and not b.bridge.use_slot(s, 0.0, 0.0),
+		"key %d uses the Charm: ITEM_USE cue %s, cooldown %.1f of %.1f, ready %d, second use refused" % [s + 1, used, cd[0], total[0], ready[0]])
 	b.queue_free()
 	# the Gloamwell: dormant, then risen at 2:00 with a public SHRINE_RISE cue
 	var g := SimBridge.new()
@@ -2423,8 +2532,8 @@ func _jungle() -> void:
 	var names_ok := SimBridge.neutral_names() == PackedStringArray(Defs.NEUTRAL_NAMES) \
 		and SimBridge.neutral_models() == PackedStringArray(Defs.NEUTRAL_MODELS) \
 		and SimBridge.boss_name() == Defs.BOSS_NAME and SimBridge.drop_names() == PackedStringArray(Defs.DROP_NAMES)
-	_check("jungle", names_ok and Defs.Cue.NEUTRAL_SKILL == 22 and Defs.Cue.PEARL_BREAK == 29,
-		"creature, boss and item names match the sim (%s); jungle cues are 22-29 (%d-%d)" % [
+	_check("jungle", names_ok and Defs.Cue.NEUTRAL_SKILL == 30 and Defs.Cue.PEARL_BREAK == 37,
+		"creature, boss and item names match the sim (%s); jungle cues are 30-37 (%d-%d)" % [
 			SimBridge.neutral_names(), Defs.Cue.NEUTRAL_SKILL, Defs.Cue.PEARL_BREAK])
 	# every creature and the boss resolves to a model: never a grey box
 	var missing := []

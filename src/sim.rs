@@ -358,85 +358,10 @@ pub const CAST_POINT: [[f32; 4]; 10] = [
     [0.3, 0.3, 0.1, 0.5],
 ];
 
-/// (name, short description, gold). `Unit::items[k]` counts copies of SHOP[k].
-/// The first `BASE_ITEMS` are bought outright; then come the upgrades, each made
-/// from two items plus recipe gold (see `RECIPES`), whose price here is the full
-/// price: both components plus the recipe. The last three are the active items
-/// (`ACTIVE_ITEMS`): bought outright, one copy each, used with a key.
-pub const SHOP: [(&str, &str, usize); ITEM_KINDS] = [
-    ("Ember Blade", "+16 attack damage", 400),
-    ("Bastion Plate", "+220 max health", 450),
-    ("Focus Prism", "+120 mana, -10% cooldowns", 350),
-    ("Swift Boots", "+40 move speed", 300),
-    ("Thirst Fang", "+12% lifesteal on attacks", 500),
-    ("Astral Orb", "+35 ability power", 450),
-    (
-        "Brightiron Cleaver",
-        "+50 attack damage  (2 Ember Blade + 550)",
-        1350,
-    ),
-    (
-        "Cairnstone Mantle",
-        "+650 max health  (2 Bastion Plate + 600)",
-        1500,
-    ),
-    (
-        "Duskglass Diadem",
-        "+250 mana, -20% cooldowns, +60 ability power  (Focus Prism + Astral Orb + 600)",
-        1400,
-    ),
-    (
-        "Galeborne Greaves",
-        "+70 move speed, +250 max health  (Swift Boots + Bastion Plate + 450)",
-        1200,
-    ),
-    (
-        "Gloamfang Saber",
-        "+30 attack damage, +22% lifesteal  (Thirst Fang + Ember Blade + 600)",
-        1500,
-    ),
-    (
-        "Starwell Orb",
-        "+110 ability power  (2 Astral Orb + 650)",
-        1550,
-    ),
-    (
-        "Clearwater Charm",
-        "+150 max health. Use: wash off roots, silences, slows and poisons (32 s cooldown)",
-        800,
-    ),
-    (
-        "Wayglass Shard",
-        "+20 move speed. Use: step up to 550 toward the point; roots block it (18 s cooldown)",
-        850,
-    ),
-    (
-        "Hearthward Lantern",
-        "+200 max health, +100 mana. Use: you and allied heroes within 700 gain a 120 + 12 per level shield for 5 s (45 s cooldown)",
-        1050,
-    ),
-];
-
-/// The active items, as `SHOP` indices, in key order (Z, X, C on both clients).
-pub const ACTIVE_ITEMS: [usize; 3] = [12, 13, 14];
-/// Clearwater Charm: a self-cleanse.
-pub const CLEARWATER: usize = 12;
-/// Wayglass Shard: a short step through space.
-pub const WAYGLASS: usize = 13;
-/// Hearthward Lantern: a shield for the nearby team.
-pub const HEARTHWARD: usize = 14;
-/// Cooldown of each active item (seconds, `ACTIVE_ITEMS` order). Item cooldowns
-/// are not cut by cooldown reduction.
-pub const ITEM_COOLDOWN: [f32; 3] = [32., 18., 45.];
-/// Wayglass Shard: longest step.
-pub const WAYGLASS_RANGE: f32 = 550.;
-/// Hearthward Lantern: reach, and shield = base + per level, lasting `.3` s.
-pub const HEARTHWARD_SHIELD: (f32, f32, f32, f32) = (700., 120., 12., 5.);
-
-/// The active slot (0 Z, 1 X, 2 C) of `SHOP[k]`, if it is an active item.
-pub fn active_slot(k: usize) -> Option<usize> {
-    ACTIVE_ITEMS.iter().position(|&a| a == k)
-}
+// The items, their recipes, actives, passives and shops are data in
+// `items.rs`; the rules for buying, the stash, the courier and item effects
+// live in `economy.rs`.
+pub use crate::items::*;
 
 // ---------------------------------------------------------------- the Gloamwell
 
@@ -703,67 +628,6 @@ pub struct Drop {
     pub fade: f32,
 }
 
-/// Items `SHOP[..BASE_ITEMS]` are bought outright; the rest are upgrades.
-pub const BASE_ITEMS: usize = 6;
-
-/// Upgrade recipes: (upgrade, its two components, recipe gold). Buying an upgrade
-/// uses components the hero holds and buys the missing ones as part of the price.
-pub const RECIPES: [(usize, [usize; 2], usize); 6] = [
-    (6, [0, 0], 550),
-    (7, [1, 1], 600),
-    (8, [2, 5], 600),
-    (9, [3, 1], 450),
-    (10, [4, 0], 600),
-    (11, [5, 5], 650),
-];
-
-/// What an item gives. Move speed is capped at +110 and cooldown cuts at 40%.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct ItemStats {
-    pub damage: f32,
-    pub health: f32,
-    pub mana: f32,
-    /// Fraction cut from cooldowns.
-    pub cooldown: f32,
-    pub speed: f32,
-    /// Fraction of basic-attack damage healed.
-    pub lifesteal: f32,
-    pub power: f32,
-}
-
-const fn stats(damage: f32, health: f32, mana: f32, cooldown: f32, speed: f32, lifesteal: f32, power: f32) -> ItemStats {
-    ItemStats {
-        damage,
-        health,
-        mana,
-        cooldown,
-        speed,
-        lifesteal,
-        power,
-    }
-}
-
-/// `ItemStats` of each `SHOP` item.
-pub const ITEM_STATS: [ItemStats; ITEM_KINDS] = [
-    stats(16., 0., 0., 0., 0., 0., 0.),
-    stats(0., 220., 0., 0., 0., 0., 0.),
-    stats(0., 0., 120., 0.1, 0., 0., 0.),
-    stats(0., 0., 0., 0., 40., 0., 0.),
-    stats(0., 0., 0., 0., 0., 0.12, 0.),
-    stats(0., 0., 0., 0., 0., 0., 35.),
-    stats(50., 0., 0., 0., 0., 0., 0.),
-    stats(0., 650., 0., 0., 0., 0., 0.),
-    stats(0., 0., 250., 0.2, 0., 0., 60.),
-    stats(0., 250., 0., 0., 70., 0., 0.),
-    stats(30., 0., 0., 0., 0., 0.22, 0.),
-    stats(0., 0., 0., 0., 0., 0., 110.),
-    stats(0., 150., 0., 0., 0., 0., 0.),
-    stats(0., 0., 0., 0., 20., 0., 0.),
-    stats(0., 200., 100., 0., 0., 0., 0.),
-];
-
-/// Selling an item refunds this fraction of its full price.
-pub const SELL_FRACTION: f32 = 0.5;
 /// Seconds before a hero may buy back again.
 pub const BUYBACK_COOLDOWN: f32 = 240.;
 
@@ -774,7 +638,6 @@ pub const R_LEVELS: [usize; 3] = [6, 11, 15];
 /// Highest rank of each ability slot (Q W E R).
 pub const MAX_RANK: [usize; 4] = [4, 4, 4, 3];
 pub const MAX_LEVEL: usize = 15;
-pub const MAX_ITEMS: usize = 6;
 pub const WAVE_PERIOD: f32 = 30.;
 pub const GROUP_TIME: f32 = 540.;
 pub const SHOP_RADIUS: f32 = 700.;
@@ -881,6 +744,8 @@ pub struct Projectile {
     /// Units per second.
     pub speed: f32,
     pub damage: f32,
+    /// A miss (evasion; `Game::attack_misses`): it flies home and deals nothing.
+    pub miss: bool,
 }
 
 /// Private per-unit state, parallel to `Game::units`.
@@ -986,7 +851,19 @@ pub struct Ex {
     /// Bots: items of the opening shop plan bought so far.
     pub shop_step: usize,
     /// Heroes: seconds until each active item (`ACTIVE_ITEMS` order) is ready.
-    pub item_cd: [f32; 3],
+    pub item_cd: [f32; ACTIVES],
+    /// Item effects on heroes: Stoneshell blocks `block` from each hit while
+    /// `block_t` lasts; the Twinlight Mirror lasts `mirror`; the Blood Moon is
+    /// toggled on; a flask and a tea restore while they last; Sunflare Powder
+    /// keeps an invisible unit seen while `dusted`; a bash waits out `bash_cd`.
+    pub block: f32,
+    pub block_t: f32,
+    pub mirror: f32,
+    pub blood: bool,
+    pub flask: f32,
+    pub tea: f32,
+    pub dusted: f32,
+    pub bash_cd: f32,
     /// Bots: a team assignment (gank, defence, push, jungle, boss) and the sim time it lapses.
     pub task: Option<(Task, f32)>,
     /// How this unit walks to its current goal round trees and cliffs (see `waypoint`).
@@ -1159,6 +1036,11 @@ pub enum Cue {
         src: usize,
         tgt: usize,
     },
+    /// A basic attack missed (the target's evasion); clients show a "miss".
+    Miss {
+        src: usize,
+        tgt: usize,
+    },
     /// Hero `src` began the cast point of ability `slot` (wind-up animation).
     CastStart {
         src: usize,
@@ -1227,11 +1109,25 @@ pub enum Cue {
         src: usize,
         slot: usize,
     },
-    /// Hero `src` used active item `slot` (0 Clearwater Charm, 1 Wayglass Shard,
-    /// 2 Hearthward Lantern) where it stood.
+    /// Hero `src` used active item `slot` (`ACTIVE_ITEMS[slot]`: 0 Clearwater
+    /// Charm, 1 Wayglass Shard, 2 Hearthward Lantern, ...) where it stood.
     ItemUse {
         src: usize,
         slot: usize,
+    },
+    /// Hero `src`'s attack on `tgt` was a critical strike (Dawnsplitter).
+    Crit {
+        src: usize,
+        tgt: usize,
+    },
+    /// Hero `src`'s attack bashed (stunned) `tgt` (Stonefall Maul).
+    Bash {
+        src: usize,
+        tgt: usize,
+    },
+    /// The courier handed hero `unit` its items.
+    Delivered {
+        unit: usize,
     },
     /// The Gloamwell rose at `SHRINE_SPOTS[spot]` (public news).
     ShrineRise {
@@ -1369,7 +1265,7 @@ pub struct State {
     /// spells and by attacks: bots read it to shop against casters.
     pub hero_dmg_taken: [[f32; 2]; 2],
     /// Uses of each active item (`ACTIVE_ITEMS` order), both teams together.
-    pub item_uses: [usize; 3],
+    pub item_uses: [usize; ACTIVES],
     /// The jungle camps (`CAMPS` order).
     pub camps: Vec<Camp>,
     /// Tharvok, the river boss.
@@ -1386,6 +1282,12 @@ pub struct State {
     /// Bot planner: next boss check and next pull or stack try, per team.
     pub boss_t: [f32; 2],
     pub pull_t: [f32; 2],
+    /// Each hero's stash, paid recipes, quick-buy goal, slots and gold ledger.
+    pub purse: [Purse; 10],
+    /// Each team's courier.
+    pub couriers: Vec<Courier>,
+    /// A Twinlight Mirror's rebound is being dealt (it doesn't rebound again).
+    pub rebound: bool,
 }
 
 struct Base {
@@ -1519,6 +1421,7 @@ pub fn attack_profile(k: Kind) -> (f32, f32, f32) {
             (s.point, s.back, s.missile)
         }
         Kind::Boss => (0.5, 0.55, 0.),
+        Kind::Courier => (0., 0., 0.),
     }
 }
 
@@ -1541,6 +1444,7 @@ pub fn radius(k: Kind) -> f32 {
         Kind::Core => 160.,
         Kind::Neutral(n) => NEUTRALS[n % NEUTRALS.len()].radius,
         Kind::Boss => 64.,
+        Kind::Courier => 14.,
     }
 }
 
@@ -1561,6 +1465,8 @@ fn body(k: Kind) -> (f32, f32) {
             (b, if b > 25. { 0.45 } else { 0.9 })
         }
         Kind::Boss => (56., 0.04),
+        // light enough to be shouldered aside
+        Kind::Courier => (10., 1.),
     }
 }
 /// Largest sum of two body radii.
@@ -1692,7 +1598,7 @@ impl Game {
                     ..Default::default()
                 },
                 hero_dmg_taken: [[0.; 2]; 2],
-                item_uses: [0; 3],
+                item_uses: [0; ACTIVES],
                 camps: CAMPS
                     .iter()
                     .enumerate()
@@ -1715,6 +1621,9 @@ impl Game {
                 relics: [0; 4],
                 boss_t: [0.; 2],
                 pull_t: [0.; 2],
+                purse: [Purse::default(); 10],
+                couriers: vec![],
+                rebound: false,
             },
         };
         let picks = lineup(&mut g);
@@ -1765,6 +1674,7 @@ impl Game {
         debug_assert_eq!(g.units.len(), FIRST_MINION);
         // Tharvok is in his pit from the start (everyone knows it)
         g.spawn_boss();
+        g.spawn_couriers();
         g.update_sight();
         g
     }
@@ -1813,9 +1723,12 @@ impl Game {
         let id = self.inner.next_id;
         self.inner.next_id += 1;
         let u = mk(id, team, kind, pos);
-        // reuse a dead creep (or creature) slot when possible
-        if is_minion(kind) || is_neutral(kind) {
-            if let Some(i) = (FIRST_MINION..self.units.len()).find(|&i| self.units[i].hp <= 0.) {
+        // Reuse only a dead slot of exactly the same kind, so a spawn can never
+        // inherit another unit class's stale references.
+        if is_minion(kind) || is_neutral(kind) || kind == Kind::Courier {
+            if let Some(i) = (FIRST_MINION..self.units.len())
+                .find(|&i| self.units[i].hp <= 0. && self.units[i].kind == kind)
+            {
                 self.units[i] = u;
                 self.inner.ex[i] = Ex::default();
                 return i;
@@ -1868,6 +1781,7 @@ impl Game {
             Kind::Melee | Kind::Ranged => 300.,
             Kind::Neutral(n) => NEUTRALS[n % NEUTRALS.len()].speed,
             Kind::Boss => 290.,
+            Kind::Courier => COURIER_SPEED,
             _ => 0.,
         };
         let mut s = base;
@@ -1909,19 +1823,27 @@ impl Game {
         (p * f, b * f)
     }
 
-    fn haste_factor(&self, i: usize) -> f32 {
+    /// Attack-time multiplier from attack speed: temporary haste plus, for
+    /// heroes, items.
+    /// Attack time multiplier of unit `i`: items' attack speed and haste buffs
+    /// shorten the swing.
+    pub fn haste_factor(&self, i: usize) -> f32 {
         let e = &self.inner.ex[i];
-        if e.haste > 0. {
-            1. / (1. + e.haste_as.max(0.))
+        let items = if i < 10 {
+            Self::item_stats(&self.units[i].items).attack_speed
         } else {
-            1.
-        }
+            0.
+        };
+        let haste = if e.haste > 0. { e.haste_as.max(0.) } else { 0. };
+        1. / (1. + items + haste)
     }
 
     /// Basic attack damage of unit `i`, including temporary bonuses.
     pub fn attack_damage(&self, i: usize) -> f32 {
         let e = &self.inner.ex[i];
-        self.units[i].damage + if e.rage > 0. { e.rage_dmg } else { 0. }
+        self.units[i].damage
+            + if e.rage > 0. { e.rage_dmg } else { 0. }
+            + if e.blood { BLOOD_MOON.0 } else { 0. }
     }
 
     /// Unit `j` is hidden from `team`: an enemy that is invisible, or a hero,
@@ -1932,8 +1854,9 @@ impl Game {
     /// The jungle (team `NEUTRAL`) has no fog: creatures lose only invisible units.
     pub fn hidden(&self, j: usize, team: usize) -> bool {
         let u = &self.units[j];
+        let e = &self.inner.ex[j];
         u.team != team
-            && (self.inner.ex[j].invis > 0.
+            && ((e.invis > 0. && e.dusted <= 0.)
                 || (team < 2 && !is_struct(u.kind) && !self.inner.sight.sees(team, u.pos)))
     }
 
@@ -1989,7 +1912,7 @@ impl Game {
         for u in units.iter().filter(|u| u.hp > 0. && u.team < 2) {
             let eyes = match u.kind {
                 Kind::Hero(_) => Eyes::Hero,
-                Kind::Melee | Kind::Ranged | Kind::Neutral(_) | Kind::Boss => Eyes::Creep,
+                Kind::Melee | Kind::Ranged | Kind::Neutral(_) | Kind::Boss | Kind::Courier => Eyes::Creep,
                 Kind::Tower => Eyes::Tower,
                 Kind::Core => Eyes::Core,
             };
@@ -2007,23 +1930,54 @@ impl Game {
         base_period(self.units[i].kind) * self.haste_factor(i)
     }
 
-    /// Summed `ItemStats` of an inventory.
+    /// What an inventory adds up to: the items' stats summed (only the fastest
+    /// boots count, evasion stacks multiplicatively), with the attributes turned
+    /// into health, mana, regeneration, armour, attack speed and ability power
+    /// (`ATTRIBUTE_*`). The attribute fields keep the raw totals.
     pub fn item_stats(items: &[usize; ITEM_KINDS]) -> ItemStats {
         let mut t = ItemStats::default();
-        for (&n, s) in items.iter().zip(ITEM_STATS.iter()) {
+        let mut boots: f32 = 0.;
+        let mut dodge = 1.;
+        for (k, &n) in items.iter().enumerate() {
+            if n == 0 {
+                continue;
+            }
+            let s = &ITEMS[k].stats;
             let n = n as f32;
             t.damage += n * s.damage;
             t.health += n * s.health;
             t.mana += n * s.mana;
             t.cooldown += n * s.cooldown;
-            t.speed += n * s.speed;
+            if ITEMS[k].boots {
+                boots = boots.max(s.speed);
+            } else {
+                t.speed += n * s.speed;
+            }
             t.lifesteal += n * s.lifesteal;
             t.power += n * s.power;
+            t.strength += n * s.strength;
+            t.agility += n * s.agility;
+            t.intelligence += n * s.intelligence;
+            t.armor += n * s.armor;
+            t.attack_speed += n * s.attack_speed;
+            t.hp_regen += n * s.hp_regen;
+            t.mana_regen += n * s.mana_regen;
+            dodge *= (1. - s.evasion).powf(n);
         }
+        t.speed += boots;
+        t.evasion = 1. - dodge;
+        t.health += t.strength * ATTRIBUTE_STR.0;
+        t.hp_regen += t.strength * ATTRIBUTE_STR.1;
+        t.attack_speed += t.agility * ATTRIBUTE_AGI.0;
+        t.armor += t.agility * ATTRIBUTE_AGI.1;
+        t.mana += t.intelligence * ATTRIBUTE_INT.0;
+        t.mana_regen += t.intelligence * ATTRIBUTE_INT.1;
+        t.power += t.intelligence * ATTRIBUTE_INT.2;
         t
     }
 
-    fn ap(&self, i: usize) -> f32 {
+    /// Ability power from items (and their intelligence).
+    pub fn ap(&self, i: usize) -> f32 {
         Self::item_stats(&self.units[i].items).power
     }
 
@@ -2031,7 +1985,7 @@ impl Game {
         1. - Self::item_stats(&self.units[i].items).cooldown.min(0.4)
     }
 
-    fn alive(&self, i: usize) -> bool {
+    pub fn alive(&self, i: usize) -> bool {
         self.units[i].hp > 0.
     }
 
@@ -2100,7 +2054,7 @@ impl Game {
                 .is_some_and(|t| t.0 < 10 && self.units[t.0].team == team)
     }
 
-    pub fn passive(&self, j: usize) -> bool {
+    pub fn neutral_passive(&self, j: usize) -> bool {
         let e = &self.inner.ex[j];
         is_neutral(self.units[j].kind) && (e.reset || e.target.is_none())
     }
@@ -2116,7 +2070,7 @@ impl Game {
             if !self.targetable(j, team) || self.hidden(j, team) || !f(&self.units[j]) {
                 continue;
             }
-            if self.passive(j)
+            if self.neutral_passive(j)
                 || (no_boss && self.units[j].kind == Kind::Boss)
                 || (is_struct(me) && !self.tower_minds(team, j))
             {
@@ -2192,9 +2146,12 @@ impl Game {
                 own(unit) || (sees && unit < self.units.len() && !self.hidden(unit, team))
             }
             Cue::Respawn { unit } => own(unit) || sees,
-            Cue::ItemUse { src, .. } => {
+            Cue::ItemUse { src, .. } | Cue::Crit { src, .. } | Cue::Bash { src, .. } => {
                 own(src) || (sees && src < self.units.len() && !self.hidden(src, team))
             }
+            Cue::Miss { src, tgt } => own(src) || own(tgt) || sees,
+            // a delivery is the team's own business
+            Cue::Delivered { unit } => own(unit),
             Cue::TowerUnderAttack { team: t } => t == team || sees,
             Cue::ShrineRise { .. } | Cue::ShrineClaim { .. } => true,
             Cue::NeutralSkill { .. } => sees,
@@ -2424,14 +2381,57 @@ impl Game {
         !self.alive(i) || self.units[i].pos.distance(fountain(self.units[i].team)) <= SHOP_RADIUS
     }
 
-    /// Player: buy `SHOP[slot]` (an upgrade combines held components).
-    pub fn buy(&mut self, slot: usize) -> bool {
-        self.buy_by(0, slot)
+    /// Player: buy `ITEMS[k]` (a completed item buys its missing parts and
+    /// recipes; see `buy_by`).
+    pub fn buy(&mut self, k: usize) -> bool {
+        self.buy_by(0, k)
     }
 
-    /// Player: sell one `SHOP[slot]` for `SELL_FRACTION` of its price.
-    pub fn sell(&mut self, slot: usize) -> bool {
-        self.sell_by(0, slot)
+    /// Player: sell one `ITEMS[k]` from the inventory for `SELL_FRACTION` of its price.
+    pub fn sell(&mut self, k: usize) -> bool {
+        self.sell_by(0, k)
+    }
+
+    /// Player: sell one `ITEMS[k]` waiting in the stash (at the base shop).
+    pub fn sell_stash(&mut self, k: usize) -> bool {
+        self.sell_stash_by(0, k)
+    }
+
+    /// Player: pay the recipe of completed item `k`.
+    pub fn buy_recipe(&mut self, k: usize) -> bool {
+        self.buy_recipe_by(0, k)
+    }
+
+    /// Player: take back a paid recipe of item `k` for half its gold.
+    pub fn sell_recipe(&mut self, k: usize) -> bool {
+        self.sell_recipe_by(0, k)
+    }
+
+    /// Player: set (or clear) the quick-buy goal.
+    pub fn set_goal(&mut self, k: Option<usize>) -> bool {
+        self.set_goal_by(0, k)
+    }
+
+    /// Player T: buy the quick-buy goal's next missing part.
+    pub fn quick_buy(&mut self) -> bool {
+        self.quick_buy_by(0)
+    }
+
+    /// Player C: send the courier out with the stash.
+    pub fn courier_deliver(&mut self) -> bool {
+        self.courier_deliver_by(0)
+    }
+
+    /// Player Shift+C: call the courier home.
+    pub fn courier_return(&mut self) -> bool {
+        let team = self.units[0].team;
+        self.courier_return_team(team)
+    }
+
+    /// Player 1 to 6: use the item in inventory slot `s` (0 to 5), aimed at `p`.
+    pub fn use_slot(&mut self, s: usize, p: Vec2) -> bool {
+        self.update_sight();
+        self.use_slot_by(0, s, p)
     }
 
     /// Player: pay `buyback_cost` to come back at the fountain now.
@@ -2439,9 +2439,10 @@ impl Game {
         self.buyback_by(0)
     }
 
-    /// Player Z / X / C: use active item `slot` (0 Clearwater Charm, 1 Wayglass
-    /// Shard, 2 Hearthward Lantern), aimed at `p` (the Shard steps toward it).
-    /// Items go off at once, with no cast point, and silences don't stop them.
+    /// Player: use active item `slot` (`ACTIVE_ITEMS` order: 0 Clearwater Charm,
+    /// 1 Wayglass Shard, 2 Hearthward Lantern, ...), aimed at `p` (the Shard
+    /// steps toward it). Items go off at once, with no cast point, and silences
+    /// don't stop them.
     pub fn use_item(&mut self, slot: usize, p: Vec2) -> bool {
         self.update_sight();
         self.use_item_by(0, slot, p)
@@ -2455,75 +2456,6 @@ impl Game {
             .and_then(|e| e.item_cd.get(slot))
             .copied()
             .unwrap_or(0.)
-    }
-
-    /// Hero `i` holds active item `slot` and may use it now: alive, not stunned,
-    /// off cooldown, and (for the Wayglass Shard) not rooted.
-    pub fn item_ready(&self, i: usize, slot: usize) -> bool {
-        let Some(&k) = ACTIVE_ITEMS.get(slot) else {
-            return false;
-        };
-        if i >= 10 || !self.alive(i) || self.winner.is_some() || self.units[i].items[k] == 0 {
-            return false;
-        }
-        let e = &self.inner.ex[i];
-        e.item_cd[slot] <= 0.
-            && e.stun <= 0.
-            && e.knock_t <= 0.
-            && !(slot == 1 && e.root > 0. && e.rage <= 0.)
-    }
-
-    pub(crate) fn use_item_by(&mut self, i: usize, slot: usize, p: Vec2) -> bool {
-        if !self.item_ready(i, slot) {
-            return false;
-        }
-        let pos = self.units[i].pos;
-        let team = self.units[i].team;
-        self.inner.ex[i].item_cd[slot] = ITEM_COOLDOWN[slot];
-        match slot {
-            // Clearwater Charm: shed roots, silences, slows and poisons
-            0 => {
-                let id = self.units[i].id;
-                self.inner.dots.retain(|d| !(d.tgt == i && d.tgt_id == id));
-                let e = &mut self.inner.ex[i];
-                e.root = 0.;
-                e.silence = 0.;
-                e.slow = 0.;
-                e.slow_pct = 0.;
-                e.dot = 0.;
-                self.fx(pos, pos, 90., team, 0.6, 20);
-            }
-            // Wayglass Shard: step toward the point, landing on open ground
-            // within reach; whatever the hero was walking to (a move, a chase, a
-            // cast out of range) belongs to the spot it left, so it ends
-            1 => {
-                let to = landing(pos, p, WAYGLASS_RANGE);
-                self.interrupt(i);
-                self.cancel_cast(i);
-                self.break_channel(i);
-                self.relocate(i, to, true);
-                self.fx(pos, pos, 40., team, 0.4, 14);
-                self.fx(to, to, 40., team, 0.4, 14);
-            }
-            // Hearthward Lantern: shield every allied hero near
-            _ => {
-                let (r, base, per, t) = HEARTHWARD_SHIELD;
-                let amount = base + per * self.units[i].level as f32;
-                for j in 0..10 {
-                    let q = self.units[j].pos;
-                    if self.units[j].team == team && self.alive(j) && q.distance(pos) <= r {
-                        let e = &mut self.inner.ex[j];
-                        e.shield = e.shield.max(amount);
-                        e.shield_t = e.shield_t.max(t);
-                        self.fx(q, q, 40., team, 0.6, 5);
-                    }
-                }
-                self.fx(pos, pos, r, team, 0.7, 11);
-            }
-        }
-        self.inner.item_uses[slot] += 1;
-        self.cue(pos, Cue::ItemUse { src: i, slot });
-        true
     }
 
     /// The Gloamwell: rise on schedule, build up claims, grant the Favor.
@@ -2588,89 +2520,6 @@ impl Game {
         self.log(format!("{name} claims the Gloamwell"));
     }
 
-    /// Items hero `i` holds (each takes one of the `MAX_ITEMS` slots).
-    pub fn held(&self, i: usize) -> usize {
-        self.units[i].items.iter().sum()
-    }
-
-    /// Recipe of upgrade `k`: (components, recipe gold); None for base items.
-    pub fn recipe(k: usize) -> Option<([usize; 2], usize)> {
-        RECIPES
-            .iter()
-            .find(|r| r.0 == k)
-            .map(|&(_, parts, gold)| (parts, gold))
-    }
-
-    /// What `SHOP[k]` costs hero `i` now and how many held items it uses up:
-    /// an upgrade takes components from the inventory and adds the price of the
-    /// missing ones to its recipe gold.
-    pub fn price(&self, i: usize, k: usize) -> (usize, usize) {
-        let Some((parts, mut cost)) = Self::recipe(k) else {
-            return (SHOP[k].2, 0);
-        };
-        let mut owned = self.units[i].items;
-        let mut used = 0;
-        for c in parts {
-            if owned[c] > 0 {
-                owned[c] -= 1;
-                used += 1;
-            } else {
-                cost += SHOP[c].2;
-            }
-        }
-        (cost, used)
-    }
-
-    /// Hero `i` could buy `SHOP[k]` right now (in reach of the shop, gold, a slot).
-    pub fn can_buy(&self, i: usize, k: usize) -> bool {
-        if k >= SHOP.len() || !self.can_shop(i) || self.winner.is_some() {
-            return false;
-        }
-        // one copy of each active item
-        if active_slot(k).is_some() && self.units[i].items[k] > 0 {
-            return false;
-        }
-        let (cost, used) = self.price(i, k);
-        self.units[i].gold >= cost && self.held(i) + 1 - used <= MAX_ITEMS
-    }
-
-    fn buy_by(&mut self, i: usize, k: usize) -> bool {
-        if !self.can_buy(i, k) {
-            return false;
-        }
-        let (cost, _) = self.price(i, k);
-        let u = &mut self.units[i];
-        if let Some((parts, _)) = Self::recipe(k) {
-            for c in parts {
-                if u.items[c] > 0 {
-                    u.items[c] -= 1;
-                }
-            }
-        }
-        u.gold -= cost;
-        u.items[k] += 1;
-        self.recompute(i);
-        true
-    }
-
-    /// Gold back for selling one `SHOP[k]`.
-    pub fn sell_value(k: usize) -> usize {
-        (SHOP[k].2 as f32 * SELL_FRACTION) as usize
-    }
-
-    fn sell_by(&mut self, i: usize, k: usize) -> bool {
-        if k >= SHOP.len() || !self.can_shop(i) || self.units[i].items[k] == 0 {
-            return false;
-        }
-        self.units[i].items[k] -= 1;
-        self.units[i].gold += Self::sell_value(k);
-        if i < 10 {
-            self.inner.sold[i] += 1;
-        }
-        self.recompute(i);
-        true
-    }
-
     /// Gold hero `i` pays to buy back: grows with level and game time.
     pub fn buyback_cost(&self, i: usize) -> usize {
         let l = self.units[i].level;
@@ -2698,6 +2547,7 @@ impl Game {
         }
         let cost = self.buyback_cost(i);
         self.units[i].gold -= cost;
+        self.inner.purse[i].ledger.buyback += cost;
         self.inner.ex[i].buyback_at = self.time + BUYBACK_COOLDOWN;
         self.inner.buybacks[i] += 1;
         let name = HEROES[self.hero_kind(i).unwrap_or(0)];
@@ -3646,6 +3496,12 @@ impl Game {
         e.weight = 0.;
         e.knock_t = 0.;
         e.dot = 0.;
+        e.block_t = 0.;
+        e.mirror = 0.;
+        e.blood = false;
+        e.flask = 0.;
+        e.tea = 0.;
+        e.dusted = 0.;
     }
 
     fn enemies_where(&self, team: usize, f: impl Fn(&Game, usize) -> bool) -> Vec<usize> {
@@ -3994,9 +3850,15 @@ impl Game {
         if self.inner.ex[tgt].rage > 0. {
             a *= 0.8;
         }
-        // armour only blunts basic attacks
-        let armor = self.inner.ex[tgt].armor;
-        if !ability && self.inner.ex[tgt].armor_t > 0. && armor > 0. {
+        // armour (items, and Granite Skin while it lasts) only blunts basic attacks
+        let e = &self.inner.ex[tgt];
+        let armor = if e.armor_t > 0. { e.armor } else { 0. }
+            + if tgt < 10 {
+                Self::item_stats(&self.units[tgt].items).armor
+            } else {
+                0.
+            };
+        if !ability && armor > 0. {
             a *= 1. - 0.06 * armor / (1. + 0.06 * armor);
         }
         // Tharvok's hide: thick armour that grows with the clock, and spells blunted
@@ -4025,6 +3887,27 @@ impl Game {
         if tgt == 0 && self.inner.practice {
             a *= 0.60;
         }
+        // Twinlight Mirror: an enemy hero's spell hurts less and half of it
+        // rebounds on the caster
+        let mut rebound = None;
+        if ability && enemy && tgt < 10 && self.inner.ex[tgt].mirror > 0. && !self.inner.rebound {
+            if let Some(h) = dealer {
+                let (_, cut, share) = TWINLIGHT;
+                rebound = Some((h, a * share));
+                a *= 1. - cut;
+            }
+        }
+        // Stoneshell: every hit is blocked down
+        let e = &self.inner.ex[tgt];
+        if e.block_t > 0. && enemy {
+            a = (a - e.block).max(0.);
+        }
+        // enemy hero and tower damage ends a flask or a tea
+        if tgt < 10 && enemy && a > 0. && (dealer.is_some() || is_struct(sk)) {
+            let e = &mut self.inner.ex[tgt];
+            e.flask = 0.;
+            e.tea = 0.;
+        }
         if dealer.is_some() && tgt < 10 && enemy {
             self.inner.hero_dmg_taken[tt][ability as usize] += a;
         }
@@ -4046,6 +3929,7 @@ impl Game {
                 Kind::Core => "Core",
                 Kind::Neutral(n) => NEUTRALS[n % NEUTRALS.len()].name,
                 Kind::Boss => "Tharvok",
+                Kind::Courier => "Courier",
             };
             self.record_hit(source, a.min(self.units[0].hp), self.units[src].pos);
         }
@@ -4078,6 +3962,15 @@ impl Game {
         if self.units[tgt].hp <= 0. {
             self.units[tgt].hp = 0.;
             self.on_death(tgt, src);
+        }
+        if let Some((h, back)) = rebound {
+            if self.alive(h) && self.winner.is_none() {
+                let (from, to) = (self.units[tgt].pos, self.units[h].pos);
+                self.fx(from, to, 0., tt, 0.3, 19);
+                self.inner.rebound = true;
+                self.damage(tgt, h, back, true);
+                self.inner.rebound = false;
+            }
         }
         dealt
     }
@@ -4115,7 +4008,7 @@ impl Game {
     }
 
     fn bounty(&mut self, k: usize, gold: usize) {
-        self.units[k].gold += gold;
+        self.earn(k, gold);
         let at = self.units[k].pos;
         self.cue(at, Cue::Bounty { src: k, gold });
     }
@@ -4209,6 +4102,7 @@ impl Game {
                 }
             }
             Kind::Neutral(_) | Kind::Boss => {}
+            Kind::Courier => self.courier_died(v, killer),
             Kind::Core => {
                 self.winner = Some(et);
                 self.inner.projectiles.clear();
@@ -4236,7 +4130,9 @@ impl Game {
         // past 25 minutes a lost fight costs much longer, so late games close out
         u.respawn = 5. + 1.6 * lvl as f32 + now / 90. + ((now - LATE_RESPAWN) / 5.).max(0.);
         // dying costs unreliable gold
-        u.gold = u.gold.saturating_sub(30 * lvl);
+        let lost = u.gold.min(30 * lvl);
+        u.gold -= lost;
+        self.inner.purse[v].ledger.lost += lost;
         let e = &mut self.inner.ex[v];
         e.order = Order::Idle;
         e.target = None;
@@ -4557,12 +4453,17 @@ impl Game {
             d += self.inner.ex[i].ambush;
             self.reveal(i);
         }
+        let miss = self.attack_misses(i, t);
         self.cue(a, Cue::AttackRelease { src: i, tgt: t });
         let speed = attack_profile(kind).2;
         let src_id = self.units[i].id;
         if speed <= 0. {
             self.fx(a, b, 0., team, 0.12, 0);
-            self.land(i, src_id, t, d);
+            if miss {
+                self.miss(i, src_id, t);
+            } else {
+                self.land(i, src_id, t, d);
+            }
         } else {
             // Legacy streak effect timed to the projectile's flight.
             self.fx(a, b, 0., team, (a.distance(b) / speed).max(0.08), 0);
@@ -4577,6 +4478,7 @@ impl Game {
                 kind,
                 speed,
                 damage: d,
+                miss,
             });
         }
     }
@@ -4593,13 +4495,27 @@ impl Game {
         if tgt == 0 && is_struct(self.units[src].kind) {
             self.fx(at, at, 48., team, 0.22, 6);
         }
+        // item passives: critical strikes and bashes, then cleave
+        let (dmg, bash) = self.attack_passives(src, tgt, dmg);
         let dealt = self.damage(src, tgt, dmg, false);
+        if bash > 0. && self.alive(tgt) && self.winner.is_none() {
+            self.stun(tgt, bash);
+            self.fx(at, at, 40., team, 0.5, 7);
+            self.cue(at, Cue::Bash { src, tgt });
+        }
+        if dealt > 0. && self.winner.is_none() {
+            self.cleave(src, tgt, dmg);
+        }
         if is_neutral(self.units[src].kind) {
             self.neutral_hit(src, tgt, dmg);
         }
+        if self.winner.is_some() || self.units[src].id != src_id {
+            return;
+        }
         let e = &self.inner.ex[src];
         let ls = Self::item_stats(&self.units[src].items).lifesteal
-            + if e.frenzy > 0. { e.lifesteal } else { 0. };
+            + if e.frenzy > 0. { e.lifesteal } else { 0. }
+            + if e.blood { BLOOD_MOON.1 } else { 0. };
         if ls > 0. {
             self.heal(src, dealt * ls);
         }
@@ -4637,7 +4553,9 @@ impl Game {
             let step = p.speed * dt;
             if len <= step + 1. {
                 self.inner.projectiles.remove(k);
-                if live {
+                if live && p.miss {
+                    self.miss(p.src, p.src_id, p.tgt);
+                } else if live {
                     self.land(p.src, p.src_id, p.tgt, p.damage);
                 }
                 if self.winner.is_some() {
@@ -4839,6 +4757,7 @@ impl Game {
                 }
                 Kind::Melee | Kind::Ranged => self.act_minion(i, dt),
                 Kind::Neutral(_) | Kind::Boss => self.act_neutral(i, dt),
+                Kind::Courier => self.act_courier(i, dt),
                 _ => self.act_struct(i, dt),
             }
             if self.alive(i) && self.winner.is_none() {
@@ -4940,24 +4859,36 @@ impl Game {
             // passive income, also while dead
             let before = (now - dt) * 2.5;
             let after = now * 2.5;
-            u.gold += (after.floor() - before.floor()).max(0.) as usize;
-            if u.hp <= 0. {
+            let income = (after.floor() - before.floor()).max(0.) as usize;
+            let dead = u.hp <= 0.;
+            if dead {
                 u.respawn -= dt;
-                if u.respawn <= 0. {
+            }
+            self.earn(i, income);
+            if dead {
+                if self.units[i].respawn <= 0. {
                     self.revive(i);
                 }
                 continue;
             }
+            let it = Self::item_stats(&self.units[i].items);
+            let u = &mut self.units[i];
             let in_fountain = u.pos.distance(fountain(u.team)) <= FOUNTAIN_RADIUS;
             let (hr, mr) = if in_fountain {
                 (0.14, 0.14)
             } else {
                 (0.006, 0.015)
             };
-            u.hp = (u.hp + u.max_hp * hr * dt).min(u.max_hp);
-            u.mana = (u.mana + u.max_mana * mr * dt).min(u.max_mana);
+            u.hp = (u.hp + (u.max_hp * hr + it.hp_regen) * dt).min(u.max_hp);
+            u.mana = (u.mana + (u.max_mana * mr + it.mana_regen) * dt).min(u.max_mana);
+            self.tick_item_effects(i, dt);
+            // home with things in the stash: they move into the inventory
+            if self.inner.purse[i].stash.iter().any(|&n| n > 0) && self.can_shop(i) {
+                self.after_change(i, false);
+            }
             self.give_xp(i, 2.0 * dt);
         }
+        self.tick_couriers();
         // fountains burn intruding enemy heroes
         for i in 0..10 {
             if self.alive(i)
@@ -5954,6 +5885,8 @@ impl Game {
     // ---------------------------------------------------------------- bot AI
 }
 
+include!("economy.rs");
+include!("bot_items.rs");
 include!("laning.rs");
 include!("selfplay.rs");
 
@@ -6130,10 +6063,10 @@ mod tests {
         fought: usize,
         fought_matches: usize,
         both_claimed: usize,
-        item_uses: [usize; 3],
+        item_uses: [usize; ACTIVES],
         actives_held: usize,
         /// Active items held at the end, per hero and item.
-        active_by_hero: [[usize; 3]; 10],
+        active_by_hero: [[usize; ACTIVES]; 10],
         /// The jungle: creatures last-hit by heroes and by others (creeps, towers),
         /// stacks, bot pulls and stacks, per-hero jungle last hits, matches where a
         /// hero farmed the jungle; Tharvok's kills (sim time) per match; Embers
@@ -6155,6 +6088,26 @@ mod tests {
         washable: usize,
         hero_deaths: usize,
         cc_deaths: usize,
+        /// Sim time each hero first owned a completed item, per match it did.
+        first_done: [Vec<f32>; 10],
+        /// Completed items owned at the end (an item built into a bigger one
+        /// counts too), per item and per hero.
+        made: Vec<usize>,
+        made_by_hero: Vec<Vec<usize>>,
+    }
+
+    /// Heroes that farm first: Marksman, Vanguard, Assassin, Berserker, Artillery.
+    const CORES: [usize; 5] = [0, 1, 4, 7, 9];
+
+    /// Count `k` and the completed items inside it into `made`.
+    fn count_made(k: usize, n: usize, made: &mut [usize; ITEM_KINDS]) {
+        if n == 0 || ITEMS[k].category != Category::Upgrade {
+            return;
+        }
+        made[k] += n;
+        for &p in ITEMS[k].parts {
+            count_made(p, n, made);
+        }
     }
 
     /// Play `n` matches (player hero `k % 10`) on all cores.
@@ -6183,7 +6136,11 @@ mod tests {
                 .collect();
             jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
         });
-        let mut r = Roster::default();
+        let mut r = Roster {
+            made: vec![0; ITEM_KINDS],
+            made_by_hero: vec![vec![0; ITEM_KINDS]; 10],
+            ..Roster::default()
+        };
         for (g, at8) in &games {
             for i in 0..10 {
                 let e = &g.inner.ex[i];
@@ -6204,13 +6161,24 @@ mod tests {
             r.fought += sh.contested;
             r.fought_matches += (sh.contested > 0) as usize;
             r.both_claimed += (sh.claims[0] > 0 && sh.claims[1] > 0) as usize;
-            for k in 0..3 {
+            for k in 0..ACTIVES {
                 r.item_uses[k] += g.inner.item_uses[k];
             }
             for i in 0..10 {
                 let h = g.hero_of(i).unwrap();
                 for (a, &k) in ACTIVE_ITEMS.iter().enumerate() {
                     r.active_by_hero[h][a] += g.units[i].items[k];
+                }
+                if let Some(t) = g.purse(i).first_done {
+                    r.first_done[h].push(t);
+                }
+                for k in 0..ITEM_KINDS {
+                    let mut made = [0; ITEM_KINDS];
+                    count_made(k, g.owned(i, k), &mut made);
+                    for c in 0..ITEM_KINDS {
+                        r.made[c] += made[c];
+                        r.made_by_hero[h][c] += made[c];
+                    }
                 }
             }
             r.actives_held += (0..10)
@@ -6283,11 +6251,14 @@ mod tests {
             100. * r.both_claimed as f32 / n,
         );
         println!(
-            "Active items: {:.1} held at the end / match; uses / match: Charm {:.1}, Shard {:.1}, Lantern {:.1}",
+            "Active items: {:.1} held at the end / match; uses / match: {}",
             r.actives_held as f32 / n,
-            r.item_uses[0] as f32 / n,
-            r.item_uses[1] as f32 / n,
-            r.item_uses[2] as f32 / n,
+            ACTIVE_ITEMS
+                .iter()
+                .enumerate()
+                .map(|(a, &k)| format!("{} {:.1}", SHOP[k].0, r.item_uses[a] as f32 / n))
+                .collect::<Vec<_>>()
+                .join(", "),
         );
         let kills: Vec<f32> = r.boss_kills.iter().flatten().copied().collect();
         let firsts: Vec<f32> = r.boss_kills.iter().filter_map(|k| k.first().copied()).collect();
@@ -6326,13 +6297,18 @@ mod tests {
             r.relics[3] as f32 / n,
         );
         println!(
-            "| Hero | Win % | Damage / match | Kills / match | Deaths / match | Casts / match | Charm / Shard / Lantern held % | Jungle last hits / match |"
+            "| Hero | Win % | Damage / match | Kills / match | Deaths / match | Casts / match | Charm / Shard / Lantern held % | Jungle last hits / match | First item (median, min) | Top items at the end |"
         );
-        println!("| --- | --- | --- | --- | --- | --- | --- | --- |");
+        println!("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
         for h in 0..10 {
-            let held = r.active_by_hero[h].map(|c| 100. * c as f32 / n);
+            let (median, first) = first_item(r, h);
+            let held: Vec<f32> = (0..3)
+                .map(|a| 100. * r.active_by_hero[h][a] as f32 / n)
+                .collect();
+            let mut top: Vec<usize> = (0..ITEM_KINDS).filter(|&k| r.made_by_hero[h][k] > 0).collect();
+            top.sort_by_key(|&k| std::cmp::Reverse(r.made_by_hero[h][k]));
             println!(
-                "| {} | {:.1} | {:.0} | {:.1} | {:.1} | {:.0} | {:.0} / {:.0} / {:.0} | {:.1} |",
+                "| {} | {:.1} | {:.0} | {:.1} | {:.1} | {:.0} | {:.0} / {:.0} / {:.0} | {:.1} | {:.1} min, {:.1} min | {} |",
                 HEROES[h],
                 100. * r.wins[h] as f32 / n,
                 r.dealt[h] / n,
@@ -6343,8 +6319,48 @@ mod tests {
                 held[1],
                 held[2],
                 r.jungle_by_hero[h] as f32 / n,
+                median / 60.,
+                first / 60.,
+                top.iter()
+                    .take(4)
+                    .map(|&k| format!("{} {:.0}%", SHOP[k].0, 100. * r.made_by_hero[h][k] as f32 / n))
+                    .collect::<Vec<_>>()
+                    .join(", "),
             );
         }
+        let total: usize = r.made.iter().sum();
+        let mut all: Vec<usize> = (0..ITEM_KINDS).filter(|&k| ITEMS[k].category == Category::Upgrade).collect();
+        all.sort_by_key(|&k| std::cmp::Reverse(r.made[k]));
+        println!(
+            "Completed items at the end ({:.1} / hero): {}",
+            total as f32 / (10. * n),
+            all.iter()
+                .map(|&k| format!("{} {:.1}%", SHOP[k].0, 100. * r.made[k] as f32 / total.max(1) as f32))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+
+    /// Median and earliest time hero `h` first owned a completed item (seconds;
+    /// infinite when it never did).
+    fn first_item(r: &Roster, h: usize) -> (f32, f32) {
+        let mut t = r.first_done[h].clone();
+        // matches where it never finished one count as the latest
+        t.resize(r.games.max(t.len()).max(1), f32::INFINITY);
+        t.sort_by(|a, b| a.total_cmp(b));
+        (t[t.len() / 2], t[0])
+    }
+
+    /// Median time cores first owned a completed item, and the largest share
+    /// one completed item has of all those held at the end.
+    fn item_pace(r: &Roster) -> (f32, f32) {
+        let mut t: Vec<f32> = CORES.iter().flat_map(|&h| r.first_done[h].iter().copied()).collect();
+        let missing = CORES.len() * r.games - t.len();
+        t.extend(std::iter::repeat_n(f32::INFINITY, missing));
+        t.sort_by(|a, b| a.total_cmp(b));
+        let total: usize = r.made.iter().sum();
+        let top = r.made.iter().copied().max().unwrap_or(0);
+        (t[t.len() / 2], top as f32 / total.max(1) as f32)
     }
 
     #[test]
@@ -6356,10 +6372,15 @@ mod tests {
         let avg = r.lengths.iter().sum::<f32>() / r.games as f32;
         assert!((720. ..=1500.).contains(&avg), "avg length {avg}");
         assert_eq!(r.never_cast, 0, "a hero never cast a spell");
+        let (first, top) = item_pace(&r);
+        assert!((360. ..=840.).contains(&first), "cores' first completed item at {:.1} min", first / 60.);
+        assert!(top <= 0.3, "one completed item is {:.0}% of all held", top * 100.);
     }
 
     /// Every hero against every other over 400 seeded matches: each hero wins
-    /// 35–65% of its games, sides stay near even and matches last 12–25 minutes.
+    /// 35–65% of its games, sides stay near even, matches last 12–25 minutes,
+    /// cores' median first completed item comes at 7.5–12 minutes and no
+    /// completed item is more than a fifth of those held at the end.
     /// 400 rather than 200 puts the 43–57% side band's edges near three
     /// standard errors out: with 200, an even matchup misses it about one run
     /// in twenty.
@@ -6393,6 +6414,15 @@ mod tests {
             );
         }
         assert_eq!(r.never_cast, 0, "a hero never cast a spell");
+        // cores finish a first completed item at about 8 to 12 minutes, and no
+        // completed item crowds out the rest
+        let (first, top) = item_pace(&r);
+        assert!(
+            (450. ..=720.).contains(&first),
+            "cores' median first completed item at {:.1} min",
+            first / 60.
+        );
+        assert!(top <= 0.22, "one completed item is {:.0}% of all held", top * 100.);
     }
 
     /// Allied creeps (not summons) within 150 of `team`'s outer tower on `lane`.
@@ -7275,9 +7305,13 @@ mod tests {
         g.units[0].gold = 1000;
         assert!(g.buy(0));
         assert_eq!(g.units[0].items[0], 1);
-        assert_eq!(g.units[0].gold, 600);
+        assert_eq!(g.units[0].gold, 1000 - SHOP[0].2);
+        // away from every shop a purchase waits in the stash
         g.units[0].pos = ARENA;
-        assert!(!g.buy(1), "bought away from shop");
+        assert_eq!(g.shops_in_reach(0), 0);
+        assert!(g.buy(SWIFT_BOOTS));
+        assert_eq!(g.units[0].items[SWIFT_BOOTS], 0);
+        assert_eq!(g.purse(0).stash[SWIFT_BOOTS], 1);
         // inner tower and core invulnerable at start
         assert!(g.invulnerable(tower_index(1, 1, 1)) && g.invulnerable(core_index(1)));
         assert!(!g.invulnerable(tower_index(1, 1, 0)));
@@ -7297,43 +7331,53 @@ mod tests {
     }
 
     #[test]
-    fn upgrades_combine_two_items_and_gold() {
-        // every upgrade's shop price is its components plus the recipe
-        for (k, parts, gold) in RECIPES {
-            assert!(k >= BASE_ITEMS && parts.iter().all(|&c| c < BASE_ITEMS));
-            assert_eq!(SHOP[k].2, SHOP[parts[0]].2 + SHOP[parts[1]].2 + gold);
-            let (base, up) = (ITEM_STATS[parts[0]], ITEM_STATS[k]);
-            assert!(up.damage + up.health + up.power + up.speed > base.damage + base.health + base.power + base.speed);
+    fn upgrades_charge_only_whats_missing_and_fit_full_slots() {
+        // every completed item's shop price is its parts plus the recipe
+        for k in 0..ITEM_KINDS {
+            if let Some((parts, gold)) = Game::recipe(k) {
+                let sum: usize = parts.iter().map(|&c| SHOP[c].2).sum();
+                assert_eq!(SHOP[k].2, sum + gold, "{}", SHOP[k].0);
+            }
         }
         let mut g = Game::new(0);
         g.units[0].gold = 10_000;
         let dmg = g.units[0].damage;
-        assert!(g.buy(0) && g.buy(0));
+        assert!(g.buy(THIRST_FANG) && g.buy(EMBER_BLADE));
         let gold = g.units[0].gold;
-        assert_eq!(g.price(0, 6), (550, 2));
-        assert!(g.buy(6));
-        assert_eq!(g.units[0].gold, gold - 550, "only the recipe is paid");
-        assert_eq!((g.units[0].items[0], g.units[0].items[6]), (0, 1));
-        assert_eq!(g.units[0].damage, dmg + 50.);
-        // a missing component is bought as part of the price
-        assert!(g.buy(4));
-        assert_eq!(g.price(0, 10), (600 + 400, 1));
-        assert!(g.buy(10));
-        assert_eq!(g.held(0), 2);
-        // with every slot full, an upgrade that uses a held item still fits
+        let recipe = ITEMS[GLOAMFANG_SABER].cost;
+        assert_eq!(g.price(0, GLOAMFANG_SABER), recipe);
+        assert!(g.buy(GLOAMFANG_SABER));
+        assert_eq!(g.units[0].gold, gold - recipe, "only the recipe is paid");
+        assert_eq!(g.units[0].items[THIRST_FANG] + g.units[0].items[EMBER_BLADE], 0);
+        assert_eq!(g.units[0].items[GLOAMFANG_SABER], 1);
+        assert_eq!(g.units[0].damage, dmg + 30.);
+        // missing parts are bought as part of the price, two levels deep
+        let want = ITEMS[CAIRN_BELT].cost + ITEMS[BLOODMOON_FANG].cost;
+        assert_eq!(g.price(0, BLOODMOON_FANG), want);
+        assert!(g.buy(BLOODMOON_FANG));
+        assert_eq!(g.held(0), 1);
+        // with every slot full, an item made from held parts still fits
         let mut g = Game::new(0);
         g.units[0].gold = 10_000;
-        for k in [0, 0, 1, 2, 3, 4] {
+        for k in [EMBER_BLADE, CAIRN_BELT, BASTION_PLATE, SWIFT_BOOTS, FOCUS_PRISM, ASTRAL_ORB] {
             assert!(g.buy(k));
         }
-        assert!(!g.buy(5), "a seventh item");
-        assert!(!g.buy(11), "no Astral Orb held and no slot");
-        assert!(g.can_buy(0, 7), "one held Bastion Plate makes room for the mantle");
-        assert!(g.buy(6) && g.held(0) == 5);
-        assert!(g.buy(9), "Swift Boots and Bastion Plate make Galeborne Greaves");
+        assert_eq!(g.held(0), MAX_ITEMS);
+        // a seventh item waits in the stash
+        assert!(g.buy(DUSKHIDE_VEST));
+        assert_eq!(g.purse(0).stash[DUSKHIDE_VEST], 1);
+        assert!(g.buy(STONEFALL_MAUL), "Belt, Blade and Plate make the Maul");
+        // three parts became one, and the stashed vest came into a free slot
+        assert_eq!(g.held(0), 5);
+        assert_eq!(g.purse(0).stash[DUSKHIDE_VEST], 0);
+        assert!(g.buy(DUSKGLASS_DIADEM));
+        assert_eq!(g.held(0), 4);
+        assert!(g.buy(GALEBORNE_GREAVES), "boots and a new Plate");
+        assert_eq!(g.held(0), 4);
         assert_eq!(g.speed(0), hero_base(0).speed + 70.);
-        g.units[0].pos = ARENA;
-        assert!(!g.buy(11), "bought an upgrade away from the shop");
+        // a stack of flasks takes one slot
+        assert!(g.buy(DAWNMILK_FLASK) && g.buy(DAWNMILK_FLASK));
+        assert_eq!(g.held(0), 5);
     }
 
     #[test]
@@ -7343,13 +7387,21 @@ mod tests {
         assert!(g.buy(1));
         let (hp, gold) = (g.units[0].max_hp, g.units[0].gold);
         assert!(g.sell(1));
-        assert_eq!(g.units[0].gold, gold + 225);
+        assert_eq!(g.units[0].gold, gold + SHOP[1].2 / 2);
         assert_eq!(g.units[0].max_hp, hp - 220.);
         assert!(g.units[0].hp <= g.units[0].max_hp);
         assert!(!g.sell(1), "sold an item it does not hold");
         assert!(g.buy(0));
         g.units[0].pos = ARENA;
         assert!(!g.sell(0), "sold away from the shop");
+        // a completed item sells for half of everything that went into it
+        let mut g = Game::new(0);
+        g.units[0].gold = 5000;
+        assert!(g.buy(STONEFALL_MAUL));
+        let gold = g.units[0].gold;
+        assert!(g.sell(STONEFALL_MAUL));
+        assert_eq!(g.units[0].gold, gold + SHOP[STONEFALL_MAUL].2 / 2);
+        assert_eq!(g.held(0), 0);
     }
 
     #[test]
@@ -7394,25 +7446,28 @@ mod tests {
             .expect("a bot with no active item planned");
         let setup = |washable: u32, cc_deaths: u32, gold: usize, step: usize| {
             let mut g = Game::with_seed(0, 3);
-            let h = g.hero_of(bot).unwrap();
             g.units[bot].pos = fountain(g.units[bot].team);
             g.units[bot].gold = gold;
             let e = &mut g.inner.ex[bot];
             (e.washable, e.disables, e.cc_deaths) = (washable, washable, cc_deaths);
-            e.shop_step = step.min(PLAN[h].len());
+            if step > 10 {
+                g.inner.purse[bot].ledger.used_worth = 2 * SHOP[DAWNMILK_FLASK].2;
+            }
             g
         };
         // held twice: not yet; three times: the Charm before the second opening item
-        let mut g = setup(2, 0, 800, 1);
+        let mut g = setup(2, 0, 1000, 1);
         assert_eq!(g.bot_active_pick(bot), None);
-        let mut g3 = setup(3, 0, 800, 1);
+        let mut g3 = setup(3, 0, 1000, 1);
+        assert_eq!(g3.bot_active_pick(bot), Some(CLEARWATER));
+        assert_eq!(g3.bot_next(bot), Some(CLEARWATER));
         g3.bot_shop(bot);
         assert_eq!(g3.units[bot].items[CLEARWATER], 1, "no early Charm: {:?}", g3.units[bot].items);
         g.bot_shop(bot);
         assert_eq!(g.units[bot].items[CLEARWATER], 0);
         // the Charm held, disables still killing it: the Shard, ahead of an upgrade it
         // can't afford yet
-        let mut g = setup(3, 3, 900, 99);
+        let mut g = setup(3, 3, 1250, 99);
         g.units[bot].items[CLEARWATER] = 1;
         assert_eq!(g.bot_active_pick(bot), Some(WAYGLASS));
         g.bot_shop(bot);
@@ -7422,7 +7477,7 @@ mod tests {
         g.units[bot].items[CLEARWATER] = 1;
         assert_eq!(g.bot_active_pick(bot), None, "a second active over an affordable upgrade");
         // no pressing need: no second active, however rich
-        let mut g = setup(0, 0, 900, 99);
+        let mut g = setup(0, 0, 1300, 99);
         g.units[bot].items[CLEARWATER] = 1;
         assert_eq!(g.bot_active_pick(bot), None);
         // never a third
@@ -7433,40 +7488,46 @@ mod tests {
     }
 
     #[test]
-    fn bots_upgrade_sell_and_buy_back() {
-        // a bot whose opening plan is done combines its items into upgrades
+    fn bots_build_their_items_sell_spares_and_buy_back() {
+        // at the fountain with gold, a bot builds the first items of its build
         let mut g = Game::with_seed(0, 3);
         let bot = 1;
         let h = g.hero_of(bot).unwrap();
-        for &k in &PLAN[h] {
-            g.units[bot].gold += SHOP[k].2;
+        let first = g.bot_next_goal(bot).unwrap();
+        assert_eq!(first, BUILDS[h][BUILD_EARLY]);
+        g.units[bot].gold = 6000;
+        for _ in 0..3 {
             g.bot_shop(bot);
         }
-        assert_eq!(g.held(bot), MAX_ITEMS);
-        assert_eq!(g.inner.ex[bot].shop_step, PLAN[h].len());
-        // (plus the price of the active item this lineup calls for, which comes first)
-        let active = g.bot_active_pick(bot).map_or(0, |k| SHOP[k].2);
-        g.units[bot].gold = 1200 + active;
-        g.bot_shop(bot);
-        let upgrades: usize = g.units[bot].items[BASE_ITEMS..ACTIVE_ITEMS[0]].iter().sum();
-        assert!(upgrades >= 1, "no upgrade: {:?}", g.units[bot].items);
-        assert!(g.held(bot) < MAX_ITEMS, "combining frees slots");
-        // full of finished items, her active item and a spare one: sell the spare
-        // for the next upgrade (a Duskglass Diadem), never the active item
+        assert!(g.owned(bot, first) == 1, "no {}", SHOP[first].0);
+        assert!(g.units[bot].gold < 6000 - SHOP[first].2 + 1);
+        let done = (0..ITEM_KINDS)
+            .filter(|&k| ITEMS[k].category == Category::Upgrade && g.units[bot].items[k] > 0)
+            .count();
+        assert!(done >= 2, "completed: {done}");
+        // full of things its build has no use for: sell the cheapest for room
         let mut g = Game::with_seed(0, 3);
-        let aethra = (1..10).find(|&i| g.hero_of(i) == Some(2)).unwrap();
-        g.inner.ex[aethra].shop_step = PLAN[2].len();
-        g.units[aethra].items = [0; ITEM_KINDS];
-        // Swift Boots are no part of Aethra's upgrades
-        for k in [3, 11, 8, 7, 11, HEARTHWARD] {
-            g.units[aethra].items[k] += 1;
+        g.units[bot].items = [0; ITEM_KINDS];
+        let spare = [PENUMBRA_SILK, SUNFORGED_CORE, EVENTIDE_HEARTSTONE, DEWLEAF_SPRIG, MOONDEW_BEAD, GALEFEATHER_SASH];
+        let keep: Vec<usize> = spare
+            .iter()
+            .copied()
+            .filter(|&k| {
+                BUILDS[h].iter().any(|&b| b == k || ITEMS[b].parts.contains(&k) || ITEMS[b].parts.iter().any(|&p| ITEMS[p].parts.contains(&k)))
+            })
+            .collect();
+        for k in spare {
+            g.units[bot].items[k] += 1;
         }
-        g.units[aethra].gold = 1500;
-        g.bot_shop(aethra);
-        assert_eq!(g.units[aethra].items[3], 0, "the boots were kept");
-        assert_eq!(g.units[aethra].items[8], 2, "no second diadem");
-        assert_eq!(g.units[aethra].items[HEARTHWARD], 1, "sold the active item");
-        assert_eq!(g.inner.sold[aethra], 1);
+        g.recompute(bot);
+        g.units[bot].gold = 1000;
+        g.bot_shop(bot);
+        assert!(g.inner.sold[bot] >= 1, "nothing sold: {:?}", g.units[bot].items);
+        // a part the build needs stays, or went into the item it builds
+        for k in keep {
+            let used = (0..ITEM_KINDS).any(|u| ITEMS[u].parts.contains(&k) && g.owned(bot, u) > 0);
+            assert!(g.owned(bot, k) == 1 || used, "sold {} its build needs", SHOP[k].0);
+        }
         // a dead bot buys back when enemies raid its base
         let mut g = quiet(0);
         g.time = 1300.;
@@ -7862,7 +7923,8 @@ mod tests {
     fn knockbacks_and_blinks_stop_at_the_trees() {
         let grid = nav::grid();
         // in the river where it runs north-west, the forest a few steps east
-        let river = vec2(1600., 1600.);
+        // (clear of the hidden shops' clearings)
+        let river = vec2(1300., 1300.);
         let (mut g, e) = lab(9);
         g.units[0].pos = river;
         g.units[e].pos = grid.nearest_open(river + vec2(60., 0.));
@@ -8517,7 +8579,7 @@ mod tests {
         assert!(g.buy(CLEARWATER));
         assert!(!g.can_buy(0, CLEARWATER), "a second Charm");
         assert!(g.buy(WAYGLASS) && g.buy(HEARTHWARD));
-        for (slot, &k) in ACTIVE_ITEMS.iter().enumerate() {
+        for (slot, &k) in ACTIVE_ITEMS.iter().enumerate().take(3) {
             assert_eq!(active_slot(k), Some(slot));
             assert!(g.item_ready(0, slot), "slot {slot} not ready after buying");
         }
@@ -8755,7 +8817,7 @@ mod tests {
                         g.units[0].pos = from;
                         g.units[0].mana = 10_000.;
                         g.units[0].cd = [0.; 4];
-                        g.inner.ex[0].item_cd = [0.; 3];
+                        g.inner.ex[0].item_cd = [0.; ACTIVES];
                         let want = landing(from, aim, reach);
                         match slot {
                             Some(s) => assert!(g.fire(0, s, aim, None)),
@@ -8808,6 +8870,622 @@ mod tests {
         g.damage(foe, near, 50., true);
         assert_eq!(g.units[near].hp, hp);
         assert!(g.inner.ex[near].shield < want);
+    }
+
+    /// `quiet(hero)` with the player holding `ITEMS[k]`, and its `ACTIVE_ITEMS` slot.
+    fn using(hero: usize, k: usize) -> (Game, usize) {
+        (holding(hero, k), active_slot(k).unwrap())
+    }
+
+    /// A creep of `team` at `pos` that soaks any number of hits (its health is
+    /// set back before each one by the tests).
+    fn dummy(g: &mut Game, team: usize, pos: Vec2) -> usize {
+        let c = creep(g, team, Kind::Melee, pos);
+        g.units[c].max_hp = 10_000.;
+        g.units[c].hp = 10_000.;
+        c
+    }
+
+    #[test]
+    fn every_item_active_waits_out_its_cooldown() {
+        for (slot, &k) in ACTIVE_ITEMS.iter().enumerate() {
+            let name = SHOP[k].0;
+            let mut g = holding(0, k);
+            if stacks(k) {
+                g.units[0].items[k] = 2;
+            }
+            // an enemy hero in reach, for the Scepter to silence
+            let p = g.units[0].pos;
+            g.units[5].pos = p + vec2(300., 0.);
+            assert!(g.use_item(slot, p + vec2(300., 0.)), "{name} refused");
+            assert!(cues(&g).contains(&Cue::ItemUse { src: 0, slot }), "{name}: no cue");
+            assert_eq!(g.item_cooldown(0, slot), ITEM_COOLDOWN[slot], "{name}");
+            let q = g.units[0].pos;
+            assert!(!g.use_item(slot, q), "{name} used twice");
+            advance(&mut g, ITEM_COOLDOWN[slot] - 0.5);
+            assert!(!g.item_ready(0, slot), "{name} ready early");
+            advance(&mut g, 0.7);
+            assert!(g.item_ready(0, slot), "{name} never came back");
+            if stacks(k) {
+                assert_eq!(g.units[0].items[k], 1, "{name}: one charge used");
+                assert_eq!(g.ledger(0).used_worth, SHOP[k].2, "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn dawnchime_censer_heals_allied_heroes_in_reach_only() {
+        let (mut g, slot) = using(0, DAWNCHIME_CENSER);
+        let p = g.units[0].pos;
+        let (r, base, per) = CENSER_HEAL;
+        let (near, far, foe) = (1, 2, 5);
+        g.units[near].pos = p + vec2(r - 100., 0.);
+        g.units[far].pos = p + vec2(r + 200., 0.);
+        g.units[foe].pos = p + vec2(0., 200.);
+        for j in [0, near, far, foe] {
+            g.units[j].hp = 100.;
+        }
+        assert!(g.use_item(slot, p));
+        let heal = base + per * g.units[0].level as f32;
+        for (j, healed) in [(0, true), (near, true), (far, false), (foe, false)] {
+            let want = if healed { 100. + heal } else { 100. };
+            assert!((g.units[j].hp - want).abs() < 0.01, "hero {j}: {}", g.units[j].hp);
+        }
+    }
+
+    #[test]
+    fn stoneshell_blocks_every_hit_and_twinlight_turns_spells_back() {
+        // Cairnstone Mantle: every enemy hit is `STONESHELL.0` lower while it lasts
+        let (mut g, slot) = using(0, CAIRNSTONE_MANTLE);
+        let foe = 5;
+        let (block, t) = STONESHELL;
+        let hit = |g: &mut Game, ability: bool| {
+            let hp = g.units[0].hp;
+            g.damage(foe, 0, 120., ability);
+            hp - g.units[0].hp
+        };
+        let plain = hit(&mut g, false);
+        assert!(plain > block + 20.);
+        let p = g.units[0].pos;
+        assert!(g.use_item(slot, p));
+        assert!((hit(&mut g, false) - (plain - block)).abs() < 0.01);
+        advance(&mut g, t + 0.2);
+        assert!((hit(&mut g, false) - plain).abs() < 0.01, "the block outlasted {t} s");
+        // Twinlight Mirror: an enemy hero's spell hurts less and part of it rebounds
+        let (mut g, slot) = using(0, TWINLIGHT_MIRROR);
+        let (secs, cut, _) = TWINLIGHT;
+        let plain = hit(&mut g, true);
+        let p = g.units[0].pos;
+        assert!(g.use_item(slot, p));
+        let foe_hp = g.units[foe].hp;
+        let taken = hit(&mut g, true);
+        assert!((taken - plain * (1. - cut)).abs() < 0.01, "took {taken} of {plain}");
+        assert!(g.units[foe].hp < foe_hp, "nothing rebounded");
+        // a creep's hit is no spell: it doesn't rebound
+        let c = dummy(&mut g, 1, p + vec2(60., 0.));
+        let hp = g.units[c].hp;
+        g.damage(c, 0, 50., false);
+        assert_eq!(g.units[c].hp, hp);
+        advance(&mut g, secs + 0.2);
+        assert!((hit(&mut g, true) - plain).abs() < 0.01, "the mirror outlasted {secs} s");
+    }
+
+    #[test]
+    fn hushfall_silences_the_enemy_hero_nearest_the_aim_in_reach() {
+        let (mut g, slot) = using(0, HUSHFALL_SCEPTER);
+        let p = g.units[0].pos;
+        let (r, t) = HUSH;
+        // nobody in reach: nothing happens and the Scepter stays ready
+        g.units[5].pos = p + vec2(r + 150., 0.);
+        assert!(!g.use_item(slot, p + vec2(r + 150., 0.)));
+        assert!(g.item_ready(0, slot));
+        // two in reach: the one nearer the aim
+        g.units[5].pos = p + vec2(300., 0.);
+        g.units[6].pos = p + vec2(-300., 0.);
+        assert!(g.use_item(slot, p + vec2(-350., 0.)));
+        assert!((g.inner.ex[6].silence - t).abs() < 0.01);
+        assert_eq!(g.inner.ex[5].silence, 0.);
+    }
+
+    #[test]
+    fn frostveil_halo_hurts_and_slows_enemies_in_its_ring_only() {
+        let (mut g, slot) = using(0, FROSTVEIL_HALO);
+        let p = g.units[0].pos;
+        let (r, _, _, pct, t) = FROST_RING;
+        let (near, far, ally) = (5, 6, 1);
+        g.units[near].pos = p + vec2(r - 150., 0.);
+        g.units[far].pos = p + vec2(r + 150., 0.);
+        g.units[ally].pos = p + vec2(0., 200.);
+        let c = creep(&mut g, 1, Kind::Melee, p + vec2(0., 100. - r));
+        let tower = tower_index(1, 0, 0);
+        let hp: Vec<f32> = g.units.iter().map(|u| u.hp).collect();
+        assert!(g.use_item(slot, p));
+        for j in [near, c] {
+            assert!(g.units[j].hp < hp[j], "unit {j} unhurt");
+            let e = &g.inner.ex[j];
+            assert!((e.slow - t).abs() < 0.01 && (e.slow_pct - pct).abs() < 0.01, "unit {j} not slowed");
+        }
+        for j in [0, ally, far, tower] {
+            assert_eq!(g.units[j].hp, hp[j], "unit {j} hurt");
+            assert_eq!(g.inner.ex[j].slow, 0., "unit {j} slowed");
+        }
+    }
+
+    #[test]
+    fn bloodmoon_trades_health_for_damage_and_lifesteal_until_toggled_off() {
+        let (mut g, slot) = using(1, BLOODMOON_FANG);
+        let p = g.units[0].pos;
+        let c = dummy(&mut g, 1, p + vec2(80., 0.));
+        let id = g.units[0].id;
+        // lifesteal per point of damage dealt, with and without the Blood Moon
+        let steal = |g: &mut Game| {
+            g.units[0].hp = 200.;
+            g.units[c].hp = 10_000.;
+            g.land(0, id, c, 100.);
+            (g.units[0].hp - 200.) / (10_000. - g.units[c].hp)
+        };
+        let plain = steal(&mut g);
+        assert!((plain - ITEMS[BLOODMOON_FANG].stats.lifesteal).abs() < 0.01, "{plain}");
+        let dmg = g.attack_damage(0);
+        assert!(g.use_item(slot, p));
+        assert!(g.inner.ex[0].blood);
+        assert_eq!(g.attack_damage(0), dmg + BLOOD_MOON.0);
+        assert!((steal(&mut g) - plain - BLOOD_MOON.1).abs() < 0.01);
+        // it drains health, never below 1
+        g.units[0].hp = g.units[0].max_hp;
+        let hp = g.units[0].hp;
+        advance(&mut g, 2.);
+        assert!(g.units[0].hp < hp - 20., "no drain: {hp} -> {}", g.units[0].hp);
+        g.units[0].hp = 5.;
+        advance(&mut g, 2.);
+        assert!(g.units[0].hp >= 1., "{}", g.units[0].hp);
+        // toggled off: back to normal
+        assert!(g.use_item(slot, p));
+        assert!(!g.inner.ex[0].blood);
+        assert_eq!(g.attack_damage(0), dmg);
+    }
+
+    #[test]
+    fn flask_and_tea_restore_over_time_until_an_enemy_hero_or_tower_hits() {
+        // a twin without the item shows what regeneration alone gives
+        let (mut g, slot) = using(0, DAWNMILK_FLASK);
+        g.units[0].items[DAWNMILK_FLASK] = 2;
+        let mut twin = quiet(0);
+        g.units[0].hp = 200.;
+        twin.units[0].hp = 200.;
+        let p = g.units[0].pos;
+        assert!(g.use_item(slot, p));
+        assert_eq!(g.units[0].items[DAWNMILK_FLASK], 1, "a charge used");
+        advance(&mut g, 4.);
+        advance(&mut twin, 4.);
+        let (total, secs) = FLASK;
+        let gained = g.units[0].hp - twin.units[0].hp;
+        assert!((gained - total * 4. / secs).abs() < 2., "gained {gained}");
+        // a creep's hit leaves it running; an enemy hero's ends it
+        let c = dummy(&mut g, 1, p + vec2(60., 0.));
+        g.damage(c, 0, 20., false);
+        assert!(g.inner.ex[0].flask > 0., "a creep broke the flask");
+        g.damage(5, 0, 20., false);
+        assert_eq!(g.inner.ex[0].flask, 0.);
+        // Duskberry Tea: mana the same way; a tower's shot ends it
+        let (mut g, slot) = using(0, DUSKBERRY_TEA);
+        let mut twin = quiet(0);
+        g.units[0].mana = 0.;
+        twin.units[0].mana = 0.;
+        assert!(g.use_item(slot, p));
+        assert_eq!(g.units[0].items[DUSKBERRY_TEA], 0, "the last charge went");
+        advance(&mut g, 10.);
+        advance(&mut twin, 10.);
+        let (total, secs) = TEA;
+        let gained = g.units[0].mana - twin.units[0].mana;
+        assert!((gained - total * 10. / secs).abs() < 2., "gained {gained}");
+        g.damage(tower_index(1, 0, 0), 0, 20., false);
+        assert_eq!(g.inner.ex[0].tea, 0.);
+    }
+
+    #[test]
+    fn sunflare_powder_shows_and_slows_invisible_enemies_near() {
+        let (mut g, slot) = using(0, SUNFLARE_POWDER);
+        let p = g.units[0].pos;
+        let (r, t, pct) = POWDER;
+        let (near, far) = (5, 6);
+        g.units[near].pos = p + vec2(500., 0.);
+        g.units[far].pos = p + vec2(0., r + 200.);
+        for j in [near, far] {
+            g.inner.ex[j].invis = 30.;
+        }
+        g.update_sight();
+        assert!(g.hidden(near, 0));
+        assert!(g.use_item(slot, p));
+        g.update_sight();
+        assert!(!g.hidden(near, 0), "the dust showed nothing");
+        let e = &g.inner.ex[near];
+        assert!((e.dusted - t).abs() < 0.01 && (e.slow_pct - pct).abs() < 0.01);
+        assert_eq!(g.inner.ex[far].dusted, 0.);
+        assert_eq!(g.inner.ex[far].slow, 0.);
+        // the dust wears off; the invisibility doesn't (the player, stunned,
+        // doesn't shoot the shown hero down meanwhile)
+        g.inner.ex[0].stun = t + 1.;
+        advance(&mut g, t + 0.5);
+        g.update_sight();
+        assert!(g.hidden(near, 0));
+    }
+
+    #[test]
+    fn crits_and_bashes_land_at_their_rates_and_bashes_wait_their_lockout() {
+        let rate = |n: usize, of: usize| n as f32 / of as f32;
+        // Dawnsplitter: one attack in five lands for double
+        let mut g = holding(0, DAWNSPLITTER);
+        let p = g.units[0].pos;
+        let c = dummy(&mut g, 1, p + vec2(300., 0.));
+        let (chance, mult) = ITEMS[DAWNSPLITTER].passive.crit;
+        let mut crits = 0;
+        for _ in 0..2000 {
+            let (d, stun) = g.attack_passives(0, c, 100.);
+            assert_eq!(stun, 0.);
+            if d > 100. {
+                assert_eq!(d, 100. * mult);
+                crits += 1;
+            }
+        }
+        assert!((rate(crits, 2000) - chance).abs() < 0.04, "crit {crits} of 2000");
+        assert!(cues(&g).iter().any(|c| matches!(c, Cue::Crit { src: 0, .. })));
+        // Stonefall Maul: melee attacks bash one in five (ranged one in ten)
+        for (hero, melee) in [(1, true), (0, false)] {
+            let mut g = holding(hero, STONEFALL_MAUL);
+            assert_eq!(attack_profile(g.units[0].kind).2 <= 0., melee);
+            let p = g.units[0].pos;
+            let c = dummy(&mut g, 1, p + vec2(100., 0.));
+            let (m, r, secs, bonus) = ITEMS[STONEFALL_MAUL].passive.bash;
+            let mut bashes = 0;
+            for _ in 0..2000 {
+                g.inner.ex[0].bash_cd = 0.;
+                let (d, stun) = g.attack_passives(0, c, 100.);
+                if stun > 0. {
+                    assert_eq!((d, stun), (100. + bonus, secs));
+                    bashes += 1;
+                }
+            }
+            let want = if melee { m } else { r };
+            assert!((rate(bashes, 2000) - want).abs() < 0.04, "hero {hero}: {bashes} bashes");
+            // after a bash, none until the lockout runs out
+            g.inner.ex[0].bash_cd = 0.;
+            while g.attack_passives(0, c, 100.).1 == 0. {}
+            assert_eq!(g.inner.ex[0].bash_cd, BASH_LOCKOUT);
+            assert!((0..200).all(|_| g.attack_passives(0, c, 100.).1 == 0.));
+            // never a structure
+            g.inner.ex[0].bash_cd = 0.;
+            let tower = tower_index(1, 0, 0);
+            assert!((0..200).all(|_| g.attack_passives(0, tower, 100.).1 == 0.));
+        }
+        // a landed bash stuns
+        let mut g = holding(1, STONEFALL_MAUL);
+        let p = g.units[0].pos;
+        let c = dummy(&mut g, 1, p + vec2(80., 0.));
+        let id = g.units[0].id;
+        while g.inner.ex[c].stun <= 0. {
+            g.inner.ex[0].bash_cd = 0.;
+            g.units[c].hp = 10_000.;
+            g.land(0, id, c, 100.);
+        }
+        assert!(cues(&g).contains(&Cue::Bash { src: 0, tgt: c }));
+    }
+
+    #[test]
+    fn cleave_splashes_melee_attacks_onto_enemies_round_the_target() {
+        let (frac, r) = ITEMS[BRIGHTIRON_CLEAVER].passive.cleave;
+        for (hero, melee) in [(1, true), (0, false)] {
+            let mut g = holding(hero, BRIGHTIRON_CLEAVER);
+            let p = g.units[0].pos;
+            let tgt = dummy(&mut g, 1, p + vec2(100., 0.));
+            let tp = g.units[tgt].pos;
+            let near = [
+                dummy(&mut g, 1, tp + vec2(r - 60., 0.)),
+                dummy(&mut g, 1, tp + vec2(0., 60. - r)),
+            ];
+            let far = dummy(&mut g, 1, tp + vec2(r + 120., 0.));
+            let ally = dummy(&mut g, 0, tp + vec2(0., 80.));
+            let hp: Vec<f32> = g.units.iter().map(|u| u.hp).collect();
+            let id = g.units[0].id;
+            g.land(0, id, tgt, 100.);
+            let lost = |j: usize| hp[j] - g.units[j].hp;
+            let main = lost(tgt);
+            assert!(main > 0.);
+            for j in near {
+                let want = if melee { main * frac } else { 0. };
+                assert!((lost(j) - want).abs() < 0.01, "hero {hero}: unit {j} lost {}", lost(j));
+            }
+            assert_eq!((lost(far), lost(ally)), (0., 0.), "hero {hero}");
+        }
+    }
+
+    #[test]
+    fn evasion_dodges_its_share_and_a_true_strike_never_misses() {
+        let mut g = quiet(0);
+        let foe = 5;
+        g.units[foe].items[WRAITHSILK_CLOAK] = 1;
+        g.recompute(foe);
+        let ev = g.evasion(foe);
+        assert!((ev - ITEMS[WRAITHSILK_CLOAK].stats.evasion).abs() < 1e-6);
+        let misses = (0..4000).filter(|_| g.attack_misses(0, foe)).count();
+        assert!((misses as f32 / 4000. - ev).abs() < 0.03, "missed {misses} of 4000");
+        // a miss lands nothing and the clients see it
+        let (hp, id) = (g.units[foe].hp, g.units[0].id);
+        g.miss(0, id, foe);
+        assert_eq!(g.units[foe].hp, hp);
+        assert!(cues(&g).contains(&Cue::Miss { src: 0, tgt: foe }));
+        // the Horizon Glaive's true strike
+        g.units[0].items[HORIZON_GLAIVE] = 1;
+        g.recompute(0);
+        assert!((0..1000).all(|_| !g.attack_misses(0, foe)));
+    }
+
+    // ------------------------------------------------------- shops, stash and courier
+
+    #[test]
+    fn shop_sites_are_open_and_clear() {
+        let grid = nav::grid();
+        let lay = crate::layout::lay();
+        let of = |kind: Site| -> Vec<Vec2> {
+            SHOP_SITES.iter().filter(|s| s.0 == kind).map(|s| s.1).collect()
+        };
+        let (side, hidden) = (of(Site::Side), of(Site::Hidden));
+        assert_eq!((side.len(), hidden.len()), (2, 2));
+        for &(site, p) in &SHOP_SITES {
+            // open ground at the stall and over most of its reach
+            assert!(grid.walkable(p), "{site:?} at {p:?} on closed ground");
+            let (mut open, mut all) = (0, 0);
+            for j in -24..=24 {
+                for i in -24..=24 {
+                    let q = p + vec2(i as f32, j as f32) * 15.;
+                    if q.distance(p) <= SITE_RADIUS {
+                        all += 1;
+                        open += grid.walkable(q) as usize;
+                    }
+                }
+            }
+            assert!(open * 2 > all, "{site:?} at {p:?}: {open} of {all} open");
+            // the stall's clearing: no tree, rock or shrub
+            assert!(
+                lay.props.iter().all(|&(q, ..)| q.distance(p) >= 180.),
+                "{site:?} at {p:?}: a prop in its clearing"
+            );
+            assert!(crate::layout::forest_fill()
+                .iter()
+                .filter(|f| f.inside)
+                .all(|f| f.pos.distance(p) >= 180.));
+            // clear of the towers, bases, the Gloamwell's spots, and far enough
+            // from the lab arena that no test fighting there stands in a shop
+            for k in 0..12 {
+                let t = tower_pos(k / 6, k / 2 % 3, k % 2);
+                assert!(t.distance(p) > 450., "{site:?} at {p:?} by a tower");
+            }
+            assert!(BASES.iter().all(|b| b.distance(p) > 1200.));
+            assert!(SHRINE_SPOTS.iter().all(|s| s.distance(p) > 250.));
+            assert!(ARENA.distance(p) > SITE_RADIUS + 150.);
+        }
+        // each side shop: on the river line, so both teams walk as far; its reach
+        // covers its side lane's bend; off the bridge deck
+        for &p in &side {
+            assert!((p.distance(fountain(0)) - p.distance(fountain(1))).abs() < 1.);
+            let bend = [LANES[0][2], LANES[2][2]]
+                .into_iter()
+                .min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)))
+                .unwrap();
+            let d = p.distance(bend);
+            assert!(d > 150. && d < SITE_RADIUS - 100., "side shop {p:?} {d:.0} from its bend");
+        }
+        assert!(side[0].distance(side[1]) > 4000., "both by one lane");
+        // the hidden shops: a mirrored pair deep in the jungle on flat ground
+        assert_eq!(hidden[0], vec2(hidden[1].y, hidden[1].x));
+        for &p in &hidden {
+            assert!(crate::layout::lane_dist(p) > 800.);
+            assert!(crate::layout::river_dist(p) > 200.);
+            // the stall (about 130 by 90) and the ground round it
+            let flat = (0..32).all(|k| {
+                let a = k as f32 * std::f32::consts::TAU / 32.;
+                (1..=4).all(|r| {
+                    let q = p + vec2(a.cos(), a.sin()) * 40. * r as f32;
+                    crate::layout::elevation_at(q) == 0.
+                })
+            });
+            assert!(flat && crate::layout::elevation_at(p) == 0., "hidden shop {p:?} not on flat ground");
+            for &(c, radii, _) in &lay.plateaus {
+                assert!(((p - c) / radii).length() > 1.4, "hidden shop {p:?} by the plateau at {c:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn side_and_hidden_shops_sell_their_wares_in_person() {
+        let mut g = quiet(0);
+        g.units[0].gold = 10_000;
+        let site = |kind: Site| SHOP_SITES.iter().find(|s| s.0 == kind).unwrap().1;
+        // a hidden-only part is sold nowhere else, not even into the stash
+        assert_eq!(ITEMS[PENUMBRA_SILK].sold, AT_HIDDEN);
+        assert!(!g.can_buy(0, PENUMBRA_SILK));
+        assert_eq!(g.price_now(0, WRAITHSILK_CLOAK), None);
+        g.units[0].pos = site(Site::Side);
+        assert_eq!(g.shops_in_reach(0), AT_SIDE);
+        assert!(!g.can_buy(0, PENUMBRA_SILK));
+        // a side-shop ware lands in the inventory; a base-only item waits in the stash
+        assert!(ITEMS[SWIFT_BOOTS].sold & AT_SIDE != 0 && g.buy(SWIFT_BOOTS));
+        assert_eq!(g.units[0].items[SWIFT_BOOTS], 1);
+        assert_eq!(ITEMS[THIRST_FANG].sold, AT_BASE);
+        assert!(g.buy(THIRST_FANG));
+        assert_eq!(g.purse(0).stash[THIRST_FANG], 1);
+        // anything sells back at a side shop, for half
+        let gold = g.units[0].gold;
+        assert!(g.sell(SWIFT_BOOTS));
+        assert_eq!(g.units[0].gold, gold + Game::sell_value(SWIFT_BOOTS));
+        // the hidden shop: its rare part into the inventory; for a completed item
+        // the rest waits in the stash with the recipe paid, and it forms where
+        // the parts meet
+        g.units[0].pos = site(Site::Hidden);
+        assert_eq!(g.shops_in_reach(0), AT_HIDDEN);
+        assert!(g.buy(WRAITHSILK_CLOAK));
+        assert_eq!(g.units[0].items[PENUMBRA_SILK], 1);
+        assert_eq!(g.purse(0).stash[GALEFEATHER_SASH], 1);
+        assert_eq!(g.purse(0).recipes[WRAITHSILK_CLOAK], 1);
+        assert!(g.courier_deliver());
+        for _ in 0..60 * 30 {
+            g.step(1. / 30.);
+            if g.units[0].items[WRAITHSILK_CLOAK] == 1 {
+                break;
+            }
+        }
+        assert_eq!(g.units[0].items[WRAITHSILK_CLOAK], 1, "never formed");
+        assert_eq!(g.purse(0).recipes[WRAITHSILK_CLOAK], 0);
+        assert_eq!(g.units[0].items[PENUMBRA_SILK] + g.units[0].items[GALEFEATHER_SASH], 0);
+    }
+
+    #[test]
+    fn buying_the_last_part_of_the_goal_completes_it_even_in_the_stash() {
+        let mut g = quiet(0);
+        g.units[0].gold = 10_000;
+        assert!(!g.set_goal(Some(EMBER_BLADE)), "a basic item is no goal");
+        assert!(g.set_goal(Some(BLOODMOON_FANG)));
+        // quick-buy walks the tree part by part, into the stash away from a shop
+        let mut bought = vec![];
+        while g.purse(0).goal.is_some() {
+            let next = g.quick_buy_next(0).unwrap();
+            assert!(g.quick_buy(), "quick-buy of {} refused", SHOP[next].0);
+            bought.push(next);
+            assert!(bought.len() < 6, "{bought:?}");
+        }
+        assert_eq!(bought, [THIRST_FANG, EMBER_BLADE, CAIRN_BELT]);
+        // the last part paid both recipes: the Saber formed, then the Fang
+        assert_eq!(g.purse(0).stash[BLOODMOON_FANG], 1);
+        assert_eq!(slots_used(&g.purse(0).stash), 1);
+        assert_eq!(g.purse(0).recipes, [0; ITEM_KINDS]);
+        assert_eq!(g.quick_buy_next(0), None);
+        assert!(!g.quick_buy(), "a second Fang started");
+        assert_eq!(g.ledger(0).spent, SHOP[BLOODMOON_FANG].2);
+        assert_eq!(g.units[0].gold, 10_000 - SHOP[BLOODMOON_FANG].2);
+        // a recipe paid by hand sells back for half
+        assert!(g.buy_recipe(GLOAMFANG_SABER));
+        let gold = g.units[0].gold;
+        assert!(g.sell_recipe(GLOAMFANG_SABER));
+        assert_eq!(g.units[0].gold, gold + ITEMS[GLOAMFANG_SABER].cost / 2);
+    }
+
+    #[test]
+    fn the_courier_brings_the_stash_out_and_a_trip_home_empties_it() {
+        let mut g = quiet(0);
+        g.units[0].gold = 3000;
+        assert!(!g.courier_deliver(), "nothing to send");
+        // away from every shop, purchases wait in the stash
+        assert!(g.buy(EMBER_BLADE) && g.buy(DAWNMILK_FLASK));
+        assert_eq!(g.held(0), 0);
+        assert_eq!(slots_used(&g.purse(0).stash), 2);
+        assert!(g.courier_deliver());
+        let c = g.courier(0).unit;
+        let start = g.time;
+        while g.units[0].items[EMBER_BLADE] == 0 && g.time - start < 90. {
+            g.step(1. / 30.);
+        }
+        assert_eq!(g.units[0].items[EMBER_BLADE], 1, "courier at {:?}: {:?}", g.units[c].pos, g.courier(0).errand);
+        assert_eq!(g.units[0].items[DAWNMILK_FLASK], 1);
+        assert!(g.units[c].pos.distance(g.units[0].pos) <= COURIER_REACH + 5.);
+        assert_eq!(slots_used(&g.purse(0).stash), 0);
+        assert!(cues(&g).contains(&Cue::Delivered { unit: 0 }));
+        assert_eq!(g.courier(0).deliveries, 1);
+        assert_eq!(g.courier(0).errand, Errand::Return);
+        // then it walks home and waits there
+        let start = g.time;
+        while g.courier(0).errand != Errand::Idle && g.time - start < 90. {
+            g.step(1. / 30.);
+        }
+        assert_eq!(g.courier(0).errand, Errand::Idle);
+        assert!(g.units[c].pos.distance(courier_home(0)) <= 40.);
+        // called home mid-way, it puts the load back in the stash
+        assert!(g.buy(BASTION_PLATE));
+        assert!(g.courier_deliver());
+        advance(&mut g, 4.);
+        assert_eq!(g.courier(0).errand, Errand::Deliver(0));
+        assert_eq!(g.courier(0).carry[BASTION_PLATE], 1);
+        assert_eq!(g.owned(0, BASTION_PLATE), 1, "carried items are still owned");
+        assert!(g.courier_return());
+        let start = g.time;
+        while g.courier(0).errand != Errand::Idle && g.time - start < 90. {
+            g.step(1. / 30.);
+        }
+        assert_eq!(g.purse(0).stash[BASTION_PLATE], 1);
+        // a trip home empties the stash into the inventory
+        g.units[0].pos = fountain(0);
+        g.step(1. / 30.);
+        assert_eq!(g.units[0].items[BASTION_PLATE], 1);
+        assert_eq!(slots_used(&g.purse(0).stash), 0);
+    }
+
+    #[test]
+    fn a_slain_courier_returns_its_load_pays_its_killer_and_comes_back() {
+        let mut g = quiet(0);
+        g.units[0].gold = 3000;
+        assert!(g.buy(EMBER_BLADE) && g.courier_deliver());
+        advance(&mut g, 4.);
+        let c = g.courier(0).unit;
+        assert_eq!(g.courier(0).carry[EMBER_BLADE], 1);
+        let worth = g.worth(0);
+        let killer = 5;
+        let gold = g.units[killer].gold;
+        g.damage(killer, c, 1e6, false);
+        assert!(!g.alive(c));
+        assert_eq!(g.purse(0).stash[EMBER_BLADE], 1, "the load went back to the stash");
+        assert_eq!(g.worth(0), worth);
+        assert_eq!(g.units[killer].gold, gold + COURIER_BOUNTY);
+        assert!(cues(&g).contains(&Cue::Bounty { src: killer, gold: COURIER_BOUNTY }));
+        assert_eq!(g.courier(0).deaths, 1);
+        // an order while it is dead waits for it to come back
+        assert!(g.courier_deliver());
+        advance(&mut g, COURIER_RESPAWN - 1.);
+        assert!(!g.alive(c), "back early");
+        advance(&mut g, 1.5);
+        assert!(g.alive(c));
+        assert_eq!(g.units[c].hp, COURIER_HP);
+        assert!(g.units[c].pos.distance(courier_home(0)) < 300.);
+        let start = g.time;
+        while g.units[0].items[EMBER_BLADE] == 0 && g.time - start < 90. {
+            g.step(1. / 30.);
+        }
+        assert_eq!(g.units[0].items[EMBER_BLADE], 1, "never delivered");
+    }
+
+    #[test]
+    fn every_heros_gold_and_items_balance_its_ledger_through_a_bot_match() {
+        /// Both balances of `Ledger` for every hero, and the slot limits.
+        fn books(g: &Game) {
+            for i in 0..10 {
+                let l = g.ledger(i);
+                let books = l.earned as i64 + l.refunded as i64 - l.spent as i64 - l.lost as i64 - l.buyback as i64;
+                assert_eq!(g.units[i].gold as i64, books, "hero {i} at {:.0} s: {l:?}", g.time);
+                let kept = l.spent as i64 - l.sold_worth as i64 - l.used_worth as i64;
+                assert_eq!(g.worth(i) as i64, kept, "hero {i} at {:.0} s: {l:?}", g.time);
+                assert!(g.held(i) <= MAX_ITEMS && slots_used(&g.purse(i).stash) <= STASH_SLOTS);
+            }
+            for team in 0..2 {
+                let c = g.courier(team);
+                assert!(c.owner.is_some() || slots_used(&c.carry) == 0);
+            }
+        }
+        let mut g = Game::with_seed(3, 17);
+        g.inner.autopilot = true;
+        let mut checks = 0;
+        while g.winner.is_none() && g.time < 1500. {
+            advance(&mut g, 20.);
+            books(&g);
+            checks += 1;
+        }
+        assert!(checks >= 20, "{checks} checks");
+        // a sale keeps the books too
+        let k = (0..ITEM_KINDS).find(|&k| g.units[0].items[k] > 0).unwrap();
+        g.units[0].pos = fountain(0);
+        assert!(g.sell_by(0, k));
+        books(&g);
+        // the books saw every kind of entry
+        let all = |f: fn(&Ledger) -> usize| (0..10).map(|i| f(&g.ledger(i))).sum::<usize>();
+        let seen = [all(|l| l.spent), all(|l| l.sold_worth), all(|l| l.used_worth), all(|l| l.lost)];
+        assert!(seen.iter().all(|&n| n > 0), "spent, sold, used, lost: {seen:?}");
     }
 
     #[test]

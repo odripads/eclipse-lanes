@@ -8,10 +8,8 @@ signal leave(restart: bool)
 
 const TICK := Defs.TICK
 const SLOT_KEYS := [KEY_Q, KEY_W, KEY_E, KEY_R]
-const SHOP_KEYS := [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6]
-## Active items, in SimBridge.active_items() order: Clearwater Charm, Wayglass Shard,
-## Hearthward Lantern.
-const ITEM_KEYS := [KEY_Z, KEY_X, KEY_C]
+## Keys 1-6 use the item in that inventory slot.
+const SLOT_ITEM_KEYS := [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6]
 ## The Gloamwell's colour, and how many seconds before a rising its spot is marked.
 const SHRINE_COL := Color8(150, 236, 214)
 const SHRINE_WARN := 12.0
@@ -54,6 +52,8 @@ var shrine := {}
 ## SimBridge.counterplay() this frame: Stoneweight pin counts and Nightbound binds, as
 ## Dawn may know them (fx draws the leash, the overlay the pin and step strips).
 var counter := PackedFloat32Array()
+## The player's team courier (SimBridge.courier), refreshed with `stats`.
+var courier_state := {}
 var _shrine_mark: Node3D
 var _shrine_mat: StandardMaterial3D
 ## SimBridge.jungle() this frame: camps, Tharvok's pit and what Dawn knows of him, the
@@ -118,6 +118,7 @@ func start(w: World, a: Sfx, h: int, practice: bool, seed := -1) -> void:
 	cur = bridge.units()
 	prev = cur
 	stats = bridge.hero_state(0)
+	courier_state = bridge.courier(int(stats.get("team", 0)))
 	shrine = bridge.shrine()
 	_shrine_mark = _make_shrine_mark()
 	add_child(_shrine_mark)
@@ -164,7 +165,7 @@ func _load() -> void:
 	for team in 2:
 		for h in 10:
 			names.append([Models.name_for(Defs.K_HERO, h, team), team])
-		for k in [Defs.K_MELEE, Defs.K_RANGED, Defs.K_TOWER, Defs.K_CORE]:
+		for k in [Defs.K_MELEE, Defs.K_RANGED, Defs.K_TOWER, Defs.K_CORE, Defs.K_COURIER]:
 			names.append([Models.name_for(k, -1, team), team])
 	names.append([Models.summon_name(6), 0])
 	names.append(["rubble", 0])
@@ -182,6 +183,15 @@ func _load() -> void:
 		var ap := m.find_child("AnimationPlayer", true, false) as AnimationPlayer
 		if ap and ap.get_animation_list().size() > 0:
 			ap.play(ap.get_animation_list()[0])
+	# the shop stalls are world props, often out of view at the start: draw one of each
+	# (side, hidden, side on its raft) here too, so their materials compile behind the
+	# card and not when a stall first comes into view mid-match
+	var stalls: Array[Node3D] = [Landmarks.shop_stall(false), Landmarks.shop_stall(true), Landmarks.shop_stall(false, true)]
+	for s in stalls.size():
+		var k := names.size() + s
+		stage.add_child(stalls[s])
+		var g := Vector2((k % 8) - 3.5, (k / 8) - 2.0) * 160.0
+		stalls[s].global_position = world.at(at.x + g.x, at.y + g.y)
 	card.progress = 0.55
 	var made := fx.warm_up(at)
 	# the creatures' slam, mend, fire splash and bash, and Tharvok's shockwave, in ochre
@@ -307,6 +317,7 @@ func _frame(dt: float) -> void:
 		Perf.add_since("sim", ts)
 	var alpha := clampf(acc / TICK, 0.0, 1.0)
 	stats = bridge.hero_state(0)
+	courier_state = bridge.courier(int(stats.get("team", 0)))
 	_update_shrine()
 	jungle = bridge.jungle()
 	jungle_marks.update(dt if animating else 0.0, jungle["drops"])
@@ -468,19 +479,10 @@ func _unhandled_input(e: InputEvent) -> void:
 			begin_aim(slot)
 		get_viewport().set_input_as_handled()
 		return
-	var item_slot := ITEM_KEYS.find(k.physical_keycode)
+	var item_slot := SLOT_ITEM_KEYS.find(k.physical_keycode)
 	if item_slot >= 0:
-		use_item(item_slot, get_viewport().get_mouse_position())
+		use_slot(item_slot, get_viewport().get_mouse_position())
 		get_viewport().set_input_as_handled()
-		return
-	var buy_slot := SHOP_KEYS.find(k.physical_keycode)
-	if buy_slot >= 0 and shop_open:
-		# 1-6 base items, Shift for their upgrades (7-12); Alt sells instead
-		var item := buy_slot + (SimBridge.base_items() if k.shift_pressed else 0)
-		if k.alt_pressed:
-			sell(item)
-		else:
-			buy(item)
 		return
 	match k.physical_keycode:
 		KEY_A:
@@ -501,6 +503,10 @@ func _unhandled_input(e: InputEvent) -> void:
 				hud.toast("Returning to base")
 		KEY_B:
 			toggle_shop()
+		KEY_T:
+			quick_buy()
+		KEY_C:
+			courier(not k.shift_pressed)
 		KEY_Y:
 			try_buyback()
 		KEY_V:
@@ -578,7 +584,7 @@ func toggle_shop() -> void:
 	shop_open = not shop_open
 	hud.show_shop(shop_open)
 	if audio:
-		audio.ui("ui_click")
+		audio.ui_or("ui_shop_open" if shop_open else "ui_click", "ui_click")
 
 ## Right click / A-click at a screen point: units under the cursor win over the ground.
 ## An enemy, or an ally you may deny, is attacked by its sim id (attack_unit); anything
@@ -686,9 +692,27 @@ func aim_at(slot: int, screen: Vector2) -> Dictionary:
 	var at := cast_point(screen)
 	return bridge.aim_plan(slot, at.x, at.y)
 
-## Z / X / C: use active item `slot` toward the ground under screen point `screen` (the
-## Wayglass Shard steps that way; the others go off where the hero stands). A refusal
-## says why: not held, recharging, or held by a stun or a root.
+## Keys 1-6: use the item in inventory slot `s` toward the ground under screen point
+## `screen` (the Wayglass Shard steps that way, the Hushfall Scepter silences the enemy
+## hero nearest it; the rest go off where the hero stands). A refusal says why.
+func use_slot(s: int, screen: Vector2) -> void:
+	var target := rig.sim_at(screen) if rig else (me_pos() if cur.size() > Defs.U_Y else Vector2.ZERO)
+	var slots: PackedInt32Array = stats.get("slots", PackedInt32Array())
+	var k: int = slots[s] if s < slots.size() else -1
+	var j := int(shop_items[k][7]) if k >= 0 else -1
+	if bridge.use_slot(s, target.x, target.y):
+		hud.press_item(j)
+		return
+	hud.fail_item(j)
+	if audio:
+		audio.ui("error")
+	if k < 0:
+		hud.toast("Slot %d is empty" % (s + 1))
+		return
+	_refused(k, j)
+
+## Use active item `slot` (an index into SimBridge.active_items()) toward screen point
+## `screen`, wherever it sits in the inventory.
 func use_item(slot: int, screen: Vector2) -> void:
 	var target := rig.sim_at(screen) if rig else (me_pos() if cur.size() > Defs.U_Y else Vector2.ZERO)
 	if bridge.use_item(slot, target.x, target.y):
@@ -697,16 +721,23 @@ func use_item(slot: int, screen: Vector2) -> void:
 	hud.fail_item(slot)
 	if audio:
 		audio.ui("error")
-	var k: int = SimBridge.active_items()[slot]
-	var item_name := String(shop_items[k][0]) if k < shop_items.size() else "That item"
+	_refused(SimBridge.active_items()[slot], slot)
+
+## Why item `k` (active index `j`, -1 for none) could not be used.
+func _refused(k: int, j: int) -> void:
+	var item_name := String(shop_items[k][0]) if k >= 0 and k < shop_items.size() else "That item"
 	var counts: PackedInt32Array = stats.get("items", PackedInt32Array())
 	var cd: PackedFloat32Array = stats.get("item_cd", PackedFloat32Array())
-	if k >= counts.size() or counts[k] == 0:
-		hud.toast("No %s    •    Buy it in the Armory (B)" % item_name)
-	elif slot < cd.size() and cd[slot] > 0.0:
-		hud.toast("%s is recharging    •    %d s" % [item_name, ceili(cd[slot])])
-	elif me_alive():
-		hud.toast("%s can't be used while stunned%s" % [item_name, " or rooted" if slot == 1 else ""])
+	if j < 0:
+		hud.toast("%s has no use    •    Its bonuses always count" % item_name)
+	elif k >= counts.size() or counts[k] == 0:
+		hud.toast("No %s in your bag    •    Buy it in the Armory (B)" % item_name)
+	elif j < cd.size() and cd[j] > 0.0:
+		hud.toast("%s is recharging    •    %d s" % [item_name, ceili(cd[j])])
+	elif not me_alive():
+		hud.toast("Respawning")
+	else:
+		hud.toast("%s can't be used now    •    Stunned, rooted or no target" % item_name)
 
 func cast(slot: int, screen: Vector2) -> void:
 	aim_slot = -1
@@ -757,25 +788,35 @@ func learn(slot: int) -> void:
 	else:
 		hud.toast("Rank %d needs level %d" % [rank + 1, SimBridge.rank_level(slot, rank)])
 
+## Buy shop item `slot`: a completed item buys whatever parts and recipes are missing.
+## A refusal says why: sold only at the hidden shops, one owned already, no room, gold.
 func buy(slot: int) -> void:
+	var reach := int(stats.get("reach", 0))
 	if bridge.buy(slot):
 		if audio:
 			audio.ui("buy")
-		hud.toast(shop_items[slot][0])
+		var after: Dictionary = bridge.hero_state(0)
+		var stashed := reach == 0 or ((after.get("stash", PackedInt32Array()) as PackedInt32Array)[slot] > 0 \
+			and int(shop_items[slot][6]) & reach == 0)
+		hud.toast("%s    •    In the stash: C sends the courier" % shop_items[slot][0] if stashed else String(shop_items[slot][0]))
 		return
 	if audio:
 		audio.ui("error")
-	var items: PackedInt32Array = stats["items"]
-	var held := 0
-	for n in items:
-		held += n
-	if not bridge.can_shop():
-		hud.toast("Return to base to shop    •    Press H to walk home")
-	elif held >= SimBridge.max_items() and int(stats["gold"]) >= bridge.price(slot):
-		hud.toast("All six slots are full    •    Alt + key sells")
+	var now := bridge.price_now(slot)
+	var counts: PackedInt32Array = stats["items"]
+	var stash: PackedInt32Array = stats.get("stash", PackedInt32Array())
+	var have := counts[slot] + (stash[slot] if slot < stash.size() else 0)
+	if now < 0:
+		if int(shop_items[slot][6]) == 4:
+			hud.toast("%s is sold only at the hidden shops" % shop_items[slot][0])
+		elif int(shop_items[slot][7]) >= 0 and int(shop_items[slot][3]) != 2 and have > 0:
+			hud.toast("You already own the %s" % shop_items[slot][0])
+		else:
+			hud.toast("Inventory and stash are full    •    Right-click an item to sell")
 	else:
-		hud.toast("Not enough gold    •    %d needed" % bridge.price(slot))
+		hud.toast("Not enough gold    •    %d needed" % now)
 
+## Sell one shop item `slot` from the inventory, at any shop.
 func sell(slot: int) -> void:
 	if bridge.sell(slot):
 		if audio:
@@ -784,7 +825,66 @@ func sell(slot: int) -> void:
 	else:
 		if audio:
 			audio.ui("error")
-		hud.toast("Nothing to sell" if bridge.can_shop() else "Return to base to sell")
+		hud.toast("Nothing to sell" if int(stats.get("reach", 0)) != 0 else "Sell at a shop    •    Press H to walk home")
+
+## Sell one shop item `slot` from the stash, at the base shop.
+func sell_stash(slot: int) -> void:
+	if bridge.sell_stash(slot):
+		if audio:
+			audio.ui("buy")
+		hud.toast("Sold %s for %d gold" % [shop_items[slot][0], SimBridge.sell_value(slot)])
+	else:
+		if audio:
+			audio.ui("error")
+		hud.toast("Sell from the stash at your fountain    •    Or send it out with C")
+
+## Make completed item `slot` the quick-buy goal, or stop it being the goal.
+func toggle_goal(slot: int) -> void:
+	var goal := -1 if int(stats.get("goal", -1)) == slot else slot
+	if not bridge.set_goal(goal):
+		return
+	stats = bridge.hero_state(0)
+	if audio:
+		audio.ui("ui_click")
+	hud.toast("Quick-buy: %s    •    T buys the next part" % shop_items[goal][0] if goal >= 0 else "Quick-buy cleared")
+
+func clear_goal() -> void:
+	if int(stats.get("goal", -1)) >= 0:
+		toggle_goal(int(stats["goal"]))
+
+## T: buy the quick-buy goal's next part.
+func quick_buy() -> void:
+	var next := int(stats.get("quick_next", -1))
+	if next < 0:
+		if audio:
+			audio.ui("error")
+		hud.toast("No quick-buy goal    •    Pick an upgrade in the shop, then Quick-buy")
+		return
+	buy(next)
+	stats = bridge.hero_state(0)
+	var goal := int(stats.get("goal", -1))
+	if goal >= 0 and int(stats.get("quick_next", -1)) == goal and int(stats.get("reach", 0)) & 1:
+		buy(goal)
+		stats = bridge.hero_state(0)
+
+## C sends the courier out with the stash; Shift + C calls it home.
+func courier(deliver: bool) -> void:
+	if not deliver:
+		bridge.courier_return()
+		if audio:
+			audio.ui("ui_click")
+		hud.toast("Courier returning")
+	elif bridge.courier_deliver():
+		if audio:
+			audio.ui("ui_click")
+		if String(courier_state.get("errand", "")) == "dead":
+			hud.toast("The courier was slain    •    It brings your stash when it is back in %d s" % ceili(float(courier_state.get("back_in", 0.0))))
+		else:
+			hud.toast("Courier on its way with your stash")
+	else:
+		if audio:
+			audio.ui("error")
+		hud.toast("Your stash is empty" if me_alive() else "The courier waits until you respawn")
 
 func minimap_click(p: Vector2, button: int) -> void:
 	if button == MOUSE_BUTTON_RIGHT:

@@ -39,7 +39,10 @@ const OTHER_SFX := ["tower_shot", "sword_hit_a", "sword_hit_b", "claw_hit_a", "c
 	"vo_streak5", "vo_streak6", "vo_streak7", "vo_streak8", "vo_streak9", "vo_streak_broken",
 	"vo_tower_lost", "vo_tower_won", "vo_tower_attack", "vo_victory", "vo_defeat", "vo_battle",
 	"vo_core_ours", "vo_core_theirs",
-	"music_battle", "forest_ambience"]
+	"music_battle", "forest_ambience",
+	# the item economy's own clips (silent until a build ships them): the shop opening,
+	# critical strikes, bashes, misses and a big bounty; ITEM_SFX holds the actives'
+	"ui_shop_open", "crit", "stun_bash", "miss", "bounty"]
 ## The jungle's own clips, each with the existing clip it falls back to until it exists
 ## (see _or): Tharvok's bash, shockwave and fall, the Tide Ember taken, burning and
 ## raising its holder, the Deep Pearl drunk and broken, and the announcer's lines.
@@ -88,6 +91,9 @@ var _duck_until := 0.0
 var _pin_step := PackedInt32Array()
 var _bind_left := PackedFloat32Array()
 var _row_seen := PackedByteArray()
+## Per item with a use (SimBridge.active_items() order): [its clip, the clip played while
+## that one is missing] (SimBridge.item_sound).
+var _item_sfx: Array = []
 ## The sim's streak-broken cue, if this build has one (-1 otherwise).
 var _cue_streak_broken: int = Defs.Cue.get("STREAK_BROKEN", -1)
 
@@ -132,9 +138,18 @@ func _split(name: String) -> Array:
 		_rates[name] = r
 	return r
 
+## The clips of the items with a use, looked up once.
+func _item_clips() -> Array:
+	if _item_sfx.is_empty():
+		for k in SimBridge.active_items():
+			_item_sfx.append(Array(SimBridge.item_sound(k)))
+	return _item_sfx
+
 ## Load every clip a match can play now (behind the loading card), not on first use.
 func preload_all() -> void:
 	var names: Array = OTHER_SFX.duplicate()
+	for pair in _item_clips():
+		names.append_array(pair)
 	for row in SPELL_SFX:
 		names.append_array(row)
 	names.append_array(LANDING_SFX.values())
@@ -148,7 +163,7 @@ func preload_all() -> void:
 			_stream(_split(n)[0])
 
 ## A jungle clip by name, or the existing clip it stands in for while it doesn't exist.
-func _or(name: String) -> String:
+func _jungle_or(name: String) -> String:
 	return name if _stream(name) != null else String(JUNGLE_SFX.get(name, name))
 
 ## Alternates between true and false per `family`, every call (a/b clip variants).
@@ -199,6 +214,14 @@ func ui(name: String) -> void:
 	elif name == "error":
 		v = 0.3
 	play(name, v, 0.05)
+
+## `name`, or `fallback` while this build has no `name` clip.
+func ui_or(name: String, fallback: String) -> void:
+	ui(name if _stream(name) != null else fallback)
+
+## `name` if this build has it, else `fallback` (clip names, "@rate" allowed).
+func _or(name: String, fallback: String) -> String:
+	return name if _stream(_split(name)[0]) != null else fallback
 
 ## Queue an announcer line. Muted, it is dropped (not saved up for the unmute).
 func announce(line: String) -> void:
@@ -335,7 +358,7 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 						else:
 							play("magic_hit@1.2", 0.12 * v * boost, 0.1, pan, true)
 					Defs.K_BOSS:
-						play(_or("boss_bash"), 0.42 * v * boost, 0.1, pan, true)
+						play(_jungle_or("boss_bash"), 0.42 * v * boost, 0.1, pan, true)
 					_:
 						play("arrow_hit", 0.1 * v * boost, 0.1, pan, true)
 			Defs.Cue.CAST:
@@ -365,7 +388,8 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 						play("creep_death_a" if _flip("creep_death") else "creep_death_b", 0.14 * v, 0.15, pan, true)
 			Defs.Cue.BOUNTY:
 				if a == 0:
-					play("coins", 0.45, 0.05)
+					# a hero or courier kill pays far more than a creep: its own chime
+					play(_or("bounty", "coins") if x >= 100 else "coins", 0.45, 0.05)
 			Defs.Cue.DENY:
 				play("deny", 0.4 * v * (1.0 if a == 0 else 0.5), 0.1, pan)
 			Defs.Cue.LEVEL_UP:
@@ -385,9 +409,19 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 					play("alarm", 0.35, 5.0)
 					announce("vo_tower_attack")
 			Defs.Cue.ITEM_USE:
-				# Clearwater Charm, Wayglass Shard, Hearthward Lantern
-				var item_sfx: String = ["heal", "blink", "shield"][clampi(x, 0, 2)]
-				play(item_sfx, 0.5 * v * (1.2 if a == 0 else 1.0), 0.05, pan)
+				var clips := _item_clips()
+				if x >= 0 and x < clips.size():
+					var pair: Array = clips[x]
+					play(_or(pair[0], pair[1]), 0.5 * v * (1.2 if a == 0 else 1.0), 0.05, pan)
+			Defs.Cue.MISS:
+				play("miss", 0.4 * v * (1.2 if a == 0 or x == 0 else 1.0), 0.08, pan)
+			Defs.Cue.CRIT:
+				play("crit", 0.5 * v * (1.2 if a == 0 or x == 0 else 1.0), 0.06, pan)
+			Defs.Cue.BASH:
+				play(_or("stun_bash", "boulder@1.3"), 0.5 * v * (1.2 if a == 0 or x == 0 else 1.0), 0.06, pan)
+			Defs.Cue.DELIVERED:
+				if a == 0:
+					play("buy", 0.4, 0.2)
 			Defs.Cue.SHRINE_RISE:
 				# public news, heard wherever the camera is
 				play("quake", 0.3, 1.0)
@@ -402,32 +436,32 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 					1:
 						play("heal@1.2", 0.22 * v, 0.3, pan)
 					2:
-						play(_or("boss_shockwave"), 0.65 * v, 0.5, pan)
+						play(_jungle_or("boss_shockwave"), 0.65 * v, 0.5, pan)
 					3:
 						play("quake@1.4", 0.4 * v, 0.3, pan)
 			Defs.Cue.BOSS_SLAIN:
 				# public news: heard wherever the camera is
-				play(_or("boss_death"), 0.7 * maxf(v, 0.45), 1.0, pan)
+				play(_jungle_or("boss_death"), 0.7 * maxf(v, 0.45), 1.0, pan)
 				announce("vo_tharvok_slain")
 			Defs.Cue.PICKUP:
 				if x == Defs.DROP_EMBER:
-					play(_or("ember_pickup"), 0.5 * v, 0.5, pan)
+					play(_jungle_or("ember_pickup"), 0.5 * v, 0.5, pan)
 					if team_of.call(a) == my_team:
 						announce("vo_ember_taken")
 				else:
 					play("heal@1.3", 0.4 * v, 0.5, pan)
 			Defs.Cue.EMBER_SAVE:
-				play(_or("ember_burn"), 0.6 * maxf(v, 0.35), 0.5, pan)
+				play(_jungle_or("ember_burn"), 0.6 * maxf(v, 0.35), 0.5, pan)
 				announce("vo_ember_burns")
 			Defs.Cue.EMBER_REVIVE:
-				play(_or("ember_revive"), 0.6 * maxf(v, 0.35), 0.5, pan)
+				play(_jungle_or("ember_revive"), 0.6 * maxf(v, 0.35), 0.5, pan)
 			Defs.Cue.EMBER_FADE:
 				if a == 0:
 					play("hex@0.8", 0.4, 0.5)
 			Defs.Cue.PEARL_USE:
-				play(_or("pearl_drink"), 0.5 * v * (1.2 if a == 0 else 1.0), 0.3, pan)
+				play(_jungle_or("pearl_drink"), 0.5 * v * (1.2 if a == 0 else 1.0), 0.3, pan)
 			Defs.Cue.PEARL_BREAK:
-				play(_or("pearl_break"), 0.5 * v * (1.2 if a == 0 else 1.0), 0.3, pan)
+				play(_jungle_or("pearl_break"), 0.5 * v * (1.2 if a == 0 else 1.0), 0.3, pan)
 			Defs.Cue.VICTORY:
 				set_scene("silent")
 				_voice.clear()
