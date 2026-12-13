@@ -28,6 +28,8 @@ pub const N: usize = (SIZE / CELL) as usize;
 /// stays open whatever grows beside it.
 const LANE_OPEN: f32 = 96.;
 const TRAIL_OPEN: f32 = 42.;
+/// Width kept free of trees along the camp footpaths (half), and round the clearings.
+const CAMP_OPEN: f32 = 40.;
 const BASE_OPEN: f32 = 300.;
 /// The map rim (a cliff band) is closed this far in from each edge.
 const RIM_CLOSED: f32 = 64.;
@@ -102,7 +104,9 @@ impl Grid {
                 let kept = layout::lane_dist(p) < LANE_OPEN
                     || layout::trail_dist(p) < TRAIL_OPEN
                     || BASES.iter().any(|b| b.distance(p) < BASE_OPEN);
-                if kept {
+                // camp footpaths and clearings lose their trees but keep their
+                // cliffs (they don't carve the plateaus the way trails do)
+                if kept || layout::camp_dist(p) < CAMP_OPEN {
                     trees[k] = false;
                 }
                 open[k] = edge >= RIM_CLOSED && (kept || !(cliff || trees[k] || rocks[k]));
