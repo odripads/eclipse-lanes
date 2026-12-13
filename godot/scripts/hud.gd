@@ -21,6 +21,7 @@ var rects := {}
 ## Blocking overlays drawn this frame over other panels (death recap, scoreboard), in
 ## draw order: [name, rect]. A click inside one goes to it and nothing underneath.
 var _blockers: Array = []
+var _tooltip: Tooltip
 var _toast := ""
 var _toast_t := 0.0
 var _banners: Array = []      # [title, subtitle, team, age]
@@ -447,6 +448,7 @@ func _draw_hud() -> void:
 	_vp = root.get_viewport_rect().size
 	rects.clear()
 	_blockers.clear()
+	_tooltip = null
 	var st: Dictionary = battle.stats
 	_danger(st)
 	var t := Perf.start()
@@ -471,6 +473,9 @@ func _draw_hud() -> void:
 	if _shop:
 		_shop_panel(st)
 	_economy(st)
+	# Keep a hovered slot's description above toasts, status chips and the shop.
+	if _tooltip != null:
+		_tooltip.draw(root)
 	if float(st["hp"]) <= 0.0 and _end == 0:
 		_death_recap(st)
 	_banner()
@@ -1086,28 +1091,88 @@ func _abilities(st: Dictionary, x: float, y: float) -> void:
 		Ui.panel(root, pr, Defs.INK, Color(Defs.GOLD, 0.6), 4, 1)
 		Ui.mid(root, s, pr.get_center().x, pr.end.y - 9, 16, Defs.GOLD)
 	if hover >= 0:
-		var spell: Array = battle.spells[hover]
-		var tip := ability_tip(battle.bridge.ability_numbers(hover))
-		var rows: Array = tip["rows"]
-		var tr := Rect2(x - 150, 0, 690, 124 + rows.size() * 24)
-		tr.position.y = y - 38 - tr.size.y
-		Ui.panel(root, tr, Defs.INK, Defs.GOLD)
-		Ui.text(root, String(spell[0]), tr.position + Vector2(20, 36), 24, Defs.GOLD, Ui.display())
-		Ui.right(root, tip["head"], tr.end.x - 20, tr.position.y + 34, 16, Defs.SOFT)
-		Ui.text(root, String(spell[1]), tr.position + Vector2(20, 72), 19, Defs.LIGHT)
-		for k in rows.size():
-			var ry := tr.position.y + 102 + k * 24
-			var row: Array = rows[k]
-			Ui.text(root, row[0], Vector2(tr.position.x + 20, ry), 15, Defs.SOFT)
-			Ui.text(root, row[1], Vector2(tr.position.x + 210, ry), 16, Defs.LIGHT, Ui.bold())
-			if row[2] != "":
-				Ui.text(root, "→ " + row[2], Vector2(tr.position.x + 300, ry), 16, BUFFED)
-			if row[3] != "":
-				Ui.text(root, row[3], Vector2(tr.position.x + 430, ry), 14, Color(Defs.GOLD, 0.85))
-		var key_hint := "Hold %s to aim, release to cast    •    Right-click cancels" % SLOT_NAMES[hover]
-		if battle.aim_kind(hover) == "self":
-			key_hint = "Press %s to cast" % SLOT_NAMES[hover]
-		Ui.text(root, key_hint, Vector2(tr.position.x + 20, tr.end.y - 12), 14, Color(Defs.SOFT, 0.8))
+		_tooltip = spell_tooltip(battle.bridge.ability_numbers(hover), hover, _vp)
+
+## One layout for drawing and for the font/overlap probe. Runs use the same baseline
+## coordinates as Ui.text. The content determines both dimensions of the frame.
+class Tooltip:
+	const PAD := Vector2(18, 14)
+	var panel := Rect2()
+	var runs: Array[Dictionary] = []
+	var y := 0.0
+
+	func put(s: String, size: int, color: Color, font: Font, x := 0.0) -> void:
+		var pos := PAD + Vector2(x, y + font.get_ascent(size))
+		runs.append({"text": s, "pos": pos, "size": size, "color": color, "font": font})
+		panel.size.x = maxf(panel.size.x, pos.x + Ui.width_of(s, size, font) + PAD.x)
+		panel.size.y = maxf(panel.size.y, pos.y + font.get_descent(size) + PAD.y)
+
+	func line(s: String, size: int, color: Color, font: Font = null) -> void:
+		if font == null:
+			font = Ui.body()
+		put(s, size, color, font)
+		y += font.get_height(size) + 3.0
+
+	func wrap(s: String, size: int, width: float) -> void:
+		var part := ""
+		for word in s.split(" ", false):
+			var candidate := word if part.is_empty() else part + " " + word
+			if not part.is_empty() and Ui.width_of(candidate, size) > width:
+				line(part, size, Defs.LIGHT)
+				part = word
+			else:
+				part = candidate
+		if not part.is_empty():
+			line(part, size, Defs.LIGHT)
+
+	func place(bottom_center: Vector2, vp: Vector2) -> void:
+		var origin := bottom_center - panel.size * Vector2(0.5, 1)
+		var margin := Vector2(14, 14)
+		panel.position = origin.round().clamp(margin, vp - panel.size - margin)
+
+	func draw(canvas: CanvasItem) -> void:
+		Ui.panel(canvas, panel, Defs.INK, Defs.GOLD)
+		for run in runs:
+			Ui.text(canvas, run.text, panel.position + run.pos, run.size, run.color, run.font)
+
+static func spell_tooltip(n: Dictionary, slot: int, vp: Vector2) -> Tooltip:
+	var tip := ability_tip(n)
+	var layout := Tooltip.new()
+	layout.line(n.name, 24, Defs.GOLD, Ui.display())
+	layout.line(tip.head, 16, Defs.SOFT)
+	layout.y += 5
+	layout.wrap(n.desc, 19, minf(650, vp.x - 64))
+	layout.y += 6
+	for row in tip.rows:
+		layout.put(row[0], 15, Defs.SOFT, Ui.body())
+		layout.put(row[1], 16, Defs.LIGHT, Ui.bold(), 190)
+		if row[2] != "":
+			layout.put("→ " + row[2], 16, BUFFED, Ui.body(), 280)
+		if row[3] != "":
+			layout.put(row[3], 14, Color(Defs.GOLD, 0.85), Ui.body(), 410)
+		layout.y += Ui.bold().get_height(16) + 3
+	layout.y += 5
+	var hint := "Hold %s to aim, release to cast    •    Right-click cancels" % SLOT_NAMES[slot]
+	if n.aim == "self":
+		hint = "Press %s to cast" % SLOT_NAMES[slot]
+	layout.line(hint, 14, Defs.SOFT)
+	layout.place(console_rect(vp).position + Vector2(720, -48), vp)
+	return layout
+
+static func item_tooltip(it: Array, k: int, can_sell: bool, vp: Vector2) -> Tooltip:
+	var layout := Tooltip.new()
+	layout.line(it[0], 20, Defs.GOLD, Ui.display())
+	var body := String(it[1])
+	var cooldown := body.rfind(" (") if body.ends_with(" cooldown)") else -1
+	layout.wrap(body.left(cooldown) if cooldown >= 0 else body, 16, minf(400, vp.x - 64))
+	if cooldown >= 0:
+		layout.line(body.substr(cooldown + 2).trim_suffix(")"), 16, Defs.SOFT)
+	if can_sell:
+		layout.y += 4
+		layout.line("Right-click to sell for %d g" % SimBridge.sell_value(k), 14, Defs.SOFT)
+	var console := console_rect(vp)
+	layout.place(Vector2(console.end.x - 120, console.position.y - 90), vp)
+	return layout
 
 ## Item counts (one per shop() entry) as the inventory's slots: one shop index per item held.
 static func inventory_slots(counts: PackedInt32Array) -> Array:
@@ -1148,13 +1213,7 @@ func _items(st: Dictionary, x: float, y: float) -> void:
 	Ui.right(root, "Close  B" if _shop else "Shop  B", g.end.x - 12, g.position.y + 27, 16, Defs.LIGHT)
 	_favor_chip(st, Rect2(g.position.x, g.position.y - 40, g.size.x, 32))
 	if hover >= 0:
-		var it: Array = battle.shop_items[hover]
-		var tr := Rect2(x - 130, y - 140, 340, 76)
-		Ui.panel(root, tr, Defs.INK, Defs.GOLD)
-		Ui.text(root, String(it[0]), tr.position + Vector2(16, 30), 20, Defs.GOLD, Ui.display())
-		Ui.text(root, String(it[1]), tr.position + Vector2(16, 58), 16, Defs.LIGHT)
-		if battle.bridge.can_shop():
-			Ui.right(root, "Right-click: sell %d g" % SimBridge.sell_value(hover), tr.end.x - 16, tr.position.y + 30, 14, Defs.SOFT)
+		_tooltip = item_tooltip(battle.shop_items[hover], hover, battle.bridge.can_shop(), _vp)
 
 ## An active item in the inventory: its key (Z, X, C) and its cooldown sweep.
 func _active_overlay(st: Dictionary, r: Rect2, k: int) -> void:

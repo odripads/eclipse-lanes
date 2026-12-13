@@ -78,6 +78,7 @@ func _run() -> void:
 	_deny_picks()
 	_core_rule()
 	_numbers()
+	_tooltips()
 	await _audio()
 	await _overlay_priority()
 	_freeze()
@@ -1257,6 +1258,54 @@ func _core_rule() -> void:
 		b.queue_free()
 
 # ------------------------------------------------------------------ round 3: tooltip numbers
+
+## Measure every string again from the drawn baseline, including the four cells
+## of each stat row. Check containment and pairwise intersections independently.
+func _tooltip_bounds(tip: Hud.Tooltip, vp: Vector2, label: String, bad: PackedStringArray) -> void:
+	if tip.runs.is_empty() or not Rect2(Vector2.ZERO, vp).encloses(tip.panel) or tip.panel.intersects(Hud.console_rect(vp)):
+		bad.append("%s panel %s" % [label, tip.panel])
+	var boxes: Array[Rect2] = []
+	for run in tip.runs:
+		var font: Font = run.font
+		var size: int = run.size
+		var extent := font.get_string_size(run.text, HORIZONTAL_ALIGNMENT_LEFT, -1, size)
+		var box := Rect2(tip.panel.position + run.pos - Vector2(0, font.get_ascent(size)), extent)
+		if not tip.panel.grow(-8).encloses(box):
+			bad.append("%s overflow '%s' %s in %s" % [label, run.text, box, tip.panel])
+		for j in boxes.size():
+			if boxes[j].intersects(box):
+				bad.append("%s collision '%s' / '%s'" % [label, tip.runs[j].text, run.text])
+		boxes.append(box)
+
+func _tooltips() -> void:
+	var bad := PackedStringArray()
+	var shop := SimBridge.shop()
+	var checked := 0
+	var vp := Vector2(1920, 1080) # minimum canvas, other aspect ratios expand it
+	for cdr in [0, 40]:
+		for k in shop.size():
+			for sell in [false, true]:
+				_tooltip_bounds(Hud.item_tooltip(shop[k], k, sell, vp), vp, shop[k][0], bad)
+		for h in 10:
+			var g := SimBridge.new()
+			g.new_match(h, false, 7)
+			if cdr > 0:
+				g.test_gold(5000)
+				g.buy(8)
+				g.buy(8)
+			if roundi(float(g.hero_state(0)["cdr"]) * 100) != cdr:
+				bad.append("missing %d%% cooldown reduction" % cdr)
+			for slot in 4:
+				for rank in range(0, SimBridge.max_rank(slot) + 1):
+					if rank > 0:
+						g.test_ready(slot, rank)
+					var n := g.ability_numbers(slot)
+					_tooltip_bounds(Hud.spell_tooltip(n, slot, vp), vp, "%s rank %d %d%%" % [n.name, n.rank, cdr], bad)
+				checked += 1
+	var real_fonts := Ui.body() != ThemeDB.fallback_font and (Ui.display() as FontVariation).base_font != ThemeDB.fallback_font
+	_check("tooltips", real_fonts and shop.size() == 15 and checked == 80 and bad.is_empty(),
+		"%d items (sale on/off), %d spells (all ranks) at 0%% and 40%% CDR, game fonts %s, %d layout errors %s" % [
+			shop.size(), checked / 2, real_fonts, bad.size(), "; ".join(bad.slice(0, 5))])
 
 func _numbers() -> void:
 	var dt := 1.0 / 30.0
