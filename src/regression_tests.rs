@@ -337,3 +337,36 @@ fn buying_each_item_deducts_exactly_its_current_price() {
     assert_eq!(g.units[0].gold, 10_000 - cost);
     assert_eq!((g.units[0].items[0], g.units[0].items[6]), (0, 1));
 }
+
+#[test]
+fn dead_slots_are_reused_only_by_the_same_unit_kind() {
+    let mut g = Game::with_seed(0, 5);
+    let boss = g.boss_unit().unwrap();
+    let courier = g.inner.couriers[0].unit;
+    g.damage(0, boss, 1e7, false);
+    g.damage(5, courier, 1e7, false);
+
+    let neutral = g.push(NEUTRAL, Kind::Neutral(IMP), CAMPS[0].0);
+    assert_ne!(neutral, boss);
+    assert_ne!(neutral, courier);
+    assert_eq!(g.push(NEUTRAL, Kind::Boss, BOSS_PIT), boss);
+    assert_eq!(g.push(0, Kind::Courier, courier_home(0)), courier);
+}
+
+#[test]
+fn dust_reveals_invisibility_to_neutrals_without_leaking_fog() {
+    let mut g = Game::with_seed(0, 5);
+    g.inner.ex[0].invis = 10.;
+    assert!(g.hidden(0, NEUTRAL));
+    g.inner.ex[0].dusted = 10.;
+    assert!(!g.hidden(0, NEUTRAL));
+
+    g.inner.ex[5].invis = 10.;
+    g.inner.ex[5].dusted = 10.;
+    g.units[5].pos = BOSS_PIT;
+    g.update_sight();
+    assert!(g.hidden(5, 0));
+    g.units[5].pos = g.units[0].pos;
+    g.update_sight();
+    assert!(!g.hidden(5, 0));
+}
