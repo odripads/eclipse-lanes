@@ -5,7 +5,7 @@ pub const LIGHT: Color = color_u8!(248, 242, 218, 255);
 pub const SOFT: Color = color_u8!(162, 188, 195, 255);
 pub const TEAM: [Color; 2] = [color_u8!(76, 231, 196, 255), color_u8!(255, 101, 99, 255)];
 /// Accent colour per hero (`HEROES` order).
-pub const ACC: [Color; 10] = [
+pub const ACC: [Color; 14] = [
     color_u8!(199, 158, 255, 255), // Veyra: violet
     GOLD,                          // Mordren: gold
     color_u8!(103, 218, 248, 255), // Aethra: cyan
@@ -16,9 +16,13 @@ pub const ACC: [Color; 10] = [
     color_u8!(232, 64, 60, 255),   // Grimjaw: blood
     color_u8!(96, 222, 190, 255),  // Morwen: spectral teal
     color_u8!(205, 212, 224, 255), // Brannoc: steel
+    color_u8!(120, 150, 255, 255), // Kessa: storm blue
+    color_u8!(255, 176, 72, 255),  // Haldor: ember
+    color_u8!(255, 156, 204, 255), // Yselle: rose glass
+    color_u8!(250, 226, 120, 255), // Wenna: bell gold
 ];
 /// One-line pitch per hero for the select screen.
-pub const PITCH: [&str; 10] = [
+pub const PITCH: [&str; 14] = [
     "Kite foes from a distance",
     "Lead the charge",
     "Control the battlefield",
@@ -29,6 +33,10 @@ pub const PITCH: [&str; 10] = [
     "Grow deadlier as the fight drags on",
     "Drain, silence and haunt",
     "Shell them from across the map",
+    "Drop from the sky onto a lone foe",
+    "Whet the glaive and carry the late game",
+    "Wall off the field and cage the fight",
+    "Shield, lift and save your allies",
 ];
 const PICK_KEYS: [KeyCode; 10] = [
     KeyCode::Key1,
@@ -364,13 +372,16 @@ impl Ui {
             21.,
             LIGHT,
         );
+        let shift = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
         for i in 0..HEROES.len() {
-            let x = 232. + 244. * (i % 5) as f32;
-            let top = 314. + 176. * (i / 5) as f32;
-            let r = Rect::new(x - 116., top, 232., 166.);
+            // two rows of seven cards
+            let x = 138. + 194. * (i % 7) as f32;
+            let top = 314. + 176. * (i / 7) as f32;
+            let r = Rect::new(x - 93., top, 186., 166.);
             let hover = r.contains(m);
-            if (hover && is_mouse_button_pressed(MouseButton::Left)) || is_key_pressed(PICK_KEYS[i])
-            {
+            // 1-9 and 0 pick the first ten heroes, Shift + 1-4 the rest
+            let key = is_key_pressed(PICK_KEYS[i % 10]) && shift == (i >= 10);
+            if (hover && is_mouse_button_pressed(MouseButton::Left)) || key {
                 *h = i;
             }
             let a = ACC[i];
@@ -399,7 +410,7 @@ impl Ui {
             }
             portrait(i, c, 0.98);
             self.mid(
-                &format!("{}", (i + 1) % 10),
+                &if i < 10 { format!("{}", (i + 1) % 10) } else { format!("↑{}", i - 9) },
                 r.x + 16.,
                 top + 24.,
                 15.,

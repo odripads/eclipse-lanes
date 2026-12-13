@@ -108,7 +108,7 @@ impl Scene {
 }
 
 /// Spell sound per hero (docs/heroes.md order) and slot Q W E R.
-const SPELL_SFX: [[&str; 4]; 10] = [
+const SPELL_SFX: [[&str; 4]; 14] = [
     ["bow_shot", "dash", "dash", "arrow_rain"],
     ["sword_hit_b", "shield", "dash", "quake"],
     ["frost", "heal", "blink", "meteor"],
@@ -119,10 +119,14 @@ const SPELL_SFX: [[&str; 4]; 10] = [
     ["whirlwind", "roar", "quake", "roar"],
     ["magic_cast", "hex", "frost", "wraiths"],
     ["cannon_shot", "grenade", "dash", "artillery"],
+    ["bow_shot", "dash", "roar", "quake"],
+    ["whirlwind", "dash", "sword_hit_a", "roar"],
+    ["frost", "shield", "magic_cast", "frost"],
+    ["magic_cast", "shield", "heal", "heal"],
 ];
 
 /// Basic-attack launch sound for ranged heroes (None = melee, sound plays on impact).
-const LAUNCH_SFX: [Option<&str>; 10] = [
+const LAUNCH_SFX: [Option<&str>; 14] = [
     Some("bow_shot"),
     None,
     Some("magic_cast"),
@@ -133,10 +137,14 @@ const LAUNCH_SFX: [Option<&str>; 10] = [
     None,
     Some("magic_cast"),
     Some("cannon_shot"),
+    None,
+    None,
+    Some("magic_cast"),
+    Some("magic_cast"),
 ];
 
 /// Impact sound per hero basic attack.
-const IMPACT_SFX: [&str; 10] = [
+const IMPACT_SFX: [&str; 14] = [
     "arrow_hit",
     "sword_hit_a",
     "magic_hit",
@@ -145,6 +153,10 @@ const IMPACT_SFX: [&str; 10] = [
     "magic_hit",
     "arrow_hit",
     "sword_hit_a",
+    "magic_hit",
+    "magic_hit",
+    "claw_hit_a",
+    "sword_hit_b",
     "magic_hit",
     "magic_hit",
 ];
@@ -339,7 +351,7 @@ impl Audio {
             (1. - (d - 650.) / 1100.).clamp(0., 1.)
         };
         let hero = |i: usize| match g.units.get(i).map(|u| u.kind) {
-            Some(Kind::Hero(h)) => Some(h % 10),
+            Some(Kind::Hero(h)) => Some(h % SPELL_SFX.len()),
             _ => None,
         };
         let kind = |i: usize| g.units.get(i).map(|u| u.kind);

@@ -143,7 +143,7 @@ mod selfplay {
 
     /// `ECLIPSE_REPORT_SEED=n` plays `Game::with_seed(hero, n + hero * 7919)`;
     /// unset it plays `Game::new(hero)` (the client's old fixed default).
-    /// `ECLIPSE_REPORT_N` sets how many matches (default 10, hero = k % 10).
+    /// `ECLIPSE_REPORT_N` sets how many matches (default 10, hero = k % HEROES.len()).
     #[test]
     #[ignore]
     fn default_matches_report() {
@@ -162,7 +162,7 @@ mod selfplay {
                         (t..n)
                             .step_by(threads)
                             .map(|k| {
-                                let hero = k % 10;
+                                let hero = k % HEROES.len();
                                 let (g, seed) = match base {
                                     Some(b) => {
                                         let seed = b + k as u64 * 7919;
