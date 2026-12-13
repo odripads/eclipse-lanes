@@ -325,6 +325,9 @@ static func _v(st: SurfaceTool, p: Vector3, n: Vector3, c: Color) -> void:
 	st.add_vertex(p)
 
 ## A lumpy canopy puff. Normals bend toward `center` for soft, blobby painted shading.
+## Faces share their corners (the normal and colour at a corner depend on its position
+## only): COLOR.a = 0 marks them, and the foliage shader adds back a quarter of each face's
+## own normal for the faceted painted look, so a puff costs a third of the vertices.
 static func _puff(st: SurfaceTool, ico: Array, at: Vector3, r: Vector3, center: Vector3, top: float, bottom: float,
 		dark: Color, mid: Color, light: Color, seed: int) -> void:
 	var verts: Array = ico[0]
@@ -338,14 +341,13 @@ static func _puff(st: SurfaceTool, ico: Array, at: Vector3, r: Vector3, center: 
 		var a: Vector3 = pts[tri[0]]
 		var b: Vector3 = pts[tri[1]]
 		var c: Vector3 = pts[tri[2]]
-		var fn := (b - a).cross(c - a).normalized()
 		for p: Vector3 in [a, c, b]:
 			var sph := (p - center).normalized()
-			var n := (sph * 0.75 + fn * 0.25).normalized()
 			var hgt := clampf((p.y - bottom) / maxf(top - bottom, 0.01), 0.0, 1.0)
 			var lit := clampf(0.55 * hgt + 0.45 * (sph.y * 0.5 + 0.5), 0.0, 1.0)
 			var col := dark.lerp(mid, smoothstep(0.0, 0.55, lit)).lerp(light, smoothstep(0.55, 1.0, lit))
-			_v(st, p, n, col)
+			col.a = 0.0
+			_v(st, p, sph, col)
 
 static func broadleaf(seed: int) -> ArrayMesh:
 	var st := SurfaceTool.new()

@@ -37,6 +37,13 @@ void vertex() {
 }
 
 void fragment() {
+	// Canopy puffs share their corners (smooth NORMAL, COLOR.a = 0): the faceted painted
+	// look adds a quarter of each face's own normal, from screen-space derivatives.
+	vec3 face = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)));
+	if (dot(face, VERTEX) > 0.0) {
+		face = -face;
+	}
+	NORMAL = normalize(mix(NORMAL, normalize(normalize(NORMAL) * 0.75 + face * 0.25), 1.0 - COLOR.a));
 	float canopy = step(canopy_from, lpos.y);
 #ifdef CANOPY_FADE
 	if (canopy > 0.5 && fade > 0.0) {
