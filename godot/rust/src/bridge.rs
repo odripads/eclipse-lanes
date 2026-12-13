@@ -22,6 +22,8 @@ pub const MISSILE_STRIDE: usize = 10;
 pub const ZONE_STRIDE: usize = 12;
 /// Floats per damage-over-time in `dots()`.
 pub const DOT_STRIDE: usize = 4;
+/// Floats per hero in `counterplay()`.
+pub const COUNTER_STRIDE: usize = 6;
 /// One simulation tick.
 pub const TICK: f32 = 1. / 30.;
 
@@ -173,7 +175,7 @@ impl SimBridge {
                     slot = sl as f32;
                     src = s as f32;
                 } else if e.kind == 4 {
-                    // Delayed ability landing (Starfall): not tied to a cast this tick.
+                    // Delayed ability landing (Cinder Comet): not tied to a cast this tick.
                     slot = 3.;
                     hero = -2.;
                 }
@@ -356,6 +358,8 @@ impl SimBridge {
     const ZONE_STRIDE: i32 = ZONE_STRIDE as i32;
     #[constant]
     const DOT_STRIDE: i32 = DOT_STRIDE as i32;
+    #[constant]
+    const COUNTER_STRIDE: i32 = COUNTER_STRIDE as i32;
 
     /// Start a match. `seed` < 0 deals a fresh seed from the clock, so the bots'
     /// lineup and the match differ every time; a seed >= 0 replays exactly.
@@ -628,7 +632,7 @@ impl SimBridge {
     }
 
     /// Effects created since the last call, with the caster's hero index and slot when
-    /// known (hero -2 marks a delayed landing such as Starfall).
+    /// known (hero -2 marks a delayed landing such as Cinder Comet).
     #[func]
     fn take_spawned(&mut self) -> PackedFloat32Array {
         PackedFloat32Array::from(std::mem::take(&mut self.spawned))
@@ -724,6 +728,49 @@ impl SimBridge {
         self.harvest(Some(first));
         ok
     }
+    /// Where the player's Wayglass Shard aimed at sim point (x, y) would land now: the
+    /// same `sim::landing` the item uses (open ground nearest the aim, never past
+    /// `WAYGLASS_RANGE` from the hero).
+    #[func]
+    fn item_landing(&self, x: f32, y: f32) -> Vector2 {
+        let g = self.game();
+        let q = sim::landing(g.units[0].pos, Self::pt(x, y), sim::WAYGLASS_RANGE);
+        Vector2::new(q.x, q.y)
+    }
+    /// Counterplay per hero (rows 0-9, `COUNTER_STRIDE` floats each), as Dawn may know
+    /// it (`Game::counterplay`): Stoneweight pin count in seconds (of `pin_time()`), bind
+    /// seconds left, the binder's steps left, the binder's unit index while Dawn sees her
+    /// (else -1), the bound hero's distance from her (0 when unseen), and 1 when the row
+    /// holds anything (0 for a hero Dawn can't see: nothing about it is told).
+    #[func]
+    fn counterplay(&self) -> PackedFloat32Array {
+        let g = self.game();
+        let mut out = Vec::with_capacity(10 * COUNTER_STRIDE);
+        for i in 0..10 {
+            match g.counterplay(i, 0) {
+                Some(c) => out.extend_from_slice(&[
+                    c.pin,
+                    c.bind,
+                    c.steps as f32,
+                    c.binder.map_or(-1., |s| s as f32),
+                    c.reach,
+                    1.,
+                ]),
+                None => out.extend_from_slice(&[0., 0., 0., -1., 0., 0.]),
+            }
+        }
+        PackedFloat32Array::from(out)
+    }
+    /// Stoneweight: seconds in the heavy ground before it pins.
+    #[func]
+    fn pin_time() -> f32 {
+        sim::PIN_TIME
+    }
+    /// Nightbound: the leash past which Sable steps behind the bound hero.
+    #[func]
+    fn bind_leash() -> f32 {
+        sim::BIND_LEASH
+    }
     /// `shop()` index of active item `slot` (Z, X, C order).
     #[func]
     fn active_items() -> PackedInt32Array {
@@ -733,7 +780,9 @@ impl SimBridge {
     /// stands or rises next (`x`, `y`, `spot`), seconds to the next rising (`next`,
     /// 0 while it stands), its ring (`radius`), Dawn's claim so far and the time a
     /// claim takes (`claim`, `claim_time`), the enemy's claim only while Dawn sees
-    /// the ring (`enemy_claim`, else -1), and each team's Favor seconds (`favor`).
+    /// the ring (`enemy_claim`, else -1), whether both sides visibly stand in the ring
+    /// now (`contested`), each team's Favor seconds (`favor`), and the Favor's reward:
+    /// `favor_time` seconds of +`favor_damage` spell damage and +`favor_speed` speed.
     #[func]
     fn shrine(&self) -> VarDictionary {
         let g = self.game();
@@ -760,8 +809,21 @@ impl SimBridge {
             -1.
         };
         d.set("enemy_claim", enemy_claim);
+        // both sides stand in the ring now (the claim freezes), as far as Dawn can see:
+        // an enemy hidden by fog or invisibility doesn't count
+        let inside = |t: usize| {
+            (0..10).any(|j| {
+                g.units[j].team == t
+                    && g.units[j].hp > 0.
+                    && g.units[j].pos.distance(p) <= sim::SHRINE_RADIUS
+                    && !g.hidden(j, 0)
+            })
+        };
+        d.set("contested", sh.active && inside(0) && inside(1));
         d.set("favor", &PackedFloat32Array::from(&sh.favor));
         d.set("favor_time", sim::FAVOR_TIME);
+        d.set("favor_damage", sim::FAVOR_DAMAGE);
+        d.set("favor_speed", sim::FAVOR_SPEED);
         d
     }
     /// The jungle as Dawn may know it: `camps` (x, y, kind, side, likely up for Dawn,
@@ -1119,7 +1181,9 @@ impl SimBridge {
             Kind::Boss => {
                 d.set("name", sim::BOSS_NAME);
                 d.set("armor", g.boss_armor());
-                d.set("bounty", (sim::BOSS_BOUNTY.0 * 5 + sim::BOSS_BOUNTY.1) as i64);
+                // gold to every hero of the killing team; the last hit earns `bounty_last` more
+                d.set("bounty", sim::BOSS_BOUNTY.0 as i64);
+                d.set("bounty_last", sim::BOSS_BOUNTY.1 as i64);
                 d.set("skill", "Bashes, sends shockwaves; drops the Tide Ember");
             }
             _ => {}
@@ -1240,8 +1304,38 @@ impl SimBridge {
         }
         a
     }
+    /// The process's voluntary and involuntary context switches so far (getrusage), or
+    /// [-1, -1] where unsupported. The hitch recorder logs their change over a slow frame:
+    /// a hint at scheduling, never proof (they count every thread of the process).
+    #[func]
+    fn context_switches() -> PackedInt64Array {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            // struct rusage: two timevals, then 14 longs ending in nvcsw, nivcsw
+            #[repr(C)]
+            struct Rusage {
+                times: [i64; 4],
+                longs: [i64; 14],
+            }
+            extern "C" {
+                fn getrusage(who: i32, usage: *mut Rusage) -> i32;
+            }
+            let mut r = Rusage {
+                times: [0; 4],
+                longs: [0; 14],
+            };
+            // SAFETY: getrusage(RUSAGE_SELF) only writes the struct we pass, whose layout
+            // matches the 64-bit macOS and Linux struct rusage.
+            if unsafe { getrusage(0, &mut r) } == 0 {
+                return PackedInt64Array::from(&[r.longs[12], r.longs[13]]);
+            }
+        }
+        PackedInt64Array::from(&[-1, -1])
+    }
+
     /// CPU time the calling thread has used, in microseconds (-1 where unsupported). The
-    /// hitch recorder compares it with wall time to tell script work from OS preemption.
+    /// hitch recorder compares it with wall time: a slow frame the main thread mostly
+    /// spent off its CPU was waiting or descheduled (which, it can't tell).
     #[func]
     fn thread_cpu_usec() -> i64 {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -1303,7 +1397,7 @@ impl SimBridge {
     /// its tests): "aim" ("line", "cone", "point", "dash", "unit" or "self"), "range" (cast
     /// range, or a line's or cone's length), "reach" (dash distance per rank), "radius"
     /// (area where it lands, or round the caster; a line's half width), and "stats", one
-    /// [label, measure, per-rank values, AP ratio, ATK ratio] per tooltip line, measure
+    /// [label, measure, per-rank values, AP ratio, ATK ratio, favored] per tooltip line, measure
     /// "flat", "s", "%" or "dist".
     #[func]
     fn ability(h: i64, slot: i64) -> VarDictionary {
@@ -1327,6 +1421,7 @@ impl SimBridge {
             row.push(&PackedFloat32Array::from(&s.base).to_variant());
             row.push(&s.ap.to_variant());
             row.push(&s.atk.to_variant());
+            row.push(&s.probe.favored().to_variant());
             stats.push(&row.to_variant());
         }
         d.set("stats", &stats);
@@ -1338,8 +1433,10 @@ impl SimBridge {
     /// "rank", "max_rank", "mana", "cooldown" (with cooldown reduction, what a cast now
     /// puts on the slot), "cooldown_base", "cdr", "ap", "atk" (attack damage now), "aim",
     /// "range" and "range_next" (cast range, a line's length, or a dash's reach at this
-    /// rank and the next; -1 when there is no next rank), "radius", and "stats": one
-    /// [label, measure, now, next, AP ratio, ATK ratio] per line, "now" at the learned
+    /// rank and the next; -1 when there is no next rank), "radius", "favor" (seconds of
+    /// the Gloamwell's Favor the player's team has left) and "favor_damage" (the share it
+    /// adds), and "stats": one [label, measure, now, next, AP ratio, ATK ratio, favored]
+    /// per line (favored: the Favor raises this damage), "now" at the learned
     /// rank (-1 before it is learned), "next" at the next rank (-1 at the top) with the
     /// hero's ability power and attack damage now.
     #[func]
@@ -1395,9 +1492,15 @@ impl SimBridge {
             row.push(&next.to_variant());
             row.push(&s.ap.to_variant());
             row.push(&s.atk.to_variant());
+            row.push(&s.probe.favored().to_variant());
             stats.push(&row.to_variant());
         }
         d.set("stats", &stats);
+        // the Gloamwell's Favor: seconds the player's team still holds it, and the share
+        // it adds to the damage rows marked favored (row[6]); the rows themselves show
+        // the base numbers
+        d.set("favor", g.inner.shrine.favor[g.units[0].team]);
+        d.set("favor_damage", sim::FAVOR_DAMAGE);
         d
     }
 
@@ -1432,9 +1535,10 @@ impl SimBridge {
                 dest = from + dir * a.range;
             }
             Aim::Dash => {
-                // Game::fire: as far as the dash reaches toward the cursor, onto open ground
+                // Game::fire: as far as the dash reaches toward the cursor, onto the
+                // open ground nearest that within reach (the very function the cast uses)
                 ring = a.reach[rank - 1];
-                dest = nav::grid().nearest_open(on_map(from + (p - from).clamp_length_max(ring)));
+                dest = sim::landing(from, p, ring);
             }
             Aim::Point => {
                 // Game::in_cast_range: beyond range - 8 the hero walks, then casts at `p`
@@ -1510,6 +1614,25 @@ impl SimBridge {
         u.mana = u.max_mana;
     }
 
+    /// Probe set-up (never used in play): hero unit `i` casts ability `slot` at (x, y)
+    /// now (learned at rank 1 at least, off cooldown, with the mana), as a bot would.
+    #[func]
+    fn test_cast(&mut self, i: i64, slot: i64, x: f32, y: f32) -> bool {
+        let g = self.game_mut();
+        let i = (i.max(0) as usize).min(9);
+        let slot = slot.clamp(0, 3) as usize;
+        let e = &mut g.inner.ex[i];
+        e.ranks[slot] = e.ranks[slot].max(1);
+        let u = &mut g.units[i];
+        u.cd[slot] = 0.;
+        u.max_mana = u.max_mana.max(1000.);
+        u.mana = u.max_mana;
+        let first = g.effects.len();
+        let ok = g.cast_by(i, slot, vec2(x, y));
+        self.harvest(Some(first));
+        ok
+    }
+
     /// Probe set-up (never used in play): put unit `i` at (x, y). A bot hero stops
     /// thinking, so it stays there.
     #[func]
@@ -1519,6 +1642,39 @@ impl SimBridge {
         g.units[i].pos = vec2(x, y);
         if (1..10).contains(&i) {
             g.inner.ex[i].ai_t = 1e6;
+        }
+        g.update_sight();
+    }
+
+    /// Probe set-up (never used in play): every spell and active item of the player off
+    /// cooldown, full mana and health.
+    #[func]
+    fn test_cooldowns_clear(&mut self) {
+        let g = self.game_mut();
+        let u = &mut g.units[0];
+        u.cd = [0.; 4];
+        u.mana = u.max_mana;
+        u.hp = u.max_hp;
+        g.inner.ex[0].item_cd = [0.; 3];
+    }
+
+    /// Probe set-up (never used in play): set status `what` ("invis", "stun", "root",
+    /// "silence", "shield") of unit `i` to `v` seconds (the shield: hit points).
+    #[func]
+    fn test_status(&mut self, i: i64, what: GString, v: f32) {
+        let g = self.game_mut();
+        let i = (i.max(0) as usize).min(g.units.len() - 1);
+        let e = &mut g.inner.ex[i];
+        match what.to_string().as_str() {
+            "invis" => e.invis = v,
+            "stun" => e.stun = v,
+            "root" => e.root = v,
+            "silence" => e.silence = v,
+            "shield" => {
+                e.shield = v;
+                e.shield_t = if v > 0. { 30. } else { 0. };
+            }
+            _ => {}
         }
         g.update_sight();
     }

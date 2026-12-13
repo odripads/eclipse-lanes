@@ -15,14 +15,14 @@ Break both towers in one lane to expose the enemy core. Gold diamonds mark prote
 | Key | Hero | Q | W | E | R |
 | --- | --- | --- | --- | --- | --- |
 | 1 | Veyra · marksman | Piercing Arrow | Gale Step | Vault | Sky Barrage (channel) |
-| 2 | Mordren · vanguard | Crescent Cleave | Bulwark | Charge | Earthsplitter |
-| 3 | Aethra · arcanist | Frost Lance | Mending Light | Blink | Starfall |
+| 2 | Mordren · vanguard | Crescent Cleave | Bulwark | Charge | Ironquake |
+| 3 | Aethra · arcanist | Frost Lance | Mending Light | Blink | Cinder Comet |
 | 4 | Grothak · initiator | Boulder Toss | Granite Skin | Tremor | Stoneweight |
 | 5 | Sable · assassin | Shadow Step | Smoke Veil (invisibility) | Venom Edge | Nightbound |
 | 6 | Pyra · nuker | Fireball | Ignite | Flame Dash | Inferno |
 | 7 | Thorne · warden | Entangle | Wild Growth | Grove Sentinel (summon) | Wrath of the Grove |
 | 8 | Grimjaw · berserker | Whirlwind | Battle Fervor | Leap | Red Tempest |
-| 9 | Morwen · hexer | Soul Drain | Hex | Grave Chill | Wraith Swarm |
+| 9 | Morwen · hexer | Soul Drain | Hex | Barrow Frost | Wraith Swarm |
 | 0 | Brannoc · artillery | Scatter Shot (knockback) | Clockwork Grenade | Rocket Boots | Big Bertha |
 
 The kits use stuns, roots, silences, slows, knockback, invisibility, a summon, damage over time, lifesteal, channels, auras, delayed strikes and map-wide artillery. Your active effects show as chips above your portrait, and rings and icons mark them on every unit. [docs/heroes.md](docs/heroes.md) lists every number. Hover a spell to see its effect, mana cost and cooldown. Earn gold from last hits (lane creeps and jungle creatures), kills, assists, towers and passive income. You share experience with nearby allies. Buy up to six upgrades at home or while waiting to respawn.

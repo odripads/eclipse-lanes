@@ -231,6 +231,8 @@ pub struct Ui {
     pub mouse: Vec2,
     body: Font,
     title: Font,
+    /// The painted key art, decoded after the first frame (`keyart::KeyArt::load`).
+    pub art: crate::keyart::KeyArt,
 }
 impl Ui {
     pub fn new() -> Self {
@@ -238,6 +240,7 @@ impl Ui {
             mouse: Vec2::ZERO,
             body: load_ttf_font_from_bytes(include_bytes!("../assets/body.ttf")).unwrap(),
             title: load_ttf_font_from_bytes(include_bytes!("../assets/display.ttf")).unwrap(),
+            art: Default::default(),
         }
     }
     fn label(
@@ -306,8 +309,9 @@ impl Ui {
         );
         over && is_mouse_button_pressed(MouseButton::Left)
     }
-    pub fn menu(&self, h: &mut usize, t: f32, practice: &mut bool) -> bool {
-        let m = self.mouse;
+    /// The select screen's backdrop when the key art is missing: sky, stars, the
+    /// eclipse and four ridges.
+    fn procedural_backdrop(&self, t: f32) {
         for i in 0..100 {
             let a = i as f32 / 100.;
             draw_rectangle(
@@ -360,6 +364,19 @@ impl Ui {
                 }
             }
         }
+    }
+    pub fn menu(&self, h: &mut usize, t: f32, practice: &mut bool) -> bool {
+        let m = self.mouse;
+        if let Some(bg) = &self.art.menu {
+            // the vale at eclipse, darkened behind the title, the cards and the buttons
+            crate::keyart::cover(bg, Rect::new(0., 0., 1440., 900.), vec2(0.5, 0.45), WHITE);
+            let ink = Color::new(0.012, 0.02, 0.035, 1.);
+            crate::keyart::shade(Rect::new(0., 0., 1440., 320.), ink, 0.74, 0.5);
+            draw_rectangle(0., 320., 1440., 340., ink.with_alpha(0.5));
+            crate::keyart::shade(Rect::new(0., 660., 1440., 240.), ink, 0.5, 0.88);
+        } else {
+            self.procedural_backdrop(t);
+        }
         self.title("ECLIPSE", 720., 158., 94., LIGHT);
         self.mid("T H E    S U N D E R E D    V A L E", 720., 265., 17., GOLD);
         self.mid(
@@ -398,17 +415,34 @@ impl Ui {
                 draw_rectangle(r.x, r.y, r.w, 4., a);
                 diamond(vec2(x, r.y), 8., a);
             }
-            let c = vec2(x, top + 62.);
-            for j in 0..12 {
-                draw_circle(c.x, c.y, 60. - j as f32 * 4., a.with_alpha(0.014));
+            if let Some(card) = self.art.card(i) {
+                // the hero's face from their splash, its foot fading into the card
+                let art = Rect::new(r.x + 6., r.y + 6., r.w - 12., 112.);
+                draw_texture_ex(
+                    card,
+                    art.x,
+                    art.y,
+                    WHITE,
+                    DrawTextureParams {
+                        dest_size: Some(vec2(art.w, art.h)),
+                        ..Default::default()
+                    },
+                );
+                crate::keyart::shade(Rect::new(art.x, art.y + 64., art.w, 48.), INK, 0., 0.9);
+                draw_rectangle(r.x + 6., r.y + 6., 24., 24., INK.with_alpha(0.75));
+            } else {
+                let c = vec2(x, top + 62.);
+                for j in 0..12 {
+                    draw_circle(c.x, c.y, 60. - j as f32 * 4., a.with_alpha(0.014));
+                }
+                portrait(i, c, 0.98);
             }
-            portrait(i, c, 0.98);
             self.mid(
                 &format!("{}", (i + 1) % 10),
-                r.x + 16.,
+                r.x + 18.,
                 top + 24.,
                 15.,
-                SOFT,
+                LIGHT,
             );
             self.title(HEROES[i], x, top + 137., 25., LIGHT);
             self.mid(&sim::ROLES[i].to_uppercase(), x, top + 157., 14., a);

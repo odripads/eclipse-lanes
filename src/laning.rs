@@ -89,6 +89,10 @@ const SPELL_HIT: [[(f32, f32); 4]; 10] = [
     [(70., 45.), (60., 40.), (0., 0.), (175., 90.)],
 ];
 
+/// `Game::held_down`: roots and silences taken (`Ex::washable`) that call for a
+/// cleanse, or fewer of them with this many deaths right after a disable.
+const HELD_DOWN: (u32, u32, u32) = (3, 2, 2);
+
 /// Spells that stun, root or silence (hero, slot): a prey hit by one cannot run.
 const DISABLES: [(usize, usize); 8] = [
     (1, 2),
@@ -1510,21 +1514,44 @@ impl Game {
         if d <= reach || d > WAYGLASS_RANGE + reach || self.under_enemy_tower(team, tp).is_some() {
             return;
         }
-        let land = tp + (pos - tp).normalize_or_zero() * (self.units[i].range * 0.5).min(120.);
-        self.use_item_by(i, 1, land);
+        let aim = tp + (pos - tp).normalize_or_zero() * (self.units[i].range * 0.5).min(120.);
+        // where the step really lands (trees and cliffs pull it short): only
+        // worth it if that is in striking range
+        let land = landing(pos, aim, WAYGLASS_RANGE);
+        if land.distance(tp) > reach || self.under_enemy_tower(team, land).is_some() {
+            return;
+        }
+        self.use_item_by(i, 1, aim);
     }
 
-    /// The active item hero `i` should carry against this enemy lineup, if any.
-    /// Against three disablers, or a fed one, everyone wants the Charm. Otherwise
-    /// supports carry the Lantern and divers the Shard; the rest take the Lantern
-    /// when enemy spells dominate the damage our heroes take (or the team is well
+    /// Hero `i` keeps being held: roots and silences (which a Clearwater Charm
+    /// washes off) have landed on it `HELD_DOWN.0` times, or `HELD_DOWN.1` times
+    /// with `HELD_DOWN.2` of its deaths coming right after a disable.
+    pub(crate) fn held_down(&self, i: usize) -> bool {
+        let e = &self.inner.ex[i];
+        e.washable >= HELD_DOWN.0 || (e.washable >= HELD_DOWN.1 && e.cc_deaths >= HELD_DOWN.2)
+    }
+
+    /// The active item hero `i` should buy next, if any.
+    ///
+    /// The first: the Charm against three disablers, a fed one, or once the hero
+    /// keeps being held (`held_down`, bought even mid-opening). Otherwise supports
+    /// carry the Lantern and divers the Shard; the rest take the Lantern when
+    /// enemy spells dominate the damage our heroes take (or the team is well
     /// behind), and when they keep getting caught the Charm (two disablers) or
     /// the Shard.
+    ///
+    /// A second (never a third) only for a pressing need it answers, and only when
+    /// it beats the next upgrade, which is then done or not yet affordable: the
+    /// Charm when disables keep killing the hero, the Shard when it keeps getting
+    /// caught or dies after disables though it holds the Charm, the Lantern for a
+    /// support while casters dominate or the team is well behind.
     pub(crate) fn bot_active_pick(&self, i: usize) -> Option<usize> {
         let team = self.units[i].team;
         let et = 1 - team;
         let h = self.hero_kind(i)?;
-        if ACTIVE_ITEMS.iter().any(|&k| self.units[i].items[k] > 0) {
+        let held = ACTIVE_ITEMS.iter().filter(|&&k| self.units[i].items[k] > 0).count();
+        if held >= 2 {
             return None;
         }
         let enemies: Vec<usize> = (0..10).filter(|&j| self.units[j].team == et).collect();
@@ -1547,7 +1574,25 @@ impl Game {
         let caught = me.deaths >= me.kills + 3;
         let support = matches!(h, 2 | 6);
         let diver = matches!(h, 3 | 4 | 7);
-        if fed_disabler || disablers >= 3 {
+        let held_down = self.held_down(i);
+        if held == 1 {
+            let e = &self.inner.ex[i];
+            let has = |k: usize| self.units[i].items[k] > 0;
+            let want = [
+                (CLEARWATER, held_down && e.cc_deaths >= HELD_DOWN.2),
+                (WAYGLASS, caught || (has(CLEARWATER) && e.cc_deaths >= HELD_DOWN.2 + 1)),
+                (HEARTHWARD, support && (casters || behind)),
+            ]
+            .into_iter()
+            .find(|&(k, need)| need && !has(k))?
+            .0;
+            let beats = match self.next_upgrade(i).0 {
+                None => true,
+                Some(k) => self.price(i, k).0 > self.units[i].gold,
+            };
+            return beats.then_some(want);
+        }
+        if fed_disabler || disablers >= 3 || held_down {
             Some(CLEARWATER)
         } else if support {
             Some(HEARTHWARD)
@@ -1860,14 +1905,24 @@ impl Game {
         if d < 450. && self.item_ready(i, 1) {
             let step = self.route(i, f);
             let dir = (step - pos).normalize_or((f - pos).normalize_or_zero());
-            self.use_item_by(i, 1, pos + dir * WAYGLASS_RANGE);
+            let aim = pos + dir * WAYGLASS_RANGE;
+            // the step must really gain ground on the chaser where it lands
+            if landing(pos, aim, WAYGLASS_RANGE).distance(cp) > d + 150. {
+                self.use_item_by(i, 1, aim);
+            }
         }
         for slot in 0..4 {
             if !self.ready(i, slot) {
                 continue;
             }
             let aim = match self.bot_use(i, slot) {
-                Dash(len) | Leap(len) => Some(home(len)),
+                // only if the landing (pulled short by trees or cliffs) gains ground
+                Dash(len) | Leap(len) => {
+                    let reach = crate::kit::ability(self.hero_kind(i).unwrap_or(0), slot).reach
+                        [self.rank(i, slot).clamp(1, 4) - 1];
+                    let reach = if reach > 0. { reach } else { len };
+                    (landing(pos, home(len), reach).distance(cp) > d + 100.).then_some(home(len))
+                }
                 Vanish | Guard | Haste => Some(pos),
                 Disable(r) => (d < r).then_some(cp),
                 Cone(len) => (d < 0.8 * len).then_some(cp),
@@ -2133,7 +2188,8 @@ impl Game {
         let step = self.inner.ex[i].shop_step;
         if step < PLAN[h].len() {
             // from the fifth opening item on, this lineup's active item comes first
-            if step >= 4 {
+            // (a hero that keeps being held buys its cleanse at once)
+            if step >= 4 || self.held_down(i) {
                 if let Some(k) = self.bot_active_pick(i) {
                     if self.buy_by(i, k) {
                         return true;

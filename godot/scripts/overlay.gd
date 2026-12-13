@@ -54,6 +54,9 @@ var _follow_shown := false
 const TAGS := ["STUNNED", "SILENCED", "ROOTED", "BOUND", "HIDDEN"]
 const TAG_H := 12.0
 const CHAN_H := 5.0
+## Hostile frames and bars end in points this wide (friends keep square ends), so a
+## foe reads apart by shape as well as colour.
+const CAP := 6.0
 
 func setup(b: Battle) -> void:
 	battle = b
@@ -89,6 +92,13 @@ func flash_bar(i: int) -> void:
 	_flash[i] = 0.15
 
 func _process(dt: float) -> void:
+	# Names, health bars, status pills and popups fade together as the core falls.
+	if battle.finale_t >= 0.0:
+		canvas.modulate.a = 1.0 - smoothstep(0.0, 0.65, battle.finale_t)
+		if canvas.modulate.a <= 0.0:
+			battle.units.clear_bars()
+			set_process(false)
+			return
 	for k in _pop_age.size():
 		_pop_age[k] += dt
 	while not _pop_age.is_empty() and _pop_age[0] >= 1.3:
@@ -172,7 +182,7 @@ func _draw_bars() -> void:
 			_hero_i.append(i)
 			_hero_anchor.append(p)
 			_hero_tag.append(_tag_of(int(cur[b + Defs.U_FLAGS])))
-			_hero_chan.append(1 if cur[b + Defs.U_CHAN] > 0.0 else 0)
+			_hero_chan.append(hero_strips(i).size())
 	_layout_heroes(z, vp)
 	# leaders first, so no line crosses another hero's frame
 	for k in _hero_i.size():
@@ -184,7 +194,52 @@ func _draw_bars() -> void:
 			canvas.draw_circle(p - Vector2(0, 2), 2.0, Color(edge, 0.9))
 	for k in _hero_i.size():
 		_hero_bar(_hero_i[k], _hero_rect[k], _hero_tag[k], me_team, dt)
+	_shrine_meter(cam, vp)
 	_draw_popups(cam)
+
+## The Gloamwell while it stands, over its pillar: a ring that fills as a side's claim
+## builds (ours, and the enemy's while we see the ring), what is happening ("Claiming 1.8
+## of 3 s", "Contested", how to claim it) and what it gives.
+func _shrine_meter(cam: Camera3D, vp: Vector2) -> void:
+	var sh: Dictionary = battle.shrine
+	if sh.is_empty() or not bool(sh.get("active", false)) or battle.world == null:
+		return
+	var top := battle.world.at(float(sh["x"]), float(sh["y"]), 6.6)
+	if cam.is_position_behind(top):
+		return
+	var p := cam.unproject_position(top)
+	if p.x < -80 or p.x > vp.x + 80 or p.y < Hud.TOP_SAFE + 30.0 or p.y > vp.y - 200.0:
+		return
+	var need := maxf(float(sh["claim_time"]), 0.1)
+	var rad := 17.0
+	canvas.draw_circle(p, rad + 4.0, Color(0.02, 0.03, 0.045, 0.85))
+	canvas.draw_arc(p, rad, 0, TAU, 32, Color(Battle.SHRINE_COL, 0.35), 3.0, true)
+	for t in 2:
+		var c := float(sh["claim"]) if t == 0 else float(sh["enemy_claim"])
+		if c > 0.0:
+			var r := rad - 4.0 * t
+			canvas.draw_arc(p, r, -PI * 0.5, -PI * 0.5 + TAU * clampf(c / need, 0.0, 1.0), 32, Defs.TEAM[t].lightened(0.2), 3.5, true)
+	var lines := shrine_text(sh)
+	Ui.mid(canvas, lines[0], p.x, p.y + rad + 20.0, NAME_SIZE + 2, Battle.SHRINE_COL if not bool(sh.get("contested", false)) else Defs.GOLD, Ui.bold(), 3)
+	Ui.mid(canvas, lines[1], p.x, p.y + rad + 36.0, NAME_SIZE, Defs.LIGHT, Ui.bold(), 3)
+
+## The Gloamwell's two world lines from SimBridge.shrine(): what is happening, and the
+## reward ("+15% spell damage  •  +20 speed  •  60 s").
+static func shrine_text(sh: Dictionary) -> PackedStringArray:
+	var need := float(sh.get("claim_time", 3.0))
+	var mine := float(sh.get("claim", 0.0))
+	var theirs := float(sh.get("enemy_claim", -1.0))
+	var state := "Gloamwell  •  stand inside %d s, no enemy hero near" % roundi(need)
+	if bool(sh.get("contested", false)):
+		state = "Contested  •  claim frozen"
+	elif mine > 0.0 and mine >= theirs:
+		state = "Dawn claiming  %.1f of %d s" % [minf(mine, need), roundi(need)]
+	elif theirs > 0.0:
+		state = "Dusk claiming  %.1f of %d s" % [minf(theirs, need), roundi(need)]
+	var reward := "Favor: +%d%% spell damage  •  +%d speed  •  %d s" % [
+		roundi(float(sh.get("favor_damage", 0.15)) * 100.0), roundi(float(sh.get("favor_speed", 20.0))),
+		roundi(float(sh.get("favor_time", 60.0)))]
+	return PackedStringArray([state, reward])
 
 ## Screen point above unit `i`'s head, or x = -1e9 when it has no bar this frame. Bars
 ## never reach into the top HUD (score, clock, hero portraits) or the follow button: a
@@ -304,10 +359,14 @@ func _small_bar(i: int, b: int, p: Vector2, kind: int, me_team: int, dt: float, 
 	var tr := _trail_of(i, int(cur[b + Defs.U_ID]), frac, dt)
 	var view: UnitView = battle.units.view(i)
 	var hovered := view != null and view.hover
-	canvas.draw_rect(r.grow(2.0 if hovered else 1.0), Color(0, 0, 0, 0.9))
-	if hovered:
-		var edge := Defs.GOLD if i == 0 else Defs.TEAM[team].lightened(0.55)
-		canvas.draw_rect(r.grow(2.0), edge, false, 2.0)
+	var edge := Defs.GOLD if i == 0 else Defs.TEAM[team].lightened(0.55)
+	if ally:
+		canvas.draw_rect(r.grow(2.0 if hovered else 1.0), Color(0, 0, 0, 0.9))
+		if hovered:
+			canvas.draw_rect(r.grow(2.0), edge, false, 2.0)
+	else:
+		var cap := minf(CAP, h + 1.0)
+		_frame(r.grow(2.0 if hovered else 1.0), cap, Color(0, 0, 0, 0.9), Color(edge, 0.95) if hovered else Color(0, 0, 0, 0), 2.0)
 	if ally and flags & Defs.F_DENY != 0:
 		canvas.draw_rect(r.grow(2.0), Color(1, 1, 1, 0.8), false, 1.0)
 	# the jungle's creatures and Tharvok in its own warm ochre, neither ally nor foe
@@ -342,6 +401,7 @@ func _layout_heroes(z: float, vp: Vector2) -> void:
 	var count := _hero_i.size()
 	var w := roundf(HERO_W * z)
 	var h := HERO_H
+	var me_team := int(battle.cur[Defs.U_TEAM])
 	# nearest the camera (lowest on screen) first: they keep their natural spot
 	var order := PackedInt32Array()
 	order.resize(count)
@@ -357,9 +417,11 @@ func _layout_heroes(z: float, vp: Vector2) -> void:
 		var k := order[a]
 		var p := _hero_anchor[k]
 		var top := TAG_H if _hero_tag[k] >= 0 else 0.0
-		var bottom := CHAN_H if _hero_chan[k] else 0.0
+		var bottom := CHAN_H * _hero_chan[k]
 		var bh := top + h + bottom
-		var box := Rect2(roundf(clampf(p.x - w * 0.5, 4.0, vp.x - w - 4.0)), roundf(p.y - 2.0 - bh), w, bh)
+		var cap := 0.0 if int(battle.cur[_hero_i[k] * Defs.U_STRIDE + Defs.U_TEAM]) == me_team else CAP
+		var bw := w + 2.0 * cap
+		var box := Rect2(roundf(clampf(p.x - bw * 0.5, 4.0, vp.x - bw - 4.0)), roundf(p.y - 2.0 - bh), bw, bh)
 		var moved := true
 		var guard := 0
 		while moved and guard < 12:
@@ -371,7 +433,7 @@ func _layout_heroes(z: float, vp: Vector2) -> void:
 					box.position.y = o.position.y - bh - 3.0
 					moved = true
 		_hero_box[k] = box
-		_hero_rect[k] = Rect2(box.position.x, box.position.y + top, w, h)
+		_hero_rect[k] = Rect2(box.position.x + cap, box.position.y + top, w, h)
 
 static func _tag_of(flags: int) -> int:
 	if flags & Defs.F_STUN:
@@ -406,9 +468,13 @@ func _hero_bar(i: int, r: Rect2, tag: int, me_team: int, dt: float) -> void:
 	var hovered := view != null and view.hover
 	if hovered:
 		edge = edge.lightened(0.55)
-	# frame: dark fill, team (or gold) border; hover doubles the bright border
-	canvas.draw_rect(r, Color(0.02, 0.03, 0.045, 0.9))
-	canvas.draw_rect(r.grow(1.0 if hovered else 0.0), Color(edge, 0.95), false, 2.0 if hovered else 1.0)
+	# frame: dark fill, team (or gold) border, pointed ends on a foe; hover doubles the
+	# bright border
+	if ally:
+		canvas.draw_rect(r, Color(0.02, 0.03, 0.045, 0.9))
+		canvas.draw_rect(r.grow(1.0 if hovered else 0.0), Color(edge, 0.95), false, 2.0 if hovered else 1.0)
+	else:
+		_frame(r.grow(1.0 if hovered else 0.0), CAP, Color(0.02, 0.03, 0.045, 0.9), Color(edge, 0.95), 2.0 if hovered else 1.0)
 	# level box on the left
 	var lv := Rect2(r.position + Vector2(2, 2), Vector2(20, r.size.y - 4))
 	canvas.draw_rect(lv, Defs.TEAM_DEEP[team].darkened(0.35))
@@ -422,10 +488,6 @@ func _hero_bar(i: int, r: Rect2, tag: int, me_team: int, dt: float) -> void:
 	var hr := Rect2(x1, r.position.y + 15.0, inner_w, 9.0)
 	var tr := _trail_of(i, int(cur[b + Defs.U_ID]), frac, dt)
 	Ui.bar(canvas, hr, frac, _hp_colour(i, ally), tr)
-	var shield := cur[b + Defs.U_SHIELD]
-	if shield > 0.0:
-		var sf := clampf(shield / mhp, 0.0, 1.0 - frac)
-		canvas.draw_rect(Rect2(hr.position + Vector2(hr.size.x * frac, 0), Vector2(hr.size.x * sf, hr.size.y)), Color(0.75, 0.9, 1.0, 0.85))
 	_ticks(hr, mhp, 200.0)
 	if _flash[i] > 0.0:
 		canvas.draw_rect(hr, Color(1, 1, 1, _flash[i] / 0.15 * 0.5))
@@ -436,16 +498,74 @@ func _hero_bar(i: int, r: Rect2, tag: int, me_team: int, dt: float) -> void:
 		var col := _tag_colour(tag)
 		var text: String = TAGS[tag]
 		var tw := Ui.width_of(text, NAME_SIZE - 2, Ui.bold())
-		var pill := Rect2(r.end.x - tw - 10.0, r.position.y - TAG_H, tw + 10.0, TAG_H + 1.0)
+		# Nightbound: one pip per step behind the bound hero Sable has left
+		var pips := bind_steps(i) if tag == 3 else 0
+		var pw := 7.0 * pips + (3.0 if pips > 0 else 0.0)
+		var pill := Rect2(r.end.x - tw - pw - 10.0, r.position.y - TAG_H, tw + pw + 10.0, TAG_H + 1.0)
 		canvas.draw_rect(pill, Color(0.02, 0.03, 0.045, 0.92))
 		canvas.draw_rect(pill, Color(col, 0.9), false, 1.0)
 		Ui.text(canvas, text, Vector2(pill.position.x + 5.0, pill.end.y - 3.0), NAME_SIZE - 2, col, Ui.bold())
-	# channel: a draining gold line under the frame
-	var chan := cur[b + Defs.U_CHAN]
-	if chan > 0.0:
-		var cr := Rect2(r.position.x + 2.0, r.end.y + 1.0, r.size.x - 4.0, 3.0)
+		for q in pips:
+			canvas.draw_circle(Vector2(pill.position.x + 5.0 + tw + 6.0 + 7.0 * q, pill.get_center().y), 2.5, col)
+	# strips under the frame, one each: the channel draining (gold), the shield (its
+	# share of max health, so it shows at full health too) and the Stoneweight count
+	# filling towards the pin (stone, flashing in its last third)
+	var y := r.end.y + 1.0
+	for strip in hero_strips(i):
+		var cr := Rect2(r.position.x + 2.0, y, r.size.x - 4.0, 3.0)
 		canvas.draw_rect(cr.grow(1.0), Color(0, 0, 0, 0.85))
-		Ui.bar(canvas, cr, clampf(chan / 3.05, 0.0, 1.0), Defs.GOLD)
+		match strip:
+			"channel":
+				Ui.bar(canvas, cr, clampf(cur[b + Defs.U_CHAN] / 3.05, 0.0, 1.0), Defs.GOLD)
+			"shield":
+				var sw := maxf(6.0, cr.size.x * clampf(cur[b + Defs.U_SHIELD] / mhp, 0.0, 1.0))
+				canvas.draw_rect(Rect2(cr.position, Vector2(sw, cr.size.y)), SHIELD_C)
+			"pin":
+				var pf := pin_frac(i)
+				var flash := pf > 0.66 and int(Time.get_ticks_msec() / 120) % 2 == 0
+				Ui.bar(canvas, cr, pf, Defs.STONE_C.lightened(0.35 if flash else 0.0))
+		y += CHAN_H
+
+const SHIELD_C := Color(0.75, 0.9, 1.0, 0.95)
+
+## The strips hero `i`'s frame shows under it this frame, top down.
+func hero_strips(i: int) -> PackedStringArray:
+	var out := PackedStringArray()
+	var b := i * Defs.U_STRIDE
+	if battle == null or battle.cur.size() <= b + Defs.U_STRIDE - 1:
+		return out
+	if battle.cur[b + Defs.U_CHAN] > 0.0:
+		out.append("channel")
+	if battle.cur[b + Defs.U_SHIELD] > 0.0:
+		out.append("shield")
+	if pin_frac(i) > 0.0:
+		out.append("pin")
+	return out
+
+## Hero `i`'s Stoneweight count as a share of the pin time (0 outside heavy ground).
+func pin_frac(i: int) -> float:
+	var o := i * SimBridge.COUNTER_STRIDE
+	if battle == null or i >= 10 or battle.counter.size() < o + SimBridge.COUNTER_STRIDE:
+		return 0.0
+	return clampf(battle.counter[o] / SimBridge.pin_time(), 0.0, 1.0)
+
+## Steps behind hero `i` its binder has left (0 when not bound).
+func bind_steps(i: int) -> int:
+	var o := i * SimBridge.COUNTER_STRIDE
+	if battle == null or i >= 10 or battle.counter.size() < o + SimBridge.COUNTER_STRIDE:
+		return 0
+	return int(battle.counter[o + 2]) if battle.counter[o + 1] > 0.0 else 0
+
+## A hostile frame: rect `r` with pointed ends `cap` wide (a flat hexagon), filled, and
+## outlined when `edge` is not transparent.
+func _frame(r: Rect2, cap: float, fill: Color, edge: Color, width: float) -> void:
+	var m := r.position.y + r.size.y * 0.5
+	var pts := PackedVector2Array([r.position, Vector2(r.end.x, r.position.y), Vector2(r.end.x + cap, m),
+		r.end, Vector2(r.position.x, r.end.y), Vector2(r.position.x - cap, m)])
+	canvas.draw_colored_polygon(pts, fill)
+	if edge.a > 0.0:
+		pts.append(pts[0])
+		canvas.draw_polyline(pts, edge, width)
 
 ## Gold and deny popups rise and fade; the pop-in scales by transform at one font size.
 func _draw_popups(cam: Camera3D) -> void:
