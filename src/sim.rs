@@ -7248,7 +7248,7 @@ mod tests {
 
     #[test]
     fn stoneshell_blocks_every_hit_and_twinlight_turns_spells_back() {
-        // Cairnstone Mantle: every enemy hit is 40 lower while it lasts
+        // Cairnstone Mantle: every enemy hit is `STONESHELL.0` lower while it lasts
         let (mut g, slot) = using(0, CAIRNSTONE_MANTLE);
         let foe = 5;
         let (block, t) = STONESHELL;

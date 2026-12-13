@@ -282,7 +282,7 @@ pub const ITEMS: [Item; ITEM_KINDS] = [
     ),
     as_boots(basic("Swift Boots", "+40 move speed", 400, BASE_SIDE, ItemStats { speed: 40., ..Z })),
     basic("Thirst Fang", "+12% lifesteal on attacks", 550, AT_BASE, ItemStats { lifesteal: 0.12, ..Z }),
-    basic("Astral Orb", "+35 ability power", 550, AT_BASE, ItemStats { power: 35., ..Z }),
+    basic("Astral Orb", "+35 ability power", 500, AT_BASE, ItemStats { power: 35., ..Z }),
     // 6
     with_passive(
         upgrade(
@@ -306,10 +306,10 @@ pub const ITEMS: [Item; ITEM_KINDS] = [
     ),
     upgrade(
         "Duskglass Diadem",
-        "+250 mana, -20% ability cooldowns, +75 ability power",
+        "+250 mana, -20% ability cooldowns, +95 ability power",
         &[FOCUS_PRISM, ASTRAL_ORB],
         600,
-        ItemStats { mana: 250., cooldown: 0.2, power: 75., ..Z },
+        ItemStats { mana: 250., cooldown: 0.2, power: 95., ..Z },
     ),
     as_boots(upgrade(
         "Galeborne Greaves",
@@ -320,10 +320,10 @@ pub const ITEMS: [Item; ITEM_KINDS] = [
     )),
     upgrade(
         "Gloamfang Saber",
-        "+30 attack damage, +18% lifesteal",
+        "+30 attack damage, +15% lifesteal",
         &[THIRST_FANG, EMBER_BLADE],
         500,
-        ItemStats { damage: 30., lifesteal: 0.18, ..Z },
+        ItemStats { damage: 30., lifesteal: 0.15, ..Z },
     ),
     upgrade(
         "Starwell Orb",
@@ -409,10 +409,10 @@ pub const ITEMS: [Item; ITEM_KINDS] = [
     with_active(
         upgrade(
             "Hushfall Scepter",
-            "+12 intelligence, +45 ability power, +2.5 mana regen. Use: silence the enemy hero nearest the point, within 700, for 3 s (24 s cooldown)",
+            "+12 intelligence, +65 ability power, +2.5 mana regen. Use: silence the enemy hero nearest the point, within 700, for 3 s (24 s cooldown)",
             &[STARLIT_TORC, ASTRAL_ORB, MOONDEW_BEAD],
             650,
-            ItemStats { intelligence: 12., power: 45., mana_regen: 2.5, ..Z },
+            ItemStats { intelligence: 12., power: 65., mana_regen: 2.5, ..Z },
         ),
         Use::Silence,
     ),
@@ -760,19 +760,19 @@ pub const BUILDS: [[usize; 8]; 10] = [
     // Mordren: melee strength tank
     [DAWNMILK_FLASK, CAIRN_BELT, DUSKHIDE_VEST, GALEBORNE_GREAVES, CAIRNSTONE_MANTLE, BRIGHTIRON_CLEAVER, STONEFALL_MAUL, CLEARWATER],
     // Aethra: caster support
-    [DUSKBERRY_TEA, ASTRAL_ORB, MOONDEW_BEAD, SUNSTRIDE_SABATONS, DUSKGLASS_DIADEM, HEARTHWARD, DAWNCHIME_CENSER, STARWELL_ORB],
+    [DAWNMILK_FLASK, ASTRAL_ORB, MOONDEW_BEAD, SUNSTRIDE_SABATONS, DUSKGLASS_DIADEM, HEARTHWARD, DAWNCHIME_CENSER, STARWELL_ORB],
     // Grothak: initiator
     [DAWNMILK_FLASK, CAIRN_BELT, DUSKHIDE_VEST, GALEBORNE_GREAVES, WAYGLASS, CAIRNSTONE_MANTLE, FROSTVEIL_HALO, TWINLIGHT_MIRROR],
     // Sable: assassin
-    [DAWNMILK_FLASK, EMBER_BLADE, GALEFEATHER_SASH, HASTEWEAVE_BOOTS, GLOAMFANG_SABER, STONEFALL_MAUL, DAWNSPLITTER, BLOODMOON_FANG],
+    [DAWNMILK_FLASK, EMBER_BLADE, GALEFEATHER_SASH, HASTEWEAVE_BOOTS, GLOAMFANG_SABER, WAYGLASS, DAWNSPLITTER, BLOODMOON_FANG],
     // Pyra: nuker
-    [DUSKBERRY_TEA, ASTRAL_ORB, MOONDEW_BEAD, SUNSTRIDE_SABATONS, DUSKGLASS_DIADEM, HUSHFALL_SCEPTER, WAYGLASS, STARWELL_ORB],
+    [DAWNMILK_FLASK, ASTRAL_ORB, MOONDEW_BEAD, SUNSTRIDE_SABATONS, DUSKGLASS_DIADEM, HUSHFALL_SCEPTER, WAYGLASS, STARWELL_ORB],
     // Thorne: support
-    [DUSKBERRY_TEA, DEWLEAF_SPRIG, DUSKHIDE_VEST, SUNSTRIDE_SABATONS, HEARTHWARD, FROSTVEIL_HALO, DAWNCHIME_CENSER, TWINLIGHT_MIRROR],
+    [DAWNMILK_FLASK, DEWLEAF_SPRIG, DUSKHIDE_VEST, SUNSTRIDE_SABATONS, HEARTHWARD, FROSTVEIL_HALO, DAWNCHIME_CENSER, TWINLIGHT_MIRROR],
     // Grimjaw: melee carry
     [DAWNMILK_FLASK, THIRST_FANG, CAIRN_BELT, HASTEWEAVE_BOOTS, GLOAMFANG_SABER, BRIGHTIRON_CLEAVER, BLOODMOON_FANG, STONEFALL_MAUL],
     // Morwen: disabler
-    [DUSKBERRY_TEA, ASTRAL_ORB, MOONDEW_BEAD, SUNSTRIDE_SABATONS, HUSHFALL_SCEPTER, TWINLIGHT_MIRROR, DUSKGLASS_DIADEM, STARWELL_ORB],
+    [DAWNMILK_FLASK, ASTRAL_ORB, MOONDEW_BEAD, SUNSTRIDE_SABATONS, HUSHFALL_SCEPTER, TWINLIGHT_MIRROR, DUSKGLASS_DIADEM, STARWELL_ORB],
     // Brannoc: artillery
     [DAWNMILK_FLASK, DEWLEAF_SPRIG, CAIRN_BELT, GALEBORNE_GREAVES, CLEARWATER, HUSHFALL_SCEPTER, HORIZON_GLAIVE, CAIRNSTONE_MANTLE],
 ];
