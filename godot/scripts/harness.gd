@@ -129,9 +129,10 @@ func _heroes_fighting(b: Battle, around := -1) -> Array:
 			return group
 	return []
 
-## Unit `i` is alive and drawn for the player (not fogged or invisible).
+## Unit `i` is alive, not hidden/invisible, and inside the player's team sight.
+## Structures stay on the map through fog, so F_HIDDEN alone isn't sufficient.
 func _seen(b: Battle, i: int) -> bool:
-	return _alive(b, i) and int(b.cur[i * Defs.U_STRIDE + Defs.U_FLAGS]) & Defs.F_HIDDEN == 0
+	return _alive(b, i) and int(b.cur[i * Defs.U_STRIDE + Defs.U_FLAGS]) & Defs.F_HIDDEN == 0 and b._sees(_pos(b, i))
 
 ## Unit `i`'s view, feet to head, projects inside the viewport and clear of everything
 ## the HUD covers in play (Hud.covered_rects: top bar, tallies, minimap, console).
@@ -161,7 +162,7 @@ func _tower_on_hero(b: Battle) -> int:
 	var n := b.cur.size() / Defs.U_STRIDE
 	for i in range(10, n):
 		var o := i * Defs.U_STRIDE
-		if int(b.cur[o + Defs.U_KIND]) != Defs.K_TOWER or not _seen(b, i) or not b._sees(_pos(b, i)):
+		if int(b.cur[o + Defs.U_KIND]) != Defs.K_TOWER or not _seen(b, i):
 			continue
 		var t := int(b.cur[o + Defs.U_TGT])
 		if t >= 0 and t < 10 and _seen(b, t) and b.cur[o + Defs.U_PHASE] >= 0.0:
@@ -196,15 +197,13 @@ func _missed(name: String) -> void:
 	shot_failed = true
 	push_error("Could not capture " + name)
 
-## Only count units in the player's sight. Structures stay on the map through
-## fog, so F_HIDDEN alone isn't sufficient for a scripted subject.
+## Only count non-structure units in the player's sight.
 func _visible_near(b: Battle, at: Vector2, radius: float) -> Array:
 	var group := []
 	for i in b.cur.size() / Defs.U_STRIDE:
 		if int(b.cur[i * Defs.U_STRIDE + Defs.U_KIND]) >= Defs.K_TOWER or not _seen(b, i):
 			continue
-		var p := _pos(b, i)
-		if p.distance_to(at) <= radius and b._sees(p):
+		if _pos(b, i).distance_to(at) <= radius:
 			group.append(i)
 	return group
 
@@ -220,10 +219,13 @@ func _centre(b: Battle, group: Array) -> Vector2:
 		sum += _pos(b, i)
 	return sum / group.size()
 
-## Sim time stays fixed while the views spawn, fog blends and the camera settles.
+## Sim time stays fixed while the views spawn, fog syncs and the camera settles.
 ## Let any respawn restore follow first, then jump and check the actual projection.
 func _frame_subject(b: Battle, at: Vector2, zoom: float) -> void:
 	await _frames(2)
+	b.fx.clear_transient()
+	if Fog.current != null:
+		Fog.current.sync()
 	_look(b, at, zoom)
 	await _wait(0.35)
 
@@ -272,7 +274,7 @@ func _combat_shot(b: Battle, shot: Shot, name: String, zoom: float, deadline: fl
 			if before[o + Defs.U_ID] != b.cur[o + Defs.U_ID] or int(before[o + Defs.U_FLAGS]) & Defs.F_HIDDEN:
 				continue
 			var loss := before[o + Defs.U_HP] - b.cur[o + Defs.U_HP]
-			if loss < 1.0 or not _seen(b, i) or not b._sees(_pos(b, i)):
+			if loss < 1.0 or not _seen(b, i):
 				continue
 			var group := _combat_group(b, shot, i)
 			if group.is_empty():
@@ -317,7 +319,10 @@ func _shoot() -> void:
 	b.time_scale = 0.0
 	_advance(b, 30 * 24)
 	await _frame_subject(b, SimBridge.fountain(0).lerp(Vector2(2400, 2400), 0.18), 1.1)
-	await _snap("01_base")
+	if b.rig.follow:
+		_missed("01_base")
+	else:
+		await _snap("01_base")
 	_advance(b, 30 * 21)
 	await _combat_shot(b, Shot.LANE, "02_lane_clash", 1.0, 100.0)
 	await _combat_shot(b, Shot.LANE, "03_lane_closeup", 0.8, 150.0)
@@ -340,7 +345,7 @@ func _shoot() -> void:
 	if _until(b, at_bridge, 320.0, 3):
 		var wave := _visible_near(b, mid, 650)
 		await _frame_subject(b, mid.lerp(_centre(b, wave), 0.7), 0.85)
-		if _both_sides(b, _framed(b, wave), 2):
+		if not b.rig.follow and _both_sides(b, _framed(b, wave), 2):
 			await _snap("10_midbridge")
 		else:
 			_missed("10_midbridge")
@@ -351,7 +356,7 @@ func _shoot() -> void:
 		var tgt := int(b.cur[t * Defs.U_STRIDE + Defs.U_TGT])
 		b.select(t)
 		await _frame_subject(b, _pos(b, t).lerp(_pos(b, tgt), 0.5), 0.95)
-		if _framed(b, [t, tgt]).size() == 2:
+		if not b.rig.follow and _framed(b, [t, tgt]).size() == 2:
 			await _snap("06_tower_dive")
 		else:
 			_missed("06_tower_dive")
@@ -360,14 +365,19 @@ func _shoot() -> void:
 		_missed("06_tower_dive")
 	await _combat_shot(b, Shot.FIGHT, "07_teamfight", 1.1, 1500.0)
 	await _combat_shot(b, Shot.ASSAULT, "08_base_assault", 1.0, 3000.0)
-	_until(b, func(bb): return bb.bridge.winner() >= 0, 4000.0, 60)
-	b.cur = b.bridge.units()
-	# the ending: the camera on the fallen core as it collapses, then the results
-	while b.finale_t < 1.4:
-		await get_tree().process_frame
-	await _snap("09_finale")
-	await _wait(Battle.FINALE + 0.8)
-	await _snap("11_end")
+	if _until(b, func(bb): return bb.bridge.winner() >= 0, 4000.0, 60) or b.bridge.winner() >= 0:
+		b.cur = b.bridge.units()
+		if Fog.current != null:
+			Fog.current.sync()
+		# the ending: the camera on the fallen core as it collapses, then the results
+		while b.finale_t < 1.4:
+			await get_tree().process_frame
+		await _snap("09_finale")
+		await _wait(Battle.FINALE + 0.8)
+		await _snap("11_end")
+	else:
+		_missed("09_finale")
+		_missed("11_end")
 	print("shoot done: winner=", b.bridge.winner(), " time=", Defs.clock(b.bridge.time()))
 
 ## --shoot DIR --ending: an autopilot match played to its end at once, then the ending as
@@ -379,16 +389,24 @@ func _shoot_ending() -> void:
 		var n := bb.cur.size() / Defs.U_STRIDE
 		for i in range(10, n):
 			var o := i * Defs.U_STRIDE
-			if int(bb.cur[o + Defs.U_KIND]) == Defs.K_CORE and _seen(bb, i) and bb._sees(_pos(bb, i)) \
+			if int(bb.cur[o + Defs.U_KIND]) == Defs.K_CORE and _seen(bb, i) \
 					and bb.cur[o + Defs.U_HP] < bb.cur[o + Defs.U_MHP] * 0.25:
 				return i
 		return -1
 	if _until(b, func(bb): return low.call(bb) >= 0, 4000.0, 30):
-		_look(b, _pos(b, low.call(b)), 1.0)
+		var core: int = low.call(b)
+		await _frames(2)
+		if Fog.current != null:
+			Fog.current.sync()
+		_look(b, _pos(b, core), 1.0)
 		var t0 := Time.get_ticks_msec()
 		while b.bridge.winner() < 0 and Time.get_ticks_msec() - t0 < 60000:
 			await get_tree().process_frame
-	_until(b, func(bb): return bb.bridge.winner() >= 0, 4000.0, 60)
+	if not (_until(b, func(bb): return bb.bridge.winner() >= 0, 4000.0, 60) or b.bridge.winner() >= 0):
+		_missed("ending")
+		return
+	if Fog.current != null:
+		Fog.current.sync()
 	for t in [0.4, 1.2, 2.0]:
 		while b.finale_t < t:
 			await get_tree().process_frame
