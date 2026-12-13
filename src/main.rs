@@ -8,13 +8,13 @@ mod terrain;
 mod art;
 mod fx;
 mod hud;
+mod smoke;
 mod sound;
 mod sprites;
 mod ui;
 use ui::{GOLD, *};
 const MAP: Rect = Rect::new(16., 675., 209., 209.);
-const STORE: Rect = Rect::new(986., 115., 438., 616.);
-const BAG: Rect = Rect::new(1188., 796., 235., 80.);
+const BAG: Rect = Rect::new(1180., 776., 236., 46.);
 const PAUSE: Rect = Rect::new(1300., 15., 123., 45.);
 const KEYS: [KeyCode; 4] = [KeyCode::Q, KeyCode::W, KeyCode::E, KeyCode::R];
 // Macroquad flips the Y scale internally for window cameras. Positive zoom
@@ -65,6 +65,7 @@ struct Match {
     edge_time: f32,
     warning: bool,
     shop: bool,
+    selected: Option<usize>,
     paused: bool,
     mark: Vec2,
     ping: f32,
@@ -77,6 +78,12 @@ struct Match {
     cast_seen: u64,
     /// Recent basic-attack impacts: (time, where, direction of the blow, melee).
     sparks: Vec<(f32, Vec2, Vec2, bool)>,
+    /// Smoke captures: hold the sim still.
+    frozen: bool,
+    /// Seconds since a core fell (the closing shot plays before the report).
+    ending: f32,
+    /// Client-side presentation state: kill feed, popups, flashes (`hud::Juice`).
+    juice: hud::Juice,
 }
 impl Match {
     fn new(hero: usize, practice: bool) -> Self {
@@ -93,6 +100,7 @@ impl Match {
             edge_time: 0.,
             warning: false,
             shop: false,
+            selected: None,
             paused: false,
             mark: Vec2::ZERO,
             ping: 0.,
@@ -103,6 +111,9 @@ impl Match {
             cast_at: Vec::new(),
             cast_seen: 0,
             sparks: Vec::new(),
+            frozen: false,
+            ending: 0.,
+            juice: hud::Juice::default(),
         }
     }
     fn toast(&mut self, s: &str) {
@@ -111,14 +122,19 @@ impl Match {
     }
     fn camera(&self) -> Camera2D {
         let dim = vec2(1440., 900.) * self.zoom;
+        let cam = self.cam + self.juice.offset(self.clock());
         view_camera(Rect::new(
-            self.cam.x - dim.x / 2.,
-            self.cam.y - dim.y / 2.,
+            cam.x - dim.x / 2.,
+            cam.y - dim.y / 2.,
             dim.x,
             dim.y,
         ))
     }
     fn tick(&mut self, dt: f32, ui: &Ui, a: &sound::Audio) {
+        if self.g.winner.is_some() {
+            self.closing(dt);
+            return;
+        }
         let m = ui.mouse;
         let left = is_mouse_button_pressed(MouseButton::Left);
         let right = is_mouse_button_pressed(MouseButton::Right);
@@ -136,7 +152,10 @@ impl Match {
         } else {
             self.cam + (m - vec2(720., 450.)) * self.zoom
         };
-        let recenter = left && Rect::new(607., 73., 226., 42.).contains(m) && !self.follow;
+        let pick = if left || right || is_key_pressed(KeyCode::A) {
+            self.pick(&self.plates(),m)
+        } else { None };
+        let recenter = !self.shop && left && Rect::new(607., 73., 226., 42.).contains(m) && !self.follow;
         let delta = self.previous.replace(m).map_or(Vec2::ZERO, |prev| m - prev);
         let axis = |k| if is_key_down(k) { 1. } else { 0. };
         let mut pan = vec2(
@@ -202,11 +221,8 @@ impl Match {
             }
         }
         self.cam = self.cam.clamp(margin, max);
-        let over = (self.shop && STORE.contains(m))
-            || PAUSE.contains(m)
-            || recenter
-            || BAG.contains(m)
-            || (!on_map && m.y > 774.);
+        let over = self.on_hud(m) || recenter;
+        self.hud_input(ui, a);
         if self.shop {
             let shift = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
             let keys = [
@@ -243,6 +259,8 @@ impl Match {
                         let need = self.g.price(0, i).0;
                         self.toast(&if !self.g.can_shop(0) {
                             "Return to base to shop    •    Press H to walk home".to_string()
+                        } else if sim::active_slot(i).is_some() && self.g.units[0].items[i] > 0 {
+                            format!("You already carry the {}", SHOP[i].0)
                         } else if self.g.units[0].gold >= need {
                             "All six slots are full    •    Right-click an item to sell".to_string()
                         } else {
@@ -306,19 +324,7 @@ impl Match {
         if !over {
             let attack = is_key_pressed(KeyCode::A);
             if right || (left && !on_map && !is_key_down(KeyCode::LeftShift)) || attack {
-                let blocked = self.g.units.iter().enumerate().any(|(i, v)| {
-                    v.team == 1
-                        && v.hp > 0.
-                        && self.g.invulnerable(i)
-                        && v.pos.distance(target) < sim::radius(v.kind) + 35.
-                });
-                if blocked {
-                    self.toast("Protected    •    Break the preceding tower first");
-                } else {
-                    self.g
-                        .order(target.clamp(Vec2::ZERO, Vec2::splat(SIZE)), attack);
-                }
-                self.mark = target;
+                self.issue_order(pick,target,attack);
                 self.ping = 0.46;
             }
             if is_key_pressed(KeyCode::S) {
@@ -416,33 +422,9 @@ impl Match {
         let now = self.g.time;
         self.sparks.retain(|s| now - s.0 < 0.3);
         self.cast_seen = self.g.inner.cue_seq;
+        self.juice.update(&self.g, self.cam);
         self.ping -= dt;
         self.hit -= dt;
-    }
-    /// Darken the ground Dawn can't see (the sim's sight grid); enemies there aren't drawn.
-    fn fog(&self) {
-        let sight = &self.g.inner.sight;
-        let c = vision::CELL;
-        let half = vec2(1440., 900.) * self.zoom * 0.5 + Vec2::splat(c);
-        let lo = ((self.cam - half) / c).floor().max(Vec2::ZERO);
-        let hi = ((self.cam + half) / c).ceil().min(Vec2::splat(vision::N as f32));
-        let (x0, x1) = (lo.x as usize, hi.x as usize);
-        let shade = Color::new(0.02, 0.03, 0.07, 0.45);
-        for j in lo.y as usize..hi.y as usize {
-            // one rectangle per run of fogged cells
-            let mut i = x0;
-            while i < x1 {
-                if sight.cell(0, i, j) {
-                    i += 1;
-                    continue;
-                }
-                let run = i;
-                while i < x1 && !sight.cell(0, i, j) {
-                    i += 1;
-                }
-                draw_rectangle(run as f32 * c, j as f32 * c, (i - run) as f32 * c, c, shade);
-            }
-        }
     }
     fn world(&self, ui: &Ui) {
         set_camera(&self.camera());
@@ -478,14 +460,15 @@ impl Match {
         if is_key_down(KeyCode::LeftAlt) && u.hp > 0. {
             draw_circle_lines(u.pos.x, u.pos.y, u.range, 2., LIGHT.with_alpha(0.55));
         }
+        let plates = self.plates();
+        let hover = self.pick(&plates,ui.mouse);
         let mut units: Vec<_> = g
             .units
             .iter()
             .enumerate()
             .filter(|&(i, u)| {
                 // Dead units stay in the list while their sprite plays a death/rubble anim.
-                (u.hp > 0. || sprites::has(&sprites::atlas_name(u)))
-                    && (u.pos.x - self.cam.x).abs() < 1260.
+                (u.pos.x - self.cam.x).abs() < 1260.
                     && (u.pos.y - self.cam.y).abs() < 900.
                     // invisible enemies are not drawn at all
                     && !g.hidden(i, 0)
@@ -503,12 +486,12 @@ impl Match {
         let mut next_prop = 0;
         for &(i, v) in &units {
             while next_prop < props.len() && props[next_prop].y <= v.pos.y {
-                terrain::draw_prop(&props[next_prop], g.time);
+                sprites::scenery(&props[next_prop],g,&units);
                 next_prop += 1;
             }
             let ex = &g.inner.ex[i];
             if v.hp <= 0. {
-                sprites::unit(v, g.time, -1., 0.4, -1.);
+                sprites::unit(g, i, self.clock(), None, self.look(i, None));
                 continue;
             }
             self.status_under(i);
@@ -539,31 +522,13 @@ impl Match {
                     draw_circle(point.x, point.y, 5., WHITE);
                 }
             }
-            if v.team == 1 && v.pos.distance(mouse) < 44. {
-                draw_circle_lines(v.pos.x, v.pos.y, 34., 3., TEAM[1]);
-            }
-            let cast = self.cast_at.get(i).map_or(-1., |&t| (g.time - t) / 0.55);
-            let cast = if (0. ..1.).contains(&cast) { cast } else { -1. };
-            if v.id == u.id && v.hp > 0. {
-                draw_ellipse_lines(
-                    v.pos.x,
-                    v.pos.y + 1.,
-                    46.,
-                    19.,
-                    0.,
-                    2.,
-                    GOLD.with_alpha(0.9),
-                );
-            }
-            if g.summon_owner(i).is_some() {
-                self.draw_summon(i);
-            } else if !sprites::unit(v, g.time, g.attack_phase(i), g.attack_release(i), cast) {
+            if !sprites::unit(g, i, self.clock(), self.cast_at.get(i).copied(), self.look(i, hover)) {
                 art::unit(v, g.time, v.id == u.id, g.attack_phase(i));
             }
             self.status_over(i);
         }
         for p in &props[next_prop..] {
-            terrain::draw_prop(p, g.time);
+            sprites::scenery(p,g,&units);
         }
         for p in g
             .inner
@@ -615,37 +580,6 @@ impl Match {
             }
         }
         self.fog();
-        for (idx, v) in units {
-            if v.hp <= 0. {
-                continue;
-            }
-            let (w, h, y) = match v.kind {
-                Kind::Hero(_) => (76., 7., 138.),
-                Kind::Tower => (88., 8., 143.),
-                Kind::Core => (110., 9., 130.),
-                _ => (40., 5., 66.),
-            };
-            let p = v.pos - vec2(w / 2., y);
-            bar(
-                Rect::new(p.x, p.y, w, h),
-                v.hp / v.max_hp,
-                if v.id == u.id { GOLD } else { TEAM[v.team] },
-            );
-            if g.invulnerable(idx) {
-                diamond(p - vec2(10., -4.), 6., GOLD);
-            }
-            if let Kind::Hero(i) = v.kind {
-                let name = if let Some(word) = self.status_word(idx) {
-                    word.into()
-                } else if idx == 0 {
-                    format!("YOU  {}", v.level)
-                } else {
-                    format!("{}  {}", HEROES[i], v.level)
-                };
-                ui.mid(&name, v.pos.x + 1., p.y - 4., 16., BLACK);
-                ui.mid(&name, v.pos.x, p.y - 5., 16., LIGHT);
-            }
-        }
         if u.hp > 0. {
             for hit in g
                 .inner
@@ -668,6 +602,8 @@ impl Match {
         if self.ping > 0. {
             draw_circle_lines(self.mark.x, self.mark.y, 8. + self.ping * 50., 3., GOLD);
         }
+        self.world_fx(ui);
+        self.draw_plates(ui,&plates,hover);
     }
 }
 #[macroquad::main(config)]
@@ -680,27 +616,30 @@ async fn main() {
     ui.mid("Entering the Vale…", 720., 450., 34., LIGHT);
     next_frame().await;
     sprites::preload();
+    hud::preload();
     let a = sound::Audio::new().await;
     a.set_scene(sound::Scene::Menu);
     let mut hero = 0usize;
     let mut practice = true;
     let mut game: Option<Match> = None;
     let screen = view_camera(Rect::new(0., 0., 1440., 900.));
-    let smoke = std::env::var_os("ECLIPSE_SMOKE").is_some();
-    if smoke {
-        // ECLIPSE_SMOKE_HERO picks the player's hero for the smoke screenshots.
-        if let Some(h) = std::env::var("ECLIPSE_SMOKE_HERO").ok().and_then(|v| v.parse().ok()) {
-            hero = h;
-        }
+    let mut smoke = smoke::Smoke::from_env();
+    if let Some(h) = smoke.as_ref().and_then(|s| s.hero) {
+        hero = h;
     }
-    let mut frame = 0;
     let mut fullscreen = false;
     loop {
+        if let Some(sm) = smoke.as_mut() {
+            sm.frame_start();
+        }
         let dt = get_frame_time().min(0.15);
         ui.mouse = vec2(
             mouse_position().0 * 1440. / screen_width(),
             mouse_position().1 * 900. / screen_height(),
         );
+        if let Some(m) = smoke.as_ref().and_then(|s| s.mouse) {
+            ui.mouse = m;
+        }
         clear_background(Color::from_hex(0x0a1720));
         set_camera(&screen);
         if is_key_pressed(KeyCode::F) {
@@ -720,13 +659,13 @@ async fn main() {
                     s.paused = !s.paused;
                 }
             }
-            if !s.paused && s.g.winner.is_none() {
+            if !s.paused && !s.frozen && !s.finished() {
                 s.tick(dt, &ui, &a);
             }
             s.world(&ui);
             set_camera(&screen);
             s.hud(&ui, &a);
-            if s.paused || s.g.winner.is_some() {
+            if s.paused || s.finished() {
                 match s.overlay(&ui) {
                     1 => s.paused = false,
                     2 => {
@@ -746,68 +685,15 @@ async fn main() {
             if is_key_pressed(KeyCode::Escape) {
                 break;
             }
-            if ui.menu(&mut hero, get_time() as f32, &mut practice) || (smoke && frame == 4) {
+            if ui.menu(&mut hero, get_time() as f32, &mut practice) {
                 game = Some(Match::new(hero, practice));
                 a.match_start();
             }
         }
-        if smoke {
-            if [3, 8, 14, 20, 26, 30].contains(&frame) {
-                let path = std::env::temp_dir().join(format!("vale-{frame}.png"));
-                get_screen_data().export_png(path.to_str().unwrap());
-            }
-            if frame == 8 {
-                let s = game.as_mut().unwrap();
-                s.g.inner.autopilot = true;
-                // ECLIPSE_SMOKE_STEPS picks the moment of the lane screenshot (30 steps = 1 s).
-                let steps = std::env::var("ECLIPSE_SMOKE_STEPS")
-                    .ok()
-                    .and_then(|v| v.parse().ok())
-                    .unwrap_or(1200);
-                for _ in 0..steps {
-                    s.g.step(1. / 30.);
-                }
-                s.cam = s.g.units[0].pos;
-            }
-            if frame == 14 {
-                let s = game.as_mut().unwrap();
-                s.g = Game::new(0);
-                s.g.inner.practice = true;
-                let tower = sim::tower_pos(1, 1, 0);
-                s.g.units[0].pos = tower + vec2(-320., 320.);
-                s.cam = s.g.units[0].pos;
-                s.g.step(0.1);
-            }
-            if frame == 20 {
-                let s = game.as_mut().unwrap();
-                assert!(s.g.structure_lock().is_some());
-                for _ in 0..400 {
-                    s.g.step(1. / 30.);
-                    if s.g.units[0].hp <= 0. {
-                        break;
-                    }
-                }
-                assert!(!s.g.inner.hits.is_empty());
-                assert!(s.g.units[0].hp <= 0.);
-                s.paused = false;
-            }
-            if frame == 26 {
-                let s = game.as_mut().unwrap();
-                s.g.inner.autopilot = true;
-                s.g.inner.practice = false;
-                // matches run 12 to 25 minutes; allow up to 30
-                for _ in 0..54000 {
-                    if s.g.winner.is_some() {
-                        break;
-                    }
-                    s.g.step(1. / 30.);
-                }
-                assert!(s.g.winner.is_some());
-            }
-            if frame == 30 {
+        if let Some(sm) = smoke.as_mut() {
+            if sm.after_frame(&mut game, &ui, hero) {
                 break;
             }
-            frame += 1;
         }
         next_frame().await;
     }

@@ -493,7 +493,7 @@ fn ensure_props() {
         }
     });
 }
-fn ensure_ground() {
+pub fn ensure_ground() {
     ensure_props();
     GROUND.with(|ground| {
         if ground.borrow().is_some() {
@@ -537,6 +537,50 @@ pub struct Prop {
     seed: u32,
     kind: PropKind,
 }
+// Only the client's registry gets the extra groves. PropRegistry::new is also
+// used to *generate* forest_fill, so inserting them there would recurse.
+pub fn fill_forest(trees: impl Iterator<Item = (Vec2, f32, u32, u8)>) {
+    ensure_props();
+    REGISTRY.with(|r| {
+        let mut registry = r.borrow_mut();
+        let registry = registry.as_mut().unwrap();
+        for (pos, scale, seed, variant) in trees {
+            let kind = match variant {
+                1 => TreeKind::Pine,
+                2 => TreeKind::Alder,
+                _ => TreeKind::Oak,
+            };
+            registry.insert(Prop { pos, y: pos.y, scale, seed, kind: PropKind::Tree(kind) });
+        }
+    });
+}
+
+impl Prop {
+    /// Forge atlas, anchor, variant, size. Keep this file usable by layout.rs
+    /// without linking the client's texture cache into the simulation.
+    pub fn sprite(&self) -> Option<(&'static str, Vec2, usize, f32)> {
+        let s = self.seed;
+        let p = self.pos;
+        let (name, size) = match self.kind {
+            PropKind::Tree(kind) => {
+                let dusk = p.x - p.y > (s % 801) as f32 - 400.;
+                let name = match (dusk, kind) {
+                    (true, TreeKind::Pine) => "tree_pine",
+                    (true, _) => "tree_dusk",
+                    (_, TreeKind::Alder) => "tree_birch",
+                    _ if s % 7 == 0 => "tree_autumn",
+                    _ => "tree_oak",
+                };
+                (name, self.scale / 101.)
+            }
+            PropKind::Shrub => ("bush", self.scale / 25.),
+            PropKind::Rock => (["rock_a", "rock_b", "stump"][s as usize % 3], self.scale / 27.),
+            PropKind::Landmark(..) => return None,
+        };
+        Some((name, p, s as usize, size))
+    }
+}
+
 struct PropRegistry {
     buckets: Vec<Vec<Prop>>,
 }
@@ -700,9 +744,9 @@ pub fn props_in_view(view: Rect) -> Vec<Prop> {
     ensure_props();
     let expanded = Rect::new(
         view.x - 150.0,
-        view.y - 250.0,
+        view.y - 75.0,
         view.w + 300.0,
-        view.h + 390.0,
+        view.h + 380.0,
     );
     let min_x = (expanded.x / BUCKET_WORLD)
         .floor()

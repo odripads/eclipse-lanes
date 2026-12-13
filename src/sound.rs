@@ -198,7 +198,7 @@ impl Audio {
         Self {
             clips,
             st: RefCell::new(Mix {
-                muted: false,
+                muted: std::env::var_os("ECLIPSE_SMOKE").is_some(),
                 last: HashMap::new(),
                 voice: VecDeque::new(),
                 voice_until: 0.,
@@ -249,7 +249,7 @@ impl Audio {
     /// Queue an announcer line; drops duplicates already waiting and caps the backlog.
     pub fn announce(&self, line: &'static str) {
         let mut st = self.st.borrow_mut();
-        if !st.voice.contains(&line) && st.voice.len() < 3 {
+        if !st.muted && !st.voice.contains(&line) && st.voice.len() < 3 {
             st.voice.push_back(line);
         }
     }
@@ -268,7 +268,13 @@ impl Audio {
     }
 
     pub fn set_scene(&self, scene: Scene) {
-        self.st.borrow_mut().scene = scene;
+        {
+            let mut st = self.st.borrow_mut();
+            if scene == Scene::Menu {
+                st.voice.clear();
+            }
+            st.scene = scene;
+        }
         self.sync_loops();
     }
 
