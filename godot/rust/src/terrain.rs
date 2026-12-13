@@ -12,8 +12,9 @@ use std::sync::OnceLock;
 
 /// Metres per sim unit.
 pub const SCALE: f32 = 0.02;
-/// Terrain margin outside the playable square, in sim units.
-pub const EXT: f32 = 900.;
+/// Terrain margin outside the playable square, in sim units. The camera can see the
+/// forested hills well beyond the playable edge, but never the end of this skirt.
+pub const EXT: f32 = 1800.;
 /// Water surface height in metres.
 pub const WATER: f32 = -0.34;
 
@@ -337,6 +338,28 @@ impl MapGen {
                 continue;
             }
             Self::push_inst(&mut self.trees, f.pos, y, f.scale, f.rot, f.variant);
+        }
+        // The shared layout forests the first 900 units beyond the map. Continue that
+        // visual forest over the wider Godot-only skirt; these trees never affect nav.
+        let step = 150.;
+        let cells = (s / step) as i32;
+        for gy in 0..cells {
+            for gx in 0..cells {
+                let jit = vec2(hash(gx, gy, 81), hash(gx, gy, 82)) - Vec2::splat(0.5);
+                let p = vec2(o, o)
+                    + (vec2(gx as f32, gy as f32) + Vec2::splat(0.5) + jit * 1.6) * step;
+                let edge = edge_distance(p);
+                if edge > -820. || edge < -EXT + 100. || hash(gx, gy, 83) < 0.22 {
+                    continue;
+                }
+                let y = self.h_at(p);
+                if y < WATER + 0.1 || self.slope_at(p) > 1.4 {
+                    continue;
+                }
+                let scale = 0.8 + 0.65 * hash(gx, gy, 84);
+                let variant = (hash(gx, gy, 85) * 4.).floor();
+                Self::push_inst(&mut self.trees, p, y, scale, hash(gx, gy, 86) * tau, variant);
+            }
         }
         // 3. boulders on cliff faces and river banks
         let step = 95.;

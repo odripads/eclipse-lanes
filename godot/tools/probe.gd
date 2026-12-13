@@ -35,6 +35,7 @@ func _run() -> void:
 	_hidden_pick()
 	_aim_and_hidden_target()
 	_camera()
+	_boundary()
 	_select()
 	_canopy()
 	print("PROBE done: %d failed" % fails)
@@ -464,6 +465,27 @@ func _camera() -> void:
 				_check("camera", worst > 0.0, line)
 		view.free()
 
+# ------------------------------------------------------------------ map boundary
+
+func _boundary() -> void:
+	for aspect in [16.0 / 9.0, 16.0 / 10.0]:
+		for z in [CameraRig.ZMIN, CameraRig.ZMAX]:
+			var ok := true
+			var detail := ""
+			for corner in [Vector2(-10000, -10000), Vector2(10000, -10000),
+					Vector2(10000, 10000), Vector2(-10000, 10000)]:
+				var focus := CameraRig.clamp_focus(corner, z, aspect)
+				var f := CameraRig.footprint(z, aspect)
+				var lo := focus + f.position
+				var hi := focus + f.end
+				var inside := lo.x >= -CameraRig.CAMERA_MARGIN - 0.1 and lo.y >= -CameraRig.CAMERA_MARGIN - 0.1 \
+					and hi.x <= Defs.SIZE + CameraRig.CAMERA_MARGIN + 0.1 and hi.y <= Defs.SIZE + CameraRig.CAMERA_MARGIN + 0.1
+				var covered := lo.x >= MapGen.extent_origin() and lo.y >= MapGen.extent_origin() \
+					and hi.x <= MapGen.extent_origin() + MapGen.extent_size() and hi.y <= MapGen.extent_origin() + MapGen.extent_size()
+				ok = ok and inside and covered
+				detail += " [%.0f,%.0f .. %.0f,%.0f]" % [lo.x, lo.y, hi.x, hi.y]
+			_check("boundary", ok, "aspect %.2f zoom %.2f: four corner footprints stay on forested terrain:%s" % [aspect, z, detail])
+
 # ------------------------------------------------------------------ round 2: canopy fade
 
 ## The canopy fade against an oracle: segments from a hero's shins, waist and chest to the
@@ -475,6 +497,13 @@ func _canopy() -> void:
 	var world := World.new()
 	root.add_child(world)
 	world.build()
+	var outer := 0
+	for id in world.canopy_fade.cx.size():
+		var x: float = world.canopy_fade.cx[id] / Defs.S
+		var y: float = world.canopy_fade.cz[id] / Defs.S
+		if minf(minf(x, y), minf(Defs.SIZE - x, Defs.SIZE - y)) < -900.0:
+			outer += 1
+	_check("boundary", outer > 100, "extended skirt has %d rim trees beyond the shared layout's forest" % outer)
 	var fade := world.canopy_fade
 	var hulls := {}
 	var hidden := func(id: int, feet: Vector3, chest: float, eye: Vector3) -> bool:
