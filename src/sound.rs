@@ -422,6 +422,17 @@ impl Audio {
                     let mine = if src == me { 1. } else { 0.5 };
                     self.play("deny", 0.4 * v * mine, 0.1)
                 }
+                // Clearwater Charm, Wayglass Shard, Hearthward Lantern
+                Cue::ItemUse { src, slot } => {
+                    let mine = if src == me { 1.2 } else { 1. };
+                    let name = ["heal", "blink", "shield"][slot.min(2)];
+                    self.play(name, 0.5 * v * mine, 0.05)
+                }
+                // the Gloamwell: public news, heard wherever the camera is
+                Cue::ShrineRise { .. } => self.play("quake", 0.3, 1.),
+                Cue::ShrineClaim { team } => {
+                    self.play(if team == my_team { "heal" } else { "hex" }, 0.5, 1.)
+                }
                 Cue::LevelUp { unit } if unit == me => self.play("level_up", 0.5, 0.2),
                 Cue::FirstBlood { .. } => self.announce("vo_first_blood"),
                 Cue::MultiKill { n, .. } => self.announce(match n {

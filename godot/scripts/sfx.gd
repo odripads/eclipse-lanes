@@ -291,6 +291,15 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 				if a == my_team:
 					play("alarm", 0.35, 5.0)
 					announce("vo_tower_attack")
+			Defs.Cue.ITEM_USE:
+				# Clearwater Charm, Wayglass Shard, Hearthward Lantern
+				var item_sfx: String = ["heal", "blink", "shield"][clampi(x, 0, 2)]
+				play(item_sfx, 0.5 * v * (1.2 if a == 0 else 1.0), 0.05, pan)
+			Defs.Cue.SHRINE_RISE:
+				# public news, heard wherever the camera is
+				play("quake", 0.3, 1.0)
+			Defs.Cue.SHRINE_CLAIM:
+				play("heal" if x == my_team else "hex", 0.5, 1.0)
 			Defs.Cue.VICTORY:
 				set_scene("silent")
 				_voice.clear()

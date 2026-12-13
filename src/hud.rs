@@ -1,7 +1,9 @@
 use super::*;
 /// Shop row `i` (`sim::SHOP` order: six base items, then six upgrades).
+/// The Gloamwell's colour (river shrine, its Favor).
+pub const SHRINE_C: Color = Color::new(0.59, 0.93, 0.84, 1.);
 pub fn row(i: usize) -> Rect {
-    Rect::new(1000., 195. + i as f32 * 38., 410., 35.)
+    Rect::new(1000., 195. + i as f32 * 32., 410., 30.)
 }
 /// Ability box for slot `i` (Q W E R).
 pub fn ability(i: usize) -> Rect {
@@ -62,6 +64,17 @@ impl Match {
                 Kind::Core => diamond(p, 8., c),
                 Kind::Tower => draw_rectangle(p.x - 3., p.y - 3., 6., 6., c),
                 _ => draw_circle(p.x, p.y, 1.6, c),
+            }
+        }
+        // the Gloamwell: a gem while it stands, a ring in the seconds before it rises
+        let sh = &self.g.inner.shrine;
+        if sh.active || sh.next - self.g.time < 12. {
+            let p = map(self.g.shrine_target());
+            if sh.active {
+                diamond(p, 7., INK);
+                diamond(p, 5.5, SHRINE_C);
+            } else {
+                draw_circle_lines(p.x, p.y, 6., 1.5, SHRINE_C.with_alpha(0.6));
             }
         }
         let me = &self.g.units[0];
@@ -235,6 +248,27 @@ impl Match {
         }
         panel(BAG, INK, GOLD);
         ui.mid(&format!("{} gold", u.gold), 1305., 828., 24., GOLD);
+        // active items (Z X C) and the Gloamwell's Favor, just above the bag
+        let actives: Vec<String> = (0..3)
+            .map(|s| {
+                let key = ["Z", "X", "C"][s];
+                if u.items[sim::ACTIVE_ITEMS[s]] == 0 {
+                    format!("{key} –")
+                } else if g.item_cooldown(0, s) > 0. {
+                    format!("{key} {:.0}s", g.item_cooldown(0, s).ceil())
+                } else {
+                    format!("{key} ready")
+                }
+            })
+            .collect();
+        let favor = g.inner.shrine.favor[u.team];
+        let line = if favor > 0. {
+            format!("{}    Favor {:.0}s", actives.join("   "), favor.ceil())
+        } else {
+            actives.join("   ")
+        };
+        let col = if favor > 0. { SHRINE_C } else { SOFT };
+        ui.mid(&line, 1305., 786., 15., col);
         ui.mid(
             if self.shop {
                 "Close   [B]"
@@ -251,7 +285,7 @@ impl Match {
             ui.title("Armory", 1205., 161., 31., GOLD);
             ui.mid(
                 if g.can_shop(0) {
-                    "1 – 6 buy  •  Shift: upgrades  •  Right-click sells"
+                    "1 – 6 buy  •  Shift: upgrades  •  Z X C use actives"
                 } else {
                     "Near base only    /    H to walk home"
                 },
@@ -270,7 +304,9 @@ impl Match {
                     if hot { Color::from_hex(0x253a48) } else { INK },
                     col.with_alpha(0.6),
                 );
-                let key = if i < sim::BASE_ITEMS {
+                let key = if let Some(slot) = sim::active_slot(i) {
+                    ["Z", "X", "C"][slot].to_string()
+                } else if i < sim::BASE_ITEMS {
                     format!("{}", i + 1)
                 } else {
                     format!("Shift {}", i + 1 - sim::BASE_ITEMS)
@@ -280,12 +316,12 @@ impl Match {
                 } else {
                     String::new()
                 };
-                ui.text(&format!("{key}   {name}{held}"), 1012., r.y + 24., 17., LIGHT);
-                ui.mid(&format!("{cost} g"), 1372., r.y + 24., 16., col);
+                ui.text(&format!("{key}   {name}{held}"), 1012., r.y + 21., 17., LIGHT);
+                ui.mid(&format!("{cost} g"), 1372., r.y + 21., 16., col);
                 if hot {
-                    // full description (an upgrade's names its recipe) under the panel
-                    panel(Rect::new(1000., 655., 410., 40.), INK, GOLD);
-                    ui.fit(desc, 1205., 681., 15., LIGHT, 396.);
+                    // full description (an upgrade's names its recipe) under the rows
+                    panel(Rect::new(1000., 684., 410., 40.), INK, GOLD);
+                    ui.fit(desc, 1205., 710., 15., LIGHT, 396.);
                 }
             }
         }

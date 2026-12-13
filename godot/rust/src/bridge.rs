@@ -54,6 +54,9 @@ fn cue_code(c: &Cue) -> (f32, f32, f32) {
         Cue::SpellImpact { src, slot } => (16., src as f32, slot as f32),
         Cue::CastStart { src, slot } => (17., src as f32, slot as f32),
         Cue::StreakBroken { victim, n } => (18., victim as f32, n as f32),
+        Cue::ItemUse { src, slot } => (19., src as f32, slot as f32),
+        Cue::ShrineRise { spot } => (20., -1., spot as f32),
+        Cue::ShrineClaim { team } => (21., -1., team as f32),
     }
 }
 
@@ -651,12 +654,64 @@ impl SimBridge {
         self.harvest(Some(first));
         ok
     }
+    /// Z / X / C: use active item `slot` (0 Clearwater Charm, 1 Wayglass Shard,
+    /// 2 Hearthward Lantern) aimed at (x, y). Like `cast`, the cue and the effects it
+    /// spawns are collected at once.
+    #[func]
+    fn use_item(&mut self, slot: i64, x: f32, y: f32) -> bool {
+        let p = Self::pt(x, y);
+        let first = self.game().effects.len();
+        let ok = self.game_mut().use_item(slot.clamp(0, 2) as usize, p);
+        self.harvest(Some(first));
+        ok
+    }
+    /// `shop()` index of active item `slot` (Z, X, C order).
+    #[func]
+    fn active_items() -> PackedInt32Array {
+        PackedInt32Array::from(&sim::ACTIVE_ITEMS.map(|k| k as i32))
+    }
+    /// The Gloamwell, as Dawn may know it: whether it stands (`active`), where it
+    /// stands or rises next (`x`, `y`, `spot`), seconds to the next rising (`next`,
+    /// 0 while it stands), its ring (`radius`), Dawn's claim so far and the time a
+    /// claim takes (`claim`, `claim_time`), the enemy's claim only while Dawn sees
+    /// the ring (`enemy_claim`, else -1), and each team's Favor seconds (`favor`).
+    #[func]
+    fn shrine(&self) -> VarDictionary {
+        let g = self.game();
+        let sh = &g.inner.shrine;
+        let p = g.shrine_target();
+        let mut d = VarDictionary::new();
+        d.set("active", sh.active);
+        d.set("x", p.x);
+        d.set("y", p.y);
+        let spot = if sh.active { sh.spot } else { sh.risen % 2 };
+        let next = if sh.active {
+            0.
+        } else {
+            (sh.next - g.time).max(0.)
+        };
+        d.set("spot", spot as i64);
+        d.set("next", next);
+        d.set("radius", sim::SHRINE_RADIUS);
+        d.set("claim", sh.claim[0]);
+        d.set("claim_time", sim::SHRINE_CLAIM);
+        let enemy_claim = if sh.active && g.sees(0, p) {
+            sh.claim[1]
+        } else {
+            -1.
+        };
+        d.set("enemy_claim", enemy_claim);
+        d.set("favor", &PackedFloat32Array::from(&sh.favor));
+        d.set("favor_time", sim::FAVOR_TIME);
+        d
+    }
     #[func]
     fn learn(&mut self, slot: i64) -> bool {
         self.game_mut().learn(slot.clamp(0, 3) as usize)
     }
     /// Buy `shop()[slot]`: base items 0..5, upgrades 6..11 (an upgrade combines
-    /// held components and buys the missing ones as part of its price).
+    /// held components and buys the missing ones as part of its price), active
+    /// items 12..14 (one copy each).
     #[func]
     fn buy(&mut self, slot: i64) -> bool {
         self.game_mut()
@@ -769,6 +824,14 @@ impl SimBridge {
         d.set("can_learn", &PackedInt32Array::from(learn));
         let items: Vec<i32> = u.items.iter().map(|&n| n as i32).collect();
         d.set("items", &PackedInt32Array::from(items));
+        // active items (Z, X, C): seconds of cooldown left, full cooldown, usable now
+        let icd: Vec<f32> = (0..3).map(|s| g.item_cooldown(i, s)).collect();
+        d.set("item_cd", &PackedFloat32Array::from(icd));
+        let icd_total = PackedFloat32Array::from(&sim::ITEM_COOLDOWN);
+        d.set("item_cd_total", &icd_total);
+        let ready: Vec<i32> = (0..3).map(|s| g.item_ready(i, s) as i32).collect();
+        d.set("item_ready", &PackedInt32Array::from(ready));
+        d.set("favor", g.inner.shrine.favor[u.team]);
         d.set("buyback_cost", g.buyback_cost(i) as i64);
         d.set("buyback_cd", g.buyback_cooldown(i));
         d.set("can_buyback", g.can_buyback(i));
@@ -963,8 +1026,8 @@ impl SimBridge {
         }
         a
     }
-    /// [[name, description, cost] x12]: six base items, then six upgrades
-    /// (an upgrade's cost is its full price, components included).
+    /// [[name, description, cost] x15]: six base items, six upgrades (an upgrade's
+    /// cost is its full price, components included), then the three active items.
     #[func]
     fn shop() -> VarArray {
         let mut a = VarArray::new();

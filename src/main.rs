@@ -13,7 +13,7 @@ mod sprites;
 mod ui;
 use ui::{GOLD, *};
 const MAP: Rect = Rect::new(16., 675., 209., 209.);
-const STORE: Rect = Rect::new(986., 115., 438., 554.);
+const STORE: Rect = Rect::new(986., 115., 438., 616.);
 const BAG: Rect = Rect::new(1188., 796., 235., 80.);
 const PAUSE: Rect = Rect::new(1300., 15., 123., 45.);
 const KEYS: [KeyCode; 4] = [KeyCode::Q, KeyCode::W, KeyCode::E, KeyCode::R];
@@ -219,7 +219,10 @@ impl Match {
             ];
             for i in 0..SHOP.len() {
                 let key = keys[i % sim::BASE_ITEMS];
-                let pressed = is_key_pressed(key) && shift == (i >= sim::BASE_ITEMS);
+                // number keys buy base items and (with Shift) upgrades; actives are clicked
+                let pressed = sim::active_slot(i).is_none()
+                    && is_key_pressed(key)
+                    && shift == (i >= sim::BASE_ITEMS);
                 if right && hud::row(i).contains(m) {
                     // right-click sells one for half its price
                     if self.g.sell(i) {
@@ -285,6 +288,20 @@ impl Match {
         if is_key_pressed(KeyCode::H) {
             self.g.walk_home();
             self.toast("Returning to base");
+        }
+        // Z X C: active items (the Wayglass Shard steps toward the cursor)
+        for (slot, key) in [KeyCode::Z, KeyCode::X, KeyCode::C].into_iter().enumerate() {
+            if is_key_pressed(key) && !self.g.use_item(slot, target) {
+                a.ui("error");
+                let k = sim::ACTIVE_ITEMS[slot];
+                self.toast(&if self.g.units[0].items[k] == 0 {
+                    format!("No {}    •    Buy it at the shop", SHOP[k].0)
+                } else if self.g.item_cooldown(0, slot) > 0. {
+                    format!("{} is recharging", SHOP[k].0)
+                } else {
+                    format!("{} can't be used now", SHOP[k].0)
+                });
+            }
         }
         if !over {
             let attack = is_key_pressed(KeyCode::A);
@@ -357,12 +374,27 @@ impl Match {
         }
         a.react(&self.g, self.cam, 0);
         let near = |p: Vec2| (p.x - self.cam.x).abs() < 1300. && (p.y - self.cam.y).abs() < 950.;
+        let mut news = None;
         for c in self.g.cues_since(self.cast_seen) {
             // fog of war: nothing Dawn didn't see happen
             if c.heard_by(0) != sim::Heard::Seen {
                 continue;
             }
             match c.cue {
+                sim::Cue::ShrineRise { spot } => {
+                    news = Some(if spot == 0 {
+                        "The Gloamwell rises in the north river"
+                    } else {
+                        "The Gloamwell rises in the south river"
+                    })
+                }
+                sim::Cue::ShrineClaim { team } => {
+                    news = Some(if team == 0 {
+                        "Dawn claims the Gloamwell    •    Its Favor is yours"
+                    } else {
+                        "Dusk claims the Gloamwell"
+                    })
+                }
                 sim::Cue::Cast { src, .. } => {
                     if self.cast_at.len() <= src {
                         self.cast_at.resize(src + 1, f32::MIN);
@@ -377,6 +409,9 @@ impl Match {
                 }
                 _ => {}
             }
+        }
+        if let Some(n) = news {
+            self.toast(n);
         }
         let now = self.g.time;
         self.sparks.retain(|s| now - s.0 < 0.3);
@@ -427,6 +462,15 @@ impl Match {
             let burn = sim::FOUNTAIN_BURN_RADIUS;
             draw_circle(p.x, p.y, burn, TEAM[team].with_alpha(0.06));
             draw_circle_lines(p.x, p.y, burn, 4., TEAM[team].with_alpha(0.7));
+        }
+        // the Gloamwell: its claim ring while it stands, faintly just before it rises
+        let sh = &g.inner.shrine;
+        if sh.active || sh.next - g.time < 12. {
+            let p = g.shrine_target();
+            let a = if sh.active { 0.85 } else { 0.35 };
+            let (r, c) = (sim::SHRINE_RADIUS, hud::SHRINE_C);
+            draw_circle(p.x, p.y, r, c.with_alpha(0.08 * a));
+            draw_circle_lines(p.x, p.y, r, 5., c.with_alpha(a));
         }
         self.spell_ground();
         let mouse = self.cam + (ui.mouse - vec2(720., 450.)) * self.zoom;
