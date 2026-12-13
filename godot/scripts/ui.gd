@@ -1,6 +1,6 @@
 class_name Ui
 ## Immediate-mode drawing kit for the HUD and menus: fonts (Cinzel display, Manrope body),
-## framed panels in dark slate and warm gold, bars, text with outlines, procedural icons.
+## carved panels in dark slate and bevelled bronze, bars, text with outlines, procedural icons.
 
 const INK := Defs.INK
 const GOLD := Defs.GOLD
@@ -44,37 +44,125 @@ static func bold() -> Font:
 		_bold = v
 	return _bold
 
-## Framed panel: dark fill, thin gold (or given) border, soft drop shadow, inner highlight.
+## Bronze metalwork for the framed panels: body, lit edge and shadowed edge.
+const BRONZE := Color8(150, 112, 62)
+const BRONZE_HI := Color8(228, 190, 122)
+const BRONZE_LO := Color8(58, 40, 22)
+
+static var _shade_cols := PackedColorArray([Color(), Color(), Color(), Color()])
+static var _shade_pts := PackedVector2Array([Vector2(), Vector2(), Vector2(), Vector2()])
+
+## Framed panel: dark fill, bevelled border in the given colour (gold by default), soft drop
+## shadow. The border is carved rather than flat: a dark hairline outside it, a lit lip
+## along its top and left, a shadowed one along its bottom and right, and the fill shades
+## from a faint sheen at the top to a little darker at the foot. Corners are cut nearly
+## square (half the asked radius), like dressed stone.
 static func panel(ci: CanvasItem, r: Rect2, fill := INK, border := GOLD, radius := 6, width := 2, shadow := true) -> void:
+	radius = radius / 2
 	var key := hash(fill) ^ (hash(border) * 31) ^ (radius << 4) ^ (width << 12) ^ (int(shadow) << 20)
 	var sb: StyleBoxFlat = _boxes.get(key)
-	if sb == null or sb.bg_color != fill or sb.border_color != border or sb.border_width_top != width \
+	if sb == null or sb.bg_color != fill or sb.border_color != _metal(border) or sb.border_width_top != width \
 			or sb.corner_radius_top_left != radius or (sb.shadow_size > 0) != shadow:
 		sb = StyleBoxFlat.new()
 		sb.bg_color = fill
-		sb.border_color = border
+		sb.border_color = _metal(border)
 		sb.set_border_width_all(width)
 		sb.set_corner_radius_all(radius)
 		sb.anti_aliasing = true
 		if shadow:
-			sb.shadow_color = Color(0, 0, 0, 0.45)
+			sb.shadow_color = Color(0, 0, 0, 0.5)
 			sb.shadow_size = 10
-			sb.shadow_offset = Vector2(0, 3)
+			sb.shadow_offset = Vector2(0, 4)
 		_boxes[key] = sb
 	ci.draw_style_box(sb, r)
-	# inner top highlight, like bevelled metal trim
-	if width > 0 and r.size.y > 20:
-		ci.draw_line(r.position + Vector2(radius + 2, width + 1), Vector2(r.end.x - radius - 2, r.position.y + width + 1),
-			Color(border, border.a * 0.35), 1.0)
+	if r.size.x < 8.0 or r.size.y < 8.0:
+		return
+	var a := border.a
+	# outer hairline: lifts the panel off the busy 3D view
+	ci.draw_rect(r.grow(0.5), Color(0, 0, 0, 0.55 * a), false, 1.0)
+	if width <= 0:
+		return
+	# fill: a faint sheen at the top falling to a little shade at the foot
+	var inner := r.grow(-width)
+	if inner.size.y > 12.0:
+		_shade_pts[0] = inner.position
+		_shade_pts[1] = Vector2(inner.end.x, inner.position.y)
+		_shade_pts[2] = inner.end
+		_shade_pts[3] = Vector2(inner.position.x, inner.end.y)
+		var top := Color(1, 0.94, 0.82, 0.045 * fill.a)
+		var foot := Color(0, 0, 0, 0.14 * fill.a)
+		_shade_cols[0] = top
+		_shade_cols[1] = top
+		_shade_cols[2] = foot
+		_shade_cols[3] = foot
+		ci.draw_polygon(_shade_pts, _shade_cols)
+	# bevel: lit lip top and left, shadowed lip bottom and right, just inside the border
+	var lit := Color(border.lightened(0.35), 0.42 * a)
+	var dark := Color(0, 0, 0, 0.42 * a)
+	var x0 := inner.position.x + 0.5
+	var y0 := inner.position.y + 0.5
+	var x1 := inner.end.x - 0.5
+	var y1 := inner.end.y - 0.5
+	var c := float(radius)
+	ci.draw_line(Vector2(x0 + c, y0), Vector2(x1 - c, y0), lit, 1.0)
+	ci.draw_line(Vector2(x0, y0 + c), Vector2(x0, y1 - c), Color(lit, lit.a * 0.6), 1.0)
+	ci.draw_line(Vector2(x0 + c, y1), Vector2(x1 - c, y1), dark, 1.0)
+	ci.draw_line(Vector2(x1, y0 + c), Vector2(x1, y1 - c), dark, 1.0)
 
-## Ornate console frame: double gold line with corner studs.
+## Gold borders are drawn as warm bronze (the lit lip supplies the bright edge); any
+## other border colour (team, warning, accent) is kept.
+static func _metal(border: Color) -> Color:
+	if is_equal_approx(border.r, GOLD.r) and is_equal_approx(border.g, GOLD.g) and is_equal_approx(border.b, GOLD.b):
+		return Color(BRONZE.lerp(GOLD, 0.35), border.a)
+	return border
+
+## Ornate console frame: a bevelled bronze border, a carved channel inside it, bronze
+## corner brackets with a stud at each corner and a small crest at the top of wide frames.
 static func frame(ci: CanvasItem, r: Rect2, fill := INK) -> void:
-	panel(ci, r, fill, Defs.GOLD_DEEP, 8, 2)
-	var inner := r.grow(-5)
-	ci.draw_rect(inner, Color(GOLD, 0.28), false, 1.0)
-	for c in [r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]:
-		ci.draw_circle(c, 5.0, Defs.GOLD_DEEP)
-		ci.draw_circle(c, 3.0, GOLD)
+	panel(ci, r, fill, BRONZE.lerp(BRONZE_HI, 0.22), 6, 3)
+	# the carved channel: a dark groove with a lit lip under it
+	var inner := r.grow(-7)
+	ci.draw_rect(inner, Color(0, 0, 0, 0.4 * fill.a), false, 1.0)
+	ci.draw_rect(inner.grow(-1), Color(BRONZE_HI, 0.14), false, 1.0)
+	var arm := clampf(minf(r.size.x, r.size.y) * 0.16, 12.0, 28.0)
+	_bracket(ci, r.position, Vector2(1, 1), arm)
+	_bracket(ci, Vector2(r.end.x, r.position.y), Vector2(-1, 1), arm)
+	_bracket(ci, r.end, Vector2(-1, -1), arm)
+	_bracket(ci, Vector2(r.position.x, r.end.y), Vector2(1, -1), arm)
+	if r.size.x > 240.0:
+		_crest(ci, Vector2(r.get_center().x, r.position.y + 1.0))
+
+## A corner bracket: an L of bronze plate along both edges from corner `p` (`d` points
+## inward), lit on its outer edges, with a diamond stud on the corner.
+static func _bracket(ci: CanvasItem, p: Vector2, d: Vector2, arm: float) -> void:
+	p -= d * 2.0  # set a little proud of the frame's edge, like a fitted metal cap
+	var t := 5.0
+	var plate := PackedVector2Array([p, p + Vector2(arm, 0) * d, p + Vector2(arm - t, t) * d,
+		p + Vector2(t, t) * d, p + Vector2(t, arm - t) * d, p + Vector2(0, arm) * d])
+	ci.draw_colored_polygon(plate, BRONZE)
+	plate.append(p)
+	ci.draw_polyline(plate, BRONZE_LO, 1.0, true)
+	ci.draw_line(p + Vector2(1, 1) * d, p + Vector2(arm - 1, 1) * d, Color(BRONZE_HI, 0.85), 1.0)
+	ci.draw_line(p + Vector2(1, 1) * d, p + Vector2(1, arm - 1) * d, Color(BRONZE_HI, 0.6), 1.0)
+	var q := p + Vector2(3.0, 3.0) * d
+	var k := 5.5
+	var stud := PackedVector2Array([q + Vector2(0, -k), q + Vector2(k, 0), q + Vector2(0, k), q + Vector2(-k, 0)])
+	ci.draw_colored_polygon(stud, BRONZE_HI)
+	stud.append(stud[0])
+	ci.draw_polyline(stud, BRONZE_LO, 1.0, true)
+	ci.draw_circle(q + Vector2(-1.0, -1.0), 1.2, Color(1, 0.97, 0.88, 0.8))
+
+## A small crest on a frame's top edge: a diamond flanked by two short bars.
+static func _crest(ci: CanvasItem, c: Vector2) -> void:
+	for side in [-1.0, 1.0]:
+		ci.draw_line(c + Vector2(side * 9.0, 0), c + Vector2(side * 30.0, 0), BRONZE_LO, 4.0)
+		ci.draw_line(c + Vector2(side * 9.0, -0.5), c + Vector2(side * 30.0, -0.5), Color(BRONZE_HI, 0.75), 1.5)
+	var k := 7.0
+	var gem := PackedVector2Array([c + Vector2(0, -k), c + Vector2(k, 0), c + Vector2(0, k), c + Vector2(-k, 0)])
+	ci.draw_colored_polygon(gem, BRONZE)
+	gem.append(gem[0])
+	ci.draw_polyline(gem, BRONZE_LO, 1.0, true)
+	ci.draw_colored_polygon(PackedVector2Array([c + Vector2(0, -k + 2.5), c + Vector2(k - 2.5, 0), c, c + Vector2(-k + 2.5, 0)]), Color(BRONZE_HI, 0.9))
 
 static func text(ci: CanvasItem, s: String, pos: Vector2, size: int, color := LIGHT, font: Font = null,
 		align := HORIZONTAL_ALIGNMENT_LEFT, width := -1.0, outline := 0) -> void:
