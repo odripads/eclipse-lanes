@@ -1,5 +1,7 @@
 use macroquad::prelude::*;
 pub const SIZE: f32 = 4800.;
+/// Entries in `sim::SHOP` (the length of `Unit::items`).
+pub const ITEM_KINDS: usize = 15;
 pub const BASES: [Vec2; 2] = [vec2(320., 4480.), vec2(4480., 320.)];
 /// How far behind its core, toward its corner, each team's fountain stands: clear
 /// of the core's plinth, on a terrace of its own (`terrain.rs`).
@@ -65,8 +67,8 @@ pub struct Unit {
     pub cs: usize,
     pub respawn: f32,
     pub cd: [f32; 4],
-    /// Copies held of each `sim::SHOP` item (base items, then upgrades).
-    pub items: [usize; 12],
+    /// Copies held of each `sim::SHOP` item (base items, upgrades, then active items).
+    pub items: [usize; ITEM_KINDS],
     // simulation may use parallel private state in Game.inner
 }
 /// A short-lived visual. `kind` picks the look:

@@ -319,10 +319,11 @@ pub const CAST_POINT: [[f32; 4]; 10] = [
 ];
 
 /// (name, short description, gold). `Unit::items[k]` counts copies of SHOP[k].
-/// The first `BASE_ITEMS` are bought outright; the rest are upgrades, each made
-/// from two items plus recipe gold (see `RECIPES`). An upgrade's price here is
-/// its full price: both components plus the recipe.
-pub const SHOP: [(&str, &str, usize); 12] = [
+/// The first `BASE_ITEMS` are bought outright; then come the upgrades, each made
+/// from two items plus recipe gold (see `RECIPES`), whose price here is the full
+/// price: both components plus the recipe. The last three are the active items
+/// (`ACTIVE_ITEMS`): bought outright, one copy each, used with a key.
+pub const SHOP: [(&str, &str, usize); ITEM_KINDS] = [
     ("Ember Blade", "+16 attack damage", 400),
     ("Bastion Plate", "+220 max health", 450),
     ("Focus Prism", "+120 mana, -10% cooldowns", 350),
@@ -359,7 +360,91 @@ pub const SHOP: [(&str, &str, usize); 12] = [
         "+110 ability power  (2 Astral Orb + 650)",
         1550,
     ),
+    (
+        "Clearwater Charm",
+        "+150 max health. Use: wash off roots, silences, slows and poisons (32 s cooldown)",
+        800,
+    ),
+    (
+        "Wayglass Shard",
+        "+20 move speed. Use: step up to 550 toward the point; roots block it (18 s cooldown)",
+        850,
+    ),
+    (
+        "Hearthward Lantern",
+        "+200 max health, +100 mana. Use: you and allied heroes within 700 gain a 120 + 12 per level shield for 5 s (45 s cooldown)",
+        1050,
+    ),
 ];
+
+/// The active items, as `SHOP` indices, in key order (Z, X, C on both clients).
+pub const ACTIVE_ITEMS: [usize; 3] = [12, 13, 14];
+/// Clearwater Charm: a self-cleanse.
+pub const CLEARWATER: usize = 12;
+/// Wayglass Shard: a short step through space.
+pub const WAYGLASS: usize = 13;
+/// Hearthward Lantern: a shield for the nearby team.
+pub const HEARTHWARD: usize = 14;
+/// Cooldown of each active item (seconds, `ACTIVE_ITEMS` order). Item cooldowns
+/// are not cut by cooldown reduction.
+pub const ITEM_COOLDOWN: [f32; 3] = [32., 18., 45.];
+/// Wayglass Shard: longest step.
+pub const WAYGLASS_RANGE: f32 = 550.;
+/// Hearthward Lantern: reach, and shield = base + per level, lasting `.3` s.
+pub const HEARTHWARD_SHIELD: (f32, f32, f32, f32) = (700., 120., 12., 5.);
+
+/// The active slot (0 Z, 1 X, 2 C) of `SHOP[k]`, if it is an active item.
+pub fn active_slot(k: usize) -> Option<usize> {
+    ACTIVE_ITEMS.iter().position(|&a| a == k)
+}
+
+// ---------------------------------------------------------------- the Gloamwell
+
+/// The river shrine: it rises every `SHRINE_PERIOD` seconds from `SHRINE_FIRST`,
+/// alternating between these two river spots (north, then south). Both lie on the
+/// river, the line every point of which is as far from one base as the other.
+pub const SHRINE_SPOTS: [Vec2; 2] = [vec2(1640., 1640.), vec2(3160., 3160.)];
+pub const SHRINE_FIRST: f32 = 120.;
+pub const SHRINE_PERIOD: f32 = 120.;
+/// Heroes inside this radius claim it...
+pub const SHRINE_RADIUS: f32 = 260.;
+/// ...after this many seconds with no enemy hero inside (time builds up while
+/// one team holds it, freezes while both do, and drains while nobody does).
+pub const SHRINE_CLAIM: f32 = 3.;
+/// The claiming team's heroes then carry the Gloamwell's Favor this long: their
+/// spells hit for 1 + `FAVOR_DAMAGE` times as much and they move `FAVOR_SPEED`
+/// faster.
+pub const FAVOR_TIME: f32 = 60.;
+pub const FAVOR_DAMAGE: f32 = 0.15;
+pub const FAVOR_SPEED: f32 = 20.;
+
+/// The Gloamwell's state (see `SHRINE_SPOTS`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Shrine {
+    /// Risen and waiting to be claimed.
+    pub active: bool,
+    /// Where it stands (index into `SHRINE_SPOTS`).
+    pub spot: usize,
+    /// Sim time of the next rising (while dormant).
+    pub next: f32,
+    /// Claim time built up by each team.
+    pub claim: [f32; 2],
+    /// Seconds of the Favor left per team.
+    pub favor: [f32; 2],
+    /// Risings so far, claims per team, and risings both teams fought over
+    /// (heroes of both inside at once).
+    pub risen: usize,
+    pub claims: [usize; 2],
+    pub contested: usize,
+    /// Both teams have stood in this rising's ring together.
+    pub fought: bool,
+}
+
+impl Shrine {
+    pub fn pos(&self) -> Vec2 {
+        SHRINE_SPOTS[self.spot % 2]
+    }
+}
 
 /// Items `SHOP[..BASE_ITEMS]` are bought outright; the rest are upgrades.
 pub const BASE_ITEMS: usize = 6;
@@ -402,7 +487,7 @@ const fn stats(damage: f32, health: f32, mana: f32, cooldown: f32, speed: f32, l
 }
 
 /// `ItemStats` of each `SHOP` item.
-pub const ITEM_STATS: [ItemStats; 12] = [
+pub const ITEM_STATS: [ItemStats; ITEM_KINDS] = [
     stats(16., 0., 0., 0., 0., 0., 0.),
     stats(0., 220., 0., 0., 0., 0., 0.),
     stats(0., 0., 120., 0.1, 0., 0., 0.),
@@ -415,6 +500,9 @@ pub const ITEM_STATS: [ItemStats; 12] = [
     stats(0., 250., 0., 0., 70., 0., 0.),
     stats(30., 0., 0., 0., 0., 0.22, 0.),
     stats(0., 0., 0., 0., 0., 0., 110.),
+    stats(0., 150., 0., 0., 0., 0., 0.),
+    stats(0., 0., 0., 0., 20., 0., 0.),
+    stats(0., 200., 100., 0., 0., 0., 0.),
 ];
 
 /// Selling an item refunds this fraction of its full price.
@@ -631,6 +719,8 @@ pub struct Ex {
     pub buyback_at: f32,
     /// Bots: items of the opening shop plan bought so far.
     pub shop_step: usize,
+    /// Heroes: seconds until each active item (`ACTIVE_ITEMS` order) is ready.
+    pub item_cd: [f32; 3],
     /// Bots: a team assignment (gank, defence, push) and the sim time it lapses.
     pub task: Option<(Task, f32)>,
     /// How this unit walks to its current goal round trees and cliffs (see `waypoint`).
@@ -657,6 +747,8 @@ pub enum Task {
     Defend(usize),
     /// Siege enemy structure `.0` while the team has the numbers after a fight.
     Push(usize),
+    /// Claim (or fight for) the Gloamwell in the river.
+    Shrine,
 }
 
 /// A delayed area strike (meteor, avalanche, artillery shell). Lands after `t`.
@@ -818,6 +910,20 @@ pub enum Cue {
         src: usize,
         slot: usize,
     },
+    /// Hero `src` used active item `slot` (0 Clearwater Charm, 1 Wayglass Shard,
+    /// 2 Hearthward Lantern) where it stood.
+    ItemUse {
+        src: usize,
+        slot: usize,
+    },
+    /// The Gloamwell rose at `SHRINE_SPOTS[spot]` (public news).
+    ShrineRise {
+        spot: usize,
+    },
+    /// Team `team` claimed the Gloamwell and carries its Favor (public news).
+    ShrineClaim {
+        team: usize,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -903,6 +1009,13 @@ pub struct State {
     /// What each team sees (fog of war), and when it is next brought up to date.
     pub sight: Sight,
     pub sight_t: f32,
+    /// The river shrine and the Favor it grants.
+    pub shrine: Shrine,
+    /// Damage enemy heroes (and their summons) dealt to each team's heroes, by
+    /// spells and by attacks: bots read it to shop against casters.
+    pub hero_dmg_taken: [[f32; 2]; 2],
+    /// Uses of each active item (`ACTIVE_ITEMS` order), both teams together.
+    pub item_uses: [usize; 3],
 }
 
 struct Base {
@@ -950,14 +1063,14 @@ const fn base(
 /// attack period, damage-taken multiplier.
 const HERO_BASE: [Base; 10] = [
     base(540., 85., 50., 4.5, 550., 330., 300., 35., 0.8, 1.),
-    base(660., 92., 50., 3.4, 160., 320., 260., 25., 0.9, 0.96),
+    base(640., 86., 49., 3.3, 160., 320., 260., 25., 0.9, 1.),
     base(470., 76., 40., 3., 500., 325., 420., 45., 0.9, 1.),
     base(700., 96., 58., 3.8, 150., 310., 280., 28., 1.05, 0.97),
-    base(660., 104., 64., 6.5, 150., 350., 260., 26., 0.68, 0.94),
-    base(540., 86., 43., 3.2, 575., 320., 440., 48., 0.95, 1.),
-    base(600., 94., 50., 3.6, 550., 320., 400., 42., 0.95, 0.94),
-    base(800., 125., 75., 7., 155., 340., 230., 22., 0.8, 0.85),
-    base(545., 85., 44., 3.3, 550., 315., 420., 45., 0.95, 0.94),
+    base(640., 100., 63., 6.2, 150., 350., 260., 26., 0.68, 0.97),
+    base(555., 88., 43., 3.2, 575., 320., 440., 48., 0.95, 1.),
+    base(630., 98., 52., 3.8, 550., 320., 400., 42., 0.95, 0.92),
+    base(780., 120., 72., 6.6, 155., 340., 230., 22., 0.8, 0.89),
+    base(555., 87., 44., 3.3, 550., 315., 420., 45., 0.95, 0.94),
     base(620., 97., 52., 4.2, 575., 300., 300., 32., 1.0, 1.),
 ];
 
@@ -1084,7 +1197,7 @@ fn mk(id: usize, team: usize, kind: Kind, pos: Vec2) -> Unit {
         cs: 0,
         respawn: 0.,
         cd: [0.; 4],
-        items: [0; 12],
+        items: [0; ITEM_KINDS],
     }
 }
 
@@ -1143,6 +1256,12 @@ impl Game {
                 gank_t: [0.; 2],
                 sight: Sight::default(),
                 sight_t: 0.,
+                shrine: Shrine {
+                    next: SHRINE_FIRST,
+                    ..Default::default()
+                },
+                hero_dmg_taken: [[0.; 2]; 2],
+                item_uses: [0; 3],
             },
         };
         let picks = lineup(&mut g);
@@ -1282,7 +1401,15 @@ impl Game {
         let u = &self.units[i];
         let e = &self.inner.ex[i];
         let base = match u.kind {
-            Kind::Hero(h) => hero_base(h).speed + Self::item_stats(&u.items).speed.min(110.),
+            Kind::Hero(h) => {
+                hero_base(h).speed
+                    + Self::item_stats(&u.items).speed.min(110.)
+                    + if self.inner.shrine.favor[u.team] > 0. {
+                        FAVOR_SPEED
+                    } else {
+                        0.
+                    }
+            }
             Kind::Melee | Kind::Ranged => 300.,
             _ => 0.,
         };
@@ -1380,7 +1507,7 @@ impl Game {
     }
 
     /// Summed `ItemStats` of an inventory.
-    pub fn item_stats(items: &[usize; 12]) -> ItemStats {
+    pub fn item_stats(items: &[usize; ITEM_KINDS]) -> ItemStats {
         let mut t = ItemStats::default();
         for (&n, s) in items.iter().zip(ITEM_STATS.iter()) {
             let n = n as f32;
@@ -1538,7 +1665,11 @@ impl Game {
                 own(unit) || (sees && unit < self.units.len() && !self.hidden(unit, team))
             }
             Cue::Respawn { unit } => own(unit) || sees,
+            Cue::ItemUse { src, .. } => {
+                own(src) || (sees && src < self.units.len() && !self.hidden(src, team))
+            }
             Cue::TowerUnderAttack { team: t } => t == team || sees,
+            Cue::ShrineRise { .. } | Cue::ShrineClaim { .. } => true,
             Cue::FirstBlood { .. }
             | Cue::MultiKill { .. }
             | Cue::Streak { .. }
@@ -1759,6 +1890,156 @@ impl Game {
         self.buyback_by(0)
     }
 
+    /// Player Z / X / C: use active item `slot` (0 Clearwater Charm, 1 Wayglass
+    /// Shard, 2 Hearthward Lantern), aimed at `p` (the Shard steps toward it).
+    /// Items go off at once, with no cast point, and silences don't stop them.
+    pub fn use_item(&mut self, slot: usize, p: Vec2) -> bool {
+        self.update_sight();
+        self.use_item_by(0, slot, p)
+    }
+
+    /// Seconds until hero `i` may use active item `slot` again.
+    pub fn item_cooldown(&self, i: usize, slot: usize) -> f32 {
+        self.inner
+            .ex
+            .get(i)
+            .and_then(|e| e.item_cd.get(slot))
+            .copied()
+            .unwrap_or(0.)
+    }
+
+    /// Hero `i` holds active item `slot` and may use it now: alive, not stunned,
+    /// off cooldown, and (for the Wayglass Shard) not rooted.
+    pub fn item_ready(&self, i: usize, slot: usize) -> bool {
+        let Some(&k) = ACTIVE_ITEMS.get(slot) else {
+            return false;
+        };
+        if i >= 10 || !self.alive(i) || self.winner.is_some() || self.units[i].items[k] == 0 {
+            return false;
+        }
+        let e = &self.inner.ex[i];
+        e.item_cd[slot] <= 0.
+            && e.stun <= 0.
+            && e.knock_t <= 0.
+            && !(slot == 1 && e.root > 0. && e.rage <= 0.)
+    }
+
+    pub(crate) fn use_item_by(&mut self, i: usize, slot: usize, p: Vec2) -> bool {
+        if !self.item_ready(i, slot) {
+            return false;
+        }
+        let pos = self.units[i].pos;
+        let team = self.units[i].team;
+        self.inner.ex[i].item_cd[slot] = ITEM_COOLDOWN[slot];
+        match slot {
+            // Clearwater Charm: shed roots, silences, slows and poisons
+            0 => {
+                let id = self.units[i].id;
+                self.inner.dots.retain(|d| !(d.tgt == i && d.tgt_id == id));
+                let e = &mut self.inner.ex[i];
+                e.root = 0.;
+                e.silence = 0.;
+                e.slow = 0.;
+                e.slow_pct = 0.;
+                e.dot = 0.;
+                self.fx(pos, pos, 90., team, 0.6, 20);
+            }
+            // Wayglass Shard: step toward the point, landing on open ground
+            1 => {
+                let to = (pos + (p - pos).clamp_length_max(WAYGLASS_RANGE))
+                    .clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
+                let to = nav::grid().nearest_open(to);
+                self.interrupt(i);
+                self.cancel_cast(i);
+                self.break_channel(i);
+                self.units[i].pos = to;
+                self.inner.ex[i].plan = Plan::default();
+                self.fx(pos, pos, 40., team, 0.4, 14);
+                self.fx(to, to, 40., team, 0.4, 14);
+            }
+            // Hearthward Lantern: shield every allied hero near
+            _ => {
+                let (r, base, per, t) = HEARTHWARD_SHIELD;
+                let amount = base + per * self.units[i].level as f32;
+                for j in 0..10 {
+                    let q = self.units[j].pos;
+                    if self.units[j].team == team && self.alive(j) && q.distance(pos) <= r {
+                        let e = &mut self.inner.ex[j];
+                        e.shield = e.shield.max(amount);
+                        e.shield_t = e.shield_t.max(t);
+                        self.fx(q, q, 40., team, 0.6, 5);
+                    }
+                }
+                self.fx(pos, pos, r, team, 0.7, 11);
+            }
+        }
+        self.inner.item_uses[slot] += 1;
+        self.cue(pos, Cue::ItemUse { src: i, slot });
+        true
+    }
+
+    /// The Gloamwell: rise on schedule, build up claims, grant the Favor.
+    fn tick_shrine(&mut self, dt: f32) {
+        let now = self.time;
+        let sh = &mut self.inner.shrine;
+        for f in &mut sh.favor {
+            *f = (*f - dt).max(0.);
+        }
+        if !sh.active {
+            if now >= sh.next {
+                sh.active = true;
+                sh.spot = sh.risen % 2;
+                sh.risen += 1;
+                sh.claim = [0.; 2];
+                sh.fought = false;
+                let (p, spot) = (sh.pos(), sh.spot);
+                self.cue(p, Cue::ShrineRise { spot });
+            }
+            return;
+        }
+        let p = sh.pos();
+        let mut inside = [0usize; 2];
+        for j in 0..10 {
+            if self.alive(j) && self.units[j].pos.distance(p) <= SHRINE_RADIUS {
+                inside[self.units[j].team] += 1;
+            }
+        }
+        let sh = &mut self.inner.shrine;
+        let holder = match inside {
+            [0, 0] => {
+                for c in &mut sh.claim {
+                    *c = (*c - 0.5 * dt).max(0.);
+                }
+                None
+            }
+            [_, 0] => Some(0),
+            [0, _] => Some(1),
+            _ => {
+                sh.fought = true;
+                None
+            }
+        };
+        let Some(t) = holder else {
+            return;
+        };
+        sh.claim[t] += dt;
+        sh.claim[1 - t] = (sh.claim[1 - t] - dt).max(0.);
+        if sh.claim[t] < SHRINE_CLAIM {
+            return;
+        }
+        sh.active = false;
+        sh.favor[t] = FAVOR_TIME;
+        sh.claims[t] += 1;
+        if sh.fought {
+            sh.contested += 1;
+        }
+        sh.next = ((now / SHRINE_PERIOD).floor() + 1.) * SHRINE_PERIOD;
+        self.fx(p, p, SHRINE_RADIUS, t, 0.8, 11);
+        self.cue(p, Cue::ShrineClaim { team: t });
+        let name = ["Dawn", "Dusk"][t];
+        self.log(format!("{name} claims the Gloamwell"));
+    }
+
     /// Items hero `i` holds (each takes one of the `MAX_ITEMS` slots).
     pub fn held(&self, i: usize) -> usize {
         self.units[i].items.iter().sum()
@@ -1795,6 +2076,10 @@ impl Game {
     /// Hero `i` could buy `SHOP[k]` right now (in reach of the shop, gold, a slot).
     pub fn can_buy(&self, i: usize, k: usize) -> bool {
         if k >= SHOP.len() || !self.can_shop(i) || self.winner.is_some() {
+            return false;
+        }
+        // one copy of each active item
+        if active_slot(k).is_some() && self.units[i].items[k] > 0 {
             return false;
         }
         let (cost, used) = self.price(i, k);
@@ -3038,8 +3323,20 @@ impl Game {
         if !ability && self.inner.ex[tgt].armor_t > 0. && armor > 0. {
             a *= 1. - 0.06 * armor / (1. + 0.06 * armor);
         }
+        // the Gloamwell's Favor: the heroes' spells hit harder
+        let dealer = if src < 10 {
+            Some(src)
+        } else {
+            self.inner.ex[src].owner
+        };
+        if ability && dealer.is_some() && self.inner.shrine.favor[st] > 0. {
+            a *= 1. + FAVOR_DAMAGE;
+        }
         if tgt == 0 && self.inner.practice {
             a *= 0.60;
+        }
+        if dealer.is_some() && tgt < 10 && enemy {
+            self.inner.hero_dmg_taken[tt][ability as usize] += a;
         }
         let dealt = a;
         let e = &mut self.inner.ex[tgt];
@@ -3721,6 +4018,7 @@ impl Game {
             self.spawn_wave();
         }
         self.timers(dt);
+        self.tick_shrine(dt);
         // delayed abilities
         let mut k = 0;
         while k < self.inner.pending.len() && self.winner.is_none() {
@@ -3895,6 +4193,9 @@ impl Game {
             }
             if i >= 10 {
                 continue;
+            }
+            for c in &mut e.item_cd {
+                *c = (*c - dt).max(0.);
             }
             let u = &mut self.units[i];
             for c in &mut u.cd {
@@ -4418,6 +4719,18 @@ mod tests {
         deaths: [usize; 10],
         casts: [usize; 10],
         never_cast: usize,
+        /// The Gloamwell: risings, claims per side, risings fought over (both
+        /// teams in the ring at once), matches with a fight over it, matches where
+        /// both sides claimed it, and active item uses.
+        risen: usize,
+        claims: [usize; 2],
+        fought: usize,
+        fought_matches: usize,
+        both_claimed: usize,
+        item_uses: [usize; 3],
+        actives_held: usize,
+        /// Active items held at the end, per hero and item.
+        active_by_hero: [[usize; 3]; 10],
     }
 
     /// Play `n` matches (player hero `k % 10`) on all cores.
@@ -4450,6 +4763,25 @@ mod tests {
         for g in &games {
             r.games += 1;
             r.lengths.push(g.time);
+            let sh = &g.inner.shrine;
+            r.risen += sh.risen;
+            r.claims[0] += sh.claims[0];
+            r.claims[1] += sh.claims[1];
+            r.fought += sh.contested;
+            r.fought_matches += (sh.contested > 0) as usize;
+            r.both_claimed += (sh.claims[0] > 0 && sh.claims[1] > 0) as usize;
+            for k in 0..3 {
+                r.item_uses[k] += g.inner.item_uses[k];
+            }
+            for i in 0..10 {
+                let h = g.hero_of(i).unwrap();
+                for (a, &k) in ACTIVE_ITEMS.iter().enumerate() {
+                    r.active_by_hero[h][a] += g.units[i].items[k];
+                }
+            }
+            r.actives_held += (0..10)
+                .map(|i| ACTIVE_ITEMS.iter().map(|&k| g.units[i].items[k]).sum::<usize>())
+                .sum::<usize>();
             if let Some(w) = g.winner {
                 r.decided += 1;
                 r.side_wins[w] += 1;
@@ -4487,18 +4819,38 @@ mod tests {
             pct(0.1), pct(0.5), pct(0.9), pct(0.99)
         );
         println!(
-            "| Hero | Win % | Damage / match | Kills / match | Deaths / match | Casts / match |"
+            "Gloamwell: {:.1} risings / match, claims Dawn {:.2} / Dusk {:.2} per match, {:.1} fought over per match, fought over in {:.0}% of matches, both sides claimed in {:.0}%",
+            r.risen as f32 / n,
+            r.claims[0] as f32 / n,
+            r.claims[1] as f32 / n,
+            r.fought as f32 / n,
+            100. * r.fought_matches as f32 / n,
+            100. * r.both_claimed as f32 / n,
         );
-        println!("| --- | --- | --- | --- | --- | --- |");
+        println!(
+            "Active items: {:.1} held at the end / match; uses / match: Charm {:.1}, Shard {:.1}, Lantern {:.1}",
+            r.actives_held as f32 / n,
+            r.item_uses[0] as f32 / n,
+            r.item_uses[1] as f32 / n,
+            r.item_uses[2] as f32 / n,
+        );
+        println!(
+            "| Hero | Win % | Damage / match | Kills / match | Deaths / match | Casts / match | Charm / Shard / Lantern held % |"
+        );
+        println!("| --- | --- | --- | --- | --- | --- | --- |");
         for h in 0..10 {
+            let held = r.active_by_hero[h].map(|c| 100. * c as f32 / n);
             println!(
-                "| {} | {:.1} | {:.0} | {:.1} | {:.1} | {:.0} |",
+                "| {} | {:.1} | {:.0} | {:.1} | {:.1} | {:.0} | {:.0} / {:.0} / {:.0} |",
                 HEROES[h],
                 100. * r.wins[h] as f32 / n,
                 r.dealt[h] / n,
                 r.kills[h] as f32 / n,
                 r.deaths[h] as f32 / n,
                 r.casts[h] as f32 / n,
+                held[0],
+                held[1],
+                held[2],
             );
         }
     }
@@ -5539,7 +5891,7 @@ mod tests {
         let mut g = Game::with_seed(0, 3);
         let aethra = (1..10).find(|&i| g.hero_of(i) == Some(2)).unwrap();
         g.inner.ex[aethra].shop_step = PLAN[2].len();
-        g.units[aethra].items = [0; 12];
+        g.units[aethra].items = [0; ITEM_KINDS];
         // Swift Boots are no part of Aethra's upgrades
         for k in [3, 11, 8, 7, 11, 8] {
             g.units[aethra].items[k] += 1;
