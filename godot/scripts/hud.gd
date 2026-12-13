@@ -805,7 +805,7 @@ func _modal(st: Dictionary) -> void:
 		return
 	var lines := [
 		["Right-click  /  click", "Move, or attack the unit under the cursor"],
-		["A  then click   /   S", "Attack-move   /   Stop"],
+		["A  then click   /   S   /   D", "Attack-move   /   Stop   /   Hold"],
 		["Q W E R", "Hold to aim, release to cast   •   Ctrl + key to learn"],
 		["B  /  1 – 6   /   H", "Shop  /  Buy   /   Walk home"],
 		["Tab   /   Alt", "Scores   /   Show attack range"],

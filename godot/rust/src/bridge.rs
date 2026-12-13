@@ -634,9 +634,15 @@ impl SimBridge {
         g.order(Self::pt(x, y), attack_move);
         true
     }
+    /// S: stop, then idle (acquires and chases enemies that come near).
     #[func]
     fn stop(&mut self) {
         self.game_mut().stop();
+    }
+    /// D: hold position (attacks only what comes into range, never chases).
+    #[func]
+    fn hold(&mut self) {
+        self.game_mut().hold();
     }
     /// Cast the player's ability `slot` at (x, y). The cue and any effect it spawns are
     /// collected at once (see `harvest`), so the next `take_spawned` has the cast's visual.

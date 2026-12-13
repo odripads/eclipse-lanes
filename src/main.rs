@@ -307,6 +307,9 @@ impl Match {
             if is_key_pressed(KeyCode::S) {
                 self.g.stop();
             }
+            if is_key_pressed(KeyCode::D) {
+                self.g.hold();
+            }
             for (i, key) in KEYS.iter().enumerate() {
                 if is_key_pressed(*key) && !ctrl {
                     if !self.g.cast(i, target) {

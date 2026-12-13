@@ -481,7 +481,7 @@ impl Match {
         } else {
             for (j, (k, v)) in [
                 ("Click or right-click", "Move or focus an enemy"),
-                ("A   /   S", "Attack-move to cursor   /   Stop"),
+                ("A   /   S   /   D", "Attack-move to cursor   /   Stop   /   Hold"),
                 ("Q W E R", "Cast toward cursor   •   Ctrl + key to learn"),
                 ("B  /  H  /  Tab", "Shop  /  Walk home  /  Hold for scores"),
                 ("Arrows   /   Space", "Pan camera   /   Follow hero"),

@@ -272,6 +272,26 @@ pub fn is_mobility(hero: usize, slot: usize) -> bool {
     )
 }
 
+/// Cast range of an ability that has one: unit-target spells and spells that
+/// land on a chosen point. A player's cast beyond it walks into range first
+/// (`Order::Cast`). Lines, skillshots, dashes, blinks and self-centred spells
+/// have none: they go off at once, a dash or blink as far as it reaches.
+pub fn cast_range(hero: usize, slot: usize) -> Option<f32> {
+    if is_unit_target(hero, slot) {
+        return Some(Game::target_rule(hero, slot).0);
+    }
+    match (hero, slot) {
+        (0, 3) => Some(1000.),
+        (2, 0) | (3, 3) => Some(800.),
+        (2, 3) | (5, 0) => Some(900.),
+        (5, 1) => Some(700.),
+        (6, 2) => Some(400.),
+        (8, 2) | (9, 1) => Some(750.),
+        (9, 3) => Some(2500.),
+        _ => None,
+    }
+}
+
 /// True for abilities cast on an enemy unit (the one nearest the aim point).
 pub fn is_unit_target(hero: usize, slot: usize) -> bool {
     matches!(
@@ -430,6 +450,11 @@ pub const MULTI_KILL_WINDOW: f32 = 18.;
 pub const TOWER_ALARM_PERIOD: f32 = 15.;
 /// A ranged attack still releases if the target is at most this far beyond attack range.
 const RANGE_BUFFER: f32 = 250.;
+/// An idle player hero acquires enemies this close (or in attack range, if
+/// that is longer) and chases them...
+const IDLE_ACQUIRE: f32 = 450.;
+/// ...until the target gets this much farther away than that.
+const IDLE_LEASH: f32 = 250.;
 /// Seconds between fog-of-war updates.
 const SIGHT_PERIOD: f32 = 0.2;
 /// Lane creeps deal this fraction of their attack damage to towers and cores.
@@ -451,6 +476,16 @@ pub enum Order {
     AttackMove(Vec2),
     /// Stand still without auto-acquiring targets (bots waiting for a last hit).
     Hold,
+    /// Player D, hold position: stand fast and attack only what comes into
+    /// attack range, never giving chase.
+    HoldPosition,
+    /// A cast ordered out of range: walk until the target (or point) is in
+    /// cast range, then begin the cast. `tgt` is (index, id) of a unit target.
+    Cast {
+        slot: usize,
+        p: Vec2,
+        tgt: Option<(usize, usize)>,
+    },
 }
 
 /// A basic attack in progress: windup until the attack point, then backswing.
@@ -1500,12 +1535,23 @@ impl Game {
         q
     }
 
-    /// Player stop: drop the order and cancel an attack windup.
+    /// Player S, stop: drop the order and cancel an attack windup. The hero then
+    /// idles, which acquires and chases enemies that come near (`Order::Idle`).
     pub fn stop(&mut self) {
+        self.halt(Order::Idle);
+    }
+
+    /// Player D, hold position: like stop, but the hero stays put and attacks
+    /// only what comes into attack range (`Order::HoldPosition`).
+    pub fn hold(&mut self) {
+        self.halt(Order::HoldPosition);
+    }
+
+    fn halt(&mut self, o: Order) {
         self.interrupt(0);
         self.cancel_cast(0);
         self.break_channel(0);
-        self.inner.ex[0].order = Order::Idle;
+        self.inner.ex[0].order = o;
         self.inner.ex[0].target = None;
     }
 
@@ -1516,16 +1562,38 @@ impl Game {
     /// The spell fires at the end of its cast point (`CAST_POINT`). A cast order
     /// is an explicit new order: when it is valid it replaces a cast point in
     /// progress and ends a channel; an invalid one (cooldown, mana, no target)
-    /// changes nothing.
+    /// changes nothing. A target or point beyond the spell's `cast_range` makes
+    /// the hero walk into range first (`Order::Cast`); any new order cancels that.
     pub fn cast(&mut self, slot: usize, p: Vec2) -> bool {
         self.update_sight();
-        let Some(target) = self.cast_check(0, slot, p) else {
+        let Some(h) = self.cast_ready(0, slot) else {
             return false;
+        };
+        let target = if is_unit_target(h, slot) {
+            // the unit nearest the aim, wherever it stands: out of range it is walked to
+            let (_, heroes) = Self::target_rule(h, slot);
+            let Some(t) = self.spell_target(0, p, f32::INFINITY, heroes) else {
+                return false;
+            };
+            Some(t)
+        } else {
+            None
         };
         self.cancel_cast(0);
         self.break_channel(0);
-        let h = self.hero_kind(0).unwrap_or(0);
-        if is_mobility(h, slot) && (h, slot) != (4, 0) {
+        if !self.in_cast_range(0, slot, p, target) {
+            self.interrupt(0);
+            self.inner.ex[0].order = Order::Cast {
+                slot,
+                p,
+                tgt: target.map(|t| self.tag(t)),
+            };
+            self.inner.ex[0].target = None;
+            return true;
+        }
+        // a cast in range replaces a walk toward an earlier cast
+        let walking = matches!(self.inner.ex[0].order, Order::Cast { .. });
+        if walking || (is_mobility(h, slot) && (h, slot) != (4, 0)) {
             self.inner.ex[0].order = Order::Idle;
             self.inner.ex[0].target = None;
         }
@@ -1802,14 +1870,15 @@ impl Game {
     }
 
     /// Read-only aim preview: the unit that hero `i`'s unit-target ability `slot` would
-    /// hit if cast at `p` (None when the ability targets a point or nothing fits).
+    /// hit if cast at `p`, walking into range first if it must (None when the ability
+    /// targets a point or nothing fits).
     pub fn preview_target(&self, i: usize, slot: usize, p: Vec2) -> Option<usize> {
         let h = self.hero_kind(i)?;
         if slot > 3 || !is_unit_target(h, slot) {
             return None;
         }
-        let (range, heroes) = Self::target_rule(h, slot);
-        self.spell_target(i, p, range, heroes)
+        let (_, heroes) = Self::target_rule(h, slot);
+        self.spell_target(i, p, f32::INFINITY, heroes)
     }
 
     /// Bot (and autopilot) cast: begin ability `slot`'s cast point aimed at `p`.
@@ -1831,6 +1900,17 @@ impl Game {
     /// stunned, silenced, knocked back or rooted for movement spells). Returns the
     /// enemy a unit-target spell would lock onto (None for point spells).
     fn cast_check(&self, i: usize, slot: usize, p: Vec2) -> Option<Option<usize>> {
+        let h = self.cast_ready(i, slot)?;
+        if is_unit_target(h, slot) {
+            let (range, heroes) = Self::target_rule(h, slot);
+            return self.spell_target(i, p, range, heroes).map(Some);
+        }
+        Some(None)
+    }
+
+    /// Hero `i`'s kind when ability `slot` could be cast now, wherever its target:
+    /// learned, off cooldown, affordable, and the hero free to cast.
+    fn cast_ready(&self, i: usize, slot: usize) -> Option<usize> {
         let h = self.hero_kind(i)?;
         if slot > 3 || !self.alive(i) || self.winner.is_some() {
             return None;
@@ -1844,11 +1924,22 @@ impl Game {
         if e.ranks[slot] == 0 || u.cd[slot] > 0. || u.mana < SPELLS[h][slot].2 {
             return None;
         }
-        if is_unit_target(h, slot) {
-            let (range, heroes) = Self::target_rule(h, slot);
-            return self.spell_target(i, p, range, heroes).map(Some);
+        Some(h)
+    }
+
+    /// Whether hero `i` stands within `cast_range` of ability `slot`'s target (a
+    /// unit, or else the point `p`). Abilities without a cast range always are.
+    fn in_cast_range(&self, i: usize, slot: usize, p: Vec2, target: Option<usize>) -> bool {
+        let Some(range) = self.hero_kind(i).and_then(|h| cast_range(h, slot)) else {
+            return true;
+        };
+        let pos = self.units[i].pos;
+        match target {
+            // the same reach `spell_target` allows
+            Some(t) => pos.distance(self.units[t].pos) <= range + radius(self.units[t].kind) + 30.,
+            // a step inside, so a nudge during the cast point doesn't clamp the spell short
+            None => pos.distance(p) <= range - 8.,
         }
-        Some(None)
     }
 
     /// Start the cast point: drop an attack windup and turn to the aim.
@@ -3803,10 +3894,22 @@ impl Game {
                     }
                 }
             }
-            Order::Idle => {
-                let r = self.units[i].range + 30.;
+            Order::Idle | Order::HoldPosition => {
+                // the idle player acquires what comes near and chases it a little
+                // way; hold position (and a bot between orders) takes only what is
+                // in attack range, from where the hero stands
+                let hold = self.inner.ex[i].order == Order::HoldPosition
+                    || i != 0
+                    || self.inner.autopilot;
+                let range = self.units[i].range + 30.;
+                let (r, leash) = if hold {
+                    (range, range)
+                } else {
+                    let r = range.max(IDLE_ACQUIRE);
+                    (r, r + IDLE_LEASH)
+                };
                 let keep = self.inner.ex[i].target.filter(|&t| {
-                    sees(self, t) && self.targetable(t.0, team) && self.edge(i, t.0) <= r
+                    sees(self, t) && self.targetable(t.0, team) && self.edge(i, t.0) <= leash
                 });
                 let t = keep.or_else(|| {
                     if acquire {
@@ -3817,13 +3920,41 @@ impl Game {
                 });
                 self.inner.ex[i].target = t;
                 match t {
-                    Some((t, _)) => {
+                    Some((t, _)) if hold => {
                         self.attack(i, t);
                     }
+                    Some((t, _)) => self.engage(i, t, dt),
                     None => self.interrupt(i),
                 }
             }
             Order::Hold => self.interrupt(i),
+            Order::Cast { slot, p, tgt } => {
+                self.interrupt(i);
+                let target = match tgt {
+                    Some(t) if sees(self, t) && self.targetable(t.0, team) => Some(Some(t.0)),
+                    Some(_) => None,
+                    None => Some(None),
+                };
+                let (Some(h), Some(target)) = (self.cast_ready(i, slot), target) else {
+                    // the target died or vanished, or the spell can't be cast any more
+                    self.inner.ex[i].order = self.rest_order(i);
+                    return;
+                };
+                let aim = target.map_or(p, |t| self.units[t].pos);
+                // a point deep in the trees can't be walked to: cast from the
+                // nearest ground (the spell then lands as far as it reaches)
+                let stuck = target.is_none() && self.units[i].pos.distance(self.ground(aim)) < 24.;
+                if self.in_cast_range(i, slot, p, target) || stuck {
+                    self.inner.ex[i].order = match target {
+                        // Shadow Step keeps attacking its victim
+                        Some(t) if (h, slot) == (4, 0) => Order::Attack(t, self.units[t].id),
+                        _ => self.rest_order(i),
+                    };
+                    self.begin_cast(i, slot, p, target);
+                } else {
+                    self.move_to(i, aim, dt);
+                }
+            }
         }
     }
 
@@ -5212,6 +5343,140 @@ mod tests {
         let e = 5;
         g.units[e].pos = g.units[0].pos + vec2(200., 0.);
         (g, e)
+    }
+
+    /// Step until hero 0's ability `slot` goes on cooldown; where the hero stood then.
+    fn cast_spot(g: &mut Game, slot: usize, seconds: f32) -> Option<Vec2> {
+        for _ in 0..(seconds * 30.) as usize {
+            g.step(1. / 30.);
+            if g.units[0].cd[slot] > 0. {
+                return Some(g.units[0].pos);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn out_of_range_casts_walk_into_range_then_go_off() {
+        // a unit-target spell: Grothak's rock at a foe 1000 away (range 700)
+        let (mut g, e) = lab(3);
+        let start = g.units[0].pos;
+        g.units[e].pos = start + vec2(1000., 0.);
+        g.update_sight();
+        assert!(!g.hidden(e, 0), "the foe must be in sight for the test");
+        assert_eq!(g.preview_target(0, 0, g.units[e].pos), Some(e), "the aim preview shows it");
+        assert!(g.cast(0, g.units[e].pos), "an out-of-range target is a valid order");
+        assert!(
+            matches!(g.inner.ex[0].order, Order::Cast { slot: 0, tgt: Some((t, _)), .. } if t == e),
+            "{:?}",
+            g.inner.ex[0].order
+        );
+        assert!(g.inner.ex[0].casting.is_none(), "no cast point before the hero is in range");
+        let at = cast_spot(&mut g, 0, 6.).expect("the rock was never thrown");
+        let d = at.distance(g.units[e].pos);
+        let reach = cast_range(3, 0).unwrap() + radius(g.units[e].kind) + 30.;
+        assert!(d <= reach && d > reach - 120., "thrown from {d:.0} away (reach {reach:.0})");
+        assert!(at.distance(start) > 150., "the hero walked into range first");
+
+        // a point-target spell: Aethra's blast at a spot 1100 away (range 800) lands there
+        let (mut g, _) = lab(2);
+        let p = g.units[0].pos + vec2(1100., 0.);
+        assert!(g.cast(0, p));
+        assert!(matches!(g.inner.ex[0].order, Order::Cast { slot: 0, tgt: None, .. }));
+        let at = cast_spot(&mut g, 0, 6.).expect("the blast never went off");
+        let d = at.distance(p);
+        assert!(d <= 800. && d > 650., "cast from {d:.0} away");
+        assert!(
+            g.effects.iter().any(|f| f.to.distance(p) < 2.),
+            "the blast landed on the aimed spot, not clamped short of it"
+        );
+
+        // in range, a cast goes off from where the hero stands
+        let (mut g, e) = lab(3);
+        let start = g.units[0].pos;
+        assert!(g.cast(0, g.units[e].pos));
+        assert!(g.inner.ex[0].casting.is_some());
+        // (the hero may take a step after the spell: idling, it goes for the foe)
+        assert!(cast_spot(&mut g, 0, 2.).is_some_and(|at| at.distance(start) < 20.));
+
+        // blinks and dashes don't walk: they go as far as they reach
+        let (mut g, _) = lab(0);
+        let start = g.units[0].pos;
+        assert!(g.cast(2, start + vec2(1500., 0.)));
+        assert!(g.inner.ex[0].casting.is_some() || g.units[0].cd[2] > 0.);
+    }
+
+    #[test]
+    fn a_new_order_or_a_lost_target_cancels_a_walking_cast() {
+        let (mut g, e) = lab(3);
+        g.units[e].pos = g.units[0].pos + vec2(1000., 0.);
+        g.update_sight();
+        assert!(g.cast(0, g.units[e].pos));
+        steps(&mut g, 0.5);
+        g.order(g.units[0].pos - vec2(300., 0.), false);
+        assert!(matches!(g.inner.ex[0].order, Order::Move(_)));
+        assert!(cast_spot(&mut g, 0, 4.).is_none(), "the move order replaced the cast");
+
+        // the target dies on the way: the hero stops and spends nothing
+        let (mut g, e) = lab(3);
+        g.units[e].pos = g.units[0].pos + vec2(1000., 0.);
+        g.update_sight();
+        g.units[0].mana = g.units[0].max_mana;
+        assert!(g.cast(0, g.units[e].pos));
+        steps(&mut g, 0.3);
+        g.units[e].hp = 0.;
+        steps(&mut g, 0.2);
+        assert!(!matches!(g.inner.ex[0].order, Order::Cast { .. }));
+        assert!(cast_spot(&mut g, 0, 3.).is_none());
+        assert_eq!(g.units[0].mana, g.units[0].max_mana, "nothing was spent");
+
+        // a second cast in range replaces the walk toward the first
+        let (mut g, e) = lab(2);
+        assert!(g.cast(0, g.units[0].pos + vec2(1100., 0.)));
+        g.units[e].pos = g.units[0].pos + vec2(300., 0.);
+        assert!(g.cast(1, g.units[e].pos));
+        assert!(!matches!(g.inner.ex[0].order, Order::Cast { .. }));
+    }
+
+    #[test]
+    fn hold_position_never_chases_and_stop_goes_back_to_idling() {
+        // Grothak is melee (range 150); a stunned creep stands 320 away
+        let mut g = quiet(3);
+        let me = g.units[0].pos;
+        let c = creep(&mut g, 1, Kind::Melee, me + vec2(320., 0.));
+        g.inner.ex[c].stun = 1e6;
+        let hp = g.units[c].hp;
+        g.hold();
+        assert_eq!(g.inner.ex[0].order, Order::HoldPosition);
+        steps(&mut g, 2.);
+        assert!(g.units[0].pos.distance(me) < 2., "hold position walked off");
+        assert_eq!(g.units[c].hp, hp, "hold position attacked out of range");
+
+        // S: stop, then idle, which acquires the creep and walks over to hit it
+        g.stop();
+        assert_eq!(g.inner.ex[0].order, Order::Idle);
+        steps(&mut g, 3.);
+        assert!(g.units[0].pos.distance(me) > 100., "the idle hero never went for the creep");
+        assert!(g.units[c].hp < hp, "the idle hero never hit the creep");
+
+        // holding again, the hero hits what is in reach but lets it go when it leaves
+        g.hold();
+        let here = g.units[0].pos;
+        let hp = g.units[c].hp;
+        steps(&mut g, 2.);
+        assert!(g.units[c].hp < hp, "hold position ignores a target in range");
+        g.units[c].pos = here + vec2(-300., 0.);
+        let hp = g.units[c].hp;
+        steps(&mut g, 2.);
+        assert!(g.units[0].pos.distance(here) < 25., "hold position chased");
+        assert_eq!(g.units[c].hp, hp);
+
+        // an idle hero lets a target go once it gets well away
+        g.stop();
+        g.units[c].pos = g.units[0].pos + vec2(-900., 0.);
+        let here = g.units[0].pos;
+        steps(&mut g, 2.);
+        assert!(g.units[0].pos.distance(here) < 2., "idle chased a creep 900 away");
     }
 
     #[test]

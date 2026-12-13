@@ -22,8 +22,8 @@ or after new forge models land.
 | --- | --- |
 | Right click | move / attack the unit under the cursor |
 | A + left click | attack-move |
-| S / H | stop / walk home |
-| Q W E R | hold to aim, release to cast (quick cast); right click cancels |
+| S / D / H | stop (then idle: attacks what comes near) / hold position (attacks only what is in range) / walk home |
+| Q W E R | hold to aim, release to cast (quick cast); right click cancels. Out of range, the hero walks into range first |
 | Ctrl + Q W E R | learn the ability |
 | B, then 1-6 (or right-click / double-click an item) | shop, buy |
 | Tab (hold) | scoreboard |
