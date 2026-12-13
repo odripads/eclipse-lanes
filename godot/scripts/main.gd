@@ -6,6 +6,8 @@ extends Node
 ##   --fps                   measure frame rate in a midlane fight and quit
 ##   --hitch FILE            record every frame's time over a real-time autopilot match
 ##   --smoke                 headless: play a full autopilot match through the whole client
+##   --watch [--at S] [--seconds S]  spectate an autopilot match with sound, camera on the
+##                           hero; --at skips ahead to game time S, --seconds quits after S
 ## Harness runs (shoot, fps, hitch) render 1920x1080 inside whatever window they get, so
 ## tools/shoot.sh can keep that window small, unfocused and out of the way.
 
@@ -47,6 +49,33 @@ func _ready() -> void:
 	menu.play.connect(start_battle)
 	if args.has("play"):
 		start_battle(int(args.get("hero", "0")), not args.has("ranked"))
+	elif args.has("watch"):
+		_watch()
+
+func _watch() -> void:
+	var b := start_battle(int(args.get("hero", "0")), false, int(args.get("seed", "7")))
+	b.bridge.set_autopilot(true)
+	b.input_enabled = false
+	if b.loading:
+		await b.loaded
+	var skip := int(30.0 * float(args.get("at", "0")))
+	for i in skip:
+		if b.bridge.winner() >= 0:
+			break
+		b.bridge.tick()
+	if skip > 0:
+		b.bridge.take_cues()
+		b.bridge.take_spawned()
+		b.cur = b.bridge.units()
+		b.prev = b.cur
+		b.acc = 0.0
+	if args.has("scan"):
+		_scan(b)
+		return
+	b.rig.follow = true
+	var secs := float(args.get("seconds", "0"))
+	if secs > 0.0:
+		get_tree().create_timer(secs).timeout.connect(get_tree().quit)
 
 func _harness() -> bool:
 	return args.has("shoot") or args.has("fps") or args.has("hitch")
@@ -65,6 +94,26 @@ static func _parse(a: PackedStringArray) -> Dictionary:
 				out[k] = ""
 		i += 1
 	return out
+
+## Prints one line per game second: time, whether the hero is alive, and how many
+## allied / enemy heroes are within 1300 units of it (used to pick a lively stretch to record).
+func _scan(b: Battle) -> void:
+	var until := float(args.get("scan", "1800"))
+	while b.bridge.time() < until and b.bridge.winner() < 0:
+		for i in 30:
+			b.bridge.tick()
+		b.bridge.take_cues()
+		b.bridge.take_spawned()
+		var u := b.bridge.units()
+		var hp := u[Defs.U_HP]
+		var me := Vector2(u[Defs.U_X], u[Defs.U_Y])
+		var near := [0, 0]
+		for j in range(1, 10):
+			var o := j * Defs.U_STRIDE
+			if u[o + Defs.U_HP] > 0.0 and Vector2(u[o + Defs.U_X], u[o + Defs.U_Y]).distance_to(me) < 1300.0:
+				near[int(u[o + Defs.U_TEAM])] += 1
+		print("SCAN %d %d %d %d" % [int(b.bridge.time()), 1 if hp > 0.0 else 0, near[0], near[1]])
+	get_tree().quit()
 
 func start_battle(hero: int, practice: bool, seed := -1) -> Battle:
 	if battle:
