@@ -1,0 +1,16 @@
+{
+  "name": "neutral_warden",
+  "clips": [
+    {"name": "idle", "duration": 1.5, "loop": true, "release": null, "sprite_frames": 12, "sprite_fps": 8},
+    {"name": "run", "duration": 1.166667, "loop": true, "release": null, "sprite_frames": 14, "sprite_fps": 12},
+    {"name": "attack", "duration": 1, "loop": false, "release": 0.5333334, "sprite_frames": 16, "sprite_fps": 15},
+    {"name": "cast", "duration": 1.071429, "loop": false, "release": 0.5714286, "sprite_frames": 16, "sprite_fps": 14},
+    {"name": "death", "duration": 1.727273, "loop": false, "release": null, "sprite_frames": 20, "sprite_fps": 11}
+  ],
+  "height": 2.6,
+  "scale": 0.9939194,
+  "triangles": 7974,
+  "bones": 28,
+  "materials": ["body", "team"],
+  "team_default": [0.6470588, 0.5450981, 0.3686275]
+}

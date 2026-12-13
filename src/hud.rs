@@ -38,6 +38,10 @@ pub fn spell_icon(hero: usize, slot: usize, r: Rect) {
 
 /// The Gloamwell's colour (river shrine, its Favor).
 pub const SHRINE_C: Color = Color::new(0.59, 0.93, 0.84, 1.);
+/// Tharvok's river teal, the Tide Ember's flame and the Deep Pearl's sheen.
+pub const BOSS_C: Color = Color::new(0.38, 0.77, 0.78, 1.);
+pub const TIDE_C: Color = Color::new(1.0, 0.69, 0.36, 1.);
+pub const PEARL_C: Color = Color::new(0.78, 0.9, 1.0, 1.);
 
 /// The Gloamwell's two lines as Dawn sees it: what is happening (claiming, contested,
 /// or how to claim it), and the Favor it gives.

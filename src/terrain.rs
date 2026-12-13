@@ -148,6 +148,56 @@ fn trail_distance(p: Vec2) -> f32 {
     best
 }
 
+// Footpaths into the jungle camps on Dawn's side (Dusk's mirror them across the
+// river), from the side trails, the river and the mid lane.
+const CAMP_PATH_RIVER_WEST: [Vec2; 4] = [
+    vec2(810.0, 2820.0),
+    vec2(1200.0, 2650.0),
+    vec2(1600.0, 2300.0),
+    vec2(1884.0, 1964.0),
+];
+const CAMP_PATH_LARGE_MID: [Vec2; 2] = [vec2(1200.0, 2650.0), vec2(1675.0, 3125.0)];
+const CAMP_PATH_RIVER_SOUTH: [Vec2; 4] = [
+    vec2(1980.0, 3990.0),
+    vec2(2200.0, 3550.0),
+    vec2(2600.0, 3150.0),
+    vec2(2887.0, 2806.0),
+];
+const CAMP_PATH_MEDIUM_MID: [Vec2; 2] = [vec2(2600.0, 3150.0), vec2(2125.0, 2675.0)];
+const CAMP_PATH_SMALL: [Vec2; 2] = [vec2(1700.0, 4000.0), vec2(1720.0, 4380.0)];
+const CAMP_PATHS: [&[Vec2]; 5] = [
+    &CAMP_PATH_RIVER_WEST,
+    &CAMP_PATH_LARGE_MID,
+    &CAMP_PATH_RIVER_SOUTH,
+    &CAMP_PATH_MEDIUM_MID,
+    &CAMP_PATH_SMALL,
+];
+/// The clearings the camps stand in (Dawn's side) and the river boss's pit:
+/// centre and radius. Keep in step with `sim::CAMPS` and `sim::BOSS_PIT`.
+const GLADES: [(Vec2, f32); 5] = [
+    (vec2(1700.0, 4000.0), 215.0),
+    (vec2(2600.0, 3150.0), 225.0),
+    (vec2(2200.0, 3550.0), 225.0),
+    (vec2(1200.0, 2650.0), 240.0),
+    (vec2(1600.0, 2300.0), 240.0),
+];
+const BOSS_GLADE: (Vec2, f32) = (vec2(3700.0, 3700.0), 400.0);
+/// Distance to the nearest camp footpath or out of the nearest camp clearing or
+/// the boss pit (0 inside one). Trees, rocks and shrubs keep off these; the
+/// ground height is the plateaus' business and doesn't change here.
+fn camp_distance(p: Vec2) -> f32 {
+    // Dusk's half mirrors Dawn's across the river (x = y)
+    let q = if p.x > p.y { vec2(p.y, p.x) } else { p };
+    let mut best = (p.distance(BOSS_GLADE.0) - BOSS_GLADE.1).max(0.0);
+    for path in CAMP_PATHS {
+        best = best.min(path_distance(q, path));
+    }
+    for (c, r) in GLADES {
+        best = best.min((q.distance(c) - r).max(0.0));
+    }
+    best
+}
+
 #[derive(Clone, Copy)]
 struct Plateau {
     center: Vec2,
@@ -300,7 +350,7 @@ impl Fields {
         Self {
             lane: Field::build(lane_distance),
             river: Field::build(|p| path_distance(p, &RIVER)),
-            trail: Field::build(trail_distance),
+            trail: Field::build(|p| trail_distance(p).min(camp_distance(p) + 8.0)),
             height: Field::build(elevation),
             occlusion,
         }
@@ -604,6 +654,7 @@ impl PropRegistry {
                 if lane_distance(p) < 118.0
                     || path_distance(p, &RIVER) < 116.0
                     || trail_distance(p) < 54.0
+                    || camp_distance(p) < 54.0
                     || BASES.iter().any(|base| base.distance(p) < 292.0)
                     // every tower stands in a clearing wide enough to walk round its plinth
                     || (0..12).any(|k| {
@@ -667,6 +718,7 @@ impl PropRegistry {
                         && lane_distance(q) > 122.0
                         && path_distance(q, &RIVER) > 116.0
                         && trail_distance(q) > 54.0
+                        && camp_distance(q) > 54.0
                         && elevation(q) - elevation(q + vec2(0.0, CLIFF_HEIGHT)) < 14.0
                         && BASES.iter().all(|base| base.distance(q) > 292.0)
                         && (0..LANES.len()).all(|lane| {
@@ -689,7 +741,10 @@ impl PropRegistry {
                         (hash(ix, iy, 423) - 0.5) * 74.0,
                         30.0 + hash(ix, iy, 425) * 30.0,
                     );
-                    if lane_distance(q) > 105.0 && path_distance(q, &RIVER) > 104.0 {
+                    if lane_distance(q) > 105.0
+                        && path_distance(q, &RIVER) > 104.0
+                        && camp_distance(q) > 30.0
+                    {
                         registry.insert(Prop {
                             y: q.y,
                             pos: q,

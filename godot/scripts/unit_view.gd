@@ -28,6 +28,11 @@ var yaw := 0.0
 var state := ""
 var cast_until := -1.0
 var cast_clip_t := 0.0
+## Jungle creatures and Tharvok: a skill's follow-through (`skill`) plays until this time,
+## over the attack swing it may land in the middle of (a bash, a shockwave).
+var skill_until := -1.0
+## Tharvok: his target last frame (a chase given up makes him roar).
+var _last_target := -1
 ## Heroes: the spell wind-up from SimBridge.cast_phases(), set by UnitLayer each frame:
 ## x the slot (-1 when not winding up), y seconds into the cast point, z its length.
 var windup := Vector3(-1, 0, 0)
@@ -154,8 +159,10 @@ func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -
 	match kind:
 		Defs.K_HERO:
 			bar_lift = top + 0.45
-		Defs.K_MELEE, Defs.K_RANGED:
+		Defs.K_MELEE, Defs.K_RANGED, Defs.K_NEUTRAL:
 			bar_lift = top + 0.2
+		Defs.K_BOSS:
+			bar_lift = top + 0.4
 		# structures: just above the model (round 2: the bars used to float 2 m up into
 		# the trees and behind the top bar)
 		Defs.K_TOWER:
@@ -178,8 +185,11 @@ func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -
 		# flat ground only: not stretched up river banks and slopes
 		ring.normal_fade = 0.55
 		add_child(ring)
-	elif kind == Defs.K_MELEE or kind == Defs.K_RANGED:
+	elif kind == Defs.K_MELEE or kind == Defs.K_RANGED or kind == Defs.K_NEUTRAL:
 		ring = make_decal(ring_texture(), r * S * 2.0 * 2.0, Defs.TEAM[team] * Color(1, 1, 1, 0.45))
+		add_child(ring)
+	elif kind == Defs.K_BOSS:
+		ring = make_decal(ring_texture(), r * S * 2.0 * 1.7, Defs.BOSS_C * Color(1, 1, 1, 0.5))
 		add_child(ring)
 	if player:
 		select_ring = make_decal(select_texture(), r * S * 2.0 * 2.7, Defs.GOLD * Color(1.3, 1.2, 1, 0.95))
@@ -344,6 +354,24 @@ func cast_release() -> void:
 func cast_now() -> void:
 	cast_release()
 
+## Cue NEUTRAL_SKILL (and Tharvok's roar): a creature's skill goes off now. Its clip
+## (`which`: "cast", or Tharvok's "slam", "shockwave" and "roar"; "cast" for a borrowed
+## body without them) plays from just before its release frame to the end, ahead of the
+## attack swing until it ends.
+func skill(which: String) -> void:
+	if not alive or anim == null:
+		return
+	if not anim.has_animation(_clip(which)):
+		which = "cast"
+	var clip := _clip(which)
+	if not anim.has_animation(clip):
+		return
+	var rel := _release_time(which)
+	var len := anim.get_animation(clip).length
+	_play(which, 0.06, 1.2)
+	anim.seek(clampf(rel - 0.12, 0.0, len), true)
+	skill_until = _time + maxf(len - anim.current_animation_position, 0.1) / 1.2 * 0.9
+
 ## Wind-up `t` seconds into a `point`-second cast point: the clip's start..release frames
 ## span the cast point, so the release frame lands as the spell goes off. A cancelled
 ## cast simply stops being driven and drive() blends to idle or run.
@@ -394,7 +422,15 @@ func drive(cur: PackedFloat32Array, b: int, pos: Vector2, speed: float, dt: floa
 	model.rotation.y = yaw
 	# animation
 	var phase := cur[b + Defs.U_PHASE]
-	if phase >= 0.0:
+	if kind == Defs.K_BOSS:
+		# a chase given up: he roars and wades home
+		var target := int(cur[b + Defs.U_TGT])
+		if _last_target >= 0 and target < 0 and phase < 0.0:
+			skill("roar")
+		_last_target = target
+	if _time < skill_until:
+		pass
+	elif phase >= 0.0:
 		_drive_attack(cur, b, phase)
 	elif windup.x >= 0.0 and windup.z > 0.0:
 		_drive_windup(windup.y, windup.z)
@@ -473,6 +509,10 @@ func _revive(pos: Vector2) -> void:
 	if select_ring:
 		select_ring.visible = true
 	_play("idle", 0.0)
+	skill_until = -1.0
+	if kind == Defs.K_BOSS:
+		_last_target = -1
+		skill("roar")  # Tharvok rises from his pit
 
 ## Pooling (creeps): park a view that finished dying instead of freeing it ...
 func park() -> void:
@@ -500,6 +540,8 @@ func reuse(i: int, row: PackedFloat32Array, base: int) -> void:
 	done = false
 	state = ""
 	cast_until = -1.0
+	skill_until = -1.0
+	_last_target = -1
 	last_phase = -1.0
 	flags = 0
 	hp_frac = 1.0

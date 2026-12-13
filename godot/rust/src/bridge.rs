@@ -34,6 +34,9 @@ fn kind_code(k: Kind) -> (f32, f32) {
         Kind::Ranged => (2., -1.),
         Kind::Tower => (3., -1.),
         Kind::Core => (4., -1.),
+        // jungle creatures carry their `sim::NEUTRALS` row in the hero slot
+        Kind::Neutral(n) => (5., n as f32),
+        Kind::Boss => (6., -1.),
     }
 }
 
@@ -61,6 +64,14 @@ fn cue_code(c: &Cue) -> (f32, f32, f32) {
         Cue::ItemUse { src, slot } => (19., src as f32, slot as f32),
         Cue::ShrineRise { spot } => (20., -1., spot as f32),
         Cue::ShrineClaim { team } => (21., -1., team as f32),
+        Cue::NeutralSkill { src, skill } => (22., src as f32, skill as f32),
+        Cue::BossSlain { team, killer } => (23., killer as f32, team as f32),
+        Cue::Pickup { unit, item } => (24., unit as f32, item as f32),
+        Cue::EmberSave { unit, killer } => (25., unit as f32, killer as f32),
+        Cue::EmberRevive { unit } => (26., unit as f32, -1.),
+        Cue::EmberFade { unit } => (27., unit as f32, -1.),
+        Cue::PearlUse { unit } => (28., unit as f32, -1.),
+        Cue::PearlBreak { unit } => (29., unit as f32, -1.),
     }
 }
 
@@ -815,6 +826,118 @@ impl SimBridge {
         d.set("favor_speed", sim::FAVOR_SPEED);
         d
     }
+    /// The jungle as Dawn may know it: `camps` (x, y, kind, side, likely up for Dawn,
+    /// 5 floats each), `pit` (Tharvok's pit), `boss_up` / `boss_seen` (what Dawn last
+    /// knew of him and when: seeing the pit tells; his fall is public), `boss_visible`
+    /// (Dawn sees the pit now), `boss` (his unit index while Dawn sees him, else -1),
+    /// `drops` (id, item, x, y, seconds left, 5 floats each, ground items Dawn sees),
+    /// `embers` (each hero's Tide Ember seconds left, 0 = none: the holder is public),
+    /// `slain` (time, team per kill).
+    #[func]
+    fn jungle(&self) -> VarDictionary {
+        let g = self.game();
+        let mut d = VarDictionary::new();
+        let mut camps = Vec::with_capacity(g.inner.camps.len() * 5);
+        for (k, c) in g.inner.camps.iter().enumerate() {
+            camps.extend_from_slice(&[
+                c.pos.x,
+                c.pos.y,
+                c.kind as f32,
+                c.side as f32,
+                g.camp_up(0, k) as i32 as f32,
+            ]);
+        }
+        d.set("camps", &PackedFloat32Array::from(camps));
+        d.set("pit", Vector2::new(sim::BOSS_PIT.x, sim::BOSS_PIT.y));
+        let (up, at) = g.boss_known(0);
+        d.set("boss_up", up);
+        d.set("boss_seen", at);
+        d.set("boss_visible", g.sees(0, sim::BOSS_PIT));
+        let boss = g.boss_unit().filter(|&b| !g.hidden(b, 0));
+        d.set("boss", boss.map_or(-1, |b| b as i64));
+        let mut drops = vec![];
+        for x in &g.inner.drops {
+            if g.sees(0, x.pos) {
+                drops.extend_from_slice(&[
+                    x.id as f32,
+                    x.item as f32,
+                    x.pos.x,
+                    x.pos.y,
+                    (x.fade - g.time).max(0.),
+                ]);
+            }
+        }
+        d.set("drops", &PackedFloat32Array::from(drops));
+        let embers: Vec<f32> = (0..10)
+            .map(|j| (g.inner.ex[j].ember - g.time).max(0.))
+            .collect();
+        d.set("embers", &PackedFloat32Array::from(embers));
+        let slain: Vec<f32> = g
+            .inner
+            .boss
+            .slain
+            .iter()
+            .flat_map(|&(t, team)| [t, team as f32])
+            .collect();
+        d.set("slain", &PackedFloat32Array::from(slain));
+        d
+    }
+    /// Names of the jungle creatures (`units()` kind 5 carries the index in its hero slot),
+    /// then the camp kinds, the boss and the ground items.
+    #[func]
+    fn neutral_names() -> PackedStringArray {
+        sim::NEUTRALS.iter().map(|n| GString::from(n.name)).collect()
+    }
+    #[func]
+    fn neutral_models() -> PackedStringArray {
+        sim::NEUTRALS.iter().map(|n| GString::from(n.model)).collect()
+    }
+    #[func]
+    fn camp_names() -> PackedStringArray {
+        sim::CAMP_NAMES.iter().map(|n| GString::from(*n)).collect()
+    }
+    #[func]
+    fn boss_name() -> GString {
+        GString::from(sim::BOSS_NAME)
+    }
+    #[func]
+    fn drop_names() -> PackedStringArray {
+        sim::DROP_NAMES.iter().map(|n| GString::from(*n)).collect()
+    }
+    /// Half the side of a camp's spawn box, and Tharvok's leash round his pit.
+    #[func]
+    fn camp_box() -> f32 {
+        sim::CAMP_BOX
+    }
+    #[func]
+    fn boss_leash() -> f32 {
+        sim::BOSS_LEASH
+    }
+    /// V: drink a Deep Pearl (heals to full over five seconds; a blow breaks it).
+    #[func]
+    fn use_pearl(&mut self) -> bool {
+        let first = self.game().effects.len();
+        let ok = self.game_mut().use_pearl();
+        self.harvest(Some(first));
+        ok
+    }
+    /// Walk to ground item `id` (from `jungle()["drops"]`) and pick it up.
+    #[func]
+    fn pick_up(&mut self, id: i64) -> bool {
+        let g = self.game_mut();
+        let id = id.max(0) as usize;
+        let Some(d) = g.inner.drops.iter().find(|d| d.id == id).copied() else {
+            return false;
+        };
+        if g.units[0].hp <= 0. || !g.sees(0, d.pos) {
+            return false;
+        }
+        // the ordinary order at the item (drops a cast point, ends a channel), then
+        // the walk pinned to the item
+        g.order(Self::pt(d.pos.x, d.pos.y), false);
+        g.inner.ex[0].order = Order::Pick(id);
+        true
+    }
     #[func]
     fn learn(&mut self, slot: i64) -> bool {
         self.game_mut().learn(slot.clamp(0, 3) as usize)
@@ -946,6 +1069,11 @@ impl SimBridge {
         let ready: Vec<i32> = (0..3).map(|s| g.item_ready(i, s) as i32).collect();
         d.set("item_ready", &PackedInt32Array::from(ready));
         d.set("favor", g.inner.shrine.favor[u.team]);
+        // the Tide Ember (seconds before it fades, 0 when not held) and Deep Pearls
+        d.set("ember", if e.ember > g.time { e.ember - g.time } else { 0. });
+        d.set("pearls", e.pearls as i64);
+        d.set("pearl_heal", e.pearl_t.max(0.));
+        d.set("pearl_ready", g.pearl_ready(i));
         d.set("buyback_cost", g.buyback_cost(i) as i64);
         d.set("buyback_cd", g.buyback_cooldown(i));
         d.set("can_buyback", g.can_buyback(i));
@@ -1034,6 +1162,32 @@ impl SimBridge {
         d.set("lane", e.lane as i64);
         d.set("owner", e.owner.map_or(-1, |o| o as i64));
         d.set("invulnerable", u.hp > 0. && g.invulnerable(i));
+        match u.kind {
+            Kind::Neutral(n) => {
+                let st = &sim::NEUTRALS[n.min(sim::NEUTRALS.len() - 1)];
+                d.set("name", st.name);
+                d.set("bounty", st.gold as i64);
+                d.set("camp", e.camp.map_or("", |c| sim::CAMP_NAMES[g.inner.camps[c].kind]));
+                d.set(
+                    "skill",
+                    match n {
+                        sim::SHAMAN => "Mends a hurt camp-mate",
+                        sim::WARDEN => "Slams the ground, stunning those near",
+                        sim::DRAKE => "Fire splashes and slows",
+                        _ => "",
+                    },
+                );
+            }
+            Kind::Boss => {
+                d.set("name", sim::BOSS_NAME);
+                d.set("armor", g.boss_armor());
+                // gold to every hero of the killing team; the last hit earns `bounty_last` more
+                d.set("bounty", sim::BOSS_BOUNTY.0 as i64);
+                d.set("bounty_last", sim::BOSS_BOUNTY.1 as i64);
+                d.set("skill", "Bashes, sends shockwaves; drops the Tide Ember");
+            }
+            _ => {}
+        }
         let mut st = VarDictionary::new();
         st.set("stun", e.stun.max(e.knock_t));
         st.set("silence", e.silence);
