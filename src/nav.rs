@@ -2,10 +2,13 @@
 //! (`layout`), so units walk where the player sees open ground.
 //!
 //! - **Blocked:** tree trunks with their canopies (the 2D layout's trees and the
-//!   3D client's grove filler, `layout::forest_fill`), rocks, plateau cliffs, the
+//!   3D client's grove filler, `layout::forest_fill`), rocks, cliffs between height
+//!   tiers (`layout::tiers`: the base plateaus, jungle plateaus and river banks), the
 //!   map rim, and any pocket of open ground no path from either base reaches.
-//! - **Always open:** lanes, jungle trails, base plazas. The river is knee-deep and
-//!   open everywhere (there is no deep water on this map), its bridges included.
+//! - **Always open:** lanes, jungle trails and base plazas, unless a cliff crosses them
+//!   (none does: lanes climb to the bases on ramps and cross the river on bridges).
+//!   The river is knee-deep low ground (there is no deep water on this map); its
+//!   banks drop as cliffs except at ramps beside each bridge and at the Gloamwell.
 //!
 //! Units are points on the grid: `slide` keeps a step out of blocked cells by
 //! sliding along them, and `path` finds a short way round (A* on 8-connected
@@ -31,8 +34,6 @@ const TRAIL_OPEN: f32 = 42.;
 const BASE_OPEN: f32 = 300.;
 /// The map rim (a cliff band) is closed this far in from each edge.
 const RIM_CLOSED: f32 = 64.;
-/// Ground steeper than this (rise over run, 2D elevation) is a cliff face.
-const CLIFF_SLOPE: f32 = 1.15;
 /// A trunk blocks this far out per unit of 2D scale (canopies meet in a grove).
 const TREE_REACH: f32 = 0.7;
 /// The 3D filler trees' scale 1 matches 2D scale 52.
@@ -85,27 +86,22 @@ impl Grid {
         for f in layout::forest_fill().iter().filter(|f| f.inside) {
             stamp(f.pos, TREE_REACH * FILL_SCALE * f.scale, &mut trees);
         }
-        // cliffs: elevation sampled at cell corners
-        let w = N + 1;
-        let corners: Vec<f32> = (0..w * w)
-            .map(|k| layout::elevation_at(vec2((k % w) as f32, (k / w) as f32) * CELL))
-            .collect();
+        // cliffs between height tiers: the band either side of a tier edge is at
+        // least a cell diagonal wide, so the closed cells form a wall no step (straight
+        // or diagonal) slips through; ramps, bridges and gentle banks are its gaps
         for j in 0..N {
             for i in 0..N {
                 let k = j * N + i;
                 let p = center(i, j);
                 let edge = p.x.min(p.y).min(SIZE - p.x).min(SIZE - p.y);
-                let e = |a: usize, b: usize| corners[(j + b) * w + i + a];
-                let gx = (e(1, 0) + e(1, 1) - e(0, 0) - e(0, 1)) / (2. * CELL);
-                let gy = (e(0, 1) + e(1, 1) - e(0, 0) - e(1, 0)) / (2. * CELL);
-                let cliff = gx.hypot(gy) > CLIFF_SLOPE;
+                let cliff = layout::tiers::cliff_exact(p);
                 let kept = layout::lane_dist(p) < LANE_OPEN
                     || layout::trail_dist(p) < TRAIL_OPEN
                     || BASES.iter().any(|b| b.distance(p) < BASE_OPEN);
                 if kept {
                     trees[k] = false;
                 }
-                open[k] = edge >= RIM_CLOSED && (kept || !(cliff || trees[k] || rocks[k]));
+                open[k] = edge >= RIM_CLOSED && !cliff && (kept || !(trees[k] || rocks[k]));
             }
         }
         let mut g = Grid { open, trees };
@@ -465,8 +461,9 @@ mod tests {
         assert!(at.distance(b) < 1. || g.line_clear(at, b));
     }
 
-    /// `ECLIPSE_NAV_PPM=path`: write the grid as a picture (debugging aid):
-    /// open ground light, trees green, other closed ground brown, 2D trunks black.
+    /// `ECLIPSE_NAV_PPM=path`: write the grid as a picture (debugging aid): open ground
+    /// by tier (high pale yellow, mid grey, low blue), cliffs red, trees green, other
+    /// closed ground brown, 2D trunks black.
     #[test]
     #[ignore]
     fn dump_grid() {
@@ -480,8 +477,16 @@ mod tests {
         for j in 0..N {
             for i in 0..N {
                 let k = j * N + i;
+                let p = center(i, j);
                 let c = if g.open[k] {
-                    if g.trees[k] { [150, 200, 150] } else { [225, 220, 200] }
+                    match layout::tier_at(p) {
+                        layout::HIGH => [250, 240, 205],
+                        layout::LOW => [150, 190, 220],
+                        _ if g.trees[k] => [150, 200, 150],
+                        _ => [205, 200, 180],
+                    }
+                } else if layout::tiers::cliff_exact(p) {
+                    [150, 40, 40]
                 } else if g.trees[k] {
                     [40, 110, 50]
                 } else {

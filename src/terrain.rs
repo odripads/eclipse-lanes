@@ -206,30 +206,12 @@ const PLATEAUS: [Plateau; 10] = [
         height: 48.0,
     },
 ];
+/// Ground height: the shared height tiers (`layout::tiers`: river, lanes and jungle,
+/// base and ledge plateaus with their cliffs and ramps) and the cliff band round the map.
 fn elevation(p: Vec2) -> f32 {
     let edge = p.x.min(p.y).min(SIZE - p.x).min(SIZE - p.y);
     let border = 58.0 * (1.0 - smoothstep(28.0, 132.0, edge));
-    let mut bases = 0.0f32;
-    for base in BASES {
-        bases = bases.max(46.0 * (1.0 - smoothstep(220.0, 305.0, p.distance(base))));
-    }
-    // each fountain stands on a terrace of its own behind the core
-    for team in 0..2 {
-        bases = bases.max(46.0 * (1.0 - smoothstep(130.0, 210.0, p.distance(fountain_at(team)))));
-    }
-    let lane_clear = smoothstep(92.0, 150.0, lane_distance(p));
-    let river_clear = smoothstep(108.0, 158.0, path_distance(p, &RIVER));
-    let trail_clear = smoothstep(34.0, 74.0, trail_distance(p));
-    let mut jungle = 0.0f32;
-    for plateau in PLATEAUS {
-        let q = (p - plateau.center) / plateau.radii;
-        let irregular = (noise(p.x * 0.018, p.y * 0.018, 301) - 0.5) * 0.16;
-        let d = q.length() + irregular;
-        jungle = jungle.max(plateau.height * (1.0 - smoothstep(0.94, 1.035, d)));
-    }
-    border
-        .max(bases)
-        .max(jungle * lane_clear * river_clear * trail_clear)
+    border.max(eclipse_lanes::layout::tiers::height(p))
 }
 
 #[derive(Clone)]
@@ -716,6 +698,12 @@ impl PropRegistry {
         registry
     }
     fn insert(&mut self, prop: Prop) {
+        // ledge tops, ramps and cliff faces stay clear (`tiers::keep_scenery`)
+        if !matches!(prop.kind, PropKind::Landmark(_, _))
+            && !eclipse_lanes::layout::tiers::keep_scenery(prop.pos)
+        {
+            return;
+        }
         let x = (prop.pos.x / BUCKET_WORLD).clamp(0.0, BUCKETS as f32 - 1.0) as usize;
         let y = (prop.pos.y / BUCKET_WORLD).clamp(0.0, BUCKETS as f32 - 1.0) as usize;
         self.buckets[y * BUCKETS + x].push(prop);

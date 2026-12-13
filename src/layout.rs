@@ -10,6 +10,10 @@
 
 include!("terrain.rs");
 
+#[path = "tiers.rs"]
+pub mod tiers;
+pub use tiers::{tier_at, HIGH, LOW, MID};
+
 /// Map layout in sim units.
 pub struct Layout {
     /// River centre line.
@@ -61,7 +65,8 @@ pub fn lay() -> &'static Layout {
     L.get_or_init(layout)
 }
 
-/// Ground height (sim units) at `p`: jungle plateaus, raised base plazas and the map rim.
+/// Ground height (2D elevation units) at `p`: the height tiers (river, lanes and jungle,
+/// base and ledge plateaus, their cliffs and ramps; see `tiers`) and the map rim.
 pub fn elevation_at(p: Vec2) -> f32 {
     elevation(p)
 }
@@ -167,7 +172,10 @@ fn build_fill() -> Vec<Filler> {
             {
                 continue;
             }
-            if structures.iter().any(|t| t.distance(p) < 260.) || hash(gx, gy, 13) < 0.3 {
+            if structures.iter().any(|t| t.distance(p) < 260.)
+                || hash(gx, gy, 13) < 0.3
+                || !tiers::keep_scenery(p)
+            {
                 continue;
             }
             let r = hash(gx, gy, 14);
