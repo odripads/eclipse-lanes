@@ -219,13 +219,22 @@ impl Game {
             verts[k] = acc;
         }
         let pick = |k: usize| lane_pt(team, lane, k);
+        // Vertices 1 and 3 are the outer tower spots and the lane runs nearly
+        // straight through them: skip one while its tower stands (a hero can never
+        // reach the point itself; `steer` walks it round the tower instead).
+        let open = |k: usize| {
+            !(STRUCT0..FIRST_MINION)
+                .any(|s| self.alive(s) && self.units[s].pos.distance(pick(k)) < 100.)
+        };
         if sg > sm {
-            if let Some(k) = (1..4).find(|&k| verts[k] > sm + 40. && verts[k] < sg - 40.) {
+            if let Some(k) =
+                (1..4).find(|&k| verts[k] > sm + 40. && verts[k] < sg - 40. && open(k))
+            {
                 return pick(k);
             }
         } else if let Some(k) = (1..4)
             .rev()
-            .find(|&k| verts[k] < sm - 40. && verts[k] > sg + 40.)
+            .find(|&k| verts[k] < sm - 40. && verts[k] > sg + 40. && open(k))
         {
             return pick(k);
         }

@@ -27,6 +27,10 @@ mod selfplay {
         pub buybacks: usize,
         pub worth_max: usize,
         pub worth_mean: usize,
+        /// Allied creeps within 150 of their own outer towers at 3:00 and 6:00,
+        /// and live lane creeps then.
+        pub stuck: [usize; 2],
+        pub creeps: [usize; 2],
     }
 
     /// Play one autopilot match tick by tick at the bridge's 30 Hz, counting what
@@ -44,9 +48,22 @@ mod selfplay {
         let dt = 1. / 30.;
         let mut buybacks = 0;
         let mut five = None;
+        let mut checks = [180f32, 360.].into_iter().enumerate().peekable();
         while g.winner.is_none() && g.time < 1800. {
             if five.is_none() && g.time >= 300. {
                 five = Some(g.score[0] + g.score[1]);
+            }
+            if let Some(&(k, at)) = checks.peek() {
+                if g.time >= at {
+                    checks.next();
+                    m.stuck[k] = (0..2)
+                        .flat_map(|t| (0..3).map(move |l| (t, l)))
+                        .map(|(t, l)| super::tests::creeps_at_outer_tower(&g, t, l))
+                        .sum();
+                    m.creeps[k] = (FIRST_MINION..g.units.len())
+                        .filter(|&c| g.alive(c) && g.inner.ex[c].owner.is_none())
+                        .count();
+                }
             }
             let channel_before: Vec<f32> = (0..10).map(|i| g.inner.ex[i].channel).collect();
             let dead_before: Vec<bool> = (0..10).map(|i| g.units[i].hp <= 0.).collect();
@@ -164,10 +181,11 @@ mod selfplay {
         all.sort_by_key(|m| (m.hero, m.seed));
         for m in &all {
             println!(
-                "{:<8} seed={:<6} t={:>6.1} winner={:?} score={:?} fb={:>6.1} kills<5m={:>2} casts={:>4} multi={} chan={} selfcancel={} full={} gold_full={} upg={} sold={} bb={} worth mean={} max={}",
+                "{:<8} seed={:<6} t={:>6.1} winner={:?} score={:?} fb={:>6.1} kills<5m={:>2} casts={:>4} multi={} chan={} selfcancel={} full={} gold_full={} upg={} sold={} bb={} worth mean={} max={} stuck@3m={}/{} stuck@6m={}/{}",
                 HEROES[m.hero], m.seed, m.time, m.winner, m.score, m.first_blood, m.early_kills,
                 m.casts, m.multi_cast_ticks, m.channel_casts, m.self_cancels, m.full_end,
-                m.gold_on_full, m.upgrades_end, m.sold, m.buybacks, m.worth_mean, m.worth_max
+                m.gold_on_full, m.upgrades_end, m.sold, m.buybacks, m.worth_mean, m.worth_max,
+                m.stuck[0], m.creeps[0], m.stuck[1], m.creeps[1]
             );
         }
         let fb: Vec<f32> = all.iter().map(|m| m.first_blood).collect();
@@ -197,6 +215,15 @@ mod selfplay {
             all.iter().map(|m| m.upgrades_end).sum::<usize>(),
             all.iter().map(|m| m.sold).sum::<usize>(),
             all.iter().map(|m| m.buybacks).sum::<usize>(),
+        );
+        println!(
+            "STUCK at 3:00 max {} mean {:.1} of {:.0} live creeps | at 6:00 max {} mean {:.1} of {:.0}",
+            all.iter().map(|m| m.stuck[0]).max().unwrap_or(0),
+            all.iter().map(|m| m.stuck[0]).sum::<usize>() as f32 / all.len().max(1) as f32,
+            all.iter().map(|m| m.creeps[0]).sum::<usize>() as f32 / all.len().max(1) as f32,
+            all.iter().map(|m| m.stuck[1]).max().unwrap_or(0),
+            all.iter().map(|m| m.stuck[1]).sum::<usize>() as f32 / all.len().max(1) as f32,
+            all.iter().map(|m| m.creeps[1]).sum::<usize>() as f32 / all.len().max(1) as f32,
         );
     }
 }

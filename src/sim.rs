@@ -428,6 +428,8 @@ pub const MULTI_KILL_WINDOW: f32 = 18.;
 pub const TOWER_ALARM_PERIOD: f32 = 15.;
 /// A ranged attack still releases if the target is at most this far beyond attack range.
 const RANGE_BUFFER: f32 = 250.;
+/// Lane creeps deal this fraction of their attack damage to towers and cores.
+const CREEP_SIEGE: f32 = 0.35;
 /// After this many seconds creeps deal growing bonus damage to structures.
 const STALL_TIME: f32 = 840.;
 /// Respawn times start climbing steeply after this (see `hero_death`).
@@ -1074,8 +1076,9 @@ impl Game {
                 for tier in 0..2 {
                     let i = g.push(team, Kind::Tower, tower_pos(team, lane, tier));
                     let u = &mut g.units[i];
-                    u.max_hp = 3000.;
-                    u.hp = 3000.;
+                    // inner towers hold longer: a lost lane is not a lost base
+                    u.max_hp = [3000., 3800.][tier];
+                    u.hp = u.max_hp;
                     u.damage = 150.;
                     u.range = 620.;
                     g.inner.ex[i].lane = lane;
@@ -1084,8 +1087,8 @@ impl Game {
             }
             let i = g.push(team, Kind::Core, BASES[team]);
             let u = &mut g.units[i];
-            u.max_hp = 5200.;
-            u.hp = 5200.;
+            u.max_hp = 6000.;
+            u.hp = 6000.;
             u.damage = 180.;
             u.range = 650.;
         }
@@ -2715,9 +2718,13 @@ impl Game {
             if ability {
                 a *= 0.5;
             }
-            // late creeps wear structures down so stalled games still end
-            if is_minion(sk) && self.time > STALL_TIME {
-                a *= 1. + (self.time - STALL_TIME) / 60.;
+            if is_minion(sk) && self.inner.ex[src].owner.is_none() {
+                // fortified: lane creeps chip at structures, heroes take them down
+                a *= CREEP_SIEGE;
+                // late creeps wear structures down so stalled games still end
+                if self.time > STALL_TIME {
+                    a *= 1. + (self.time - STALL_TIME) / 60.;
+                }
             }
             if enemy && self.time - self.inner.tower_alarm[tt] >= TOWER_ALARM_PERIOD {
                 self.inner.tower_alarm[tt] = self.time;
@@ -2994,16 +3001,60 @@ impl Game {
             return;
         }
         let s = self.speed(i) * dt;
-        let u = &mut self.units[i];
-        let d = p - u.pos;
+        let pos = self.units[i].pos;
+        let d = p - pos;
         let len = d.length();
         if len < 1e-3 {
             return;
         }
-        let n = d / len;
+        let n = self.steer(i, pos, p, d / len);
+        let u = &mut self.units[i];
         u.pos += n * len.min(s);
         u.pos = u.pos.clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
         u.facing = n;
+    }
+
+    /// Walking direction for unit `i` at `pos` heading `n` towards `p`: straight on,
+    /// or along the tangent of the nearest structure body in the way, so units walk
+    /// round towers and cores instead of grinding into them. A goal inside a body is
+    /// left alone (the unit stops at its face).
+    fn steer(&self, i: usize, pos: Vec2, p: Vec2, n: Vec2) -> Vec2 {
+        const LOOK: f32 = 140.;
+        let ri = body(self.units[i].kind).0;
+        let to_goal = pos.distance(p);
+        let mut best: Option<(f32, Vec2)> = None;
+        for s in STRUCT0..FIRST_MINION {
+            if s == i || !self.alive(s) {
+                continue;
+            }
+            let c = self.units[s].pos;
+            let r = body(self.units[s].kind).0 + ri + 3.;
+            let to_c = c - pos;
+            let along = to_c.dot(n);
+            let mut side = n.perp_dot(to_c);
+            if along <= 0. || side.abs() >= r || p.distance(c) <= r {
+                continue;
+            }
+            let entry = along - (r * r - side * side).sqrt();
+            if entry > LOOK.min(to_goal) || best.is_some_and(|b| entry >= b.0) {
+                continue;
+            }
+            if side.abs() < 1e-3 {
+                side = if i % 2 == 0 { 1. } else { -1. };
+            }
+            let d = to_c.length().max(1e-3);
+            let u = to_c / d;
+            // pass on the side away from the centre: rotate the bearing by the
+            // tangent angle (inside the body, walk straight along its face)
+            let a = if d > r {
+                (r / d).asin()
+            } else {
+                std::f32::consts::FRAC_PI_2
+            };
+            let dir = Vec2::from_angle(-side.signum() * a).rotate(u);
+            best = Some((entry, dir));
+        }
+        best.map_or(n, |b| b.1)
     }
 
     /// Drop the attack in progress. A windup cancelled before its attack point
@@ -3667,12 +3718,26 @@ impl Game {
         self.interrupt(i);
         let lane = self.inner.ex[i].lane;
         let mut wp = self.inner.ex[i].wp;
-        let p = lane_pt(team, lane, wp);
-        if self.units[i].pos.distance(p) < 40. && wp < 4 {
+        let pos = self.units[i].pos;
+        while wp < 4 && Self::passed_waypoint(team, lane, wp, pos) {
             wp += 1;
-            self.inner.ex[i].wp = wp;
         }
+        self.inner.ex[i].wp = wp;
         self.move_to(i, lane_pt(team, lane, wp), dt);
+    }
+
+    /// A creep at `pos` is done with lane waypoint `wp`: it is within
+    /// `WAYPOINT_REACH` of it, or past the line through it square to the leg that
+    /// leads there. The outer towers stand on waypoint 1 (and 3 for the other
+    /// side), so a creep could never reach the point itself.
+    fn passed_waypoint(team: usize, lane: usize, wp: usize, pos: Vec2) -> bool {
+        const WAYPOINT_REACH: f32 = 120.;
+        let w = lane_pt(team, lane, wp);
+        if pos.distance(w) < WAYPOINT_REACH {
+            return true;
+        }
+        let leg = (w - lane_pt(team, lane, wp.saturating_sub(1))).normalize_or_zero();
+        wp > 0 && (pos - w).dot(leg) >= 0.
     }
 
     /// A summoned guardian: fights its owner's quarry or whatever comes close, and
@@ -4054,6 +4119,62 @@ mod tests {
             );
         }
         assert_eq!(r.never_cast, 0, "a hero never cast a spell");
+    }
+
+    /// Allied creeps (not summons) within 150 of `team`'s outer tower on `lane`.
+    pub(crate) fn creeps_at_outer_tower(g: &Game, team: usize, lane: usize) -> usize {
+        let tp = tower_pos(team, lane, 0);
+        (FIRST_MINION..g.units.len())
+            .filter(|&c| {
+                g.units[c].team == team
+                    && g.alive(c)
+                    && g.inner.ex[c].owner.is_none()
+                    && g.units[c].pos.distance(tp) < 150.
+            })
+            .count()
+    }
+
+    /// The outer towers stand on lane waypoint 1: creeps must march past them
+    /// rather than pile up behind their own tower (round-2 P0).
+    #[test]
+    fn creeps_march_past_their_own_outer_towers() {
+        for (hero, seed) in [(3usize, 2931u64), (7, 11), (0, 0xC0FF_EE11)] {
+            let mut g = Game::with_seed(hero, seed);
+            g.inner.autopilot = true;
+            for t in [180., 360.] {
+                while g.time < t && g.winner.is_none() {
+                    g.step(1. / 30.);
+                }
+                for team in 0..2 {
+                    for lane in 0..3 {
+                        let n = creeps_at_outer_tower(&g, team, lane);
+                        assert!(
+                            n < 4,
+                            "seed {seed} t={t}: {n} team-{team} creeps stuck at the lane-{lane} outer tower"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn units_walk_round_structures() {
+        // a creep sent straight through a tower comes out on the far side
+        let mut g = quiet(0);
+        let tp = tower_pos(0, 1, 1);
+        let from = tp + vec2(-300., 300.);
+        let to = tp + vec2(300., -300.);
+        let c = creep(&mut g, 1, Kind::Melee, from);
+        for _ in 0..90 {
+            g.move_to(c, to, 1. / 30.);
+            g.separate();
+        }
+        assert!(
+            g.units[c].pos.distance(to) < 30.,
+            "creep stuck at {:?} (tower {tp:?})",
+            g.units[c].pos
+        );
     }
 
     #[test]
@@ -4806,11 +4927,16 @@ mod tests {
         assert_eq!(g.units[0].kills, 1);
         assert_eq!(g.score[0], 1);
         assert!(g.units[e].respawn > 0.);
+        // the cue ring keeps only recent cues: watch them as they come
+        let mut seen = g.inner.cue_seq;
+        let mut respawned = false;
         for _ in 0..400 {
             g.step(0.1);
+            respawned |= g.cues_since(seen).any(|c| c.cue == Cue::Respawn { unit: e });
+            seen = g.inner.cue_seq;
         }
         assert!(g.units[e].hp > 0.);
-        assert!(cues(&g).contains(&Cue::Respawn { unit: e }) || g.units[e].deaths > 1);
+        assert!(respawned || g.units[e].deaths > 1);
     }
 
     // ------------------------------------------------------------ hero mechanics
