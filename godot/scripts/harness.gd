@@ -158,16 +158,24 @@ func _in_clear_view(b: Battle, i: int) -> bool:
 func _framed(b: Battle, group: Array) -> Array:
 	return group.filter(func(i): return _seen(b, i) and _in_clear_view(b, i))
 
-func _tower_on_hero(b: Battle) -> int:
+## Visible tower targeting hero `hero_idx`, or -1.
+func _tower_targeting(b: Battle, hero_idx: int) -> int:
 	var n := b.cur.size() / Defs.U_STRIDE
 	for i in range(10, n):
 		var o := i * Defs.U_STRIDE
 		if int(b.cur[o + Defs.U_KIND]) != Defs.K_TOWER or not _seen(b, i):
 			continue
-		var t := int(b.cur[o + Defs.U_TGT])
-		if t >= 0 and t < 10 and _seen(b, t) and b.cur[o + Defs.U_PHASE] >= 0.0:
+		if int(b.cur[o + Defs.U_TGT]) == hero_idx:
 			return i
 	return -1
+
+## True when `src` currently has a ranged basic-attack projectile flying at `tgt`.
+func _has_projectile(b: Battle, src: int, tgt: int) -> bool:
+	var ps := b.bridge.projectiles()
+	for k in range(0, ps.size(), Defs.P_STRIDE):
+		if int(ps[k + 8]) == src and int(ps[k + 9]) == tgt:
+			return true
+	return false
 
 func _look(b: Battle, p: Vector2, zoom := 1.0) -> void:
 	b.rig.zoom = zoom
@@ -229,9 +237,33 @@ func _frame_subject(b: Battle, at: Vector2, zoom: float) -> void:
 	_look(b, at, zoom)
 	await _wait(0.35)
 
-enum Shot { LANE, FIGHT, ASSAULT }
+enum Shot { LANE, BRIDGE, TOWER, FIGHT, ASSAULT }
 
-func _combat_group(b: Battle, shot: Shot, i: int) -> Array:
+## Map sim unit id -> HP for every currently visible unit (alive, not hidden, in sight).
+func _seen_hp(b: Battle) -> Dictionary:
+	var out := {}
+	for i in b.cur.size() / Defs.U_STRIDE:
+		if _seen(b, i):
+			var o := i * Defs.U_STRIDE
+			out[int(b.cur[o + Defs.U_ID])] = b.cur[o + Defs.U_HP]
+	return out
+
+## Highest HP seen for `id` in `history` (excluding the latest entry) within `window`
+## seconds of `now`, returning [loss, peak_hp, dt] or [0.0, cur_hp, 0.0] if none.
+func _recent_loss(history: Array, id: int, cur_hp: float, window: float, now: float) -> Array:
+	var best_hp := cur_hp
+	var best_t := now
+	for k in range(history.size() - 1):
+		var t: float = history[k][0]
+		if now - t > window:
+			continue
+		var snap: Dictionary = history[k][1]
+		if snap.has(id) and float(snap[id]) > best_hp:
+			best_hp = float(snap[id])
+			best_t = t
+	return [best_hp - cur_hp, best_hp, now - best_t]
+
+func _combat_group(b: Battle, shot: Shot, i: int, anchor := Vector2.ZERO) -> Array:
 	var o := i * Defs.U_STRIDE
 	var kind := int(b.cur[o + Defs.U_KIND])
 	match shot:
@@ -241,6 +273,18 @@ func _combat_group(b: Battle, shot: Shot, i: int) -> Array:
 			var wave := _visible_near(b, _pos(b, i), 550)
 			if wave.size() >= 6 and wave[0] < 10 and _both_sides(b, wave, 2):
 				return wave
+		Shot.BRIDGE:
+			if kind >= Defs.K_TOWER or _pos(b, i).distance_to(anchor) > 650.0:
+				return []
+			var wave := _visible_near(b, anchor, 650)
+			if wave.size() >= 6 and _both_sides(b, wave, 3):
+				return wave
+		Shot.TOWER:
+			if kind != Defs.K_HERO:
+				return []
+			var t := _tower_targeting(b, i)
+			if t >= 0 and (b.cur[t * Defs.U_STRIDE + Defs.U_PHASE] >= 0.0 or _has_projectile(b, t, i)):
+				return [t, i]
 		Shot.FIGHT:
 			if kind != Defs.K_HERO:
 				return []
@@ -259,43 +303,75 @@ func _combat_group(b: Battle, shot: Shot, i: int) -> Array:
 				return [i] + attackers
 	return []
 
-## Look for HP lost by the very same visible unit over the last six ticks.
+## Look for recent HP lost by the very same visible unit (within ~1 s for tower shots,
+## 0.2 s for lane/bridge/fight/assault) by sampling before/after `_advance`.
 ## Don't advance between choosing the subject and validating the rendered frame.
-func _combat_shot(b: Battle, shot: Shot, name: String, zoom: float, deadline: float) -> void:
+func _combat_shot(b: Battle, shot: Shot, name: String, zoom: float, deadline: float, anchor := Vector2.ZERO) -> void:
+	var window := 1.05 if shot == Shot.TOWER else 0.25
+	var history: Array = [[b.bridge.time(), _seen_hp(b)]]
 	while b.bridge.time() < deadline and b.bridge.winner() < 0:
-		var before := b.cur
 		var spawned := _advance(b, 6)
+		var now := b.bridge.time()
+		history.append([now, _seen_hp(b)])
+		while history.size() > 2 and now - float(history[0][0]) > 1.05:
+			history.pop_front()
 		if not b.me_alive() or b.bridge.winner() >= 0:
 			continue
 		if shot == Shot.FIGHT:
-			fight_size = 6 if b.bridge.time() < 660.0 else 4
-		for i in mini(before.size(), b.cur.size()) / Defs.U_STRIDE:
+			fight_size = 6 if now < 660.0 else 4
+		for i in b.cur.size() / Defs.U_STRIDE:
+			if not _seen(b, i):
+				continue
 			var o := i * Defs.U_STRIDE
-			if before[o + Defs.U_ID] != b.cur[o + Defs.U_ID] or int(before[o + Defs.U_FLAGS]) & Defs.F_HIDDEN:
+			var id := int(b.cur[o + Defs.U_ID])
+			var cur_hp := b.cur[o + Defs.U_HP]
+			var dmg := _recent_loss(history, id, cur_hp, window, now)
+			if float(dmg[0]) < 1.0:
 				continue
-			var loss := before[o + Defs.U_HP] - b.cur[o + Defs.U_HP]
-			if loss < 1.0 or not _seen(b, i):
-				continue
-			var group := _combat_group(b, shot, i)
+			var group := _combat_group(b, shot, i, anchor)
 			if group.is_empty():
 				continue
-			var at := _pos(b, i).lerp(_centre(b, group), 0.5)
+			var at: Vector2
+			if shot == Shot.BRIDGE:
+				at = anchor.lerp(_centre(b, group), 0.7)
+			elif shot == Shot.TOWER:
+				at = _pos(b, group[0]).lerp(_pos(b, i), 0.5)
+			else:
+				at = _pos(b, i).lerp(_centre(b, group), 0.5)
 			await _frame_subject(b, CameraRig.follow_point(at, zoom), zoom)
 			var framed := _framed(b, group)
 			if b.rig.follow or i not in framed:
 				continue
-			if shot == Shot.ASSAULT:
+			if shot == Shot.TOWER:
+				if framed.size() < 2:
+					continue
+			elif shot == Shot.ASSAULT:
 				if framed.size() < 2:
 					continue
 			elif not _both_sides(b, framed, 2):
 				continue
-			if shot != Shot.LANE:
+			if shot == Shot.TOWER:
+				b.select(group[0])
+			elif shot == Shot.ASSAULT:
 				b.select(i)
+			elif shot == Shot.FIGHT:
+				var pick := i
+				if pick == 0:
+					for j in framed:
+						if int(b.cur[j * Defs.U_STRIDE + Defs.U_TEAM]) != int(b.cur[Defs.U_TEAM]):
+							pick = j
+							break
+					if pick == 0:
+						for j in framed:
+							if j > 0:
+								pick = j
+								break
+				b.select(pick)
 			# Show only effects spawned during this sample, after the views exist.
 			b._handle_spawned(spawned)
 			await _frames(3)
-			print("shoot %s %s target=%d id=%d hp=%.1f->%.1f in 0.2s protected=%s visible=%s framed=%d/%d follow=%s" % [
-				name, Defs.clock(b.bridge.time()), i, b.cur[o + Defs.U_ID], before[o + Defs.U_HP], b.cur[o + Defs.U_HP],
+			print("shoot %s %s target=%d id=%d hp=%.1f->%.1f in %.1fs protected=%s visible=%s framed=%d/%d follow=%s" % [
+				name, Defs.clock(now), i, id, float(dmg[1]), cur_hp, float(dmg[2]),
 				bool(int(b.cur[o + Defs.U_FLAGS]) & Defs.F_INVULN), b._sees(_pos(b, i)), framed.size(), group.size(), b.rig.follow])
 			await _snap(name)
 			b.select(-1)
@@ -339,30 +415,8 @@ func _shoot() -> void:
 	var mb := MapGen.bridges()
 	var mid := Vector2(mb[2], mb[3])
 	_advance(b, maxi(0, int((100.0 - b.bridge.time()) * 30.0)))
-	var at_bridge := func(bb: Battle) -> bool:
-		var wave := _visible_near(bb, mid, 650)
-		return bb.me_alive() and wave.size() >= 6 and _both_sides(bb, wave, 3)
-	if _until(b, at_bridge, 320.0, 3):
-		var wave := _visible_near(b, mid, 650)
-		await _frame_subject(b, mid.lerp(_centre(b, wave), 0.7), 0.85)
-		if not b.rig.follow and _both_sides(b, _framed(b, wave), 2):
-			await _snap("10_midbridge")
-		else:
-			_missed("10_midbridge")
-	else:
-		_missed("10_midbridge")
-	if _until(b, func(bb): return bb.me_alive() and _tower_on_hero(bb) >= 0, 900.0, 6):
-		var t := _tower_on_hero(b)
-		var tgt := int(b.cur[t * Defs.U_STRIDE + Defs.U_TGT])
-		b.select(t)
-		await _frame_subject(b, _pos(b, t).lerp(_pos(b, tgt), 0.5), 0.95)
-		if not b.rig.follow and _framed(b, [t, tgt]).size() == 2:
-			await _snap("06_tower_dive")
-		else:
-			_missed("06_tower_dive")
-		b.select(-1)
-	else:
-		_missed("06_tower_dive")
+	await _combat_shot(b, Shot.BRIDGE, "10_midbridge", 0.85, 320.0, mid)
+	await _combat_shot(b, Shot.TOWER, "06_tower_dive", 0.95, 900.0)
 	await _combat_shot(b, Shot.FIGHT, "07_teamfight", 1.1, 1500.0)
 	await _combat_shot(b, Shot.ASSAULT, "08_base_assault", 1.0, 3000.0)
 	if _until(b, func(bb): return bb.bridge.winner() >= 0, 4000.0, 60) or b.bridge.winner() >= 0:
