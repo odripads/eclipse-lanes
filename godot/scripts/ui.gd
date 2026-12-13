@@ -814,3 +814,175 @@ static func _item_gold_frame(ci: CanvasItem, r: Rect2, col := Defs.GOLD) -> void
 	for p in [r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]:
 		var q: Vector2 = p + (c - p).normalized() * k * 0.9
 		ci.draw_colored_polygon(PackedVector2Array([q + Vector2(0, -k), q + Vector2(k, 0), q + Vector2(0, k), q + Vector2(-k, 0)]), col)
+
+# ------------------------------------------------------------------ Tharvok's relics
+
+static func relic_colour(name: String) -> Color:
+	return Defs.TIDE_C if name == "ember" else Defs.PEARL_C
+
+## A relic's backdrop (Icons.RELICS): the Undertide's deep river teal, warmed by the
+## relic's own colour, with its glow behind the illustration.
+static func relic_back(ci: CanvasItem, r: Rect2, name: String) -> void:
+	var col := relic_colour(name)
+	var top := Color8(22, 72, 82).lerp(col.darkened(0.5), 0.22)
+	var bot := Color8(4, 15, 20)
+	ci.draw_polygon(PackedVector2Array([r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]),
+		PackedColorArray([top.lightened(0.08), top, bot, bot.darkened(0.2)]))
+	var c := r.get_center()
+	var s := r.size.x * 0.5
+	for k in 3:
+		ci.draw_circle(c, s * (0.92 - k * 0.22), Color(col, 0.05 + k * 0.035))
+
+## A relic's illustration: the Tide Ember, a flame burning on a curling wave; the Deep
+## Pearl, lustrous in an open shell.
+static func relic_art(ci: CanvasItem, r: Rect2, name: String) -> void:
+	var c := r.get_center()
+	var s := r.size.x * 0.5
+	var P := func(x: float, y: float) -> Vector2: return c + Vector2(x, y) * s
+	if name == "ember":
+		_relic_ember(ci, P, s)
+	else:
+		_relic_pearl(ci, P, s)
+
+## The relic tier's metalwork rim, in the river teal.
+static func relic_trim(ci: CanvasItem, r: Rect2) -> void:
+	_item_gold_frame(ci, r, Icons.TIER_COLS[Icons.Tier.RELIC])
+
+static func _relic_ember(ci: CanvasItem, P: Callable, s: float) -> void:
+	var rim := Color(0.02, 0.05, 0.06, 0.95)
+	# the tide: a dark teal wave curling under the flame, foam along its crest
+	var deep := Color8(26, 110, 122)
+	var foam := Color8(150, 232, 230)
+	_shape(ci, PackedVector2Array([P.call(-0.78, 0.72), P.call(-0.76, 0.42), P.call(-0.58, 0.2), P.call(-0.32, 0.12),
+		P.call(-0.12, 0.22), P.call(-0.28, 0.28), P.call(-0.36, 0.4), P.call(-0.16, 0.48), P.call(0.16, 0.4),
+		P.call(0.44, 0.3), P.call(0.66, 0.36), P.call(0.8, 0.5), P.call(0.78, 0.72)]), deep, rim, 1.4)
+	_shape(ci, PackedVector2Array([P.call(-0.7, 0.66), P.call(-0.66, 0.46), P.call(-0.5, 0.3), P.call(-0.4, 0.42),
+		P.call(-0.2, 0.56), P.call(0.2, 0.48), P.call(0.6, 0.44), P.call(0.72, 0.66)]), deep.darkened(0.35), Color(0, 0, 0, 0), 0.0)
+	var w := maxf(1.2, s * 0.06)
+	ci.draw_polyline(PackedVector2Array([P.call(-0.74, 0.44), P.call(-0.58, 0.24), P.call(-0.32, 0.16), P.call(-0.16, 0.22)]), foam, w, true)
+	ci.draw_polyline(PackedVector2Array([P.call(-0.12, 0.46), P.call(0.16, 0.38), P.call(0.44, 0.28), P.call(0.68, 0.36)]), Color(foam, 0.75), w * 0.8, true)
+	# the ember: a flame rising from the crest, orange round a white-gold heart
+	ci.draw_circle(P.call(0, -0.08), s * 0.52, Color(Defs.TIDE_C, 0.16))
+	_shape(ci, PackedVector2Array([P.call(0.02, -0.8), P.call(0.2, -0.48), P.call(0.36, -0.22), P.call(0.38, 0.04),
+		P.call(0.24, 0.24), P.call(0.02, 0.3), P.call(-0.22, 0.24), P.call(-0.36, 0.04), P.call(-0.32, -0.2),
+		P.call(-0.2, -0.3), P.call(-0.18, -0.52), P.call(-0.04, -0.42)]), Color8(232, 104, 36), Color(0.22, 0.06, 0.02, 0.9), 1.3)
+	_shape(ci, PackedVector2Array([P.call(0.04, -0.52), P.call(0.22, -0.18), P.call(0.24, 0.04), P.call(0.12, 0.2),
+		P.call(-0.1, 0.2), P.call(-0.22, 0.04), P.call(-0.18, -0.16), P.call(-0.06, -0.26)]), Defs.TIDE_C.lightened(0.1), Color(0, 0, 0, 0), 0.0)
+	_shape(ci, PackedVector2Array([P.call(0.02, -0.24), P.call(0.12, -0.04), P.call(0.08, 0.13), P.call(-0.06, 0.13),
+		P.call(-0.12, -0.04)]), Color8(255, 244, 200), Color(0, 0, 0, 0), 0.0)
+	for q in [Vector3(0.44, -0.5, 0.05), Vector3(-0.42, -0.6, 0.04), Vector3(0.3, -0.76, 0.035)]:
+		ci.draw_circle(P.call(q.x, q.y), maxf(1.0, s * q.z), Color8(255, 214, 140))
+
+static func _relic_pearl(ci: CanvasItem, P: Callable, s: float) -> void:
+	var rim := Color(0.02, 0.05, 0.07, 0.95)
+	var shell := Color8(40, 100, 116)
+	var ridge := Color8(98, 178, 190)
+	var w := maxf(1.0, s * 0.045)
+	# the shell's lid, open behind the pearl
+	var lid := PackedVector2Array()
+	for k in 13:
+		var a := PI + PI * k / 12.0
+		lid.append(P.call(cos(a) * 0.7, -0.02 + sin(a) * 0.5))
+	_shape(ci, lid, shell.darkened(0.3), rim, 1.3)
+	for k in 5:
+		var a := PI + PI * (k + 1) / 6.0
+		ci.draw_line(P.call(0, -0.02), P.call(cos(a) * 0.62, -0.02 + sin(a) * 0.44), Color(ridge, 0.4), w, true)
+	# the pearl, lit from the top left, a nacre sheen round its lower edge
+	var c: Vector2 = P.call(0, 0.02)
+	ci.draw_circle(c, s * 0.38, Color(0.03, 0.05, 0.08, 0.9))
+	ci.draw_circle(c, s * 0.35, Defs.PEARL_C.darkened(0.3))
+	ci.draw_circle(c + Vector2(-0.05, -0.06) * s, s * 0.28, Defs.PEARL_C.darkened(0.06))
+	ci.draw_circle(c + Vector2(-0.1, -0.11) * s, s * 0.17, Defs.PEARL_C.lightened(0.45))
+	ci.draw_arc(c, s * 0.29, 0.2, 1.9, 16, Color(1.0, 0.8, 0.92, 0.55), maxf(1.0, s * 0.05), true)
+	ci.draw_circle(c + Vector2(-0.14, -0.15) * s, maxf(1.0, s * 0.07), Color(1, 1, 1, 0.95))
+	# the shell's lower half in front of it
+	var base := PackedVector2Array()
+	for k in 13:
+		var a := PI * k / 12.0
+		base.append(P.call(cos(a) * 0.76, 0.26 + sin(a) * 0.46))
+	_shape(ci, base, shell, rim, 1.3)
+	for k in 6:
+		var a := PI * (k + 0.5) / 6.0
+		ci.draw_line(P.call(cos(a) * 0.14, 0.3 + sin(a) * 0.08), P.call(cos(a) * 0.66, 0.26 + sin(a) * 0.38), Color(ridge, 0.6), w, true)
+	ci.draw_line(P.call(-0.74, 0.26), P.call(0.74, 0.26), ridge.lightened(0.25), maxf(1.2, s * 0.06), true)
+	_star(ci, P.call(0.42, -0.44), s * 0.16, Color(1, 0.98, 0.9, 0.95))
+
+# ------------------------------------------------------------------ jungle emblems
+
+## A minimap jungle emblem's backdrop (Icons.draw_emblem): umber for a camp, deep
+## river teal for Tharvok.
+static func emblem_back(kind: int) -> Color:
+	return Color8(10, 40, 46) if kind == Icons.BOSS_EMBLEM else Color8(48, 33, 18)
+
+## A jungle emblem's creature on a disc of radius s at c: a Mire Imp (small camp), a
+## Ridge Lynx (medium), the Stone Warden's crystal-crowned face (large), an Elder Drake
+## (elder), Tharvok (his pit). `dim` and `a` tone it down where it is drawn directly.
+static func emblem_art(ci: CanvasItem, c: Vector2, s: float, kind: int, dim := false, a := 1.0) -> void:
+	var P := func(x: float, y: float) -> Vector2: return c + Vector2(x, y) * s
+	var rim := Color(0.04, 0.03, 0.02, 0.9 * a)
+	var T := func(col: Color) -> Color: return Color(col.darkened(0.45) if dim else col, col.a * a)
+	var w := maxf(1.0, s * 0.05)
+	match kind:
+		0:  # Mire Imp: a round head, wide pointed ears
+			var skin := Color8(226, 184, 116)
+			for side in [-1.0, 1.0]:
+				_shape(ci, PackedVector2Array([P.call(side * 0.26, -0.2), P.call(side * 0.84, -0.46), P.call(side * 0.36, 0.08)]), T.call(skin.darkened(0.12)), rim, w)
+			ci.draw_circle(P.call(0, 0.06), s * 0.42, rim)
+			ci.draw_circle(P.call(0, 0.06), s * 0.38, T.call(skin))
+			ci.draw_circle(P.call(-0.06, -0.04), s * 0.22, T.call(skin.lightened(0.18)))
+			for side in [-1.0, 1.0]:
+				ci.draw_circle(P.call(side * 0.15, 0.0), s * 0.085, T.call(Color8(255, 236, 120)))
+				ci.draw_circle(P.call(side * 0.15, 0.0), s * 0.04, rim)
+			ci.draw_arc(P.call(0, 0.12), s * 0.16, 0.5, PI - 0.5, 8, rim, w, true)
+		1:  # Ridge Lynx: a broad face, tufted ears, a ruff at the cheeks
+			var fur := Color8(214, 168, 104)
+			for side in [-1.0, 1.0]:
+				_shape(ci, PackedVector2Array([P.call(side * 0.44, -0.12), P.call(side * 0.38, -0.78), P.call(side * 0.1, -0.32)]), T.call(fur.darkened(0.1)), rim, w)
+				ci.draw_line(P.call(side * 0.38, -0.76), P.call(side * 0.36, -0.94), T.call(Color8(60, 40, 24)), w * 1.4, true)
+				_shape(ci, PackedVector2Array([P.call(side * 0.44, -0.02), P.call(side * 0.7, 0.22), P.call(side * 0.38, 0.28)]), T.call(fur.lightened(0.25)), rim, w)
+			_shape(ci, PackedVector2Array([P.call(-0.46, -0.1), P.call(-0.3, -0.32), P.call(0.3, -0.32), P.call(0.46, -0.1),
+				P.call(0.4, 0.22), P.call(0.16, 0.46), P.call(0, 0.52), P.call(-0.16, 0.46), P.call(-0.4, 0.22)]), T.call(fur), rim, w)
+			_shape(ci, PackedVector2Array([P.call(-0.2, 0.14), P.call(0.2, 0.14), P.call(0.14, 0.42), P.call(0, 0.48), P.call(-0.14, 0.42)]), T.call(fur.lightened(0.35)), Color(0, 0, 0, 0), 0.0)
+			for side in [-1.0, 1.0]:
+				_shape(ci, PackedVector2Array([P.call(side * 0.06, -0.06), P.call(side * 0.18, -0.14), P.call(side * 0.3, -0.06), P.call(side * 0.18, 0.0)]), T.call(Color8(214, 236, 120)), rim, w * 0.7)
+			_shape(ci, PackedVector2Array([P.call(-0.07, 0.16), P.call(0.07, 0.16), P.call(0, 0.24)]), T.call(Color8(70, 40, 34)), Color(0, 0, 0, 0), 0.0)
+		2:  # Stone Warden: a blocky stone face, crystal shards for a crown, glowing eyes
+			var stone := Color8(168, 158, 138)
+			var crystal := Color8(150, 226, 255)
+			for q in [Vector3(-0.3, -0.8, 0.12), Vector3(0.0, -0.94, 0.14), Vector3(0.3, -0.78, 0.12)]:
+				_shape(ci, PackedVector2Array([P.call(q.x - q.z, -0.44), P.call(q.x, q.y), P.call(q.x + q.z, -0.44)]), T.call(crystal), rim, w)
+			_shape(ci, PackedVector2Array([P.call(-0.46, -0.5), P.call(0.46, -0.5), P.call(0.58, -0.08), P.call(0.48, 0.46),
+				P.call(0.2, 0.64), P.call(-0.2, 0.64), P.call(-0.48, 0.46), P.call(-0.58, -0.08)]), T.call(stone), rim, w * 1.2)
+			_shape(ci, PackedVector2Array([P.call(-0.46, -0.5), P.call(0.0, -0.5), P.call(-0.1, 0.0), P.call(-0.52, 0.2), P.call(-0.58, -0.08)]), T.call(stone.lightened(0.16)), Color(0, 0, 0, 0), 0.0)
+			ci.draw_line(P.call(-0.46, -0.14), P.call(0.46, -0.14), rim, w * 2.2, true)
+			for side in [-1.0, 1.0]:
+				_shape(ci, PackedVector2Array([P.call(side * 0.08, 0.0), P.call(side * 0.22, -0.06), P.call(side * 0.36, 0.0), P.call(side * 0.22, 0.06)]), T.call(crystal.lightened(0.2)), Color(0, 0, 0, 0), 0.0)
+			ci.draw_line(P.call(-0.22, 0.34), P.call(0.22, 0.34), rim, w * 1.6, true)
+			ci.draw_polyline(PackedVector2Array([P.call(0.12, -0.5), P.call(0.04, -0.3), P.call(0.16, -0.2)]), rim, w, true)
+		3:  # Elder Drake: a long horned head, frills, eyes like coals
+			var hide := Color8(184, 96, 62)
+			var horn := Color8(240, 214, 160)
+			for side in [-1.0, 1.0]:
+				_shape(ci, PackedVector2Array([P.call(side * 0.28, -0.34), P.call(side * 0.74, -0.84), P.call(side * 0.5, -0.28)]), T.call(horn), rim, w)
+				_shape(ci, PackedVector2Array([P.call(side * 0.44, -0.12), P.call(side * 0.82, -0.04), P.call(side * 0.42, 0.08)]), T.call(hide.darkened(0.25)), rim, w)
+				_shape(ci, PackedVector2Array([P.call(side * 0.4, 0.1), P.call(side * 0.7, 0.24), P.call(side * 0.32, 0.26)]), T.call(hide.darkened(0.25)), rim, w)
+			_shape(ci, PackedVector2Array([P.call(-0.36, -0.38), P.call(0.36, -0.38), P.call(0.48, -0.1), P.call(0.32, 0.22),
+				P.call(0.2, 0.64), P.call(-0.2, 0.64), P.call(-0.32, 0.22), P.call(-0.48, -0.1)]), T.call(hide), rim, w * 1.2)
+			_shape(ci, PackedVector2Array([P.call(-0.12, -0.38), P.call(0.12, -0.38), P.call(0.06, 0.5), P.call(-0.06, 0.5)]), T.call(hide.lightened(0.18)), Color(0, 0, 0, 0), 0.0)
+			for side in [-1.0, 1.0]:
+				_shape(ci, PackedVector2Array([P.call(side * 0.1, -0.16), P.call(side * 0.34, -0.2), P.call(side * 0.28, -0.06)]), T.call(Color8(255, 170, 60)), rim, w * 0.7)
+				ci.draw_circle(P.call(side * 0.08, 0.54), maxf(0.8, s * 0.04), rim)
+		_:  # Tharvok: a broad river head, great curled horns, fins, tusks, pale eyes
+			var hide := Defs.BOSS_C.darkened(0.12)
+			var bone := Color8(236, 228, 204)
+			for side in [-1.0, 1.0]:
+				_shape(ci, PackedVector2Array([P.call(side * 0.4, -0.2), P.call(side * 0.7, -0.3), P.call(side * 0.88, -0.5), P.call(side * 0.84, -0.86),
+					P.call(side * 0.72, -0.56), P.call(side * 0.58, -0.44), P.call(side * 0.28, -0.42)]), T.call(bone), rim, w)
+				_shape(ci, PackedVector2Array([P.call(side * 0.48, -0.08), P.call(side * 0.86, 0.06), P.call(side * 0.5, 0.2)]), T.call(hide.darkened(0.3)), rim, w)
+			_shape(ci, PackedVector2Array([P.call(-0.5, -0.2), P.call(-0.36, -0.44), P.call(0.36, -0.44), P.call(0.5, -0.2),
+				P.call(0.48, 0.2), P.call(0.3, 0.5), P.call(-0.3, 0.5), P.call(-0.48, 0.2)]), T.call(hide), rim, w * 1.2)
+			_shape(ci, PackedVector2Array([P.call(-0.36, -0.44), P.call(0.0, -0.44), P.call(-0.14, 0.0), P.call(-0.46, 0.12), P.call(-0.5, -0.2)]), T.call(hide.lightened(0.2)), Color(0, 0, 0, 0), 0.0)
+			for side in [-1.0, 1.0]:
+				ci.draw_line(P.call(side * 0.06, -0.2), P.call(side * 0.34, -0.1), rim, w * 1.6, true)
+				ci.draw_circle(P.call(side * 0.2, -0.06), s * 0.075, T.call(Color8(214, 255, 250)))
+				_shape(ci, PackedVector2Array([P.call(side * 0.14, 0.32), P.call(side * 0.24, 0.66), P.call(side * 0.06, 0.4)]), T.call(bone), rim, w * 0.7)

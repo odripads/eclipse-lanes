@@ -539,7 +539,24 @@ func _feedback(dt: float) -> void:
 	for s in 6:
 		var hot := (rects.get("inv%d" % s, Rect2()) as Rect2).has_point(m)
 		_inv_lift[s] = move_toward(_inv_lift[s], 1.0 if hot else 0.0, dt * 9.0)
-	_track_status(st.get("status", {}), _status_max)
+	_track_status(effects(st), _status_max)
+
+## The effects on the player for the effect row: hero_state()["status"] with Tharvok's
+## relics added, the Tide Ember (seconds before it fades) and a Deep Pearl's heal.
+static func effects(st: Dictionary) -> Dictionary:
+	var s: Dictionary = (st.get("status", {}) as Dictionary).duplicate()
+	if st.has("ember"):
+		s["ember"] = float(st["ember"])
+		s["pearl_t"] = float(st.get("pearl_heal", 0.0))
+	return s
+
+static var _relic_times := PackedFloat32Array()
+
+## SimBridge.relic_times() (Tide Ember life, its revive delay, a Deep Pearl's heal), once.
+static func relic_times() -> PackedFloat32Array:
+	if _relic_times.is_empty():
+		_relic_times = SimBridge.relic_times()
+	return _relic_times
 
 ## Keep in `seen` the most each effect in `status` has shown since it began (a refresh
 ## starts it again), and forget the ones that ended.
@@ -908,33 +925,35 @@ func _mm_keep(p: Vector2, team: int, core: bool) -> void:
 	if core:
 		root.draw_rect(Rect2(p.x - 1.5, p.y + 0.5, 3.0, h * 0.5 - 0.5), Color(0, 0, 0, 0.75))
 
-## The jungle on the minimap: a small ochre mark at each camp (dim once Dawn knows it is
-## empty) and Tharvok's pit: his teal crest while he is up as far as Dawn knows, a dark
-## socket while he is down, both faded when nobody has looked into the pit lately.
+## The jungle on the minimap: each camp's emblem, its creature in a ring of the jungle's
+## ochre (gold for the elder camps), sized by the camp, greyed once Dawn knows it is
+## empty; and Tharvok's on his pit, bright while he is up as far as Dawn knows, greyed
+## and crossed while he is down, both faded when nobody has looked into the pit lately.
+const MM_CAMP_R: Array[float] = [5.5, 6.0, 7.0, 8.0]
+const MM_PIT_R := 8.5
+
 func _mm_jungle() -> void:
 	var j: Dictionary = battle.jungle
 	if j.is_empty():
 		return
 	var camps: PackedFloat32Array = j["camps"]
-	var ochre := Defs.TEAM[Defs.NEUTRAL]
 	for b in range(0, camps.size(), 5):
-		var p := _to_map(Vector2(camps[b], camps[b + 1]))
-		var up := camps[b + 4] > 0.5
-		var s := 3.5 if int(camps[b + 2]) < 3 else 4.5
-		var tri := PackedVector2Array([p + Vector2(0, -s - 1.0), p + Vector2(s, s * 0.7), p + Vector2(-s, s * 0.7)])
-		root.draw_colored_polygon(tri, Color(0, 0, 0, 0.7 if up else 0.4))
-		root.draw_polyline(PackedVector2Array([tri[0], tri[1], tri[2], tri[0]]), Color(ochre, 0.95 if up else 0.35), 1.5, true)
+		var kind := clampi(int(camps[b + 2]), 0, Icons.CAMP_EMBLEMS - 1)
+		Icons.draw_emblem(root, _to_map(Vector2(camps[b], camps[b + 1])), MM_CAMP_R[kind], kind,
+			camp_ring(kind), camps[b + 4] <= 0.5)
 	var pit := _to_map(j["pit"])
 	var fresh: bool = j["boss_visible"] or battle.bridge.time() - float(j["boss_seen"]) < 30.0
 	var a := 1.0 if fresh else 0.55
-	root.draw_circle(pit, 8.5, Color(0, 0, 0, 0.85 * a))
-	if bool(j["boss_up"]):
-		root.draw_circle(pit, 6.5, Color(Defs.BOSS_C, a))
-		root.draw_circle(pit, 2.5, Color(0.02, 0.08, 0.1, a))
-	else:
-		root.draw_arc(pit, 6.0, 0, TAU, 20, Color(Defs.BOSS_C.darkened(0.45), a), 1.5, true)
-		root.draw_line(pit + Vector2(-3, -3), pit + Vector2(3, 3), Color(Defs.SOFT, a * 0.8), 1.5, true)
-		root.draw_line(pit + Vector2(3, -3), pit + Vector2(-3, 3), Color(Defs.SOFT, a * 0.8), 1.5, true)
+	var up := bool(j["boss_up"])
+	Icons.draw_emblem(root, pit, MM_PIT_R, Icons.BOSS_EMBLEM, Defs.BOSS_C, not up, a)
+	if not up:
+		var k := MM_PIT_R * 0.5
+		root.draw_line(pit + Vector2(-k, -k), pit + Vector2(k, k), Color(Defs.SOFT, a * 0.85), 1.5, true)
+		root.draw_line(pit + Vector2(k, -k), pit + Vector2(-k, k), Color(Defs.SOFT, a * 0.85), 1.5, true)
+
+## A camp emblem's ring: the jungle's ochre, gold round the elder camps.
+static func camp_ring(kind: int) -> Color:
+	return Defs.GOLD if kind >= 3 else Defs.TEAM[Defs.NEUTRAL]
 
 ## The Gloamwell on the minimap: a gem at its spot while it stands, with the claim Dawn
 ## sees building as an arc around it, and a faint ring in the seconds before it rises.
@@ -1254,7 +1273,7 @@ static func ability_tip(n: Dictionary) -> Dictionary:
 func _status_row(st: Dictionary) -> void:
 	if float(st["hp"]) <= 0.0 or not st.has("status"):
 		return
-	var s: Dictionary = st["status"]
+	var s: Dictionary = effects(st)
 	var o := status_origin(_vp)
 	var limit := minf(_prompt_left - 10.0, ability_rect(_vp, 3).end.x)
 	var m := root.get_local_mouse_position()
@@ -1294,7 +1313,11 @@ func _status_icon(r: Rect2, row: Array, v: float, seen: Dictionary, caption: boo
 	root.draw_rect(r.grow(-0.75), edge, false, 1.5 if r.size.x < 30.0 else 2.0)
 	root.draw_rect(r.grow(-2.5), Color(0, 0, 0, 0.45), false, 1.0)
 	if caption:
-		var t := ("%d" % roundi(v)) if key == "shield" else ("%d" % ceili(v))
+		var t := "%d" % ceili(v)
+		if key == "shield":
+			t = "%d" % roundi(v)
+		elif v >= 60.0:
+			t = "%dm" % ceili(v / 60.0)
 		Ui.right(root, t, r.end.x - 2, r.end.y - 3, 13, Color.WHITE, Ui.bold(), 2)
 
 ## What an effect icon says on hover: its name, buff or debuff, and how long it has left
@@ -1311,10 +1334,18 @@ static func status_tooltip(row: Array, v: float, status: Dictionary, at: Rect2, 
 			what += "    •    +%d armour    •    %s left" % [roundi(float(status.get("armor", 0.0))), secs(snappedf(v, 0.1))]
 		"slow":
 			what += "    •    %d%% slower    •    %s left" % [roundi(float(status.get("slow_pct", 0.0)) * 100.0), secs(snappedf(v, 0.1))]
+		"ember":
+			what += "    •    fades in %d:%02d" % [int(v) / 60, int(v) % 60]
 		_:
 			what += "    •    %s left" % secs(snappedf(v, 0.1))
 	layout.line(what, 15, Defs.SOFT)
 	layout.end_header()
+	var times := relic_times()
+	match String(row[0]):
+		"ember":
+			layout.line("When you fall, you rise where you fell %s later" % secs(times[1]), 15, Defs.LIGHT)
+		"pearl_t":
+			layout.line("Healing to full health and mana; any blow breaks it", 15, Defs.LIGHT)
 	layout.place(Vector2(at.get_center().x, at.position.y - 12.0), vp)
 	return layout
 
@@ -1496,8 +1527,8 @@ class Tooltip:
 	## Where lines start: right of the icon in the header, else the left edge.
 	var x0 := 0.0
 	## The header icon, relative to the panel (zero size: none), what it shows ("spell":
-	## hero icon_a's slot icon_b, "item": shop index icon_a, "status": icon_key) and the
-	## colour of its rim.
+	## hero icon_a's slot icon_b, "item": shop index icon_a, "status" and "relic":
+	## icon_key) and the colour of its rim.
 	var icon := Rect2()
 	var icon_kind := ""
 	var icon_a := 0
@@ -1582,6 +1613,8 @@ class Tooltip:
 					Icons.draw_item(canvas, r, icon_a)
 				"status":
 					Icons.draw_status(canvas, r, icon_key)
+				"relic":
+					Icons.draw_relic(canvas, r, icon_key)
 			canvas.draw_rect(r.grow(-0.75), icon_edge, false, 1.5)
 		for mk in marks:
 			var mr: Rect2 = mk.rect
@@ -1815,9 +1848,10 @@ func _item_slot(st: Dictionary, s: int, k: int, base: Rect2) -> void:
 		root.draw_rect(r.grow(2), Color(Defs.TEAM[1], pulse), false, 3.0)
 		Ui.mid(root, "Sell?", r.get_center().x, r.get_center().y + 6, 15, Color.WHITE, Ui.bold(), 3)
 
-## Tharvok's relics the hero carries, above the gold (and the Favor): the Tide Ember with
-## the time before it fades, and the Deep Pearls (V, or a click, drinks one; the bar runs
-## while one heals).
+## Tharvok's relics the hero carries, above the gold (and the Favor), each led by its
+## icon in the relic tier: the Tide Ember with the time before it fades (its bar runs
+## down), the Deep Pearls with their count and key (V, or a click, drinks one; greyed
+## while it can't be drunk, the bar runs while one heals). Hovering one explains it.
 func _relic_chips(st: Dictionary, r: Rect2) -> void:
 	var ember := float(st.get("ember", 0.0))
 	var pearls := int(st.get("pearls", 0))
@@ -1826,39 +1860,95 @@ func _relic_chips(st: Dictionary, r: Rect2) -> void:
 	var both := ember > 0.0 and pearls > 0
 	var w := (r.size.x - 6.0) * 0.5 if both else r.size.x
 	var x := r.position.x
+	var m := root.get_local_mouse_position()
+	var times := relic_times()
 	if ember > 0.0:
 		var er := Rect2(x, r.position.y, w, r.size.y)
+		rects["ember"] = er
 		Ui.panel(root, er, Color(Defs.INK, 0.92), Defs.TIDE_C)
-		ember_mark(er.position + Vector2(16, 16), 9.0)
+		_relic_icon(relic_icon_rect(er), "ember", false)
 		var left := "%d:%02d" % [int(ember) / 60, int(ember) % 60]
-		Ui.text(root, "Ember" if both else "Tide Ember", er.position + Vector2(30, 21), 15, Defs.TIDE_C, Ui.bold())
+		var label := "Ember" if both else "Tide Ember"
+		# the name only where it clears the time (two chips side by side are narrow)
+		if RELIC_TEXT_X + Ui.width_of(label, 15, Ui.bold()) + 6.0 + Ui.width_of(left, 14) + 8.0 <= er.size.x:
+			Ui.text(root, label, er.position + Vector2(RELIC_TEXT_X, 21), 15, Defs.TIDE_C, Ui.bold())
 		Ui.right(root, left, er.end.x - 8, er.position.y + 21, 14, Defs.LIGHT)
+		var frac := clampf(ember / maxf(times[0], 1.0), 0.0, 1.0)
+		root.draw_rect(Rect2(er.position + Vector2(32, er.size.y - 5), Vector2((er.size.x - 34) * frac, 3)), Color(Defs.TIDE_C, 0.85))
+		if er.has_point(m):
+			_tooltip = relic_tooltip("ember", st, _vp)
 		x += w + 6.0
 	if pearls > 0:
 		var pr := Rect2(x, r.position.y, w, r.size.y)
 		rects["pearl"] = pr
 		var ready := bool(st.get("pearl_ready", true))
-		var hot := pr.has_point(root.get_local_mouse_position())
+		var hot := pr.has_point(m)
 		Ui.panel(root, pr, Defs.SLATE_HI if hot else Color(Defs.INK, 0.92), Defs.PEARL_C if ready else Defs.SOFT.darkened(0.3))
-		var c := pr.position + Vector2(16, 16)
-		root.draw_circle(c, 8.0, Color(0, 0, 0, 0.8))
-		root.draw_circle(c, 6.5, Defs.PEARL_C if ready else Defs.SOFT.darkened(0.2))
-		root.draw_circle(c + Vector2(-2, -2), 2.2, Color(1, 1, 1, 0.9))
-		var label := "Pearl" if both else "Deep Pearl"
+		var ic := relic_icon_rect(pr)
+		_relic_icon(ic, "pearl", not ready)
 		if pearls > 1:
-			label += " ×%d" % pearls
-		Ui.text(root, label, pr.position + Vector2(30, 21), 15, Defs.PEARL_C, Ui.bold())
-		Ui.right(root, "V", pr.end.x - 8, pr.position.y + 21, 14, Defs.LIGHT, Ui.bold())
+			Ui.right(root, "%d" % pearls, ic.end.x + 1, ic.end.y, 12, Color.WHITE, Ui.bold(), 3)
+		var key := Rect2(pr.end.x - 23, pr.position.y + 7, 17, 17)
+		var label := "Pearl" if both else "Deep Pearl"
+		if RELIC_TEXT_X + Ui.width_of(label, 15, Ui.bold()) + 6.0 <= key.position.x - pr.position.x:
+			Ui.text(root, label, pr.position + Vector2(RELIC_TEXT_X, 21), 15, Defs.PEARL_C if ready else Defs.SOFT, Ui.bold())
+		root.draw_rect(key, Color(0.02, 0.03, 0.04, 0.84))
+		root.draw_rect(key, Color(Icons.TIER_COLS[Icons.Tier.RELIC], 0.6), false, 1.0)
+		Ui.mid(root, "V", key.get_center().x, key.end.y - 4, 13, Defs.LIGHT if ready else Defs.SOFT, Ui.bold())
 		var heal := float(st.get("pearl_heal", 0.0))
 		if heal > 0.0:
-			root.draw_rect(Rect2(pr.position + Vector2(2, pr.size.y - 5), Vector2((pr.size.x - 4) * clampf(heal / 5.0, 0.0, 1.0), 3)), Defs.HP_GREEN)
+			root.draw_rect(Rect2(pr.position + Vector2(32, pr.size.y - 5), Vector2((pr.size.x - 34) * clampf(heal / maxf(times[2], 0.1), 0.0, 1.0), 3)), Defs.HP_GREEN)
+		if hot:
+			_tooltip = relic_tooltip("pearl", st, _vp)
 
-## The Tide Ember's flame, `s` px across: on the HUD chip, on the faces of the hero who
-## holds it (console portrait, top bar, scoreboard).
+## A relic chip's text starts here, right of its icon.
+const RELIC_TEXT_X := 36.0
+
+## Where a relic chip's icon sits: square at its left, inset to leave its frame room.
+static func relic_icon_rect(chip: Rect2) -> Rect2:
+	var side := chip.size.y - 8.0
+	return Rect2(chip.position + Vector2(5, 4), Vector2(side, side))
+
+## A relic's icon on the HUD: black backing, the relic, a thin rim in the relic tier.
+func _relic_icon(r: Rect2, name: String, grey: bool) -> void:
+	root.draw_rect(r.grow(1.5), Color(0, 0, 0, 0.9))
+	Icons.draw_relic(root, r, name, grey)
+	root.draw_rect(r.grow(-0.5), Color(Icons.TIER_COLS[Icons.Tier.RELIC], 0.9), false, 1.0)
+
+## What a relic chip says on hover: the relic's icon, name and tier, what it does (its
+## times from the sim), then how long the Ember has left or how many Pearls are held.
+static func relic_tooltip(name: String, st: Dictionary, vp: Vector2) -> Tooltip:
+	var layout := Tooltip.new()
+	var times := relic_times()
+	layout.set_icon("relic", 48.0, 0, 0, name)
+	layout.icon_edge = Icons.TIER_COLS[Icons.Tier.RELIC]
+	var ember := name == "ember"
+	layout.line("Tide Ember" if ember else "Deep Pearl", 20, Ui.relic_colour(name), Ui.display())
+	layout.line("Relic of Tharvok", 14, Icons.TIER_COLS[Icons.Tier.RELIC])
+	layout.end_header()
+	var width := minf(400, vp.x - 64)
+	if ember:
+		layout.wrap("When you fall, you rise where you fell %s later." % secs(times[1]), 16, width)
+		layout.wrap("Unused, it fades %d minutes after Tharvok falls." % roundi(times[0] / 60.0), 16, width)
+		var left := float(st.get("ember", 0.0))
+		layout.line("Fades in %d:%02d" % [int(left) / 60, int(left) % 60], 15, Defs.SOFT)
+	else:
+		layout.wrap("Drink to heal to full health and mana over %s. Any blow breaks the heal." % secs(times[2]), 16, width)
+		var n := int(st.get("pearls", 0))
+		var ready := bool(st.get("pearl_ready", true))
+		layout.line(("V or click to drink" if ready else "Not while healing or stunned") + ("    •    %d held" % n if n > 1 else ""), 15, Defs.SOFT)
+	var console := console_rect(vp)
+	layout.place(Vector2(console.end.x - 120, console.position.y - 130), vp)
+	return layout
+
+## The Tide Ember's icon, `s` px from its centre to each edge, glowing: on the faces of
+## the hero who holds it (console portrait, top bar, scoreboard).
 func ember_mark(c: Vector2, s: float) -> void:
-	root.draw_circle(c, s + 1.5, Color(0, 0, 0, 0.85))
-	root.draw_circle(c, s, Color(0.32, 0.14, 0.04))
-	Ui.glyph(root, "flame", c, s * 1.3, Defs.TIDE_C, Color(Defs.LIGHT, 0.6))
+	var r := Rect2(c - Vector2(s, s), Vector2(s, s) * 2.0)
+	Icons.draw_glow(root, r, Color(Defs.TIDE_C, 0.4), 1.15)
+	root.draw_rect(r.grow(1.5), Color(0, 0, 0, 0.9))
+	Icons.draw_relic(root, r, "ember")
+	root.draw_rect(r.grow(-0.5), Color(Icons.TIER_COLS[Icons.Tier.RELIC], 0.9), false, 1.0)
 
 ## The Gloamwell's Favor, above the gold: ours (seconds left), else the enemy's (false
 ## when neither side holds it, and nothing is drawn).

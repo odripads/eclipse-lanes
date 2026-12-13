@@ -8,9 +8,10 @@ class_name Icons
 ##   - painted item icons, icons/items/<item name>.png (optional; see slug()), or
 ##     set_item_texture() at run time: either replaces the procedural illustration.
 ##   - the baked HUD chrome, icons/ui/*.png (tools/bake_ui.gd): frames, sweep mask, glows.
-##   - an atlas of the procedural icons (items, glyphs, status effects) rendered once in
-##     a SubViewport while a match loads (start_bake, finish_bake), with a soft drop shadow
-##     and top-left light. Headless runs, which render nothing, draw them directly.
+##   - an atlas of the procedural icons (items, Tharvok's relics, glyphs, status effects,
+##     the minimap's camp and pit emblems) rendered once in a SubViewport while a match
+##     loads (start_bake, finish_bake), with a soft drop shadow and top-left light.
+##     Headless runs, which render nothing, draw them directly.
 ## godot/build.sh copies ../assets/icons to res://assets/game/icons with a .gdignore, so
 ## Godot doesn't import the PNGs: they load as images, with mipmaps for small sizes.
 
@@ -31,17 +32,25 @@ const ATLAS_CELL := 96
 const ATLAS_COLS := 10
 
 ## Item tiers, by recipe: components grey, mid-tier upgrades (themselves part of another
-## recipe) green, finished upgrades gold, the priciest violet, active items blue.
-enum Tier { BASIC, UPGRADE, TOP, LEGEND, ACTIVE }
+## recipe) green, finished upgrades gold, the priciest violet, active items blue; and
+## Tharvok's relics, which no shop sells, in the Undertide's river teal.
+enum Tier { BASIC, UPGRADE, TOP, LEGEND, ACTIVE, RELIC }
 const TIER_COLS: Array[Color] = [Color8(150, 162, 174), Color8(104, 206, 130), Color8(235, 195, 124),
-	Color8(186, 132, 255), Color8(104, 180, 255)]
-const TIER_NAMES: Array[String] = ["Component", "Upgrade", "Upgrade", "Legendary", "Active"]
+	Color8(186, 132, 255), Color8(104, 180, 255), Color8(92, 214, 222)]
+const TIER_NAMES: Array[String] = ["Component", "Upgrade", "Upgrade", "Legendary", "Active", "Relic"]
+## Tharvok's relics in the sim's DROP_NAMES order (Defs.DROP_EMBER, Defs.DROP_PEARL).
+const RELICS: Array[String] = ["ember", "pearl"]
+## The minimap's jungle emblems: one per camp kind (small, medium, large, elder), then
+## Tharvok's for his pit.
+const CAMP_EMBLEMS := 4
+const BOSS_EMBLEM := 4
 ## An upgrade at least this dear is legendary.
 const LEGEND_PRICE := 2500
 
-## Status effects as icons: [key in hero_state()["status"], label, buff, colour, glyph,
-## painted source "hero:slot" or ""]. A status one ability alone applies shows that
-## ability's painting; buffs get a green-gold border, debuffs a red one.
+## Status effects as icons: [key in Hud.effects() (hero_state()["status"] and the
+## relics), label, buff, colour, glyph, painted source "hero:slot", "relic:name" or ""].
+## A status one ability alone applies shows that ability's painting, a relic's shows the
+## relic; buffs get a green-gold border, debuffs a red one.
 const STATUS := [
 	["stun", "Stunned", false, Defs.STUN_C, "stun", ""],
 	["silence", "Silenced", false, Defs.SILENCE_C, "silence", ""],
@@ -57,6 +66,8 @@ const STATUS := [
 	["frenzy", "Battle Fervor", true, Defs.BLOOD_C, "flame", "grimjaw:1"],
 	["rage", "Red Tempest", true, Defs.BLOOD_C, "fist", "grimjaw:3"],
 	["spin", "Whirlwind", true, Defs.LIGHT, "whirl", "grimjaw:0"],
+	["ember", "Tide Ember", true, Defs.TIDE_C, "flame", "relic:ember"],
+	["pearl_t", "Deep Pearl", true, Defs.PEARL_C, "drop", "relic:pearl"],
 ]
 const BUFF_EDGE := Color8(196, 214, 110)
 const DEBUFF_EDGE := Color8(226, 64, 58)
@@ -68,7 +79,7 @@ static var _ui := {}          # chrome name -> texture
 static var _tiers := PackedInt32Array()
 static var _atlas: Texture2D
 static var _atlas_grey: Texture2D
-static var _cells := {}       # "item:k", "glyph:h:s", "status:key" -> atlas cell
+static var _cells := {}       # "item:k", "relic:name", "camp:k", "glyph:h:s", "status:key" -> atlas cell
 static var _bake_vp: SubViewport
 static var _bake_keys: Array = []
 
@@ -226,6 +237,9 @@ static func draw_status(ci: CanvasItem, r: Rect2, key: String) -> void:
 	if s.is_empty():
 		return
 	var src: String = s[5]
+	if src.begins_with("relic:"):
+		draw_relic(ci, r, src.get_slice(":", 1))
+		return
 	if src != "":
 		var hero := Defs.HEROES.find(src.get_slice(":", 0).capitalize())
 		var tex := spell_sheet(hero)
@@ -236,6 +250,48 @@ static func draw_status(ci: CanvasItem, r: Rect2, key: String) -> void:
 		return
 	Ui.status_back(ci, r, s[2])
 	Ui.status_art(ci, r, s[4], s[3])
+
+## Tharvok's relic `name` (RELICS) in r, as an item of the relic tier: its baked
+## illustration, else drawn; greyed when `grey` (a Pearl that isn't ready).
+static func draw_relic(ci: CanvasItem, r: Rect2, name: String, grey := false, mod := Color.WHITE) -> void:
+	if _draw_cell(ci, r, "relic:" + name, grey, mod):
+		return
+	Ui.relic_back(ci, r, name)
+	Ui.relic_art(ci, r, name)
+	Ui.relic_trim(ci, r)
+	if grey:
+		ci.draw_rect(r, Color(0.05, 0.07, 0.1, 0.5))
+
+## A jungle emblem on the minimap: camp kind `kind` (0-3) or BOSS_EMBLEM, a disc of
+## radius `rad` at c ringed in `ring`; `dim` greys and fades it (a camp Dawn knows is
+## empty, Tharvok down). The baked art fills the disc (a textured fan, like the heroes'
+## faces), drawn directly where there is no atlas.
+static func draw_emblem(ci: CanvasItem, c: Vector2, rad: float, kind: int, ring: Color, dim := false, alpha := 1.0) -> void:
+	var a := alpha * (0.6 if dim else 1.0)
+	ci.draw_circle(c + Vector2(0, 1.5), rad + 2.5, Color(0, 0, 0, 0.45 * a))
+	ci.draw_circle(c, rad + 2.0, Color(0, 0, 0, 0.92 * a))
+	ci.draw_circle(c, rad + 0.6, Color(ring.darkened(0.35) if dim else ring, a))
+	var inner := rad - 1.0
+	var tex := _atlas_grey if dim else _atlas
+	var key := "camp:%d" % kind
+	if tex != null and _cells.has(key):
+		var k: int = _cells[key]
+		var o := Vector2((k % ATLAS_COLS) * ATLAS_CELL, (k / ATLAS_COLS) * ATLAS_CELL) + Vector2.ONE * (ATLAS_CELL * 0.5)
+		var half := ATLAS_CELL * 0.5 - 2.0
+		_fan.resize(_FAN_N)
+		_fan_uv.resize(_FAN_N)
+		for i in _FAN_N:
+			var d := Vector2.from_angle(TAU * i / _FAN_N)
+			_fan[i] = c + d * inner
+			_fan_uv[i] = (o + d * half) / tex.get_size()
+		ci.draw_polygon(_fan, PackedColorArray([Color(1, 1, 1, a)]), _fan_uv, tex)
+		return
+	ci.draw_circle(c, inner, Color(Ui.emblem_back(kind), a))
+	Ui.emblem_art(ci, c, inner, kind, dim, a)
+
+const _FAN_N := 20
+static var _fan := PackedVector2Array()
+static var _fan_uv := PackedVector2Array()
 
 static func _draw_cell(ci: CanvasItem, r: Rect2, key: String, grey: bool, mod: Color) -> bool:
 	var tex := _atlas_grey if grey else _atlas
@@ -325,6 +381,10 @@ static func start_bake(parent: Node) -> void:
 	_bake_keys.clear()
 	for k in SimBridge.shop().size():
 		_bake_keys.append(["item", k])
+	for n in RELICS:
+		_bake_keys.append(["relic", n])
+	for k in CAMP_EMBLEMS + 1:
+		_bake_keys.append(["camp", k])
 	for h in mini(Defs.SPELL_GLYPHS.size(), Defs.HEROES.size()):
 		if spell_sheet(h) == null:
 			for s in 4:
@@ -390,11 +450,15 @@ static func _bake_layer(ci: CanvasItem, layer: String) -> void:
 			"back":
 				match key[0]:
 					"item": Ui.item_back(ci, r, key[1])
+					"relic": Ui.relic_back(ci, r, key[1])
+					"camp": ci.draw_rect(r, Ui.emblem_back(key[1]))
 					"glyph": Ui.spell_back(ci, r, key[1], key[2], true)
 					"status": Ui.status_back(ci, r, bool(status_row(key[1])[2]))
 			"art":
 				match key[0]:
 					"item": Ui.item_art(ci, r, key[1])
+					"relic": Ui.relic_art(ci, r, key[1])
+					"camp": Ui.emblem_art(ci, r.get_center(), ATLAS_CELL * 0.5, key[1])
 					"glyph": Ui.spell_art(ci, r, key[1], key[2], true)
 					"status":
 						var s := status_row(key[1])
@@ -408,3 +472,5 @@ static func _bake_layer(ci: CanvasItem, layer: String) -> void:
 			"trim":
 				if key[0] == "item":
 					Ui.item_trim(ci, r, key[1])
+				elif key[0] == "relic":
+					Ui.relic_trim(ci, r)
