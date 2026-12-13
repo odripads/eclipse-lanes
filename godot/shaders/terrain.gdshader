@@ -6,16 +6,16 @@ render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_sc
 uniform sampler2D splat : filter_linear, repeat_disable;   // r dirt, g sand, b rock, a plaza
 uniform sampler2D aux : filter_linear, repeat_disable;     // r forest shade, g meadow, b wet, a river's deepest line
 uniform sampler2D macro_noise : filter_linear_mipmap, repeat_enable;
-uniform sampler2D grass_tex : source_color, filter_linear_mipmap, repeat_enable;
-uniform sampler2D grass_nrm : hint_normal, filter_linear_mipmap, repeat_enable;
-uniform sampler2D dirt_tex : source_color, filter_linear_mipmap, repeat_enable;
-uniform sampler2D dirt_nrm : hint_normal, filter_linear_mipmap, repeat_enable;
-uniform sampler2D cliff_tex : source_color, filter_linear_mipmap, repeat_enable;
-uniform sampler2D cliff_nrm : hint_normal, filter_linear_mipmap, repeat_enable;
-uniform sampler2D plaza_tex : source_color, filter_linear_mipmap, repeat_enable;
-uniform sampler2D plaza_nrm : hint_normal, filter_linear_mipmap, repeat_enable;
-uniform sampler2D pebble_tex : source_color, filter_linear_mipmap, repeat_enable;
-uniform sampler2D pebble_nrm : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform sampler2D grass_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D grass_nrm : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D dirt_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D dirt_nrm : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D cliff_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D cliff_nrm : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D plaza_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D plaza_nrm : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D pebble_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D pebble_nrm : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 
 // Earthy, slightly desaturated palette: olive grass, grey-brown worn paths, so the team
 // colours and spell light on top of it carry the saturation.
@@ -34,6 +34,7 @@ uniform vec3 plaza_tint : source_color = vec3(0.84, 0.8, 0.72);
 // broad patches of light and shade, not noise.
 uniform float grain = 0.5;
 uniform float water_level = -0.34;
+uniform float use_normals = 1.0;
 
 varying vec3 wpos;
 varying vec3 wnrm;
@@ -75,7 +76,7 @@ void fragment() {
 	col *= 0.8 + 0.4 * macro;
 	// forest floor: deep shade and leaf litter, the dark mass that frames the lanes
 	col = mix(col, mix(litter, grass_dark, 0.4) * (0.6 + 0.4 * gl), smoothstep(0.15, 0.8, ax.r) * 0.8);
-	vec3 n = texture(grass_nrm, ug).rgb;
+	vec3 n = use_normals > 0.5 ? texture(grass_nrm, ug).rgb : vec3(0.5, 0.5, 1.0);
 
 	float wd = 0.0;
 	float ws = 0.0;
@@ -92,7 +93,9 @@ void fragment() {
 		vec3 dirt = mix(dirt_dark, dirt_light, dramp) * (0.92 + 0.16 * macro);
 		wd = hblend(sp.r, 1.0 - dl * 0.6 + macro2 * 0.3, 3.0);
 		col = mix(col, dirt, wd);
-		n = mix(n, textureGrad(dirt_nrm, ud, dx * 0.2, dy * 0.2).rgb, wd);
+		if (use_normals > 0.5) {
+			n = mix(n, textureGrad(dirt_nrm, ud, dx * 0.2, dy * 0.2).rgb, wd);
+		}
 	}
 	// --- river banks and bed
 	if (sp.g > 0.02) {
@@ -101,7 +104,9 @@ void fragment() {
 		vec3 sand = mix(sand_tint * (0.75 + 0.45 * luma(pb)), pb * vec3(0.95, 0.92, 0.85) * 1.1, under);
 		ws = hblend(sp.g, macro2, 2.5);
 		col = mix(col, sand, ws);
-		n = mix(n, vec3(0.5, 0.5, 1.0), ws * (1.0 - under));
+		if (use_normals > 0.5) {
+			n = mix(n, vec3(0.5, 0.5, 1.0), ws * (1.0 - under));
+		}
 	}
 	// --- base stone
 	if (sp.a > 0.02) {
@@ -109,7 +114,9 @@ void fragment() {
 		vec3 pz = textureGrad(plaza_tex, uz, dx * 0.28, dy * 0.28).rgb;
 		wpz = hblend(sp.a, luma(pz), 4.0);
 		col = mix(col, pz * plaza_tint * 1.15, wpz);
-		n = mix(n, textureGrad(plaza_nrm, uz, dx * 0.28, dy * 0.28).rgb, wpz);
+		if (use_normals > 0.5) {
+			n = mix(n, textureGrad(plaza_nrm, uz, dx * 0.28, dy * 0.28).rgb, wpz);
+		}
 	}
 	// --- cliff rock: biplanar (top and the dominant side), not full triplanar
 	if (sp.b > 0.02) {
@@ -143,5 +150,5 @@ void fragment() {
 	ROUGHNESS = mix(0.92, 0.55, wet + wpz * 0.2);
 	SPECULAR = 0.25;
 	NORMAL_MAP = n;
-	NORMAL_MAP_DEPTH = 0.8;
+	NORMAL_MAP_DEPTH = 0.8 * use_normals;
 }

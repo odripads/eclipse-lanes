@@ -40,6 +40,8 @@ var shadow_proxies: Array = []
 var canopy_fade: Flora.CanopyFade
 ## Shrine pieces that float and turn: [node, base height, phase].
 var _floaters: Array = []
+## Decorative landmark OmniLights toggled off on Medium/Low presets.
+var _decor_lights: Array[OmniLight3D] = []
 var _clock := 0.0
 
 func build() -> void:
@@ -114,6 +116,16 @@ func set_quality(q: String) -> void:
 	RenderingServer.directional_shadow_atlas_set_size(4096 if high else 2048, true)
 	RenderingServer.directional_soft_shadow_filter_set_quality(
 		RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM if high else RenderingServer.SHADOW_QUALITY_SOFT_LOW)
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	sun.directional_shadow_max_distance = 62.0 if high else 52.0
+	sun.directional_shadow_fade_start = 0.9 if high else 0.92
+	sun.directional_shadow_blend_splits = false
+	var prop_shadow := GeometryInstance3D.SHADOW_CASTING_SETTING_ON if high else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for n in prop_nodes:
+		(n as GeometryInstance3D).cast_shadow = prop_shadow
+	for l in _decor_lights:
+		if is_instance_valid(l):
+			l.visible = high
 	# the soft glow looks the same upscaled linearly, for 0.2 ms less than bicubic
 	RenderingServer.environment_glow_set_use_bicubic_upscale(high)
 	# refracting water samples the screen, which costs a screen copy every frame
@@ -301,10 +313,11 @@ func _build_env() -> void:
 	sun.shadow_bias = 0.04
 	sun.shadow_normal_bias = 1.2
 	sun.shadow_blur = 1.8
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.directional_shadow_split_1 = 0.4
-	sun.directional_shadow_max_distance = 62.0
-	sun.directional_shadow_blend_splits = true
+	sun.directional_shadow_max_distance = 52.0
+	sun.directional_shadow_fade_start = 0.92
+	sun.directional_shadow_blend_splits = false
 	sun.light_angular_distance = 0.0  # PCSS is too costly on integrated GPUs; blur instead
 	add_child(sun)
 	# about 38 degrees above the horizon (was 51): longer shadows group into broad shade
@@ -326,30 +339,31 @@ func _build_terrain() -> void:
 	terrain = Node3D.new()
 	terrain.name = "Terrain"
 	add_child(terrain)
-	var meshes: Array[ArrayMesh] = []
+	var stats: Array[Dictionary] = []
+	stats.resize(TERRAIN_CHUNKS * TERRAIN_CHUNKS)
 	for cj in TERRAIN_CHUNKS:
 		var j0 := cj * cells / TERRAIN_CHUNKS
 		var j1 := (cj + 1) * cells / TERRAIN_CHUNKS
 		for ci in TERRAIN_CHUNKS:
 			var i0 := ci * cells / TERRAIN_CHUNKS
 			var i1 := (ci + 1) * cells / TERRAIN_CHUNKS
-			var v := PackedVector3Array()
-			var nn := PackedVector3Array()
-			var uu := PackedVector2Array()
-			for j in range(j0, j1 + 1):
-				var a := j * side + i0
-				v.append_array(verts.slice(a, a + i1 - i0 + 1))
-				nn.append_array(nrms.slice(a, a + i1 - i0 + 1))
-				uu.append_array(uvs.slice(a, a + i1 - i0 + 1))
-			var arrays := []
-			arrays.resize(Mesh.ARRAY_MAX)
-			arrays[Mesh.ARRAY_VERTEX] = v
-			arrays[Mesh.ARRAY_NORMAL] = nn
-			arrays[Mesh.ARRAY_TEX_UV] = uu
-			arrays[Mesh.ARRAY_INDEX] = _grid_indices(i1 - i0, j1 - j0)
-			var mesh := ArrayMesh.new()
-			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-			meshes.append(mesh)
+			stats[cj * TERRAIN_CHUNKS + ci] = _terrain_chunk_stats(verts, nrms, side, i0, i1, j0, j1)
+	var meshes: Array[ArrayMesh] = []
+	var steep_flags: Array[bool] = []
+	for cj in TERRAIN_CHUNKS:
+		var j0 := cj * cells / TERRAIN_CHUNKS
+		var j1 := (cj + 1) * cells / TERRAIN_CHUNKS
+		for ci in TERRAIN_CHUNKS:
+			var i0 := ci * cells / TERRAIN_CHUNKS
+			var i1 := (ci + 1) * cells / TERRAIN_CHUNKS
+			var st: Dictionary = stats[cj * TERRAIN_CHUNKS + ci]
+			var coarse: bool = st["coarse"]
+			var sn: bool = coarse and cj > 0 and not bool(stats[(cj - 1) * TERRAIN_CHUNKS + ci]["coarse"])
+			var ss: bool = coarse and cj + 1 < TERRAIN_CHUNKS and not bool(stats[(cj + 1) * TERRAIN_CHUNKS + ci]["coarse"])
+			var sw: bool = coarse and ci > 0 and not bool(stats[cj * TERRAIN_CHUNKS + (ci - 1)]["coarse"])
+			var se: bool = coarse and ci + 1 < TERRAIN_CHUNKS and not bool(stats[cj * TERRAIN_CHUNKS + (ci + 1)]["coarse"])
+			meshes.append(_build_terrain_chunk(verts, nrms, uvs, side, i0, i1, j0, j1, coarse, sn, ss, sw, se))
+			steep_flags.append(bool(st["steep"]))
 	var n := mg.splat_size()
 	var splat := ImageTexture.create_from_image(Image.create_from_data(n, n, false, Image.FORMAT_RGBA8, mg.splat_bytes()))
 	var aux := ImageTexture.create_from_image(Image.create_from_data(n, n, false, Image.FORMAT_RGBA8, mg.aux_bytes()))
@@ -364,14 +378,122 @@ func _build_terrain() -> void:
 		mat.set_shader_parameter(k + "_nrm", _tex("res://assets/textures/%s_normal.jpg" % file))
 	mat.set_shader_parameter("water_level", MapGen.water_level())
 	terrain_mat = mat
-	for mesh in meshes:
+	for k in meshes.size():
 		var chunk := MeshInstance3D.new()
-		chunk.mesh = mesh
+		chunk.mesh = meshes[k]
 		chunk.material_override = mat
 		chunk.layers = 1 | DECAL_LAYER
-		chunk.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		chunk.set_meta("casts_shadow", steep_flags[k])
+		chunk.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if steep_flags[k] else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		terrain.add_child(chunk)
 		terrain_chunks.append(chunk)
+
+## Per-chunk elevation and bounds summary from MapGen's arrays: keeps flat lanes and the
+## outer rim light while sloped banks, hills and cliffs keep full density and cast shadows.
+func _terrain_chunk_stats(verts: PackedVector3Array, nrms: PackedVector3Array, side: int,
+		i0: int, i1: int, j0: int, j1: int) -> Dictionary:
+	var min_x := INF
+	var max_x := -INF
+	var min_z := INF
+	var max_z := -INF
+	var min_y := INF
+	var max_y := -INF
+	var min_ny := 1.0
+	for j in range(j0, j1 + 1):
+		var row := j * side
+		for i in range(i0, i1 + 1):
+			var p := verts[row + i]
+			min_x = minf(min_x, p.x)
+			max_x = maxf(max_x, p.x)
+			min_z = minf(min_z, p.z)
+			max_z = maxf(max_z, p.z)
+			min_y = minf(min_y, p.y)
+			max_y = maxf(max_y, p.y)
+			min_ny = minf(min_ny, nrms[row + i].y)
+	var playable := Defs.SIZE * S
+	var outside := max_x < -4.0 or min_x > playable + 4.0 or max_z < -4.0 or min_z > playable + 4.0
+	var flat := (max_y - min_y) < 0.14 and min_ny > 0.992
+	var steep := (max_y - min_y) >= 0.35 or min_ny <= 0.975
+	return {"coarse": outside or flat, "steep": steep}
+
+## Build one terrain chunk at full resolution, or at half resolution (step 2) with stitched
+## border fans wherever a coarse chunk meets a full-resolution neighbour (no T-junctions).
+func _build_terrain_chunk(verts: PackedVector3Array, nrms: PackedVector3Array, uvs: PackedVector2Array,
+		side: int, i0: int, i1: int, j0: int, j1: int, coarse: bool,
+		stitch_n: bool, stitch_s: bool, stitch_w: bool, stitch_e: bool) -> ArrayMesh:
+	var w := i1 - i0
+	var h := j1 - j0
+	var v := PackedVector3Array()
+	var nn := PackedVector3Array()
+	var uu := PackedVector2Array()
+	var idx: PackedInt32Array
+	if not coarse or (w & 1) != 0 or (h & 1) != 0:
+		for j in range(j0, j1 + 1):
+			var a := j * side + i0
+			v.append_array(verts.slice(a, a + w + 1))
+			nn.append_array(nrms.slice(a, a + w + 1))
+			uu.append_array(uvs.slice(a, a + w + 1))
+		idx = _grid_indices(w, h)
+	else:
+		var stride := w + 1
+		var slot := PackedInt32Array()
+		slot.resize(stride * (h + 1))
+		slot.fill(-1)
+		idx = PackedInt32Array()
+		var at_grid := func(li: int, lj: int) -> int:
+			var key := lj * stride + li
+			var id := slot[key]
+			if id < 0:
+				id = v.size()
+				slot[key] = id
+				var g := (j0 + lj) * side + (i0 + li)
+				v.append(verts[g])
+				nn.append(nrms[g])
+				uu.append(uvs[g])
+			return id
+		for lj in range(0, h, 2):
+			for li in range(0, w, 2):
+				var a: int = at_grid.call(li, lj)
+				var b: int = at_grid.call(li + 2, lj)
+				var c: int = at_grid.call(li, lj + 2)
+				var d: int = at_grid.call(li + 2, lj + 2)
+				var sn := stitch_n and lj == 0
+				var ss := stitch_s and lj + 2 == h
+				var sw := stitch_w and li == 0
+				var se := stitch_e and li + 2 == w
+				if not (sn or ss or sw or se):
+					idx.append_array([a, b, d, a, d, c])
+				else:
+					var m: int = at_grid.call(li + 1, lj + 1)
+					if sn:
+						var nm: int = at_grid.call(li + 1, lj)
+						idx.append_array([m, a, nm, m, nm, b])
+					else:
+						idx.append_array([m, a, b])
+					if se:
+						var em: int = at_grid.call(li + 2, lj + 1)
+						idx.append_array([m, b, em, m, em, d])
+					else:
+						idx.append_array([m, b, d])
+					if ss:
+						var sm: int = at_grid.call(li + 1, lj + 2)
+						idx.append_array([m, d, sm, m, sm, c])
+					else:
+						idx.append_array([m, d, c])
+					if sw:
+						var wm: int = at_grid.call(li, lj + 1)
+						idx.append_array([m, c, wm, m, wm, a])
+					else:
+						idx.append_array([m, c, a])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = v
+	arrays[Mesh.ARRAY_NORMAL] = nn
+	arrays[Mesh.ARRAY_TEX_UV] = uu
+	arrays[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
 
 ## Draw every terrain chunk with `m` (terrain_mat is the shipped one).
 func set_terrain_material(m: Material) -> void:
@@ -683,12 +805,12 @@ func _build_props(bush: Mesh) -> void:
 	for k in range(0, data.size(), 6):
 		(green if int(data[k + 5]) % 4 < 2 else stone).append_array(data.slice(k, k + 6))
 	var mats := {0: _prop_mat(0.35, 2.1, 0.12), 1: _prop_mat(0.0, 2.0, 9.0)}
-	prop_nodes = _multimesh(green, [bush, stump[0]], mats[0], true,
+	prop_nodes = _multimesh(green, [bush, stump[0]], mats[0], false,
 		func(v: float, _i: int) -> int: return int(v) % 2,
 		func(d: PackedFloat32Array, k: int) -> Transform3D:
 			return _scaled_xform(d, k, BUSH_SCALE if int(d[k + 5]) % 2 == 0 else STUMP_SCALE),
 		true, 70.0, [], {}, mats)
-	prop_nodes += _multimesh(stone, [a[0], b[0]], _rock_mat(true), true,
+	prop_nodes += _multimesh(stone, [a[0], b[0]], _rock_mat(true), false,
 		func(v: float, _i: int) -> int: return int(v) % 2,
 		func(d: PackedFloat32Array, k: int) -> Transform3D: return _scaled_xform(d, k, ROCK_SCALE))
 
@@ -826,6 +948,8 @@ func _build_landmarks() -> void:
 		node.position.z = p.y * S
 		node.rotation.y = Flora._hash(i, 5) * TAU
 		add_child(node)
+		for l in node.find_children("*", "OmniLight3D", true, false):
+			_decor_lights.append(l as OmniLight3D)
 		var piece: Node3D = made[1]
 		_floaters.append([piece, piece.position.y, i * 1.3])
 	var burn: float = SimBridge.fountain_burn_radius() * S
