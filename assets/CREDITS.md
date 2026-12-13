@@ -16,6 +16,13 @@ processing and format: [`sfx/README.md`](sfx/README.md).
 `menu.ogg` (hero select theme) and `battle.ogg` (in-match loop): instrumental tracks generated
 for Eclipse with ElevenLabs Music on the project owner's plan.
 
+## Ability icons (`icons/spells/`)
+
+Painted for Eclipse with ElevenLabs image generation (model gpt-image-2.6-sunburst) on the
+project owner's plan: one 2 x 2 sheet per hero, sliced, trimmed and downscaled by
+`godot/tools/slice_icons.gd`. The HUD chrome in `icons/ui/` (frames, cooldown mask, glows) is
+drawn from code by `godot/tools/bake_ui.gd`.
+
 ## Fonts
 
 | File | Font | Licence |
