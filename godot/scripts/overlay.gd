@@ -183,7 +183,52 @@ func _draw_bars() -> void:
 			canvas.draw_circle(p - Vector2(0, 2), 2.0, Color(edge, 0.9))
 	for k in _hero_i.size():
 		_hero_bar(_hero_i[k], _hero_rect[k], _hero_tag[k], me_team, dt)
+	_shrine_meter(cam, vp)
 	_draw_popups(cam)
+
+## The Gloamwell while it stands, over its pillar: a ring that fills as a side's claim
+## builds (ours, and the enemy's while we see the ring), what is happening ("Claiming 1.8
+## of 3 s", "Contested", how to claim it) and what it gives.
+func _shrine_meter(cam: Camera3D, vp: Vector2) -> void:
+	var sh: Dictionary = battle.shrine
+	if sh.is_empty() or not bool(sh.get("active", false)) or battle.world == null:
+		return
+	var top := battle.world.at(float(sh["x"]), float(sh["y"]), 6.6)
+	if cam.is_position_behind(top):
+		return
+	var p := cam.unproject_position(top)
+	if p.x < -80 or p.x > vp.x + 80 or p.y < Hud.TOP_SAFE + 30.0 or p.y > vp.y - 200.0:
+		return
+	var need := maxf(float(sh["claim_time"]), 0.1)
+	var rad := 17.0
+	canvas.draw_circle(p, rad + 4.0, Color(0.02, 0.03, 0.045, 0.85))
+	canvas.draw_arc(p, rad, 0, TAU, 32, Color(Battle.SHRINE_COL, 0.35), 3.0, true)
+	for t in 2:
+		var c := float(sh["claim"]) if t == 0 else float(sh["enemy_claim"])
+		if c > 0.0:
+			var r := rad - 4.0 * t
+			canvas.draw_arc(p, r, -PI * 0.5, -PI * 0.5 + TAU * clampf(c / need, 0.0, 1.0), 32, Defs.TEAM[t].lightened(0.2), 3.5, true)
+	var lines := shrine_text(sh)
+	Ui.mid(canvas, lines[0], p.x, p.y + rad + 20.0, NAME_SIZE + 2, Battle.SHRINE_COL if not bool(sh.get("contested", false)) else Defs.GOLD, Ui.bold(), 3)
+	Ui.mid(canvas, lines[1], p.x, p.y + rad + 36.0, NAME_SIZE, Defs.LIGHT, Ui.bold(), 3)
+
+## The Gloamwell's two world lines from SimBridge.shrine(): what is happening, and the
+## reward ("+15% spell damage  •  +20 speed  •  60 s").
+static func shrine_text(sh: Dictionary) -> PackedStringArray:
+	var need := float(sh.get("claim_time", 3.0))
+	var mine := float(sh.get("claim", 0.0))
+	var theirs := float(sh.get("enemy_claim", -1.0))
+	var state := "Gloamwell  •  stand inside %d s, no enemy hero near" % roundi(need)
+	if bool(sh.get("contested", false)):
+		state = "Contested  •  claim frozen"
+	elif mine > 0.0 and mine >= theirs:
+		state = "Dawn claiming  %.1f of %d s" % [minf(mine, need), roundi(need)]
+	elif theirs > 0.0:
+		state = "Dusk claiming  %.1f of %d s" % [minf(theirs, need), roundi(need)]
+	var reward := "Favor: +%d%% spell damage  •  +%d speed  •  %d s" % [
+		roundi(float(sh.get("favor_damage", 0.15)) * 100.0), roundi(float(sh.get("favor_speed", 20.0))),
+		roundi(float(sh.get("favor_time", 60.0)))]
+	return PackedStringArray([state, reward])
 
 ## Screen point above unit `i`'s head, or x = -1e9 when it has no bar this frame. Bars
 ## never reach into the top HUD (score, clock, hero portraits) or the follow button: a

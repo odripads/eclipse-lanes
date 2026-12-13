@@ -91,6 +91,17 @@ pub enum Probe {
     Reach,
 }
 
+impl Probe {
+    /// Damage the Gloamwell's Favor raises by `sim::FAVOR_DAMAGE` while the caster's team
+    /// holds it: everything the spell itself deals (hits, areas, damage over time, the
+    /// bind's step strikes, thorns), not what rides on basic attacks (an ambush, rage
+    /// damage) or what a summon's own attacks deal. The test
+    /// `favor_raises_exactly_the_favored_damage` checks this against the sim.
+    pub fn favored(self) -> bool {
+        matches!(self, Hit | ZonePulse | ZoneRate | DotRate | VenomRate | MarkBase | Thorns)
+    }
+}
+
 /// One tooltip value: `base[rank - 1] + ap * ability power + atk * attack damage`.
 #[derive(Clone, Copy, Debug)]
 pub struct Stat {
@@ -632,7 +643,15 @@ mod tests {
     /// Cast hero `h`'s ability `slot` at `rank` in a quiet match, with `ap` ability power
     /// (items) and `atk` attack damage, at an enemy placed where the ability lands.
     fn trial(h: usize, slot: usize, rank: usize, power: [usize; 2], atk: f32) -> Seen {
+        trial_with(h, slot, rank, power, atk, false)
+    }
+
+    /// `trial`, with the caster's team holding the Gloamwell's Favor when `favor`.
+    fn trial_with(h: usize, slot: usize, rank: usize, power: [usize; 2], atk: f32, favor: bool) -> Seen {
         let mut g = Game::with_seed(h, 7);
+        if favor {
+            g.inner.shrine.favor[0] = 1e6;
+        }
         g.inner.next_wave = f32::INFINITY;
         for i in 1..10 {
             g.inner.ex[i].ai_t = 1e6;
@@ -841,5 +860,34 @@ mod tests {
         }
         assert!(bad.is_empty(), "{} of {checked} tooltip numbers differ from the sim:\n{}", bad.len(), bad.join("\n"));
         assert!(checked > 300, "only {checked} numbers checked");
+    }
+
+    /// The tooltips' Favor rows are right: with the Favor, the first damage an ability
+    /// deals the dummy is `1 + FAVOR_DAMAGE` times what it deals without, exactly for
+    /// the abilities whose damage stats `Probe::favored` marks (a summon's swing, for
+    /// one, stays as it was).
+    #[test]
+    fn favor_raises_exactly_the_favored_damage() {
+        let mut checked = 0;
+        let mut bad = Vec::new();
+        for h in 0..10 {
+            for slot in 0..4 {
+                let a = ability(h, slot);
+                let plain = trial_with(h, slot, 1, [0, 0], 60., false);
+                let favored = trial_with(h, slot, 1, [0, 0], 60., true);
+                let (Some(p), Some(f)) = (plain.hit, favored.hit) else {
+                    continue;
+                };
+                let name = sim::SPELLS[h][slot].0;
+                let marked = a.stats.iter().any(|s| s.probe.favored());
+                let want = if marked { 1. + sim::FAVOR_DAMAGE } else { 1. };
+                checked += 1;
+                if (f.0 / p.0 - want).abs() > 0.002 {
+                    bad.push(format!("{name}: {:.2} with the Favor vs {:.2} without (x{want})", f.0, p.0));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+        assert!(checked >= 25, "only {checked} abilities dealt damage");
     }
 }

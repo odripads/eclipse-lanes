@@ -731,7 +731,9 @@ impl SimBridge {
     /// stands or rises next (`x`, `y`, `spot`), seconds to the next rising (`next`,
     /// 0 while it stands), its ring (`radius`), Dawn's claim so far and the time a
     /// claim takes (`claim`, `claim_time`), the enemy's claim only while Dawn sees
-    /// the ring (`enemy_claim`, else -1), and each team's Favor seconds (`favor`).
+    /// the ring (`enemy_claim`, else -1), whether both sides visibly stand in the ring
+    /// now (`contested`), each team's Favor seconds (`favor`), and the Favor's reward:
+    /// `favor_time` seconds of +`favor_damage` spell damage and +`favor_speed` speed.
     #[func]
     fn shrine(&self) -> VarDictionary {
         let g = self.game();
@@ -758,8 +760,21 @@ impl SimBridge {
             -1.
         };
         d.set("enemy_claim", enemy_claim);
+        // both sides stand in the ring now (the claim freezes), as far as Dawn can see:
+        // an enemy hidden by fog or invisibility doesn't count
+        let inside = |t: usize| {
+            (0..10).any(|j| {
+                g.units[j].team == t
+                    && g.units[j].hp > 0.
+                    && g.units[j].pos.distance(p) <= sim::SHRINE_RADIUS
+                    && !g.hidden(j, 0)
+            })
+        };
+        d.set("contested", sh.active && inside(0) && inside(1));
         d.set("favor", &PackedFloat32Array::from(&sh.favor));
         d.set("favor_time", sim::FAVOR_TIME);
+        d.set("favor_damage", sim::FAVOR_DAMAGE);
+        d.set("favor_speed", sim::FAVOR_SPEED);
         d
     }
     #[func]
@@ -1190,7 +1205,7 @@ impl SimBridge {
     /// its tests): "aim" ("line", "cone", "point", "dash", "unit" or "self"), "range" (cast
     /// range, or a line's or cone's length), "reach" (dash distance per rank), "radius"
     /// (area where it lands, or round the caster; a line's half width), and "stats", one
-    /// [label, measure, per-rank values, AP ratio, ATK ratio] per tooltip line, measure
+    /// [label, measure, per-rank values, AP ratio, ATK ratio, favored] per tooltip line, measure
     /// "flat", "s", "%" or "dist".
     #[func]
     fn ability(h: i64, slot: i64) -> VarDictionary {
@@ -1214,6 +1229,7 @@ impl SimBridge {
             row.push(&PackedFloat32Array::from(&s.base).to_variant());
             row.push(&s.ap.to_variant());
             row.push(&s.atk.to_variant());
+            row.push(&s.probe.favored().to_variant());
             stats.push(&row.to_variant());
         }
         d.set("stats", &stats);
@@ -1225,8 +1241,10 @@ impl SimBridge {
     /// "rank", "max_rank", "mana", "cooldown" (with cooldown reduction, what a cast now
     /// puts on the slot), "cooldown_base", "cdr", "ap", "atk" (attack damage now), "aim",
     /// "range" and "range_next" (cast range, a line's length, or a dash's reach at this
-    /// rank and the next; -1 when there is no next rank), "radius", and "stats": one
-    /// [label, measure, now, next, AP ratio, ATK ratio] per line, "now" at the learned
+    /// rank and the next; -1 when there is no next rank), "radius", "favor" (seconds of
+    /// the Gloamwell's Favor the player's team has left) and "favor_damage" (the share it
+    /// adds), and "stats": one [label, measure, now, next, AP ratio, ATK ratio, favored]
+    /// per line (favored: the Favor raises this damage), "now" at the learned
     /// rank (-1 before it is learned), "next" at the next rank (-1 at the top) with the
     /// hero's ability power and attack damage now.
     #[func]
@@ -1282,9 +1300,15 @@ impl SimBridge {
             row.push(&next.to_variant());
             row.push(&s.ap.to_variant());
             row.push(&s.atk.to_variant());
+            row.push(&s.probe.favored().to_variant());
             stats.push(&row.to_variant());
         }
         d.set("stats", &stats);
+        // the Gloamwell's Favor: seconds the player's team still holds it, and the share
+        // it adds to the damage rows marked favored (row[6]); the rows themselves show
+        // the base numbers
+        d.set("favor", g.inner.shrine.favor[g.units[0].team]);
+        d.set("favor_damage", sim::FAVOR_DAMAGE);
         d
     }
 

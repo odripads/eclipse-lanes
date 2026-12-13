@@ -84,6 +84,7 @@ func _run() -> void:
 	_fog()
 	_items()
 	_escapes()
+	_danger_info()
 	print("PROBE done: %d failed" % fails)
 	quit(1 if fails > 0 else 0)
 
@@ -1627,3 +1628,111 @@ func _escapes() -> void:
 	_check("escape", n > 8000 and over == 0 and mismatched == 0 and tried > 1500,
 		"Blink ranks 1-4 and the Shard, %d midlane aims 900 out: %d previews past reach (worst %+.3f), %d of %d casts from rest off their preview (%d skipped: hero still shoved) %s" % [
 			n, over, worst, mismatched, tried, unsettled, lines])
+
+# ------------------------------------------------------------------ round 4: danger and damage info
+
+## A Battle with a HUD that runs no frames of its own (the critic's hud_checks set-up).
+func _still_battle(hero: int, seed: int) -> Battle:
+	var b := Battle.new()
+	b.set_process(false)
+	b.set_process_unhandled_input(false)
+	b.bridge.new_match(hero, false, seed)
+	b.bridge.test_quiet()
+	var hud := Hud.new()
+	hud.set_process(false)
+	hud.battle = b
+	b.hud = hud
+	b.add_child(hud)
+	root.add_child(b)
+	return b
+
+## Claim the Gloamwell for Dawn with the player (it rises at 2:00 in the north river).
+static func _claim_shrine(g: SimBridge) -> void:
+	g.fast_forward(30 * 121)
+	var sh := g.shrine()
+	g.test_place(0, float(sh["x"]), float(sh["y"]))
+	g.fast_forward(95)
+
+## Round 4, P1-5. The enemy fountain warning and minimap use the burn radius (250), not
+## the 550 healing ring: at 249 the warning names the fountain; at 251 and 450, under
+## the Dusk core's lock, it names the core; unlocked, nothing. Tooltips keep the base
+## damage and add a "with Favor" row while the Favor lasts; the Gloamwell's world meter
+## names the claim, the contest and the reward, and a hidden enemy in the ring reveals
+## nothing.
+func _danger_info() -> void:
+	var b := _still_battle(2, 7)
+	var f := SimBridge.fountain(1)
+	var u := b.bridge.units()
+	var core := -1
+	for k in range(10, u.size() / Defs.U_STRIDE):
+		if int(u[k * Defs.U_STRIDE + Defs.U_KIND]) == Defs.K_CORE and int(u[k * Defs.U_STRIDE + Defs.U_TEAM]) == 1:
+			core = k
+	var cp := Vector2(u[core * Defs.U_STRIDE + Defs.U_X], u[core * Defs.U_STRIDE + Defs.U_Y])
+	var got := []
+	var ok := core >= 0
+	for d in [249, 251, 450]:
+		for lock in [core, -1]:
+			var p := f + f.direction_to(cp) * float(d)
+			b.bridge.test_place(0, p.x, p.y)
+			b.cur = b.bridge.units()
+			b.stats = b.bridge.hero_state(0)
+			b.last_lock = lock
+			var w: String = b.hud._warning(b.stats)
+			var want := "Enemy fountain" if d < 250 else ("Core targeting you" if lock >= 0 else "")
+			ok = ok and (w.begins_with(want) if want != "" else w == "")
+			got.append("%d%s: '%s'" % [d, " locked" if lock >= 0 else "", w.get_slice("    ", 0)])
+	b.last_lock = -1
+	var mm_ok := Hud.minimap_fountain_radius(1, 0) == SimBridge.fountain_burn_radius() \
+		and Hud.minimap_fountain_radius(0, 0) == SimBridge.fountain_radius()
+	_check("danger", ok and mm_ok, "enemy fountain warning (burn %.0f): %s; minimap rings: enemy %.0f, ours %.0f" % [
+		SimBridge.fountain_burn_radius(), ", ".join(got), Hud.minimap_fountain_radius(1, 0), Hud.minimap_fountain_radius(0, 0)])
+	b.queue_free()
+	# Favor: base and boosted numbers side by side
+	var g := SimBridge.new()
+	g.new_match(2, false, 7)
+	g.test_quiet()
+	g.test_ready(0, 1)
+	var before: Dictionary = Hud.ability_tip(g.ability_numbers(0))
+	_claim_shrine(g)
+	g.test_ready(0, 1)
+	var n: Dictionary = g.ability_numbers(0)
+	var tip: Dictionary = Hud.ability_tip(n)
+	var rows: Array = tip["rows"]
+	var dmg_row := -1
+	for k in rows.size():
+		if rows[k][0] == "Damage":
+			dmg_row = k
+	var fav_ok: bool = float(n["favor"]) > 0.0 and dmg_row >= 0 and dmg_row + 1 < rows.size() \
+		and String(rows[dmg_row + 1][0]).strip_edges() == "with Favor" \
+		and rows[dmg_row][1] == "%d" % roundi(95.0 + 1.1 * float(n["ap"])) \
+		and rows[dmg_row + 1][1] == "%d" % roundi((95.0 + 1.1 * float(n["ap"])) * 1.15) \
+		and (before["rows"] as Array).size() == rows.size() - 1
+	var shown := []
+	for r in rows:
+		shown.append("%s %s%s" % [String(r[0]).strip_edges(), r[1], (" -> " + r[2]) if r[2] != "" else ""])
+	_check("danger", fav_ok, "Frost Lance with %.0f s of Favor: %s (one more row than without: %d -> %d)" % [
+		float(n["favor"]), ", ".join(shown), (before["rows"] as Array).size(), rows.size()])
+	# the shrine meter: claiming, contested, a hidden enemy, the reward
+	g = SimBridge.new()
+	g.new_match(2, false, 7)
+	g.test_quiet()
+	g.fast_forward(30 * 121)
+	var sh := g.shrine()
+	var at := Vector2(float(sh["x"]), float(sh["y"]))
+	g.test_place(0, at.x, at.y)
+	g.fast_forward(40)
+	var claiming := Overlay.shrine_text(g.shrine())
+	var foe := 5
+	g.test_place(foe, at.x + 120.0, at.y)
+	g.fast_forward(2)
+	var contested := Overlay.shrine_text(g.shrine())
+	var c_flag := bool(g.shrine()["contested"])
+	# the same enemy, invisible (Sable's Smoke Veil, hero 4 of Dusk if dealt, else any
+	# enemy hidden by moving it out of sight): it must not show as a contest
+	g.test_place(foe, at.x + 1400.0, at.y + 1400.0)
+	g.fast_forward(2)
+	var away := g.shrine()
+	_check("danger", claiming[0].begins_with("Dawn claiming") and claiming[1] == "Favor: +15% spell damage  •  +20 speed  •  60 s"
+			and contested[0].begins_with("Contested") and c_flag and not bool(away["contested"]),
+		"Gloamwell meter: '%s' / '%s'; an enemy steps in: '%s' (contested %s); it leaves: contested %s" % [
+			claiming[0], claiming[1], contested[0], c_flag, away["contested"]])
