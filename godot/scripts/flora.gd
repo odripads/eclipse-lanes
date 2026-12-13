@@ -324,30 +324,72 @@ static func _v(st: SurfaceTool, p: Vector3, n: Vector3, c: Color) -> void:
 	st.set_normal(n)
 	st.add_vertex(p)
 
-## A lumpy canopy puff. Normals bend toward `center` for soft, blobby painted shading.
+## Lumpy canopy puffs. Normals bend toward `center` for soft, blobby painted shading.
 ## Faces share their corners (the normal and colour at a corner depend on its position
 ## only): COLOR.a = 0 marks them, and the foliage shader adds back a quarter of each face's
 ## own normal for the faceted painted look, so a puff costs a third of the vertices.
-static func _puff(st: SurfaceTool, ico: Array, at: Vector3, r: Vector3, center: Vector3, top: float, bottom: float,
-		dark: Color, mid: Color, light: Color, seed: int) -> void:
+## Faces lying wholly inside another puff of the same canopy are left out: nothing outside
+## the canopy can see them, nor do they change its shadow. `specs` holds [at, r, seed] per puff.
+## Harness ablation only: build canopies with their buried faces, to measure what leaving them out saves.
+static var keep_buried := false
+
+static func _puffs(st: SurfaceTool, ico: Array, specs: Array, center: Vector3, top: float, bottom: float,
+		dark: Color, mid: Color, light: Color) -> void:
+	var shells: Array = []
+	for sp: Array in specs:
+		shells.append(_shell(ico, sp[0], sp[1], sp[2]))
+	for i in shells.size():
+		var pts: Array[Vector3] = shells[i][2]
+		for tri in ico[1]:
+			var a: Vector3 = pts[tri[0]]
+			var b: Vector3 = pts[tri[1]]
+			var c: Vector3 = pts[tri[2]]
+			if not keep_buried and _buried([a, b, c], shells, i):
+				continue
+			for p: Vector3 in [a, c, b]:
+				var sph := (p - center).normalized()
+				var hgt := clampf((p.y - bottom) / maxf(top - bottom, 0.01), 0.0, 1.0)
+				var lit := clampf(0.55 * hgt + 0.45 * (sph.y * 0.5 + 0.5), 0.0, 1.0)
+				var col := dark.lerp(mid, smoothstep(0.0, 0.55, lit)).lerp(light, smoothstep(0.55, 1.0, lit))
+				col.a = 0.0
+				_v(st, p, sph, col)
+
+## A puff's shell: [at, r, corner positions, inner radius]. The inner radius (in the puff's
+## unit-sphere space, scaled by r) is the nearest any face plane comes to the centre, so the
+## ball inside it touches no face and lies wholly within the closed, star-shaped puff.
+static func _shell(ico: Array, at: Vector3, r: Vector3, seed: int) -> Array:
 	var verts: Array = ico[0]
-	var faces: Array = ico[1]
+	var unit: Array[Vector3] = []
 	var pts: Array[Vector3] = []
 	for i in verts.size():
 		var d: Vector3 = verts[i]
 		var bump := 0.82 + 0.36 * _hash(i + seed * 131, seed)
+		unit.append(d * bump)
 		pts.append(at + Vector3(d.x * r.x, d.y * r.y, d.z * r.z) * bump)
-	for tri in faces:
-		var a: Vector3 = pts[tri[0]]
-		var b: Vector3 = pts[tri[1]]
-		var c: Vector3 = pts[tri[2]]
-		for p: Vector3 in [a, c, b]:
-			var sph := (p - center).normalized()
-			var hgt := clampf((p.y - bottom) / maxf(top - bottom, 0.01), 0.0, 1.0)
-			var lit := clampf(0.55 * hgt + 0.45 * (sph.y * 0.5 + 0.5), 0.0, 1.0)
-			var col := dark.lerp(mid, smoothstep(0.0, 0.55, lit)).lerp(light, smoothstep(0.55, 1.0, lit))
-			col.a = 0.0
-			_v(st, p, sph, col)
+	var inner := INF
+	for tri in ico[1]:
+		var a: Vector3 = unit[tri[0]]
+		var n := (unit[tri[1]] - a).cross(unit[tri[2]] - a).normalized()
+		inner = minf(inner, absf(n.dot(a)))
+	return [at, r, pts, inner * 0.98]
+
+## Whether a face (its corners) lies inside the inner ball of some shell other than `own`:
+## the ball is convex, so holding all three corners means holding the whole face.
+static func _buried(corners: Array, shells: Array, own: int) -> bool:
+	for j in shells.size():
+		if j == own:
+			continue
+		var at: Vector3 = shells[j][0]
+		var r: Vector3 = shells[j][1]
+		var inner: float = shells[j][3]
+		var inside := true
+		for p: Vector3 in corners:
+			if ((p - at) / r).length() >= inner:
+				inside = false
+				break
+		if inside:
+			return true
+	return false
 
 static func broadleaf(seed: int) -> ArrayMesh:
 	var st := SurfaceTool.new()
@@ -360,14 +402,15 @@ static func broadleaf(seed: int) -> ArrayMesh:
 	var mid := Color(0.2, 0.42, 0.12)
 	var light := Color(0.52, 0.66, 0.2)
 	var n := 6 + int(_hash(seed, 3) * 3)
-	_puff(st, ico, center + Vector3(0, 0.35, 0), Vector3(1.25, 1.05, 1.25), center, 5.3, 2.3, dark, mid, light, seed)
+	var specs := [[center + Vector3(0, 0.35, 0), Vector3(1.25, 1.05, 1.25), seed]]
 	for k in n:
 		var a := TAU * k / n + _hash(seed, k + 10) * 0.6
 		var rr := 1.05 + 0.25 * _hash(seed, k + 20)
 		var y := -0.25 + 0.75 * _hash(seed, k + 30)
 		var at := center + Vector3(cos(a) * rr, y, sin(a) * rr)
 		var s := 0.8 + 0.3 * _hash(seed, k + 40)
-		_puff(st, ico, at, Vector3(s, s * 0.85, s), center, 5.3, 2.3, dark, mid, light, seed + k + 1)
+		specs.append([at, Vector3(s, s * 0.85, s), seed + k + 1])
+	_puffs(st, ico, specs, center, 5.3, 2.3, dark, mid, light)
 	st.index()
 	return st.commit()
 
@@ -417,9 +460,9 @@ static func poplar(seed: int) -> ArrayMesh:
 	var mid := Color(0.38, 0.5, 0.12)
 	var light := Color(0.78, 0.74, 0.28)
 	var center := Vector3(0, 4.2, 0)
-	_puff(st, ico, Vector3(0, 3.3, 0), Vector3(1.0, 1.1, 1.0), center, 6.6, 2.2, dark, mid, light, seed)
-	_puff(st, ico, Vector3(0.15, 4.5, 0.05), Vector3(0.85, 1.2, 0.85), center, 6.6, 2.2, dark, mid, light, seed + 3)
-	_puff(st, ico, Vector3(-0.1, 5.7, 0), Vector3(0.55, 0.9, 0.55), center, 6.6, 2.2, dark, mid, light, seed + 5)
+	_puffs(st, ico, [[Vector3(0, 3.3, 0), Vector3(1.0, 1.1, 1.0), seed],
+		[Vector3(0.15, 4.5, 0.05), Vector3(0.85, 1.2, 0.85), seed + 3],
+		[Vector3(-0.1, 5.7, 0), Vector3(0.55, 0.9, 0.55), seed + 5]], center, 6.6, 2.2, dark, mid, light)
 	st.index()
 	return st.commit()
 
@@ -433,13 +476,13 @@ static func bush(seed: int, berries := false) -> ArrayMesh:
 	var light := Color(0.46, 0.6, 0.18)
 	var center := Vector3(0, 0.35, 0)
 	var n := 4 + int(_hash(seed, 3) * 3)
-	_puff(st, ico, Vector3(0, 0.42, 0), Vector3(0.55, 0.42, 0.55), center, 0.95, -0.05, dark, mid, light, seed)
+	var specs := [[Vector3(0, 0.42, 0), Vector3(0.55, 0.42, 0.55), seed]]
 	for k in n:
 		var a := TAU * k / n + _hash(seed, k + 10) * 0.8
 		var rr := 0.32 + 0.18 * _hash(seed, k + 20)
 		var s := 0.3 + 0.16 * _hash(seed, k + 40)
-		_puff(st, ico, Vector3(cos(a) * rr, 0.22 + 0.15 * _hash(seed, k + 30), sin(a) * rr), Vector3(s, s * 0.8, s),
-			center, 0.95, -0.05, dark, mid, light, seed + k + 1)
+		specs.append([Vector3(cos(a) * rr, 0.22 + 0.15 * _hash(seed, k + 30), sin(a) * rr), Vector3(s, s * 0.8, s), seed + k + 1])
+	_puffs(st, ico, specs, center, 0.95, -0.05, dark, mid, light)
 	if berries:
 		var fruit := Color(0.75, 0.12, 0.16) if seed % 2 == 0 else Color(0.35, 0.3, 0.85)
 		for k in 9:

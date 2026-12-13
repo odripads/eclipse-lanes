@@ -402,8 +402,29 @@ func _ablate(b: Battle) -> void:
 	# imported before the BC1/BC5 switch): a minified fetch from either thrashes the cache
 	var t_mips := _terrain_variant(w, true, true)
 	var t_raw := _terrain_variant(w, false, false)
+	# the canopies again with their buried faces (Flora._puffs), matched to the meshes in use
+	# by vertex and index counts
+	var with_buried := {}
+	var builds := func() -> Array:
+		return [Flora.broadleaf(1), Flora.broadleaf(7), Flora.poplar(5), Flora.bush(2), Flora.bush(5),
+			Flora.bush(8, true), Flora.bush(11, true)]
+	var mesh_key := func(m: Mesh) -> String:
+		var arr := m.surface_get_arrays(0)
+		return "%d/%d" % [(arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size(), (arr[Mesh.ARRAY_INDEX] as PackedInt32Array).size()]
+	var culled: Array = builds.call()
+	Flora.keep_buried = true
+	var full: Array = builds.call()
+	Flora.keep_buried = false
+	for k in culled.size():
+		with_buried[mesh_key.call(culled[k])] = full[k]
+	var canopies := []
+	for c: MultiMeshInstance3D in w.tree_nodes + w.shrub_nodes:
+		if with_buried.has(mesh_key.call(c.multimesh.mesh)):
+			canopies.append([c.multimesh, c.multimesh.mesh, with_buried[mesh_key.call(c.multimesh.mesh)]])
 	var split_mode := w.sun.directional_shadow_mode
 	var ssaa := get_viewport().screen_space_aa
+	var scaling := get_viewport().scaling_3d_mode
+	var bicubic := w.quality == "high"  # set_quality's glow upscale
 	var steps := [
 		["opaque trees (all on fade twin)", func(on): w.canopy_fade.warm(not on)],
 		["tree shadow casting", func(on): casting.call(w.tree_nodes + w.shadow_proxies, on)],
@@ -442,17 +463,46 @@ func _ablate(b: Battle) -> void:
 		["terrain textures' missing mipmaps", func(on): w.terrain.material_override = w.terrain_mat if on else t_mips],
 		["terrain texture compression (BC1/BC5)", func(on): w.terrain.material_override = w.terrain_mat if on else t_raw],
 		["units", func(on): b.units.visible = on],
+		["buried canopy faces culled (%d chunks)" % canopies.size(), func(on):
+			for cm: Array in canopies:
+				(cm[0] as MultiMesh).mesh = cm[1] if on else cm[2]],
+		["shadow split blending", func(on): w.sun.directional_shadow_blend_splits = on],
+		["shadow distance 62 m (50 m)", func(on): w.sun.directional_shadow_max_distance = 62.0 if on else 50.0],
+		["glow upscale as shipped (flipped)", func(on): RenderingServer.environment_glow_set_use_bicubic_upscale(bicubic == on)],
+		["visibility-range fades", func(on):
+			for c in w.get_children():
+				if c is GeometryInstance3D and (c as GeometryInstance3D).visibility_range_end > 0.0:
+					(c as GeometryInstance3D).visibility_range_fade_mode = (GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+						if on else GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED)],
+		["MetalFX upscale (bilinear)", func(on): get_viewport().scaling_3d_mode = scaling if on else Viewport.SCALING_3D_MODE_BILINEAR],
+		["debanding", func(on): get_viewport().use_debanding = on],
 	]
 	for key in groups:
 		var list: Array = groups[key]
 		steps.append([key + " x%d chunks" % list.size(), func(on): for c in list: c.visible = on])
+	# --steps a,b: only the steps whose name contains one of these; --repeat N: N paired
+	# measurements per step, reporting the median saving (a busy machine spikes single ones)
+	var only: PackedStringArray = String(args.get("steps", "")).split(",", false)
+	var reps := maxi(1, int(args.get("repeat", "1")))
 	# paired: the fight keeps moving, so each step is measured against a fresh base
 	for st in steps:
-		var with_it: float = await gpu.call()
-		st[1].call(false)
-		var t: float = await gpu.call()
-		st[1].call(true)
-		print("ABLATE without %-34s gpu %.2f ms  (with %.2f, saves %+.2f)" % [st[0], t, with_it, with_it - t])
+		if not only.is_empty() and not Array(only).any(func(o: String) -> bool: return String(st[0]).contains(o)):
+			continue
+		var saves: Array[float] = []
+		var with_sum := 0.0
+		var t_sum := 0.0
+		for r in reps:
+			var with_it: float = await gpu.call()
+			st[1].call(false)
+			var t: float = await gpu.call()
+			st[1].call(true)
+			saves.append(with_it - t)
+			with_sum += with_it
+			t_sum += t
+		saves.sort()
+		var spread := "" if reps == 1 else "  [%s]" % ", ".join(saves.map(func(x: float) -> String: return "%+.2f" % x))
+		print("ABLATE without %-34s gpu %.2f ms  (with %.2f, saves %+.2f)%s" % [st[0], t_sum / reps, with_sum / reps,
+			saves[reps / 2], spread])
 
 ## The terrain material with its textures rebuilt: with or without mipmaps, block-compressed
 ## as imported (BC1 albedo, BC5 normals) or raw RGBA8.
@@ -471,15 +521,26 @@ func _terrain_variant(w: World, mipmaps: bool, compressed: bool) -> ShaderMateri
 	return m
 
 ## --fps --variants DIR: the same paused moments (the base at 0:25, the hero's lane at 1:30, the
-## midlane fight) shot once per terrain texture variant, for side-by-side comparison.
+## midlane fight) shot once per rendering variant, for side-by-side comparison. "asis" is shot
+## first and last: the control for what changes between two snaps anyway (shader time runs on).
 func _variants() -> void:
 	dir = String(args["variants"])
 	DirAccess.make_dir_recursive_absolute(dir)
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	var w: World = main.world
-	# "asis" twice, first and last: the control for what changes between two snaps anyway
-	var mats := {"asis": w.terrain_mat, "mips": _terrain_variant(w, true, true),
-		"raw": _terrain_variant(w, false, false), "raw_mips": _terrain_variant(w, true, false), "asis2": w.terrain_mat}
+	var mips := _terrain_variant(w, true, true)
+	var raw := _terrain_variant(w, false, false)
+	var terrain := func(m: Material, on: bool) -> void: w.terrain.material_override = m if on else w.terrain_mat
+	# [name, func(on)]: on applies the variant, off restores the shipped setting
+	var variants := [
+		["asis", func(_on): pass],
+		["mips", func(on): terrain.call(mips, on)],
+		["raw", func(on): terrain.call(raw, on)],
+		["glow_bicubic", func(on): RenderingServer.environment_glow_set_use_bicubic_upscale(on or w.quality == "high")],
+		["no_split_blend", func(on): w.sun.directional_shadow_blend_splits = not on],
+		["asis2", func(_on): pass],
+	]
+	var only: PackedStringArray = String(args.get("only", "")).split(",", false)
 	var b: Battle = await _new(int(args.get("hero", "0")), int(args.get("seed", "7")))
 	var spots := [["base", 25.0, SimBridge.fountain(0).lerp(Vector2(2400, 2400), 0.18), 1.1],
 		["lane", 90.0, Vector2.ZERO, 1.0], ["midfight", 62.0, Vector2(-1, -1), 1.0]]
@@ -495,11 +556,13 @@ func _variants() -> void:
 		await _wait(1.0)
 		get_tree().paused = true
 		await _frames(10)
-		for k: String in mats:
-			w.terrain.material_override = mats[k]
+		for v: Array in variants:
+			if not only.is_empty() and not v[0].begins_with("asis") and not only.has(v[0]):
+				continue
+			v[1].call(true)
 			await _frames(10)
-			await _snap("%s_%s" % [sp[0], k])
-		w.terrain.material_override = w.terrain_mat
+			await _snap("%s_%s" % [sp[0], v[0]])
+			v[1].call(false)
 		get_tree().paused = false
 
 # ------------------------------------------------------------------ hitches
