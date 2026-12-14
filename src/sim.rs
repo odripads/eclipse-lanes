@@ -998,7 +998,7 @@ pub const R_LEVELS: [usize; 3] = [6, 11, 15];
 pub const MAX_RANK: [usize; 4] = [4, 4, 4, 3];
 pub const MAX_LEVEL: usize = 15;
 pub const WAVE_PERIOD: f32 = 30.;
-pub const GROUP_TIME: f32 = 900.;
+pub const GROUP_TIME: f32 = 720.;
 pub const SHOP_RADIUS: f32 = 700.;
 /// Allies heal and restore mana this close to their fountain.
 pub const FOUNTAIN_RADIUS: f32 = 550.;
@@ -1034,10 +1034,13 @@ pub const HIGH_GROUND_REVEAL: f32 = 1.0;
 pub const UPHILL_MISS: f32 = 0.25;
 /// Lane creeps deal this fraction of their attack damage to towers and cores.
 const CREEP_SIEGE: f32 = 0.35;
+/// Outer and inner towers' health, and the cores'.
+pub const TOWER_HP: [f32; 2] = [5000., 8500.];
+pub const CORE_HP: f32 = 18000.;
 /// After this many seconds creeps deal growing bonus damage to structures.
-const STALL_TIME: f32 = 2100.;
+const STALL_TIME: f32 = 1500.;
 /// Respawn times start climbing steeply after this (see `hero_death`).
-const LATE_RESPAWN: f32 = 2400.;
+const LATE_RESPAWN: f32 = 2100.;
 /// Most full bot decisions (`ai`, or a dead bot's shopping) in one tick.
 const THINK_BUDGET: usize = 3;
 const STRUCT0: usize = 10; // towers/cores start index
@@ -1305,6 +1308,11 @@ pub struct Ex {
     pub washable: u32,
     pub disabled_t: f32,
     pub cc_deaths: u32,
+    /// Bots: the task a ping's call gave this bot (`Game::answer_ping`); while it
+    /// is still the bot's task the planner leaves the bot alone (`answering`).
+    pub called: Option<(Task, f32)>,
+    /// Bots: sim time of the last ping this bot weighed (it answers each once).
+    pub answered: Option<f32>,
 }
 
 /// A hero death this soon after a disable landed counts as a death after a disable.
@@ -1343,6 +1351,9 @@ pub enum Task {
     Boss,
     /// Pick up ground item `Drop::id`.
     Pick(usize),
+    /// Answer a ping (`Game::answer_ping`): go to the spot and fight there, or,
+    /// with an enemy hero (`.1`), converge on it while it is in sight.
+    Rally(Vec2, Option<usize>),
 }
 
 /// A delayed area strike (meteor, artillery shell). Lands after `t`.
@@ -1606,6 +1617,12 @@ pub enum Cue {
     PearlBreak {
         unit: usize,
     },
+    /// Hero `src` pinged the cue position for its team (`kind`: a `PingKind`
+    /// index, fight, push, defend or gather). Only its own team perceives it.
+    Ping {
+        src: usize,
+        kind: usize,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1745,6 +1762,14 @@ pub struct State {
     pub couriers: Vec<Courier>,
     /// Lodestar Scroll teleports each team's heroes landed.
     pub tp_landed: [usize; 2],
+    /// Recent pings (both teams; each team sees only its own, `Game::pings`),
+    /// each hero's ping times inside the rate limit's window, when each team's
+    /// bots may next ping, and pings made and bot answers given per team.
+    pub pings: Vec<Ping>,
+    pub ping_log: [Vec<f32>; 10],
+    pub bot_ping_t: [f32; 2],
+    pub pings_made: [usize; 2],
+    pub ping_answers: [usize; 2],
     /// A Twinlight Mirror's rebound is being dealt (it doesn't rebound again).
     pub rebound: bool,
 }
@@ -2108,6 +2133,11 @@ impl Game {
                 purse: [Purse::default(); 10],
                 couriers: vec![],
                 tp_landed: [0; 2],
+                pings: vec![],
+                ping_log: Default::default(),
+                bot_ping_t: [0.; 2],
+                pings_made: [0; 2],
+                ping_answers: [0; 2],
                 rebound: false,
             },
         };
@@ -2143,7 +2173,7 @@ impl Game {
                     let i = g.push(team, Kind::Tower, tower_pos(team, lane, tier));
                     let u = &mut g.units[i];
                     // inner towers hold longer: a lost lane is not a lost base
-                    u.max_hp = [6000., 10000.][tier];
+                    u.max_hp = TOWER_HP[tier];
                     u.hp = u.max_hp;
                     u.damage = 170.;
                     u.range = 620.;
@@ -2153,8 +2183,8 @@ impl Game {
             }
             let i = g.push(team, Kind::Core, BASES[team]);
             let u = &mut g.units[i];
-            u.max_hp = 22000.;
-            u.hp = 22000.;
+            u.max_hp = CORE_HP;
+            u.hp = CORE_HP;
             u.damage = 180.;
             u.range = 650.;
         }
@@ -2767,8 +2797,9 @@ impl Game {
                 own(src) || (sees && src < self.units.len() && !self.hidden(src, team))
             }
             Cue::Miss { src, tgt } => own(src) || own(tgt) || sees,
-            // a delivery is the team's own business
+            // a delivery is the team's own business, and so is a ping
             Cue::Delivered { unit } => own(unit),
+            Cue::Ping { src, .. } => own(src),
             // a teleport's marker shows to whoever sees where it lands
             Cue::TeleportStart { src } | Cue::TeleportCancel { src } => own(src) || sees,
             Cue::Teleport { src } => {
@@ -5261,7 +5292,7 @@ impl Game {
         u.deaths += 1;
         // past `LATE_RESPAWN` (40 minutes) a lost fight costs much longer, so late
         // games close out
-        u.respawn = 5. + 1.6 * lvl as f32 + now / 90. + ((now - LATE_RESPAWN) / 5.).max(0.);
+        u.respawn = 5. + 1.6 * lvl as f32 + now / 60. + ((now - LATE_RESPAWN) / 5.).max(0.);
         // dying costs unreliable gold
         let lost = u.gold.min(30 * lvl);
         u.gold -= lost;
@@ -7294,6 +7325,7 @@ pub(crate) mod think_clock {
 }
 
 include!("laning.rs");
+include!("pings.rs");
 include!("selfplay.rs");
 
 #[cfg(test)]

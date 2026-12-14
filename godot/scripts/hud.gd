@@ -25,9 +25,10 @@ var _tooltip: Tooltip
 var _toast := ""
 var _toast_t := 0.0
 var _banners: Array = []      # [title, subtitle, team, age]
-var _pings: Array = []        # [sim pos, age]
+var _pings: Array = []        # [sim pos, age, colour]
 var _alert := ""
 var _alert_t := 0.0
+var _alert_c: Color = Defs.TEAM[1]
 var _flash := [0.0, 0.0, 0.0, 0.0]
 var _shop := false
 var _pause := false
@@ -178,9 +179,23 @@ func _warm_fonts() -> void:
 func alert(s: String, at: Vector2) -> void:
 	_alert = s
 	_alert_t = 3.0
-	_pings.append([at, 0.0])
+	_alert_c = Defs.TEAM[1]
+	_pings.append([at, 0.0, Defs.TEAM[1]])
 	if battle and battle.audio:
 		battle.audio.ping()
+
+## A ping by the player's team at sim point `at` (Alt + click, or a bot telling what it
+## goes to do): rings on the minimap in the colour of its call (`kind`), the ping chime,
+## and for a bot's ping (`src` != 0) a line saying who calls for what.
+func team_ping(at: Vector2, kind: int, src: int, who: String) -> void:
+	var k := clampi(kind, 0, 3)
+	_pings.append([at, 0.0, Defs.PING_C[k]])
+	if battle and battle.audio:
+		battle.audio.ping()
+	if src != 0:
+		_alert = "%s %s" % [who, Defs.PING_SAY[k]]
+		_alert_t = 3.0
+		_alert_c = Defs.PING_C[k]
 
 func flash_slot(i: int) -> void:
 	if i >= 0 and i < 4:
@@ -355,6 +370,10 @@ func _input(e: InputEvent) -> void:
 		return
 	if hit == "minimap":
 		var p := _map_point(m)
+		if left and mb.alt_pressed and not battle.aim_tp:
+			# Alt + click: ping there for the team
+			battle.ping(p)
+			return
 		if battle.aim_tp:
 			# an aimed Lodestar Scroll: a left click picks the tower there, a right cancels
 			battle.minimap_click(p, mb.button_index)
@@ -1189,7 +1208,7 @@ func _minimap() -> void:
 		var t: float = pg[1]
 		for k in 2:
 			var tt := fmod(t + k * 0.5, 1.0)
-			root.draw_arc(p, 6.0 + tt * 26.0, 0, TAU, 32, Color(Defs.TEAM[1], 1.0 - tt), 2.5, true)
+			root.draw_arc(p, 6.0 + tt * 26.0, 0, TAU, 32, Color(pg[2], 1.0 - tt), 2.5, true)
 	# camera frame
 	var q := battle.rig.frustum_quad()
 	var pts := PackedVector2Array()
@@ -2354,7 +2373,7 @@ func _messages(st: Dictionary) -> void:
 		return
 	if _alert_t > 0.0:
 		var r := Rect2(cx - 240, _vp.y - 300, 480, 42)
-		Ui.panel(root, r, Defs.INK, Defs.TEAM[1])
+		Ui.panel(root, r, Defs.INK, _alert_c)
 		Ui.mid(root, _alert, cx, r.end.y - 14, 19, Defs.LIGHT)
 		return
 	var msg := ""
@@ -3023,7 +3042,7 @@ func _modal() -> void:
 		["Tab   /   Alt", "Scores (in the shop + click: goal)   /   Range"],
 		["Arrows, screen edge", "Pan camera   •   Middle-drag or Shift + drag"],
 		["F1   /   Wheel", "Centre on hero (hold to follow)   /   Zoom"],
-		["Minimap", "Click to look, right-click to move"],
+		["Minimap   /   Alt + click", "Click to look, right-click to move   /   Ping"],
 		["M  /  F  /  Esc", "Audio  /  Fullscreen  /  Resume"],
 	]
 	# 26 px rows (baselines): the last one ends some 30 px above the Resume button

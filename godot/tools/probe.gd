@@ -109,6 +109,7 @@ func _run() -> void:
 	_casts()
 	_shop()
 	_controls()
+	_pings()
 	_hidden_pick()
 	_aim_and_hidden_target()
 	_camera()
@@ -705,6 +706,136 @@ func _controls() -> void:
 	_check("controls", no_board and goal_ok and released and pick_only and board and not b.scoreboard,
 		"Tab in the open shop shows no scores %s; Tab + click (and a double click, then a right-click) sets %s as the quick-buy goal and buys nothing %s (goal %d, gold %d -> %d); let go %s; a plain click on %s only picks it %s; shop closed, Tab shows the scores %s" % [
 			no_board, b.shop_items[up][0], goal_ok, int(hs["goal"]), g0, int(hs["gold"]), released, b.shop_items[other][0], pick_only, board])
+	b.queue_free()
+	view.queue_free()
+	world.queue_free()
+
+## Pings, sent as the clicks arrive: Alt + left click on the field pings the ground under
+## the cursor (on an enemy tower: a push), the sim's cue reaches the HUD (minimap rings in
+## the call's colour) and the marker shows there; Dawn's bots take up the call and head
+## for the tower; a fourth ping within 5 s is refused with a toast; Alt + click on the
+## minimap pings that spot (a gathering) without moving the camera.
+func _pings() -> void:
+	var b := Battle.new()
+	b.set_process(false)
+	b.set_process_unhandled_input(false)
+	b.bridge.new_match(8, false, 7)
+	# four minutes in: the bots are in their lanes
+	b.bridge.fast_forward(30 * 240)
+	b.bridge.take_cues()
+	b.cur = b.bridge.units()
+	b.stats = b.bridge.hero_state(0)
+	var hud := Hud.new()
+	hud.set_process(false)
+	hud.battle = b
+	hud.root = Control.new()
+	hud.root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hud.add_child(hud.root)
+	b.hud = hud
+	b.add_child(hud)
+	var world := _light_world()
+	b.world = world
+	var view := SubViewport.new()
+	view.size = Vector2i(1920, 1080)
+	root.add_child(view)
+	var cam := Camera3D.new()
+	view.add_child(cam)
+	cam.current = true
+	cam.fov = CameraRig.FOV
+	var rig := CameraRig.new()
+	rig.cam = cam
+	rig.world = world
+	b.rig = rig
+	b.add_child(rig)
+	root.add_child(b)
+	b._make_ping_marks()
+	# Dusk's mid outer tower, under the middle of the screen
+	var tw := -1
+	for i in range(10, b.cur.size() / Defs.U_STRIDE):
+		var o := i * Defs.U_STRIDE
+		if int(b.cur[o + Defs.U_KIND]) == Defs.K_TOWER and int(b.cur[o + Defs.U_TEAM]) == 1 \
+				and int(b.cur[o + Defs.U_LANE]) == 1 and int(b.cur[o + Defs.U_TIER]) == 0:
+			tw = i
+	var tp := Vector2(b.cur[tw * Defs.U_STRIDE + Defs.U_X], b.cur[tw * Defs.U_STRIDE + Defs.U_Y]) if tw >= 0 else Vector2(2400, 2400)
+	rig.follow = false
+	rig.jump(tp)
+	var centre := Vector2(960, 540)
+	var under := rig.sim_at(centre)
+	var near_bots: Array[float] = []
+	for j in range(1, 5):
+		near_bots.append(Vector2(b.cur[j * Defs.U_STRIDE + Defs.U_X], b.cur[j * Defs.U_STRIDE + Defs.U_Y]).distance_to(tp))
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_LEFT
+	e.pressed = true
+	e.alt_pressed = true
+	e.position = centre
+	b._unhandled_input(e)
+	var ps := b.bridge.pings()
+	var placed := ps.size() == 5 and Vector2(ps[0], ps[1]).distance_to(under) < 1.0 and int(ps[2]) == 1 and int(ps[4]) == 0
+	var cues := b.bridge.take_cues()
+	var cue_ok := false
+	for k in range(0, cues.size(), Defs.C_STRIDE):
+		if int(cues[k]) == Defs.Cue.PING and int(cues[k + 4]) == 0 and int(cues[k + 5]) == 1:
+			cue_ok = true
+	b._handle_cues(cues)
+	var rings := hud._pings.size() == 1 and (hud._pings[0][2] as Color).is_equal_approx(Defs.PING_C[1])
+	b.pings = ps
+	b._update_ping_marks()
+	var mark := b._ping_marks[0]
+	var mark_ok := mark.visible and Vector2(mark.global_position.x, mark.global_position.z).distance_to(under * Defs.S) < 0.1 \
+		and not b._ping_marks[1].visible
+	var answering := b.bridge.ping_answering()
+	# ten seconds on, the bots on the call are nearer the tower
+	for t in 300:
+		b.bridge.tick()
+	b.cur = b.bridge.units()
+	var closer := 0
+	for j in answering:
+		var d := Vector2(b.cur[j * Defs.U_STRIDE + Defs.U_X], b.cur[j * Defs.U_STRIDE + Defs.U_Y]).distance_to(tp)
+		if d < near_bots[j - 1] - 300.0 or d < 900.0:
+			closer += 1
+	_check("pings", tw >= 0 and placed and cue_ok and rings and mark_ok and answering.size() >= 2 and closer >= 2,
+		"Alt + click on Dusk's mid tower (unit %d, %.0f off) pings it as a push %s (%s); its cue reaches the HUD %s, minimap rings in the push colour %s, the marker stands there %s; %d of Dawn's bots take the call (%s), %d of them nearer the tower 10 s on" % [
+			tw, under.distance_to(tp), placed, ps, cue_ok, rings, mark_ok, answering.size(), answering, closer])
+	# the rate limit: three pings in any five seconds
+	b.bridge.take_cues()
+	var spot := Vector2(2400, 2400)
+	var n_ok := 0
+	for k in 3:
+		if b.bridge.ping(spot.x + 40.0 * k, spot.y) >= 0:
+			n_ok += 1
+	hud._toast = ""
+	b.ping(spot)
+	var refused := hud._toast.begins_with("Too many pings") and b.bridge.pings().size() / 5 == 3
+	for t in 160:
+		b.bridge.tick()
+	b.bridge.take_cues()
+	# Alt + click on the minimap: a ping there (open ground: a gathering), the camera stays
+	var vp := Vector2(1920, 1080)
+	hud._vp = vp
+	hud.rects = {"minimap": Hud.map_rect(vp)}
+	var mm: Rect2 = hud.rects["minimap"]
+	# Dawn's jungle by its hard camp, away from towers and lanes
+	var click := mm.position + mm.size * Vector2(0.29, 0.44)
+	var want := hud._map_point(click)
+	var focus0 := rig.focus
+	hud._pings.clear()
+	var me := InputEventMouseButton.new()
+	me.button_index = MOUSE_BUTTON_LEFT
+	me.pressed = true
+	me.alt_pressed = true
+	me.position = click
+	me.global_position = click
+	hud._input(me)
+	ps = b.bridge.pings()
+	var last := ps.size() - 5
+	var mm_ok := last >= 0 and Vector2(ps[last], ps[last + 1]).distance_to(want) < 1.0 and int(ps[last + 2]) == 3 \
+		and rig.focus.distance_to(focus0) < 0.5 and not hud._drag_map
+	b._handle_cues(b.bridge.take_cues())
+	var mm_rings := hud._pings.size() == 1 and (hud._pings[0][2] as Color).is_equal_approx(Defs.PING_C[3])
+	_check("pings", n_ok == 3 and refused and mm_ok and mm_rings,
+		"three pings in a moment pass (%d), a fourth is refused with a toast %s; Alt + click on the minimap pings that spot as a gathering, the camera stays %s, rings in the gather colour %s" % [
+			n_ok, refused, mm_ok, mm_rings])
 	b.queue_free()
 	view.queue_free()
 	world.queue_free()

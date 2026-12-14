@@ -51,6 +51,15 @@ pub const SHRINE_C: Color = Color::new(0.59, 0.93, 0.84, 1.);
 pub const BOSS_C: Color = Color::new(0.38, 0.77, 0.78, 1.);
 pub const TIDE_C: Color = Color::new(1.0, 0.69, 0.36, 1.);
 pub const PEARL_C: Color = Color::new(0.78, 0.9, 1.0, 1.);
+/// A ping's colour by its call: fight, push, defend or gather (the 3D client's too).
+pub fn ping_colour(k: sim::PingKind) -> Color {
+    match k {
+        sim::PingKind::Fight => Color::new(1., 0.46, 0.33, 1.),
+        sim::PingKind::Push => Color::new(0.92, 0.76, 0.49, 1.),
+        sim::PingKind::Defend => Color::new(0.47, 0.77, 1., 1.),
+        sim::PingKind::Gather => Color::new(0.67, 0.93, 0.86, 1.),
+    }
+}
 /// The side and hidden shops' colours (their stalls and map marks; the 3D client's too).
 pub const SIDE_SHOP_C: Color = Color::new(0.31, 0.71, 0.63, 1.);
 pub const HIDDEN_SHOP_C: Color = Color::new(0.67, 0.47, 0.9, 1.);

@@ -124,7 +124,9 @@ enum Cue { ATTACK_START, ATTACK_RELEASE, ATTACK_HIT, CAST, DEATH, BOUNTY, DENY, 
 	# delivery (a = hero); and a Watchlight planted (a = src)
 	CRIT = 40, BASH, DELIVERED, PLANT,
 	# the Lodestar Scroll (a = hero, x/y = the landing): a teleport begun, landed, broken
-	TELEPORT_START, TELEPORT, TELEPORT_CANCEL }
+	TELEPORT_START, TELEPORT, TELEPORT_CANCEL,
+	# a ping by the player's team (a = hero, b = kind: 0 fight, 1 push, 2 defend, 3 gather)
+	PING }
 # --- travelling spells (MISSILE_STRIDE): x, y, to x, to y, team, kind, hero, slot, speed, src
 const M_STRIDE := 10
 # --- lasting areas (ZONE_STRIDE): x, y, to x, to y, radius, team, kind, left, src, follow,
@@ -164,6 +166,11 @@ const SOFT := Color8(162, 188, 195)
 const TEAM: Array[Color] = [Color8(76, 231, 196), Color8(255, 101, 99), Color8(222, 172, 92)]
 const TEAM_DEEP: Array[Color] = [Color8(28, 150, 140), Color8(190, 50, 56), Color8(140, 98, 40)]
 const TEAM_NAME: Array[String] = ["Dawn", "Dusk", "Jungle"]
+## A ping's colour by its call (Cue.PING's b: fight, push, defend, gather; the 2D
+## client's hud::ping_colour), and what a bot's ping says it calls for.
+const PING_C: Array[Color] = [Color8(255, 118, 84), Color8(235, 195, 124), Color8(120, 196, 255),
+	Color8(170, 236, 220)]
+const PING_SAY: Array[String] = ["calls a fight", "calls a push", "calls a defence", "calls the team"]
 ## Tharvok's river teal, the Tide Ember's flame and the Deep Pearl's sheen.
 const BOSS_C := Color8(96, 196, 200)
 const TIDE_C := Color8(255, 176, 92)

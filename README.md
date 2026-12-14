@@ -63,6 +63,7 @@ Tharvok, the Undertide, waits in a pit in the southeast river: a basin of low gr
 | Shift + left drag or middle drag | Grab the map and move it |
 | F1 | Tap to centre on your hero; hold to follow it until you let go |
 | Scroll / hold left Option or Alt | Zoom / display attack range |
+| Option or Alt + left click (field or minimap) | Ping for your team, at most three in five seconds: on an enemy hero or a fight your bots converge and fight, on an enemy structure they group and push it, on your own tower they defend it, elsewhere they gather. Bots ping when they call a push |
 | Hold Tab | Scoreboard (with the shop open, no scoreboard: Tab + left click sets the quick-buy goal) |
 | M / F | Mute / fullscreen |
 | 1–9, 0 / Shift + 1–4 | Pick one of the first ten / last four heroes on the select screen |

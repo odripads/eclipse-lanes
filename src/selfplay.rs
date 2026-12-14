@@ -359,6 +359,13 @@ pub(crate) mod balance {
         pub kills10: Option<usize>,
         pub towers_left: [usize; 2],
         pub lines: Vec<Line>,
+        /// (sim time, team) each time all five of a team's heroes lay dead at once.
+        pub wipes: Vec<(f32, usize)>,
+        /// (sim time, team) each time a team came to have two or more heroes up
+        /// than the other (a won fight).
+        pub edges: Vec<(f32, usize)>,
+        /// (sim time, team) of every structure a team lost (towers, then its core).
+        pub falls: Vec<(f32, usize)>,
     }
 
     fn splitmix(state: &mut u64) -> u64 {
@@ -411,6 +418,7 @@ pub(crate) mod balance {
             picks,
             ..Default::default()
         };
+        let mut up_prev = [5usize; 2];
         while g.winner.is_none() && g.time < cap {
             let t0 = g.time;
             let hp0: [f32; 10] = std::array::from_fn(|i| g.units[i].hp);
@@ -421,10 +429,23 @@ pub(crate) mod balance {
                 match c.cue {
                     Cue::Death { unit, killer: k } if unit < 10 => killer[unit] = Some(k),
                     Cue::FirstBlood { .. } => m.first_blood = Some(c.time),
-                    Cue::TowerFall { .. } if m.first_tower.is_none() => m.first_tower = Some(c.time),
+                    Cue::TowerFall { team } => {
+                        m.first_tower.get_or_insert(c.time);
+                        m.falls.push((c.time, team));
+                    }
                     _ => {}
                 }
             }
+            let up = [0, 1].map(|t| (0..10).filter(|&i| g.units[i].team == t && g.units[i].hp > 0.).count());
+            for t in 0..2 {
+                if up[t] == 0 && up_prev[t] > 0 {
+                    m.wipes.push((g.time, t));
+                }
+                if up[t] >= up[1 - t] + 2 && up_prev[t] < up_prev[1 - t] + 2 {
+                    m.edges.push((g.time, t));
+                }
+            }
+            up_prev = up;
             seen = g.inner.cue_seq;
             for i in 0..10 {
                 let now = g.units[i].gold;
@@ -486,6 +507,9 @@ pub(crate) mod balance {
         m.time = g.time;
         m.winner = g.winner;
         m.score = g.score;
+        if let Some(w) = g.winner {
+            m.falls.push((g.time, 1 - w));
+        }
         for t in 0..2 {
             m.towers_left[t] = (0..6).filter(|&k| g.units[STRUCT0 + t * 7 + k].hp > 0.).count();
         }
@@ -694,6 +718,14 @@ pub(crate) mod balance {
         row(&mut o, "First tower", &ft, true);
         row(&mut o, "First inner tower (a core opens)", &co, true);
         row(&mut o, "Net worth gap at 15:00", &lead, false);
+        // towers down (both sides) by the clock, cores counted with them
+        for at in [600., 900., 1200.] {
+            let down: Vec<f32> = decided
+                .iter()
+                .map(|m| m.falls.iter().filter(|(t, _)| *t <= at).count() as f32)
+                .collect();
+            row(&mut o, &format!("Structures down by {}", clock(at)), &down, false);
+        }
         let _ = writeln!(o);
         let pct = |c: usize, n: usize| 100. * c as f32 / n.max(1) as f32;
         let _ = writeln!(
@@ -703,6 +735,47 @@ pub(crate) mod balance {
             pct(c1, n1),
             pct(c2, n2)
         );
+        let _ = writeln!(o);
+        let _ = write!(o, "{}", objectives(&decided));
+        o
+    }
+
+    /// What won fights turned into: for each team wipe (all five dead at once)
+    /// and each two-hero edge (a side two or more heroes up), how often the
+    /// winners took a structure of the losers within 60 s, and how many.
+    pub fn objectives(decided: &[&Played]) -> String {
+        let mut o = String::new();
+        let nd = decided.len().max(1) as f32;
+        let _ = writeln!(o, "| After | per match | a structure within 60 s | structures in 60 s (mean) |");
+        let _ = writeln!(o, "| --- | --- | --- | --- |");
+        let rows: [(&str, fn(&Played) -> &Vec<(f32, usize)>, bool); 2] = [
+            ("a team wipe", |m| &m.wipes, true),
+            ("a two-hero edge", |m| &m.edges, false),
+        ];
+        for (name, get, wiped) in rows {
+            let (mut n, mut hit, mut taken) = (0usize, 0usize, 0usize);
+            for m in decided {
+                for &(t0, team) in get(m) {
+                    // the side that lost the fight: the wiped team, or the one behind
+                    let loser = if wiped { team } else { 1 - team };
+                    let k = m
+                        .falls
+                        .iter()
+                        .filter(|&&(t, s)| s == loser && t >= t0 && t <= t0 + 60.)
+                        .count();
+                    n += 1;
+                    hit += usize::from(k > 0);
+                    taken += k;
+                }
+            }
+            let _ = writeln!(
+                o,
+                "| {name} | {:.2} | {:.1}% of {n} | {:.2} |",
+                n as f32 / nd,
+                100. * hit as f32 / n.max(1) as f32,
+                taken as f32 / n.max(1) as f32
+            );
+        }
         o
     }
 

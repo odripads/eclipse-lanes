@@ -35,6 +35,7 @@ after a sim change, or after new forge models land.
 | Y (or click the banner) while dead | buy back |
 | Tab (hold) | scoreboard; with the shop open, no scoreboard: Tab + left click an upgrade sets the quick-buy goal |
 | Alt (hold) | attack range |
+| Alt + left click (world or minimap) | ping for your team (at most three in five seconds): on an enemy hero or a fight your bots converge and fight, on an enemy structure they group and push it, on your own tower they come to defend it; anywhere else they gather there. A bot that is hurt, channelling or running home finishes that first. Bots ping too when they call a push |
 | F1 | tap: centre on the hero; hold: follow it until released (the Follow button resumes smooth follow) |
 | Arrows, screen edge, middle drag (or Shift + left drag) | pan |
 | Wheel | zoom at the cursor |

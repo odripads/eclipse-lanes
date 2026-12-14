@@ -223,6 +223,14 @@ impl Match {
             }
         }
         self.minimap_jungle();
+        // Dawn's pings: a ring that widens and fades, in the colour of its call
+        for p in self.g.pings(0) {
+            let k = ((self.g.time - p.time) / sim::PING_LIFE).clamp(0., 1.);
+            let (q, c) = (map(p.pos), ping_colour(p.kind));
+            let wave = (k * 2.).fract();
+            draw_circle_lines(q.x, q.y, 4. + 14. * wave, 2., c.with_alpha(1. - wave));
+            draw_circle(q.x, q.y, 3., c.with_alpha(1. - k));
+        }
         // the Gloamwell: a gem while it stands, a ring in the 12 s before it rises,
         // and each side's claim as an arc (the enemy's only while it is in sight)
         let g = &self.g;

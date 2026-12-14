@@ -16,6 +16,9 @@
 //! Watchlights, misses and item passives: `react` routes `Cue::Plant` and a ward's death to
 //! `on_ward_event`, and `Cue::Miss` (uphill or dodged), `Cue::Crit` and `Cue::Bash` to
 //! `on_miss`, `on_crit` and `on_bash`. Each item active has its clip (`items::item_sound`).
+//!
+//! Pings: `Cue::Ping` (only our team hears it) plays the two-take ping chime the 3D
+//! client uses, wherever the camera is.
 use eclipse_lanes::contract::{Game, Kind, BASES};
 use eclipse_lanes::items;
 use eclipse_lanes::sim::{self, Cue, Heard, PIN_TIME};
@@ -144,6 +147,7 @@ const OGG_CLIPS: &[(&str, &[u8])] = clips!["ogg":
     "nightbound_bind_1", "nightbound_bind_2",
     "nightbound_break_1", "nightbound_break_2",
     "pearl_1", "pearl_2",
+    "ping_1", "ping_2",
     "respawn_1", "respawn_2",
     "shaman_cast_1", "shaman_cast_2",
     "shaman_death_1", "shaman_death_2",
@@ -197,6 +201,7 @@ const TAKES: &[(&str, [&str; 2])] = &[
         ["nightbound_break_1", "nightbound_break_2"],
     ),
     ("pearl", ["pearl_1", "pearl_2"]),
+    ("ping", ["ping_1", "ping_2"]),
     ("respawn", ["respawn_1", "respawn_2"]),
     ("shaman_cast", ["shaman_cast_1", "shaman_cast_2"]),
     ("shaman_death", ["shaman_death_1", "shaman_death_2"]),
@@ -1624,6 +1629,8 @@ impl Audio {
                 Cue::Crit { .. } => self.on_crit(c.pos),
                 Cue::Bash { .. } => self.on_bash(c.pos),
                 Cue::Delivered { unit } if unit == me => self.play("buy", 0.4, 0.2),
+                // a teammate's ping (Alt+click, or a bot calling a push): heard anywhere
+                Cue::Ping { .. } => self.play("ping", 0.5, 0.3),
                 // the Gloamwell: public news, heard wherever the camera is
                 Cue::ShrineRise { .. } => {
                     self.play("gloamwell_rise", 0.45, 1.);

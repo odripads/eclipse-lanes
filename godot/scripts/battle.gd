@@ -77,6 +77,13 @@ var courier_state := {}
 ## each, one pool for the match, team-tinted materials (prewarmed in _load).
 var _tp_marks: Array[Node3D] = []
 var _tp_mats: Array[StandardMaterial3D] = []
+## SimBridge.pings() this frame (x, y, kind, age, hero per ping of Dawn's), their markers
+## (a widening ring and a short beam each, one material per marker so each fades on its
+## own, prewarmed in _load) and how long a ping shows (SimBridge.ping_life).
+var pings := PackedFloat32Array()
+var _ping_marks: Array[Node3D] = []
+var _ping_mats: Array[StandardMaterial3D] = []
+var ping_life := 4.0
 var _shrine_mark: Node3D
 var _shrine_mat: StandardMaterial3D
 ## SimBridge.jungle() this frame: camps, Tharvok's pit and what Dawn knows of him, the
@@ -153,6 +160,8 @@ func start(w: World, a: Sfx, h: int, practice: bool, seed := -1) -> void:
 	_shrine_mark = _make_shrine_mark()
 	add_child(_shrine_mark)
 	_make_tp_marks()
+	_make_ping_marks()
+	ping_life = SimBridge.ping_life()
 	jungle = bridge.jungle()
 	jungle_marks = JungleMarks.new()
 	add_child(jungle_marks)
@@ -259,6 +268,11 @@ func _load() -> void:
 		_tp_marks[team].visible = true
 		_tp_marks[team].global_position = world.at(at.x + 200.0 * (team * 2 - 1), at.y + 160.0)
 		_tp_mats[team].albedo_color = Color(Defs.TEAM[team].lightened(0.35), 0.6)
+	# and a ping marker in each call's colour
+	for k in _ping_marks.size():
+		_ping_marks[k].visible = true
+		_ping_marks[k].global_position = world.at(at.x - 300.0 + 120.0 * k, at.y - 200.0)
+		_ping_mats[k].albedo_color = Color(Defs.PING_C[k % 4], 0.6)
 	# the procedural icons (items, glyphs, effects) render into one atlas behind the card
 	Icons.start_bake(self)
 	var heads := _start_heads()
@@ -382,10 +396,12 @@ func _frame(dt: float) -> void:
 		jungle = bridge.jungle()
 		counter = bridge.counterplay()
 		proj = bridge.projectiles()
+		pings = bridge.pings()
 		# (in the ending no cast is under way: the sim stopped mid wind-up)
 		units.cast_phases = bridge.cast_phases() if finale_t < 0.0 else PackedFloat32Array()
 	jungle_marks.update(dt if animating else 0.0, jungle["drops"])
 	_update_tp_marks()
+	_update_ping_marks()
 	var tc := Perf.start()
 	_handle_cues(bridge.take_cues())
 	_handle_spawned(bridge.take_spawned())
@@ -516,8 +532,11 @@ func _unhandled_input(e: InputEvent) -> void:
 					command(mb.position, false)
 			MOUSE_BUTTON_LEFT:
 				# left click selects and inspects; with a spell armed it confirms the cast,
-				# after A it attack-moves. Right click gives orders.
+				# after A it attack-moves; with Alt held it pings. Right click gives orders.
 				if mb.shift_pressed:
+					return
+				if mb.alt_pressed and not (aim_tp or aim_ward or aim_slot >= 0):
+					ping(rig.sim_at(mb.position))
 					return
 				if aim_tp:
 					teleport(rig.sim_at(mb.position))
@@ -928,6 +947,17 @@ func _tp_refused(info: Dictionary) -> void:
 		hud.toast("Lodestar Scroll is recharging    •    %d s" % ceili(float(info["cd"])))
 	else:
 		hud.toast("Can't teleport now    •    Stunned, silenced or in the air")
+
+## Alt + click at sim point `p` (the world or the minimap under the click): ping it for
+## the team. The allied bots answer the call (fight, push, defend or gather there, by
+## what lies under it); the marker, chime and minimap rings follow from the sim's cue.
+func ping(p: Vector2) -> void:
+	if bridge.ping(p.x, p.y) >= 0:
+		_sim_dirty = true
+		return
+	if audio:
+		audio.ui("error")
+	hud.toast("Too many pings    •    Wait a moment")
 
 ## Read the Lodestar Scroll toward sim point `p` (the world or the minimap under a
 ## click): a 3 s channel, then the hero steps out beside the allied tower nearest `p`,
@@ -1346,6 +1376,8 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 			Defs.Cue.TELEPORT_CANCEL:
 				if a == 0:
 					hud.toast("Teleport broken    •    The scroll is kept")
+			Defs.Cue.PING:
+				hud.team_ping(pos, x, a, _hero_name(a))
 	if audio:
 		var ta := Perf.start()
 		audio.react(c, cur)
@@ -1473,6 +1505,74 @@ func _update_tp_marks() -> void:
 		beam.material_override = _tp_mats[team]
 		beam.scale = Vector3(1.0, 0.35 + 0.65 * (1.0 - left), 1.0)
 		beam.position.y = 3.5 * beam.scale.y
+
+## The pool of ping markers: a ring on the ground and a short beam each, unshaded and
+## additive, one material per marker (its call's colour, fading with its age).
+func _make_ping_marks() -> void:
+	var r := 70.0 * Defs.S
+	for k in 6:
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mat.albedo_color = Color(Defs.PING_C[0], 0.6)
+		_ping_mats.append(mat)
+		var mark := Node3D.new()
+		mark.name = "Ping%d" % k
+		var ring := MeshInstance3D.new()
+		ring.name = "Ring"
+		var tm := TorusMesh.new()
+		tm.inner_radius = r - 0.12
+		tm.outer_radius = r + 0.12
+		tm.rings = 40
+		tm.ring_segments = 6
+		ring.mesh = tm
+		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ring.position.y = 0.45
+		mark.add_child(ring)
+		var beam := MeshInstance3D.new()
+		beam.name = "Beam"
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.05
+		cm.bottom_radius = 0.3
+		cm.height = 5.0
+		cm.cap_top = false
+		cm.cap_bottom = false
+		cm.radial_segments = 10
+		beam.mesh = cm
+		beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		beam.position.y = 2.5
+		mark.add_child(beam)
+		for m: MeshInstance3D in [ring, beam]:
+			m.material_override = mat
+		mark.visible = false
+		add_child(mark)
+		_ping_marks.append(mark)
+
+## Show a marker at each of Dawn's pings (the newest when there are more than the pool):
+## the ring widens three times over the ping's life and the beam sinks as it fades.
+func _update_ping_marks() -> void:
+	if _ping_marks.is_empty():
+		return
+	var total := pings.size() / 5 if finale_t < 0.0 else 0
+	var n := mini(total, _ping_marks.size())
+	for k in _ping_marks.size():
+		var mark := _ping_marks[k]
+		if k >= n:
+			mark.visible = false
+			continue
+		var b := (total - n + k) * 5
+		var life := clampf((pings[b + 3] + acc) / maxf(ping_life, 0.1), 0.0, 1.0)
+		var wave := fmod(life * 3.0, 1.0)
+		mark.visible = true
+		mark.global_position = world.at(pings[b], pings[b + 1])
+		_ping_mats[k].albedo_color = Color(Defs.PING_C[clampi(int(pings[b + 2]), 0, 3)], 0.9 * (1.0 - life) * (0.45 + 0.55 * (1.0 - wave)))
+		var ring := mark.get_node("Ring") as MeshInstance3D
+		ring.scale = Vector3.ONE * (0.5 + 1.5 * wave)
+		var beam := mark.get_node("Beam") as MeshInstance3D
+		beam.scale = Vector3(1.0, 1.0 - 0.7 * life, 1.0)
+		beam.position.y = 2.5 * beam.scale.y
 
 func _update_shrine() -> void:
 	shrine = bridge.shrine()

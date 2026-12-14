@@ -86,6 +86,8 @@ fn cue_code(c: &Cue) -> (f32, f32, f32) {
         Cue::TeleportStart { src } => (44., src as f32, -1.),
         Cue::Teleport { src } => (45., src as f32, -1.),
         Cue::TeleportCancel { src } => (46., src as f32, -1.),
+        // a ping (a = the hero, b = its kind: 0 fight, 1 push, 2 defend, 3 gather)
+        Cue::Ping { src, kind } => (47., src as f32, kind as f32),
     }
 }
 
@@ -894,6 +896,42 @@ impl SimBridge {
     fn teleport(&mut self, x: f32, y: f32) -> bool {
         let p = Self::pt(x, y);
         self.game_mut().teleport(p)
+    }
+    /// Alt + left click (on the field or the minimap): ping sim point (x, y) for
+    /// the player's team. Returns the ping's kind (0 fight, 1 push, 2 defend, 3
+    /// gather: what lies there, `Game::ping_kind`), or -1 when the rate limit
+    /// refuses it. Allied bots answer the call.
+    #[func]
+    fn ping(&mut self, x: f32, y: f32) -> i64 {
+        let p = Self::pt(x, y);
+        self.game_mut().ping(p).map_or(-1, |k| k.index() as i64)
+    }
+    /// The pings the player's team sees now (its own and its bots'), 5 floats each:
+    /// x, y, kind (as `ping`), age in seconds, the pinging hero's unit index.
+    #[func]
+    fn pings(&self) -> PackedFloat32Array {
+        let g = self.game();
+        let mut out = Vec::new();
+        for q in g.pings(0) {
+            out.extend_from_slice(&[q.pos.x, q.pos.y, q.kind.index() as f32, g.time - q.time, q.src as f32]);
+        }
+        PackedFloat32Array::from(out.as_slice())
+    }
+    /// The player's allied bots now on a ping's call (their unit indices).
+    #[func]
+    fn ping_answering(&self) -> PackedInt32Array {
+        let g = self.game();
+        (1..5).filter(|&j| g.answering(j)).map(|j| j as i32).collect()
+    }
+    /// Seconds a ping's marker shows.
+    #[func]
+    fn ping_life() -> f32 {
+        sim::PING_LIFE
+    }
+    /// Names of the ping kinds, in `ping`'s order.
+    #[func]
+    fn ping_names() -> PackedStringArray {
+        sim::PING_NAMES.iter().map(|s| GString::from(*s)).collect()
     }
     /// The Lodestar Scroll as the HUD shows it: `shop()` index (`item`), price,
     /// channel seconds, cooldown (`cooldown`, and `cd` left now), the scrolls in

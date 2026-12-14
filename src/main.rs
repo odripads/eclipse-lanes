@@ -233,9 +233,17 @@ impl Match {
                 }
             }
         }
+        // Alt + left click on the field or the minimap: ping the spot for the team (its
+        // bots answer the call); Alt alone shows the attack range
+        let alt = is_key_down(KeyCode::LeftAlt) || is_key_down(KeyCode::RightAlt);
+        let ping = alt && left && !aiming && (layer == Layer::World || on_map);
+        if ping && self.g.ping(target).is_none() {
+            a.ui("error");
+            self.toast("Too many pings    •    Wait a moment");
+        }
         if !aiming
             && (right
-                || (left && !(drag && layer == Layer::World))
+                || (left && !ping && !(drag && layer == Layer::World))
                 || (attack && layer == Layer::World))
         {
             self.pointer_press(
@@ -290,7 +298,7 @@ impl Match {
         let hero_key = self.hero_key;
         if hero_key {
             // F1 held: no minimap jump, drag or pan moves the camera off the hero
-        } else if on_map && is_mouse_button_down(MouseButton::Left) && !aiming {
+        } else if on_map && is_mouse_button_down(MouseButton::Left) && !aiming && !alt {
             self.cam = target;
             self.follow = false;
         } else if !scores
@@ -606,6 +614,22 @@ impl Match {
             let k = (left / sim::TP_CHANNEL).clamp(0., 1.);
             draw_circle_lines(at.x, at.y, 70. + 60. * k, 3., c.with_alpha(0.85));
             draw_circle(at.x, at.y, 8., c.with_alpha(0.6));
+        }
+        // Dawn's pings (Alt + click, or a bot calling its team): rings that widen and
+        // fade over the ping's life, in the colour of its call
+        for p in g.pings(0) {
+            let k = ((g.time - p.time) / sim::PING_LIFE).clamp(0., 1.);
+            let c = hud::ping_colour(p.kind);
+            let wave = (k * 3.).fract();
+            let (x, y) = (p.pos.x, p.pos.y);
+            draw_circle_lines(
+                x,
+                y,
+                36. + 120. * wave,
+                4.,
+                c.with_alpha((1. - wave) * (1. - 0.5 * k)),
+            );
+            draw_circle(x, y, 12., c.with_alpha(0.85 * (1. - k)));
         }
         if self.tp_aim {
             // where the hero would land: beside the allied tower nearest the cursor, or
