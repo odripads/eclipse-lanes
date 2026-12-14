@@ -1387,7 +1387,8 @@ mod tests {
             (ITEM_DOCS, crate::items::docs_item_tables()),
         ] {
             let file = path.rsplit('/').next().unwrap_or(path);
-            let mut doc = std::fs::read_to_string(path).unwrap();
+            // a Windows checkout may hold CRLF line endings
+            let mut doc = std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
             let mut changed = false;
             for (tag, want) in tables {
                 let begin = format!(
@@ -1421,7 +1422,7 @@ mod tests {
     /// cooldown ("**Q Frost Lance** (60 / 5 s)") are the sim's.
     #[test]
     fn docs_hero_sections_quote_the_kit() {
-        let doc = std::fs::read_to_string(DOCS).unwrap();
+        let doc = std::fs::read_to_string(DOCS).unwrap().replace("\r\n", "\n");
         let mut bad = Vec::new();
         let mut checked = 0;
         let mut hero: Option<usize> = None;
