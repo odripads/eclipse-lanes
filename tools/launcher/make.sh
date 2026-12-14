@@ -19,8 +19,13 @@ cp "$tmp/Eclipse.icns" "$tmp/Eclipse.app/Contents/Resources/applet.icns"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.odripads.eclipse-launcher" "$tmp/Eclipse.app/Contents/Info.plist" 2>/dev/null \
 	|| /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string com.odripads.eclipse-launcher" "$tmp/Eclipse.app/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Add :LSUIElement bool true" "$tmp/Eclipse.app/Contents/Info.plist"
+# osacompile's applet names a default icon in Assets.car, which wins over applet.icns
+/usr/libexec/PlistBuddy -c "Delete :CFBundleIconName" "$tmp/Eclipse.app/Contents/Info.plist" 2>/dev/null || true
+rm -f "$tmp/Eclipse.app/Contents/Resources/Assets.car"
 codesign --force --deep -s - "$tmp/Eclipse.app"
 rm -rf "$HOME/Desktop/Eclipse.app"
 cp -R "$tmp/Eclipse.app" "$HOME/Desktop/"
 rm -rf "$tmp"
+touch "$HOME/Desktop/Eclipse.app"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$HOME/Desktop/Eclipse.app"
 echo "Eclipse.app is on the Desktop"
