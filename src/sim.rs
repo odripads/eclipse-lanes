@@ -1253,6 +1253,14 @@ pub struct Ex {
     pub tea: f32,
     pub dusted: f32,
     pub bash_cd: f32,
+    /// Wyrdwood Staff's Hex: can't attack or cast (a silence comes with it) while
+    /// `hex` lasts. Ravenous Sickle's Frenzy lasts `ravage`; Briarhide Cuirass'
+    /// Briar Ward lasts `briar`. `banner`: inside an allied Highcrest Banner's
+    /// aura this tick.
+    pub hex: f32,
+    pub ravage: f32,
+    pub briar: f32,
+    pub banner: bool,
     /// Bots: a team assignment (gank, defence, push, jungle, boss) and the sim time it lapses.
     pub task: Option<(Task, f32)>,
     /// Heroes: lane role, dealt per team at the start (`deal_roles`).
@@ -2333,7 +2341,8 @@ impl Game {
             0.
         };
         let haste = if e.haste > 0. { e.haste_as.max(0.) } else { 0. };
-        1. / (1. + items + haste)
+        let frenzy = if e.ravage > 0. { FRENZY.1 } else { 0. };
+        1. / (1. + items + haste + frenzy)
     }
 
     /// Basic attack damage of unit `i`, including temporary bonuses and the
@@ -4499,6 +4508,10 @@ impl Game {
         e.flask = 0.;
         e.tea = 0.;
         e.dusted = 0.;
+        e.hex = 0.;
+        e.ravage = 0.;
+        e.briar = 0.;
+        e.banner = false;
     }
 
     fn enemies_where(&self, team: usize, f: impl Fn(&Game, usize) -> bool) -> Vec<usize> {
@@ -4953,6 +4966,7 @@ impl Game {
         let armor = if e.armor_t > 0. { e.armor } else { 0. }
             + if tgt < 10 {
                 Self::item_stats(&self.units[tgt].items).armor
+                    + if e.banner { BANNER_AURA.1 } else { 0. }
             } else {
                 0.
             };
@@ -5005,6 +5019,10 @@ impl Game {
         // Refraction: everything hurts more inside the prism field
         if e.frail > 0. {
             a *= 1. + e.frail_amp;
+        }
+        // a Ravenous Sickle's Frenzy leaves its wielder open
+        if e.ravage > 0. {
+            a *= 1. + FRENZY.3;
         }
         if tgt == 0 && self.inner.practice {
             a *= 0.60;
@@ -5573,7 +5591,7 @@ impl Game {
         if d > reach {
             return false;
         }
-        if self.inner.ex[i].stun > 0. {
+        if self.inner.ex[i].stun > 0. || self.inner.ex[i].hex > 0. {
             return true;
         }
         let (a, b) = (self.units[i].pos, self.units[t].pos);
@@ -5745,7 +5763,8 @@ impl Game {
         let e = &self.inner.ex[src];
         let ls = Self::item_stats(&self.units[src].items).lifesteal
             + if e.frenzy > 0. { e.lifesteal } else { 0. }
-            + if e.blood { BLOOD_MOON.1 } else { 0. };
+            + if e.blood { BLOOD_MOON.1 } else { 0. }
+            + if e.ravage > 0. { FRENZY.2 } else { 0. };
         if ls > 0. {
             self.heal(src, dealt * ls);
         }
@@ -5776,6 +5795,15 @@ impl Game {
         {
             let thorns = t.thorns;
             self.damage(tgt, src, thorns, true);
+        }
+        // a Briarhide Cuirass' Briar Ward hands a share of the hit back
+        if self.inner.ex[tgt].briar > 0.
+            && dealt > 0.
+            && self.alive(src)
+            && !is_struct(self.units[src].kind)
+            && self.units[src].id == src_id
+        {
+            self.damage(tgt, src, dealt * BRIAR.1, true);
         }
     }
 
@@ -10177,7 +10205,8 @@ mod tests {
         for _ in 0..3 {
             g.bot_shop(bot);
         }
-        assert!(g.owned(bot, first) == 1, "no {}", SHOP[first].0);
+        // owned, or already built on into the next boots
+        assert!(g.bot_has(bot, first), "no {}", SHOP[first].0);
         assert!(g.units[bot].gold < 6000 - SHOP[first].2 + 1);
         let done = (0..ITEM_KINDS)
             .filter(|&k| ITEMS[k].category == Category::Upgrade && g.units[bot].items[k] > 0)
@@ -11924,6 +11953,253 @@ mod tests {
             assert_eq!(g.units[j].hp, hp[j], "unit {j} hurt");
             assert_eq!(g.inner.ex[j].slow, 0., "unit {j} slowed");
         }
+    }
+
+    #[test]
+    fn boots_finals_sprint_replenish_and_brace() {
+        // Rushgale Striders: a burst of move and attack speed
+        let (mut g, slot) = using(0, RUSHGALE_STRIDERS);
+        let p = g.units[0].pos;
+        let (speed, period) = (g.speed(0), g.haste_factor(0));
+        assert!(g.use_item(slot, p));
+        let (t, ms, _) = SPRINT;
+        assert!((g.inner.ex[0].haste - t).abs() < 0.01);
+        assert!(
+            (g.speed(0) - speed * (1. + ms)).abs() < 0.5,
+            "{speed} -> {}",
+            g.speed(0)
+        );
+        assert!(g.haste_factor(0) < period);
+        advance(&mut g, t + 0.2);
+        assert!(
+            (g.speed(0) - speed).abs() < 0.5,
+            "the sprint outlasted {t} s"
+        );
+        // Wellspring Sabatons: mana for allied heroes in reach only
+        let (mut g, slot) = using(0, WELLSPRING_SABATONS);
+        let p = g.units[0].pos;
+        let (r, base, per) = REPLENISH;
+        let (near, far, foe) = (1, 2, 5);
+        g.units[near].pos = p + vec2(r - 100., 0.);
+        g.units[far].pos = p + vec2(r + 200., 0.);
+        g.units[foe].pos = p + vec2(0., 200.);
+        for j in [0, near, far, foe] {
+            g.units[j].mana = 0.;
+        }
+        assert!(g.use_item(slot, p));
+        let mana = base + per * g.units[0].level as f32;
+        for (j, filled) in [(0, true), (near, true), (far, false), (foe, false)] {
+            let want = if filled {
+                mana.min(g.units[j].max_mana)
+            } else {
+                0.
+            };
+            assert!(
+                (g.units[j].mana - want).abs() < 0.01,
+                "hero {j}: {}",
+                g.units[j].mana
+            );
+        }
+        // Rampart Greaves: shed the slow, take the shield
+        let (mut g, slot) = using(0, RAMPART_GREAVES);
+        let p = g.units[0].pos;
+        g.inner.ex[0].slow = 3.;
+        g.inner.ex[0].slow_pct = 0.5;
+        assert!(g.use_item(slot, p));
+        let (base, per, t) = BRACE;
+        let e = &g.inner.ex[0];
+        assert_eq!(e.slow, 0.);
+        assert!((e.shield - (base + per * g.units[0].level as f32)).abs() < 0.01);
+        assert!((e.shield_t - t).abs() < 0.01);
+        let hp = g.units[0].hp;
+        g.damage(5, 0, 50., true);
+        assert_eq!(g.units[0].hp, hp, "the shield let a small hit through");
+    }
+
+    #[test]
+    fn skyrift_dash_slows_where_it_lands_and_a_root_holds_it() {
+        let (mut g, slot) = using(0, SKYRIFT_SHARD);
+        let p = g.units[0].pos;
+        let (reach, r, pct, t) = RIFT_DASH;
+        let aim = p + vec2(2000., 0.);
+        let (near, far) = (5, 6);
+        g.units[near].pos = p + vec2(reach, 60.);
+        g.units[far].pos = p + vec2(-400., 0.);
+        g.inner.ex[0].root = 2.;
+        assert!(!g.use_item(slot, aim), "dashed while rooted");
+        g.inner.ex[0].root = 0.;
+        assert!(g.use_item(slot, aim));
+        let q = g.units[0].pos;
+        assert!(q.distance(p) <= reach + 40., "dashed {:.0}", q.distance(p));
+        assert!(q.x - p.x > reach - 200., "fell short: {q:?}");
+        assert!(g.units[near].pos.distance(q) <= r);
+        let e = &g.inner.ex[near];
+        assert!(
+            (e.slow - t).abs() < 0.01 && (e.slow_pct - pct).abs() < 0.01,
+            "not slowed"
+        );
+        assert_eq!(g.inner.ex[far].slow, 0., "slowed far from the landing");
+    }
+
+    #[test]
+    fn highcrest_banner_shelters_allies_near_and_rallies_them() {
+        let (mut g, slot) = using(0, HIGHCREST_BANNER);
+        let p = g.units[0].pos;
+        let (r, armor, _) = BANNER_AURA;
+        let (near, far, foe) = (1, 2, 5);
+        g.units[near].pos = p + vec2(r - 100., 0.);
+        g.units[far].pos = p + vec2(r + 300., 0.);
+        g.units[foe].pos = p + vec2(0., 200.);
+        advance(&mut g, 0.1);
+        for (j, inside) in [(0, true), (near, true), (far, false), (foe, false)] {
+            assert_eq!(g.inner.ex[j].banner, inside, "hero {j}");
+        }
+        // the aura's armour blunts basic attacks on the ally inside it
+        let hit = |g: &mut Game, j: usize| {
+            g.units[j].hp = g.units[j].max_hp;
+            g.damage(foe, j, 100., false);
+            g.units[j].max_hp - g.units[j].hp
+        };
+        let sheltered = hit(&mut g, near);
+        g.inner.ex[near].banner = false;
+        let bare = hit(&mut g, near);
+        let cut = |a: f32| 1. - 0.06 * a / (1. + 0.06 * a);
+        assert!(sheltered < bare, "{sheltered} vs {bare}");
+        assert!(
+            (sheltered / bare - cut(armor)).abs() < 0.02,
+            "{sheltered} / {bare}"
+        );
+        // Rally hastes the allied heroes in reach only
+        assert!(g.use_item(slot, p));
+        let (_, t, ms, attack) = RALLY;
+        for (j, hasted) in [(0, true), (near, true), (far, false), (foe, false)] {
+            let e = &g.inner.ex[j];
+            assert_eq!(e.haste > 0., hasted, "hero {j}");
+            if hasted {
+                assert!((e.haste - t).abs() < 0.01 && e.haste_ms == ms && e.haste_as == attack);
+            }
+        }
+    }
+
+    #[test]
+    fn wyrdwood_hex_stops_attacks_spells_and_items() {
+        let (mut g, slot) = using(0, WYRDWOOD_STAFF);
+        let p = g.units[0].pos;
+        let (r, t, pct) = HEX;
+        let foe = 5;
+        g.units[foe].pos = p + vec2(r + 150., 0.);
+        assert!(!g.use_item(slot, g.units[foe].pos), "hexed out of reach");
+        g.units[foe].pos = p + vec2(150., 0.);
+        g.inner.ex[foe].stun = 0.;
+        g.units[foe].items[CLEARWATER] = 1;
+        let charm = active_slot(CLEARWATER).unwrap();
+        assert!(g.item_ready(foe, charm));
+        assert!(g.use_item(slot, p + vec2(150., 0.)));
+        let e = &g.inner.ex[foe];
+        assert!((e.hex - t).abs() < 0.01 && (e.silence - t).abs() < 0.01);
+        assert!((e.slow_pct - pct).abs() < 0.01);
+        assert!(!g.item_ready(foe, charm), "a hexed hero used an item");
+        assert!(g.attack(foe, 0));
+        assert!(g.inner.ex[foe].swing.is_none(), "a hexed hero swung");
+        // held still meanwhile (the bot would walk off)
+        g.inner.ex[foe].stun = 1e6;
+        advance(&mut g, t + 0.1);
+        assert_eq!(g.inner.ex[foe].hex, 0.);
+        g.inner.ex[foe].stun = 0.;
+        assert!(g.item_ready(foe, charm));
+        g.units[foe].pos = p + vec2(150., 0.);
+        g.inner.ex[foe].atk_cd = 0.;
+        g.inner.ex[foe].swing = None;
+        assert!(g.attack(foe, 0));
+        assert!(
+            g.inner.ex[foe].swing.is_some(),
+            "still disarmed after the hex"
+        );
+    }
+
+    #[test]
+    fn ravenous_frenzy_and_briar_ward() {
+        // Ravenous Sickle: faster swings and more lifesteal, more damage taken
+        let (mut g, slot) = using(7, RAVENOUS_SICKLE);
+        let p = g.units[0].pos;
+        let c = dummy(&mut g, 1, p + vec2(80., 0.));
+        let id = g.units[0].id;
+        let steal = |g: &mut Game| {
+            g.units[0].hp = 200.;
+            g.units[c].hp = 10_000.;
+            g.land(0, id, c, 100.);
+            (g.units[0].hp - 200.) / (10_000. - g.units[c].hp)
+        };
+        let hurt = |g: &mut Game| {
+            g.units[0].hp = g.units[0].max_hp;
+            g.damage(5, 0, 100., true);
+            g.units[0].max_hp - g.units[0].hp
+        };
+        let (plain, period, taken) = (steal(&mut g), g.haste_factor(0), hurt(&mut g));
+        assert!(g.use_item(slot, p));
+        let (secs, attack, ls, more) = FRENZY;
+        assert!((steal(&mut g) - plain - ls).abs() < 0.01);
+        let items = Game::item_stats(&g.units[0].items).attack_speed;
+        assert!((g.haste_factor(0) - 1. / (1. + items + attack)).abs() < 0.001);
+        assert!(g.haste_factor(0) < period);
+        assert!((hurt(&mut g) - taken * (1. + more)).abs() < 0.5);
+        advance(&mut g, secs + 0.2);
+        assert!(
+            (g.haste_factor(0) - period).abs() < 0.001,
+            "the frenzy outlasted {secs} s"
+        );
+        // Briarhide Cuirass: a hit that lands on the wearer hurts its attacker
+        let (mut g, slot) = using(1, BRIARHIDE_CUIRASS);
+        let p = g.units[0].pos;
+        let foe = 5;
+        g.units[foe].pos = p + vec2(120., 0.);
+        let fid = g.units[foe].id;
+        let swing = |g: &mut Game| {
+            g.units[0].hp = g.units[0].max_hp;
+            g.units[foe].hp = g.units[foe].max_hp;
+            g.land(foe, fid, 0, 100.);
+            (
+                g.units[0].max_hp - g.units[0].hp,
+                g.units[foe].max_hp - g.units[foe].hp,
+            )
+        };
+        let (_, back) = swing(&mut g);
+        assert_eq!(back, 0., "hurt the attacker before the ward");
+        assert!(g.use_item(slot, p));
+        let (dealt, back) = swing(&mut g);
+        assert!(
+            dealt > 0. && back > 0.5 * dealt * BRIAR.1,
+            "{dealt} -> {back}"
+        );
+        advance(&mut g, BRIAR.0 + 0.2);
+        let (_, back) = swing(&mut g);
+        assert_eq!(back, 0., "the ward outlasted {} s", BRIAR.0);
+    }
+
+    #[test]
+    fn arcflare_bursts_the_enemy_nearest_the_aim_and_splashes_round_it() {
+        let (mut g, slot) = using(5, ARCFLARE_WAND);
+        let p = g.units[0].pos;
+        let (r, base, per, share, splash, part) = ARC_BURST;
+        // nobody in reach: nothing happens and the Wand stays ready
+        assert!(!g.use_item(slot, p + vec2(r + 300., 0.)));
+        assert!(g.item_ready(0, slot));
+        let at = p + vec2(500., 0.);
+        let target = dummy(&mut g, 1, at);
+        let near = dummy(&mut g, 1, at + vec2(splash - 60., 0.));
+        let far = dummy(&mut g, 1, at + vec2(0., splash + 200.));
+        let ally = dummy(&mut g, 0, at + vec2(0., 80.));
+        assert!(g.use_item(slot, at));
+        let d = base + per * g.units[0].level as f32 + share * g.ap(0);
+        let lost = |g: &Game, j: usize| 10_000. - g.units[j].hp;
+        assert!(
+            (lost(&g, target) - d).abs() < 0.5,
+            "{} of {d}",
+            lost(&g, target)
+        );
+        assert!((lost(&g, near) - d * part).abs() < 0.5);
+        assert_eq!(lost(&g, far), 0.);
+        assert_eq!(lost(&g, ally), 0.);
     }
 
     #[test]

@@ -1496,6 +1496,10 @@ impl SimBridge {
         st.set("spin", e.spin);
         st.set("frail", e.frail);
         st.set("cleave", e.cleave);
+        st.set("hex", e.hex);
+        st.set("ravage", e.ravage);
+        st.set("briar", e.briar);
+        st.set("banner", if e.banner { 1. } else { 0. });
         // Whetted Edge: notches on the glaive and the attack damage they add
         st.set("edge", if g.edge_damage(i) > 0. { e.edge } else { 0. });
         st.set("edge_dmg", g.edge_damage(i));
@@ -1728,6 +1732,38 @@ impl SimBridge {
             }
         }
         PackedInt64Array::from(&[-1, -1])
+    }
+
+    /// The shop's shelves, in tab order (`items::SHELF_NAMES`).
+    #[func]
+    fn shelf_names() -> PackedStringArray {
+        items::SHELF_NAMES.iter().map(|s| GString::from(*s)).collect()
+    }
+    /// The items on shelf `s` (`items::SHELVES`): basics, then upgrades, then finals,
+    /// each row ordered to sit under what it builds from.
+    #[func]
+    fn shelf_items(s: i64) -> PackedInt32Array {
+        let shelf = items::SHELVES.get(s.max(0) as usize).copied().unwrap_or(&[]);
+        PackedInt32Array::from(shelf.iter().map(|&k| k as i32).collect::<Vec<_>>())
+    }
+    /// The upgrade tree per item (`ITEMS` order): [shelf, tier (0 basic, 1 upgrade:
+    /// builds into something, 2 final, 3 consumable), active name ("" for none),
+    /// passive or aura name ("" for none), what it gives in one line].
+    #[func]
+    fn shop_tree() -> VarArray {
+        let mut a = VarArray::new();
+        for k in 0..ITEMS.len() {
+            let tier = match items::tier(k) {
+                items::Tier::Basic => 0,
+                items::Tier::Upgrade => 1,
+                items::Tier::Final => 2,
+                items::Tier::Consumable => 3,
+            };
+            let active = ITEMS[k].active.map_or("", |u| u.name());
+            let passive = items::passive_name(k).unwrap_or("");
+            a.push(&varray![items::shelf(k) as i64, tier as i64, active, passive, items::brief(k)].to_variant());
+        }
+        a
     }
 
     /// Hero `h`'s recommended items in buying order (`items::BUILDS`); the first

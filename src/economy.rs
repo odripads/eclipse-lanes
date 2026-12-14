@@ -1144,8 +1144,8 @@ impl Game {
     }
 
     /// Hero `i` holds active `slot` (`ACTIVE_ITEMS` order) and may use it now:
-    /// alive, not stunned or aloft, off cooldown, and (for the Wayglass Shard) not
-    /// rooted. Silences don't stop items.
+    /// alive, not stunned, hexed or aloft, off cooldown, and (for the Wayglass and
+    /// Skyrift Shards) not rooted. Silences don't stop items.
     pub fn item_ready(&self, i: usize, slot: usize) -> bool {
         let Some(&k) = ACTIVE_ITEMS.get(slot) else {
             return false;
@@ -1154,11 +1154,13 @@ impl Game {
             return false;
         }
         let e = &self.inner.ex[i];
+        let step = matches!(ITEMS[k].active, Some(Use::Blink) | Some(Use::RiftDash));
         e.item_cd[slot] <= 0.
             && e.stun <= 0.
+            && e.hex <= 0.
             && e.knock_t <= 0.
             && e.aloft <= 0.
-            && !(ITEMS[k].active == Some(Use::Blink) && e.root > 0. && e.rage <= 0.)
+            && !(step && e.root > 0. && e.rage <= 0.)
     }
 
     /// Hero `i` uses active `slot` (`ACTIVE_ITEMS` order) aimed at `p`. Items go
@@ -1292,6 +1294,139 @@ impl Game {
                 self.inner.ex[i].tea = TEA.1;
                 self.fx(pos, pos, 40., team, 0.6, 11);
             }
+            // a burst of move and attack speed
+            Use::Sprint => {
+                let (t, ms, attack) = SPRINT;
+                self.haste(i, t, ms, attack);
+                let ahead = pos + self.units[i].facing * 160.;
+                self.fx(pos, ahead, 40., team, 0.5, 21);
+            }
+            // mana for every allied hero near
+            Use::Replenish => {
+                let (r, base, per) = REPLENISH;
+                for j in 0..10 {
+                    let q = self.units[j].pos;
+                    if self.units[j].team == team && self.alive(j) && q.distance(pos) <= r {
+                        let u = &mut self.units[j];
+                        u.mana = (u.mana + base + per * lvl).min(u.max_mana);
+                        self.fx(q, q, 40., team, 0.6, 5);
+                    }
+                }
+                self.fx(pos, pos, r, team, 0.7, 11);
+            }
+            // shed slows and take a shield
+            Use::Brace => {
+                let (base, per, t) = BRACE;
+                let e = &mut self.inner.ex[i];
+                e.slow = 0.;
+                e.slow_pct = 0.;
+                e.shield = e.shield.max(base + per * lvl);
+                e.shield_t = e.shield_t.max(t);
+                self.fx(pos, pos, 70., team, 0.6, 18);
+            }
+            // a long step that slows the enemies where it lands
+            Use::RiftDash => {
+                let (reach, r, pct, t) = RIFT_DASH;
+                let to = landing(pos, p, reach);
+                self.interrupt(i);
+                self.cancel_cast(i);
+                self.break_channel(i);
+                self.relocate(i, to, true);
+                let hit: Vec<usize> = self
+                    .aoe_targets(team, to, r)
+                    .into_iter()
+                    .filter(|&j| !is_struct(self.units[j].kind))
+                    .collect();
+                for j in hit {
+                    self.slow(j, t, pct);
+                    self.assist_tag(i, j);
+                }
+                self.fx(pos, pos, 40., team, 0.4, 14);
+                self.fx(to, to, r, team, 0.5, 24);
+            }
+            // move and attack speed for every allied hero near
+            Use::Rally => {
+                let (r, t, ms, attack) = RALLY;
+                for j in 0..10 {
+                    let q = self.units[j].pos;
+                    if self.units[j].team == team && self.alive(j) && q.distance(pos) <= r {
+                        self.haste(j, t, ms, attack);
+                        self.fx(q, q, 40., team, 0.6, 5);
+                    }
+                }
+                self.fx(pos, pos, r, team, 0.7, 11);
+            }
+            // the enemy hero nearest the point can't attack or cast, and crawls
+            Use::Hex => {
+                let (r, t, pct) = HEX;
+                let target = (0..10)
+                    .filter(|&j| {
+                        self.units[j].team != team
+                            && self.alive(j)
+                            && !self.hidden(j, team)
+                            && self.units[j].pos.distance(pos) <= r
+                            && self.inner.ex[j].aloft <= 0.
+                    })
+                    .min_by(|&a, &b| {
+                        self.units[a].pos.distance(p).total_cmp(&self.units[b].pos.distance(p))
+                    });
+                let Some(j) = target else {
+                    return false;
+                };
+                self.silence(j, t);
+                self.slow(j, t, pct);
+                self.interrupt(j);
+                self.cancel_cast(j);
+                let e = &mut self.inner.ex[j];
+                e.hex = e.hex.max(t);
+                self.assist_tag(i, j);
+                let q = self.units[j].pos;
+                self.fx(pos, q, 0., team, 0.3, 19);
+                self.fx(q, q, 50., team, t, 9);
+            }
+            // attack speed and lifesteal, at a price in damage taken
+            Use::Frenzy => {
+                self.inner.ex[i].ravage = FRENZY.0;
+                self.fx(pos, pos, 60., team, 0.5, 15);
+            }
+            // a magic burst on the enemy nearest the point, half of it splashing
+            Use::ArcBurst => {
+                let (r, base, per, share, splash, part) = ARC_BURST;
+                let target = (0..self.units.len())
+                    .filter(|&j| {
+                        let k = self.units[j].kind;
+                        self.targetable(j, team)
+                            && !self.hidden(j, team)
+                            && !is_struct(k)
+                            && k != Kind::Ward
+                            && k != Kind::Courier
+                            && self.units[j].pos.distance(pos) <= r
+                    })
+                    .min_by(|&a, &b| {
+                        self.units[a].pos.distance(p).total_cmp(&self.units[b].pos.distance(p))
+                    });
+                let Some(j) = target else {
+                    return false;
+                };
+                let d = base + per * lvl + share * self.ap(i);
+                let q = self.units[j].pos;
+                let near: Vec<usize> = self
+                    .aoe_targets(team, q, splash)
+                    .into_iter()
+                    .filter(|&n| n != j && !is_struct(self.units[n].kind))
+                    .collect();
+                self.damage(i, j, d, true);
+                for n in near {
+                    self.damage(i, n, d * part, true);
+                }
+                self.fx(pos, q, 0., team, 0.3, 19);
+                self.fx(q, q, splash, team, 0.5, 10);
+            }
+            // basic attacks that land on you hurt their attacker
+            Use::BriarWard => {
+                self.inner.ex[i].briar = BRIAR.0;
+                self.fx(pos, pos, 60., team, BRIAR.0, 8);
+            }
             // reveal and slow invisible enemies near
             Use::Powder => {
                 let (r, t, pct) = POWDER;
@@ -1319,14 +1454,26 @@ impl Game {
     }
 
     /// Item effects that run over time on hero `i`: flask and tea, the Blood Moon
-    /// drain, and the item timers.
+    /// drain, a Highcrest Banner's aura, and the item timers.
     fn tick_item_effects(&mut self, i: usize, dt: f32) {
+        let team = self.units[i].team;
+        let pos = self.units[i].pos;
+        let banner = (0..10).any(|j| {
+            self.units[j].team == team
+                && self.alive(j)
+                && self.units[j].items[HIGHCREST_BANNER] > 0
+                && self.units[j].pos.distance(pos) <= BANNER_AURA.0
+        });
         let e = &mut self.inner.ex[i];
         let tick = |v: &mut f32| *v = (*v - dt).max(0.);
         tick(&mut e.block_t);
         tick(&mut e.mirror);
         tick(&mut e.dusted);
         tick(&mut e.bash_cd);
+        tick(&mut e.hex);
+        tick(&mut e.ravage);
+        tick(&mut e.briar);
+        e.banner = banner;
         let flask = e.flask > 0.;
         let tea = e.tea > 0.;
         tick(&mut e.flask);
@@ -1344,6 +1491,9 @@ impl Game {
         }
         if blood {
             u.hp = (u.hp - BLOOD_MOON.2 * dt).max(1.0f32.min(u.hp));
+        }
+        if banner {
+            u.hp = (u.hp + BANNER_AURA.2 * dt).min(u.max_hp);
         }
     }
 

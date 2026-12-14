@@ -327,5 +327,147 @@ impl Game {
                 self.use_item_by(i, tea, pos);
             }
         }
+        self.ai_final_items(i);
+    }
+
+    /// The finals' actives: Sprint to run or to chase, Replenish when the team
+    /// is dry, Brace under fire or slowed, Rift Dash out of trouble or onto a
+    /// weak enemy hero, Rally and Arc Burst in a fight, Hex like the Scepter's
+    /// silence, Frenzy while trading blows with a hero, and Briar Ward when
+    /// enemy heroes are hitting us.
+    fn ai_final_items(&mut self, i: usize) {
+        let team = self.units[i].team;
+        let pos = self.units[i].pos;
+        let id = self.units[i].id;
+        let hpf = self.units[i].hp / self.units[i].max_hp.max(1.);
+        let mpf = self.units[i].mana / self.units[i].max_mana.max(1.);
+        let foes = self.heroes_near(team, pos, 900.);
+        let slot = |k: usize| active_slot(k).unwrap_or(usize::MAX);
+        // the enemy heroes we can see within `r`, weakest first
+        let enemies = |g: &Game, r: f32| {
+            let mut v: Vec<usize> = (0..10)
+                .filter(|&j| {
+                    g.units[j].team != team
+                        && g.alive(j)
+                        && !g.hidden(j, team)
+                        && g.units[j].pos.distance(pos) <= r
+                })
+                .collect();
+            v.sort_by(|&a, &b| g.units[a].hp.total_cmp(&g.units[b].hp));
+            v
+        };
+        let weak = |g: &Game, j: usize| g.units[j].hp < 0.35 * g.units[j].max_hp;
+        // Wellspring Sabatons: two heroes short of mana, or ourselves nearly dry
+        let well = slot(WELLSPRING_SABATONS);
+        if self.item_ready(i, well) {
+            let (r, base, _) = REPLENISH;
+            let dry = (0..10)
+                .filter(|&j| {
+                    let u = &self.units[j];
+                    u.team == team && self.alive(j) && u.pos.distance(pos) <= r && u.max_mana - u.mana >= base
+                })
+                .count();
+            if dry >= 2 || (mpf < 0.25 && foes > 0) {
+                self.use_item_by(i, well, pos);
+            }
+        }
+        if foes == 0 {
+            return;
+        }
+        // Rampart Greaves: hurt, or slowed hard, with enemy heroes near
+        let brace = slot(RAMPART_GREAVES);
+        if self.item_ready(i, brace) {
+            let e = &self.inner.ex[i];
+            if hpf < 0.6 || (e.slow > 0. && e.slow_pct >= 0.25) {
+                self.use_item_by(i, brace, pos);
+            }
+        }
+        // Rushgale Striders: run when hurt, chase a weak enemy hero when healthy
+        let sprint = slot(RUSHGALE_STRIDERS);
+        if self.item_ready(i, sprint) {
+            let chase = hpf > 0.5 && enemies(self, 900.).first().is_some_and(|&j| weak(self, j));
+            if hpf < 0.35 || chase {
+                self.use_item_by(i, sprint, pos);
+            }
+        }
+        // Skyrift Shard: out of reach of the enemy when low, onto a weak enemy
+        // hero when healthy (never under an enemy tower)
+        let rift = slot(SKYRIFT_SHARD);
+        if self.item_ready(i, rift) {
+            let (reach, ..) = RIFT_DASH;
+            if hpf < 0.3 && self.heroes_near(team, pos, 700.) > 0 {
+                let home = fountain(team);
+                let aim = pos + (home - pos).normalize_or_zero() * reach;
+                if self.under_enemy_tower(team, landing(pos, aim, reach)).is_none() {
+                    self.use_item_by(i, rift, aim);
+                }
+            } else if hpf > 0.5 {
+                let target = enemies(self, reach + 100.).into_iter().find(|&j| {
+                    let d = self.units[j].pos.distance(pos);
+                    weak(self, j) && d > self.units[i].range + 150.
+                });
+                if let Some(j) = target {
+                    let at = self.units[j].pos;
+                    if self.under_enemy_tower(team, at).is_none() && self.allies_near(team, at, 1000.) + 1 >= self.heroes_near(team, at, 1000.) {
+                        self.use_item_by(i, rift, at);
+                    }
+                }
+            }
+        }
+        // Highcrest Banner: a teamfight, or a hurt retreat with company
+        let rally = slot(HIGHCREST_BANNER);
+        if self.item_ready(i, rally) {
+            let (r, ..) = RALLY;
+            let fight = self.allies_near(team, pos, r) >= 2 && foes >= 2;
+            if fight || (hpf < 0.3 && self.allies_near(team, pos, r) >= 2) {
+                self.use_item_by(i, rally, pos);
+            }
+        }
+        // Wyrdwood Staff: the nearest enemy hero not already shut down
+        let hex = slot(WYRDWOOD_STAFF);
+        if self.item_ready(i, hex) {
+            let target = enemies(self, HEX.0 - 50.)
+                .into_iter()
+                .filter(|&j| {
+                    let e = &self.inner.ex[j];
+                    e.silence <= 0. && e.stun <= 0. && e.hex <= 0.
+                })
+                .min_by(|&a, &b| self.units[a].pos.distance(pos).total_cmp(&self.units[b].pos.distance(pos)));
+            if let Some(j) = target {
+                let at = self.units[j].pos;
+                if self.allies_near(team, at, 900.) >= 2 || hpf < 0.5 {
+                    self.use_item_by(i, hex, at);
+                }
+            }
+        }
+        // Ravenous Sickle: trading blows with an enemy hero while healthy enough
+        let frenzy = slot(RAVENOUS_SICKLE);
+        if self.item_ready(i, frenzy) && hpf > 0.4 && self.time - self.inner.ex[i].hero_aggro < 1. {
+            self.use_item_by(i, frenzy, pos);
+        }
+        // Arcflare Wand: a kill in reach, or a fight on
+        let arc = slot(ARCFLARE_WAND);
+        if self.item_ready(i, arc) {
+            let (r, base, per, share, ..) = ARC_BURST;
+            let burst = base + per * self.units[i].level as f32 + share * self.ap(i);
+            let in_reach = enemies(self, r - 50.);
+            let kill = in_reach.iter().copied().find(|&j| self.units[j].hp <= burst * 0.9);
+            let fight = (self.allies_near(team, pos, 900.) >= 2 && in_reach.len() >= 2).then(|| in_reach[0]);
+            if let Some(j) = kill.or(fight) {
+                let at = self.units[j].pos;
+                self.use_item_by(i, arc, at);
+            }
+        }
+        // Briarhide Cuirass: an enemy hero is hitting us
+        let briar = slot(BRIARHIDE_CUIRASS);
+        if self.item_ready(i, briar) {
+            let hit_by = enemies(self, 700.)
+                .into_iter()
+                .filter(|&j| self.inner.ex[j].target.is_some_and(|t| t == (i, id)))
+                .count();
+            if hit_by >= 1 && hpf < 0.9 {
+                self.use_item_by(i, briar, pos);
+            }
+        }
     }
 }
