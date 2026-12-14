@@ -176,6 +176,21 @@ fn ramp_mask(p: Vec2, pad: f32) -> f32 {
         .fold(0., f32::max)
 }
 
+/// 0..1: on a ramp or the level apron past each of its ends (1 for 40 sim units, fading
+/// over the next 80; the sides fade over 40). The rolling bumps of open ground stay off
+/// it, so a ramp's foot and top lie level with their tiers and the climb between them is
+/// steady: a jungle ramp's foot is in open ground, where the bumps are at their fullest.
+fn ramp_apron(p: Vec2) -> f32 {
+    tiers::ramps()
+        .iter()
+        .map(|r| {
+            let (t, w) = r.local(p);
+            smoothstep(r.half_len + 120., r.half_len + 40., t.abs())
+                * smoothstep(r.half_w + 40., r.half_w, w.abs())
+        })
+        .fold(0., f32::max)
+}
+
 /// 0..1: inside one of the river's round basins (`tiers::basins`: Tharvok's pit, the
 /// Gloamwell's pools), fading over `pad` sim units out past its edge (`wobble` shifts it).
 fn basin_mask(p: Vec2, pad: f32, wobble: f32) -> f32 {
@@ -267,7 +282,7 @@ fn height(p: Vec2) -> f32 {
     // Tharvok's pit and the Gloamwell's pools keep flat floors (the river's channel cuts
     // through them as elsewhere)
     let basin = basin_mask(p, 60., 0.);
-    let crisp = (1. - smoothstep(0.0, 0.6, tiers::face_weight(p))) * (1. - ramp_mask(p, 40.)) * (1. - basin);
+    let crisp = (1. - smoothstep(0.0, 0.6, tiers::face_weight(p))) * (1. - ramp_apron(p)) * (1. - basin);
     h += bumps * (0.2 + 0.8 * open) * (1. - 0.9 * lane_w) * crisp;
     h -= lane_w * 0.04;
     // the river bed (the low tier, BED deep): sand bars rise where the drawn channel is
