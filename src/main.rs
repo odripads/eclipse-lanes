@@ -938,6 +938,8 @@ async fn loading_card(ui: &Ui, screen: &Camera2D) {
 #[test]
 fn tab_in_the_shop_only_sets_goals_and_its_scoreboard_blocks_the_minimap() {
     let mut s = Match::with_seed(0, false, 7);
+    // auto-buy would spend on the goal set below; this test is about what the clicks do
+    s.g.set_auto_buy(false);
     s.shop = true; // B is open. Both buying and selling the boots must be possible.
     let boots = sim::SWIFT_BOOTS;
     let at = hud::row(boots).center();

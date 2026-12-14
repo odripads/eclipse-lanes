@@ -683,6 +683,8 @@ func _controls() -> void:
 			landed.distance_to(dest), landed.distance_to(tp_at), float(info["cd"]), land_ok, refused])
 	# Tab + click in the open shop: the quick-buy goal, no scoreboard, nothing bought
 	var vp := Vector2(1920, 1080)
+	# auto-buy would spend on the new goal at once; this check is about what Tab + click does
+	b.bridge.set_auto_buy(false)
 	b.toggle_shop()
 	var up := 9
 	hud._shop_tab = Hud.item_tab(up)
