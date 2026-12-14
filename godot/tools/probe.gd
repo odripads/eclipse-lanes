@@ -191,11 +191,12 @@ func _casts() -> void:
 
 # ------------------------------------------------------------------ 2: shop clicks
 
-func _click(hud: Hud, at: Vector2, button := MOUSE_BUTTON_LEFT, double := false) -> void:
+func _click(hud: Hud, at: Vector2, button := MOUSE_BUTTON_LEFT, double := false, shift := false) -> void:
 	var e := InputEventMouseButton.new()
 	e.button_index = button
 	e.pressed = true
 	e.double_click = double
+	e.shift_pressed = shift
 	e.position = at
 	e.global_position = at
 	hud._input(e)
@@ -205,6 +206,8 @@ func _shop() -> void:
 	b.set_process(false)
 	b.set_process_unhandled_input(false)
 	b.bridge.new_match(8, false, 7)
+	_check("shop", bool(b.bridge.hero_state(0).get("auto_buy", false)), "quick-buy automation defaults on")
+	b.bridge.set_auto_buy(false)
 	b.bridge.fast_forward(30 * 400)
 	# from here on the idle player's match must not end before the last buy: no more
 	# waves, bots stand still (gold still trickles in)
@@ -313,8 +316,8 @@ func _shop() -> void:
 	_check("shop", into.size() >= 3 and hud._shop_pick == into[0] and gold.call() == g2,
 		"Bastion Plate builds into %s; a click on the first picks %s without buying" % [
 			into.map(func(u): return b.shop_items[u][0]), b.shop_items[hud._shop_pick][0]])
-	# quick-buy: the Greaves' Quick-buy button makes it the goal; the satchel's slot buys
-	# its next part, and with the last part in, the recipe is paid and the Greaves form
+	# quick-buy: the Greaves' Quick-buy button makes it the goal; right-clicking the
+	# satchel's slot buys its next part, pays the last recipe and forms the Greaves
 	hud.pick_item(up)
 	relay.call()
 	_click(hud, (hud.rects["shop_goal"] as Rect2).get_center())
@@ -330,11 +333,15 @@ func _shop() -> void:
 	var home := SimBridge.fountain(0)
 	b.bridge.test_place(0, home.x, home.y)
 	relay.call()
-	_click(hud, (hud.rects["quick_buy"] as Rect2).get_center())
+	_click(hud, (hud.rects["quick_buy"] as Rect2).get_center(), MOUSE_BUTTON_RIGHT)
 	_check("shop", count.call(up) == 1 and count.call(3) == 0 and count.call(1) == 0 and g3 - gold.call() == price,
-		"a click on the quick-buy slot buys the Bastion Plate, pays the recipe and forms the Greaves: held %d, boots %d, plate %d, gold %d -> %d (price %d)" % [
+		"a right-click on the quick-buy slot buys the Bastion Plate, pays the recipe and forms the Greaves: held %d, boots %d, plate %d, gold %d -> %d (price %d)" % [
 			count.call(up), count.call(3), count.call(1), g3, gold.call(), price])
 	b.sell(up)
+	assert(b.bridge.set_goal(up))
+	relay.call()
+	_click(hud, (hud.rects["quick_buy"] as Rect2).get_center(), MOUSE_BUTTON_RIGHT, false, true)
+	_check("shop", int(st.call()["goal"]) == -1, "Shift + right-click clears the quick-buy goal without buying")
 	# away from every shop a purchase waits in the stash, and the courier brings it
 	var f := SimBridge.fountain(0)
 	var away := f + (Vector2(2400, 2400) - f).normalized() * (SimBridge.shop_radius() + 500.0)
@@ -775,6 +782,8 @@ func _controls() -> void:
 			landed.distance_to(dest), landed.distance_to(tp_at), float(info["cd"]), land_ok, refused])
 	# Tab + click in the open shop: the quick-buy goal, no scoreboard, nothing bought
 	var vp := Vector2(1920, 1080)
+	# auto-buy would spend on the new goal at once; this check is about what Tab + click does
+	b.bridge.set_auto_buy(false)
 	b.toggle_shop()
 	var up := 9
 	hud._shop_tab = Hud.item_tab(up)
@@ -947,6 +956,10 @@ func _select() -> void:
 # ------------------------------------------------------------------ 5: camera framing
 
 func _camera() -> void:
+	var edge_default := CameraRig.new()
+	_check("camera", CameraRig.EDGE_PAN_DEFAULT and edge_default.edge_pan and CameraRig.PAN_SPEED >= 1200.0,
+		"edge pan defaults on at %.0f sim units/s, with no startup delay" % CameraRig.PAN_SPEED)
+	edge_default.free()
 	var chest := Vector3(0, 1, 0)
 	var eye := Vector3(0, 26, 18)
 	_check("camera", UnitView.tower_occludes(Vector3(0, 0, 2), 7, chest, eye)

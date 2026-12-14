@@ -60,6 +60,7 @@ var tab_held := false
 var attack_armed := false
 var input_enabled := true
 var stats := {}
+var _auto_toasts: Array[String] = []
 var spells: Array = []
 ## SimBridge.ability(hero, slot) for Q W E R: aim kind, ranges, tooltip numbers.
 var abilities: Array = []
@@ -387,6 +388,7 @@ func _frame(dt: float) -> void:
 	jungle_marks.update(dt if animating else 0.0, jungle["drops"])
 	_update_tp_marks()
 	var tc := Perf.start()
+	_drain_auto_purchases()
 	_handle_cues(bridge.take_cues())
 	_handle_spawned(bridge.take_spawned())
 	Perf.add_since("cues", tc)
@@ -1023,7 +1025,7 @@ func learn(slot: int) -> void:
 		hud.toast("Rank %d needs level %d" % [rank + 1, SimBridge.rank_level(slot, rank)])
 
 ## Buy shop item `slot`: a completed item buys whatever parts and recipes are missing.
-## A refusal says why: sold only at the hidden shops, one owned already, no room, gold.
+## A refusal says why: one owned already, no room, unavailable stock or gold.
 func buy(slot: int) -> void:
 	var reach := int(stats.get("reach", 0))
 	# the purchase as the sim plans it, from what is held before it
@@ -1104,7 +1106,7 @@ func toggle_goal(slot: int) -> void:
 	stats = bridge.hero_state(0)
 	if audio:
 		audio.ui("ui_click")
-	hud.toast("Quick-buy: %s    •    N buys the next part" % shop_items[goal][0] if goal >= 0 else "Quick-buy cleared")
+	hud.toast("Quick-buy: %s    •    Auto-buy %s" % [shop_items[goal][0], "on" if bool(stats.get("auto_buy", true)) else "off"] if goal >= 0 else "Quick-buy cleared")
 
 ## Tab + left click on shop item `slot` (hud.gd): make it the quick-buy goal, or stop
 ## it being the goal, as the shop's Quick-buy button does (only an upgrade has parts).
@@ -1116,7 +1118,25 @@ func clear_goal() -> void:
 	if int(stats.get("goal", -1)) >= 0:
 		toggle_goal(int(stats["goal"]))
 
-## N: buy the quick-buy goal's next part (T is the Lodestar Scroll, G the graphics quality).
+func toggle_auto_buy() -> void:
+	var enabled := not bool(stats.get("auto_buy", true))
+	bridge.set_auto_buy(enabled)
+	_sim_dirty = true
+	stats = bridge.hero_state(0)
+	hud.toast("Auto-buy %s" % ("on" if enabled else "off"))
+	if audio:
+		audio.ui("ui_click")
+
+func _drain_auto_purchases() -> void:
+	for k in bridge.take_auto_purchases():
+		if k >= 0 and k < shop_items.size():
+			_auto_toasts.append("Auto-buy: %s" % shop_items[k][0])
+	if hud != null and not _auto_toasts.is_empty() and hud._toast_t <= 0.0:
+		hud.toast(_auto_toasts.pop_front())
+		if audio:
+			audio.ui("buy")
+
+## N or right-click: buy the quick-buy goal's next part (T is the Lodestar Scroll, G the graphics quality).
 func quick_buy() -> void:
 	var next := int(stats.get("quick_next", -1))
 	if next < 0:

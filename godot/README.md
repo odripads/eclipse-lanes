@@ -27,7 +27,8 @@ after a sim change, or after new forge models land.
 | Q W E R | hold to aim, release (or left click) to cast; right click cancels. Out of range, the hero walks into range first |
 | Ctrl + Q W E R | learn the ability |
 | B | shop: Basics, Upgrades and Consumables tabs; left click picks an item and shows its recipe tree, right-click or double-click buys it |
-| Goal button in the shop (or Tab + left click on an upgrade), then N (or the quick-buy slot) | set a quick-buy goal, then buy its next part; right-click the slot clears the goal |
+| Goal button in the shop (or Tab + left click on an upgrade) | set a quick-buy goal; auto-buy is ON by default and buys each affordable component, with a toast per purchase |
+| N, left/right click the quick-buy slot | buy the goal's next part; Shift + right-click clears the goal; AUTO on the slot toggles automatic purchases |
 | 1-6 | use the item in that slot, aimed at the cursor (a Watchlight's key shows its planting range ring and a left click plants it; a Lodestar Scroll's aims a teleport, like T) |
 | Right click an inventory item, twice, at a shop | sell (stash items: right-click them at the base) |
 | C / Shift+C (or the satchel's buttons) | your own courier: bring your stash out / call it home |
@@ -150,7 +151,8 @@ godot --headless --path godot -s tools/probe.gd                   # regression p
 
 `tools/probe.gd` is a headless regression probe for player-facing bugs a critic found:
 player casts reach `take_spawned()` at once, only shop rows buy (right-click or
-double-click), hidden enemies can't be picked or seen on the minimap, a unit-target aim
+double-click), right-clicking quick-buy purchases (Shift + right-click clears), edge pan
+defaults on, hidden enemies can't be picked or seen on the minimap, a unit-target aim
 takes the unit under the cursor, and the default camera shows 650 units all round the
 hero clear of the HUD at 16:9 and 16:10. Round 3 added: spell previews land where the
 cast does (in range, out of range, cancelled; every point, dash and unit-target spell),

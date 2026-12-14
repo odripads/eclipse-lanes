@@ -1260,6 +1260,22 @@ impl SimBridge {
     fn quick_buy(&mut self) -> bool {
         self.game_mut().quick_buy()
     }
+    /// Toggle automatic purchases of the player's quick-buy goal (default on).
+    #[func]
+    fn set_auto_buy(&mut self, enabled: bool) {
+        self.game_mut().set_auto_buy(enabled);
+    }
+    /// Auto-purchased shop indices since the previous read, for HUD toasts.
+    #[func]
+    fn take_auto_purchases(&mut self) -> PackedInt32Array {
+        PackedInt32Array::from(
+            self.game_mut()
+                .take_auto_purchases()
+                .into_iter()
+                .map(|k| k as i32)
+                .collect::<Vec<_>>(),
+        )
+    }
     /// C: send the player's own courier out with the stash.
     #[func]
     fn courier_deliver(&mut self) -> bool {
@@ -1444,6 +1460,7 @@ impl SimBridge {
         d.set("recipes", &PackedInt32Array::from(p.recipes.iter().map(|&n| n as i32).collect::<Vec<_>>()));
         // quick-buy: the goal, its next part and that part's price now (-1 none)
         d.set("goal", p.goal.map_or(-1, |k| k as i64));
+        d.set("auto_buy", p.auto_buy);
         let next = g.quick_buy_next(i);
         d.set("quick_next", next.map_or(-1, |k| k as i64));
         d.set("quick_price", next.and_then(|k| g.price_now(i, k)).map_or(-1, |c| c as i64));
@@ -1712,7 +1729,7 @@ impl SimBridge {
             let recipe = if it.category == Category::Upgrade { it.cost as i64 } else { 0 };
             let active = items::active_slot(k).map_or(-1, |s| s as i64);
             a.push(
-                &varray![*n, *d, *c as i64, cat, &parts.to_variant(), recipe, it.sold as i64, active, it.boots, items::stacks(k)]
+                &varray![*n, *d, *c as i64, cat, &parts.to_variant(), recipe, items::shop_stock(k) as i64, active, it.boots, items::stacks(k)]
                     .to_variant(),
             );
         }
