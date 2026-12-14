@@ -5,7 +5,7 @@ Every item, recipe and shop in the game is original. The data lives in one table
 courier and what items do are in `src/economy.rs`, and the bots' shopping is in
 `src/bot_items.rs`. The tables below are generated from `ITEMS`.
 
-There are 40 items:
+There are 41 items:
 
 - **16 basic components.** Thirteen are sold at the base shops, eight of those
   at the side shops too. Three rare parts (Penumbra Silk, Sunforged Core,
@@ -13,11 +13,12 @@ There are 40 items:
 - **20 completed items.** Each is made from two or three parts plus a
   recipe. Two of them are built from another completed item: Bloodmoon Fang
   from Gloamfang Saber, Starwell Orb from Duskglass Diadem.
-- **4 consumables.** They stack in one slot. One is the **Watchlight**, a
-  ward from the team's limited stock: you plant it with **T** rather than use
-  it from its slot (its slot key starts the same aim).
+- **5 consumables.** They stack in one slot. One is the **Watchlight**, a
+  ward from the team's limited stock: its slot key starts an aim and a click
+  plants it. Another is the **Lodestar Scroll**, a teleport (see below): **T**
+  or its slot key aims it.
 
-Twelve items have an active you use with keys 1 to 6. Four have a unique
+Thirteen items have an active you use with keys 1 to 6. Four have a unique
 passive: critical strike, bash, cleave and true strike. If you hold more than
 one copy, only the strongest counts. Lifesteal adds up across items. Evasion
 from several items stacks multiplicatively: a Wraithsilk Cloak and a Penumbra
@@ -73,21 +74,52 @@ inventory or in the stash. The goal then clears.
 
 ## The courier
 
-Each team has one courier. It moves at 380, has 300 health, and waits beside
-its fountain.
+Every hero has a courier of its own, bots included: ten in all. Each moves at
+380, has 300 health, and waits at its own spot in a row beside its fountain
+(`courier_home`), and only ever carries its hero's stash.
 
-- **C** sends it out with your stash. It takes one hero's order at a time,
-  first come first served, and carries up to six slots. It hands over what
-  fits in your inventory, then walks home.
-- **Shift+C** calls it home. Whatever it still carries goes back into your
+- **C** sends yours out with your stash. It loads at its spot, carries up to
+  six slots, hands over what fits in your inventory, then walks home.
+- **Shift+C** calls yours home. Whatever it still carries goes back into your
   stash.
-- **If it is killed**, its load goes back to its owner's stash, and the enemy
+- **If it is killed**, its load goes back to its hero's stash, and the enemy
   hero who killed it (or whose summon did) earns 100 gold. It comes back after
-  90 s. Orders made while it is dead wait until it returns.
+  90 s. An order made while it is dead waits until it returns.
+
+Couriers walk round towers and other buildings rather than through them. The
+minimap shows only your own team's couriers: yours always (in gold), an
+ally's once it leaves its spot.
 
 Bots work through their hero's suggested build (the table at the end) one
 quick-buy goal at a time. They buy parts wherever they are, walk to a hidden
-shop for a rare part, and send the courier for whatever waits in their stash.
+shop for a rare part, and send their own courier for whatever waits in their
+stash.
+
+## The Lodestar Scroll
+
+A teleport. Every hero starts with one and is given one more each time it
+dies; more cost 100 at the base and side shops. They stack in one slot and
+can't be sold (the free ones would mint gold).
+
+- **T** (or the scroll's slot key) aims it; a **left click** in the world or on
+  the minimap picks the allied tower nearest the click, or the fountain area if
+  that is nearer. A right click or Esc cancels.
+- The hero stands channelling for **3 s**, then appears beside that tower,
+  toward the click and never inside it (within 350 of it), or near the
+  fountain. A landing under 700 away is refused.
+- A stun, a silence or any order (a move, a stop, a cast) breaks the channel,
+  as does the tower falling. A broken channel keeps the scroll and starts no
+  cooldown; only a finished teleport uses a scroll and starts the **70 s**
+  cooldown. A silenced hero can't start one.
+- A marker shows at the landing for the whole channel: always to the hero's own
+  team, and to enemies who have vision there.
+- Bots read one only to save a long walk (the spot 2800 or more away, at least
+  1500 of it saved) and never in the first minute: from the fountain back to
+  their lane, push or farm spot, healthy and with no enemy hero seen near the
+  landing; or to an allied tower they were sent to defend when two enemy heroes
+  press it (or one while it is hurt). They never teleport to the fountain, and
+  when they have none left they buy one at the base once their first completed
+  item is in.
 
 ## Actives and passives
 
@@ -121,7 +153,9 @@ stays silent:
 | `miss` | an attack misses | silent |
 | `bounty` | a bounty of 100 gold or more | `coins` |
 
-The other actives use existing clips (see the table below).
+The other actives use existing clips (see the table below). The Lodestar
+Scroll does too: `magic_cast` when the channel starts, `blink` when the hero
+lands.
 
 ## Controls
 
@@ -132,8 +166,9 @@ The other actives use existing clips (see the table below).
 | Right click or double click an item | buy it (a recipe item buys its missing parts) | right click a completed item: make it the quick-buy goal |
 | Goal button in the details pane | make the picked item the quick-buy goal | |
 | N, or the quick-buy slot | buy the goal's next part (right click the slot to clear the goal) | buy the goal's next part |
-| T | hold to aim a Watchlight, release (or left click) to plant it | the same |
-| 1 to 6 | use the item in that slot, aimed at the cursor | the same |
+| Tab + left click an item (shop open) | make it the quick-buy goal, as the Goal button does; no scoreboard while the shop is open, and a click with Tab down never buys | make a completed item the quick-buy goal; a click with Tab down never buys or sells |
+| T | aim a Lodestar Scroll; left click a friendly tower (or the fountain) in the world or on the minimap to teleport there; right click cancels | the same |
+| 1 to 6 | use the item in that slot, aimed at the cursor (a Watchlight's key aims it, a click plants it; a Lodestar Scroll's aims a teleport, like T) | the same |
 | Right click an inventory item at a shop | sell it (click twice to confirm) | sell it |
 | Right click a stash slot | sell it (at the base shop) | |
 | C / Shift+C, or the satchel's buttons | send the courier with your stash / call it home | the same |
@@ -259,7 +294,8 @@ average.
 | Dawnmilk Flask | 90 | base, side shops | Use: restore 250 health over 8 s; enemy hero or tower damage ends it. Stacks in one slot |
 | Duskberry Tea | 60 | base, side shops | Use: restore 120 mana over 20 s; enemy hero or tower damage ends it. Stacks in one slot |
 | Sunflare Powder | 80 | base, side shops | Use: invisible enemies within 1000 are revealed and slowed 20% for 12 s. Stacks in one slot |
-| Watchlight | 75 | base | Plant within 500 (T): a hidden eye that sees 1600 around, high ground included, for 6 min; enemies see it only up close, and two hero hits break it. From the team's stock (2 at the start, one more every 90 s, 4 at most); you own two at most (inventory, stash and courier together), stacked in one slot |
+| Watchlight | 75 | base | Plant within 500 (its slot key, then click): a hidden eye that sees 1600 around, high ground included, for 6 min; enemies see it only up close, and two hero hits break it. From the team's stock (2 at the start, one more every 90 s, 4 at most); you own two at most (inventory, stash and courier together), stacked in one slot |
+| Lodestar Scroll | 100 | base, side shops | Use (T or its slot key, then click): channel 3 s, then appear beside the allied tower nearest the click, or at the fountain. Stun, silence or any order breaks it; only a finished teleport uses the scroll. You start with one and get one each death. Stacks in one slot; can't be sold |
 
 ### Recipe trees
 
@@ -397,4 +433,5 @@ average.
 
 Whoever carries a team's wards (its last hero by farm priority) also keeps a
 Watchlight or two once its first part is in, leaving the stock's last ones to
-the rest of the team.
+the rest of the team. Every bot also rebuys a Lodestar Scroll at the base when
+it has none, once its first completed item is in.

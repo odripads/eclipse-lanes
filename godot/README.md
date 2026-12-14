@@ -27,15 +27,15 @@ after a sim change, or after new forge models land.
 | Q W E R | hold to aim, release (or left click) to cast; right click cancels. Out of range, the hero walks into range first |
 | Ctrl + Q W E R | learn the ability |
 | B | shop: Basics, Upgrades and Consumables tabs; left click picks an item and shows its recipe tree, right-click or double-click buys it |
-| Goal button in the shop, then N (or the quick-buy slot) | set a quick-buy goal, then buy its next part; right-click the slot clears the goal |
-| 1-6 | use the item in that slot, aimed at the cursor (a Watchlight's slot starts aiming it, like T) |
+| Goal button in the shop (or Tab + left click on an upgrade), then N (or the quick-buy slot) | set a quick-buy goal, then buy its next part; right-click the slot clears the goal |
+| 1-6 | use the item in that slot, aimed at the cursor (a Watchlight's key shows its planting range ring and a left click plants it; a Lodestar Scroll's aims a teleport, like T) |
 | Right click an inventory item, twice, at a shop | sell (stash items: right-click them at the base) |
-| C / Shift+C (or the satchel's buttons) | courier: bring the stash out / call it home |
-| T | hold to aim a Watchlight (planting range ring), release (or left click) to plant; right click cancels |
+| C / Shift+C (or the satchel's buttons) | your own courier: bring your stash out / call it home |
+| T | aim a Lodestar Scroll: left click a friendly tower or the fountain (world or minimap) to teleport there after a 3 s channel; right click cancels. Stun, silence or any order breaks it |
 | Y (or click the banner) while dead | buy back |
-| Tab (hold) | scoreboard |
+| Tab (hold) | scoreboard; with the shop open, no scoreboard: Tab + left click an upgrade sets the quick-buy goal |
 | Alt (hold) | attack range |
-| Space | centre on the hero and follow |
+| F1 | tap: centre on the hero; hold: follow it until released (the Follow button resumes smooth follow) |
 | Arrows, screen edge, middle drag (or Shift + left drag) | pan |
 | Wheel | zoom at the cursor |
 | Minimap | left click jumps, right click orders |
