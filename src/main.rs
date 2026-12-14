@@ -4,7 +4,6 @@ use eclipse_lanes::{
     sim::{SHOP, SPELLS},
 };
 use macroquad::prelude::*;
-mod terrain;
 mod art;
 mod fx;
 mod hud;
@@ -12,6 +11,7 @@ mod keyart;
 mod smoke;
 mod sound;
 mod sprites;
+mod terrain;
 mod ui;
 use hud::Layer;
 use ui::{GOLD, *};
@@ -234,16 +234,24 @@ impl Match {
             }
         }
         if !aiming
-            && (right || (left && !(drag && layer == Layer::World)) || (attack && layer == Layer::World))
+            && (right
+                || (left && !(drag && layer == Layer::World))
+                || (attack && layer == Layer::World))
         {
-            self.pointer_press(layer, m, right, |name| a.ui(name), |s, pick, point| {
-                let attack = attack && layer == Layer::World;
-                if s.issue_order(pick, point, attack) && s.g.units[0].hp > 0. {
-                    let enemy = pick.is_some_and(|i| s.g.units[i].team != 0);
-                    a.hero_order(attack || enemy);
-                }
-                s.ping = 0.46;
-            });
+            self.pointer_press(
+                layer,
+                m,
+                right,
+                |name| a.ui(name),
+                |s, pick, point| {
+                    let attack = attack && layer == Layer::World;
+                    if s.issue_order(pick, point, attack) && s.g.units[0].hp > 0. {
+                        let enemy = pick.is_some_and(|i| s.g.units[i].team != 0);
+                        a.hero_order(attack || enemy);
+                    }
+                    s.ping = 0.46;
+                },
+            );
         }
         let delta = self.previous.replace(m).map_or(Vec2::ZERO, |prev| m - prev);
         let axis = |k| if is_key_down(k) { 1. } else { 0. };
@@ -285,8 +293,9 @@ impl Match {
         } else if on_map && is_mouse_button_down(MouseButton::Left) && !aiming {
             self.cam = target;
             self.follow = false;
-        } else if !scores && (is_mouse_button_down(MouseButton::Middle)
-            || drag && layer == Layer::World && is_mouse_button_down(MouseButton::Left))
+        } else if !scores
+            && (is_mouse_button_down(MouseButton::Middle)
+                || drag && layer == Layer::World && is_mouse_button_down(MouseButton::Left))
         {
             self.cam -= delta * self.zoom;
             self.follow = false;
@@ -337,7 +346,10 @@ impl Match {
         // Ctrl + Q W E R (or a click on a "+" badge) spends a skill point.
         let ctrl = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
         for (i, key) in KEYS.iter().enumerate() {
-            let click = layer == Layer::Hud && left && hud::learn_badge(i).contains(m) && self.g.can_learn(0, i);
+            let click = layer == Layer::Hud
+                && left
+                && hud::learn_badge(i).contains(m)
+                && self.g.can_learn(0, i);
             if (ctrl && is_key_pressed(*key)) || click {
                 let rank = self.g.rank(0, i);
                 if self.g.learn(i) {
@@ -377,7 +389,14 @@ impl Match {
         }
         // 1 to 6: use the item in that inventory slot (the Wayglass Shard steps
         // toward the cursor, the Hushfall Scepter silences the hero nearest it)
-        let slot_keys = [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3, KeyCode::Key4, KeyCode::Key5, KeyCode::Key6];
+        let slot_keys = [
+            KeyCode::Key1,
+            KeyCode::Key2,
+            KeyCode::Key3,
+            KeyCode::Key4,
+            KeyCode::Key5,
+            KeyCode::Key6,
+        ];
         for (s, key) in slot_keys.into_iter().enumerate() {
             if !is_key_pressed(key) || ctrl {
                 continue;
@@ -410,7 +429,9 @@ impl Match {
                 None => format!("Slot {} is empty", s + 1),
                 Some(k) => match sim::active_slot(k) {
                     None => format!("{} has no use", SHOP[k].0),
-                    Some(slot) if self.g.item_cooldown(0, slot) > 0. => format!("{} is recharging", SHOP[k].0),
+                    Some(slot) if self.g.item_cooldown(0, slot) > 0. => {
+                        format!("{} is recharging", SHOP[k].0)
+                    }
                     Some(_) => format!("{} can't be used now", SHOP[k].0),
                 },
             });
@@ -545,8 +566,19 @@ impl Match {
             let c = hud::shop_colour(site);
             draw_circle(p.x, p.y, sim::SITE_RADIUS, c.with_alpha(0.03));
             draw_circle_lines(p.x, p.y, sim::SITE_RADIUS, 2., c.with_alpha(0.3));
-            draw_rectangle(p.x - 40., p.y - 12., 80., 34., Color::new(0.43, 0.31, 0.2, 1.));
-            draw_triangle(vec2(p.x - 52., p.y - 10.), vec2(p.x + 52., p.y - 10.), vec2(p.x, p.y - 48.), c);
+            draw_rectangle(
+                p.x - 40.,
+                p.y - 12.,
+                80.,
+                34.,
+                Color::new(0.43, 0.31, 0.2, 1.),
+            );
+            draw_triangle(
+                vec2(p.x - 52., p.y - 10.),
+                vec2(p.x + 52., p.y - 10.),
+                vec2(p.x, p.y - 48.),
+                c,
+            );
         }
         // the Gloamwell: its claim ring while it stands, faintly just before it rises
         let sh = &g.inner.shrine;
@@ -566,7 +598,11 @@ impl Match {
         // teleports under way that Dawn sees: a ring at each landing, tightening as the
         // channel runs out
         for (i, at, left) in g.teleports(0) {
-            let c = if g.units[i].team == 0 { hud::WARD_C } else { Color::new(1., 0.45, 0.4, 1.) };
+            let c = if g.units[i].team == 0 {
+                hud::WARD_C
+            } else {
+                Color::new(1., 0.45, 0.4, 1.)
+            };
             let k = (left / sim::TP_CHANNEL).clamp(0., 1.);
             draw_circle_lines(at.x, at.y, 70. + 60. * k, 3., c.with_alpha(0.85));
             draw_circle(at.x, at.y, 8., c.with_alpha(0.6));
@@ -576,7 +612,11 @@ impl Match {
             // at the fountain
             let (_, to) = g.tp_target(0, mouse);
             let near = to.distance(u.pos) < sim::TP_MIN;
-            let c = if near { SOFT.with_alpha(0.6) } else { Color::new(0.61, 0.8, 1., 1.) };
+            let c = if near {
+                SOFT.with_alpha(0.6)
+            } else {
+                Color::new(0.61, 0.8, 1., 1.)
+            };
             draw_circle(to.x, to.y, 90., c.with_alpha(0.12));
             draw_circle_lines(to.x, to.y, 90., 3., c);
             draw_line(mouse.x, mouse.y, to.x, to.y, 1.5, c.with_alpha(0.5));
@@ -588,11 +628,22 @@ impl Match {
             draw_circle(u.pos.x, u.pos.y, sim::WARD_RANGE, c.with_alpha(0.05));
             draw_circle_lines(u.pos.x, u.pos.y, sim::WARD_RANGE, 3., c.with_alpha(0.75));
             let near = mouse.distance(u.pos) <= sim::WARD_RANGE;
-            draw_circle_lines(mouse.x, mouse.y, 30., 2.5, if near { c } else { SOFT.with_alpha(0.6) });
-            draw_circle(mouse.x, mouse.y, 5., if near { c } else { SOFT.with_alpha(0.6) });
+            draw_circle_lines(
+                mouse.x,
+                mouse.y,
+                30.,
+                2.5,
+                if near { c } else { SOFT.with_alpha(0.6) },
+            );
+            draw_circle(
+                mouse.x,
+                mouse.y,
+                5.,
+                if near { c } else { SOFT.with_alpha(0.6) },
+            );
         }
         let plates = self.plates();
-        let hover = self.pick(&plates,ui.mouse);
+        let hover = self.pick(&plates, ui.mouse);
         let mut units: Vec<_> = g
             .units
             .iter()
@@ -617,7 +668,7 @@ impl Match {
         let mut next_prop = 0;
         for &(i, v) in &units {
             while next_prop < props.len() && props[next_prop].y <= v.pos.y {
-                sprites::scenery(&props[next_prop],g,&units);
+                sprites::scenery(&props[next_prop], g, &units);
                 next_prop += 1;
             }
             let ex = &g.inner.ex[i];
@@ -653,13 +704,19 @@ impl Match {
                     draw_circle(point.x, point.y, 5., WHITE);
                 }
             }
-            if !sprites::unit(g, i, self.clock(), self.cast_at.get(i).copied(), self.look(i, hover)) {
+            if !sprites::unit(
+                g,
+                i,
+                self.clock(),
+                self.cast_at.get(i).copied(),
+                self.look(i, hover),
+            ) {
                 art::unit(v, g.time, v.id == u.id, g.attack_phase(i));
             }
             self.status_over(i);
         }
         for p in &props[next_prop..] {
-            sprites::scenery(p,g,&units);
+            sprites::scenery(p, g, &units);
         }
         for p in g
             .inner
@@ -735,7 +792,7 @@ impl Match {
             draw_circle_lines(self.mark.x, self.mark.y, 8. + self.ping * 50., 3., GOLD);
         }
         self.world_fx(ui);
-        self.draw_plates(ui,&plates,hover);
+        self.draw_plates(ui, &plates, hover);
     }
 }
 #[macroquad::main(config)]
@@ -796,8 +853,11 @@ async fn main() {
         }
         if let Some(s) = game.as_mut() {
             if is_key_pressed(KeyCode::Escape)
-                || (!s.paused && !s.finished() && !is_key_down(KeyCode::Tab)
-                    && is_mouse_button_pressed(MouseButton::Left) && PAUSE.contains(ui.mouse))
+                || (!s.paused
+                    && !s.finished()
+                    && !is_key_down(KeyCode::Tab)
+                    && is_mouse_button_pressed(MouseButton::Left)
+                    && PAUSE.contains(ui.mouse))
             {
                 if s.shop {
                     s.shop = false;
@@ -858,7 +918,12 @@ async fn loading_card(ui: &Ui, screen: &Camera2D) {
     clear_background(Color::from_hex(0x0a1720));
     set_camera(screen);
     if let Some(t) = ui.art.menu.as_ref() {
-        keyart::cover(t, Rect::new(0., 0., 1440., 900.), vec2(0.5, 0.4), Color::new(0.45, 0.45, 0.5, 1.));
+        keyart::cover(
+            t,
+            Rect::new(0., 0., 1440., 900.),
+            vec2(0.5, 0.4),
+            Color::new(0.45, 0.45, 0.5, 1.),
+        );
         ui.mid("Preparing the Vale…", 720., 846., 34., LIGHT);
     } else {
         ui.mid("Preparing the Vale…", 720., 450., 34., LIGHT);
@@ -880,10 +945,16 @@ fn tab_in_the_shop_only_sets_goals_and_its_scoreboard_blocks_the_minimap() {
     let mut orders = Vec::new();
     let mut press = |s: &mut Match, m, tab, right| {
         s.tab = tab;
-        s.pointer_press(s.pointer_layer(m, tab), m, right, |_| {}, |s, pick, point| {
-            orders.push((pick, point));
-            s.issue_order(pick, point, false);
-        });
+        s.pointer_press(
+            s.pointer_layer(m, tab),
+            m,
+            right,
+            |_| {},
+            |s, pick, point| {
+                orders.push((pick, point));
+                s.issue_order(pick, point, false);
+            },
+        );
     };
     // with the shop open Tab is the goal modifier: a click with it never buys or sells
     for right in [false, true] {

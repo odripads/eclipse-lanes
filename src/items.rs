@@ -163,7 +163,13 @@ pub struct Item {
     pub boots: bool,
 }
 
-const fn basic(name: &'static str, text: &'static str, cost: usize, sold: u8, stats: ItemStats) -> Item {
+const fn basic(
+    name: &'static str,
+    text: &'static str,
+    cost: usize,
+    sold: u8,
+    stats: ItemStats,
+) -> Item {
     Item {
         name,
         text,
@@ -178,7 +184,13 @@ const fn basic(name: &'static str, text: &'static str, cost: usize, sold: u8, st
     }
 }
 
-const fn upgrade(name: &'static str, text: &'static str, parts: &'static [usize], recipe: usize, stats: ItemStats) -> Item {
+const fn upgrade(
+    name: &'static str,
+    text: &'static str,
+    parts: &'static [usize],
+    recipe: usize,
+    stats: ItemStats,
+) -> Item {
     Item {
         name,
         text,
@@ -193,7 +205,13 @@ const fn upgrade(name: &'static str, text: &'static str, parts: &'static [usize]
     }
 }
 
-const fn consumable(name: &'static str, text: &'static str, cost: usize, sold: u8, active: Use) -> Item {
+const fn consumable(
+    name: &'static str,
+    text: &'static str,
+    cost: usize,
+    sold: u8,
+    active: Use,
+) -> Item {
     Item {
         name,
         text,
@@ -768,9 +786,12 @@ pub const SHOP_SITES: [(Site, Vec2); 4] = [
 
 /// The shops a client marks on the map: every site plus both fountains.
 pub fn sites() -> impl Iterator<Item = (Site, Vec2)> {
-    [(Site::Base, crate::contract::fountain(0)), (Site::Base, crate::contract::fountain(1))]
-        .into_iter()
-        .chain(SHOP_SITES)
+    [
+        (Site::Base, crate::contract::fountain(0)),
+        (Site::Base, crate::contract::fountain(1)),
+    ]
+    .into_iter()
+    .chain(SHOP_SITES)
 }
 
 /// Bit for `Item::sold` of a site.
@@ -794,33 +815,159 @@ pub const BUILD_EARLY: usize = 3;
 /// build them (see `bot_items.rs`).
 pub const BUILDS: [[usize; 8]; 14] = [
     // Veyra: ranged agility carry
-    [DAWNMILK_FLASK, THIRST_FANG, GALEFEATHER_SASH, HASTEWEAVE_BOOTS, GLOAMFANG_SABER, DAWNSPLITTER, HORIZON_GLAIVE, WRAITHSILK_CLOAK],
+    [
+        DAWNMILK_FLASK,
+        THIRST_FANG,
+        GALEFEATHER_SASH,
+        HASTEWEAVE_BOOTS,
+        GLOAMFANG_SABER,
+        DAWNSPLITTER,
+        HORIZON_GLAIVE,
+        WRAITHSILK_CLOAK,
+    ],
     // Mordren: melee strength tank
-    [DAWNMILK_FLASK, CAIRN_BELT, DUSKHIDE_VEST, GALEBORNE_GREAVES, CAIRNSTONE_MANTLE, BRIGHTIRON_CLEAVER, STONEFALL_MAUL, CLEARWATER],
+    [
+        DAWNMILK_FLASK,
+        CAIRN_BELT,
+        DUSKHIDE_VEST,
+        GALEBORNE_GREAVES,
+        CAIRNSTONE_MANTLE,
+        BRIGHTIRON_CLEAVER,
+        STONEFALL_MAUL,
+        CLEARWATER,
+    ],
     // Aethra: caster support
-    [DAWNMILK_FLASK, ASTRAL_ORB, MOONDEW_BEAD, SUNSTRIDE_SABATONS, DUSKGLASS_DIADEM, HEARTHWARD, DAWNCHIME_CENSER, STARWELL_ORB],
+    [
+        DAWNMILK_FLASK,
+        ASTRAL_ORB,
+        MOONDEW_BEAD,
+        SUNSTRIDE_SABATONS,
+        DUSKGLASS_DIADEM,
+        HEARTHWARD,
+        DAWNCHIME_CENSER,
+        STARWELL_ORB,
+    ],
     // Grothak: initiator
-    [DAWNMILK_FLASK, CAIRN_BELT, DUSKHIDE_VEST, GALEBORNE_GREAVES, WAYGLASS, CAIRNSTONE_MANTLE, FROSTVEIL_HALO, TWINLIGHT_MIRROR],
+    [
+        DAWNMILK_FLASK,
+        CAIRN_BELT,
+        DUSKHIDE_VEST,
+        GALEBORNE_GREAVES,
+        WAYGLASS,
+        CAIRNSTONE_MANTLE,
+        FROSTVEIL_HALO,
+        TWINLIGHT_MIRROR,
+    ],
     // Sable: assassin
-    [DAWNMILK_FLASK, EMBER_BLADE, GALEFEATHER_SASH, HASTEWEAVE_BOOTS, GLOAMFANG_SABER, WAYGLASS, DAWNSPLITTER, BLOODMOON_FANG],
+    [
+        DAWNMILK_FLASK,
+        EMBER_BLADE,
+        GALEFEATHER_SASH,
+        HASTEWEAVE_BOOTS,
+        GLOAMFANG_SABER,
+        WAYGLASS,
+        DAWNSPLITTER,
+        BLOODMOON_FANG,
+    ],
     // Pyra: nuker
-    [DAWNMILK_FLASK, ASTRAL_ORB, MOONDEW_BEAD, SUNSTRIDE_SABATONS, DUSKGLASS_DIADEM, HUSHFALL_SCEPTER, WAYGLASS, STARWELL_ORB],
+    [
+        DAWNMILK_FLASK,
+        ASTRAL_ORB,
+        MOONDEW_BEAD,
+        SUNSTRIDE_SABATONS,
+        DUSKGLASS_DIADEM,
+        HUSHFALL_SCEPTER,
+        WAYGLASS,
+        STARWELL_ORB,
+    ],
     // Thorne: support
-    [DAWNMILK_FLASK, DEWLEAF_SPRIG, DUSKHIDE_VEST, SUNSTRIDE_SABATONS, HEARTHWARD, FROSTVEIL_HALO, DAWNCHIME_CENSER, TWINLIGHT_MIRROR],
+    [
+        DAWNMILK_FLASK,
+        DEWLEAF_SPRIG,
+        DUSKHIDE_VEST,
+        SUNSTRIDE_SABATONS,
+        HEARTHWARD,
+        FROSTVEIL_HALO,
+        DAWNCHIME_CENSER,
+        TWINLIGHT_MIRROR,
+    ],
     // Grimjaw: melee carry
-    [DAWNMILK_FLASK, THIRST_FANG, CAIRN_BELT, HASTEWEAVE_BOOTS, GLOAMFANG_SABER, BRIGHTIRON_CLEAVER, BLOODMOON_FANG, STONEFALL_MAUL],
+    [
+        DAWNMILK_FLASK,
+        THIRST_FANG,
+        CAIRN_BELT,
+        HASTEWEAVE_BOOTS,
+        GLOAMFANG_SABER,
+        BRIGHTIRON_CLEAVER,
+        BLOODMOON_FANG,
+        STONEFALL_MAUL,
+    ],
     // Morwen: disabler
-    [DAWNMILK_FLASK, ASTRAL_ORB, MOONDEW_BEAD, SUNSTRIDE_SABATONS, HUSHFALL_SCEPTER, TWINLIGHT_MIRROR, DUSKGLASS_DIADEM, STARWELL_ORB],
+    [
+        DAWNMILK_FLASK,
+        ASTRAL_ORB,
+        MOONDEW_BEAD,
+        SUNSTRIDE_SABATONS,
+        HUSHFALL_SCEPTER,
+        TWINLIGHT_MIRROR,
+        DUSKGLASS_DIADEM,
+        STARWELL_ORB,
+    ],
     // Brannoc: artillery
-    [DAWNMILK_FLASK, DEWLEAF_SPRIG, CAIRN_BELT, GALEBORNE_GREAVES, CLEARWATER, HUSHFALL_SCEPTER, HORIZON_GLAIVE, CAIRNSTONE_MANTLE],
+    [
+        DAWNMILK_FLASK,
+        DEWLEAF_SPRIG,
+        CAIRN_BELT,
+        GALEBORNE_GREAVES,
+        CLEARWATER,
+        HUSHFALL_SCEPTER,
+        HORIZON_GLAIVE,
+        CAIRNSTONE_MANTLE,
+    ],
     // Kessa: ganker, her spells scale with ability power
-    [DAWNMILK_FLASK, FOCUS_PRISM, ASTRAL_ORB, HASTEWEAVE_BOOTS, DUSKGLASS_DIADEM, WAYGLASS, CAIRNSTONE_MANTLE, STARWELL_ORB],
+    [
+        DAWNMILK_FLASK,
+        FOCUS_PRISM,
+        ASTRAL_ORB,
+        HASTEWEAVE_BOOTS,
+        DUSKGLASS_DIADEM,
+        WAYGLASS,
+        CAIRNSTONE_MANTLE,
+        STARWELL_ORB,
+    ],
     // Haldor: melee carry (Unbound Edge cleaves already)
-    [DAWNMILK_FLASK, THIRST_FANG, QUICKTHORN_GLOVES, HASTEWEAVE_BOOTS, GLOAMFANG_SABER, HORIZON_GLAIVE, DAWNSPLITTER, STONEFALL_MAUL],
+    [
+        DAWNMILK_FLASK,
+        THIRST_FANG,
+        QUICKTHORN_GLOVES,
+        HASTEWEAVE_BOOTS,
+        GLOAMFANG_SABER,
+        HORIZON_GLAIVE,
+        DAWNSPLITTER,
+        STONEFALL_MAUL,
+    ],
     // Yselle: controller
-    [DAWNMILK_FLASK, FOCUS_PRISM, STARLIT_TORC, SUNSTRIDE_SABATONS, WAYGLASS, DUSKGLASS_DIADEM, FROSTVEIL_HALO, STARWELL_ORB],
+    [
+        DAWNMILK_FLASK,
+        FOCUS_PRISM,
+        STARLIT_TORC,
+        SUNSTRIDE_SABATONS,
+        WAYGLASS,
+        DUSKGLASS_DIADEM,
+        FROSTVEIL_HALO,
+        STARWELL_ORB,
+    ],
     // Wenna: save support
-    [DAWNMILK_FLASK, DEWLEAF_SPRIG, MOONDEW_BEAD, SUNSTRIDE_SABATONS, CLEARWATER, DAWNCHIME_CENSER, HUSHFALL_SCEPTER, HEARTHWARD],
+    [
+        DAWNMILK_FLASK,
+        DEWLEAF_SPRIG,
+        MOONDEW_BEAD,
+        SUNSTRIDE_SABATONS,
+        CLEARWATER,
+        DAWNCHIME_CENSER,
+        HUSHFALL_SCEPTER,
+        HEARTHWARD,
+    ],
 ];
 
 #[cfg(test)]
@@ -843,7 +990,11 @@ mod tests {
             .filter(|it| it.category == Category::Basic && it.sold & AT_HIDDEN == 0)
             .count();
         assert!(basics >= 12, "{basics} basic components");
-        assert!(count(Category::Upgrade) >= 20, "{} completed items", count(Category::Upgrade));
+        assert!(
+            count(Category::Upgrade) >= 20,
+            "{} completed items",
+            count(Category::Upgrade)
+        );
         let actives = ITEMS
             .iter()
             .filter(|it| it.category == Category::Upgrade && it.active.is_some())
@@ -864,8 +1015,16 @@ mod tests {
             let it = &ITEMS[k];
             match it.category {
                 Category::Upgrade => {
-                    assert!((2..=3).contains(&it.parts.len()), "{} has {} parts", it.name, it.parts.len());
-                    assert!(it.parts.iter().all(|&p| p != k && ITEMS[p].category != Category::Consumable));
+                    assert!(
+                        (2..=3).contains(&it.parts.len()),
+                        "{} has {} parts",
+                        it.name,
+                        it.parts.len()
+                    );
+                    assert!(it
+                        .parts
+                        .iter()
+                        .all(|&p| p != k && ITEMS[p].category != Category::Consumable));
                     assert!(depth(k) <= 2, "{} is too deep", it.name);
                     // a completed item gives at least what its parts give
                     let mut sum = ItemStats::ZERO;
@@ -973,7 +1132,11 @@ mod tests {
             for &e in &b[1..BUILD_EARLY] {
                 assert_eq!(ITEMS[e].category, Category::Basic);
                 let later = &b[BUILD_EARLY..];
-                assert!(later.iter().any(|&u| contains(u, e)), "{} goes nowhere", ITEMS[e].name);
+                assert!(
+                    later.iter().any(|&u| contains(u, e)),
+                    "{} goes nowhere",
+                    ITEMS[e].name
+                );
             }
             assert!(ITEMS[b[BUILD_EARLY]].boots);
             for &k in &b[BUILD_EARLY..] {

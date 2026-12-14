@@ -85,9 +85,22 @@ fn relic_icon_rect(chip: Rect) -> Rect {
 
 /// A relic's icon on the HUD: black backing, the relic, a thin rim in the relic tier.
 pub(super) fn relic_icon(r: Rect, k: usize, dim: f32) {
-    draw_rectangle(r.x - 1.5, r.y - 1.5, r.w + 3., r.h + 3., Color::new(0., 0., 0., 0.9));
+    draw_rectangle(
+        r.x - 1.5,
+        r.y - 1.5,
+        r.w + 3.,
+        r.h + 3.,
+        Color::new(0., 0., 0., 0.9),
+    );
     icons::relic(k, r, dim);
-    draw_rectangle_lines(r.x, r.y, r.w, r.h, 1., icons::TIER_COLS[icons::Tier::Relic as usize].with_alpha(0.9));
+    draw_rectangle_lines(
+        r.x,
+        r.y,
+        r.w,
+        r.h,
+        1.,
+        icons::TIER_COLS[icons::Tier::Relic as usize].with_alpha(0.9),
+    );
 }
 
 /// Button feedback the sim doesn't keep, eased in wall-clock time: ready flashes when a
@@ -182,7 +195,11 @@ impl Feedback {
         }
         let slots = inventory(g);
         for k in 0..6 {
-            let hot = if slots[k].is_some() && slot(k).contains(mouse) { 1. } else { 0. };
+            let hot = if slots[k].is_some() && slot(k).contains(mouse) {
+                1.
+            } else {
+                0.
+            };
             self.slot_lift[k] = ease(self.slot_lift[k], hot, dt * 9.);
         }
         let v = status_values(g);
@@ -199,7 +216,12 @@ impl Feedback {
 }
 
 fn mix(a: Color, b: Color, t: f32) -> Color {
-    Color::new(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t)
+    Color::new(
+        a.r + (b.r - a.r) * t,
+        a.g + (b.g - a.g) * t,
+        a.b + (b.b - a.b) * t,
+        a.a + (b.a - a.a) * t,
+    )
 }
 
 /// Centred text with a dark outline, in the display font when `display`.
@@ -212,7 +234,13 @@ pub(super) fn outlined(ui: &Ui, s: &str, x: f32, y: f32, size: f32, c: Color, di
         }
     };
     let k = (size / 14.).clamp(1., 2.);
-    for o in [vec2(-k, 0.), vec2(k, 0.), vec2(0., -k), vec2(0., k), vec2(k * 0.8, k * 1.2)] {
+    for o in [
+        vec2(-k, 0.),
+        vec2(k, 0.),
+        vec2(0., -k),
+        vec2(0., k),
+        vec2(k * 0.8, k * 1.2),
+    ] {
         draw(x + o.x, y + o.y, Color::new(0., 0., 0., 0.85 * c.a));
     }
     draw(x, y, c);
@@ -231,8 +259,18 @@ fn mark(kind: &str, c: Vec2, s: f32, col: Color) {
     match kind {
         "mana" => {
             draw_circle(c.x, c.y + s * 0.18, s * 0.52, col);
-            draw_triangle(vec2(c.x, c.y - s * 0.85), vec2(c.x - s * 0.47, c.y), vec2(c.x + s * 0.47, c.y), col);
-            draw_circle(c.x - s * 0.18, c.y + s * 0.05, s * 0.14, Color::new(1., 1., 1., 0.6));
+            draw_triangle(
+                vec2(c.x, c.y - s * 0.85),
+                vec2(c.x - s * 0.47, c.y),
+                vec2(c.x + s * 0.47, c.y),
+                col,
+            );
+            draw_circle(
+                c.x - s * 0.18,
+                c.y + s * 0.05,
+                s * 0.14,
+                Color::new(1., 1., 1., 0.6),
+            );
         }
         "cooldown" => {
             draw_circle_lines(c.x, c.y, s * 0.7, s * 0.2, col);
@@ -250,7 +288,10 @@ fn mark(kind: &str, c: Vec2, s: f32, col: Color) {
 /// A tooltip number's colour, by what its label says it does.
 fn stat_color(label: &str) -> Color {
     let l = label.to_lowercase();
-    if ["damage", "burn", "poison", "thorns", "strike"].iter().any(|w| l.contains(w)) {
+    if ["damage", "burn", "poison", "thorns", "strike"]
+        .iter()
+        .any(|w| l.contains(w))
+    {
         DMG_C
     } else if l.starts_with("heal") || l.contains("lifesteal") {
         HEAL_C
@@ -294,7 +335,11 @@ fn wrap(ui: &Ui, s: &str, size: f32, width: f32) -> Vec<String> {
     let mut lines = vec![];
     let mut line = String::new();
     for word in s.split_whitespace() {
-        let next = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+        let next = if line.is_empty() {
+            word.to_string()
+        } else {
+            format!("{line} {word}")
+        };
         if !line.is_empty() && ui.width(&next, size) > width {
             lines.push(std::mem::replace(&mut line, word.to_string()));
         } else {
@@ -327,7 +372,12 @@ impl Match {
         let lift = fx.lift[i] * (1. - press);
         let fail = fx.fail[i];
         let dip = base.w * 0.03 * press;
-        let mut r = Rect::new(base.x + dip, base.y + dip + 2. * press - 3. * lift, base.w - dip * 2., base.h - dip * 2.);
+        let mut r = Rect::new(
+            base.x + dip,
+            base.y + dip + 2. * press - 3. * lift,
+            base.w - dip * 2.,
+            base.h - dip * 2.,
+        );
         if fail > 0. {
             r.x += (fail * 40.).sin() * 3. * fail;
         }
@@ -335,7 +385,13 @@ impl Match {
         if lift > 0.01 {
             paint::glow(r, GOLD.with_alpha(0.3 * lift), 1.14);
         }
-        draw_rectangle(r.x - 1., r.y - 1., r.w + 2., r.h + 2., Color::new(0., 0., 0., 0.92));
+        draw_rectangle(
+            r.x - 1.,
+            r.y - 1.,
+            r.w + 2.,
+            r.h + 2.,
+            Color::new(0., 0., 0., 0.92),
+        );
         let tint = if !learned {
             Color::new(0.6, 0.6, 0.64, 1.)
         } else if !mana_ok {
@@ -346,13 +402,23 @@ impl Match {
         icons::spell(hero, i, r, !learned || !mana_ok, tint);
         let cooling = learned && cd > 0.;
         if cooling {
-            sweep_over(r, (cd / (cool * cdr).max(0.1)).clamp(0., 1.), Color::new(0., 0., 0., 0.62));
+            sweep_over(
+                r,
+                (cd / (cool * cdr).max(0.1)).clamp(0., 1.),
+                Color::new(0., 0., 0., 0.62),
+            );
         } else if !learned {
             draw_rectangle(r.x, r.y, r.w, r.h, Color::new(0., 0., 0., 0.32));
         }
         let rt = fx.ready[i];
         if rt > 0. {
-            draw_rectangle(r.x, r.y, r.w, r.h, Color::new(1., 0.96, 0.82, 0.55 * rt * rt));
+            draw_rectangle(
+                r.x,
+                r.y,
+                r.w,
+                r.h,
+                Color::new(1., 0.96, 0.82, 0.55 * rt * rt),
+            );
         }
         if fail > 0. {
             draw_rectangle(r.x, r.y, r.w, r.h, FAIL_C.with_alpha(0.5 * fail));
@@ -367,7 +433,13 @@ impl Match {
         paint::frame(r, i == 3, mix(frame, WHITE, lift));
         // hotkey cap, top left
         let key = Rect::new(r.x + 3., r.y + 3., 19., 19.);
-        draw_rectangle(key.x, key.y, key.w, key.h, Color::new(0.02, 0.03, 0.04, 0.84));
+        draw_rectangle(
+            key.x,
+            key.y,
+            key.w,
+            key.h,
+            Color::new(0.02, 0.03, 0.04, 0.84),
+        );
         draw_rectangle_lines(key.x, key.y, key.w, key.h, 1., GOLD.with_alpha(0.4));
         ui.mid(KEYS[i], key.center().x, key.bottom() - 4.5, 14., LIGHT);
         // mana cost badge, bottom right: bright and pulsing while the hero is short
@@ -375,18 +447,43 @@ impl Match {
             let t = format!("{cost:.0}");
             let w = ui.width(&t, 13.) + 10.;
             let mb = Rect::new(r.right() - w - 3., r.bottom() - 19., w, 16.);
-            let pulse = if mana_ok { 0. } else { 0.5 + 0.5 * (now * 6.).sin() };
+            let pulse = if mana_ok {
+                0.
+            } else {
+                0.5 + 0.5 * (now * 6.).sin()
+            };
             let back = if mana_ok {
                 color_u8!(14, 32, 80, 232)
             } else {
                 icons::lighten(color_u8!(30, 78, 200, 245), 0.15 * pulse)
             };
             draw_rectangle(mb.x, mb.y, mb.w, mb.h, back);
-            draw_rectangle_lines(mb.x, mb.y, mb.w, mb.h, 1., MANA_C.with_alpha(if mana_ok { 0.5 } else { 1. }));
-            ui.mid(&t, mb.center().x, mb.bottom() - 3.5, 13., if mana_ok { color_u8!(168, 204, 255, 255) } else { WHITE });
+            draw_rectangle_lines(
+                mb.x,
+                mb.y,
+                mb.w,
+                mb.h,
+                1.,
+                MANA_C.with_alpha(if mana_ok { 0.5 } else { 1. }),
+            );
+            ui.mid(
+                &t,
+                mb.center().x,
+                mb.bottom() - 3.5,
+                13.,
+                if mana_ok {
+                    color_u8!(168, 204, 255, 255)
+                } else {
+                    WHITE
+                },
+            );
         }
         if cooling {
-            let s = if cd < 1. { format!("{cd:.1}") } else { format!("{:.0}", cd.ceil()) };
+            let s = if cd < 1. {
+                format!("{cd:.1}")
+            } else {
+                format!("{:.0}", cd.ceil())
+            };
             outlined(ui, &s, c.x, c.y + 10., 28., WHITE, true);
         } else if !learned {
             let need = Game::rank_level(i, 0);
@@ -397,16 +494,35 @@ impl Match {
             } else {
                 String::new()
             };
-            outlined(ui, &label, c.x, c.y + 6., 17., if learnable { GOLD } else { SOFT }, false);
+            outlined(
+                ui,
+                &label,
+                c.x,
+                c.y + 6.,
+                17.,
+                if learnable { GOLD } else { SOFT },
+                false,
+            );
         }
         if rt > 0. {
-            paint::ring(r, icons::lighten(GOLD, 0.25).with_alpha(rt), 1. + (1. - rt) * 0.4);
+            paint::ring(
+                r,
+                icons::lighten(GOLD, 0.25).with_alpha(rt),
+                1. + (1. - rt) * 0.4,
+            );
         }
         if fail > 0. {
             paint::ring(r, FAIL_C.with_alpha(fail), 1.05);
         }
         rank_pips(i, rank, base);
-        ui.fit(name, base.center().x, NAME_Y, 12., if learned { LIGHT } else { SOFT }, 90.);
+        ui.fit(
+            name,
+            base.center().x,
+            NAME_Y,
+            12.,
+            if learned { LIGHT } else { SOFT },
+            90.,
+        );
         if learnable {
             learn_plus(ui, i, base, now);
         }
@@ -438,12 +554,24 @@ impl Match {
         if lift > 0.01 {
             paint::glow(r, tc.with_alpha(0.3 * lift), 1.16);
         }
-        draw_rectangle(r.x - 2., r.y - 2., r.w + 4., r.h + 4., Color::new(0., 0., 0., 0.9));
+        draw_rectangle(
+            r.x - 2.,
+            r.y - 2.,
+            r.w + 4.,
+            r.h + 4.,
+            Color::new(0., 0., 0., 0.9),
+        );
         icons::item(k, r, 1.);
         if k == sim::WATCHLIGHT {
             paint::bevel(r, icons::lighten(tc, 0.2 * lift));
             let key = Rect::new(r.x + 2., r.y + 2., 16., 16.);
-            draw_rectangle(key.x, key.y, key.w, key.h, Color::new(0.02, 0.03, 0.04, 0.84));
+            draw_rectangle(
+                key.x,
+                key.y,
+                key.w,
+                key.h,
+                Color::new(0.02, 0.03, 0.04, 0.84),
+            );
             draw_rectangle_lines(key.x, key.y, key.w, key.h, 1., GOLD.with_alpha(0.55));
             ui.mid("T", key.center().x, key.bottom() - 3.5, 12., WARD_C);
             let n = format!("×{}", g.units[0].items[k]);
@@ -462,25 +590,60 @@ impl Match {
         let left = g.item_cooldown(0, j);
         let full = sim::ITEM_COOLDOWN.get(j).copied().unwrap_or(1.);
         if left > 0. {
-            sweep_over(r, (left / full.max(0.1)).clamp(0., 1.), Color::new(0., 0., 0., 0.62));
+            sweep_over(
+                r,
+                (left / full.max(0.1)).clamp(0., 1.),
+                Color::new(0., 0., 0., 0.62),
+            );
         }
         let rt = fx.item_ready[j];
         if rt > 0. {
-            draw_rectangle(r.x, r.y, r.w, r.h, Color::new(1., 0.96, 0.82, 0.5 * rt * rt));
+            draw_rectangle(
+                r.x,
+                r.y,
+                r.w,
+                r.h,
+                Color::new(1., 0.96, 0.82, 0.5 * rt * rt),
+            );
         }
         if fail > 0. {
             draw_rectangle(r.x, r.y, r.w, r.h, FAIL_C.with_alpha(0.5 * fail));
         }
         paint::bevel(r, icons::lighten(tc, 0.2 * lift));
         let key = Rect::new(r.x + 2., r.y + 2., 16., 16.);
-        draw_rectangle(key.x, key.y, key.w, key.h, Color::new(0.02, 0.03, 0.04, 0.84));
-        draw_rectangle_lines(key.x, key.y, key.w, key.h, 1., icons::TIER_COLS[icons::Tier::Active as usize].with_alpha(0.55));
+        draw_rectangle(
+            key.x,
+            key.y,
+            key.w,
+            key.h,
+            Color::new(0.02, 0.03, 0.04, 0.84),
+        );
+        draw_rectangle_lines(
+            key.x,
+            key.y,
+            key.w,
+            key.h,
+            1.,
+            icons::TIER_COLS[icons::Tier::Active as usize].with_alpha(0.55),
+        );
         ui.mid(ITEM_KEYS[j], key.center().x, key.bottom() - 3.5, 12., LIGHT);
         if left > 0. {
-            outlined(ui, &format!("{:.0}", left.ceil()), c.x, c.y + 9., 24., WHITE, true);
+            outlined(
+                ui,
+                &format!("{:.0}", left.ceil()),
+                c.x,
+                c.y + 9.,
+                24.,
+                WHITE,
+                true,
+            );
         }
         if rt > 0. {
-            paint::ring(r, icons::lighten(GOLD, 0.25).with_alpha(rt), 1. + (1. - rt) * 0.4);
+            paint::ring(
+                r,
+                icons::lighten(GOLD, 0.25).with_alpha(rt),
+                1. + (1. - rt) * 0.4,
+            );
         }
         if fail > 0. {
             paint::ring(r, FAIL_C.with_alpha(fail), 1.05);
@@ -490,7 +653,13 @@ impl Match {
     /// An empty inventory slot.
     pub(super) fn empty_slot(&self, s: usize) {
         let r = slot(s);
-        draw_rectangle(r.x - 2., r.y - 2., r.w + 4., r.h + 4., Color::new(0., 0., 0., 0.75));
+        draw_rectangle(
+            r.x - 2.,
+            r.y - 2.,
+            r.w + 4.,
+            r.h + 4.,
+            Color::new(0., 0., 0., 0.75),
+        );
         paint::empty_slot(r);
         paint::bevel(r, Color::new(0.42, 0.46, 0.5, 0.8));
     }
@@ -511,7 +680,13 @@ impl Match {
                     continue;
                 }
                 let r = Rect::new(x, STATUS_Y, STATUS_SIZE, STATUS_SIZE);
-                draw_rectangle(r.x - 1., r.y - 1., r.w + 2., r.h + 2., Color::new(0., 0., 0., 0.9));
+                draw_rectangle(
+                    r.x - 1.,
+                    r.y - 1.,
+                    r.w + 2.,
+                    r.h + 2.,
+                    Color::new(0., 0., 0., 0.9),
+                );
                 icons::status(k, r);
                 // the time gone, as a sweep growing clockwise from 12 o'clock
                 let max = self.fx.status_max[k];
@@ -521,7 +696,14 @@ impl Match {
                         sweep(r, gone, Color::new(0., 0., 0., 0.55));
                     }
                 }
-                paint::bevel(r, if s.buff { icons::BUFF_EDGE } else { icons::DEBUFF_EDGE });
+                paint::bevel(
+                    r,
+                    if s.buff {
+                        icons::BUFF_EDGE
+                    } else {
+                        icons::DEBUFF_EDGE
+                    },
+                );
                 let cap = if k == EDGE {
                     format!("+{:.0}", self.g.edge_damage(0))
                 } else if k == SHIELD {
@@ -534,7 +716,15 @@ impl Match {
                     format!("{:.0}", v[k].ceil())
                 };
                 let w = ui.width(&cap, 12.);
-                outlined(ui, &cap, r.right() - w * 0.5 - 2., r.bottom() - 2., 12., LIGHT, false);
+                outlined(
+                    ui,
+                    &cap,
+                    r.right() - w * 0.5 - 2.,
+                    r.bottom() - 2.,
+                    12.,
+                    LIGHT,
+                    false,
+                );
                 if r.contains(ui.mouse) {
                     hover = Some((k, v[k], r));
                 }
@@ -550,22 +740,51 @@ impl Match {
         let ex = &self.g.inner.ex[0];
         let detail = match k {
             SHIELD => format!("Absorbs the next {v:.0} damage"),
-            SLOW => format!("{:.0}% slower    •    {} left", ex.slow_pct * 100., secs((v * 10.).ceil() / 10.)),
-            ARMOR => format!("+{:.0} armour    •    {} left", ex.armor, secs((v * 10.).ceil() / 10.)),
-            EDGE => format!("{} notches    •    +{} attack damage", ex.edge, self.g.edge_damage(0)),
+            SLOW => format!(
+                "{:.0}% slower    •    {} left",
+                ex.slow_pct * 100.,
+                secs((v * 10.).ceil() / 10.)
+            ),
+            ARMOR => format!(
+                "+{:.0} armour    •    {} left",
+                ex.armor,
+                secs((v * 10.).ceil() / 10.)
+            ),
+            EDGE => format!(
+                "{} notches    •    +{} attack damage",
+                ex.edge,
+                self.g.edge_damage(0)
+            ),
             EMBER => format!(
                 "Fades in {}:{:02}    •    you rise {} after you fall",
                 v as u32 / 60,
                 v as u32 % 60,
                 secs(sim::EMBER_REVIVE)
             ),
-            PEARL => format!("Healing to full    •    a blow breaks it    •    {} left", secs((v * 10.).ceil() / 10.)),
+            PEARL => format!(
+                "Healing to full    •    a blow breaks it    •    {} left",
+                secs((v * 10.).ceil() / 10.)
+            ),
             _ => format!("{} left", secs((v * 10.).ceil() / 10.)),
         };
         let w = ui.width(s.label, 17.).max(ui.width(&detail, 14.)) + 28.;
         let b = Rect::new((r.x - 6.).min(1430. - w), r.y - 64., w, 56.);
-        panel(b, INK, if s.buff { icons::BUFF_EDGE } else { icons::DEBUFF_EDGE });
-        ui.text(s.label, b.x + 14., b.y + 24., 17., icons::lighten(s.col, 0.2));
+        panel(
+            b,
+            INK,
+            if s.buff {
+                icons::BUFF_EDGE
+            } else {
+                icons::DEBUFF_EDGE
+            },
+        );
+        ui.text(
+            s.label,
+            b.x + 14.,
+            b.y + 24.,
+            17.,
+            icons::lighten(s.col, 0.2),
+        );
         ui.text(&detail, b.x + 14., b.y + 45., 14., SOFT);
     }
 
@@ -600,7 +819,13 @@ impl Match {
             }
             ui.text(&left, r.right() - 8. - tw, r.y + 21., 14., LIGHT);
             let frac = (ember / sim::EMBER_LIFE).clamp(0., 1.);
-            draw_rectangle(r.x + 32., r.bottom() - 5., (r.w - 34.) * frac, 3., TIDE_C.with_alpha(0.85));
+            draw_rectangle(
+                r.x + 32.,
+                r.bottom() - 5.,
+                (r.w - 34.) * frac,
+                3.,
+                TIDE_C.with_alpha(0.85),
+            );
             if r.contains(ui.mouse) {
                 hover = Some((0, r));
             }
@@ -613,21 +838,58 @@ impl Match {
             panel(
                 r,
                 if hot { Color::from_hex(0x1c2e3a) } else { INK },
-                if ready { PEARL_C } else { icons::darken(SOFT, 0.3) },
+                if ready {
+                    PEARL_C
+                } else {
+                    icons::darken(SOFT, 0.3)
+                },
             );
             let ic = relic_icon_rect(r);
             relic_icon(ic, 1, if ready { 1. } else { 0.5 });
             if pearls > 1 {
-                outlined(ui, &pearls.to_string(), ic.right() - 3., ic.bottom() - 1., 12., LIGHT, false);
+                outlined(
+                    ui,
+                    &pearls.to_string(),
+                    ic.right() - 3.,
+                    ic.bottom() - 1.,
+                    12.,
+                    LIGHT,
+                    false,
+                );
             }
             let key = Rect::new(r.right() - 23., r.y + 7., 17., 17.);
             let label = if both { "Pearl" } else { "Deep Pearl" };
             if RELIC_TEXT_X + ui.width(label, 15.) + 6. <= key.x - r.x {
-                ui.text(label, r.x + RELIC_TEXT_X, r.y + 21., 15., if ready { PEARL_C } else { SOFT });
+                ui.text(
+                    label,
+                    r.x + RELIC_TEXT_X,
+                    r.y + 21.,
+                    15.,
+                    if ready { PEARL_C } else { SOFT },
+                );
             }
-            draw_rectangle(key.x, key.y, key.w, key.h, Color::new(0.02, 0.03, 0.04, 0.84));
-            draw_rectangle_lines(key.x, key.y, key.w, key.h, 1., icons::TIER_COLS[icons::Tier::Relic as usize].with_alpha(0.6));
-            ui.mid("V", key.center().x, key.bottom() - 4., 13., if ready { LIGHT } else { SOFT });
+            draw_rectangle(
+                key.x,
+                key.y,
+                key.w,
+                key.h,
+                Color::new(0.02, 0.03, 0.04, 0.84),
+            );
+            draw_rectangle_lines(
+                key.x,
+                key.y,
+                key.w,
+                key.h,
+                1.,
+                icons::TIER_COLS[icons::Tier::Relic as usize].with_alpha(0.6),
+            );
+            ui.mid(
+                "V",
+                key.center().x,
+                key.bottom() - 4.,
+                13.,
+                if ready { LIGHT } else { SOFT },
+            );
             if ex.pearl_t > 0. {
                 let heal = (ex.pearl_t / sim::PEARL_TIME).clamp(0., 1.);
                 draw_rectangle(r.x + 32., r.bottom() - 5., (r.w - 34.) * heal, 3., HEAL_C);
@@ -649,19 +911,39 @@ impl Match {
             (
                 "Tide Ember",
                 [
-                    format!("When you fall, you rise where you fell {} later.", secs(sim::EMBER_REVIVE)),
-                    format!("Unused, it fades {:.0} minutes after Tharvok falls.", sim::EMBER_LIFE / 60.),
+                    format!(
+                        "When you fall, you rise where you fell {} later.",
+                        secs(sim::EMBER_REVIVE)
+                    ),
+                    format!(
+                        "Unused, it fades {:.0} minutes after Tharvok falls.",
+                        sim::EMBER_LIFE / 60.
+                    ),
                     format!("Fades in {}:{:02}", left as u32 / 60, left as u32 % 60),
                 ],
             )
         } else {
-            let held = if ex.pearls > 1 { format!("    •    {} held", ex.pearls) } else { String::new() };
+            let held = if ex.pearls > 1 {
+                format!("    •    {} held", ex.pearls)
+            } else {
+                String::new()
+            };
             (
                 "Deep Pearl",
                 [
-                    format!("Drink to heal to full health and mana over {}.", secs(sim::PEARL_TIME)),
+                    format!(
+                        "Drink to heal to full health and mana over {}.",
+                        secs(sim::PEARL_TIME)
+                    ),
                     "Any blow breaks the heal.".to_string(),
-                    format!("{}{held}", if g.pearl_ready(0) { "V to drink" } else { "Not while healing or stunned" }),
+                    format!(
+                        "{}{held}",
+                        if g.pearl_ready(0) {
+                            "V to drink"
+                        } else {
+                            "Not while healing or stunned"
+                        }
+                    ),
                 ],
             )
         };
@@ -673,11 +955,23 @@ impl Match {
         panel(b, INK, GOLD);
         let ic = Rect::new(b.x + 14., b.y + 14., 48., 48.);
         relic_icon(ic, k, 1.);
-        ui.heading(name, ic.right() + 14., b.y + 34., 20., icons::lighten(if k == 0 { TIDE_C } else { PEARL_C }, 0.1));
+        ui.heading(
+            name,
+            ic.right() + 14.,
+            b.y + 34.,
+            20.,
+            icons::lighten(if k == 0 { TIDE_C } else { PEARL_C }, 0.1),
+        );
         ui.text("Relic of Tharvok", ic.right() + 14., b.y + 54., 13., tc);
         let mut y = b.y + 78.;
         for (n, l) in lines.iter().enumerate() {
-            ui.text(l, ic.right() + 14., y, 14., if n == 2 { SOFT } else { LIGHT });
+            ui.text(
+                l,
+                ic.right() + 14.,
+                y,
+                14.,
+                if n == 2 { SOFT } else { LIGHT },
+            );
             y += 18.;
         }
     }
@@ -702,7 +996,15 @@ impl Match {
             draw_rectangle(ic.x - 1., ic.y - 1., ic.w + 2., ic.h + 2., BLACK);
             icons::spell(self.hero, i, ic, false, WHITE);
             draw_rectangle_lines(ic.x, ic.y, ic.w, ic.h, 1., GOLD.with_alpha(0.8));
-            outlined(ui, KEYS[i], ic.right() - 4., ic.bottom() - 1., 11., LIGHT, false);
+            outlined(
+                ui,
+                KEYS[i],
+                ic.right() - 4.,
+                ic.bottom() - 1.,
+                11.,
+                LIGHT,
+                false,
+            );
             x += 30.;
         }
         b.x
@@ -726,17 +1028,44 @@ impl Match {
         // [label, now, next, scaling, colour]
         let mut rows: Vec<(String, String, String, String, Color)> = vec![];
         match a.aim {
-            Aim::Line => rows.push(("Length".into(), format!("{:.0}", a.range), String::new(), format!("{:.0} wide", a.radius * 2.), LIGHT)),
-            Aim::Cone => rows.push(("Reach".into(), format!("{:.0}", a.range), String::new(), "60° cone".into(), LIGHT)),
+            Aim::Line => rows.push((
+                "Length".into(),
+                format!("{:.0}", a.range),
+                String::new(),
+                format!("{:.0} wide", a.radius * 2.),
+                LIGHT,
+            )),
+            Aim::Cone => rows.push((
+                "Reach".into(),
+                format!("{:.0}", a.range),
+                String::new(),
+                "60° cone".into(),
+                LIGHT,
+            )),
             _ => {}
         }
-        let area = matches!(a.aim, Aim::Point | Aim::SelfCast) || (matches!(a.aim, Aim::Dash) && a.radius > 60.);
+        let area = matches!(a.aim, Aim::Point | Aim::SelfCast)
+            || (matches!(a.aim, Aim::Dash) && a.radius > 60.);
         if a.radius > 0. && area {
-            rows.push(("Area".into(), format!("{:.0}", a.radius), String::new(), "radius".into(), LIGHT));
+            rows.push((
+                "Area".into(),
+                format!("{:.0}", a.radius),
+                String::new(),
+                "radius".into(),
+                LIGHT,
+            ));
         }
         for s in a.stats {
-            let now = if rank > 0 { tip_value(s.at(rank, ap, atk), s.measure) } else { "–".into() };
-            let mut next = if rank < top { tip_value(s.at(rank + 1, ap, atk), s.measure) } else { String::new() };
+            let now = if rank > 0 {
+                tip_value(s.at(rank, ap, atk), s.measure)
+            } else {
+                "–".into()
+            };
+            let mut next = if rank < top {
+                tip_value(s.at(rank + 1, ap, atk), s.measure)
+            } else {
+                String::new()
+            };
             if next == now {
                 next.clear();
             }
@@ -747,20 +1076,45 @@ impl Match {
             if s.atk > 0. {
                 scale.push(format!("+{:.0}% ATK", s.atk * 100.));
             }
-            rows.push((s.label.into(), now, next, scale.join("  "), stat_color(s.label)));
+            rows.push((
+                s.label.into(),
+                now,
+                next,
+                scale.join("  "),
+                stat_color(s.label),
+            ));
         }
         let lines = wrap(ui, desc, 15., 532.);
         let h = 112. + lines.len() as f32 * 19. + rows.len() as f32 * 21. + 30.;
         let w = 564.;
         let cx = (ability(0).x + ability(3).right()) * 0.5;
-        let r = Rect::new((cx - w * 0.5).clamp(8., 1432. - w), (756. - h).max(64.), w, h);
+        let r = Rect::new(
+            (cx - w * 0.5).clamp(8., 1432. - w),
+            (756. - h).max(64.),
+            w,
+            h,
+        );
         panel(r, INK, GOLD);
         let ic = Rect::new(r.x + 14., r.y + 14., 56., 56.);
         draw_rectangle(ic.x - 1., ic.y - 1., ic.w + 2., ic.h + 2., BLACK);
-        icons::spell(hero, i, ic, rank == 0, if rank == 0 { Color::new(0.6, 0.6, 0.64, 1.) } else { WHITE });
+        icons::spell(
+            hero,
+            i,
+            ic,
+            rank == 0,
+            if rank == 0 {
+                Color::new(0.6, 0.6, 0.64, 1.)
+            } else {
+                WHITE
+            },
+        );
         paint::frame(ic, i == 3, WHITE);
         ui.heading(name, ic.right() + 16., r.y + 40., 24., GOLD);
-        let sub = if i == 3 { format!("Rank {rank} of {top}    •    Ultimate") } else { format!("Rank {rank} of {top}") };
+        let sub = if i == 3 {
+            format!("Rank {rank} of {top}    •    Ultimate")
+        } else {
+            format!("Rank {rank} of {top}")
+        };
         ui.text(&sub, ic.right() + 16., r.y + 62., 14., SOFT);
         // mana, cooldown (with what cooldown reduction took off) and reach
         let mut x = ic.right() + 16.;
@@ -797,7 +1151,13 @@ impl Match {
             ui.text(label, r.x + 16., y, 14., SOFT);
             ui.text(now, r.x + 196., y, 15., *col);
             if !next.is_empty() {
-                ui.text(&format!("→  {next}"), r.x + 196. + ui.width(now, 15.) + 12., y, 14., BUFFED);
+                ui.text(
+                    &format!("→  {next}"),
+                    r.x + 196. + ui.width(now, 15.) + 12.,
+                    y,
+                    14.,
+                    BUFFED,
+                );
             }
             let mut sx = r.x + 372.;
             // scalings in their stat's colour; a note such as "120 wide" in gold, as hud.gd
@@ -819,14 +1179,24 @@ impl Match {
         let favor = g.inner.shrine.favor[u.team];
         if favor > 0. && a.stats.iter().any(|s| s.probe.favored()) {
             ui.mid(
-                &format!("Gloamwell's Favor: this spell's damage +{:.0}% for {:.0} s", sim::FAVOR_DAMAGE * 100., favor.ceil()),
+                &format!(
+                    "Gloamwell's Favor: this spell's damage +{:.0}% for {:.0} s",
+                    sim::FAVOR_DAMAGE * 100.,
+                    favor.ceil()
+                ),
                 r.center().x,
                 r.bottom() - 10.,
                 13.,
                 SHRINE_C,
             );
         } else {
-            ui.mid(&format!("{key} cast    •    Ctrl + {key} learn"), r.center().x, r.bottom() - 10., 13., SOFT);
+            ui.mid(
+                &format!("{key} cast    •    Ctrl + {key} learn"),
+                r.center().x,
+                r.bottom() - 10.,
+                13.,
+                SOFT,
+            );
         }
     }
 
@@ -836,7 +1206,11 @@ impl Match {
         let (name, desc, _) = SHOP[k];
         let t = icons::tier(k);
         let tc = icons::TIER_COLS[t as usize];
-        let w = if sim::active_slot(k).is_some() { 560. } else { 440. };
+        let w = if sim::active_slot(k).is_some() {
+            560.
+        } else {
+            440.
+        };
         let lines = wrap(ui, desc, 14., w - 92.);
         let h = 74. + lines.len() as f32 * 18. + 22.;
         let r = Rect::new(1180. - w, 756. - h, w, h);
@@ -846,9 +1220,21 @@ impl Match {
         icons::item(k, ic, 1.);
         paint::bevel(ic, tc);
         ui.heading(name, ic.right() + 14., r.y + 34., 20., GOLD);
-        ui.text(icons::TIER_NAMES[t as usize], ic.right() + 14., r.y + 54., 13., tc);
+        ui.text(
+            icons::TIER_NAMES[t as usize],
+            ic.right() + 14.,
+            r.y + 54.,
+            13.,
+            tc,
+        );
         if let Some(s) = sim::active_slot(k) {
-            ui.text(&format!("{} to use", ITEM_KEYS[s]), r.right() - 84., r.y + 34., 15., tc);
+            ui.text(
+                &format!("{} to use", ITEM_KEYS[s]),
+                r.right() - 84.,
+                r.y + 34.,
+                15.,
+                tc,
+            );
         }
         let mut y = r.y + 78.;
         for l in &lines {
@@ -856,7 +1242,10 @@ impl Match {
             y += 18.;
         }
         ui.text(
-            &format!("Right-click at the fountain to sell for {} gold", Game::sell_value(k)),
+            &format!(
+                "Right-click at the fountain to sell for {} gold",
+                Game::sell_value(k)
+            ),
             ic.right() + 14.,
             r.bottom() - 10.,
             12.,
@@ -876,11 +1265,29 @@ fn rank_pips(i: usize, rank: usize, base: Rect) {
         let p = vec2(base.x + inset + (j as f32 + 0.5) * step, PIP_Y);
         diamond(p, k + 1.5, Color::new(0., 0., 0., 0.9));
         let on = j < rank;
-        diamond(p, k, if on { GOLD } else { Color::new(0.07, 0.09, 0.12, 1.) });
+        diamond(
+            p,
+            k,
+            if on {
+                GOLD
+            } else {
+                Color::new(0.07, 0.09, 0.12, 1.)
+            },
+        );
         if on {
-            draw_triangle(p + vec2(0., -k), p + vec2(k, 0.), p + vec2(-k, 0.), icons::lighten(GOLD, 0.35));
+            draw_triangle(
+                p + vec2(0., -k),
+                p + vec2(k, 0.),
+                p + vec2(-k, 0.),
+                icons::lighten(GOLD, 0.35),
+            );
         } else {
-            let pts = [p + vec2(0., -k), p + vec2(k, 0.), p + vec2(0., k), p + vec2(-k, 0.)];
+            let pts = [
+                p + vec2(0., -k),
+                p + vec2(k, 0.),
+                p + vec2(0., k),
+                p + vec2(-k, 0.),
+            ];
             for e in 0..4 {
                 let (a, b) = (pts[e], pts[(e + 1) % 4]);
                 draw_line(a.x, a.y, b.x, b.y, 1., SOFT.with_alpha(0.45));
@@ -895,10 +1302,24 @@ fn learn_plus(ui: &Ui, i: usize, base: Rect, now: f32) {
     let hot = learn_badge(i).contains(ui.mouse);
     let bounce = (now * 3.2 + i as f32 * 0.6).sin().abs() * 4.;
     let c = vec2(base.right() - 4., base.y - bounce);
-    draw_circle(c.x, c.y + 2.5 + bounce * 0.4, 14., Color::new(0., 0., 0., 0.45));
+    draw_circle(
+        c.x,
+        c.y + 2.5 + bounce * 0.4,
+        14.,
+        Color::new(0., 0., 0., 0.45),
+    );
     draw_circle(c.x, c.y, 14., color_u8!(31, 20, 5, 255));
     draw_circle(c.x, c.y, 12.6, GOLD_DEEP);
-    draw_circle(c.x, c.y - 0.8, 11.2, if hot { icons::lighten(GOLD, 0.18) } else { GOLD });
+    draw_circle(
+        c.x,
+        c.y - 0.8,
+        11.2,
+        if hot {
+            icons::lighten(GOLD, 0.18)
+        } else {
+            GOLD
+        },
+    );
     draw_circle(c.x - 3., c.y - 4.5, 4.5, Color::new(1., 1., 1., 0.32));
     ui.mid("+", c.x, c.y + 8., 24., INK);
 }

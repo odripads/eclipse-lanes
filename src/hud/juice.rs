@@ -7,7 +7,14 @@ use eclipse_lanes::sim::Cue;
 
 /// Seconds the closing shot plays before the match report.
 pub const ENDING: f32 = 5.2;
-const MULTI: [&str; 6] = ["", "", "Double Kill", "Triple Kill", "Massacre", "Annihilation"];
+const MULTI: [&str; 6] = [
+    "",
+    "",
+    "Double Kill",
+    "Triple Kill",
+    "Massacre",
+    "Annihilation",
+];
 /// Match the announcer's lines (vo_streak3 .. vo_streak9).
 const STREAKS: [&str; 7] = [
     "Bloodlust",
@@ -148,7 +155,11 @@ impl Juice {
                             let k_team = g.units.get(killer).map_or(1 - u.team, |k| k.team);
                             self.feed.push(Row {
                                 t: now,
-                                killer: if killer == unit { Who::Nobody } else { who(killer) },
+                                killer: if killer == unit {
+                                    Who::Nobody
+                                } else {
+                                    who(killer)
+                                },
                                 k_team,
                                 victim: who(unit),
                                 v_team: u.team,
@@ -383,7 +394,15 @@ impl Match {
             let fade = 1. - t;
             for k in 0..3 {
                 let r = 26. + 40. * t + k as f32 * 9.;
-                draw_ellipse_lines(p.x, p.y - k as f32 * 22. * t, r, r * 0.42, 0., 3., GOLD.with_alpha(fade * (0.9 - k as f32 * 0.25)));
+                draw_ellipse_lines(
+                    p.x,
+                    p.y - k as f32 * 22. * t,
+                    r,
+                    r * 0.42,
+                    0.,
+                    3.,
+                    GOLD.with_alpha(fade * (0.9 - k as f32 * 0.25)),
+                );
             }
             for k in 0..8 {
                 let a = k as f32 * 0.785 + t * 2.;
@@ -398,7 +417,13 @@ impl Match {
             let scale = if t < 0.12 { 0.6 + t / 0.12 * 0.4 } else { 1. };
             let p = pop.at - vec2(0., rise);
             let size = pop.size * scale * self.zoom.max(1.);
-            ui.mid(&pop.text, p.x + 2., p.y + 2., size, BLACK.with_alpha(0.7 * a));
+            ui.mid(
+                &pop.text,
+                p.x + 2.,
+                p.y + 2.,
+                size,
+                BLACK.with_alpha(0.7 * a),
+            );
             ui.mid(&pop.text, p.x, p.y, size, pop.col.with_alpha(a));
         }
         if let (Some((_, at)), true) = (self.juice.core, g.winner.is_some()) {
@@ -417,14 +442,22 @@ impl Match {
         // kill feed, newest at the top, under the pause button
         for (k, r) in self.juice.feed.iter().rev().enumerate() {
             let age = now - r.t;
-            let a = if age < 7.5 { 1. } else { 1. - (age - 7.5) / 1.5 };
+            let a = if age < 7.5 {
+                1.
+            } else {
+                1. - (age - 7.5) / 1.5
+            };
             let slide = ((age / 0.18).min(1.) - 1.) * -40.;
             feed_row(ui, r, vec2(1424. + slide, 74. + k as f32 * 40.), a);
         }
         if let Some(b) = self.juice.banners.first() {
             let t = now - b.t;
             let pop = if t < 0.16 { 0.7 + t / 0.16 * 0.3 } else { 1. };
-            let a = if t < 2.1 { 1. } else { (1. - (t - 2.1) / 0.5).max(0.) };
+            let a = if t < 2.1 {
+                1.
+            } else {
+                (1. - (t - 2.1) / 0.5).max(0.)
+            };
             let c = TEAM[b.team];
             let w = 470. * pop;
             let r = Rect::new(720. - w / 2., 132., w, 74. * pop);
@@ -433,8 +466,20 @@ impl Match {
             draw_rectangle(r.x, r.bottom() - 3., r.w, 3., c.with_alpha(a));
             diamond(vec2(r.x, r.center().y), 9. * pop, c.with_alpha(a));
             diamond(vec2(r.right(), r.center().y), 9. * pop, c.with_alpha(a));
-            ui.title(&b.title, 720., r.y + 42. * pop, 34. * pop, icons::lighten(c, 0.35).with_alpha(a));
-            ui.mid(&b.sub, 720., r.y + 64. * pop, 16. * pop, LIGHT.with_alpha(a));
+            ui.title(
+                &b.title,
+                720.,
+                r.y + 42. * pop,
+                34. * pop,
+                icons::lighten(c, 0.35).with_alpha(a),
+            );
+            ui.mid(
+                &b.sub,
+                720.,
+                r.y + 64. * pop,
+                16. * pop,
+                LIGHT.with_alpha(a),
+            );
         }
     }
 
@@ -460,7 +505,12 @@ impl Match {
                     720.,
                     470.,
                     92. * grow,
-                    (if won { GOLD } else { icons::lighten(TEAM[1], 0.2) }).with_alpha(a),
+                    (if won {
+                        GOLD
+                    } else {
+                        icons::lighten(TEAM[1], 0.2)
+                    })
+                    .with_alpha(a),
                 );
                 ui.mid(
                     &format!("The {} core has fallen", ["Dawn", "Dusk"][1 - w]),
@@ -502,8 +552,18 @@ fn who_icon(who: Who, team: usize, r: Rect) {
             // a horned teal head
             let p = r.center();
             let teal = Color::from_rgba(96, 196, 200, 255);
-            draw_triangle(p + vec2(-11., -2.), p + vec2(-6., -6.), p + vec2(-13., -13.), LIGHT);
-            draw_triangle(p + vec2(11., -2.), p + vec2(6., -6.), p + vec2(13., -13.), LIGHT);
+            draw_triangle(
+                p + vec2(-11., -2.),
+                p + vec2(-6., -6.),
+                p + vec2(-13., -13.),
+                LIGHT,
+            );
+            draw_triangle(
+                p + vec2(11., -2.),
+                p + vec2(6., -6.),
+                p + vec2(13., -13.),
+                LIGHT,
+            );
             draw_circle(p.x, p.y + 2., 9., teal);
             draw_circle(p.x - 3.5, p.y, 1.8, INK);
             draw_circle(p.x + 3.5, p.y, 1.8, INK);
@@ -524,7 +584,8 @@ fn feed_row(ui: &Ui, r: &Row, right: Vec2, a: f32) {
     let y = right.y;
     draw_rectangle(x, y, w, 36., INK.with_alpha(0.86 * a));
     draw_rectangle(x, y, 3., 36., TEAM[r.k_team].with_alpha(a));
-    let icon = |who: Who, team: usize, at: f32| who_icon(who, team, Rect::new(at, y + 4., 28., 28.));
+    let icon =
+        |who: Who, team: usize, at: f32| who_icon(who, team, Rect::new(at, y + 4., 28., 28.));
     if r.victim == Who::Boss {
         icon(Who::Boss, r.v_team, right.x - 34.);
         if r.killer != Who::Nobody {
@@ -556,7 +617,13 @@ fn feed_row(ui: &Ui, r: &Row, right: Vec2, a: f32) {
         icon(r.killer, r.k_team, x + 10.);
     }
     if r.assists > 0 {
-        ui.text(&format!("+{}", r.assists), x + 44., y + 24., 14., SOFT.with_alpha(a));
+        ui.text(
+            &format!("+{}", r.assists),
+            x + 44.,
+            y + 24.,
+            14.,
+            SOFT.with_alpha(a),
+        );
     }
     // crossed blades
     let c = vec2(x + 107., y + 18.);
@@ -571,7 +638,14 @@ fn feed_row(ui: &Ui, r: &Row, right: Vec2, a: f32) {
     icon(r.victim, r.v_team, right.x - 34.);
     if r.victim != Who::Tower {
         // a red slash over the fallen hero
-        draw_line(right.x - 36., y + 32., right.x - 4., y + 4., 2., BLOOD_C.with_alpha(0.8 * a));
+        draw_line(
+            right.x - 36.,
+            y + 32.,
+            right.x - 4.,
+            y + 4.,
+            2.,
+            BLOOD_C.with_alpha(0.8 * a),
+        );
     }
 }
 
@@ -584,25 +658,59 @@ fn burst(b: &Burst, t: f32) {
         Kind::Hero(_) => {
             let r = 30. + 90. * t.sqrt();
             draw_ellipse(p.x, p.y, r, r * 0.42, 0., c.with_alpha(0.2 * fade));
-            draw_ellipse_lines(p.x, p.y, r, r * 0.42, 0., 4. * fade + 1., icons::lighten(c, 0.4).with_alpha(fade));
+            draw_ellipse_lines(
+                p.x,
+                p.y,
+                r,
+                r * 0.42,
+                0.,
+                4. * fade + 1.,
+                icons::lighten(c, 0.4).with_alpha(fade),
+            );
             for k in 0..10 {
                 let a = k as f32 * 0.628 + noise(k) * 0.5;
                 let q = p + Vec2::from_angle(a) * vec2(28., 12.) * (1. + t)
                     - vec2(0., 40. + 150. * t * (0.6 + 0.4 * noise(k + 4)));
-                draw_circle(q.x, q.y, 6. * fade + 1., icons::lighten(c, 0.55).with_alpha(fade * 0.9));
+                draw_circle(
+                    q.x,
+                    q.y,
+                    6. * fade + 1.,
+                    icons::lighten(c, 0.55).with_alpha(fade * 0.9),
+                );
             }
             let q = p - vec2(0., 70. + 120. * t);
             draw_circle(q.x, q.y, 16. * fade, WHITE.with_alpha(0.5 * fade));
         }
         Kind::Tower | Kind::Core => {
             let r = 60. + 170. * t.sqrt();
-            draw_circle(p.x, p.y - 40., r * 0.6, Color::new(1., 0.8, 0.5, 0.35 * fade * fade));
-            draw_ellipse_lines(p.x, p.y, r, r * 0.45, 0., 8. * fade + 1., STONE_C.with_alpha(fade));
+            draw_circle(
+                p.x,
+                p.y - 40.,
+                r * 0.6,
+                Color::new(1., 0.8, 0.5, 0.35 * fade * fade),
+            );
+            draw_ellipse_lines(
+                p.x,
+                p.y,
+                r,
+                r * 0.45,
+                0.,
+                8. * fade + 1.,
+                STONE_C.with_alpha(fade),
+            );
             for k in 0..18 {
                 let a = k as f32 * 0.349 + noise(k);
                 let fly = t * (180. + 120. * noise(k + 2));
-                let q = p + Vec2::from_angle(a) * vec2(fly, fly * 0.45) - vec2(0., 60. + 200. * t * (1. - t));
-                draw_poly(q.x, q.y, 5, 9. * fade + 2., a * 50., STONE_C.with_alpha(fade));
+                let q = p + Vec2::from_angle(a) * vec2(fly, fly * 0.45)
+                    - vec2(0., 60. + 200. * t * (1. - t));
+                draw_poly(
+                    q.x,
+                    q.y,
+                    5,
+                    9. * fade + 2.,
+                    a * 50.,
+                    STONE_C.with_alpha(fade),
+                );
             }
         }
         _ => {
@@ -612,7 +720,8 @@ fn burst(b: &Burst, t: f32) {
             let f = 1. - t / 0.6;
             for k in 0..6 {
                 let a = k as f32 * 1.047 + noise(k + b.team);
-                let q = p + Vec2::from_angle(a) * vec2(20., 9.) * (1. + 2. * t) - vec2(0., 12. + 30. * t);
+                let q = p + Vec2::from_angle(a) * vec2(20., 9.) * (1. + 2. * t)
+                    - vec2(0., 12. + 30. * t);
                 draw_circle(q.x, q.y, 6. * f, Color::new(0.75, 0.7, 0.6, 0.45 * f));
             }
         }
@@ -627,14 +736,41 @@ fn core_blast(at: Vec2, t: f32) {
         let u = t / 1.6;
         let r = 40. + 520. * u.sqrt();
         let a = 1. - u;
-        draw_ellipse_lines(at.x, at.y, r, r * 0.55, 0., 10. * a + 2., Color::new(1., 0.86, 0.55, 0.75 * a));
-        draw_ellipse_lines(at.x, at.y, r * 0.8, r * 0.44, 0., 4. * a + 1., Color::new(1., 1., 0.9, 0.5 * a));
+        draw_ellipse_lines(
+            at.x,
+            at.y,
+            r,
+            r * 0.55,
+            0.,
+            10. * a + 2.,
+            Color::new(1., 0.86, 0.55, 0.75 * a),
+        );
+        draw_ellipse_lines(
+            at.x,
+            at.y,
+            r * 0.8,
+            r * 0.44,
+            0.,
+            4. * a + 1.,
+            Color::new(1., 1., 0.9, 0.5 * a),
+        );
     }
     if t < 1.2 {
         let f = 1. - t / 1.2;
         let w = 70. * f;
-        draw_rectangle(p.x - w / 2., p.y - 900., w, 900., Color::new(1., 0.95, 0.8, 0.35 * f));
-        draw_circle(p.x, p.y, 120. * (1. - f) + 40., Color::new(1., 0.9, 0.6, 0.45 * f));
+        draw_rectangle(
+            p.x - w / 2.,
+            p.y - 900.,
+            w,
+            900.,
+            Color::new(1., 0.95, 0.8, 0.35 * f),
+        );
+        draw_circle(
+            p.x,
+            p.y,
+            120. * (1. - f) + 40.,
+            Color::new(1., 0.9, 0.6, 0.45 * f),
+        );
     }
     for k in 0..14 {
         let start = k as f32 * 0.17;
@@ -659,8 +795,14 @@ fn core_blast(at: Vec2, t: f32) {
     if smoke > 0. {
         for k in 0..9 {
             let a = k as f32 * 0.7 + noise(k + 11);
-            let q = at + Vec2::from_angle(a) * vec2(90., 40.) - vec2(0., 50. + 140. * smoke * (0.5 + noise(k)));
-            draw_circle(q.x, q.y, 40. + 50. * smoke, Color::new(0.16, 0.15, 0.17, 0.35 * (1. - smoke)));
+            let q = at + Vec2::from_angle(a) * vec2(90., 40.)
+                - vec2(0., 50. + 140. * smoke * (0.5 + noise(k)));
+            draw_circle(
+                q.x,
+                q.y,
+                40. + 50. * smoke,
+                Color::new(0.16, 0.15, 0.17, 0.35 * (1. - smoke)),
+            );
         }
     }
 }

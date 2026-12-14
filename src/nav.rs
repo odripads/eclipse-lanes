@@ -348,8 +348,16 @@ impl Grid {
         } else {
             f32::INFINITY
         };
-        let dtx = if d.x != 0. { CELL / d.x.abs() } else { f32::INFINITY };
-        let dty = if d.y != 0. { CELL / d.y.abs() } else { f32::INFINITY };
+        let dtx = if d.x != 0. {
+            CELL / d.x.abs()
+        } else {
+            f32::INFINITY
+        };
+        let dty = if d.y != 0. {
+            CELL / d.y.abs()
+        } else {
+            f32::INFINITY
+        };
         for _ in 0..4 * N {
             if !ok(j as usize * N + i as usize) {
                 return false;
@@ -537,9 +545,17 @@ mod tests {
             .map(|p| p.0)
             .collect();
         let shut = trees.iter().filter(|&&p| !g.walkable(p)).count();
-        assert!(shut * 10 >= trees.len() * 9, "{shut} of {} trees block", trees.len());
+        assert!(
+            shut * 10 >= trees.len() * 9,
+            "{shut} of {} trees block",
+            trees.len()
+        );
         let open = g.open.iter().filter(|&&o| o).count();
-        println!("open cells {open} of {} ({:.0}%)", N * N, 100. * open as f32 / (N * N) as f32);
+        println!(
+            "open cells {open} of {} ({:.0}%)",
+            N * N,
+            100. * open as f32 / (N * N) as f32
+        );
     }
 
     #[test]
@@ -597,7 +613,10 @@ mod tests {
             }
         }
         let mut dot = |p: Vec2, c: [u8; 3]| {
-            let (x, y) = ((p.x / CELL * s as f32) as usize, (p.y / CELL * s as f32) as usize);
+            let (x, y) = (
+                (p.x / CELL * s as f32) as usize,
+                (p.y / CELL * s as f32) as usize,
+            );
             if x < w && y < w {
                 px[y * w + x] = c;
             }
@@ -639,17 +658,27 @@ mod tests {
             let p = center(k % N, k / N);
             for (n, _) in g.neighbours(k) {
                 let q = center(n % N, n / N);
-                if layout::tier_at(p) != layout::tier_at(q) && !(tiers::passage(p) && tiers::passage(q)) {
+                if layout::tier_at(p) != layout::tier_at(q)
+                    && !(tiers::passage(p) && tiers::passage(q))
+                {
                     leaks.push((p, q));
                 }
             }
         }
-        assert!(leaks.is_empty(), "{} tier steps off any ramp, e.g. {:?}", leaks.len(), &leaks[..leaks.len().min(5)]);
+        assert!(
+            leaks.is_empty(),
+            "{} tier steps off any ramp, e.g. {:?}",
+            leaks.len(),
+            &leaks[..leaks.len().min(5)]
+        );
         for r in ramps() {
             // walkable from foot to top along its middle, in one straight walk
             let foot = r.c + r.dir * (r.half_len - 2.);
             let top = r.c - r.dir * (r.half_len - 2.);
-            assert!(g.walkable(foot) && g.walkable(top) && g.line_clear(foot, top), "ramp {r:?}");
+            assert!(
+                g.walkable(foot) && g.walkable(top) && g.line_clear(foot, top),
+                "ramp {r:?}"
+            );
             assert_eq!(layout::tier_at(top), r.upper);
             assert_eq!(layout::tier_at(foot), r.lower);
             // walled on both sides
@@ -663,7 +692,10 @@ mod tests {
         }
         // climbing to a base or a ledge away from its ramps means walking round to one:
         // the closest open pair across the cliff, far from every ramp
-        let cells: Vec<Vec2> = (0..N * N).filter(|&k| g.open[k]).map(|k| center(k % N, k / N)).collect();
+        let cells: Vec<Vec2> = (0..N * N)
+            .filter(|&k| g.open[k])
+            .map(|k| center(k % N, k / N))
+            .collect();
         let bases = BASES.iter().map(|&b| (b, 260., 360.));
         let ledges = tiers::ledge_plateaus().map(|k| (layout::lay().plateaus[k].0, 230., 360.));
         for (anchor, clear, reach) in bases.chain(ledges) {
@@ -671,13 +703,25 @@ mod tests {
                 p.distance(anchor) < 1500. && ramps().iter().all(|r| r.c.distance(**p) > clear)
             };
             let sd = |p: Vec2| tiers::high_sd(p);
-            let below: Vec<Vec2> = cells.iter().filter(near).filter(|p| layout::tier_at(**p) == layout::MID && sd(**p) < reach).copied().collect();
-            let above: Vec<Vec2> = cells.iter().filter(near).filter(|p| layout::tier_at(**p) == layout::HIGH && sd(**p) > -reach).copied().collect();
+            let below: Vec<Vec2> = cells
+                .iter()
+                .filter(near)
+                .filter(|p| layout::tier_at(**p) == layout::MID && sd(**p) < reach)
+                .copied()
+                .collect();
+            let above: Vec<Vec2> = cells
+                .iter()
+                .filter(near)
+                .filter(|p| layout::tier_at(**p) == layout::HIGH && sd(**p) > -reach)
+                .copied()
+                .collect();
             let (a, b) = below
                 .iter()
                 .flat_map(|a| above.iter().map(move |b| (*a, *b)))
                 .min_by(|x, y| x.0.distance(x.1).total_cmp(&y.0.distance(y.1)))
-                .unwrap_or_else(|| panic!("no open ground both sides of the cliff near {anchor:?}"));
+                .unwrap_or_else(|| {
+                    panic!("no open ground both sides of the cliff near {anchor:?}")
+                });
             let path = g.path(a, b);
             let mut at = a;
             let mut len = 0.;
@@ -686,7 +730,10 @@ mod tests {
                 len += at.distance(p);
                 at = p;
             }
-            assert!(len > 3. * a.distance(b), "{a:?} climbs straight to {b:?} ({len:.0} units)");
+            assert!(
+                len > 3. * a.distance(b),
+                "{a:?} climbs straight to {b:?} ({len:.0} units)"
+            );
         }
     }
 
@@ -708,11 +755,13 @@ mod tests {
                 }
             }
         }
-        let reached = |p: Vec2, r: f32| {
-            (0..N * N).any(|k| reach[k] && center(k % N, k / N).distance(p) <= r)
-        };
+        let reached =
+            |p: Vec2, r: f32| (0..N * N).any(|k| reach[k] && center(k % N, k / N).distance(p) <= r);
         for team in 0..2 {
-            assert!(reach[g.index(crate::contract::fountain(team))], "fountain {team}");
+            assert!(
+                reach[g.index(crate::contract::fountain(team))],
+                "fountain {team}"
+            );
             assert!(reached(BASES[team], 170. + 40.), "core {team}");
             for lane in 0..3 {
                 for tier in 0..2 {
@@ -753,12 +802,21 @@ mod tests {
                         let aim = from + dir * 900.;
                         let q = g.nearest_open_within(from, aim, reach);
                         n += 1;
-                        assert!(g.walkable(q), "{from:?} -> {aim:?}: landed in a closed cell {q:?}");
+                        assert!(
+                            g.walkable(q),
+                            "{from:?} -> {aim:?}: landed in a closed cell {q:?}"
+                        );
                         let d = q.distance(from);
-                        assert!(d <= reach + 1e-3, "{from:?} -> {aim:?}: {d} past reach {reach}");
+                        assert!(
+                            d <= reach + 1e-3,
+                            "{from:?} -> {aim:?}: {d} past reach {reach}"
+                        );
                         let want = (from + dir * reach).clamp(Vec2::ZERO, Vec2::splat(SIZE - 0.01));
                         if g.walkable(want) && want.distance(from) <= reach - 0.02 {
-                            assert!(q.distance(want) < 0.05, "{from:?}: open aim {want:?} moved to {q:?}");
+                            assert!(
+                                q.distance(want) < 0.05,
+                                "{from:?}: open aim {want:?} moved to {q:?}"
+                            );
                         } else {
                             moved += 1;
                         }
@@ -793,7 +851,10 @@ mod tests {
                 }
             }
         }
-        assert!(n > 20_000 && moved > 500, "the sweep never met blocked ground: {n} casts, {moved} moved");
+        assert!(
+            n > 20_000 && moved > 500,
+            "the sweep never met blocked ground: {n} casts, {moved} moved"
+        );
     }
 
     #[test]

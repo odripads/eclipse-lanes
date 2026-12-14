@@ -42,7 +42,11 @@ pub const REVEAL_SIGHT: f32 = 90.;
 /// The tier of each cell (at its centre).
 fn cell_tiers() -> &'static [u8] {
     static T: OnceLock<Vec<u8>> = OnceLock::new();
-    T.get_or_init(|| (0..N * N).map(|c| layout::tier_at(center((c % N) as i32, (c / N) as i32))).collect())
+    T.get_or_init(|| {
+        (0..N * N)
+            .map(|c| layout::tier_at(center((c % N) as i32, (c / N) as i32)))
+            .collect()
+    })
 }
 
 /// The tier of cell `(i, j)` (at its centre).
@@ -194,10 +198,26 @@ fn rays(bits: &mut [u64], p: Vec2, r: f32, tier: u8) {
         let (si, sj) = (d.x.signum() as i32, d.y.signum() as i32);
         let next = |c: i32, s: i32| (c + (s > 0) as i32) as f32 * CELL;
         let (mut i, mut j) = (ci, cj);
-        let mut tx = if d.x != 0. { (next(i, si) - p.x) / d.x } else { f32::INFINITY };
-        let mut ty = if d.y != 0. { (next(j, sj) - p.y) / d.y } else { f32::INFINITY };
-        let dtx = if d.x != 0. { CELL / d.x.abs() } else { f32::INFINITY };
-        let dty = if d.y != 0. { CELL / d.y.abs() } else { f32::INFINITY };
+        let mut tx = if d.x != 0. {
+            (next(i, si) - p.x) / d.x
+        } else {
+            f32::INFINITY
+        };
+        let mut ty = if d.y != 0. {
+            (next(j, sj) - p.y) / d.y
+        } else {
+            f32::INFINITY
+        };
+        let dtx = if d.x != 0. {
+            CELL / d.x.abs()
+        } else {
+            f32::INFINITY
+        };
+        let dty = if d.y != 0. {
+            CELL / d.y.abs()
+        } else {
+            f32::INFINITY
+        };
         loop {
             if tx < ty {
                 i += si;
@@ -301,8 +321,14 @@ mod tests {
         let mut plain = vec![0u64; WORDS];
         disc(&mut plain, c, HERO_SIGHT, 2);
         let disc_n = count(&plain);
-        assert!(lit < disc_n, "trees should hide part of the disc: {lit} vs {disc_n}");
-        assert!(lit * 5 > disc_n, "the open X and the forest edge stay lit: {lit} vs {disc_n}");
+        assert!(
+            lit < disc_n,
+            "trees should hide part of the disc: {lit} vs {disc_n}"
+        );
+        assert!(
+            lit * 5 > disc_n,
+            "the open X and the forest edge stay lit: {lit} vs {disc_n}"
+        );
         // the cached view matches a fresh cast from the cell centre
         let mut fresh = vec![0u64; WORDS];
         let (i, j) = cell_of(c);
@@ -322,10 +348,16 @@ mod tests {
         assert_eq!(layout::tier_at(top), layout::HIGH);
         let mut s = Sight::default();
         s.light(0, foot, Eyes::Hero);
-        assert!(s.sees(0, foot) && !s.sees(0, top), "mid sees up onto the plateau");
+        assert!(
+            s.sees(0, foot) && !s.sees(0, top),
+            "mid sees up onto the plateau"
+        );
         let mut s = Sight::default();
         s.light(0, top, Eyes::Hero);
-        assert!(s.sees(0, top) && s.sees(0, foot), "the plateau doesn't see down");
+        assert!(
+            s.sees(0, top) && s.sees(0, foot),
+            "the plateau doesn't see down"
+        );
         // a ward below sees up, and the fog lifts there
         let mut s = Sight::default();
         s.light(0, foot, Eyes::Ward);

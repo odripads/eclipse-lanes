@@ -498,8 +498,13 @@ fn ground_pixel(p: Vec2, fields: &Fields) -> Color {
     }
     // every tier cliff, whichever way it faces: a pale lip along its top and a shadow
     // along its foot (the south-facing faces above also get their rock band)
-    let around = [vec2(22.0, 0.0), vec2(-22.0, 0.0), vec2(0.0, 22.0), vec2(0.0, -22.0)]
-        .map(|d| fields.height.sample(p + d));
+    let around = [
+        vec2(22.0, 0.0),
+        vec2(-22.0, 0.0),
+        vec2(0.0, 22.0),
+        vec2(0.0, -22.0),
+    ]
+    .map(|d| fields.height.sample(p + d));
     let drop = h - around.iter().copied().fold(f32::MAX, f32::min);
     let rise = around.iter().copied().fold(f32::MIN, f32::max) - h;
     let lip = smoothstep(14.0, 34.0, drop) * (1.0 - face);
@@ -581,7 +586,9 @@ const TOWER_CLEARING: f32 = 200.0;
 const SHOP_CLEARING: f32 = 180.0;
 /// `p` is inside a shop's clearing.
 fn near_shop(p: Vec2) -> bool {
-    crate::sim::SHOP_SITES.iter().any(|&(_, at)| at.distance(p) < SHOP_CLEARING)
+    crate::sim::SHOP_SITES
+        .iter()
+        .any(|&(_, at)| at.distance(p) < SHOP_CLEARING)
 }
 #[derive(Clone, Copy)]
 pub struct Prop {
@@ -604,7 +611,13 @@ pub fn fill_forest(trees: impl Iterator<Item = (Vec2, f32, u32, u8)>) {
                 2 => TreeKind::Alder,
                 _ => TreeKind::Oak,
             };
-            registry.insert(Prop { pos, y: pos.y, scale, seed, kind: PropKind::Tree(kind) });
+            registry.insert(Prop {
+                pos,
+                y: pos.y,
+                scale,
+                seed,
+                kind: PropKind::Tree(kind),
+            });
         }
     });
 }
@@ -628,7 +641,10 @@ impl Prop {
                 (name, self.scale / 101.)
             }
             PropKind::Shrub => ("bush", self.scale / 25.),
-            PropKind::Rock => (["rock_a", "rock_b", "stump"][s as usize % 3], self.scale / 27.),
+            PropKind::Rock => (
+                ["rock_a", "rock_b", "stump"][s as usize % 3],
+                self.scale / 27.,
+            ),
             PropKind::Landmark(..) => return None,
         };
         Some((name, p, s as usize, size))

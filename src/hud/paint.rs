@@ -108,10 +108,17 @@ pub fn preload() {
             .iter()
             .map(|it| {
                 let name = slug(it.0);
-                ITEM_ART.iter().find(|s| s.0 == name).and_then(|s| decode(s.1)).map(|img| upload(&img))
+                ITEM_ART
+                    .iter()
+                    .find(|s| s.0 == name)
+                    .and_then(|s| decode(s.1))
+                    .map(|img| upload(&img))
             })
             .collect();
-        p.chrome = CHROME.iter().filter_map(|&(n, b)| Some((n, upload(&decode(b)?)))).collect();
+        p.chrome = CHROME
+            .iter()
+            .filter_map(|&(n, b)| Some((n, upload(&decode(b)?))))
+            .collect();
     });
 }
 
@@ -119,7 +126,12 @@ pub fn preload() {
 pub fn painted() -> Vec<&'static str> {
     PAINT.with(|p| {
         let p = p.borrow();
-        HEROES.iter().enumerate().filter(|(h, _)| p.sheets.get(*h).is_some_and(|s| s.is_some())).map(|(_, n)| *n).collect()
+        HEROES
+            .iter()
+            .enumerate()
+            .filter(|(h, _)| p.sheets.get(*h).is_some_and(|s| s.is_some()))
+            .map(|(_, n)| *n)
+            .collect()
     })
 }
 
@@ -140,14 +152,26 @@ fn quad(tex: &Texture2D, r: Rect, source: Option<Rect>, tint: Color, flip_x: boo
 
 /// Run `f` with chrome texture `name`; false when it isn't embedded.
 fn with_chrome(name: &str, f: impl FnOnce(&Texture2D)) -> bool {
-    PAINT.with(|p| p.borrow().chrome.iter().find(|c| c.0 == name).map(|c| f(&c.1)).is_some())
+    PAINT.with(|p| {
+        p.borrow()
+            .chrome
+            .iter()
+            .find(|c| c.0 == name)
+            .map(|c| f(&c.1))
+            .is_some()
+    })
 }
 
 /// Where ability `slot` sits in a sheet: Q top left, W top right, E bottom left, R bottom
 /// right, inset a texel so mipmaps don't pull in the neighbouring painting.
 fn cell_src(slot: usize) -> Rect {
     let s = slot.min(3);
-    Rect::new((s % 2) as f32 * CELL + 1., (s / 2) as f32 * CELL + 1., CELL - 2., CELL - 2.)
+    Rect::new(
+        (s % 2) as f32 * CELL + 1.,
+        (s / 2) as f32 * CELL + 1.,
+        CELL - 2.,
+        CELL - 2.,
+    )
 }
 
 /// Ability `slot` of `hero` painted into `r` (the greyed copy when `grey`), tinted.
@@ -155,7 +179,9 @@ fn cell_src(slot: usize) -> Rect {
 pub fn spell(hero: usize, slot: usize, r: Rect, grey: bool, tint: Color) -> bool {
     PAINT.with(|p| {
         let p = p.borrow();
-        let Some(Some(sheet)) = p.sheets.get(hero) else { return false };
+        let Some(Some(sheet)) = p.sheets.get(hero) else {
+            return false;
+        };
         quad(&sheet[grey as usize], r, Some(cell_src(slot)), tint, false);
         true
     })
@@ -165,7 +191,9 @@ pub fn spell(hero: usize, slot: usize, r: Rect, grey: bool, tint: Color) -> bool
 pub fn item(k: usize, r: Rect, tint: Color) -> bool {
     PAINT.with(|p| {
         let p = p.borrow();
-        let Some(Some(tex)) = p.items.get(k) else { return false };
+        let Some(Some(tex)) = p.items.get(k) else {
+            return false;
+        };
         quad(tex, r, None, tint, false);
         true
     })
@@ -179,8 +207,14 @@ pub fn sweep(r: Rect, left: f32, c: Color, mirror: bool) -> bool {
     if left <= 0. {
         return true;
     }
-    let k = ((left.min(1.) * (SWEEP_FRAMES - 1) as f32).round() as usize).clamp(1, SWEEP_FRAMES - 1);
-    let src = Rect::new((k % 16) as f32 * SWEEP_CELL, (k / 16) as f32 * SWEEP_CELL, SWEEP_CELL, SWEEP_CELL);
+    let k =
+        ((left.min(1.) * (SWEEP_FRAMES - 1) as f32).round() as usize).clamp(1, SWEEP_FRAMES - 1);
+    let src = Rect::new(
+        (k % 16) as f32 * SWEEP_CELL,
+        (k / 16) as f32 * SWEEP_CELL,
+        SWEEP_CELL,
+        SWEEP_CELL,
+    );
     with_chrome("sweep", |t| quad(t, r, Some(src), c, mirror))
 }
 
@@ -188,7 +222,13 @@ pub fn sweep(r: Rect, left: f32, c: Color, mirror: bool) -> bool {
 pub fn frame(r: Rect, ornate: bool, tint: Color) {
     let grow = r.w * if ornate { ORNATE_PAD } else { BEVEL_PAD };
     let drawn = with_chrome(if ornate { "ornate_gold" } else { "bevel_gold" }, |t| {
-        quad(t, Rect::new(r.x - grow, r.y - grow, r.w + grow * 2., r.h + grow * 2.), None, tint, false)
+        quad(
+            t,
+            Rect::new(r.x - grow, r.y - grow, r.w + grow * 2., r.h + grow * 2.),
+            None,
+            tint,
+            false,
+        )
     });
     if !drawn {
         let c = Color::new(GOLD.r * tint.r, GOLD.g * tint.g, GOLD.b * tint.b, tint.a);
@@ -200,7 +240,13 @@ pub fn frame(r: Rect, ornate: bool, tint: Color) {
 pub fn bevel(r: Rect, tint: Color) {
     let grow = r.w * BEVEL_PAD;
     let drawn = with_chrome("bevel", |t| {
-        quad(t, Rect::new(r.x - grow, r.y - grow, r.w + grow * 2., r.h + grow * 2.), None, tint, false)
+        quad(
+            t,
+            Rect::new(r.x - grow, r.y - grow, r.w + grow * 2., r.h + grow * 2.),
+            None,
+            tint,
+            false,
+        )
     });
     if !drawn {
         draw_rectangle_lines(r.x - 1., r.y - 1., r.w + 2., r.h + 2., 2., tint);
@@ -210,9 +256,19 @@ pub fn bevel(r: Rect, tint: Color) {
 fn soft(name: &str, r: Rect, c: Color, grow: f32) {
     let half = r.size() * 0.5 * grow;
     let pad = half.x * 2. * GLOW_PAD;
-    let box_ = Rect::new(r.center().x - half.x - pad, r.center().y - half.y - pad, (half.x + pad) * 2., (half.y + pad) * 2.);
+    let box_ = Rect::new(
+        r.center().x - half.x - pad,
+        r.center().y - half.y - pad,
+        (half.x + pad) * 2.,
+        (half.y + pad) * 2.,
+    );
     if !with_chrome(name, |t| quad(t, box_, None, c, false)) {
-        let b = Rect::new(r.center().x - half.x, r.center().y - half.y, half.x * 2., half.y * 2.);
+        let b = Rect::new(
+            r.center().x - half.x,
+            r.center().y - half.y,
+            half.x * 2.,
+            half.y * 2.,
+        );
         if name == "glow" {
             draw_rectangle(b.x, b.y, b.w, b.h, c.with_alpha(c.a * 0.4));
         } else {
@@ -237,7 +293,9 @@ pub fn sheen(r: Rect, phase: f32, alpha: f32) {
         return;
     }
     let src = Rect::new(128. * (1. - phase), 0., 64., 64.);
-    with_chrome("sheen", |t| quad(t, r, Some(src), Color::new(1., 1., 1., alpha), false));
+    with_chrome("sheen", |t| {
+        quad(t, r, Some(src), Color::new(1., 1., 1., alpha), false)
+    });
 }
 
 /// An empty inventory slot: recessed slate with a faint engraved star.
@@ -260,7 +318,10 @@ mod tests {
         for tok in text.split('"').skip(1).step_by(2) {
             if tok.len() == 6 && tok.chars().all(|c| c.is_ascii_hexdigit()) {
                 let v = |k: usize| u8::from_str_radix(&tok[k..k + 2], 16).unwrap() as f32;
-                out.last_mut().expect("a colour before any hero").1.push([v(0), v(2), v(4)]);
+                out.last_mut()
+                    .expect("a colour before any hero")
+                    .1
+                    .push([v(0), v(2), v(4)]);
             } else {
                 out.push((tok.to_string(), vec![]));
             }
@@ -275,8 +336,12 @@ mod tests {
         for gy in 0..4 {
             for gx in 0..4 {
                 let (mut sum, mut n) = ([0f32; 3], 0.);
-                for y in (src.y + gy as f32 * step) as usize..(src.y + (gy + 1) as f32 * step) as usize {
-                    for x in (src.x + gx as f32 * step) as usize..(src.x + (gx + 1) as f32 * step) as usize {
+                for y in
+                    (src.y + gy as f32 * step) as usize..(src.y + (gy + 1) as f32 * step) as usize
+                {
+                    for x in (src.x + gx as f32 * step) as usize
+                        ..(src.x + (gx + 1) as f32 * step) as usize
+                    {
                         let i = (y * img.width as usize + x) * 4;
                         for c in 0..3 {
                             sum[c] += img.bytes[i + c] as f32;
@@ -291,7 +356,11 @@ mod tests {
     }
 
     fn rms(a: &[[f32; 3]], b: &[[f32; 3]]) -> f32 {
-        let d: f32 = a.iter().zip(b).map(|(p, q)| (0..3).map(|c| (p[c] - q[c]).powi(2)).sum::<f32>()).sum();
+        let d: f32 = a
+            .iter()
+            .zip(b)
+            .map(|(p, q)| (0..3).map(|c| (p[c] - q[c]).powi(2)).sum::<f32>())
+            .sum();
         (d / (a.len() * 3) as f32).sqrt()
     }
 
@@ -307,22 +376,43 @@ mod tests {
         for h in HEROES {
             let name = h.to_lowercase();
             if !fps.iter().any(|f| f.0 == name) {
-                assert!(!SHEETS.iter().any(|s| s.0 == name), "{name} has a sheet but no fingerprint record");
+                assert!(
+                    !SHEETS.iter().any(|s| s.0 == name),
+                    "{name} has a sheet but no fingerprint record"
+                );
                 continue;
             }
-            let sheet = SHEETS.iter().find(|s| s.0 == name).unwrap_or_else(|| panic!("no sheet for {name}"));
+            let sheet = SHEETS
+                .iter()
+                .find(|s| s.0 == name)
+                .unwrap_or_else(|| panic!("no sheet for {name}"));
             let img = decode(sheet.1).expect("sheet decodes");
-            assert!(img.width >= 256 && img.height >= 256, "{name} sheet is {}x{}", img.width, img.height);
-            let fp = &fps.iter().find(|f| f.0 == name).unwrap_or_else(|| panic!("no record for {name}")).1;
+            assert!(
+                img.width >= 256 && img.height >= 256,
+                "{name} sheet is {}x{}",
+                img.width,
+                img.height
+            );
+            let fp = &fps
+                .iter()
+                .find(|f| f.0 == name)
+                .unwrap_or_else(|| panic!("no record for {name}"))
+                .1;
             assert_eq!(fp.len(), 64, "{name}: four slots of 16 colours");
             for slot in 0..4 {
                 let g = grid(&img, cell_src(slot));
                 let own = rms(&g, &fp[slot * 16..slot * 16 + 16]);
                 for other in (0..4).filter(|&o| o != slot) {
                     let d = rms(&g, &fp[other * 16..other * 16 + 16]);
-                    assert!(own < d, "{name} slot {slot} looks like slot {other} ({own:.1} vs {d:.1})");
+                    assert!(
+                        own < d,
+                        "{name} slot {slot} looks like slot {other} ({own:.1} vs {d:.1})"
+                    );
                 }
-                assert!(own <= 8., "{name} slot {slot} is {own:.1} of 255 from its painting");
+                assert!(
+                    own <= 8.,
+                    "{name} slot {slot} is {own:.1} of 255 from its painting"
+                );
                 worst = worst.max(own);
                 cells += 1;
             }

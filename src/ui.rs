@@ -458,7 +458,11 @@ impl Ui {
                 portrait(i, c, 0.98);
             }
             self.mid(
-                &if i < 10 { format!("{}", (i + 1) % 10) } else { format!("↑{}", i - 9) },
+                &if i < 10 {
+                    format!("{}", (i + 1) % 10)
+                } else {
+                    format!("↑{}", i - 9)
+                },
                 r.x + 18.,
                 top + 24.,
                 15.,

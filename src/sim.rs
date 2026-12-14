@@ -98,12 +98,7 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 14] = [
         ),
     ],
     [
-        (
-            "Duskcut",
-            "Blink behind an enemy and strike it",
-            70.,
-            9.,
-        ),
+        ("Duskcut", "Blink behind an enemy and strike it", 70., 9.),
         (
             "Smoke Veil",
             "Shed slows, turn invisible, +25% speed; next attack ambushes",
@@ -587,17 +582,53 @@ pub struct WardSpot {
 
 pub const WARD_SPOTS: [WardSpot; 9] = [
     // the Gloamwell's two spots, on our bank, clear of the fight in its ring
-    WardSpot { at: WardAt::Shrine(0), offset: vec2(-230., 230.), from: 60. },
-    WardSpot { at: WardAt::Shrine(1), offset: vec2(-230., 230.), from: 60. },
+    WardSpot {
+        at: WardAt::Shrine(0),
+        offset: vec2(-230., 230.),
+        from: 60.,
+    },
+    WardSpot {
+        at: WardAt::Shrine(1),
+        offset: vec2(-230., 230.),
+        from: 60.,
+    },
     // the river beside each crossing, a little upstream of the lane traffic
-    WardSpot { at: WardAt::Bridge(0), offset: vec2(300., 260.), from: 0. },
-    WardSpot { at: WardAt::Bridge(2), offset: vec2(-300., -260.), from: 0. },
-    WardSpot { at: WardAt::Bridge(1), offset: vec2(-330., -280.), from: 150. },
+    WardSpot {
+        at: WardAt::Bridge(0),
+        offset: vec2(300., 260.),
+        from: 0.,
+    },
+    WardSpot {
+        at: WardAt::Bridge(2),
+        offset: vec2(-300., -260.),
+        from: 0.,
+    },
+    WardSpot {
+        at: WardAt::Bridge(1),
+        offset: vec2(-330., -280.),
+        from: 150.,
+    },
     // the enemy's jungle: its two ledges and the middle of its trails
-    WardSpot { at: WardAt::LedgeTop(8), offset: vec2(0., 0.), from: 300. },
-    WardSpot { at: WardAt::LedgeTop(9), offset: vec2(0., 0.), from: 300. },
-    WardSpot { at: WardAt::Trail(2, 2), offset: vec2(0., 0.), from: 420. },
-    WardSpot { at: WardAt::Trail(3, 2), offset: vec2(0., 0.), from: 420. },
+    WardSpot {
+        at: WardAt::LedgeTop(8),
+        offset: vec2(0., 0.),
+        from: 300.,
+    },
+    WardSpot {
+        at: WardAt::LedgeTop(9),
+        offset: vec2(0., 0.),
+        from: 300.,
+    },
+    WardSpot {
+        at: WardAt::Trail(2, 2),
+        offset: vec2(0., 0.),
+        from: 420.,
+    },
+    WardSpot {
+        at: WardAt::Trail(3, 2),
+        offset: vec2(0., 0.),
+        from: 420.,
+    },
 ];
 
 impl WardSpot {
@@ -616,7 +647,11 @@ impl WardSpot {
             }
             WardAt::Point(p) => p,
         } + self.offset;
-        let p = if team == 0 { p } else { crate::layout::tiers::mirror(p) };
+        let p = if team == 0 {
+            p
+        } else {
+            crate::layout::tiers::mirror(p)
+        };
         nav::grid().nearest_open(p.clamp(Vec2::splat(40.), Vec2::splat(SIZE - 40.)))
     }
 }
@@ -739,12 +774,78 @@ const fn neutral(
 /// Bounties sit beside the lane creeps' (22 / 32 gold, 62 experience): a small camp
 /// pays about a third of a wave, an elder camp a wave and a bit.
 pub const NEUTRALS: [NeutralStats; 6] = [
-    neutral("Mire Imp", "neutral_imp", 260., 11., 80., 290., 1.0, (0.4, 0.4, 0.), (17., 15.), (13, 50.)),
-    neutral("Ridge Lynx", "neutral_lynx", 400., 17., 80., 350., 0.95, (0.35, 0.35, 0.), (20., 17.), (20, 70.)),
-    neutral("Hollow Shaman", "neutral_shaman", 320., 14., 450., 300., 1.2, (0.45, 0.4, 900.), (18., 15.), (26, 90.)),
-    neutral("Stone Warden", "neutral_warden", 1000., 34., 100., 280., 1.3, (0.5, 0.5, 0.), (34., 30.), (50, 160.)),
-    neutral("Shard Sprite", "neutral_sprite", 330., 16., 420., 300., 1.1, (0.4, 0.4, 950.), (16., 14.), (20, 70.)),
-    neutral("Elder Drake", "neutral_drake", 1150., 40., 480., 280., 1.4, (0.55, 0.5, 650.), (38., 32.), (66, 210.)),
+    neutral(
+        "Mire Imp",
+        "neutral_imp",
+        260.,
+        11.,
+        80.,
+        290.,
+        1.0,
+        (0.4, 0.4, 0.),
+        (17., 15.),
+        (13, 50.),
+    ),
+    neutral(
+        "Ridge Lynx",
+        "neutral_lynx",
+        400.,
+        17.,
+        80.,
+        350.,
+        0.95,
+        (0.35, 0.35, 0.),
+        (20., 17.),
+        (20, 70.),
+    ),
+    neutral(
+        "Hollow Shaman",
+        "neutral_shaman",
+        320.,
+        14.,
+        450.,
+        300.,
+        1.2,
+        (0.45, 0.4, 900.),
+        (18., 15.),
+        (26, 90.),
+    ),
+    neutral(
+        "Stone Warden",
+        "neutral_warden",
+        1000.,
+        34.,
+        100.,
+        280.,
+        1.3,
+        (0.5, 0.5, 0.),
+        (34., 30.),
+        (50, 160.),
+    ),
+    neutral(
+        "Shard Sprite",
+        "neutral_sprite",
+        330.,
+        16.,
+        420.,
+        300.,
+        1.1,
+        (0.4, 0.4, 950.),
+        (16., 14.),
+        (20, 70.),
+    ),
+    neutral(
+        "Elder Drake",
+        "neutral_drake",
+        1150.,
+        40.,
+        480.,
+        280.,
+        1.4,
+        (0.55, 0.5, 650.),
+        (38., 32.),
+        (66, 210.),
+    ),
 ];
 
 /// Camp kinds: small, medium, large and the hard ("elder") camp.
@@ -1720,7 +1821,10 @@ pub fn docs_base_table() -> String {
         if (v - v.round()).abs() < 1e-3 {
             format!("{}", v.round() as i64)
         } else {
-            format!("{v:.2}").trim_end_matches('0').trim_end_matches('.').to_string()
+            format!("{v:.2}")
+                .trim_end_matches('0')
+                .trim_end_matches('.')
+                .to_string()
         }
     };
     let mut out = String::from(
@@ -2257,7 +2361,10 @@ impl Game {
 
     /// Whetted Edge: hero `i` whets its glaive by `n` notches (if it has learned it).
     fn whet(&mut self, i: usize, n: f32) {
-        if i < 10 && self.hero_kind(i).is_some_and(|h| is_passive(h, 2)) && self.inner.ex[i].ranks[2] > 0 {
+        if i < 10
+            && self.hero_kind(i).is_some_and(|h| is_passive(h, 2))
+            && self.inner.ex[i].ranks[2] > 0
+        {
             let e = &mut self.inner.ex[i];
             e.edge = (e.edge + n).min(EDGE_MAX);
         }
@@ -2306,7 +2413,8 @@ impl Game {
     /// below sees it for a moment (`HIGH_GROUND_REVEAL`). The jungle has no fog, so
     /// nothing is revealed to it.
     fn reveal_downhill(&mut self, i: usize, at: Vec2, to_team: usize) {
-        if to_team < 2 && self.tier(i) > crate::layout::tier_at(at) && self.units[i].team != to_team {
+        if to_team < 2 && self.tier(i) > crate::layout::tier_at(at) && self.units[i].team != to_team
+        {
             let until = self.time + HIGH_GROUND_REVEAL;
             let r = &mut self.inner.ex[i].revealed[to_team.min(1)];
             *r = r.max(until);
@@ -2332,7 +2440,11 @@ impl Game {
             Some(z) if e.weight < PIN_TIME - 1e-3 => {
                 // the count the next pulse would keep, rising smoothly in between
                 let since = (self.time - e.weight_t).clamp(0., z.period);
-                let held = if self.time - e.weight_t > z.period + 0.05 { 0. } else { e.weight };
+                let held = if self.time - e.weight_t > z.period + 0.05 {
+                    0.
+                } else {
+                    e.weight
+                };
                 (held + since).min(PIN_TIME)
             }
             _ => 0.,
@@ -2366,7 +2478,9 @@ impl Game {
             if u.team < 2 {
                 let eyes = match u.kind {
                     Kind::Hero(_) => Eyes::Hero,
-                    Kind::Melee | Kind::Ranged | Kind::Neutral(_) | Kind::Boss | Kind::Courier => Eyes::Creep,
+                    Kind::Melee | Kind::Ranged | Kind::Neutral(_) | Kind::Boss | Kind::Courier => {
+                        Eyes::Creep
+                    }
                     Kind::Tower => Eyes::Tower,
                     Kind::Core => Eyes::Core,
                     Kind::Ward => Eyes::Ward,
@@ -2399,7 +2513,11 @@ impl Game {
         let full = u.team == team || self.winner.is_some();
         let seen = self.alive(i) && !self.hidden(i, team);
         ScoreIntel {
-            slots: if full || seen { self.item_slots(i) } else { self.inner.scouted_slots[i] },
+            slots: if full || seen {
+                self.item_slots(i)
+            } else {
+                self.inner.scouted_slots[i]
+            },
             gold: full.then_some(u.gold),
             dealt: full.then_some(self.inner.dealt[i]),
         }
@@ -2642,7 +2760,10 @@ impl Game {
                 own(unit) || (sees && unit < self.units.len() && !self.hidden(unit, team))
             }
             Cue::Respawn { unit } => own(unit) || sees,
-            Cue::ItemUse { src, .. } | Cue::Plant { src } | Cue::Crit { src, .. } | Cue::Bash { src, .. } => {
+            Cue::ItemUse { src, .. }
+            | Cue::Plant { src }
+            | Cue::Crit { src, .. }
+            | Cue::Bash { src, .. } => {
                 own(src) || (sees && src < self.units.len() && !self.hidden(src, team))
             }
             Cue::Miss { src, tgt } => own(src) || own(tgt) || sees,
@@ -2650,11 +2771,16 @@ impl Game {
             Cue::Delivered { unit } => own(unit),
             // a teleport's marker shows to whoever sees where it lands
             Cue::TeleportStart { src } | Cue::TeleportCancel { src } => own(src) || sees,
-            Cue::Teleport { src } => own(src) || (sees && src < self.units.len() && !self.hidden(src, team)),
+            Cue::Teleport { src } => {
+                own(src) || (sees && src < self.units.len() && !self.hidden(src, team))
+            }
             Cue::TowerUnderAttack { team: t } => t == team || sees,
             Cue::ShrineRise { .. } | Cue::ShrineClaim { .. } => true,
             Cue::NeutralSkill { .. } => sees,
-            Cue::BossSlain { .. } | Cue::Pickup { item: TIDE_EMBER, .. } => true,
+            Cue::BossSlain { .. }
+            | Cue::Pickup {
+                item: TIDE_EMBER, ..
+            } => true,
             Cue::Pickup { unit, .. }
             | Cue::EmberSave { unit, .. }
             | Cue::EmberRevive { unit }
@@ -2722,7 +2848,10 @@ impl Game {
 
     /// Ground markers and their hit targets use the same sight and expiry rules.
     pub fn visible_drops(&self, team: usize) -> impl Iterator<Item = &Drop> {
-        self.inner.drops.iter().filter(move |d| d.fade > self.time && self.sees(team, d.pos))
+        self.inner
+            .drops
+            .iter()
+            .filter(move |d| d.fade > self.time && self.sees(team, d.pos))
     }
 
     pub fn drop_at(&self, team: usize, p: Vec2) -> Option<&Drop> {
@@ -2873,7 +3002,10 @@ impl Game {
     }
 
     pub(crate) fn plant_by(&mut self, i: usize, p: Vec2) -> bool {
-        if i >= 10 || !self.alive(i) || self.winner.is_some() || self.units[i].items[WATCHLIGHT] == 0
+        if i >= 10
+            || !self.alive(i)
+            || self.winner.is_some()
+            || self.units[i].items[WATCHLIGHT] == 0
         {
             return false;
         }
@@ -2926,7 +3058,11 @@ impl Game {
 
     /// Seconds left on ward `i` (0 for anything else).
     pub fn ward_life(&self, i: usize) -> f32 {
-        if self.units.get(i).is_some_and(|u| u.kind == Kind::Ward && u.hp > 0.) {
+        if self
+            .units
+            .get(i)
+            .is_some_and(|u| u.kind == Kind::Ward && u.hp > 0.)
+        {
             (self.inner.ex[i].expire - self.time).max(0.)
         } else {
             0.
@@ -3262,9 +3398,8 @@ impl Game {
                 && pos.distance(u.pos) <= range + radius(u.kind) + 30.
                 && u.pos.distance(p) <= if hero { 260. } else { 170. }
         };
-        let score = |j: usize| {
-            self.units[j].pos.distance(p) - if j < 10 { HERO_AIM_BIAS } else { 0. }
-        };
+        let score =
+            |j: usize| self.units[j].pos.distance(p) - if j < 10 { HERO_AIM_BIAS } else { 0. };
         (0..self.units.len())
             .filter(|&j| fits(j))
             .min_by(|&a, &b| score(a).total_cmp(&score(b)))
@@ -3347,7 +3482,9 @@ impl Game {
         }
         if is_ally_target(h, slot) {
             let range = ally_range(h, slot);
-            return self.ally_target(i, p, range, ally_self_ok(h, slot)).map(Some);
+            return self
+                .ally_target(i, p, range, ally_self_ok(h, slot))
+                .map(Some);
         }
         Some(None)
     }
@@ -4104,7 +4241,11 @@ impl Game {
     }
 
     fn root(&mut self, j: usize, t: f32) {
-        if is_struct(self.units[j].kind) || self.units[j].kind == Kind::Boss || self.inner.ex[j].rage > 0. || self.inner.ex[j].aloft > 0. {
+        if is_struct(self.units[j].kind)
+            || self.units[j].kind == Kind::Boss
+            || self.inner.ex[j].rage > 0.
+            || self.inner.ex[j].aloft > 0.
+        {
             return;
         }
         self.note_disable(j, true);
@@ -4143,7 +4284,11 @@ impl Game {
 
     /// Shove unit `j` `dist` units along `dir` over 0.25 s; it cannot act meanwhile.
     fn knock(&mut self, j: usize, dir: Vec2, dist: f32) {
-        if is_struct(self.units[j].kind) || self.units[j].kind == Kind::Boss || !self.alive(j) || self.inner.ex[j].aloft > 0. {
+        if is_struct(self.units[j].kind)
+            || self.units[j].kind == Kind::Boss
+            || !self.alive(j)
+            || self.inner.ex[j].aloft > 0.
+        {
             return;
         }
         const T: f32 = 0.25;
@@ -4638,7 +4783,9 @@ impl Game {
         let team = self.units[src].team;
         let me = self.units[src].pos;
         let from = self.units[j].pos;
-        let away = (from - me).try_normalize().unwrap_or(self.units[src].facing);
+        let away = (from - me)
+            .try_normalize()
+            .unwrap_or(self.units[src].facing);
         let to = (me + away * BECKON_GAP).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
         let to = nav::grid().nearest_open(to);
         self.interrupt(j);
@@ -4814,12 +4961,19 @@ impl Game {
         }
         // A shot from outside the pit cannot start or sustain a fight by itself.
         // Recheck the tank at impact, including death, invisibility and retreat.
-        if tk == Kind::Boss && !self.neutral_can_hit(tgt, self.tag(src))
+        if tk == Kind::Boss
+            && !self.neutral_can_hit(tgt, self.tag(src))
             && self.neutral_target(tgt).is_none()
         {
             const BLOCKED: &str = "Tharvok blocks the hit. Move closer to the pit.";
-            if src == 0 && !self.inner.events.iter().rev()
-                .take_while(|(at, _)| self.time - at < 5.).any(|(_, line)| line == BLOCKED)
+            if src == 0
+                && !self
+                    .inner
+                    .events
+                    .iter()
+                    .rev()
+                    .take_while(|(at, _)| self.time - at < 5.)
+                    .any(|(_, line)| line == BLOCKED)
             {
                 self.log(BLOCKED.into());
             }
@@ -5242,7 +5396,10 @@ impl Game {
     fn wall_block(&self, i: usize, from: Vec2, to: Vec2) -> Vec2 {
         let team = self.units[i].team;
         let k = self.units[i].kind;
-        if is_struct(k) || k == Kind::Boss || !self.inner.zones.iter().any(|z| z.wall && z.team != team) {
+        if is_struct(k)
+            || k == Kind::Boss
+            || !self.inner.zones.iter().any(|z| z.wall && z.team != team)
+        {
             return to;
         }
         let ru = body(self.units[i].kind).0;
@@ -6688,7 +6845,10 @@ impl Game {
             }
             self.inner.ex[i].target = t;
         }
-        let Some(t) = self.inner.ex[i].target.filter(|&t| self.neutral_can_hit(i, t)) else {
+        let Some(t) = self.inner.ex[i]
+            .target
+            .filter(|&t| self.neutral_can_hit(i, t))
+        else {
             self.inner.ex[i].target = None;
             self.inner.ex[i].neutral_cast = None;
             self.interrupt(i);
@@ -6704,7 +6864,12 @@ impl Game {
             self.inner.ex[i].engaged_at = now;
         }
         let idle = now - self.inner.ex[i].engaged_at;
-        let far = pos.distance(home) > if boss { BOSS_LEASH + 60. } else { NEUTRAL_LEASH };
+        let far = pos.distance(home)
+            > if boss {
+                BOSS_LEASH + 60.
+            } else {
+                NEUTRAL_LEASH
+            };
         // leash: drawn too far from home, or chasing unhurt (the boss: nobody in
         // reach) too long
         if far || (!boss && calm > NEUTRAL_CALM && idle > 0.5) || (boss && idle > BOSS_CALM) {
@@ -6782,7 +6947,8 @@ impl Game {
                     }
                     (BOSS_WAVE.0, BOSS_WAVE.1, 0.5, 2)
                 } else {
-                    if self.units[t].pos.distance(pos) > WARDEN_SLAM.1 + radius(self.units[t].kind) {
+                    if self.units[t].pos.distance(pos) > WARDEN_SLAM.1 + radius(self.units[t].kind)
+                    {
                         return;
                     }
                     (WARDEN_SLAM.0, WARDEN_SLAM.1, 8. / 14., 0)
@@ -6915,9 +7081,17 @@ impl Game {
             self.share_xp(team, vp, 1400., BOSS_BOUNTY.2);
         }
         let grid = nav::grid();
-        self.drop_item(TIDE_EMBER, grid.nearest_open(vp + vec2(-30., -20.)), now + EMBER_LIFE);
+        self.drop_item(
+            TIDE_EMBER,
+            grid.nearest_open(vp + vec2(-30., -20.)),
+            now + EMBER_LIFE,
+        );
         if kills >= 2 {
-            self.drop_item(DEEP_PEARL, grid.nearest_open(vp + vec2(35., 25.)), now + 2. * EMBER_LIFE);
+            self.drop_item(
+                DEEP_PEARL,
+                grid.nearest_open(vp + vec2(35., 25.)),
+                now + 2. * EMBER_LIFE,
+            );
         }
         self.fx(vp, vp, 260., NEUTRAL, 1.2, 18);
         self.cue(
@@ -6937,7 +7111,12 @@ impl Game {
     fn drop_item(&mut self, item: usize, pos: Vec2, fade: f32) {
         let id = self.inner.drop_seq;
         self.inner.drop_seq += 1;
-        self.inner.drops.push(Drop { id, item, pos, fade });
+        self.inner.drops.push(Drop {
+            id,
+            item,
+            pos,
+            fade,
+        });
     }
 
     /// Hero `v` fell holding the Tide Ember: no death, no bounty, no streak lost;
@@ -6962,7 +7141,10 @@ impl Game {
         self.inner.relics[2] += 1;
         self.cue(vp, Cue::EmberSave { unit: v, killer });
         let name = HEROES[self.hero_kind(v).unwrap_or(0)];
-        self.log(format!("{name} ({}) burned the Tide Ember", ["Dawn", "Dusk"][vt.min(1)]));
+        self.log(format!(
+            "{name} ({}) burned the Tide Ember",
+            ["Dawn", "Dusk"][vt.min(1)]
+        ));
     }
 
     /// Hero `i` takes ground item `id` if it stands in reach (one Ember at a time).
@@ -6989,7 +7171,13 @@ impl Game {
             _ => self.inner.ex[i].pearls += 1,
         }
         let at = self.units[i].pos;
-        self.cue(at, Cue::Pickup { unit: i, item: d.item });
+        self.cue(
+            at,
+            Cue::Pickup {
+                unit: i,
+                item: d.item,
+            },
+        );
         if d.item == TIDE_EMBER {
             let name = HEROES[self.hero_kind(i).unwrap_or(0)];
             let side = ["Dawn", "Dusk"][self.units[i].team.min(1)];
@@ -7242,7 +7430,10 @@ mod tests {
             }
         }
         let mean = lengths.iter().sum::<f32>() / lengths.len() as f32;
-        assert!((1500. ..=2700.).contains(&mean), "mean length {mean:.0} of {lengths:?}");
+        assert!(
+            (1500. ..=2700.).contains(&mean),
+            "mean length {mean:.0} of {lengths:?}"
+        );
         println!("cues: {all:?}");
         for name in [
             "AttackStart",
@@ -7355,7 +7546,8 @@ mod tests {
                             .step_by(threads)
                             .map(|k| {
                                 let hero = k % HEROES.len();
-                                let (g, at8) = run_sampled(hero, k as u64 * 7919 + salt, MATCH_LIMIT);
+                                let (g, at8) =
+                                    run_sampled(hero, k as u64 * 7919 + salt, MATCH_LIMIT);
                                 if g.winner.is_none() {
                                     println!(
                                         "undecided: hero {} seed {}",
@@ -7443,7 +7635,8 @@ mod tests {
             for i in 0..10 {
                 r.jungle_by_hero[g.hero_of(i).unwrap()] += g.inner.jungle_cs[i];
             }
-            r.boss_kills.push(g.inner.boss.slain.iter().map(|k| k.0).collect());
+            r.boss_kills
+                .push(g.inner.boss.slain.iter().map(|k| k.0).collect());
             for k in 0..4 {
                 r.relics[k] += g.inner.relics[k];
             }
@@ -7504,7 +7697,11 @@ mod tests {
                 .join(", "),
         );
         let kills: Vec<f32> = r.boss_kills.iter().flatten().copied().collect();
-        let firsts: Vec<f32> = r.boss_kills.iter().filter_map(|k| k.first().copied()).collect();
+        let firsts: Vec<f32> = r
+            .boss_kills
+            .iter()
+            .filter_map(|k| k.first().copied())
+            .collect();
         let mut fs = firsts.clone();
         fs.sort_by(|a, b| a.total_cmp(b));
         let mm = |t: f32| format!("{}:{:02}", (t / 60.) as i32, (t % 60.) as i32);
@@ -7563,7 +7760,9 @@ mod tests {
             let held: Vec<f32> = (0..3)
                 .map(|a| 100. * r.active_by_hero[h][a] as f32 / m)
                 .collect();
-            let mut top: Vec<usize> = (0..ITEM_KINDS).filter(|&k| r.made_by_hero[h][k] > 0).collect();
+            let mut top: Vec<usize> = (0..ITEM_KINDS)
+                .filter(|&k| r.made_by_hero[h][k] > 0)
+                .collect();
             top.sort_by_key(|&k| std::cmp::Reverse(r.made_by_hero[h][k]));
             println!(
                 "| {} | {} | {:.1} | {:.0} | {:.1} | {:.1} | {:.0} | {:.0} / {:.0} / {:.0} | {:.1} | {:.1} min, {:.1} min | {} |",
@@ -7588,13 +7787,19 @@ mod tests {
             );
         }
         let total: usize = r.made.iter().sum();
-        let mut all: Vec<usize> = (0..ITEM_KINDS).filter(|&k| ITEMS[k].category == Category::Upgrade).collect();
+        let mut all: Vec<usize> = (0..ITEM_KINDS)
+            .filter(|&k| ITEMS[k].category == Category::Upgrade)
+            .collect();
         all.sort_by_key(|&k| std::cmp::Reverse(r.made[k]));
         println!(
             "Completed items at the end ({:.1} / hero): {}",
             total as f32 / (10. * n),
             all.iter()
-                .map(|&k| format!("{} {:.1}%", SHOP[k].0, 100. * r.made[k] as f32 / total.max(1) as f32))
+                .map(|&k| format!(
+                    "{} {:.1}%",
+                    SHOP[k].0,
+                    100. * r.made[k] as f32 / total.max(1) as f32
+                ))
                 .collect::<Vec<_>>()
                 .join(", ")
         );
@@ -7613,7 +7818,10 @@ mod tests {
     /// Median time cores first owned a completed item, and the largest share
     /// one completed item has of all those held at the end.
     fn item_pace(r: &Roster) -> (f32, f32) {
-        let mut t: Vec<f32> = CORES.iter().flat_map(|&h| r.first_done[h].iter().copied()).collect();
+        let mut t: Vec<f32> = CORES
+            .iter()
+            .flat_map(|&h| r.first_done[h].iter().copied())
+            .collect();
         let played: usize = CORES.iter().map(|&h| r.played[h]).sum();
         let missing = played.saturating_sub(t.len());
         t.extend(std::iter::repeat_n(f32::INFINITY, missing));
@@ -7633,8 +7841,16 @@ mod tests {
         assert!((1500. ..=2700.).contains(&avg), "avg length {avg}");
         assert_eq!(r.never_cast, 0, "a hero never cast a spell");
         let (first, top) = item_pace(&r);
-        assert!((360. ..=840.).contains(&first), "cores' first completed item at {:.1} min", first / 60.);
-        assert!(top <= 0.3, "one completed item is {:.0}% of all held", top * 100.);
+        assert!(
+            (360. ..=840.).contains(&first),
+            "cores' first completed item at {:.1} min",
+            first / 60.
+        );
+        assert!(
+            top <= 0.3,
+            "one completed item is {:.0}% of all held",
+            top * 100.
+        );
     }
 
     /// Every hero against every other over 400 seeded matches: each hero wins
@@ -7685,7 +7901,11 @@ mod tests {
             "cores' median first completed item at {:.1} min",
             first / 60.
         );
-        assert!(top <= 0.22, "one completed item is {:.0}% of all held", top * 100.);
+        assert!(
+            top <= 0.22,
+            "one completed item is {:.0}% of all held",
+            top * 100.
+        );
     }
 
     /// Allied creeps (not summons) within 150 of `team`'s outer tower on `lane`.
@@ -7743,7 +7963,10 @@ mod tests {
                 let foe = 1 - team;
                 let tower = |tier: usize| {
                     (STRUCT0..FIRST_MINION)
-                        .find(|&s| g.units[s].kind == Kind::Tower && g.units[s].pos.distance(tower_pos(foe, lane, tier)) < 1.)
+                        .find(|&s| {
+                            g.units[s].kind == Kind::Tower
+                                && g.units[s].pos.distance(tower_pos(foe, lane, tier)) < 1.
+                        })
                         .unwrap()
                 };
                 let (outer, inner) = (tower(0), tower(1));
@@ -7760,17 +7983,28 @@ mod tests {
                     // the inner tower stands up on the base plateau: the creep has
                     // climbed the ramp when it stands beside it on high ground
                     let up = crate::layout::tier_at(g.units[c].pos) == crate::layout::HIGH;
-                    if !reached[0].is_nan() && up && g.units[c].pos.distance(g.units[inner].pos) < 300. {
+                    if !reached[0].is_nan()
+                        && up
+                        && g.units[c].pos.distance(g.units[inner].pos) < 300.
+                    {
                         reached[1] = g.time;
                         break;
                     }
-                    assert!(t < 30 * 240 - 1, "team {team} lane {lane}: creep stalled at {:?} (outer reached {:?})", g.units[c].pos, reached[0]);
+                    assert!(
+                        t < 30 * 240 - 1,
+                        "team {team} lane {lane}: creep stalled at {:?} (outer reached {:?})",
+                        g.units[c].pos,
+                        reached[0]
+                    );
                 }
                 assert!(
                     crate::layout::tier_at(tower_pos(foe, lane, 1)) == crate::layout::HIGH,
                     "the inner tower stands on high ground"
                 );
-                eprintln!("team {team} lane {lane}: outer tower at {:.0} s, inner at {:.0} s", reached[0], reached[1]);
+                eprintln!(
+                    "team {team} lane {lane}: outer tower at {:.0} s, inner at {:.0} s",
+                    reached[0], reached[1]
+                );
             }
         }
         for (hero, seed) in [(3usize, 2931u64), (7, 11), (0, 0xC0FF_EE11), (5, 77)] {
@@ -7781,7 +8015,9 @@ mod tests {
                     g.step(1. / 30.);
                 }
                 let lane_creep = |g: &Game, i: usize| {
-                    matches!(g.units[i].kind, Kind::Melee | Kind::Ranged) && g.alive(i) && g.inner.ex[i].owner.is_none()
+                    matches!(g.units[i].kind, Kind::Melee | Kind::Ranged)
+                        && g.alive(i)
+                        && g.inner.ex[i].owner.is_none()
                 };
                 let before: Vec<(usize, Vec2)> = (FIRST_MINION..g.units.len())
                     .filter(|&i| lane_creep(&g, i))
@@ -7795,17 +8031,25 @@ mod tests {
                     if !lane_creep(&g, i) {
                         continue;
                     }
-                    let Some(&(_, was)) = before.iter().find(|b| b.0 == g.units[i].id) else { continue };
+                    let Some(&(_, was)) = before.iter().find(|b| b.0 == g.units[i].id) else {
+                        continue;
+                    };
                     let p = g.units[i].pos;
                     let team = g.units[i].team;
                     let fighting = g.units.iter().enumerate().any(|(j, u)| {
-                        u.team != team && g.alive(j) && u.kind != Kind::Ward && u.pos.distance(p) < 900.
+                        u.team != team
+                            && g.alive(j)
+                            && u.kind != Kind::Ward
+                            && u.pos.distance(p) < 900.
                     });
                     if p.distance(was) < 25. && !fighting {
                         stalled.push((i, p));
                     }
                 }
-                assert!(stalled.is_empty(), "seed {seed} t={t}: lane creeps stalled out of any fight: {stalled:?}");
+                assert!(
+                    stalled.is_empty(),
+                    "seed {seed} t={t}: lane creeps stalled out of any fight: {stalled:?}"
+                );
             }
         }
     }
@@ -7820,14 +8064,22 @@ mod tests {
             let f = fountain(team);
             let core = BASES[team];
             let gap = f.distance(core) - body(Kind::Core).0 - body(Kind::Hero(0)).0;
-            assert!(gap >= 80., "team {team}: fountain only {gap:.0} clear of the core");
-            assert!(FOUNTAIN_BURN_RADIUS < f.distance(core) && FOUNTAIN_BURN_RADIUS < FOUNTAIN_RADIUS);
+            assert!(
+                gap >= 80.,
+                "team {team}: fountain only {gap:.0} clear of the core"
+            );
+            assert!(
+                FOUNTAIN_BURN_RADIUS < f.distance(core) && FOUNTAIN_BURN_RADIUS < FOUNTAIN_RADIUS
+            );
             assert!(grid.walkable(f), "team {team}: fountain in closed ground");
             let h = crate::layout::elevation_at(core);
             for k in 0..8 {
                 let q = f + Vec2::from_angle(k as f32 * 0.785) * 100.;
                 let e = crate::layout::elevation_at(q);
-                assert!((e - h).abs() < 1. || e > h, "team {team}: terrace dips to {e:.1} at {q:?}");
+                assert!(
+                    (e - h).abs() < 1. || e > h,
+                    "team {team}: terrace dips to {e:.1} at {q:?}"
+                );
             }
         }
         // a hero coming back to life is not pushed out of the core
@@ -7857,7 +8109,8 @@ mod tests {
                     if is_struct(u.kind) || u.hp <= 0. || g.inner.ex[i].owner.is_some() {
                         continue;
                     }
-                    let room = u.pos.distance(g.units[s].pos) - body(g.units[s].kind).0 - body(u.kind).0;
+                    let room =
+                        u.pos.distance(g.units[s].pos) - body(g.units[s].kind).0 - body(u.kind).0;
                     worst = worst.min(room);
                 }
             }
@@ -7895,7 +8148,9 @@ mod tests {
         g.inner.next_wave = f32::INFINITY;
         let mut seed = 0x5EED_u64;
         let mut open_point = || loop {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             let p = vec2(
                 ((seed >> 33) % 4600) as f32 + 100.,
                 ((seed >> 13) % 4600) as f32 + 100.,
@@ -7972,7 +8227,12 @@ mod tests {
                 let held = e.stun > 0. || e.root > 0. || e.channel > 0. || e.casting.is_some();
                 // a ranged hero trading blows from where it stands is busy, not stuck
                 let fighting = e.swing.is_some() || e.atk_cd > 0.;
-                if !going || held || fighting || g.units[i].hp <= 0. || g.units[i].pos.distance(anchor[i]) > 30. {
+                if !going
+                    || held
+                    || fighting
+                    || g.units[i].hp <= 0.
+                    || g.units[i].pos.distance(anchor[i]) > 30.
+                {
                     since[i] = g.time;
                     anchor[i] = g.units[i].pos;
                 }
@@ -8180,7 +8440,9 @@ mod tests {
         let mut released = None;
         for _ in 0..90 {
             g.step(1. / 30.);
-            if g.cues_since(0).any(|c| matches!(c.cue, Cue::AttackRelease { src, .. } if src == above)) {
+            if g.cues_since(0)
+                .any(|c| matches!(c.cue, Cue::AttackRelease { src, .. } if src == above))
+            {
                 released = Some(g.time);
                 break;
             }
@@ -8191,7 +8453,11 @@ mod tests {
         // after the reveal runs out (the attacker held still) it is dark again
         g.inner.ex[above].stun = 1e6;
         steps(&mut g, HIGH_GROUND_REVEAL + 0.3);
-        assert!(g.hidden(above, 0), "still seen {:.1} s after its last attack", g.time - t0);
+        assert!(
+            g.hidden(above, 0),
+            "still seen {:.1} s after its last attack",
+            g.time - t0
+        );
         // an attack on the same tier reveals nothing
         g.units[above].pos = foot + vec2(0., -200.);
         g.inner.ex[above].stun = 0.;
@@ -8212,7 +8478,14 @@ mod tests {
         g.inner.ex[target].revealed[0] = f32::INFINITY;
         let side = vec2(0., 1.);
         let shooters: Vec<usize> = (0..8)
-            .map(|k| creep(&mut g, 0, Kind::Ranged, attacker_at + side * (k as f32 - 3.5) * 22.))
+            .map(|k| {
+                creep(
+                    &mut g,
+                    0,
+                    Kind::Ranged,
+                    attacker_at + side * (k as f32 - 3.5) * 22.,
+                )
+            })
             .collect();
         let (mut miss, mut hit) = (0, 0);
         let mut seen = g.inner.cue_seq;
@@ -8221,7 +8494,9 @@ mod tests {
             for c in g.cues_since(seen) {
                 match c.cue {
                     Cue::Miss { src, tgt } if shooters.contains(&src) && tgt == target => miss += 1,
-                    Cue::AttackHit { src, tgt } if shooters.contains(&src) && tgt == target => hit += 1,
+                    Cue::AttackHit { src, tgt } if shooters.contains(&src) && tgt == target => {
+                        hit += 1
+                    }
                     _ => {}
                 }
             }
@@ -8236,9 +8511,17 @@ mod tests {
         // up the ledge: about one in four misses
         let (m, h) = swing_tally(foot, top, 80.);
         let rate = m as f32 / (m + h) as f32;
-        println!("uphill: {m} misses of {} attacks ({:.1}%)", m + h, rate * 100.);
+        println!(
+            "uphill: {m} misses of {} attacks ({:.1}%)",
+            m + h,
+            rate * 100.
+        );
         assert!(m + h > 500, "only {} attacks", m + h);
-        assert!((0.21..=0.29).contains(&rate), "uphill miss rate {:.1}%", rate * 100.);
+        assert!(
+            (0.21..=0.29).contains(&rate),
+            "uphill miss rate {:.1}%",
+            rate * 100.
+        );
         // flat ground and downhill never miss
         let (m, h) = swing_tally(foot + vec2(0., -150.), foot + vec2(0., 150.), 20.);
         assert!(m == 0 && h > 100, "flat: {m} misses of {}", m + h);
@@ -8257,7 +8540,11 @@ mod tests {
         let grid = nav::grid();
         // a point on the rim off the pit's gentle ways in, open, on mid ground
         let rim = (0..64)
-            .map(|k| BOSS_PIT + Vec2::from_angle(k as f32 / 64. * std::f32::consts::TAU) * (crate::layout::tiers::PIT_R + 40.))
+            .map(|k| {
+                BOSS_PIT
+                    + Vec2::from_angle(k as f32 / 64. * std::f32::consts::TAU)
+                        * (crate::layout::tiers::PIT_R + 40.)
+            })
             .find(|&p| {
                 grid.walkable(p)
                     && crate::layout::tier_at(p) == crate::layout::MID
@@ -8295,10 +8582,22 @@ mod tests {
             seen = g.inner.cue_seq;
         }
         let rate = his.0 as f32 / (his.0 + his.1).max(1) as f32;
-        println!("Tharvok up at the rim: {} misses of {} blows; the hero down: {:?}", his.0, his.0 + his.1, mine);
+        println!(
+            "Tharvok up at the rim: {} misses of {} blows; the hero down: {:?}",
+            his.0,
+            his.0 + his.1,
+            mine
+        );
         assert!(his.0 + his.1 >= 60, "Tharvok swung {} times", his.0 + his.1);
-        assert!((0.12..=0.4).contains(&rate), "Tharvok's uphill miss rate {:.1}%", rate * 100.);
-        assert!(mine.0 == 0 && mine.1 > 60, "the hero's blows down: {mine:?}");
+        assert!(
+            (0.12..=0.4).contains(&rate),
+            "Tharvok's uphill miss rate {:.1}%",
+            rate * 100.
+        );
+        assert!(
+            mine.0 == 0 && mine.1 > 60,
+            "the hero's blows down: {mine:?}"
+        );
         // down in the pit a hero sees the pit but not up onto the rim
         let foe = 5;
         g.units[foe].pos = rim;
@@ -8336,7 +8635,11 @@ mod tests {
         assert!(g.buy(WATCHLIGHT) && g.buy(WATCHLIGHT));
         assert_eq!(g.units[0].items[WATCHLIGHT], 2);
         assert_eq!(g.held(0), held + 1, "a stack of Watchlights takes one slot");
-        assert_eq!((g.ward_stock(0), g.ward_stock(1)), (0, WARD_STOCK.0), "the stock is per team");
+        assert_eq!(
+            (g.ward_stock(0), g.ward_stock(1)),
+            (0, WARD_STOCK.0),
+            "the stock is per team"
+        );
         assert!(!g.can_buy(0, WATCHLIGHT));
         // the shop restocks one at a time, up to its cap
         g.units[0].items[WATCHLIGHT] = 0;
@@ -8353,17 +8656,26 @@ mod tests {
         g.units[0].items[WATCHLIGHT] = 1;
         let stock = g.ward_stock(0);
         assert!(g.buy(WATCHLIGHT));
-        assert_eq!((g.units[0].items[WATCHLIGHT], g.ward_stock(0)), (2, stock - 1));
+        assert_eq!(
+            (g.units[0].items[WATCHLIGHT], g.ward_stock(0)),
+            (2, stock - 1)
+        );
         // with no slot for a new stack, the new one waits in the stash...
         g.units[0].items[WATCHLIGHT] = 0;
         g.units[0].items[0] = MAX_ITEMS;
         assert!(g.buy(WATCHLIGHT));
-        assert_eq!((g.units[0].items[WATCHLIGHT], g.purse(0).stash[WATCHLIGHT]), (0, 1));
+        assert_eq!(
+            (g.units[0].items[WATCHLIGHT], g.purse(0).stash[WATCHLIGHT]),
+            (0, 1)
+        );
         // ...and the limit counts the stash (and the courier) with the inventory
         g.units[0].items[0] = MAX_ITEMS - 1;
         g.units[0].items[WATCHLIGHT] = 1;
         assert_eq!(g.owned(0, WATCHLIGHT), WARD_CARRY);
-        assert!(g.ward_stock(0) > 0 && !g.can_buy(0, WATCHLIGHT), "more than WARD_CARRY");
+        assert!(
+            g.ward_stock(0) > 0 && !g.can_buy(0, WATCHLIGHT),
+            "more than WARD_CARRY"
+        );
     }
 
     #[test]
@@ -8382,12 +8694,16 @@ mod tests {
         let seen = g.inner.cue_seq;
         steps(&mut g, 3.);
         assert!(
-            g.cues_since(seen).any(|c| matches!(c.cue, Cue::Plant { src: 0 })),
+            g.cues_since(seen)
+                .any(|c| matches!(c.cue, Cue::Plant { src: 0 })),
             "never planted"
         );
         assert_eq!(g.units[0].items[WATCHLIGHT], 0);
         assert!(g.units[0].pos.distance(foot) <= WARD_RANGE + 1.);
-        assert!(g.units[0].pos.distance(foot) > WARD_RANGE - 40., "walked further than needed");
+        assert!(
+            g.units[0].pos.distance(foot) > WARD_RANGE - 40.,
+            "walked further than needed"
+        );
         let w = newest_ward(&g, 0);
         assert!(g.units[w].pos.distance(foot) < 40.);
         assert_eq!(crate::layout::tier_at(g.units[w].pos), crate::layout::MID);
@@ -8404,7 +8720,9 @@ mod tests {
         let seen = g.inner.cue_seq;
         steps(&mut g, 2.);
         assert!(!g.alive(w), "the ward outlived {WARD_LIFE} s");
-        assert!(g.cues_since(seen).any(|c| matches!(c.cue, Cue::Death { unit, .. } if unit == w)));
+        assert!(g
+            .cues_since(seen)
+            .any(|c| matches!(c.cue, Cue::Death { unit, .. } if unit == w)));
         g.update_sight();
         assert!(g.hidden(5, 0));
     }
@@ -8810,29 +9128,52 @@ mod tests {
         assert!(g.fire(0, 0, g.units[e].pos, None));
         let dealt = foe - g.units[e].hp;
         let healed = g.units[0].hp - 100.;
-        assert!(dealt > 0. && close(healed / dealt * 100., n[0]), "Q heals {healed} of {dealt}, says {n:?}");
+        assert!(
+            dealt > 0. && close(healed / dealt * 100., n[0]),
+            "Q heals {healed} of {dealt}, says {n:?}"
+        );
 
         // Mordren W: shield from the low to the high number, lasting the stated time
         let n = desc(1, 1);
         for (rank, want) in [(1, n[0]), (4, n[1])] {
             let (g, _) = fire_at_rank(1, 1, rank);
-            assert!(close(g.inner.ex[0].shield, want), "W rank {rank}: shield {}, says {n:?}", g.inner.ex[0].shield);
+            assert!(
+                close(g.inner.ex[0].shield, want),
+                "W rank {rank}: shield {}, says {n:?}",
+                g.inner.ex[0].shield
+            );
             assert!(close(g.inner.ex[0].shield_t, n[2]));
         }
 
         // Aethra Q: the stated slow for the stated time
         let n = desc(2, 0);
         let (g, e) = fire_at_rank(2, 0, 1);
-        assert!(close(g.inner.ex[e].slow_pct * 100., n[0]), "Q slows {}, says {n:?}", g.inner.ex[e].slow_pct);
-        assert!(close(g.inner.ex[e].slow, n[1]), "Q slows for {}, says {n:?}", g.inner.ex[e].slow);
+        assert!(
+            close(g.inner.ex[e].slow_pct * 100., n[0]),
+            "Q slows {}, says {n:?}",
+            g.inner.ex[e].slow_pct
+        );
+        assert!(
+            close(g.inner.ex[e].slow, n[1]),
+            "Q slows for {}, says {n:?}",
+            g.inner.ex[e].slow
+        );
 
         // Grimjaw W: attack speed and lifesteal from rank 1 to rank 4, for the stated time
         let n = desc(7, 1);
         for (rank, attack, steal) in [(1, n[0], n[2]), (4, n[1], n[3])] {
             let (g, _) = fire_at_rank(7, 1, rank);
             let x = &g.inner.ex[0];
-            assert!(close(x.haste_as * 100., attack), "W rank {rank}: +{} attack speed, says {n:?}", x.haste_as);
-            assert!(close(x.lifesteal * 100., steal), "W rank {rank}: {} lifesteal, says {n:?}", x.lifesteal);
+            assert!(
+                close(x.haste_as * 100., attack),
+                "W rank {rank}: +{} attack speed, says {n:?}",
+                x.haste_as
+            );
+            assert!(
+                close(x.lifesteal * 100., steal),
+                "W rank {rank}: {} lifesteal, says {n:?}",
+                x.lifesteal
+            );
             assert!(close(x.haste, n[4]) && close(x.frenzy, n[4]));
         }
 
@@ -8840,7 +9181,12 @@ mod tests {
         // high number and pins after the stated time inside
         let n = desc(3, 3);
         let (g, _) = fire_at_rank(3, 3, 1);
-        let z = g.inner.zones.iter().find(|z| z.pin_stun > 0.).expect("no heavy ground");
+        let z = g
+            .inner
+            .zones
+            .iter()
+            .find(|z| z.pin_stun > 0.)
+            .expect("no heavy ground");
         assert!(close(z.left, n[0]), "R lasts {}, says {n:?}", z.left);
         assert!(close(PIN_SLOW.0 * 100., n[1]) && close(PIN_SLOW.1 * 100., n[2]));
         assert!(close(PIN_TIME, n[3]));
@@ -8851,8 +9197,16 @@ mod tests {
         for (rank, want) in [(1, n[1]), (4, n[2])] {
             let (g, e) = fire_at_rank(4, 3, rank);
             let x = &g.inner.ex[e];
-            assert!(close(x.mark, n[0]), "R rank {rank}: bound {}, says {n:?}", x.mark);
-            assert!(close(x.mark_amp * 100., want), "R rank {rank}: +{}, says {n:?}", x.mark_amp);
+            assert!(
+                close(x.mark, n[0]),
+                "R rank {rank}: bound {}, says {n:?}",
+                x.mark
+            );
+            assert!(
+                close(x.mark_amp * 100., want),
+                "R rank {rank}: +{}, says {n:?}",
+                x.mark_amp
+            );
         }
         assert!(close(BIND_LEASH, n[3]));
     }
@@ -8897,7 +9251,9 @@ mod tests {
         assert_eq!(g.inner.ex[0].streak, 0);
         assert!(cues(&g).contains(&Cue::StreakBroken { victim: 0, n: 4 }));
         // a death off a streak, or on one under three kills, breaks nothing
-        assert!(!cues(&g).iter().any(|c| matches!(c, Cue::StreakBroken { victim, .. } if *victim != 0)));
+        assert!(!cues(&g)
+            .iter()
+            .any(|c| matches!(c, Cue::StreakBroken { victim, .. } if *victim != 0)));
         // towers: under attack (throttled), fall, victory
         let tower = tower_index(1, 0, 0);
         let before = g.inner.cue_seq;
@@ -8990,7 +9346,11 @@ mod tests {
                 g.inner.ex[ally].ai_t = 1e6;
                 g.units[ally].pos = p0 + vec2(0., 400.);
                 let ally0 = g.units[ally].pos;
-                let tp = if is_ally_target(hero, slot) { ally0 } else { g.units[e].pos };
+                let tp = if is_ally_target(hero, slot) {
+                    ally0
+                } else {
+                    g.units[e].pos
+                };
                 if is_passive(hero, slot) {
                     assert!(!cast_now!(g, slot, tp), "hero {hero} cast its passive");
                     continue;
@@ -9010,9 +9370,16 @@ mod tests {
                     .into_iter()
                     .chain([me.frenzy, me.rage, me.spin, me.channel, me.cleave])
                     .any(|t| t > 0.);
-                let afflicted = [foe.stun, foe.root, foe.silence, foe.slow, foe.mark, foe.frail]
-                    .into_iter()
-                    .any(|t| t > 0.);
+                let afflicted = [
+                    foe.stun,
+                    foe.root,
+                    foe.silence,
+                    foe.slow,
+                    foe.mark,
+                    foe.frail,
+                ]
+                .into_iter()
+                .any(|t| t > 0.);
                 let summoned = (FIRST_MINION..g.units.len())
                     .any(|j| g.summon_owner(j) == Some(0) && g.alive(j));
                 let effect = g.units[e].hp < ehp
@@ -9047,10 +9414,16 @@ mod tests {
         }
         let hp = [g.units[e].hp, g.units[behind].hp, g.units[far].hp];
         assert!(cast_now!(g, 0, g.units[e].pos));
-        assert!(g.units[e].hp < hp[0] && g.units[far].hp < hp[2], "the line missed");
+        assert!(
+            g.units[e].hp < hp[0] && g.units[far].hp < hp[2],
+            "the line missed"
+        );
         assert_eq!(g.units[behind].hp, hp[1], "hit behind her");
         let x = &g.inner.ex[e];
-        assert!((x.slow_pct - 0.25).abs() < 1e-6 && x.slow > 1.9, "slow {x:?}");
+        assert!(
+            (x.slow_pct - 0.25).abs() < 1e-6 && x.slow > 1.9,
+            "slow {x:?}"
+        );
         // a raging berserker shrugs the slow off
         let (mut g, e) = lab(10);
         g.inner.ex[e].rage = 5.;
@@ -9068,7 +9441,11 @@ mod tests {
         assert!(!cast_now!(g, 1, g.units[e].pos), "dived while rooted");
         g.inner.ex[0].root = 0.;
         assert!(cast_now!(g, 1, g.units[e].pos));
-        assert!(g.units[0].pos.distance(p0) > 350., "dived {:?}", g.units[0].pos);
+        assert!(
+            g.units[0].pos.distance(p0) > 350.,
+            "dived {:?}",
+            g.units[0].pos
+        );
         assert!(g.units[e].hp < hp);
     }
 
@@ -9115,16 +9492,26 @@ mod tests {
         g.add_dot(e, 0, 100., 3., 17);
         assert_eq!(g.units[0].hp, hp);
         let x = &g.inner.ex[0];
-        assert!(x.stun + x.root + x.silence + x.slow + x.knock_t + x.dot == 0., "{x:?}");
+        assert!(
+            x.stun + x.root + x.silence + x.slow + x.knock_t + x.dot == 0.,
+            "{x:?}"
+        );
         assert!(!cast_now!(g, 1, spot), "cast in flight");
         // a missile already flying at her lands on nothing
         steps(&mut g, 0.5);
         let mid = g.units[0].pos;
-        assert!(mid.distance(p0) > 200. && mid.distance(spot) > 200., "halfway at {mid:?}");
+        assert!(
+            mid.distance(p0) > 200. && mid.distance(spot) > 200.,
+            "halfway at {mid:?}"
+        );
         assert_eq!(g.units[e].hp, ehp, "landed early");
         steps(&mut g, 0.6);
         assert_eq!(g.inner.ex[0].aloft, 0.);
-        assert!(g.units[0].pos.distance(spot) < 60., "landed at {:?}", g.units[0].pos);
+        assert!(
+            g.units[0].pos.distance(spot) < 60.,
+            "landed at {:?}",
+            g.units[0].pos
+        );
         assert!(g.units[e].hp < ehp && g.inner.ex[e].stun > 0.5);
         assert!(g.targetable(0, 1));
     }
@@ -9150,7 +9537,10 @@ mod tests {
         assert!(plain > 0.);
         let whetted = cut(40.);
         let want = 0.7 * 40. * EDGE_PER_NOTCH[0];
-        assert!((whetted - plain - want).abs() < 0.05, "{whetted} vs {plain} + {want}");
+        assert!(
+            (whetted - plain - want).abs() < 0.05,
+            "{whetted} vs {plain} + {want}"
+        );
     }
 
     #[test]
@@ -9163,7 +9553,10 @@ mod tests {
         assert_eq!((g.inner.ex[0].slow, g.inner.ex[0].slow_pct), (0., 0.));
         let (mut g, _) = lab(11);
         g.root(0, 1.);
-        assert!(!cast_now!(g, 1, g.units[0].pos - vec2(400., 0.)), "dashed while rooted");
+        assert!(
+            !cast_now!(g, 1, g.units[0].pos - vec2(400., 0.)),
+            "dashed while rooted"
+        );
     }
 
     #[test]
@@ -9200,7 +9593,10 @@ mod tests {
         let notches = 3. * EDGE_CREEP + 2. * EDGE_HERO;
         assert_eq!(g.inner.ex[0].edge, notches);
         let got = g.attack_damage(0) - dmg0;
-        assert!((got - notches * EDGE_PER_NOTCH[1]).abs() < 1e-3, "edge adds {got}");
+        assert!(
+            (got - notches * EDGE_PER_NOTCH[1]).abs() < 1e-3,
+            "edge adds {got}"
+        );
         // a death dulls a quarter of the notches
         g.inner.ex[0].edge = 40.;
         g.units[0].hp = 1.;
@@ -9234,7 +9630,11 @@ mod tests {
         let th = g.units[tower].hp;
         let id = g.units[0].id;
         g.land(0, id, e, 100.);
-        assert!((nh - g.units[near].hp - 50.).abs() < 0.01, "cleaved {}", nh - g.units[near].hp);
+        assert!(
+            (nh - g.units[near].hp - 50.).abs() < 0.01,
+            "cleaved {}",
+            nh - g.units[near].hp
+        );
         assert_eq!(g.units[far].hp, fh, "cleaved beyond 225");
         assert_eq!(g.units[ally].hp, ah, "cleaved an ally");
         assert_eq!(g.units[tower].hp, th, "cleaved a tower");
@@ -9288,15 +9688,27 @@ mod tests {
         let c = dusk_wall(&mut g, e);
         let face = c.x - GLASS_THICK;
         steps(&mut g, 0.1);
-        assert!(g.units[caught].pos.x < face - 10., "caught at {:?}", g.units[caught].pos);
+        assert!(
+            g.units[caught].pos.x < face - 10.,
+            "caught at {:?}",
+            g.units[caught].pos
+        );
         // walking into it stops at its face
         g.order(p0 + vec2(400., 0.), false);
         steps(&mut g, 1.5);
-        assert!(g.units[0].pos.x < face - 20., "walked through to {:?}", g.units[0].pos);
+        assert!(
+            g.units[0].pos.x < face - 20.,
+            "walked through to {:?}",
+            g.units[0].pos
+        );
         // a shove stops there too
         g.knock(0, vec2(1., 0.), 300.);
         steps(&mut g, 0.4);
-        assert!(g.units[0].pos.x < face - 20., "shoved through to {:?}", g.units[0].pos);
+        assert!(
+            g.units[0].pos.x < face - 20.,
+            "shoved through to {:?}",
+            g.units[0].pos
+        );
         // her allies walk through it
         let friend = 6;
         g.inner.ex[friend].stun = 0.;
@@ -9306,12 +9718,22 @@ mod tests {
         // a dash crosses it
         g.inner.ex[0].ranks[2] = 4;
         assert!(cast_now!(g, 2, g.units[0].pos + vec2(600., 0.)));
-        assert!(g.units[0].pos.x > c.x + GLASS_THICK, "the dash stopped at {:?}", g.units[0].pos);
+        assert!(
+            g.units[0].pos.x > c.x + GLASS_THICK,
+            "the dash stopped at {:?}",
+            g.units[0].pos
+        );
         steps(&mut g, 1.5);
-        assert!(g.units[friend].pos.x < c.x - GLASS_THICK, "her ally was blocked");
+        assert!(
+            g.units[friend].pos.x < c.x - GLASS_THICK,
+            "her ally was blocked"
+        );
         // and it falls after its time
         steps(&mut g, 1.5);
-        assert!(!g.inner.zones.iter().any(|z| z.wall), "the wall outlived its time");
+        assert!(
+            !g.inner.zones.iter().any(|z| z.wall),
+            "the wall outlived its time"
+        );
     }
 
     #[test]
@@ -9379,12 +9801,26 @@ mod tests {
         g.units[ally].pos = c - vec2(550., 0.);
         g.inner.ex[ally].order = Order::Move(c);
         steps(&mut g, 2.);
-        assert!(g.units[e].pos.distance(c) < GLASS_CAGE, "walked out to {:?}", g.units[e].pos);
-        assert!(g.units[outside].pos.distance(c) > GLASS_CAGE, "walked in to {:?}", g.units[outside].pos);
-        assert!(g.units[ally].pos.distance(c) < GLASS_CAGE - 50., "her ally was kept out");
+        assert!(
+            g.units[e].pos.distance(c) < GLASS_CAGE,
+            "walked out to {:?}",
+            g.units[e].pos
+        );
+        assert!(
+            g.units[outside].pos.distance(c) > GLASS_CAGE,
+            "walked in to {:?}",
+            g.units[outside].pos
+        );
+        assert!(
+            g.units[ally].pos.distance(c) < GLASS_CAGE - 50.,
+            "her ally was kept out"
+        );
         assert!(g.units[e].hp >= hit, "the cage hurt more than once");
         steps(&mut g, 1.);
-        assert!(!g.inner.zones.iter().any(|z| z.wall), "the cage outlived its time");
+        assert!(
+            !g.inner.zones.iter().any(|z| z.wall),
+            "the cage outlived its time"
+        );
     }
 
     // ---------------------------------------------------------------- Wenna
@@ -9446,7 +9882,14 @@ mod tests {
         g.units[ally].pos = farther;
         assert!(farther.distance(g.units[0].pos) > 1200.);
         assert!(g.cast(2, farther));
-        assert!(matches!(g.inner.ex[0].order, Order::Cast { slot: 2, tgt: Some(_), .. }));
+        assert!(matches!(
+            g.inner.ex[0].order,
+            Order::Cast {
+                slot: 2,
+                tgt: Some(_),
+                ..
+            }
+        ));
         // she falls before it lands: the ally stays where it was
         let (mut g, _) = lab(13);
         g.units[ally].pos = far;
@@ -9454,7 +9897,10 @@ mod tests {
         g.units[0].hp = 1.;
         g.damage(6, 0, 100., false);
         steps(&mut g, 0.7);
-        assert!(g.units[ally].pos.distance(far) < 5., "lifted by a dead bellkeeper");
+        assert!(
+            g.units[ally].pos.distance(far) < 5.,
+            "lifted by a dead bellkeeper"
+        );
     }
 
     #[test]
@@ -9553,7 +9999,10 @@ mod tests {
         assert_eq!(g.price(0, GLOAMFANG_SABER), recipe);
         assert!(g.buy(GLOAMFANG_SABER));
         assert_eq!(g.units[0].gold, gold - recipe, "only the recipe is paid");
-        assert_eq!(g.units[0].items[THIRST_FANG] + g.units[0].items[EMBER_BLADE], 0);
+        assert_eq!(
+            g.units[0].items[THIRST_FANG] + g.units[0].items[EMBER_BLADE],
+            0
+        );
         assert_eq!(g.units[0].items[GLOAMFANG_SABER], 1);
         assert_eq!(g.units[0].damage, dmg + 30.);
         // missing parts are bought as part of the price, two levels deep
@@ -9565,7 +10014,14 @@ mod tests {
         let mut g = Game::new(0);
         empty_handed(&mut g);
         g.units[0].gold = 10_000;
-        for k in [EMBER_BLADE, CAIRN_BELT, BASTION_PLATE, SWIFT_BOOTS, FOCUS_PRISM, ASTRAL_ORB] {
+        for k in [
+            EMBER_BLADE,
+            CAIRN_BELT,
+            BASTION_PLATE,
+            SWIFT_BOOTS,
+            FOCUS_PRISM,
+            ASTRAL_ORB,
+        ] {
             assert!(g.buy(k));
         }
         assert_eq!(g.held(0), MAX_ITEMS);
@@ -9650,7 +10106,9 @@ mod tests {
     fn bots_cleanse_early_and_take_a_second_active_only_when_it_pays() {
         let g0 = Game::with_seed(0, 3);
         let bot = (1..10)
-            .find(|&i| g0.bot_active_pick(i).is_none() && !matches!(g0.hero_of(i), Some(2 | 6 | 3 | 4 | 7)))
+            .find(|&i| {
+                g0.bot_active_pick(i).is_none() && !matches!(g0.hero_of(i), Some(2 | 6 | 3 | 4 | 7))
+            })
             .expect("a bot with no active item planned");
         let setup = |washable: u32, cc_deaths: u32, gold: usize, step: usize| {
             let mut g = Game::with_seed(0, 3);
@@ -9670,7 +10128,11 @@ mod tests {
         assert_eq!(g3.bot_active_pick(bot), Some(CLEARWATER));
         assert_eq!(g3.bot_next(bot), Some(CLEARWATER));
         g3.bot_shop(bot);
-        assert_eq!(g3.units[bot].items[CLEARWATER], 1, "no early Charm: {:?}", g3.units[bot].items);
+        assert_eq!(
+            g3.units[bot].items[CLEARWATER], 1,
+            "no early Charm: {:?}",
+            g3.units[bot].items
+        );
         g.bot_shop(bot);
         assert_eq!(g.units[bot].items[CLEARWATER], 0);
         // the Charm held, disables still killing it: the Shard, ahead of an upgrade it
@@ -9679,11 +10141,19 @@ mod tests {
         g.units[bot].items[CLEARWATER] = 1;
         assert_eq!(g.bot_active_pick(bot), Some(WAYGLASS));
         g.bot_shop(bot);
-        assert_eq!(g.units[bot].items[WAYGLASS], 1, "no second active: {:?}", g.units[bot].items);
+        assert_eq!(
+            g.units[bot].items[WAYGLASS], 1,
+            "no second active: {:?}",
+            g.units[bot].items
+        );
         // ...but not when the upgrade is affordable now
         let mut g = setup(3, 3, 5000, 99);
         g.units[bot].items[CLEARWATER] = 1;
-        assert_eq!(g.bot_active_pick(bot), None, "a second active over an affordable upgrade");
+        assert_eq!(
+            g.bot_active_pick(bot),
+            None,
+            "a second active over an affordable upgrade"
+        );
         // no pressing need: no second active, however rich
         let mut g = setup(0, 0, 1300, 99);
         g.units[bot].items[CLEARWATER] = 1;
@@ -9716,12 +10186,23 @@ mod tests {
         // full of things its build has no use for: sell the cheapest for room
         let mut g = Game::with_seed(0, 3);
         g.units[bot].items = [0; ITEM_KINDS];
-        let spare = [PENUMBRA_SILK, SUNFORGED_CORE, EVENTIDE_HEARTSTONE, DEWLEAF_SPRIG, MOONDEW_BEAD, GALEFEATHER_SASH];
+        let spare = [
+            PENUMBRA_SILK,
+            SUNFORGED_CORE,
+            EVENTIDE_HEARTSTONE,
+            DEWLEAF_SPRIG,
+            MOONDEW_BEAD,
+            GALEFEATHER_SASH,
+        ];
         let keep: Vec<usize> = spare
             .iter()
             .copied()
             .filter(|&k| {
-                BUILDS[h].iter().any(|&b| b == k || ITEMS[b].parts.contains(&k) || ITEMS[b].parts.iter().any(|&p| ITEMS[p].parts.contains(&k)))
+                BUILDS[h].iter().any(|&b| {
+                    b == k
+                        || ITEMS[b].parts.contains(&k)
+                        || ITEMS[b].parts.iter().any(|&p| ITEMS[p].parts.contains(&k))
+                })
             })
             .collect();
         for k in spare {
@@ -9730,11 +10211,19 @@ mod tests {
         g.recompute(bot);
         g.units[bot].gold = 1000;
         g.bot_shop(bot);
-        assert!(g.inner.sold[bot] >= 1, "nothing sold: {:?}", g.units[bot].items);
+        assert!(
+            g.inner.sold[bot] >= 1,
+            "nothing sold: {:?}",
+            g.units[bot].items
+        );
         // a part the build needs stays, or went into the item it builds
         for k in keep {
             let used = (0..ITEM_KINDS).any(|u| ITEMS[u].parts.contains(&k) && g.owned(bot, u) > 0);
-            assert!(g.owned(bot, k) == 1 || used, "sold {} its build needs", SHOP[k].0);
+            assert!(
+                g.owned(bot, k) == 1 || used,
+                "sold {} its build needs",
+                SHOP[k].0
+            );
         }
         // a dead bot buys back when enemies raid its base
         let mut g = quiet(0);
@@ -9802,7 +10291,9 @@ mod tests {
         let mut respawned = false;
         for _ in 0..400 {
             g.step(0.1);
-            respawned |= g.cues_since(seen).any(|c| c.cue == Cue::Respawn { unit: e });
+            respawned |= g
+                .cues_since(seen)
+                .any(|c| c.cue == Cue::Respawn { unit: e });
             seen = g.inner.cue_seq;
         }
         assert!(g.units[e].hp > 0.);
@@ -9844,25 +10335,48 @@ mod tests {
         g.units[e].pos = start + vec2(1000., 0.);
         g.update_sight();
         assert!(!g.hidden(e, 0), "the foe must be in sight for the test");
-        assert_eq!(g.preview_target(0, 0, g.units[e].pos), Some(e), "the aim preview shows it");
-        assert!(g.cast(0, g.units[e].pos), "an out-of-range target is a valid order");
+        assert_eq!(
+            g.preview_target(0, 0, g.units[e].pos),
+            Some(e),
+            "the aim preview shows it"
+        );
+        assert!(
+            g.cast(0, g.units[e].pos),
+            "an out-of-range target is a valid order"
+        );
         assert!(
             matches!(g.inner.ex[0].order, Order::Cast { slot: 0, tgt: Some((t, _)), .. } if t == e),
             "{:?}",
             g.inner.ex[0].order
         );
-        assert!(g.inner.ex[0].casting.is_none(), "no cast point before the hero is in range");
+        assert!(
+            g.inner.ex[0].casting.is_none(),
+            "no cast point before the hero is in range"
+        );
         let at = cast_spot(&mut g, 0, 6.).expect("the rock was never thrown");
         let d = at.distance(g.units[e].pos);
         let reach = cast_range(3, 0).unwrap() + radius(g.units[e].kind) + 30.;
-        assert!(d <= reach && d > reach - 120., "thrown from {d:.0} away (reach {reach:.0})");
-        assert!(at.distance(start) > 150., "the hero walked into range first");
+        assert!(
+            d <= reach && d > reach - 120.,
+            "thrown from {d:.0} away (reach {reach:.0})"
+        );
+        assert!(
+            at.distance(start) > 150.,
+            "the hero walked into range first"
+        );
 
         // a point-target spell: Aethra's blast at a spot 1100 away (range 800) lands there
         let (mut g, _) = lab(2);
         let p = g.units[0].pos + vec2(1100., 0.);
         assert!(g.cast(0, p));
-        assert!(matches!(g.inner.ex[0].order, Order::Cast { slot: 0, tgt: None, .. }));
+        assert!(matches!(
+            g.inner.ex[0].order,
+            Order::Cast {
+                slot: 0,
+                tgt: None,
+                ..
+            }
+        ));
         let at = cast_spot(&mut g, 0, 6.).expect("the blast never went off");
         let d = at.distance(p);
         assert!(d <= 800. && d > 650., "cast from {d:.0} away");
@@ -9895,7 +10409,10 @@ mod tests {
         steps(&mut g, 0.5);
         g.order(g.units[0].pos - vec2(300., 0.), false);
         assert!(matches!(g.inner.ex[0].order, Order::Move(_)));
-        assert!(cast_spot(&mut g, 0, 4.).is_none(), "the move order replaced the cast");
+        assert!(
+            cast_spot(&mut g, 0, 4.).is_none(),
+            "the move order replaced the cast"
+        );
 
         // the target dies on the way: the hero stops and spends nothing
         let (mut g, e) = lab(3);
@@ -9936,7 +10453,10 @@ mod tests {
         g.stop();
         assert_eq!(g.inner.ex[0].order, Order::Idle);
         steps(&mut g, 3.);
-        assert!(g.units[0].pos.distance(me) > 100., "the idle hero never went for the creep");
+        assert!(
+            g.units[0].pos.distance(me) > 100.,
+            "the idle hero never went for the creep"
+        );
         assert!(g.units[c].hp < hp, "the idle hero never hit the creep");
 
         // holding again, the hero hits what is in reach but lets it go when it leaves
@@ -9944,7 +10464,10 @@ mod tests {
         let here = g.units[0].pos;
         let hp = g.units[c].hp;
         steps(&mut g, 2.);
-        assert!(g.units[c].hp < hp, "hold position ignores a target in range");
+        assert!(
+            g.units[c].hp < hp,
+            "hold position ignores a target in range"
+        );
         g.units[c].pos = here + vec2(-300., 0.);
         let hp = g.units[c].hp;
         steps(&mut g, 2.);
@@ -9956,7 +10479,10 @@ mod tests {
         g.units[c].pos = g.units[0].pos + vec2(-900., 0.);
         let here = g.units[0].pos;
         steps(&mut g, 2.);
-        assert!(g.units[0].pos.distance(here) < 2., "idle chased a creep 900 away");
+        assert!(
+            g.units[0].pos.distance(here) < 2.,
+            "idle chased a creep 900 away"
+        );
     }
 
     #[test]
@@ -10152,7 +10678,11 @@ mod tests {
             g.step(1. / 30.);
             assert!(grid.walkable(g.units[e].pos), "shoved into a tree");
         }
-        assert!(g.units[e].pos.x > p.x + 10., "{:?} from {p:?}", g.units[e].pos);
+        assert!(
+            g.units[e].pos.x > p.x + 10.,
+            "{:?} from {p:?}",
+            g.units[e].pos
+        );
         assert!(g.units[e].pos.x < p.x + 120.);
         // a blink aimed into a grove lands on open ground
         let (mut g, _) = lab(0);
@@ -10252,15 +10782,21 @@ mod tests {
         assert_eq!(g.cast_phase(0).map(|c| c.0), Some(0));
         assert_eq!(g.units[0].mana, mana);
         assert_eq!(g.units[0].cd[0], 0.);
-        assert!(g.cues_since(seen).any(|c| c.cue == Cue::CastStart { src: 0, slot: 0 }));
-        assert!(!g.cues_since(seen).any(|c| matches!(c.cue, Cue::Cast { .. })));
+        assert!(g
+            .cues_since(seen)
+            .any(|c| c.cue == Cue::CastStart { src: 0, slot: 0 }));
+        assert!(!g
+            .cues_since(seen)
+            .any(|c| matches!(c.cue, Cue::Cast { .. })));
         steps(&mut g, CAST_POINT[2][0] - 0.05);
         assert_eq!(g.units[e].hp, hp, "the lance hit before its cast point");
         assert!(g.cast_phase(0).is_some());
         steps(&mut g, 0.1);
         assert!(g.cast_phase(0).is_none());
         assert!(g.units[e].hp < hp && g.units[0].mana < mana && g.units[0].cd[0] > 0.);
-        assert!(g.cues_since(seen).any(|c| c.cue == Cue::Cast { src: 0, slot: 0 }));
+        assert!(g
+            .cues_since(seen)
+            .any(|c| c.cue == Cue::Cast { src: 0, slot: 0 }));
         // every spell of every hero takes at least one tick
         assert!(CAST_POINT.iter().flatten().all(|&t| t >= 1. / 30.));
     }
@@ -10272,7 +10808,10 @@ mod tests {
         let tp = g.units[e].pos;
         assert!(g.cast_by(0, 0, tp));
         for slot in 1..4 {
-            assert!(!g.cast_by(0, slot, tp), "slot {slot} began during a cast point");
+            assert!(
+                !g.cast_by(0, slot, tp),
+                "slot {slot} began during a cast point"
+            );
         }
         // a player cast order replaces the spell being wound up
         assert!(g.cast(1, tp));
@@ -10347,13 +10886,19 @@ mod tests {
         assert!(g.inner.ex[0].channel > 2.);
         // a new cast order ends it
         assert!(cast_now!(g, 0, g.units[e].pos));
-        assert_eq!(g.inner.ex[0].channel, 0., "a new cast order ends the channel");
+        assert_eq!(
+            g.inner.ex[0].channel, 0.,
+            "a new cast order ends the channel"
+        );
         // a refused order leaves it running; walking home is an order too
         let (mut g, e) = lab(0);
         assert!(cast_now!(g, 3, g.units[e].pos));
         g.units[0].cd[0] = 5.;
         assert!(!g.cast(0, g.units[e].pos));
-        assert!(g.inner.ex[0].channel > 2., "a refused cast broke the channel");
+        assert!(
+            g.inner.ex[0].channel > 2.,
+            "a refused cast broke the channel"
+        );
         g.walk_home();
         assert_eq!(g.inner.ex[0].channel, 0.);
         assert!(matches!(g.inner.ex[0].order, Order::Move(_)));
@@ -10389,7 +10934,10 @@ mod tests {
         assert_eq!(g.inner.ex[e].stun, 0., "pinned too soon");
         let hp = g.units[e].hp;
         steps(&mut g, 0.5);
-        assert!(g.inner.ex[e].stun > 1., "not pinned after {PIN_TIME}s inside");
+        assert!(
+            g.inner.ex[e].stun > 1.,
+            "not pinned after {PIN_TIME}s inside"
+        );
         let taken = hero_base(g.hero_of(e).unwrap()).taken;
         let hit = hp - g.units[e].hp;
         assert!(hit > 0.9 * 260. * taken, "pin dealt {hit}");
@@ -10404,9 +10952,15 @@ mod tests {
         assert!(hp - g.units[e].hp < 0.1 * 260. * taken);
         // `other` has been back inside for 1.1 s (1.6 s counting before it left):
         // stepping out started its count over, so it is pinned only later
-        assert_eq!(g.inner.ex[other].stun, 0., "stepping out did not reset the count");
+        assert_eq!(
+            g.inner.ex[other].stun, 0.,
+            "stepping out did not reset the count"
+        );
         steps(&mut g, 0.5);
-        assert!(g.inner.ex[other].stun > 0., "a full {PIN_TIME}s inside did not pin");
+        assert!(
+            g.inner.ex[other].stun > 0.,
+            "a full {PIN_TIME}s inside did not pin"
+        );
     }
 
     #[test]
@@ -10419,7 +10973,10 @@ mod tests {
         assert!(cast_now!(g, 3, g.units[e].pos));
         let x = &g.inner.ex[e];
         assert!(x.mark > 3.5 && x.mark_src == 0 && x.mark_steps == 3);
-        assert!(g.units[0].pos.distance(g.units[e].pos) < 100., "did not step in");
+        assert!(
+            g.units[0].pos.distance(g.units[e].pos) < 100.,
+            "did not step in"
+        );
         assert!(hp - g.units[e].hp > 100., "no opening strike");
         // her attacks on the bound hero hit harder; spells and allies' attacks don't
         let amp = g.inner.ex[e].mark_amp;
@@ -10476,14 +11033,28 @@ mod tests {
                 break;
             }
             let pin = g.counterplay(e, foe_team).unwrap().pin;
-            assert!(pin + 1e-4 >= last, "the pin count fell from {last} to {pin}");
+            assert!(
+                pin + 1e-4 >= last,
+                "the pin count fell from {last} to {pin}"
+            );
             assert!(pin <= PIN_TIME);
-            assert!((pin - g.inner.ex[e].weight).abs() <= 0.5 + 0.06, "readout {pin}, sim {}", g.inner.ex[e].weight);
+            assert!(
+                (pin - g.inner.ex[e].weight).abs() <= 0.5 + 0.06,
+                "readout {pin}, sim {}",
+                g.inner.ex[e].weight
+            );
             rose += (pin > last) as usize;
             last = pin;
         }
-        assert!(g.inner.ex[e].stun > 0. && last > 1.2 && rose > 20, "pinned at {last} after {rose} rises");
-        assert_eq!(g.counterplay(e, foe_team).unwrap().pin, 0., "the meter outlived the pin");
+        assert!(
+            g.inner.ex[e].stun > 0. && last > 1.2 && rose > 20,
+            "pinned at {last} after {rose} rises"
+        );
+        assert_eq!(
+            g.counterplay(e, foe_team).unwrap().pin,
+            0.,
+            "the meter outlived the pin"
+        );
         // outside the heavy ground: nothing
         let (mut g, e) = lab(3);
         g.update_sight();
@@ -10499,13 +11070,20 @@ mod tests {
         assert!(cast_now!(g, 3, g.units[e].pos));
         g.update_sight();
         let seen = g.counterplay(e, bound_team).unwrap();
-        assert!(seen.bind > 3.5 && seen.steps == 3 && seen.binder == Some(0), "{seen:?}");
+        assert!(
+            seen.bind > 3.5 && seen.steps == 3 && seen.binder == Some(0),
+            "{seen:?}"
+        );
         assert!((seen.reach - g.units[0].pos.distance(g.units[e].pos)).abs() < 0.01);
         // she vanishes: the bound side keeps its timer and steps, and learns nothing of her
         g.inner.ex[0].invis = 3.;
         let hid = g.counterplay(e, bound_team).unwrap();
         assert!(g.hidden(0, bound_team));
-        assert_eq!((hid.binder, hid.reach), (None, 0.), "a hidden binder was named: {hid:?}");
+        assert_eq!(
+            (hid.binder, hid.reach),
+            (None, 0.),
+            "a hidden binder was named: {hid:?}"
+        );
         assert_eq!((hid.bind, hid.steps), (seen.bind, seen.steps));
         // and a hero the asking side can't see gives nothing at all
         assert_eq!(g.counterplay(0, bound_team), None);
@@ -10743,7 +11321,13 @@ mod tests {
             g.step(1. / 30.);
             for c in g.cues_since(seen) {
                 // (its first death; a later summon may take over the slot)
-                if !fixture_death && c.cue == (Cue::Death { unit: fixture, killer: fixture }) {
+                if !fixture_death
+                    && c.cue
+                        == (Cue::Death {
+                            unit: fixture,
+                            killer: fixture,
+                        })
+                {
                     assert!(!g.sees(0, c.pos), "the fixture died in Dawn's sight");
                     assert_eq!(c.heard_by(0), Heard::Hidden, "the fixture death leaked");
                     fixture_death = true;
@@ -10830,7 +11414,10 @@ mod tests {
     fn quick_buy_and_auto_combine_keep_active_items_unique() {
         let mut g = holding(0, CLEARWATER);
         g.units[0].gold = 5_000;
-        assert!(!g.set_goal(Some(CLEARWATER)), "a second Charm became the goal");
+        assert!(
+            !g.set_goal(Some(CLEARWATER)),
+            "a second Charm became the goal"
+        );
         assert!(!g.buy_recipe(CLEARWATER), "a second Charm recipe was paid");
 
         g.inner.purse[0].goal = Some(CLEARWATER);
@@ -10934,8 +11521,14 @@ mod tests {
         assert!(g.use_item(1, vec2(1500., 3300.)), "the Shard refused");
         let landed = g.units[0].pos;
         let mana = g.units[0].mana;
-        assert!(landed.distance(vec2(2200., 2600.)) > 300., "the Shard barely moved: {landed:?}");
-        assert!(!matches!(g.inner.ex[0].order, Order::Cast { .. }), "the cast order survived the step");
+        assert!(
+            landed.distance(vec2(2200., 2600.)) > 300.,
+            "the Shard barely moved: {landed:?}"
+        );
+        assert!(
+            !matches!(g.inner.ex[0].order, Order::Cast { .. }),
+            "the cast order survived the step"
+        );
         assert_eq!(g.inner.ex[0].target, None);
         for t in 0..180 {
             g.step(1. / 30.);
@@ -10982,7 +11575,8 @@ mod tests {
                 let toward = vec2(3150., 1650.);
                 match (pending, other) {
                     ("cast", Some(s)) => {
-                        let far = start + (toward - start).normalize() * (cast_range(h, s).unwrap() + 600.);
+                        let far = start
+                            + (toward - start).normalize() * (cast_range(h, s).unwrap() + 600.);
                         assert!(g.cast(s, far), "{h} {s} refused");
                         assert!(matches!(g.inner.ex[0].order, Order::Cast { .. }));
                     }
@@ -10994,7 +11588,9 @@ mod tests {
                 let want = landing(g.units[0].pos, away, reach);
                 // an enemy hero within idle acquire range of the landing spot, off to
                 // the side (clear of the caster's path)
-                let foe = (5..10).find(|&j| g.units[j].team != g.units[0].team).unwrap();
+                let foe = (5..10)
+                    .find(|&j| g.units[j].team != g.units[0].team)
+                    .unwrap();
                 let side = (away - g.units[0].pos).normalize().perp();
                 g.units[foe].pos = nav::grid().nearest_open(want + side * 400.);
                 assert!(g.units[foe].pos.distance(want) < IDLE_ACQUIRE);
@@ -11003,7 +11599,11 @@ mod tests {
                 assert!(g.cast(slot, away), "{} refused", SPELLS[h][slot].0);
                 steps(&mut g, CAST_POINT[h][slot] + 0.05);
                 let landed = g.units[0].pos;
-                assert!(landed.distance(want) < 0.01, "{}: landed {landed:?}, preview {want:?}", SPELLS[h][slot].0);
+                assert!(
+                    landed.distance(want) < 0.01,
+                    "{}: landed {landed:?}, preview {want:?}",
+                    SPELLS[h][slot].0
+                );
                 for t in 0..180 {
                     g.step(1. / 30.);
                     assert!(
@@ -11014,7 +11614,11 @@ mod tests {
                     );
                 }
                 for s in (0..4).filter(|&s| s != slot) {
-                    assert_eq!(g.units[0].cd[s], cds[s], "{}: slot {s} went off with no input", SPELLS[h][slot].0);
+                    assert_eq!(
+                        g.units[0].cd[s], cds[s],
+                        "{}: slot {s} went off with no input",
+                        SPELLS[h][slot].0
+                    );
                 }
             }
         }
@@ -11049,8 +11653,15 @@ mod tests {
             }
         }
         let origins: Vec<Vec2> = (0..12)
-            .flat_map(|j| (0..12).map(move |i| vec2(150. + i as f32 * 410., 150. + j as f32 * 410.)))
-            .chain([vec2(2000., 2800.), vec2(120., 2400.), vec2(4680., 2400.), vec2(2400., 4680.)])
+            .flat_map(|j| {
+                (0..12).map(move |i| vec2(150. + i as f32 * 410., 150. + j as f32 * 410.))
+            })
+            .chain([
+                vec2(2000., 2800.),
+                vec2(120., 2400.),
+                vec2(4680., 2400.),
+                vec2(2400., 4680.),
+            ])
             .map(|p| grid.nearest_open(p))
             .collect();
         let (mut n, mut snapped, mut worst) = (0, 0, 0f32);
@@ -11075,10 +11686,13 @@ mod tests {
                 if let Some(s) = slot {
                     g.inner.ex[0].ranks[s] = rank;
                 }
-                let reach = slot.map_or(WAYGLASS_RANGE, |s| crate::kit::ability(h, s).reach[rank - 1]);
+                let reach = slot.map_or(WAYGLASS_RANGE, |s| {
+                    crate::kit::ability(h, s).reach[rank - 1]
+                });
                 for &from in &origins {
                     for k in 0..24 {
-                        let aim = from + Vec2::from_angle(k as f32 * std::f32::consts::TAU / 24.) * 900.;
+                        let aim =
+                            from + Vec2::from_angle(k as f32 * std::f32::consts::TAU / 24.) * 900.;
                         g.units[0].pos = from;
                         g.units[0].mana = 10_000.;
                         g.units[0].cd = [0.; 4];
@@ -11091,11 +11705,20 @@ mod tests {
                         let q = g.units[0].pos;
                         n += 1;
                         let what = slot.map_or("Wayglass Shard", |s| SPELLS[h][s].0);
-                        assert!(grid.walkable(q), "{what} r{rank} {from:?} -> {aim:?}: closed ground {q:?}");
-                        assert!(q.distance(want) < 0.01, "{what} r{rank}: landed {q:?}, preview {want:?}");
+                        assert!(
+                            grid.walkable(q),
+                            "{what} r{rank} {from:?} -> {aim:?}: closed ground {q:?}"
+                        );
+                        assert!(
+                            q.distance(want) < 0.01,
+                            "{what} r{rank}: landed {q:?}, preview {want:?}"
+                        );
                         let d = q.distance(from);
                         worst = worst.max(d - reach);
-                        assert!(d <= reach + 0.01, "{what} r{rank} {from:?} -> {aim:?}: {d:.2} > {reach}");
+                        assert!(
+                            d <= reach + 0.01,
+                            "{what} r{rank} {from:?} -> {aim:?}: {d:.2} > {reach}"
+                        );
                         let straight = from + (aim - from).normalize() * reach;
                         if q.distance(straight) > 1. {
                             snapped += 1;
@@ -11104,7 +11727,10 @@ mod tests {
                 }
             }
         }
-        assert!(snapped > 200, "only {snapped} of {n} landings met trees, rocks or the rim");
+        assert!(
+            snapped > 200,
+            "only {snapped} of {n} landings met trees, rocks or the rim"
+        );
         assert!(worst <= 0.01, "overshoot {worst}");
     }
 
@@ -11168,7 +11794,10 @@ mod tests {
             let p = g.units[0].pos;
             g.units[5].pos = p + vec2(300., 0.);
             assert!(g.use_item(slot, p + vec2(300., 0.)), "{name} refused");
-            assert!(cues(&g).contains(&Cue::ItemUse { src: 0, slot }), "{name}: no cue");
+            assert!(
+                cues(&g).contains(&Cue::ItemUse { src: 0, slot }),
+                "{name}: no cue"
+            );
             assert_eq!(g.item_cooldown(0, slot), ITEM_COOLDOWN[slot], "{name}");
             let q = g.units[0].pos;
             assert!(!g.use_item(slot, q), "{name} used twice");
@@ -11199,7 +11828,11 @@ mod tests {
         let heal = base + per * g.units[0].level as f32;
         for (j, healed) in [(0, true), (near, true), (far, false), (foe, false)] {
             let want = if healed { 100. + heal } else { 100. };
-            assert!((g.units[j].hp - want).abs() < 0.01, "hero {j}: {}", g.units[j].hp);
+            assert!(
+                (g.units[j].hp - want).abs() < 0.01,
+                "hero {j}: {}",
+                g.units[j].hp
+            );
         }
     }
 
@@ -11220,7 +11853,10 @@ mod tests {
         assert!(g.use_item(slot, p));
         assert!((hit(&mut g, false) - (plain - block)).abs() < 0.01);
         advance(&mut g, t + 0.2);
-        assert!((hit(&mut g, false) - plain).abs() < 0.01, "the block outlasted {t} s");
+        assert!(
+            (hit(&mut g, false) - plain).abs() < 0.01,
+            "the block outlasted {t} s"
+        );
         // Twinlight Mirror: an enemy hero's spell hurts less and part of it rebounds
         let (mut g, slot) = using(0, TWINLIGHT_MIRROR);
         let (secs, cut, _) = TWINLIGHT;
@@ -11229,7 +11865,10 @@ mod tests {
         assert!(g.use_item(slot, p));
         let foe_hp = g.units[foe].hp;
         let taken = hit(&mut g, true);
-        assert!((taken - plain * (1. - cut)).abs() < 0.01, "took {taken} of {plain}");
+        assert!(
+            (taken - plain * (1. - cut)).abs() < 0.01,
+            "took {taken} of {plain}"
+        );
         assert!(g.units[foe].hp < foe_hp, "nothing rebounded");
         // a creep's hit is no spell: it doesn't rebound
         let c = dummy(&mut g, 1, p + vec2(60., 0.));
@@ -11237,7 +11876,10 @@ mod tests {
         g.damage(c, 0, 50., false);
         assert_eq!(g.units[c].hp, hp);
         advance(&mut g, secs + 0.2);
-        assert!((hit(&mut g, true) - plain).abs() < 0.01, "the mirror outlasted {secs} s");
+        assert!(
+            (hit(&mut g, true) - plain).abs() < 0.01,
+            "the mirror outlasted {secs} s"
+        );
     }
 
     #[test]
@@ -11273,7 +11915,10 @@ mod tests {
         for j in [near, c] {
             assert!(g.units[j].hp < hp[j], "unit {j} unhurt");
             let e = &g.inner.ex[j];
-            assert!((e.slow - t).abs() < 0.01 && (e.slow_pct - pct).abs() < 0.01, "unit {j} not slowed");
+            assert!(
+                (e.slow - t).abs() < 0.01 && (e.slow_pct - pct).abs() < 0.01,
+                "unit {j} not slowed"
+            );
         }
         for j in [0, ally, far, tower] {
             assert_eq!(g.units[j].hp, hp[j], "unit {j} hurt");
@@ -11295,7 +11940,10 @@ mod tests {
             (g.units[0].hp - 200.) / (10_000. - g.units[c].hp)
         };
         let plain = steal(&mut g);
-        assert!((plain - ITEMS[BLOODMOON_FANG].stats.lifesteal).abs() < 0.01, "{plain}");
+        assert!(
+            (plain - ITEMS[BLOODMOON_FANG].stats.lifesteal).abs() < 0.01,
+            "{plain}"
+        );
         let dmg = g.attack_damage(0);
         assert!(g.use_item(slot, p));
         assert!(g.inner.ex[0].blood);
@@ -11305,7 +11953,11 @@ mod tests {
         g.units[0].hp = g.units[0].max_hp;
         let hp = g.units[0].hp;
         advance(&mut g, 2.);
-        assert!(g.units[0].hp < hp - 20., "no drain: {hp} -> {}", g.units[0].hp);
+        assert!(
+            g.units[0].hp < hp - 20.,
+            "no drain: {hp} -> {}",
+            g.units[0].hp
+        );
         g.units[0].hp = 5.;
         advance(&mut g, 2.);
         assert!(g.units[0].hp >= 1., "{}", g.units[0].hp);
@@ -11323,7 +11975,10 @@ mod tests {
         let hp = g.units[0].hp;
         g.tick_item_effects(0, 2.);
         assert_eq!(g.units[0].hp, hp, "the sold Fang kept draining health");
-        assert!(steal(&mut g).abs() < 0.001, "the sold Fang kept its toggle lifesteal");
+        assert!(
+            steal(&mut g).abs() < 0.001,
+            "the sold Fang kept its toggle lifesteal"
+        );
     }
 
     #[test]
@@ -11409,8 +12064,13 @@ mod tests {
                 crits += 1;
             }
         }
-        assert!((rate(crits, 2000) - chance).abs() < 0.04, "crit {crits} of 2000");
-        assert!(cues(&g).iter().any(|c| matches!(c, Cue::Crit { src: 0, .. })));
+        assert!(
+            (rate(crits, 2000) - chance).abs() < 0.04,
+            "crit {crits} of 2000"
+        );
+        assert!(cues(&g)
+            .iter()
+            .any(|c| matches!(c, Cue::Crit { src: 0, .. })));
         // Stonefall Maul: melee attacks bash one in five (ranged one in ten)
         for (hero, melee) in [(1, true), (0, false)] {
             let mut g = holding(hero, STONEFALL_MAUL);
@@ -11428,7 +12088,10 @@ mod tests {
                 }
             }
             let want = if melee { m } else { r };
-            assert!((rate(bashes, 2000) - want).abs() < 0.04, "hero {hero}: {bashes} bashes");
+            assert!(
+                (rate(bashes, 2000) - want).abs() < 0.04,
+                "hero {hero}: {bashes} bashes"
+            );
             // after a bash, none until the lockout runs out
             g.inner.ex[0].bash_cd = 0.;
             while g.attack_passives(0, c, 100.).1 == 0. {}
@@ -11474,7 +12137,11 @@ mod tests {
             assert!(main > 0.);
             for j in near {
                 let want = if melee { main * frac } else { 0. };
-                assert!((lost(j) - want).abs() < 0.01, "hero {hero}: unit {j} lost {}", lost(j));
+                assert!(
+                    (lost(j) - want).abs() < 0.01,
+                    "hero {hero}: unit {j} lost {}",
+                    lost(j)
+                );
             }
             assert_eq!((lost(far), lost(ally)), (0., 0.), "hero {hero}");
         }
@@ -11492,7 +12159,10 @@ mod tests {
         let ev = g.evasion(foe);
         assert!((ev - ITEMS[WRAITHSILK_CLOAK].stats.evasion).abs() < 1e-6);
         let misses = (0..4000).filter(|_| g.attack_misses(0, foe)).count();
-        assert!((misses as f32 / 4000. - ev).abs() < 0.03, "missed {misses} of 4000");
+        assert!(
+            (misses as f32 / 4000. - ev).abs() < 0.03,
+            "missed {misses} of 4000"
+        );
         // a miss lands nothing and the clients see it
         let (hp, id) = (g.units[foe].hp, g.units[0].id);
         g.miss(0, id, foe);
@@ -11511,7 +12181,11 @@ mod tests {
         let grid = nav::grid();
         let lay = crate::layout::lay();
         let of = |kind: Site| -> Vec<Vec2> {
-            SHOP_SITES.iter().filter(|s| s.0 == kind).map(|s| s.1).collect()
+            SHOP_SITES
+                .iter()
+                .filter(|s| s.0 == kind)
+                .map(|s| s.1)
+                .collect()
         };
         let (side, hidden) = (of(Site::Side), of(Site::Hidden));
         assert_eq!((side.len(), hidden.len()), (2, 2));
@@ -11557,7 +12231,10 @@ mod tests {
                 .min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)))
                 .unwrap();
             let d = p.distance(bend);
-            assert!(d > 150. && d < SITE_RADIUS - 100., "side shop {p:?} {d:.0} from its bend");
+            assert!(
+                d > 150. && d < SITE_RADIUS - 100.,
+                "side shop {p:?} {d:.0} from its bend"
+            );
         }
         assert!(side[0].distance(side[1]) > 4000., "both by one lane");
         // the hidden shops: a mirrored pair deep in the jungle on flat ground
@@ -11566,7 +12243,10 @@ mod tests {
             assert!(crate::layout::lane_dist(p) > 800.);
             assert!(crate::layout::river_dist(p) > 200.);
             // off the camp clearings and their footpaths
-            assert!(crate::layout::camp_dist(p) > 40., "hidden shop {p:?} on a camp's ground");
+            assert!(
+                crate::layout::camp_dist(p) > 40.,
+                "hidden shop {p:?} on a camp's ground"
+            );
             // the stall (about 130 by 90) and the ground round it
             let flat = (0..32).all(|k| {
                 let a = k as f32 * std::f32::consts::TAU / 32.;
@@ -11575,9 +12255,15 @@ mod tests {
                     crate::layout::elevation_at(q) == 0.
                 })
             });
-            assert!(flat && crate::layout::elevation_at(p) == 0., "hidden shop {p:?} not on flat ground");
+            assert!(
+                flat && crate::layout::elevation_at(p) == 0.,
+                "hidden shop {p:?} not on flat ground"
+            );
             for &(c, radii, _) in &lay.plateaus {
-                assert!(((p - c) / radii).length() > 1.4, "hidden shop {p:?} by the plateau at {c:?}");
+                assert!(
+                    ((p - c) / radii).length() > 1.4,
+                    "hidden shop {p:?} by the plateau at {c:?}"
+                );
             }
         }
     }
@@ -11622,7 +12308,10 @@ mod tests {
         }
         assert_eq!(g.units[0].items[WRAITHSILK_CLOAK], 1, "never formed");
         assert_eq!(g.purse(0).recipes[WRAITHSILK_CLOAK], 0);
-        assert_eq!(g.units[0].items[PENUMBRA_SILK] + g.units[0].items[GALEFEATHER_SASH], 0);
+        assert_eq!(
+            g.units[0].items[PENUMBRA_SILK] + g.units[0].items[GALEFEATHER_SASH],
+            0
+        );
     }
 
     #[test]
@@ -11666,7 +12355,10 @@ mod tests {
         assert_eq!(g.courier(0).carry[SWIFT_BOOTS], 1);
         assert!(g.buy(BASTION_PLATE));
         assert_eq!(g.quick_buy_next(0), Some(GALEBORNE_GREAVES));
-        assert_eq!(g.price_now(0, GALEBORNE_GREAVES), Some(ITEMS[GALEBORNE_GREAVES].cost));
+        assert_eq!(
+            g.price_now(0, GALEBORNE_GREAVES),
+            Some(ITEMS[GALEBORNE_GREAVES].cost)
+        );
 
         let gold = g.units[0].gold;
         assert!(g.quick_buy());
@@ -11697,7 +12389,10 @@ mod tests {
         g.units[0].items = [0; ITEM_KINDS];
         g.units[0].items[EMBER_BLADE] = MAX_ITEMS;
         g.inner.purse[0].stash[BASTION_PLATE] = 1;
-        assert!(!g.courier_deliver(), "an undeliverable order was queued again");
+        assert!(
+            !g.courier_deliver(),
+            "an undeliverable order was queued again"
+        );
         assert!(!g.courier(0).called);
     }
 
@@ -11716,7 +12411,13 @@ mod tests {
         while g.units[0].items[EMBER_BLADE] == 0 && g.time - start < 90. {
             g.step(1. / 30.);
         }
-        assert_eq!(g.units[0].items[EMBER_BLADE], 1, "courier at {:?}: {:?}", g.units[c].pos, g.courier(0).errand);
+        assert_eq!(
+            g.units[0].items[EMBER_BLADE],
+            1,
+            "courier at {:?}: {:?}",
+            g.units[c].pos,
+            g.courier(0).errand
+        );
         assert_eq!(g.units[0].items[DAWNMILK_FLASK], 1);
         assert!(g.units[c].pos.distance(g.units[0].pos) <= COURIER_REACH + 5.);
         assert_eq!(slots_used(&g.purse(0).stash), 0);
@@ -11736,7 +12437,11 @@ mod tests {
         advance(&mut g, 4.);
         assert_eq!(g.courier(0).errand, Errand::Deliver(0));
         assert_eq!(g.courier(0).carry[BASTION_PLATE], 1);
-        assert_eq!(g.owned(0, BASTION_PLATE), 1, "carried items are still owned");
+        assert_eq!(
+            g.owned(0, BASTION_PLATE),
+            1,
+            "carried items are still owned"
+        );
         assert!(g.courier_return());
         let start = g.time;
         while g.courier(0).errand != Errand::Idle && g.time - start < 90. {
@@ -11763,10 +12468,17 @@ mod tests {
         let gold = g.units[killer].gold;
         g.damage(killer, c, 1e6, false);
         assert!(!g.alive(c));
-        assert_eq!(g.purse(0).stash[EMBER_BLADE], 1, "the load went back to the stash");
+        assert_eq!(
+            g.purse(0).stash[EMBER_BLADE],
+            1,
+            "the load went back to the stash"
+        );
         assert_eq!(g.worth(0), worth);
         assert_eq!(g.units[killer].gold, gold + COURIER_BOUNTY);
-        assert!(cues(&g).contains(&Cue::Bounty { src: killer, gold: COURIER_BOUNTY }));
+        assert!(cues(&g).contains(&Cue::Bounty {
+            src: killer,
+            gold: COURIER_BOUNTY
+        }));
         assert_eq!(g.courier(0).deaths, 1);
         // an order while it is dead waits for it to come back
         assert!(g.courier_deliver());
@@ -11806,17 +12518,26 @@ mod tests {
             assert!(home.distance(BASES[team]) > body(Kind::Core).0 + 40.);
             for k in 0..10 {
                 if k != h && g.units[k].team == team {
-                    assert!(home.distance(courier_home(k)) >= 35., "couriers {h} and {k} crowd");
+                    assert!(
+                        home.distance(courier_home(k)) >= 35.,
+                        "couriers {h} and {k} crowd"
+                    );
                 }
             }
             let fresh = Game::with_seed(0, 5);
             for k in 0..10 {
-                assert!(home.distance(fresh.units[k].pos) > 60., "courier {h} on hero {k}'s start spot");
+                assert!(
+                    home.distance(fresh.units[k].pos) > 60.,
+                    "courier {h} on hero {k}'s start spot"
+                );
             }
             // mirrored across the map
             if h < 5 {
                 let other = courier_home(h + 5);
-                assert!((home + other - Vec2::splat(SIZE)).length() < 30., "{home:?} vs {other:?}");
+                assert!(
+                    (home + other - Vec2::splat(SIZE)).length() < 30.,
+                    "{home:?} vs {other:?}"
+                );
             }
         }
         // the player's order sends only the player's courier, with only its stash
@@ -11829,10 +12550,20 @@ mod tests {
         assert!(g.courier_deliver());
         advance(&mut g, 4.);
         assert_eq!(g.courier(0).errand, Errand::Deliver(0));
-        assert_eq!((g.courier(0).carry[EMBER_BLADE], g.courier(0).carry[BASTION_PLATE]), (1, 0));
+        assert_eq!(
+            (
+                g.courier(0).carry[EMBER_BLADE],
+                g.courier(0).carry[BASTION_PLATE]
+            ),
+            (1, 0)
+        );
         assert_eq!(g.courier(1).errand, Errand::Idle);
         assert!(g.units[g.courier(1).unit].pos.distance(courier_home(1)) < 40.);
-        assert_eq!(g.purse(1).stash[BASTION_PLATE], 1, "the player's courier took an ally's stash");
+        assert_eq!(
+            g.purse(1).stash[BASTION_PLATE],
+            1,
+            "the player's courier took an ally's stash"
+        );
         // the ally's own courier serves the ally meanwhile
         assert!(g.courier_deliver_by(1));
         advance(&mut g, 4.);
@@ -11847,8 +12578,14 @@ mod tests {
         while g.units[1].items[BASTION_PLATE] == 0 && g.time - start < 90. {
             g.step(1. / 30.);
         }
-        assert_eq!(g.units[1].items[BASTION_PLATE], 1, "the ally's courier never arrived");
-        assert_eq!(g.units[0].items[BASTION_PLATE] + g.units[1].items[EMBER_BLADE], 0);
+        assert_eq!(
+            g.units[1].items[BASTION_PLATE], 1,
+            "the ally's courier never arrived"
+        );
+        assert_eq!(
+            g.units[0].items[BASTION_PLATE] + g.units[1].items[EMBER_BLADE],
+            0
+        );
         // a slain courier gives its load back to its own hero only, and its
         // enemy is paid; the other couriers carry on
         let start = g.time;
@@ -11873,7 +12610,10 @@ mod tests {
     fn lodestar_scrolls_come_at_the_start_on_each_death_and_from_the_shop() {
         let g = Game::with_seed(0, 5);
         for i in 0..10 {
-            assert_eq!(g.units[i].items[LODESTAR], 1, "hero {i} starts without a scroll");
+            assert_eq!(
+                g.units[i].items[LODESTAR], 1,
+                "hero {i} starts without a scroll"
+            );
             assert_eq!(g.ledger(i).granted, SHOP[LODESTAR].2);
             assert_eq!(g.ledger(i).spent, 0);
             assert_eq!(g.worth(i), SHOP[LODESTAR].2);
@@ -11903,10 +12643,20 @@ mod tests {
         assert_eq!(g.held(0), 1);
         let l = g.ledger(0);
         assert_eq!(l.granted, price);
-        assert_eq!(g.worth(0), l.spent + l.granted - l.sold_worth - l.used_worth);
+        assert_eq!(
+            g.worth(0),
+            l.spent + l.granted - l.sold_worth - l.used_worth
+        );
         // with a full bag and no stack, the death's scroll waits in the stash
         let mut g = quiet(1);
-        for k in [EMBER_BLADE, BASTION_PLATE, FOCUS_PRISM, THIRST_FANG, ASTRAL_ORB, CAIRN_BELT] {
+        for k in [
+            EMBER_BLADE,
+            BASTION_PLATE,
+            FOCUS_PRISM,
+            THIRST_FANG,
+            ASTRAL_ORB,
+            CAIRN_BELT,
+        ] {
             g.units[0].items[k] = 1;
         }
         g.sync_slots(0);
@@ -11934,13 +12684,21 @@ mod tests {
         let (dest, to) = g.tp_target(0, aim);
         assert_eq!(dest, Some(tower));
         // from the scroll's slot key, like any item
-        let s = g.purse(0).slots.iter().position(|&k| k == Some(LODESTAR)).unwrap();
+        let s = g
+            .purse(0)
+            .slots
+            .iter()
+            .position(|&k| k == Some(LODESTAR))
+            .unwrap();
         assert!(g.use_slot(s, aim));
         assert_eq!(g.inner.ex[0].channel, TP_CHANNEL);
         assert_eq!(g.inner.ex[0].channel_slot, TP_SLOT);
         assert_eq!(g.teleports(0), vec![(0, to, TP_CHANNEL)]);
         assert!(cues(&g).contains(&Cue::TeleportStart { src: 0 }));
-        let start = g.cues_since(0).find(|q| q.cue == Cue::TeleportStart { src: 0 }).unwrap();
+        let start = g
+            .cues_since(0)
+            .find(|q| q.cue == Cue::TeleportStart { src: 0 })
+            .unwrap();
         assert_eq!(start.pos, to, "the marker sits where it lands");
         // standing still through the channel; the scroll is still there
         steps(&mut g, TP_CHANNEL - 0.1);
@@ -11951,7 +12709,10 @@ mod tests {
         assert!(g.inner.ex[0].tp.is_none() && g.teleports(0).is_empty());
         // beside the tower, never inside its body
         let d = to.distance(c);
-        assert!(d >= body(Kind::Tower).0 + body(Kind::Hero(0)).0, "landed {d:.0} from the tower's centre");
+        assert!(
+            d >= body(Kind::Tower).0 + body(Kind::Hero(0)).0,
+            "landed {d:.0} from the tower's centre"
+        );
         assert!(d <= TP_SPREAD + 40., "landed {d:.0} away");
         // spent, booked, cooled down
         assert_eq!(g.units[0].items[LODESTAR], 0);
@@ -12043,11 +12804,19 @@ mod tests {
                 for tier in 0..2 {
                     let s = tower_index(team, lane, tier);
                     let c = g.units[s].pos;
-                    for aim in [c, c + vec2(250., 0.), c + vec2(0., -250.), c + vec2(-80., 60.)] {
+                    for aim in [
+                        c,
+                        c + vec2(250., 0.),
+                        c + vec2(0., -250.),
+                        c + vec2(-80., 60.),
+                    ] {
                         let (dest, to) = g.tp_target(i, aim);
                         assert_eq!(dest, Some(s), "aim {aim:?} by tower {s}");
                         let d = to.distance(c);
-                        assert!(d >= body(Kind::Tower).0 + body(Kind::Hero(0)).0, "{d:.0} from tower {s}");
+                        assert!(
+                            d >= body(Kind::Tower).0 + body(Kind::Hero(0)).0,
+                            "{d:.0} from tower {s}"
+                        );
                         assert!(d <= TP_SPREAD + 60., "{d:.0} from tower {s}");
                         assert!(grid.walkable(to), "tower {s}: {to:?} closed");
                     }
@@ -12059,7 +12828,8 @@ mod tests {
             // an enemy structure is never a destination
             for s in STRUCT0..FIRST_MINION {
                 let (dest, _) = g.tp_target(i, g.units[s].pos);
-                assert!(dest.map_or(true, |d| g.units[d].team == team && g.units[d].kind == Kind::Tower));
+                assert!(dest.map_or(true, |d| g.units[d].team == team
+                    && g.units[d].kind == Kind::Tower));
             }
         }
     }
@@ -12070,7 +12840,10 @@ mod tests {
         let tower = tower_index(0, 1, 0);
         assert!(g.teleport(g.units[tower].pos + vec2(160., 0.)));
         let at = g.inner.ex[0].tp.unwrap().to;
-        let c = *g.cues_since(0).find(|q| q.cue == Cue::TeleportStart { src: 0 }).unwrap();
+        let c = *g
+            .cues_since(0)
+            .find(|q| q.cue == Cue::TeleportStart { src: 0 })
+            .unwrap();
         assert!(c.seen[0]);
         assert!(!g.sees(1, at), "Dusk sees Dawn's tower from the start");
         assert!(!c.seen[1] && g.teleports(1).is_empty());
@@ -12089,7 +12862,11 @@ mod tests {
             advance(&mut g, 10.);
         }
         let landed = g.inner.tp_landed;
-        assert!(landed[0] + landed[1] >= 4, "{landed:?} teleports by {:.0} s", g.time);
+        assert!(
+            landed[0] + landed[1] >= 4,
+            "{landed:?} teleports by {:.0} s",
+            g.time
+        );
         assert!(landed[0] > 0 && landed[1] > 0, "{landed:?}");
     }
 
@@ -12099,10 +12876,23 @@ mod tests {
         fn books(g: &Game) {
             for i in 0..10 {
                 let l = g.ledger(i);
-                let books = l.earned as i64 + l.refunded as i64 - l.spent as i64 - l.lost as i64 - l.buyback as i64;
-                assert_eq!(g.units[i].gold as i64, books, "hero {i} at {:.0} s: {l:?}", g.time);
-                let kept = l.spent as i64 + l.granted as i64 - l.sold_worth as i64 - l.used_worth as i64;
-                assert_eq!(g.worth(i) as i64, kept, "hero {i} at {:.0} s: {l:?}", g.time);
+                let books = l.earned as i64 + l.refunded as i64
+                    - l.spent as i64
+                    - l.lost as i64
+                    - l.buyback as i64;
+                assert_eq!(
+                    g.units[i].gold as i64, books,
+                    "hero {i} at {:.0} s: {l:?}",
+                    g.time
+                );
+                let kept =
+                    l.spent as i64 + l.granted as i64 - l.sold_worth as i64 - l.used_worth as i64;
+                assert_eq!(
+                    g.worth(i) as i64,
+                    kept,
+                    "hero {i} at {:.0} s: {l:?}",
+                    g.time
+                );
                 assert!(g.held(i) <= MAX_ITEMS && slots_used(&g.purse(i).stash) <= STASH_SLOTS);
                 // its own courier, of its own team, carrying only what fits
                 let c = g.courier(i);
@@ -12127,8 +12917,16 @@ mod tests {
         books(&g);
         // the books saw every kind of entry
         let all = |f: fn(&Ledger) -> usize| (0..10).map(|i| f(&g.ledger(i))).sum::<usize>();
-        let seen = [all(|l| l.spent), all(|l| l.sold_worth), all(|l| l.used_worth), all(|l| l.lost)];
-        assert!(seen.iter().all(|&n| n > 0), "spent, sold, used, lost: {seen:?}");
+        let seen = [
+            all(|l| l.spent),
+            all(|l| l.sold_worth),
+            all(|l| l.used_worth),
+            all(|l| l.lost),
+        ];
+        assert!(
+            seen.iter().all(|&n| n > 0),
+            "spent, sold, used, lost: {seen:?}"
+        );
     }
 
     #[test]
@@ -12286,7 +13084,10 @@ mod tests {
             for m in 0..n {
                 let want = c + Game::camp_spot(m, n);
                 let got = grid.nearest_open(want);
-                assert!(got.distance(want) < 40., "camp {k}: creature {m} has no room");
+                assert!(
+                    got.distance(want) < 40.,
+                    "camp {k}: creature {m} has no room"
+                );
             }
             for team in 0..2 {
                 let from = grid.nearest_open(fountain(team));
@@ -12300,7 +13101,10 @@ mod tests {
             let own = walk_len(grid.nearest_open(fountain(k / 5)), c);
             let straight = fountain(k / 5).distance(c);
             eprintln!("camp {k}: walk {own:.0} from its side's fountain (straight {straight:.0})");
-            assert!(own < 1.45 * straight + 500., "camp {k}: a long way round ({own:.0})");
+            assert!(
+                own < 1.45 * straight + 500.,
+                "camp {k}: a long way round ({own:.0})"
+            );
         }
         assert!(grid.walkable(BOSS_PIT));
         for r in [150., 300.] {
@@ -12329,18 +13133,27 @@ mod tests {
         let mut g = quiet(0);
         advance(&mut g, CAMP_FIRST - 0.5);
         assert!(
-            (FIRST_MINION..g.units.len()).all(|j| !g.alive(j) || !matches!(g.units[j].kind, Kind::Neutral(_))),
+            (FIRST_MINION..g.units.len())
+                .all(|j| !g.alive(j) || !matches!(g.units[j].kind, Kind::Neutral(_))),
             "camps filled early"
         );
         advance(&mut g, 1.);
         for k in 0..CAMPS.len() {
-            assert_eq!(g.camp_members(k).count(), CAMP_UNITS[CAMPS[k].1].len(), "camp {k}");
+            assert_eq!(
+                g.camp_members(k).count(),
+                CAMP_UNITS[CAMPS[k].1].len(),
+                "camp {k}"
+            );
             assert_eq!(g.inner.camps[k].spawned, 1);
         }
         // untouched camps block their own box: no second set at 1:00
         advance(&mut g, 30.);
         for k in 0..CAMPS.len() {
-            assert_eq!(g.camp_members(k).count(), CAMP_UNITS[CAMPS[k].1].len(), "camp {k}");
+            assert_eq!(
+                g.camp_members(k).count(),
+                CAMP_UNITS[CAMPS[k].1].len(),
+                "camp {k}"
+            );
             assert_eq!((g.inner.camps[k].spawned, g.inner.camps[k].blocked), (1, 1));
         }
         // a cleared camp fills again on the next minute, not before
@@ -12403,7 +13216,11 @@ mod tests {
             }
         }
         assert!(struck, "the imps never turned on the hero");
-        assert_eq!(g.inner.camps[k].stacked, 1, "no stack: {:?}", g.inner.camps[k]);
+        assert_eq!(
+            g.inner.camps[k].stacked, 1,
+            "no stack: {:?}",
+            g.inner.camps[k]
+        );
         // the second set, plus the first one's survivors walking home
         assert!(g.camp_members(k).count() >= CAMP_UNITS[CAMP_SMALL].len() + 2);
         // a camp left alone at :53 isn't stacked
@@ -12435,12 +13252,20 @@ mod tests {
             chased = chased.max(g.units[warden].pos.distance(g.inner.ex[warden].home));
         }
         assert!(chased > 150., "they never chased");
-        assert!(chased < NEUTRAL_LEASH + 80., "chased {chased:.0} past the leash");
+        assert!(
+            chased < NEUTRAL_LEASH + 80.,
+            "chased {chased:.0} past the leash"
+        );
         advance(&mut g, 16.);
         for m in g.camp_members(k).collect::<Vec<_>>() {
             let (u, e) = (&g.units[m], &g.inner.ex[m]);
             assert!(u.pos.distance(e.home) < 40., "{m} never went home");
-            assert!(u.hp > 0.97 * u.max_hp, "{m} never healed: {:.0}/{:.0}", u.hp, u.max_hp);
+            assert!(
+                u.hp > 0.97 * u.max_hp,
+                "{m} never healed: {:.0}/{:.0}",
+                u.hp,
+                u.max_hp
+            );
             assert!(e.target.is_none() && !e.reset);
         }
         // and the player was in no danger once out of reach
@@ -12479,11 +13304,14 @@ mod tests {
                 pulled = true;
                 // lead them to the creeps' path, then step aside once the creeps
                 // take them on (and leave the kills to the creeps)
-                g.inner.ex[0].order = Order::Move(nav::grid().nearest_open(lane + vec2(40., -230.)));
+                g.inner.ex[0].order =
+                    Order::Move(nav::grid().nearest_open(lane + vec2(40., -230.)));
                 g.units[0].damage = 0.;
             }
             let fought = creeps.iter().any(|&m| {
-                g.inner.ex[m].target.is_some_and(|t| is_neutral(g.units[t.0].kind))
+                g.inner.ex[m]
+                    .target
+                    .is_some_and(|t| is_neutral(g.units[t.0].kind))
             });
             if fought && g.inner.ex[0].order != Order::Move(away_from_imps) {
                 g.inner.ex[0].order = Order::Move(away_from_imps);
@@ -12497,7 +13325,10 @@ mod tests {
         assert!(c.other > 0, "the creeps killed no imp: {c:?}");
         assert_eq!(c.farmed, [0, 0]);
         // the creeps' kills still teach the hero standing near
-        assert!(g.xp(0) + g.units[0].level as f32 * 1000. > xp0, "no experience from the pull");
+        assert!(
+            g.xp(0) + g.units[0].level as f32 * 1000. > xp0,
+            "no experience from the pull"
+        );
     }
 
     #[test]
@@ -12556,7 +13387,10 @@ mod tests {
         let wave = 3. * 22. + 2. * 32.;
         for kind in 0..4 {
             let gold: usize = CAMP_UNITS[kind].iter().map(|&n| NEUTRALS[n].gold).sum();
-            assert!((0.25 * wave..1.3 * wave).contains(&(gold as f32)), "camp kind {kind}: {gold}");
+            assert!(
+                (0.25 * wave..1.3 * wave).contains(&(gold as f32)),
+                "camp kind {kind}: {gold}"
+            );
         }
     }
 
@@ -12566,7 +13400,13 @@ mod tests {
         g.units[5].gold = 5000;
         g.inner.dealt[5] = 123.;
         // the filled item slots Dawn's scoreboard shows for hero 5, in order
-        let shown = |g: &Game| g.score_intel(5, 0).slots.into_iter().flatten().collect::<Vec<_>>();
+        let shown = |g: &Game| {
+            g.score_intel(5, 0)
+                .slots
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+        };
         assert!(g.buy_by(5, 0));
         g.update_sight();
         assert!(shown(&g).is_empty());
@@ -12608,7 +13448,10 @@ mod tests {
         let mut hidden = 0;
         for k in 5..CAMPS.len() {
             for m in g.camp_members(k).collect::<Vec<_>>() {
-                assert!(g.hidden(m, 0), "Dusk camp {k} creature {m} shows through the fog");
+                assert!(
+                    g.hidden(m, 0),
+                    "Dusk camp {k} creature {m} shows through the fog"
+                );
                 hidden += 1;
             }
         }
@@ -12626,8 +13469,22 @@ mod tests {
             .camp_members(8)
             .find(|&m| g.units[m].kind == Kind::Neutral(WARDEN))
             .unwrap();
-        assert!(!g.cue_seen(0, CAMPS[8].0, &Cue::NeutralSkill { src: warden, skill: 0 }));
-        assert!(g.cue_seen(0, CAMPS[5].0, &Cue::NeutralSkill { src: warden, skill: 0 }));
+        assert!(!g.cue_seen(
+            0,
+            CAMPS[8].0,
+            &Cue::NeutralSkill {
+                src: warden,
+                skill: 0
+            }
+        ));
+        assert!(g.cue_seen(
+            0,
+            CAMPS[5].0,
+            &Cue::NeutralSkill {
+                src: warden,
+                skill: 0
+            }
+        ));
         // Tharvok's fall is news everywhere
         assert!(g.cue_seen(0, BOSS_PIT, &Cue::BossSlain { team: 1, killer: 5 }));
     }
@@ -12642,7 +13499,9 @@ mod tests {
             g.units[0].hp = g.units[0].max_hp;
             g.inner.ex[0].stun = 0.;
             g.neutral_hit(b, 0, 70.);
-            let bash = g.cues_since(seq).any(|c| c.cue == Cue::NeutralSkill { src: b, skill: 3 });
+            let bash = g
+                .cues_since(seq)
+                .any(|c| c.cue == Cue::NeutralSkill { src: b, skill: 3 });
             assert_eq!(bash, g.inner.ex[0].stun > 0.);
             stuns += bash as usize;
         }
@@ -12652,7 +13511,9 @@ mod tests {
         let seq = g.inner.cue_seq;
         g.neutral_hit(b, 0, 70.);
         assert!(!g.alive(0));
-        assert!(!g.cues_since(seq).any(|c| matches!(c.cue, Cue::NeutralSkill { skill: 3, .. })));
+        assert!(!g
+            .cues_since(seq)
+            .any(|c| matches!(c.cue, Cue::NeutralSkill { skill: 3, .. })));
     }
 
     #[test]
@@ -12714,7 +13575,11 @@ mod tests {
         g.time = 600.;
         g.step(1. / 30.);
         let u = &g.units[b];
-        assert!((u.max_hp - (BOSS_HP.0 + 10. * BOSS_HP.1)).abs() < 2., "{}", u.max_hp);
+        assert!(
+            (u.max_hp - (BOSS_HP.0 + 10. * BOSS_HP.1)).abs() < 2.,
+            "{}",
+            u.max_hp
+        );
         assert!((u.damage - (BOSS_DAMAGE.0 + 10. * BOSS_DAMAGE.1)).abs() < 0.1);
         assert!((g.boss_armor() - (BOSS_ARMOR.0 + 10. * BOSS_ARMOR.1)).abs() < 0.1);
         // strike him, then back off: he stays in his pit and heals
@@ -12729,7 +13594,8 @@ mod tests {
             g.step(1. / 30.);
         }
         assert!(g.units[b].hp < g.units[b].max_hp, "never hurt him");
-        g.inner.ex[0].order = Order::Move(nav::grid().nearest_open(BOSS_PIT + vec2(-1500., -1500.)));
+        g.inner.ex[0].order =
+            Order::Move(nav::grid().nearest_open(BOSS_PIT + vec2(-1500., -1500.)));
         for _ in 0..(20. * 30.) as usize {
             g.step(1. / 30.);
             far = far.max(g.units[b].pos.distance(BOSS_PIT));
@@ -12801,8 +13667,13 @@ mod tests {
                 g.inner.boss.next - g.time
             })
             .collect();
-        assert!(waits.iter().all(|w| (BOSS_RESPAWN.0..=BOSS_RESPAWN.1).contains(w)));
-        assert!(waits.iter().any(|&w| (w - waits[0]).abs() > 1.), "{waits:?}");
+        assert!(waits
+            .iter()
+            .all(|w| (BOSS_RESPAWN.0..=BOSS_RESPAWN.1).contains(w)));
+        assert!(
+            waits.iter().any(|&w| (w - waits[0]).abs() > 1.),
+            "{waits:?}"
+        );
     }
 
     #[test]
@@ -12866,7 +13737,13 @@ mod tests {
             assert!(g.alive(i) && !g.ember_reviving(i));
             assert_eq!(g.inner.ex[i].buyback_at, 0.);
             assert_eq!(g.inner.buybacks[i], 0);
-            assert_eq!(cues(&g).iter().filter(|&&c| c == Cue::EmberRevive { unit: i }).count(), 1);
+            assert_eq!(
+                cues(&g)
+                    .iter()
+                    .filter(|&&c| c == Cue::EmberRevive { unit: i })
+                    .count(),
+                1
+            );
             slay(&mut g, 5, i);
             assert!(g.can_shop(i) && g.buyback_by(i));
             assert_eq!(g.units[i].pos, fountain(0));
@@ -12891,14 +13768,21 @@ mod tests {
         assert!(g.units[0].hp <= 0.);
         assert_eq!(g.inner.ex[0].ember, 0., "the Ember is spent");
         assert_eq!(g.score, score, "a saved hero is no kill");
-        assert!(cues(&g).iter().any(|c| matches!(c, Cue::EmberSave { unit: 0, .. })));
-        assert!(!cues(&g).iter().any(|c| matches!(c, Cue::Death { unit: 0, .. })));
+        assert!(cues(&g)
+            .iter()
+            .any(|c| matches!(c, Cue::EmberSave { unit: 0, .. })));
+        assert!(!cues(&g)
+            .iter()
+            .any(|c| matches!(c, Cue::Death { unit: 0, .. })));
         g.inner.ex[5].stun = 1e6;
         advance(&mut g, EMBER_REVIVE - 0.3);
         assert!(g.units[0].hp <= 0., "rose early");
         advance(&mut g, 0.6);
         assert!(g.units[0].hp >= g.units[0].max_hp * 0.99, "never rose");
-        assert!(g.units[0].pos.distance(spot) < 40., "rose away from where it fell");
+        assert!(
+            g.units[0].pos.distance(spot) < 40.,
+            "rose away from where it fell"
+        );
         assert!(cues(&g).contains(&Cue::EmberRevive { unit: 0 }));
         // only once: the next death is a death
         slay(&mut g, 5, 0);
@@ -12935,7 +13819,10 @@ mod tests {
         g.damage(5, 0, 10., false);
         let hp = g.units[0].hp;
         advance(&mut g, 2.);
-        assert!(g.units[0].hp < hp + 0.05 * g.units[0].max_hp, "kept healing");
+        assert!(
+            g.units[0].hp < hp + 0.05 * g.units[0].max_hp,
+            "kept healing"
+        );
         assert!(cues(&g).contains(&Cue::PearlBreak { unit: 0 }));
         assert!(!g.use_pearl(), "none left");
     }
@@ -12962,11 +13849,16 @@ mod ward_vision_report {
                 g.step(0.5);
                 if g.time > 300. && (g.time * 2.) as usize % 20 == 0 {
                     samples += 1;
-                    seen += (0..n * n).filter(|&k| g.inner.sight.cell(0, k % n, k / n)).count();
+                    seen += (0..n * n)
+                        .filter(|&k| g.inner.sight.cell(0, k % n, k / n))
+                        .count();
                 }
                 for c in g.cues_since(seq) {
                     if let Cue::Death { unit, .. } = c.cue {
-                        if unit >= FIRST_MINION && g.units[unit].team == 1 && g.units[unit].kind != Kind::Ward {
+                        if unit >= FIRST_MINION
+                            && g.units[unit].team == 1
+                            && g.units[unit].kind != Kind::Ward
+                        {
                             deaths += 1;
                             if !g.sees(0, c.pos) {
                                 fog_deaths += 1;

@@ -1,7 +1,6 @@
 //! Spell visuals (bursts, lasting zones, missiles) and status marks on units.
 use super::*;
 
-
 pub(super) const STUN_C: Color = color_u8!(255, 222, 96, 255);
 pub(super) const ROOT_C: Color = color_u8!(122, 204, 92, 255);
 pub(super) const SILENCE_C: Color = color_u8!(194, 126, 255, 255);
@@ -28,7 +27,12 @@ fn glass_pane(a: Vec2, b: Vec2, time: f32, fade: f32) {
     let n = (d.length() / 60.).ceil().max(1.) as usize;
     for k in 0..=n {
         let q = a + d * (k as f32 / n as f32);
-        line(q, q + rise, 2., Color::from_rgba(70, 52, 64, (200. * fade) as u8));
+        line(
+            q,
+            q + rise,
+            2.,
+            Color::from_rgba(70, 52, 64, (200. * fade) as u8),
+        );
     }
     let f = (time * 0.6 + a.x * 0.001).fract();
     let q = a.lerp(b, f) + rise * 0.5;
@@ -319,7 +323,12 @@ pub fn spell_fx(e: &Fx, time: f32) {
                 let a = k as f32 * 0.628 + noise(k);
                 let p = to + Vec2::from_angle(a) * rr * (0.6 + 0.4 * noise(k + 5));
                 let d = Vec2::from_angle(a) * 9.;
-                draw_triangle(p + d, p + d.perp() * 0.4, p - d.perp() * 0.4, GLASS_C.with_alpha(fade));
+                draw_triangle(
+                    p + d,
+                    p + d.perp() * 0.4,
+                    p - d.perp() * 0.4,
+                    GLASS_C.with_alpha(fade),
+                );
             }
         }
         _ => {
@@ -402,11 +411,26 @@ impl Match {
                 20 if g.hero_of(z.src) == Some(12) => {
                     // Refraction: a prism field that slows and lays enemies open
                     draw_circle(p.x, p.y, z.r, GLASS_C.with_alpha(0.1 * fade));
-                    arc(p, z.r, time * 0.5, std::f32::consts::TAU, 3., GLASS_C.with_alpha(0.6 * fade));
+                    arc(
+                        p,
+                        z.r,
+                        time * 0.5,
+                        std::f32::consts::TAU,
+                        3.,
+                        GLASS_C.with_alpha(0.6 * fade),
+                    );
                     for k in 0..6 {
                         let a = time * 0.4 + k as f32 * 1.047;
                         let q = p + Vec2::from_angle(a) * z.r * 0.6 - vec2(0., 30.);
-                        draw_poly_lines(q.x, q.y, 3, 12., a.to_degrees(), 2., LIGHT.with_alpha(0.7 * fade));
+                        draw_poly_lines(
+                            q.x,
+                            q.y,
+                            3,
+                            12.,
+                            a.to_degrees(),
+                            2.,
+                            LIGHT.with_alpha(0.7 * fade),
+                        );
                     }
                 }
                 24 => glass_pane(z.pos, z.to, time, fade),
@@ -639,7 +663,14 @@ impl Match {
         }
         if ex.cleave > 0. {
             // Unbound Edge: a sweeping ember arc around the cleaving glaive
-            arc(v.pos - vec2(0., 40.), 36., g.time * 6., 2.2, 3., EMBER_C.with_alpha(0.8));
+            arc(
+                v.pos - vec2(0., 40.),
+                36.,
+                g.time * 6.,
+                2.2,
+                3.,
+                EMBER_C.with_alpha(0.8),
+            );
         }
         if ex.venom > 0. {
             let f = (g.time * 2.).fract();

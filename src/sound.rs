@@ -177,7 +177,10 @@ const TAKES: &[(&str, [&str; 2])] = &[
     ("ember_pickup", ["ember_pickup_1", "ember_pickup_2"]),
     ("ember_revive", ["ember_revive_1", "ember_revive_2"]),
     ("favor", ["favor_1", "favor_2"]),
-    ("gloamwell_claim", ["gloamwell_claim_1", "gloamwell_claim_2"]),
+    (
+        "gloamwell_claim",
+        ["gloamwell_claim_1", "gloamwell_claim_2"],
+    ),
     ("gloamwell_rise", ["gloamwell_rise_1", "gloamwell_rise_2"]),
     ("imp_attack", ["imp_attack_1", "imp_attack_2"]),
     ("imp_death", ["imp_death_1", "imp_death_2"]),
@@ -185,20 +188,35 @@ const TAKES: &[(&str, [&str; 2])] = &[
     ("lynx_attack", ["lynx_attack_1", "lynx_attack_2"]),
     ("lynx_death", ["lynx_death_1", "lynx_death_2"]),
     ("miss", ["miss_1", "miss_2"]),
-    ("nightbound_bind", ["nightbound_bind_1", "nightbound_bind_2"]),
-    ("nightbound_break", ["nightbound_break_1", "nightbound_break_2"]),
+    (
+        "nightbound_bind",
+        ["nightbound_bind_1", "nightbound_bind_2"],
+    ),
+    (
+        "nightbound_break",
+        ["nightbound_break_1", "nightbound_break_2"],
+    ),
     ("pearl", ["pearl_1", "pearl_2"]),
     ("respawn", ["respawn_1", "respawn_2"]),
     ("shaman_cast", ["shaman_cast_1", "shaman_cast_2"]),
     ("shaman_death", ["shaman_death_1", "shaman_death_2"]),
     ("sprite_attack", ["sprite_attack_1", "sprite_attack_2"]),
     ("sprite_death", ["sprite_death_1", "sprite_death_2"]),
-    ("stoneweight_build", ["stoneweight_build_1", "stoneweight_build_2"]),
-    ("stoneweight_crack", ["stoneweight_crack_1", "stoneweight_crack_2"]),
+    (
+        "stoneweight_build",
+        ["stoneweight_build_1", "stoneweight_build_2"],
+    ),
+    (
+        "stoneweight_crack",
+        ["stoneweight_crack_1", "stoneweight_crack_2"],
+    ),
     ("stun_bash", ["stun_bash_1", "stun_bash_2"]),
     ("tharvok_bite", ["tharvok_bite_1", "tharvok_bite_2"]),
     ("tharvok_death", ["tharvok_death_1", "tharvok_death_2"]),
-    ("tharvok_shockwave", ["tharvok_shockwave_1", "tharvok_shockwave_2"]),
+    (
+        "tharvok_shockwave",
+        ["tharvok_shockwave_1", "tharvok_shockwave_2"],
+    ),
     ("tharvok_slam", ["tharvok_slam_1", "tharvok_slam_2"]),
     ("tower_hit", ["tower_hit_1", "tower_hit_2"]),
     ("ui_shop_open", ["ui_shop_open_1", "ui_shop_open_2"]),
@@ -211,9 +229,30 @@ const TAKES: &[(&str, [&str; 2])] = &[
 
 /// The hero voices (docs/heroes.md order), 24 lines each in `VOICE_LINES` order.
 const VOICE_LINES: [&str; 24] = [
-    "spawn1", "spawn2", "move1", "move2", "attack", "kill1", "kill2", "ult1", "ult2", "death",
-    "respawn", "level", "notready", "nomana", "buy", "lowhp", "deny", "laugh", "thanks", "boss",
-    "ember", "taunt", "firstblood", "win",
+    "spawn1",
+    "spawn2",
+    "move1",
+    "move2",
+    "attack",
+    "kill1",
+    "kill2",
+    "ult1",
+    "ult2",
+    "death",
+    "respawn",
+    "level",
+    "notready",
+    "nomana",
+    "buy",
+    "lowhp",
+    "deny",
+    "laugh",
+    "thanks",
+    "boss",
+    "ember",
+    "taunt",
+    "firstblood",
+    "win",
 ];
 
 macro_rules! voice {
@@ -268,10 +307,22 @@ const VOICE: [[&[u8]; 24]; 14] = [
 /// bed, the mid-game and fight track, and the two stingers. (The 3D client plays the
 /// full set: jungle, late game, siege, boss.)
 const MUSIC: &[(&str, &[u8], f32)] = &[
-    ("hero_select", include_bytes!("../assets/music/hero_select.ogg"), 0.42),
+    (
+        "hero_select",
+        include_bytes!("../assets/music/hero_select.ogg"),
+        0.42,
+    ),
     ("laning", include_bytes!("../assets/music/laning.ogg"), 0.18),
-    ("battle_mid", include_bytes!("../assets/music/battle_mid.ogg"), 0.22),
-    ("victory", include_bytes!("../assets/music/victory.ogg"), 0.5),
+    (
+        "battle_mid",
+        include_bytes!("../assets/music/battle_mid.ogg"),
+        0.22,
+    ),
+    (
+        "victory",
+        include_bytes!("../assets/music/victory.ogg"),
+        0.5,
+    ),
     ("defeat", include_bytes!("../assets/music/defeat.ogg"), 0.6),
 ];
 const STINGERS: [&str; 2] = ["victory", "defeat"];
@@ -934,7 +985,11 @@ impl Audio {
             }
         };
         if let Some(name) = resume {
-            self.play_music(if STINGERS.contains(&name) { "hero_select" } else { name });
+            self.play_music(if STINGERS.contains(&name) {
+                "hero_select"
+            } else {
+                name
+            });
         }
         self.sync_loops();
     }
@@ -1059,7 +1114,11 @@ impl Audio {
             st.want_state = state;
             st.want_since = now;
         }
-        self.play_music(if state == "laning" { "laning" } else { "battle_mid" });
+        self.play_music(if state == "laning" {
+            "laning"
+        } else {
+            "battle_mid"
+        });
     }
 
     // ---------------------------------------------------------------- hero voice
@@ -1148,7 +1207,10 @@ impl Audio {
     /// Tharvok, the Undertide. `team` is the team that slew him (for `Death`). While he
     /// fights near the camera the fight music plays, and his roar opens a fight after a lull.
     pub fn on_boss_event(&self, e: BossEvent, pos: Vec2, team: Option<usize>, my_team: usize) {
-        let fighting = matches!(e, BossEvent::Attack | BossEvent::Bash | BossEvent::Shockwave | BossEvent::Engaged);
+        let fighting = matches!(
+            e,
+            BossEvent::Attack | BossEvent::Bash | BossEvent::Shockwave | BossEvent::Engaged
+        );
         if fighting && pos.distance(self.st.borrow().listener) < BOSS_R {
             let now = get_time();
             let roar = {
@@ -1175,7 +1237,11 @@ impl Audio {
                 self.play("tharvok_death", 0.75 * v, 1.);
                 self.st.borrow_mut().fight_until = -1.;
                 if let Some(t) = team.filter(|&t| t < 2) {
-                    self.announce(if t == 0 { "vo_boss_slain_dawn" } else { "vo_boss_slain_dusk" });
+                    self.announce(if t == 0 {
+                        "vo_boss_slain_dawn"
+                    } else {
+                        "vo_boss_slain_dusk"
+                    });
                     if t == my_team {
                         self.want_line(Line::Boss);
                     }
@@ -1197,12 +1263,18 @@ impl Audio {
                 .unwrap_or("")
         };
         // the Hollow Shaman's cry is its mend
-        let cry = if c == "shaman" { "shaman_cast" } else { fam("attack") };
+        let cry = if c == "shaman" {
+            "shaman_cast"
+        } else {
+            fam("attack")
+        };
         let ranged = RANGED_CREATURES[k];
         match e {
             NeutralEvent::Shot if ranged => self.play_at(cry, pos, 0.3 * self.duck_gain(), 0.12),
             NeutralEvent::Shot => {}
-            NeutralEvent::Hit if ranged => self.play_at("magic_hit", pos, 0.14 * self.duck_gain(), 0.1),
+            NeutralEvent::Hit if ranged => {
+                self.play_at("magic_hit", pos, 0.14 * self.duck_gain(), 0.1)
+            }
             NeutralEvent::Hit => self.play_at(cry, pos, 0.32 * self.duck_gain(), 0.12),
             NeutralEvent::Cast => {
                 if c == "shaman" {
@@ -1259,7 +1331,16 @@ impl Audio {
 
     /// A Watchlight ward planted (`planted`) or destroyed.
     pub fn on_ward_event(&self, planted: bool, pos: Vec2) {
-        self.play_at(if planted { "ward_plant" } else { "ward_destroy" }, pos, 0.5, 0.2);
+        self.play_at(
+            if planted {
+                "ward_plant"
+            } else {
+                "ward_destroy"
+            },
+            pos,
+            0.5,
+            0.2,
+        );
     }
 
     /// A jungle camp filled (`jungle`); `first` for the camps' first fill (the wilds awaken).
@@ -1325,8 +1406,12 @@ impl Audio {
                 && match c.cue {
                     Cue::ShrineClaim { .. } | Cue::TowerFall { .. } => true,
                     Cue::BossSlain { .. } | Cue::EmberSave { .. } => true,
-                    Cue::Death { unit, .. } => matches!(kind(unit), Some(Kind::Hero(_) | Kind::Tower | Kind::Core)),
-                    Cue::Cast { src, slot } | Cue::SpellImpact { src, slot } => slot == 3 && hero(src).is_some(),
+                    Cue::Death { unit, .. } => {
+                        matches!(kind(unit), Some(Kind::Hero(_) | Kind::Tower | Kind::Core))
+                    }
+                    Cue::Cast { src, slot } | Cue::SpellImpact { src, slot } => {
+                        slot == 3 && hero(src).is_some()
+                    }
                     _ => false,
                 }
         });
@@ -1351,9 +1436,15 @@ impl Audio {
                             self.play_minor(name, 0.38 * v * mine, 0.05);
                         }
                     }
-                    Some(Kind::Tower) | Some(Kind::Core) => self.play_minor("tower_shot", 0.5 * v, 0.1),
+                    Some(Kind::Tower) | Some(Kind::Core) => {
+                        self.play_minor("tower_shot", 0.5 * v, 0.1)
+                    }
                     Some(Kind::Ranged) => {
-                        let name = if team(src) == 0 { "magic_cast" } else { "bow_shot" };
+                        let name = if team(src) == 0 {
+                            "magic_cast"
+                        } else {
+                            "bow_shot"
+                        };
                         self.play_minor(name, 0.12 * v, 0.12);
                     }
                     // the Hollow Shaman, Shard Sprite and Elder Drake shoot
@@ -1377,7 +1468,9 @@ impl Audio {
                                 heat += 1.;
                             }
                         }
-                        Some(Kind::Melee) if structure => self.play_minor("tower_hit", 0.16 * v * boost, 0.2),
+                        Some(Kind::Melee) if structure => {
+                            self.play_minor("tower_hit", 0.16 * v * boost, 0.2)
+                        }
                         Some(Kind::Melee) => {
                             let name = match (team(src), c.time as i32 % 2) {
                                 (0, 0) => "sword_hit_a",
@@ -1390,8 +1483,12 @@ impl Audio {
                         Some(Kind::Tower) | Some(Kind::Core) => {
                             self.play_minor("magic_hit", 0.35 * v * boost, 0.1)
                         }
-                        Some(Kind::Neutral(n)) => self.on_neutral_event(NeutralEvent::Hit, n, c.pos),
-                        Some(Kind::Boss) => self.on_boss_event(BossEvent::Attack, c.pos, None, my_team),
+                        Some(Kind::Neutral(n)) => {
+                            self.on_neutral_event(NeutralEvent::Hit, n, c.pos)
+                        }
+                        Some(Kind::Boss) => {
+                            self.on_boss_event(BossEvent::Attack, c.pos, None, my_team)
+                        }
                         _ if structure => self.play_minor("tower_hit", 0.16 * v * boost, 0.2),
                         _ => self.play_minor("arrow_hit", 0.1 * v * boost, 0.1),
                     }
@@ -1508,8 +1605,14 @@ impl Audio {
                 }
                 // a Lodestar Scroll: a hum at the landing as the channel starts, a
                 // blink as the hero arrives (yours is heard wherever the camera is)
-                Cue::TeleportStart { src } => self.play("magic_cast", 0.45 * if src == me { v.max(0.5) } else { v }, 0.05),
-                Cue::Teleport { src } => self.play("blink", 0.5 * if src == me { v.max(0.6) } else { v }, 0.05),
+                Cue::TeleportStart { src } => self.play(
+                    "magic_cast",
+                    0.45 * if src == me { v.max(0.5) } else { v },
+                    0.05,
+                ),
+                Cue::Teleport { src } => {
+                    self.play("blink", 0.5 * if src == me { v.max(0.6) } else { v }, 0.05)
+                }
                 Cue::TeleportCancel { src } if src == me => self.play("blink", 0.25, 0.05),
                 // a Watchlight planted (louder when it is yours)
                 Cue::Plant { src } => {
@@ -1528,10 +1631,18 @@ impl Audio {
                 }
                 Cue::ShrineClaim { team: t } => {
                     // ours its chime and the Favor swell, theirs a dark low hit
-                    for clip in if t == my_team { CLAIM_OURS } else { CLAIM_THEIRS } {
+                    for clip in if t == my_team {
+                        CLAIM_OURS
+                    } else {
+                        CLAIM_THEIRS
+                    } {
                         self.play(clip, 0.5, 1.);
                     }
-                    self.announce(if t == 0 { "vo_gloamwell_dawn" } else { "vo_gloamwell_dusk" });
+                    self.announce(if t == 0 {
+                        "vo_gloamwell_dawn"
+                    } else {
+                        "vo_gloamwell_dusk"
+                    });
                 }
                 Cue::LevelUp { unit } if unit == me => {
                     self.play("level_up", 0.5, 0.2);
@@ -1588,12 +1699,20 @@ impl Audio {
                 Cue::Pickup { unit, item } if item == sim::TIDE_EMBER => {
                     self.on_ember_event(EmberEvent::Pickup, c.pos, unit == me)
                 }
-                Cue::Pickup { unit, .. } => self.on_pearl_event(PearlEvent::Pickup, c.pos, unit == me),
-                Cue::EmberSave { unit, .. } => self.on_ember_event(EmberEvent::Save, c.pos, unit == me),
-                Cue::EmberRevive { unit } => self.on_ember_event(EmberEvent::Rise, c.pos, unit == me),
+                Cue::Pickup { unit, .. } => {
+                    self.on_pearl_event(PearlEvent::Pickup, c.pos, unit == me)
+                }
+                Cue::EmberSave { unit, .. } => {
+                    self.on_ember_event(EmberEvent::Save, c.pos, unit == me)
+                }
+                Cue::EmberRevive { unit } => {
+                    self.on_ember_event(EmberEvent::Rise, c.pos, unit == me)
+                }
                 Cue::EmberFade { unit } => self.on_ember_event(EmberEvent::Fade, c.pos, unit == me),
                 Cue::PearlUse { unit } => self.on_pearl_event(PearlEvent::Drink, c.pos, unit == me),
-                Cue::PearlBreak { unit } => self.on_pearl_event(PearlEvent::Break, c.pos, unit == me),
+                Cue::PearlBreak { unit } => {
+                    self.on_pearl_event(PearlEvent::Break, c.pos, unit == me)
+                }
                 Cue::Victory { team } => {
                     let win = team == my_team;
                     self.set_scene(Scene::Silent);
@@ -1625,7 +1744,9 @@ impl Audio {
     /// back in his pit (the sim: nobody hears him rise; up is assumed for camps out of
     /// sight, so only a fill seen is heard).
     fn jungle(&self, g: &Game, listener: Vec2, team: usize) {
-        let up: Vec<bool> = (0..g.inner.camps.len()).map(|k| g.camp_up(team, k)).collect();
+        let up: Vec<bool> = (0..g.inner.camps.len())
+            .map(|k| g.camp_up(team, k))
+            .collect();
         let boss_up = g.boss_known(team).0;
         let (first, filled, back) = {
             let mut st = self.st.borrow_mut();
@@ -1757,7 +1878,9 @@ impl Audio {
             if st.brawl_end >= 0. && st.clock > st.brawl_end {
                 st.brawl_end = -1.;
                 (0..2).any(|w| {
-                    st.brawl[w] >= 3 && st.brawl[1 - w] <= 1 && st.brawl_before[w] + 3 <= st.brawl_before[1 - w]
+                    st.brawl[w] >= 3
+                        && st.brawl[1 - w] <= 1
+                        && st.brawl_before[w] + 3 <= st.brawl_before[1 - w]
                 })
             } else {
                 false
@@ -1769,7 +1892,10 @@ impl Audio {
         // enemies on the player's high ground
         let on_mine = (0..10.min(g.units.len())).any(|j| {
             let u = &g.units[j];
-            u.team != my_team && u.hp > 0. && !g.hidden(j, my_team) && u.pos.distance(BASES[my_team]) < HIGH_GROUND_R
+            u.team != my_team
+                && u.hp > 0.
+                && !g.hidden(j, my_team)
+                && u.pos.distance(BASES[my_team]) < HIGH_GROUND_R
         });
         let warn = {
             let mut st = self.st.borrow_mut();
@@ -1820,7 +1946,12 @@ impl Audio {
         let pending = {
             let st = self.st.borrow();
             match st.hero_pending {
-                Some((line, latest)) if !st.muted && ((st.voice.is_empty() && now >= st.voice_until) || now > latest) => Some(line),
+                Some((line, latest))
+                    if !st.muted
+                        && ((st.voice.is_empty() && now >= st.voice_until) || now > latest) =>
+                {
+                    Some(line)
+                }
                 _ => None,
             }
         };
@@ -1868,7 +1999,10 @@ mod tests {
     fn every_take_and_voice_line_is_bundled() {
         for (fam, takes) in TAKES {
             for t in takes {
-                assert!(OGG_CLIPS.iter().any(|(n, _)| n == t), "{fam}: take {t} missing");
+                assert!(
+                    OGG_CLIPS.iter().any(|(n, _)| n == t),
+                    "{fam}: take {t} missing"
+                );
             }
         }
         for h in VOICE {
@@ -1883,7 +2017,10 @@ mod tests {
         for &k in items::ACTIVE_ITEMS.iter() {
             let n = items::item_sound(k);
             let bundled = CLIPS.iter().chain(OGG_CLIPS).any(|(c, _)| *c == n);
-            assert!(bundled || TAKES.iter().any(|(f, _)| *f == n), "item {k}: clip {n} missing");
+            assert!(
+                bundled || TAKES.iter().any(|(f, _)| *f == n),
+                "item {k}: clip {n} missing"
+            );
         }
     }
 }

@@ -50,7 +50,10 @@ pub fn layout() -> Layout {
     Layout {
         river: RIVER.to_vec(),
         trails: TRAILS.iter().map(|t| t.to_vec()).collect(),
-        plateaus: PLATEAUS.iter().map(|p| (p.center, p.radii, tiers::TIER_H[2])).collect(),
+        plateaus: PLATEAUS
+            .iter()
+            .map(|p| (p.center, p.radii, tiers::TIER_H[2]))
+            .collect(),
         bridges: vec![LANES[0][2], LANES[1][2], LANES[2][2]],
         landmarks: (0..LANES.len())
             .flat_map(|lane| [1, 3].map(|node| (landmark_position(lane, node), lane, node)))
@@ -156,7 +159,12 @@ fn build_fill() -> Vec<Filler> {
         best
     };
     let edge = |p: Vec2| p.x.min(p.y).min(SIZE - p.x).min(SIZE - p.y);
-    let base_d = |p: Vec2| BASES.iter().map(|b| p.distance(*b)).fold(f32::MAX, f32::min);
+    let base_d = |p: Vec2| {
+        BASES
+            .iter()
+            .map(|b| p.distance(*b))
+            .fold(f32::MAX, f32::min)
+    };
     let (o, s) = (-RIM, SIZE + 2. * RIM);
     let tau = std::f32::consts::TAU;
     let step = 70.;
@@ -224,7 +232,12 @@ fn build_fill() -> Vec<Filler> {
 /// stays outside the playable square (`edge > 112` is the grove filler's).
 fn rim_trees(out: &mut Vec<Filler>, p: Vec2, gx: i32, gy: i32, step: f32, structures: &[Vec2]) {
     let edge = |p: Vec2| p.x.min(p.y).min(SIZE - p.x).min(SIZE - p.y);
-    let base_d = |p: Vec2| BASES.iter().map(|b| p.distance(*b)).fold(f32::MAX, f32::min);
+    let base_d = |p: Vec2| {
+        BASES
+            .iter()
+            .map(|b| p.distance(*b))
+            .fold(f32::MAX, f32::min)
+    };
     let tau = std::f32::consts::TAU;
     let q = p + (vec2(hash(gx, gy, 21), hash(gx, gy, 22)) - Vec2::splat(0.5)) * step * 0.8;
     let clump = fbm(q.x * 0.0021, q.y * 0.0021, 23);
@@ -263,7 +276,11 @@ fn rim_trees(out: &mut Vec<Filler>, p: Vec2, gx: i32, gy: i32, step: f32, struct
     if clump > 0.55 && hash(gx, gy, 26) > 0.45 {
         let a = hash(gx, gy, 27) * tau;
         let at = q + vec2(a.cos(), a.sin()) * step * (0.42 + 0.2 * hash(gx, gy, 28));
-        let v = if hash(gx, gy, 29) < 0.7 { variant } else { 1. - variant.min(1.) };
+        let v = if hash(gx, gy, 29) < 0.7 {
+            variant
+        } else {
+            1. - variant.min(1.)
+        };
         push(at, 0.62 + 0.3 * hash(gx, gy, 30), v, hash(gx, gy, 31) * tau);
     }
 }

@@ -60,7 +60,11 @@ pub const POOL_R: f32 = crate::sim::SHRINE_RADIUS + 20.;
 /// pit, then the Gloamwell's two pools.
 pub fn basins() -> [(Vec2, f32); 3] {
     let s = crate::sim::SHRINE_SPOTS;
-    [(crate::sim::BOSS_PIT, PIT_R), (s[0], POOL_R), (s[1], POOL_R)]
+    [
+        (crate::sim::BOSS_PIT, PIT_R),
+        (s[0], POOL_R),
+        (s[1], POOL_R),
+    ]
 }
 
 /// A walkable slope from `hi` (height at the top) down to `lo`, centred on `c`, running
@@ -203,7 +207,10 @@ pub fn ledge_plateaus() -> [usize; 4] {
         let c = mirror(PLATEAUS[k].center);
         (0..PLATEAUS.len())
             .min_by(|&a, &b| {
-                PLATEAUS[a].center.distance(c).total_cmp(&PLATEAUS[b].center.distance(c))
+                PLATEAUS[a]
+                    .center
+                    .distance(c)
+                    .total_cmp(&PLATEAUS[b].center.distance(c))
             })
             .unwrap()
     };
@@ -248,7 +255,10 @@ pub fn river_soft(p: Vec2) -> f32 {
 
 /// On a bridge deck (mid ground over the river).
 pub fn on_bridge(p: Vec2) -> bool {
-    let along = vec2(std::f32::consts::FRAC_1_SQRT_2, -std::f32::consts::FRAC_1_SQRT_2);
+    let along = vec2(
+        std::f32::consts::FRAC_1_SQRT_2,
+        -std::f32::consts::FRAC_1_SQRT_2,
+    );
     (0..3).any(|l| {
         let q = p - LANES[l][2];
         q.dot(along).abs() <= BRIDGE_HALF_LEN && q.perp_dot(along).abs() <= BRIDGE_HALF_W
@@ -308,7 +318,10 @@ pub fn low_sd(p: Vec2) -> f32 {
     let f = fold(p);
     let n = (noise(f.x * 0.021, f.y * 0.021, 709) - 0.5) * 16.;
     let river = path_distance(p, &RIVER) - RIVER_HALF;
-    let basin = basins().iter().map(|&(c, r)| p.distance(c) - r).fold(f32::MAX, f32::min);
+    let basin = basins()
+        .iter()
+        .map(|&(c, r)| p.distance(c) - r)
+        .fold(f32::MAX, f32::min);
     river.min(basin) - n
 }
 
@@ -458,8 +471,16 @@ mod tests {
             assert_eq!(tier_at(b), HIGH, "core");
             assert_eq!(tier_at(crate::contract::fountain(team)), HIGH, "fountain");
             for lane in 0..3 {
-                assert_eq!(tier_at(crate::sim::tower_pos(team, lane, 1)), HIGH, "inner tower");
-                assert_eq!(tier_at(crate::sim::tower_pos(team, lane, 0)), MID, "outer tower");
+                assert_eq!(
+                    tier_at(crate::sim::tower_pos(team, lane, 1)),
+                    HIGH,
+                    "inner tower"
+                );
+                assert_eq!(
+                    tier_at(crate::sim::tower_pos(team, lane, 0)),
+                    MID,
+                    "outer tower"
+                );
             }
         }
         // the river away from its bridges is low
@@ -497,7 +518,8 @@ mod tests {
                 // camp's box) may end at the river's bank but never climbs onto high ground
                 for k in 0..300 {
                     let a = k as f32 * 2.399;
-                    let p = at(c + vec2(a.cos(), a.sin()) * 120. * ((k as f32 + 0.5) / 300.).sqrt());
+                    let p =
+                        at(c + vec2(a.cos(), a.sin()) * 120. * ((k as f32 + 0.5) / 300.).sqrt());
                     assert!(tier_exact(p) == MID && !cliff_exact(p), "camp {c:?}: {p:?}");
                 }
                 let half = crate::sim::CAMP_BOX;
@@ -505,13 +527,19 @@ mod tests {
                     let q = vec2((k % 30) as f32, (k / 30) as f32) / 29. * 2. - Vec2::ONE;
                     let p = at(c + q * half);
                     let bank = low_sd(p) < CLIFF_HALF;
-                    assert!(tier_exact(p) != HIGH && (bank || !cliff_exact(p)), "camp box {c:?}: {p:?}");
+                    assert!(
+                        tier_exact(p) != HIGH && (bank || !cliff_exact(p)),
+                        "camp box {c:?}: {p:?}"
+                    );
                 }
                 for k in 0..800 {
                     let a = k as f32 * 2.399;
                     let p = at(c + vec2(a.cos(), a.sin()) * r * ((k as f32 + 0.5) / 800.).sqrt());
                     let bank = low_sd(p) < CLIFF_HALF;
-                    assert!(tier_exact(p) != HIGH && (bank || !cliff_exact(p)), "camp clearing {c:?}: {p:?}");
+                    assert!(
+                        tier_exact(p) != HIGH && (bank || !cliff_exact(p)),
+                        "camp clearing {c:?}: {p:?}"
+                    );
                 }
             }
             for path in CAMP_PATHS {
@@ -519,7 +547,10 @@ mod tests {
                     let steps = (w[0].distance(w[1]) / 8.) as usize;
                     for s in 0..=steps {
                         let p = at(w[0].lerp(w[1], s as f32 / steps as f32));
-                        assert!(!cliff_exact(p) && tier_exact(p) != HIGH, "camp path at {p:?}");
+                        assert!(
+                            !cliff_exact(p) && tier_exact(p) != HIGH,
+                            "camp path at {p:?}"
+                        );
                     }
                 }
             }
@@ -527,15 +558,23 @@ mod tests {
         let pit = crate::sim::BOSS_PIT;
         for k in 0..1200 {
             let a = k as f32 * 2.399;
-            let p = pit + vec2(a.cos(), a.sin()) * (PIT_R - CLIFF_HALF - 10.) * ((k as f32 + 0.5) / 1200.).sqrt();
+            let p = pit
+                + vec2(a.cos(), a.sin())
+                    * (PIT_R - CLIFF_HALF - 10.)
+                    * ((k as f32 + 0.5) / 1200.).sqrt();
             assert!(tier_exact(p) == LOW && !cliff_exact(p), "the pit at {p:?}");
         }
         // each Gloamwell ring lies wholly in its pool, with no cliff in or round it
         for s in crate::sim::SHRINE_SPOTS {
             for k in 0..600 {
                 let a = k as f32 * 2.399;
-                let p = s + vec2(a.cos(), a.sin()) * crate::sim::SHRINE_RADIUS * ((k as f32 + 0.5) / 600.).sqrt();
-                assert!(tier_exact(p) == LOW && !cliff_exact(p), "the Gloamwell ring at {p:?}");
+                let p = s + vec2(a.cos(), a.sin())
+                    * crate::sim::SHRINE_RADIUS
+                    * ((k as f32 + 0.5) / 600.).sqrt();
+                assert!(
+                    tier_exact(p) == LOW && !cliff_exact(p),
+                    "the Gloamwell ring at {p:?}"
+                );
             }
             // its bank is gentle all round (where the river's own banks run on, they
             // keep their cliffs)
@@ -543,7 +582,10 @@ mod tests {
                 let a = k as f32 / 64. * std::f32::consts::TAU;
                 let p = s + vec2(a.cos(), a.sin()) * (POOL_R + 40.);
                 let river_bank = (path_distance(p, &RIVER) - RIVER_HALF).abs() < CLIFF_HALF + 16.;
-                assert!(river_bank || !cliff_exact(p), "the Gloamwell pool's bank at {p:?}");
+                assert!(
+                    river_bank || !cliff_exact(p),
+                    "the Gloamwell pool's bank at {p:?}"
+                );
             }
         }
         for side in [vec2(-1., 1.), vec2(1., -1.)] {
@@ -561,10 +603,15 @@ mod tests {
         for r in ramps() {
             let top = r.c - r.dir * (r.half_len - 4.);
             let foot = r.c + r.dir * (r.half_len - 4.);
-            assert!((height(top) - TIER_H[r.upper as usize]).abs() < 4., "top of {r:?}");
-            assert!((height(foot) - TIER_H[r.lower as usize]).abs() < 4., "foot of {r:?}");
+            assert!(
+                (height(top) - TIER_H[r.upper as usize]).abs() < 4.,
+                "top of {r:?}"
+            );
+            assert!(
+                (height(foot) - TIER_H[r.lower as usize]).abs() < 4.,
+                "foot of {r:?}"
+            );
             assert!(!cliff_exact(r.c) && !cliff_exact(top) && !cliff_exact(foot));
         }
     }
 }
-

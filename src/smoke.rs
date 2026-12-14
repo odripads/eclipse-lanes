@@ -29,8 +29,21 @@ const SOAK_FRAMES: usize = 600;
 
 /// Scenes in order; each one sets up the match and names its capture.
 const SCENES: &[&str] = &[
-    "menu", "base", "shop", "lane", "hud", "shrine", "lineup", "tower", "recap", "teamfight",
-    "scores", "core-falls", "victory", "tiers", "soak",
+    "menu",
+    "base",
+    "shop",
+    "lane",
+    "hud",
+    "shrine",
+    "lineup",
+    "tower",
+    "recap",
+    "teamfight",
+    "scores",
+    "core-falls",
+    "victory",
+    "tiers",
+    "soak",
 ];
 
 fn env<T: std::str::FromStr>(name: &str) -> Option<T> {
@@ -65,9 +78,8 @@ fn fight(g: &Game) -> Option<Vec2> {
             .filter(|&j| seen(j) && g.units[j].pos.distance(g.units[i].pos) < 700.)
             .collect();
         let dusk = near.iter().filter(|&&j| g.units[j].team == 1).count();
-        (near.len() >= 5 && dusk >= 2 && near.len() - dusk >= 2).then(|| {
-            near.iter().map(|&j| g.units[j].pos).sum::<Vec2>() / near.len() as f32
-        })
+        (near.len() >= 5 && dusk >= 2 && near.len() - dusk >= 2)
+            .then(|| near.iter().map(|&j| g.units[j].pos).sum::<Vec2>() / near.len() as f32)
     })
 }
 
@@ -288,7 +300,9 @@ impl Smoke {
                 let mut s = fresh(23);
                 s.g.inner.autopilot = true;
                 s.g.inner.practice = false;
-                run(&mut s.g, 30 * 60 * 14, |g| g.time > 300. && fight(g).is_some());
+                run(&mut s.g, 30 * 60 * 14, |g| {
+                    g.time > 300. && fight(g).is_some()
+                });
                 if let Some(c) = fight(&s.g) {
                     for _ in 0..12 {
                         s.g.step(1. / 30.);
@@ -359,7 +373,8 @@ impl Smoke {
         for h in 0..10 {
             let i = hero_unit(g, h);
             // staggered so neighbours don't overlap on the diagonal
-            g.units[i].pos = c + along * (h as f32 - 4.5) * 108. - side * if h % 2 == 0 { 20. } else { 95. };
+            g.units[i].pos =
+                c + along * (h as f32 - 4.5) * 108. - side * if h % 2 == 0 { 20. } else { 95. };
             g.units[i].facing = vec2(0.25, 1.).normalize();
         }
         // Dawn creeps, the treant, then Dusk creeps, in one row beside the heroes
@@ -367,7 +382,9 @@ impl Smoke {
         let mut row = 0;
         for team in 0..2 {
             if team == 1 {
-                if let Some(t) = (24..g.units.len()).find(|&i| g.summon_owner(i).is_some() && g.units[i].hp > 0.) {
+                if let Some(t) =
+                    (24..g.units.len()).find(|&i| g.summon_owner(i).is_some() && g.units[i].hp > 0.)
+                {
                     g.units[t].pos = slot(row);
                     g.units[t].facing = vec2(0., 1.);
                 }
@@ -377,7 +394,10 @@ impl Smoke {
                 let picks: Vec<usize> = (24..g.units.len())
                     .filter(|&i| {
                         let u = &g.units[i];
-                        u.team == team && u.kind == kind && u.hp > 0. && g.inner.ex[i].owner.is_none()
+                        u.team == team
+                            && u.kind == kind
+                            && u.hp > 0.
+                            && g.inner.ex[i].owner.is_none()
                     })
                     .take(if kind == Kind::Melee { 3 } else { 2 })
                     .collect();
@@ -404,7 +424,11 @@ impl Smoke {
         let foot = vec2(720., 450.) + (s.g.units[enemy].pos - s.cam) / s.zoom;
         self.mouse = Some(foot - vec2(0., 40.));
         s.selected = (24..s.g.units.len())
-            .find(|&i| s.g.units[i].team == 1 && s.g.units[i].hp > 0. && s.g.units[i].pos.distance(c) < 700.)
+            .find(|&i| {
+                s.g.units[i].team == 1
+                    && s.g.units[i].hp > 0.
+                    && s.g.units[i].pos.distance(c) < 700.
+            })
             .map(|i| s.g.units[i].id);
         s
     }

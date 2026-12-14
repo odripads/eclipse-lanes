@@ -8,8 +8,8 @@ mod icons;
 mod juice;
 mod paint;
 mod spells;
-use buttons::{relic_icon, UNAFFORD_C};
 pub use buttons::Feedback;
+use buttons::{relic_icon, UNAFFORD_C};
 pub use juice::Juice;
 pub use spells::spell_fx;
 use spells::*;
@@ -29,7 +29,13 @@ pub fn painted_heroes() -> Vec<&'static str> {
 
 /// Ability `slot` of `hero` in `r`, framed (the hero select's kit).
 pub fn spell_icon(hero: usize, slot: usize, r: Rect) {
-    draw_rectangle(r.x - 1., r.y - 1., r.w + 2., r.h + 2., Color::new(0., 0., 0., 0.9));
+    draw_rectangle(
+        r.x - 1.,
+        r.y - 1.,
+        r.w + 2.,
+        r.h + 2.,
+        Color::new(0., 0., 0., 0.9),
+    );
     icons::spell(hero, slot, r, false, WHITE);
     paint::frame(r, slot == 3, WHITE);
 }
@@ -112,18 +118,33 @@ fn shop_cell(i: usize) -> (usize, usize) {
     match cat {
         Upgrade => (0, before(Upgrade)),
         Basic => (1, before(Basic)),
-        Consumable => (1, (0..SHOP.len()).filter(|&k| sim::ITEMS[k].category == Basic).count() + 1 + before(Consumable)),
+        Consumable => (
+            1,
+            (0..SHOP.len())
+                .filter(|&k| sim::ITEMS[k].category == Basic)
+                .count()
+                + 1
+                + before(Consumable),
+        ),
     }
 }
 
 /// Rows in the taller column.
 fn shop_rows() -> usize {
-    (0..SHOP.len()).map(|i| shop_cell(i).1 + 1).max().unwrap_or(6)
+    (0..SHOP.len())
+        .map(|i| shop_cell(i).1 + 1)
+        .max()
+        .unwrap_or(6)
 }
 
 /// The open shop's panel.
 pub fn store() -> Rect {
-    Rect::new(SHOP_X[0] - 8., SHOP_TOP, ROW_W * 2. + 24., 54. + shop_rows() as f32 * ROW_H + 92.)
+    Rect::new(
+        SHOP_X[0] - 8.,
+        SHOP_TOP,
+        ROW_W * 2. + 24.,
+        54. + shop_rows() as f32 * ROW_H + 92.,
+    )
 }
 
 /// Shop row of `ITEMS[i]`.
@@ -160,7 +181,12 @@ pub fn learn_badge(i: usize) -> Rect {
 
 /// Inventory slot `k` (0..6), three by two.
 fn slot(k: usize) -> Rect {
-    Rect::new(990. + (k % 3) as f32 * 58., 776. + (k / 3) as f32 * 56., 50., 50.)
+    Rect::new(
+        990. + (k % 3) as f32 * 58.,
+        776. + (k / 3) as f32 * 56.,
+        50.,
+        50.,
+    )
 }
 
 /// Gold and the shop toggle.
@@ -175,7 +201,11 @@ fn command(k: usize) -> Rect {
 
 /// Roster tile `k` of `team` in the top bar.
 fn tile(team: usize, k: usize) -> Rect {
-    let x = if team == 0 { 292. + k as f32 * 56. } else { 868. + k as f32 * 56. };
+    let x = if team == 0 {
+        292. + k as f32 * 56.
+    } else {
+        868. + k as f32 * 56.
+    };
     Rect::new(x, 6., 52., 44.)
 }
 
@@ -272,7 +302,9 @@ impl Match {
             Layer::Recap
         } else if self.shop && store().contains(m) {
             Layer::Shop
-        } else if m.y < 58. || PAUSE.contains(m) || CONSOLE.contains(m)
+        } else if m.y < 58.
+            || PAUSE.contains(m)
+            || CONSOLE.contains(m)
             || (!self.follow && FOLLOW.contains(m))
             || (0..4).any(|i| learn_badge(i).contains(m) && self.g.can_learn(0, i))
         {
@@ -291,9 +323,17 @@ impl Match {
             return;
         }
         let team = g.units[0].team;
-        let hover = if self.on_hud(ui.mouse) { None } else { g.drop_at(team, mouse) };
+        let hover = if self.on_hud(ui.mouse) {
+            None
+        } else {
+            g.drop_at(team, mouse)
+        };
         for d in g.visible_drops(team) {
-            let col = if d.item == sim::TIDE_EMBER { TIDE_C } else { PEARL_C };
+            let col = if d.item == sim::TIDE_EMBER {
+                TIDE_C
+            } else {
+                PEARL_C
+            };
             let hot = hover.is_some_and(|h| h.id == d.id);
             let p = d.pos;
             let size = if hot { 42. } else { 36. };
@@ -303,10 +343,18 @@ impl Match {
             relic_icon(rect, d.item, 1.);
         }
         if let Some(d) = hover {
-            let label = format!("{}    •    {}", sim::DROP_NAMES[d.item], clock((d.fade - g.time).ceil()));
+            let label = format!(
+                "{}    •    {}",
+                sim::DROP_NAMES[d.item],
+                clock((d.fade - g.time).ceil())
+            );
             let p = d.pos - vec2(0., 55. * self.zoom);
             let sz = vec2(200., 32.) * self.zoom;
-            panel(Rect::new(p.x - sz.x * 0.5, p.y - sz.y * 0.5, sz.x, sz.y), INK, GOLD);
+            panel(
+                Rect::new(p.x - sz.x * 0.5, p.y - sz.y * 0.5, sz.x, sz.y),
+                INK,
+                GOLD,
+            );
             ui.mid(&label, p.x, p.y + 6. * self.zoom, 17. * self.zoom, LIGHT);
         }
     }
@@ -352,7 +400,8 @@ impl Match {
         if self.g.ember_reviving(0) {
             return None;
         }
-        self.recap_rect().map(|r| Rect::new(r.x + 60., r.bottom() - 40., r.w - 120., 38.))
+        self.recap_rect()
+            .map(|r| Rect::new(r.x + 60., r.bottom() - 40., r.w - 120., 38.))
     }
 
     fn recap_sources(&self) -> Vec<(&'static str, f32)> {
@@ -376,9 +425,17 @@ impl Match {
                 self.toast(&format!("The {} can't be sold", SHOP[i].0));
             } else if self.g.sell(i) {
                 sound("buy");
-                self.toast(&format!("Sold {} for {} gold", SHOP[i].0, Game::sell_value(i)));
+                self.toast(&format!(
+                    "Sold {} for {} gold",
+                    SHOP[i].0,
+                    Game::sell_value(i)
+                ));
             } else {
-                self.toast(if self.g.shops_in_reach(0) != 0 { "Nothing to sell" } else { "Sell at a shop" });
+                self.toast(if self.g.shops_in_reach(0) != 0 {
+                    "Nothing to sell"
+                } else {
+                    "Sell at a shop"
+                });
             }
         } else if self.g.buy(i) {
             sound("buy_item");
@@ -392,10 +449,16 @@ impl Match {
             let need = self.g.price(0, i);
             self.toast(&match self.g.price_now(0, i) {
                 None if i == sim::WATCHLIGHT && self.g.ward_stock(0) == 0 => {
-                    format!("No Watchlights in stock    •    One more in {:.0} s", self.g.ward_restock_in(0))
+                    format!(
+                        "No Watchlights in stock    •    One more in {:.0} s",
+                        self.g.ward_restock_in(0)
+                    )
                 }
                 None if i == sim::WATCHLIGHT && self.g.owned(0, i) >= sim::WARD_CARRY => {
-                    format!("You own the most Watchlights ({})    •    Plant one with its slot key", sim::WARD_CARRY)
+                    format!(
+                        "You own the most Watchlights ({})    •    Plant one with its slot key",
+                        sim::WARD_CARRY
+                    )
                 }
                 None if sim::ITEMS[i].sold == sim::AT_HIDDEN => {
                     format!("{} is sold only at the hidden shops", SHOP[i].0)
@@ -403,7 +466,9 @@ impl Match {
                 None if sim::active_slot(i).is_some() && self.g.owned(0, i) > 0 => {
                     format!("You already own the {}", SHOP[i].0)
                 }
-                None => "Inventory and stash are full    •    Right-click an item to sell".to_string(),
+                None => {
+                    "Inventory and stash are full    •    Right-click an item to sell".to_string()
+                }
                 Some(_) => format!("Not enough gold    •    {need} needed"),
             });
         }
@@ -450,7 +515,11 @@ impl Match {
             }
         } else {
             sound("error");
-            self.toast(if self.g.units[0].hp > 0. { "Your stash is empty" } else { "The courier waits until you respawn" });
+            self.toast(if self.g.units[0].hp > 0. {
+                "Your stash is empty"
+            } else {
+                "The courier waits until you respawn"
+            });
         }
     }
 
@@ -566,7 +635,13 @@ impl Match {
             ui.text("Muted   [M]", 22., 84., 18., LIGHT);
         }
         if g.inner.practice {
-            ui.text("Practice", 22., if a.muted() { 106. } else { 84. }, 18., GOLD);
+            ui.text(
+                "Practice",
+                22.,
+                if a.muted() { 106. } else { 84. },
+                18.,
+                GOLD,
+            );
         }
         // hidden while F1 holds the camera on the hero too
         if !self.follow && !self.hero_key {
@@ -612,14 +687,30 @@ impl Match {
                 let frame = if i == 0 { GOLD } else { TEAM[team] };
                 bust_frame(h, r, frame.with_alpha(if dead { 0.5 } else { 1. }), dead);
                 if dead {
-                    ui.mid(&format!("{:.0}", v.respawn.ceil()), r.center().x, r.y + 30., 22., LIGHT);
+                    ui.mid(
+                        &format!("{:.0}", v.respawn.ceil()),
+                        r.center().x,
+                        r.y + 30.,
+                        22.,
+                        LIGHT,
+                    );
                 }
                 // allies show health; enemies only whether they are alive
                 let bar_r = Rect::new(r.x, r.bottom() + 2., r.w, 4.);
                 if team == 0 && !dead {
                     bar(bar_r, v.hp / v.max_hp, TEAM[0]);
                 } else {
-                    draw_rectangle(bar_r.x, bar_r.y, bar_r.w, bar_r.h, if dead { INK } else { TEAM[team].with_alpha(0.75) });
+                    draw_rectangle(
+                        bar_r.x,
+                        bar_r.y,
+                        bar_r.w,
+                        bar_r.h,
+                        if dead {
+                            INK
+                        } else {
+                            TEAM[team].with_alpha(0.75)
+                        },
+                    );
                 }
                 if !dead {
                     let lv = vec2(r.right() - 8., r.y + 8.);
@@ -650,7 +741,13 @@ impl Match {
         draw_circle_lines(lv.x, lv.y, 16., 2., GOLD);
         ui.mid(&u.level.to_string(), lv.x, lv.y + 7., 20., LIGHT);
         if u.hp <= 0. {
-            ui.mid(&format!("{:.0}", u.respawn.ceil()), pr.center().x, pr.center().y + 12., 34., LIGHT);
+            ui.mid(
+                &format!("{:.0}", u.respawn.ceil()),
+                pr.center().x,
+                pr.center().y + 12.,
+                34.,
+                LIGHT,
+            );
         }
         if ex.ember > g.time {
             ember_mark(Rect::new(pr.right() - 27., pr.y + 5., 22., 22.));
@@ -667,9 +764,19 @@ impl Match {
         {
             let y = 806. + k as f32 * 25.;
             bar(Rect::new(360., y, 236., h), v / max.max(1.), c);
-            ui.mid(&format!("{:.0} / {:.0}", v.max(0.), max), 478., y + h * 0.5 + 6., if k == 0 { 16. } else { 13. }, WHITE);
+            ui.mid(
+                &format!("{:.0} / {:.0}", v.max(0.), max),
+                478.,
+                y + h * 0.5 + 6.,
+                if k == 0 { 16. } else { 13. },
+                WHITE,
+            );
         }
-        bar(Rect::new(360., 848., 236., 4.), g.xp(0) / Game::xp_needed(u.level), GOLD);
+        bar(
+            Rect::new(360., 848., 236., 4.),
+            g.xp(0) / Game::xp_needed(u.level),
+            GOLD,
+        );
         let attack_speed = if ex.haste > 0. { 1. + ex.haste_as } else { 1. };
         let lifesteal = it.lifesteal
             + if ex.frenzy > 0. { ex.lifesteal } else { 0. }
@@ -682,7 +789,10 @@ impl Match {
             ("AP", format!("{:.0}", it.power)),
             ("CDR", format!("{:.0}%", it.cooldown.min(0.4) * 100.)),
             ("LS", format!("{:.0}%", lifesteal * 100.)),
-            ("ARM", format!("{:.0}", if ex.armor_t > 0. { ex.armor } else { 0. })),
+            (
+                "ARM",
+                format!("{:.0}", if ex.armor_t > 0. { ex.armor } else { 0. }),
+            ),
         ];
         for (k, (label, value)) in stats.iter().enumerate() {
             let x = 360. + (k % 4) as f32 * 60.;
@@ -715,12 +825,25 @@ impl Match {
         // gold, shop, commands
         let b = bag();
         let hot = b.contains(m);
-        panel(b, if hot { Color::from_hex(0x1c2e3a) } else { INK }, GOLD.with_alpha(0.8));
+        panel(
+            b,
+            if hot { Color::from_hex(0x1c2e3a) } else { INK },
+            GOLD.with_alpha(0.8),
+        );
         coin(vec2(b.x + 22., b.center().y), 11.);
         ui.text(&u.gold.to_string(), b.x + 40., b.center().y + 9., 24., GOLD);
-        ui.mid(if self.shop { "Close  B" } else { "Shop  B" }, b.right() - 50., b.center().y + 7., 17., LIGHT);
+        ui.mid(
+            if self.shop { "Close  B" } else { "Shop  B" },
+            b.right() - 50.,
+            b.center().y + 7.,
+            17.,
+            LIGHT,
+        );
         let order = ex.order;
-        for (k, (key, label)) in [("S", "Stop"), ("D", "Hold"), ("H", "Home")].iter().enumerate() {
+        for (k, (key, label)) in [("S", "Stop"), ("D", "Hold"), ("H", "Home")]
+            .iter()
+            .enumerate()
+        {
             let r = command(k);
             let active = match k {
                 1 => order == sim::Order::HoldPosition,
@@ -739,7 +862,13 @@ impl Match {
                 },
                 if active { GOLD } else { SOFT.with_alpha(0.45) },
             );
-            ui.mid(key, r.center().x, r.y + 24., 20., if active { GOLD } else { LIGHT });
+            ui.mid(
+                key,
+                r.center().x,
+                r.y + 24.,
+                20.,
+                if active { GOLD } else { LIGHT },
+            );
             ui.mid(label, r.center().x, r.y + 44., 13., SOFT);
         }
         let relic_tip = self.relic_chips(ui);
@@ -766,7 +895,13 @@ impl Match {
         panel(p, INK, GOLD);
         let (bx, cx) = (SHOP_X[0], SHOP_X[1]);
         ui.title("Upgrades", bx + 60., SHOP_TOP + 38., 26., GOLD);
-        ui.text("click buys    •    right-click: quick-buy goal", bx + 128., SHOP_TOP + 36., 13., SOFT);
+        ui.text(
+            "click buys    •    right-click: quick-buy goal",
+            bx + 128.,
+            SHOP_TOP + 36.,
+            13.,
+            SOFT,
+        );
         ui.title("Basics", cx + 46., SHOP_TOP + 38., 26., GOLD);
         let place = if reach & sim::AT_BASE != 0 {
             "at your fountain"
@@ -777,8 +912,15 @@ impl Match {
         } else {
             "away: buys go to the stash"
         };
-        ui.text(place, cx + 100., SHOP_TOP + 36., 13., if reach != 0 { SOFT } else { TEAM[1] });
-        let first_consumable = (0..SHOP.len()).find(|&k| sim::ITEMS[k].category == sim::Category::Consumable);
+        ui.text(
+            place,
+            cx + 100.,
+            SHOP_TOP + 36.,
+            13.,
+            if reach != 0 { SOFT } else { TEAM[1] },
+        );
+        let first_consumable =
+            (0..SHOP.len()).find(|&k| sim::ITEMS[k].category == sim::Category::Consumable);
         if let Some(k) = first_consumable {
             ui.title("Consumables", cx + 64., row(k).y - 6., 18., GOLD);
         }
@@ -796,7 +938,11 @@ impl Match {
             }
             panel(
                 r,
-                if hot { Color::from_hex(0x1f3341) } else { Color::from_hex(0x0f1b25) },
+                if hot {
+                    Color::from_hex(0x1f3341)
+                } else {
+                    Color::from_hex(0x0f1b25)
+                },
                 if goal == Some(i) {
                     TEAM[0]
                 } else if can {
@@ -807,8 +953,17 @@ impl Match {
             );
             let icon = Rect::new(r.x + 3., r.y + 2., 22., 22.);
             icons::item(i, icon, if can || owned[i] > 0 { 1. } else { 0.5 });
-            paint::bevel(icon, icons::tier_color(i).with_alpha(if can || owned[i] > 0 { 1. } else { 0.6 }));
-            ui.text(name, r.x + 32., r.y + 18., 14., if can { LIGHT } else { SOFT });
+            paint::bevel(
+                icon,
+                icons::tier_color(i).with_alpha(if can || owned[i] > 0 { 1. } else { 0.6 }),
+            );
+            ui.text(
+                name,
+                r.x + 32.,
+                r.y + 18.,
+                14.,
+                if can { LIGHT } else { SOFT },
+            );
             if owned[i] > 0 {
                 ui.text(&format!("×{}", owned[i]), r.x + 200., r.y + 18., 12., LIGHT);
             }
@@ -816,11 +971,25 @@ impl Match {
             if i == sim::WATCHLIGHT {
                 let stock = g.ward_stock(0);
                 let line = if stock < sim::WARD_STOCK.1 {
-                    format!("stock {stock}/{} · {:.0}s", sim::WARD_STOCK.1, g.ward_restock_in(0))
+                    format!(
+                        "stock {stock}/{} · {:.0}s",
+                        sim::WARD_STOCK.1,
+                        g.ward_restock_in(0)
+                    )
                 } else {
                     format!("stock {stock}/{}", sim::WARD_STOCK.1)
                 };
-                ui.text(&line, r.x + 228., r.y + 18., 11., if stock > 0 { GOLD.with_alpha(0.85) } else { TEAM[1] });
+                ui.text(
+                    &line,
+                    r.x + 228.,
+                    r.y + 18.,
+                    11.,
+                    if stock > 0 {
+                        GOLD.with_alpha(0.85)
+                    } else {
+                        TEAM[1]
+                    },
+                );
             }
             // parts owned (bright) or missing (dim)
             if let Some((parts, _)) = Game::recipe(i) {
@@ -832,37 +1001,101 @@ impl Match {
                     }
                     let q = Rect::new(r.x + 228. + j as f32 * 20., r.y + 5., 16., 16.);
                     icons::item(c, q, if got { 1. } else { 0.35 });
-                    draw_rectangle_lines(q.x, q.y, q.w, q.h, 1., icons::tier_color(c).with_alpha(0.7));
+                    draw_rectangle_lines(
+                        q.x,
+                        q.y,
+                        q.w,
+                        q.h,
+                        1.,
+                        icons::tier_color(c).with_alpha(0.7),
+                    );
                     draw_circle(q.right(), q.y + 2., 3., if got { TEAM[0] } else { TEAM[1] });
                 }
             }
             if sim::ITEMS[i].sold == sim::AT_HIDDEN && reach & sim::AT_HIDDEN == 0 {
-                ui.text("hidden", r.right() - 104., r.y + 18., 11., Color::from_hex(0xb48cff));
+                ui.text(
+                    "hidden",
+                    r.right() - 104.,
+                    r.y + 18.,
+                    11.,
+                    Color::from_hex(0xb48cff),
+                );
             }
             let cost = now.unwrap_or(full);
-            ui.text(&format!("{cost}"), r.right() - 44., r.y + 18., 14., if u.gold >= cost && now.is_some() { GOLD } else { UNAFFORD_C });
+            ui.text(
+                &format!("{cost}"),
+                r.right() - 44.,
+                r.y + 18.,
+                14.,
+                if u.gold >= cost && now.is_some() {
+                    GOLD
+                } else {
+                    UNAFFORD_C
+                },
+            );
         }
         // quick-buy
         let q = quick_line();
         let hot = q.contains(m);
-        panel(q, if hot { Color::from_hex(0x1c2e3a) } else { Color::from_hex(0x101c26) }, SOFT.with_alpha(0.4));
+        panel(
+            q,
+            if hot {
+                Color::from_hex(0x1c2e3a)
+            } else {
+                Color::from_hex(0x101c26)
+            },
+            SOFT.with_alpha(0.4),
+        );
         match (goal, g.quick_buy_next(0)) {
             (Some(k), Some(next)) => {
                 icons::item(k, Rect::new(q.x + 4., q.y + 4., 26., 26.), 1.);
-                let what = if next == k { "its recipe".to_string() } else { SHOP[next].0.to_string() };
-                ui.text(&format!("Quick-buy  {}    •    next: {}  {} g    •    N", SHOP[k].0, what, g.price(0, next)), q.x + 40., q.y + 23., 15., LIGHT);
+                let what = if next == k {
+                    "its recipe".to_string()
+                } else {
+                    SHOP[next].0.to_string()
+                };
+                ui.text(
+                    &format!(
+                        "Quick-buy  {}    •    next: {}  {} g    •    N",
+                        SHOP[k].0,
+                        what,
+                        g.price(0, next)
+                    ),
+                    q.x + 40.,
+                    q.y + 23.,
+                    15.,
+                    LIGHT,
+                );
             }
-            _ => ui.text("Quick-buy: right-click an upgrade to build toward it, then N buys its next part", q.x + 12., q.y + 23., 14., SOFT),
+            _ => ui.text(
+                "Quick-buy: right-click an upgrade to build toward it, then N buys its next part",
+                q.x + 12.,
+                q.y + 23.,
+                14.,
+                SOFT,
+            ),
         }
         // stash and courier
         let st = stash_line();
         let hot = st.contains(m);
-        panel(st, if hot { Color::from_hex(0x1c2e3a) } else { Color::from_hex(0x101c26) }, SOFT.with_alpha(0.4));
+        panel(
+            st,
+            if hot {
+                Color::from_hex(0x1c2e3a)
+            } else {
+                Color::from_hex(0x101c26)
+            },
+            SOFT.with_alpha(0.4),
+        );
         ui.text("Stash", st.x + 10., st.y + 23., 15., GOLD);
         let stash = g.purse(0).stash;
         let mut x = st.x + 64.;
         for k in 0..ITEM_KINDS {
-            for _ in 0..if sim::stacks(k) { stash[k].min(1) } else { stash[k] } {
+            for _ in 0..if sim::stacks(k) {
+                stash[k].min(1)
+            } else {
+                stash[k]
+            } {
                 icons::item(k, Rect::new(x, st.y + 4., 26., 26.), 1.);
                 x += 30.;
             }
@@ -878,7 +1111,13 @@ impl Match {
                 sim::Errand::Return => "courier returning".to_string(),
             }
         };
-        ui.text(&format!("{state}    •    C deliver   Shift+C return"), st.x + 260., st.y + 23., 14., SOFT);
+        ui.text(
+            &format!("{state}    •    C deliver   Shift+C return"),
+            st.x + 260.,
+            st.y + 23.,
+            14.,
+            SOFT,
+        );
         if let Some(desc) = tip {
             let f = Rect::new(p.x, p.bottom() + 6., p.w, 30.);
             panel(f, INK, SOFT.with_alpha(0.4));
@@ -889,18 +1128,36 @@ impl Match {
     fn recap(&self, ui: &Ui) {
         let g = &self.g;
         let u = &g.units[0];
-        let Some(full) = self.recap_rect() else { return };
+        let Some(full) = self.recap_rect() else {
+            return;
+        };
         let sources = self.recap_sources();
         let r = Rect::new(full.x, full.y, full.w, full.h - 50.);
         let cx = r.center().x;
         panel(r, INK, GOLD);
         let last = g.inner.hits.last().map_or("Unknown", |h| h.source);
-        ui.title(&format!("Respawning in {:.0}s", u.respawn.ceil()), cx, r.y + 40., 28., GOLD);
-        ui.mid(&format!("Final hit: {last}    •    Last 8 seconds"), cx, r.y + 73., 17., LIGHT);
+        ui.title(
+            &format!("Respawning in {:.0}s", u.respawn.ceil()),
+            cx,
+            r.y + 40.,
+            28.,
+            GOLD,
+        );
+        ui.mid(
+            &format!("Final hit: {last}    •    Last 8 seconds"),
+            cx,
+            r.y + 73.,
+            17.,
+            LIGHT,
+        );
         for (i, (name, dmg)) in sources.iter().take(4).enumerate() {
             let y = r.y + 109. + i as f32 * 29.;
             ui.text(name, r.x + 26., y, 17., LIGHT);
-            bar(Rect::new(r.x + 190., y - 12., 208., 9.), dmg / sources[0].1, TEAM[1]);
+            bar(
+                Rect::new(r.x + 190., y - 12., 208., 9.),
+                dmg / sources[0].1,
+                TEAM[1],
+            );
             ui.mid(&format!("{dmg:.0}"), r.right() - 58., y, 17., LIGHT);
         }
         ui.fit(
@@ -917,7 +1174,10 @@ impl Match {
             r.w - 30.,
         );
         let Some(b) = self.buyback_button() else {
-            let msg = format!("Tide Ember    •    Reviving here in {:.0}s", u.respawn.ceil());
+            let msg = format!(
+                "Tide Ember    •    Reviving here in {:.0}s",
+                u.respawn.ceil()
+            );
             ui.mid(&msg, cx, full.bottom() - 15., 19., GOLD);
             return;
         };
@@ -966,14 +1226,29 @@ impl Match {
         if !sh.active {
             return;
         }
-        let p = vec2(720., 450.) + (g.shrine_target() - self.cam) / self.zoom - vec2(0., 70. / self.zoom);
+        let p = vec2(720., 450.) + (g.shrine_target() - self.cam) / self.zoom
+            - vec2(0., 70. / self.zoom);
         if p.x < -80. || p.x > 1520. || p.y < 130. || p.y > 700. {
             return;
         }
         draw_circle(p.x, p.y, 21., INK.with_alpha(0.85));
-        arc(p, 17., 0., std::f32::consts::TAU, 3., SHRINE_C.with_alpha(0.35));
+        arc(
+            p,
+            17.,
+            0.,
+            std::f32::consts::TAU,
+            3.,
+            SHRINE_C.with_alpha(0.35),
+        );
         for (t, frac) in self.shrine_claims() {
-            arc(p, 17. - 4. * t as f32, -1.571, std::f32::consts::TAU * frac.min(1.), 3.5, TEAM[t]);
+            arc(
+                p,
+                17. - 4. * t as f32,
+                -1.571,
+                std::f32::consts::TAU * frac.min(1.),
+                3.5,
+                TEAM[t],
+            );
         }
         let (state, reward) = shrine_lines(g);
         ui.mid(&state, p.x, p.y + 40., 15., SHRINE_C);
@@ -1002,7 +1277,14 @@ impl Match {
             };
             panel(Rect::new(495., 690., 450., 44.), INK, TEAM[1]);
             ui.mid(warning, 720., 719., 20., LIGHT);
-            draw_rectangle_lines(0., 0., 1440., 900., 14., TEAM[1].with_alpha(0.38 + 0.16 * (g.time * 6.).sin()));
+            draw_rectangle_lines(
+                0.,
+                0.,
+                1440.,
+                900.,
+                14.,
+                TEAM[1].with_alpha(0.38 + 0.16 * (g.time * 6.).sin()),
+            );
         } else if self.until > g.time || g.time < 12. {
             // Under the top bar, clear of plates; under the shop while it is open.
             let r = if self.shop {
@@ -1031,7 +1313,13 @@ impl Match {
     fn table(&self, ui: &Ui, top: f32) {
         let g = &self.g;
         // six item slots must fit inside the 736-wide panel
-        let cols = [("Lv", 604.), ("K / D / A", 684.), ("LH / DN", 776.), ("Gold", 852.), ("Items", 975.)];
+        let cols = [
+            ("Lv", 604.),
+            ("K / D / A", 684.),
+            ("LH / DN", 776.),
+            ("Gold", 852.),
+            ("Items", 975.),
+        ];
         for (s, x) in cols {
             ui.mid(s, x, top, 15., SOFT);
         }
@@ -1054,21 +1342,52 @@ impl Match {
                 if ex.ember > g.time {
                     ember_mark(Rect::new(397., y + 1., 14., 14.));
                 }
-                ui.text(HEROES[h], 422., y + 21., 18., if i == 0 { GOLD } else { LIGHT });
+                ui.text(
+                    HEROES[h],
+                    422.,
+                    y + 21.,
+                    18.,
+                    if i == 0 { GOLD } else { LIGHT },
+                );
                 ui.text(sim::ROLES[h], 422., y + 38., 12., SOFT);
                 if u.hp <= 0. {
-                    ui.text(&format!("{:.0}s", u.respawn.ceil()), 540., y + 28., 15., TEAM[1]);
+                    ui.text(
+                        &format!("{:.0}s", u.respawn.ceil()),
+                        540.,
+                        y + 28.,
+                        15.,
+                        TEAM[1],
+                    );
                 }
                 ui.mid(&u.level.to_string(), 604., y + 28., 18., LIGHT);
-                ui.mid(&format!("{} / {} / {}", u.kills, u.deaths, ex.assists), 684., y + 28., 18., LIGHT);
-                ui.mid(&format!("{} / {}", u.cs, ex.denies), 776., y + 28., 18., LIGHT);
+                ui.mid(
+                    &format!("{} / {} / {}", u.kills, u.deaths, ex.assists),
+                    684.,
+                    y + 28.,
+                    18.,
+                    LIGHT,
+                );
+                ui.mid(
+                    &format!("{} / {}", u.cs, ex.denies),
+                    776.,
+                    y + 28.,
+                    18.,
+                    LIGHT,
+                );
                 let intel = g.score_intel(i, g.units[0].team);
                 let gold = intel.gold.map_or_else(|| "—".into(), |n| n.to_string());
                 ui.mid(&gold, 852., y + 28., 18., GOLD);
                 for (n, item) in intel.slots.into_iter().flatten().enumerate() {
                     let q = Rect::new(886. + n as f32 * 31., y + 8., 27., 27.);
                     icons::item(item, q, 1.);
-                    draw_rectangle_lines(q.x, q.y, q.w, q.h, 1.5, icons::tier_color(item).with_alpha(0.8));
+                    draw_rectangle_lines(
+                        q.x,
+                        q.y,
+                        q.w,
+                        q.h,
+                        1.5,
+                        icons::tier_color(item).with_alpha(0.8),
+                    );
                 }
             }
         }
@@ -1086,9 +1405,20 @@ impl Match {
         if self.g.winner.is_some() {
             let won = self.g.winner == Some(self.g.units[0].team);
             panel(Rect::new(352., 40., 736., 820.), INK, GOLD);
-            ui.title(if won { "Victory" } else { "Defeat" }, 720., 110., 58., if won { GOLD } else { TEAM[1] });
+            ui.title(
+                if won { "Victory" } else { "Defeat" },
+                720.,
+                110.,
+                58.,
+                if won { GOLD } else { TEAM[1] },
+            );
             ui.mid(
-                &format!("{}   •   Dawn {}  –  {} Dusk", clock(self.g.time), self.g.score[0], self.g.score[1]),
+                &format!(
+                    "{}   •   Dawn {}  –  {} Dusk",
+                    clock(self.g.time),
+                    self.g.score[0],
+                    self.g.score[1]
+                ),
                 720.,
                 146.,
                 21.,
@@ -1107,12 +1437,27 @@ impl Match {
         ui.title("Paused", 720., 196., 55., GOLD);
         for (j, (k, v)) in [
             ("Click or right-click", "Move or focus an enemy"),
-            ("A   /   S   /   D", "Attack-move to cursor   /   Stop   /   Hold position"),
+            (
+                "A   /   S   /   D",
+                "Attack-move to cursor   /   Stop   /   Hold position",
+            ),
             ("Q W E R", "Cast toward cursor   •   Ctrl + key to learn"),
-            ("B  /  H  /  Tab", "Shop  /  Walk home  /  Scores (shop: + click sets goal)"),
-            ("Y   /   T   /   L", "Buy back   /   Teleport (Lodestar Scroll)   /   Taunt"),
-            ("1 – 6   /   N   /   C", "Use an item   /   Quick-buy   /   Courier (Shift: call home)"),
-            ("Arrows   /   F1", "Pan camera   /   Centre on hero (hold: follow)"),
+            (
+                "B  /  H  /  Tab",
+                "Shop  /  Walk home  /  Scores (shop: + click sets goal)",
+            ),
+            (
+                "Y   /   T   /   L",
+                "Buy back   /   Teleport (Lodestar Scroll)   /   Taunt",
+            ),
+            (
+                "1 – 6   /   N   /   C",
+                "Use an item   /   Quick-buy   /   Courier (Shift: call home)",
+            ),
+            (
+                "Arrows   /   F1",
+                "Pan camera   /   Centre on hero (hold: follow)",
+            ),
             ("Shift + drag", "Move the camera freely"),
             ("Minimap", "Click to look, right-click to move"),
             ("Scroll   /   Option", "Zoom   /   Show attack range"),

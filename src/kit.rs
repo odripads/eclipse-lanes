@@ -114,7 +114,10 @@ impl Probe {
     /// damage) or what a summon's own attacks deal. The test
     /// `favor_raises_exactly_the_favored_damage` checks this against the sim.
     pub fn favored(self) -> bool {
-        matches!(self, Hit | ZonePulse | ZoneRate | DotRate | VenomRate | MarkBase | Thorns)
+        matches!(
+            self,
+            Hit | ZonePulse | ZoneRate | DotRate | VenomRate | MarkBase | Thorns
+        )
     }
 }
 
@@ -210,7 +213,12 @@ const fn dash(reach: [f32; 4], radius: f32, stats: &'static [Stat]) -> Ability {
 pub const ABILITIES: [[Ability; 4]; 14] = [
     // ---- Veyra
     [
-        ab(Aim::Line, 900., 60., &[sc("Damage", Hit, [110., 170., 230., 290.], 0.9, 0.5)]),
+        ab(
+            Aim::Line,
+            900.,
+            60.,
+            &[sc("Damage", Hit, [110., 170., 230., 290.], 0.9, 0.5)],
+        ),
         ab(
             Aim::SelfCast,
             0.,
@@ -231,7 +239,13 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
             1000.,
             300.,
             &[
-                sc("Damage per 0.5 s", ZonePulse, [75., 110., 145., 145.], 0.25, 0.),
+                sc(
+                    "Damage per 0.5 s",
+                    ZonePulse,
+                    [75., 110., 145., 145.],
+                    0.25,
+                    0.,
+                ),
                 st("Slow", ZoneSlow, Percent, [0.3; 4]),
                 st("Channel", ZoneTime, Seconds, [3.; 4]),
             ],
@@ -288,7 +302,12 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
                 st("Slow duration", SlowTime, Seconds, [1.5; 4]),
             ],
         ),
-        ab(Aim::SelfCast, 0., 500., &[sc("Heal", Heal, [80., 125., 170., 215.], 1.0, 0.)]),
+        ab(
+            Aim::SelfCast,
+            0.,
+            500.,
+            &[sc("Heal", Heal, [80., 125., 170., 215.], 1.0, 0.)],
+        ),
         dash(
             [400., 450., 500., 550.],
             40.,
@@ -348,7 +367,12 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
     ],
     // ---- Sable
     [
-        ab(Aim::Unit, 700., 40., &[sc("Damage", Hit, [90., 140., 190., 240.], 0.8, 0.6)]),
+        ab(
+            Aim::Unit,
+            700.,
+            40.,
+            &[sc("Damage", Hit, [90., 140., 190., 240.], 0.8, 0.6)],
+        ),
         ab(
             Aim::SelfCast,
             0.,
@@ -364,7 +388,13 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
             0.,
             0.,
             &[
-                sc("Poison per second", VenomRate, [30., 42., 54., 66.], 0.1, 0.),
+                sc(
+                    "Poison per second",
+                    VenomRate,
+                    [30., 42., 54., 66.],
+                    0.1,
+                    0.,
+                ),
                 st("Duration", Venom, Seconds, [6.; 4]),
             ],
         ),
@@ -375,14 +405,24 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
             &[
                 sc("Damage", Hit, [120., 180., 240., 240.], 0.6, 0.6),
                 sc("Step strike", MarkBase, [90., 130., 170., 170.], 0.4, 0.6),
-                st("Her attacks on it", MarkAmp, Percent, [0.25, 0.35, 0.45, 0.45]),
+                st(
+                    "Her attacks on it",
+                    MarkAmp,
+                    Percent,
+                    [0.25, 0.35, 0.45, 0.45],
+                ),
                 st("Bind", Mark, Seconds, [4.; 4]),
             ],
         ),
     ],
     // ---- Pyra
     [
-        ab(Aim::Point, 900., 220., &[sc("Damage", Hit, [95., 155., 215., 275.], 1.0, 0.)]),
+        ab(
+            Aim::Point,
+            900.,
+            220.,
+            &[sc("Damage", Hit, [95., 155., 215., 275.], 1.0, 0.)],
+        ),
         ab(
             Aim::Point,
             700.,
@@ -428,7 +468,13 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
             0.,
             450.,
             &[
-                sc("Heal per second", ZoneHealRate, [24., 38., 52., 66.], 0.2, 0.),
+                sc(
+                    "Heal per second",
+                    ZoneHealRate,
+                    [24., 38., 52., 66.],
+                    0.2,
+                    0.,
+                ),
                 st("Duration", ZoneTime, Seconds, [5.; 4]),
             ],
         ),
@@ -437,7 +483,13 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
             400.,
             60.,
             &[
-                sc("Treant health", SummonHealth, [380., 520., 660., 800.], 2.0, 0.),
+                sc(
+                    "Treant health",
+                    SummonHealth,
+                    [380., 520., 660., 800.],
+                    2.0,
+                    0.,
+                ),
                 sc("Treant damage", SummonDamage, [22., 32., 42., 52.], 0.3, 0.),
                 st("Lasts", SummonTime, Seconds, [25.; 4]),
             ],
@@ -459,7 +511,13 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
             0.,
             250.,
             &[
-                sc("Damage per second", ZoneRate, [88., 132., 176., 220.], 0.4, 0.),
+                sc(
+                    "Damage per second",
+                    ZoneRate,
+                    [88., 132., 176., 220.],
+                    0.4,
+                    0.,
+                ),
                 st("Duration", ZoneTime, Seconds, [2.; 4]),
             ],
         ),
@@ -526,7 +584,13 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
             0.,
             500.,
             &[
-                sc("Damage per strike", ZonePulse, [55., 80., 105., 105.], 0.3, 0.),
+                sc(
+                    "Damage per strike",
+                    ZonePulse,
+                    [55., 80., 105., 105.],
+                    0.3,
+                    0.,
+                ),
                 st("Duration", ZoneTime, Seconds, [6.; 4]),
             ],
         ),
@@ -552,7 +616,11 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
                 st("Delay", Delay, Seconds, [0.5; 4]),
             ],
         ),
-        dash([500.; 4], 40., &[st("Distance", Reach, Distance, [500.; 4])]),
+        dash(
+            [500.; 4],
+            40.,
+            &[st("Distance", Reach, Distance, [500.; 4])],
+        ),
         ab(
             Aim::Point,
             2500.,
@@ -602,13 +670,23 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
     ],
     // ---- Haldor
     [
-        ab(Aim::Cone, 325., 0., &[sc("Damage", Hit, [60., 95., 130., 165.], 0.4, 0.7)]),
+        ab(
+            Aim::Cone,
+            325.,
+            0.,
+            &[sc("Damage", Hit, [60., 95., 130., 165.], 0.4, 0.7)],
+        ),
         dash(
             [300., 350., 400., 450.],
             40.,
             &[st("Distance", Reach, Distance, [300., 350., 400., 450.])],
         ),
-        passive(&[st("Attack damage per notch", Edge, Flat, [0.7, 0.95, 1.2, 1.4])]),
+        passive(&[st(
+            "Attack damage per notch",
+            Edge,
+            Flat,
+            [0.7, 0.95, 1.2, 1.4],
+        )]),
         ab(
             Aim::SelfCast,
             0.,
@@ -679,7 +757,12 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
                 st("Duration", ShieldTime, Seconds, [4.; 4]),
             ],
         ),
-        ab(Aim::Ally, 1100., 40., &[st("Delay", Lift, Seconds, [0.5; 4])]),
+        ab(
+            Aim::Ally,
+            1100.,
+            40.,
+            &[st("Delay", Lift, Seconds, [0.5; 4])],
+        ),
         ab(
             Aim::SelfCast,
             0.,
@@ -770,13 +853,21 @@ pub fn docs_spell_table() -> String {
             };
             let range = if a.aim == Aim::Dash {
                 let r: Vec<String> = a.reach[..ranks].iter().map(|&v| num(v)).collect();
-                if r.iter().all(|v| *v == r[0]) { r[0].clone() } else { r.join("/") }
+                if r.iter().all(|v| *v == r[0]) {
+                    r[0].clone()
+                } else {
+                    r.join("/")
+                }
             } else if a.range > 0. {
                 num(a.range)
             } else {
                 "–".into()
             };
-            let radius = if a.radius > 0. { num(a.radius) } else { "–".into() };
+            let radius = if a.radius > 0. {
+                num(a.radius)
+            } else {
+                "–".into()
+            };
             let values: Vec<String> = a.stats.iter().map(|s| s.docs_text(ranks)).collect();
             out += &format!(
                 "| {} | {} | {name} | {mana} | {cd} | {aim} | {range} | {radius} | {} |\n",
@@ -804,9 +895,21 @@ mod tests {
             for s in 0..4 {
                 let a = ability(h, s);
                 let what = format!("{} ({h}, {s})", sim::SPELLS[h][s].0);
-                assert_eq!(a.aim == Aim::Unit, sim::is_unit_target(h, s), "{what}: unit target");
-                assert_eq!(a.aim == Aim::Ally, sim::is_ally_target(h, s), "{what}: ally target");
-                assert_eq!(a.aim == Aim::Passive, sim::is_passive(h, s), "{what}: passive");
+                assert_eq!(
+                    a.aim == Aim::Unit,
+                    sim::is_unit_target(h, s),
+                    "{what}: unit target"
+                );
+                assert_eq!(
+                    a.aim == Aim::Ally,
+                    sim::is_ally_target(h, s),
+                    "{what}: ally target"
+                );
+                assert_eq!(
+                    a.aim == Aim::Passive,
+                    sim::is_passive(h, s),
+                    "{what}: passive"
+                );
                 match a.aim {
                     Aim::Point | Aim::Unit | Aim::Ally => {
                         assert_eq!(sim::cast_range(h, s), Some(a.range), "{what}: cast range")
@@ -906,7 +1009,14 @@ mod tests {
     }
 
     /// `trial`, with the caster's team holding the Gloamwell's Favor when `favor`.
-    fn trial_with(h: usize, slot: usize, rank: usize, power: [usize; 2], atk: f32, favor: bool) -> Seen {
+    fn trial_with(
+        h: usize,
+        slot: usize,
+        rank: usize,
+        power: [usize; 2],
+        atk: f32,
+        favor: bool,
+    ) -> Seen {
         let mut g = Game::with_seed(h, 7);
         if favor {
             g.inner.shrine.favor[0] = 1e6;
@@ -943,11 +1053,20 @@ mod tests {
             Aim::Point | Aim::Unit | Aim::Ally => (a.range * 0.6).min(500.),
             Aim::Dash => a.reach[rank - 1],
         };
-        let aim = c + dir * if a.aim == Aim::Dash { near + 300. } else { near };
+        let aim = c + dir
+            * if a.aim == Aim::Dash {
+                near + 300.
+            } else {
+                near
+            };
         for (k, u) in g.units.iter_mut().enumerate() {
             if k >= 1 && k < 10 && k != DUMMY {
                 // everyone else far away, by their fountains
-                u.pos = if u.team == 0 { vec2(500., 4300.) } else { vec2(4300., 500.) };
+                u.pos = if u.team == 0 {
+                    vec2(500., 4300.)
+                } else {
+                    vec2(4300., 500.)
+                };
             }
         }
         // beside a dash's landing, not on it (units shove each other apart), still inside
@@ -976,7 +1095,11 @@ mod tests {
         d.range = 1.;
         g.update_sight();
         let ex0 = g.units[DUMMY].pos;
-        assert!(g.cast_by(0, slot, aim), "{} rank {rank}: cast refused", sim::SPELLS[h][slot].0);
+        assert!(
+            g.cast_by(0, slot, aim),
+            "{} rank {rank}: cast refused",
+            sim::SPELLS[h][slot].0
+        );
         let mut s = Seen::default();
         let mut fired_at = 0.;
         let (mut hp, mut my_hp) = (g.units[DUMMY].hp, g.units[0].hp);
@@ -1022,8 +1145,22 @@ mod tests {
             s.cleave = (s.cleave.0.max(c.cleave), s.cleave.1.max(c.cleave_pct));
             let m = &g.inner.ex[ben];
             let buffs = [
-                m.haste, m.haste_ms, m.haste_as, m.shield, m.shield_t, m.armor, m.armor_t, m.thorns,
-                m.invis, m.ambush, m.venom, m.venom_dps, m.frenzy, m.lifesteal, m.rage, m.rage_dmg,
+                m.haste,
+                m.haste_ms,
+                m.haste_as,
+                m.shield,
+                m.shield_t,
+                m.armor,
+                m.armor_t,
+                m.thorns,
+                m.invis,
+                m.ambush,
+                m.venom,
+                m.venom_dps,
+                m.frenzy,
+                m.lifesteal,
+                m.rage,
+                m.rage_dmg,
             ];
             for (k, v) in buffs.iter().enumerate() {
                 s.buff[k] = s.buff[k].max(*v);
@@ -1037,7 +1174,8 @@ mod tests {
             }
             for j in 10..g.units.len() {
                 if g.summon_owner(j) == Some(0) && g.units[j].hp > 0. {
-                    s.summon.get_or_insert((g.units[j].max_hp, g.units[j].damage));
+                    s.summon
+                        .get_or_insert((g.units[j].max_hp, g.units[j].damage));
                     s.summon_life = s.summon_life.max(g.inner.ex[j].expire - g.time);
                 }
             }
@@ -1099,7 +1237,8 @@ mod tests {
                     }
                     continue;
                 }
-                let mut runs: Vec<(usize, [usize; 2], f32)> = (1..=top).map(|r| (r, [0, 0], 60.)).collect();
+                let mut runs: Vec<(usize, [usize; 2], f32)> =
+                    (1..=top).map(|r| (r, [0, 0], 60.)).collect();
                 runs.push((top, [1, 1], 140.));
                 for (rank, power, atk) in runs {
                     let s = trial(h, slot, rank, power, atk);
@@ -1125,7 +1264,11 @@ mod tests {
                             Probe::Heal => s.heal_now,
                             Probe::HealShare => {
                                 // healed on the tick the damage landed
-                                if hit.0 > 0. { hit.2 / hit.0 } else { 0. }
+                                if hit.0 > 0. {
+                                    hit.2 / hit.0
+                                } else {
+                                    0.
+                                }
                             }
                             Probe::Haste => s.buff[0],
                             Probe::HasteMove => s.buff[1],
@@ -1159,7 +1302,9 @@ mod tests {
                         };
                         // timers are read a tick after they start (or land a tick apart)
                         let ok = match st.measure {
-                            Measure::Seconds => got <= want + DT + 0.002 && got >= want - DT - 0.002,
+                            Measure::Seconds => {
+                                got <= want + DT + 0.002 && got >= want - DT - 0.002
+                            }
                             Measure::Percent => (got - want).abs() <= 0.002,
                             Measure::Distance => (got - want).abs() <= 2.,
                             Measure::Flat => (got - want).abs() <= 0.005 * want.abs() + 0.05,
@@ -1175,7 +1320,12 @@ mod tests {
                 }
             }
         }
-        assert!(bad.is_empty(), "{} of {checked} tooltip numbers differ from the sim:\n{}", bad.len(), bad.join("\n"));
+        assert!(
+            bad.is_empty(),
+            "{} of {checked} tooltip numbers differ from the sim:\n{}",
+            bad.len(),
+            bad.join("\n")
+        );
         assert!(checked > 300, "only {checked} numbers checked");
     }
 
@@ -1203,7 +1353,10 @@ mod tests {
                 let want = if marked { 1. + sim::FAVOR_DAMAGE } else { 1. };
                 checked += 1;
                 if (f.0 / p.0 - want).abs() > 0.002 {
-                    bad.push(format!("{name}: {:.2} with the Favor vs {:.2} without (x{want})", f.0, p.0));
+                    bad.push(format!(
+                        "{name}: {:.2} with the Favor vs {:.2} without (x{want})",
+                        f.0, p.0
+                    ));
                 }
             }
         }
@@ -1221,8 +1374,13 @@ mod tests {
     fn docs_tables_are_the_sim() {
         let mut doc = std::fs::read_to_string(DOCS).unwrap();
         let mut stale = Vec::new();
-        for (tag, want) in [("base-table", sim::docs_base_table()), ("spell-table", docs_spell_table())] {
-            let begin = format!("<!-- {tag}: generated by cargo test docs_tables_are_the_sim, do not edit -->\n");
+        for (tag, want) in [
+            ("base-table", sim::docs_base_table()),
+            ("spell-table", docs_spell_table()),
+        ] {
+            let begin = format!(
+                "<!-- {tag}: generated by cargo test docs_tables_are_the_sim, do not edit -->\n"
+            );
             let end = format!("<!-- /{tag} -->");
             let (Some(a), Some(b)) = (doc.find(&begin), doc.find(&end)) else {
                 panic!("docs/heroes.md has no {tag} markers");
@@ -1237,7 +1395,10 @@ mod tests {
             if std::env::var("ECLIPSE_WRITE_DOCS").is_ok() {
                 std::fs::write(DOCS, doc).unwrap();
             } else {
-                panic!("docs/heroes.md is stale; rerun with ECLIPSE_WRITE_DOCS=1:\n{}", stale.join("\n"));
+                panic!(
+                    "docs/heroes.md is stale; rerun with ECLIPSE_WRITE_DOCS=1:\n{}",
+                    stale.join("\n")
+                );
             }
         }
     }
@@ -1263,13 +1424,21 @@ mod tests {
                 continue;
             }
             let Some(h) = hero else { continue };
-            let Some(rest) = line.strip_prefix("- **") else { continue };
-            let Some(slot) = ["Q ", "W ", "E ", "R "].iter().position(|p| rest.starts_with(p)) else {
+            let Some(rest) = line.strip_prefix("- **") else {
+                continue;
+            };
+            let Some(slot) = ["Q ", "W ", "E ", "R "]
+                .iter()
+                .position(|p| rest.starts_with(p))
+            else {
                 continue;
             };
             // the bullet and its indented continuation lines
             let mut text = rest.to_string();
-            while k < lines.len() && lines[k].starts_with("  ") && !lines[k].trim_start().starts_with("- ") {
+            while k < lines.len()
+                && lines[k].starts_with("  ")
+                && !lines[k].trim_start().starts_with("- ")
+            {
                 text += " ";
                 text += lines[k].trim();
                 k += 1;
@@ -1278,10 +1447,19 @@ mod tests {
             let head = if crate::sim::is_passive(h, slot) {
                 format!("{} {name}** (passive)", ["Q", "W", "E", "R"][slot])
             } else {
-                format!("{} {name}** ({} / {} s)", ["Q", "W", "E", "R"][slot], num(mana), num(cd))
+                format!(
+                    "{} {name}** ({} / {} s)",
+                    ["Q", "W", "E", "R"][slot],
+                    num(mana),
+                    num(cd)
+                )
             };
             if !text.starts_with(&head) {
-                bad.push(format!("{}: expected \"{head}\" in \"{}\"", crate::contract::HEROES[h], &text[..text.len().min(60)]));
+                bad.push(format!(
+                    "{}: expected \"{head}\" in \"{}\"",
+                    crate::contract::HEROES[h],
+                    &text[..text.len().min(60)]
+                ));
             }
             let a = ability(h, slot);
             let ranks = crate::sim::MAX_RANK[slot];
@@ -1301,11 +1479,18 @@ mod tests {
                 }
                 checked += 1;
                 if !known.iter().any(|v| v == word) {
-                    bad.push(format!("{} {name}: \"{word}\" is not one of {known:?}", crate::contract::HEROES[h]));
+                    bad.push(format!(
+                        "{} {name}: \"{word}\" is not one of {known:?}",
+                        crate::contract::HEROES[h]
+                    ));
                 }
             }
         }
-        assert!(bad.is_empty(), "docs/heroes.md disagrees with the kit:\n{}", bad.join("\n"));
+        assert!(
+            bad.is_empty(),
+            "docs/heroes.md disagrees with the kit:\n{}",
+            bad.join("\n")
+        );
         assert!(checked >= 40, "only {checked} per-rank numbers found");
     }
 }

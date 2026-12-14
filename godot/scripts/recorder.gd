@@ -1,19 +1,22 @@
 class_name Recorder
-## One-click whole-screen recording (macOS screencapture through tools/record.sh): the title
-## menu's Record row and F9 in a match toggle it; quitting stops it. Videos land in
+## One-click whole-screen recording (ffmpeg's AVFoundation screen capture, hardware H.264):
+## the title menu's Record row and F9 in a match toggle it; quitting stops it. ffmpeg stops
+## cleanly on SIGTERM (screencapture -v can't be stopped early without losing the video). Videos land in
 ## /Volumes/SSDODRI25/eclipse-recordings when that drive is mounted, else ~/Movies/Eclipse.
 ## The app that launched the game needs macOS Screen Recording permission; without it no
 ## file appears, and blocked() says so.
 
-static var _pid_file := ""
+const FFMPEG := "/opt/homebrew/bin/ffmpeg"
+
+static var _pid := -1
 static var _path := ""
 static var _started := 0.0
 
 static func available() -> bool:
-	return OS.get_name() == "macOS" and DisplayServer.get_name() != "headless"
+	return OS.get_name() == "macOS" and DisplayServer.get_name() != "headless" and FileAccess.file_exists(FFMPEG)
 
 static func active() -> bool:
-	return _path != ""
+	return _pid > 0
 
 static func path() -> String:
 	return _path
@@ -22,9 +25,12 @@ static func path() -> String:
 static func elapsed() -> float:
 	return Time.get_ticks_msec() / 1000.0 - _started if active() else 0.0
 
-## True once recording has run a few seconds with no file: permission is missing.
+## True once recording has run a few seconds with no growing file: ffmpeg quit (most often
+## missing Screen Recording permission for the app that launched the game).
 static func blocked() -> bool:
-	return active() and elapsed() > 4.0 and not FileAccess.file_exists(_path)
+	if not active() or elapsed() < 4.0:
+		return false
+	return not OS.is_process_running(_pid) or not FileAccess.file_exists(_path)
 
 static func folder() -> String:
 	if DirAccess.dir_exists_absolute("/Volumes/SSDODRI25"):
@@ -43,23 +49,20 @@ static func start() -> void:
 	var dir := folder()
 	DirAccess.make_dir_recursive_absolute(dir)
 	var stamp := Time.get_datetime_string_from_system().replace(":", "-").replace("T", "_")
-	_path = dir.path_join("eclipse_%s.mov" % stamp)
-	_pid_file = OS.get_cache_dir().path_join("eclipse_record_%d.pid" % OS.get_process_id())
-	var script := ProjectSettings.globalize_path("res://tools/record.sh")
-	OS.create_process("/bin/sh", [script, _path, _pid_file])
+	_path = dir.path_join("eclipse_%s.mp4" % stamp)
+	# fragmented MP4: the file is playable even if the game dies mid-recording
+	_pid = OS.create_process(FFMPEG, ["-nostdin", "-hide_banner", "-loglevel", "error",
+		"-f", "avfoundation", "-capture_cursor", "1", "-capture_mouse_clicks", "1",
+		"-framerate", "30", "-i", "Capture screen 0:none",
+		"-c:v", "h264_videotoolbox", "-b:v", "8M", "-pix_fmt", "yuv420p",
+		"-movflags", "+frag_keyframe+empty_moov", _path])
 	_started = Time.get_ticks_msec() / 1000.0
 
 static func stop() -> void:
 	if not active():
 		return
-	# the helper writes screencapture's pid a moment after it starts
-	for i in 20:
-		if FileAccess.file_exists(_pid_file):
-			break
-		OS.delay_msec(50)
-	var pid := FileAccess.get_file_as_string(_pid_file).strip_edges()
-	if pid.is_valid_int():
-		OS.execute("/bin/kill", ["-INT", pid])
+	if OS.is_process_running(_pid):
+		OS.execute("/bin/kill", ["-TERM", str(_pid)])
+	_pid = -1
 	_path = ""
-	_pid_file = ""
 	_started = 0.0

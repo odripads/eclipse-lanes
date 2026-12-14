@@ -35,12 +35,13 @@ impl Atlas {
         // The bakes have very dark midtones, especially on the backs of
         // heroes. Lift them once on upload, keeping transparency untouched.
         let mut image = Image::from_file_with_format(png, Some(ImageFormat::Png)).ok()?;
-        let lift: [u8; 256] = std::array::from_fn(|i| {
-            ((i as f32 / 255.).powf(0.66) * 255.).round() as u8
-        });
+        let lift: [u8; 256] =
+            std::array::from_fn(|i| ((i as f32 / 255.).powf(0.66) * 255.).round() as u8);
         for pixel in image.get_image_data_mut() {
             if pixel[3] != 0 {
-                for c in &mut pixel[..3] { *c = lift[*c as usize]; }
+                for c in &mut pixel[..3] {
+                    *c = lift[*c as usize];
+                }
             }
         }
         let mut a = Atlas {
@@ -190,9 +191,11 @@ pub fn preload() {
     }
     LEGACY.with(|_| ());
     OUTLINE.with(|_| ());
-    crate::terrain::fill_forest(eclipse_lanes::layout::forest_fill().iter().map(|f| {
-        (f.pos, 62. * f.scale, f.rot.to_bits(), f.variant as u8)
-    }));
+    crate::terrain::fill_forest(
+        eclipse_lanes::layout::forest_fill()
+            .iter()
+            .map(|f| (f.pos, 62. * f.scale, f.rot.to_bits(), f.variant as u8)),
+    );
     crate::terrain::ensure_ground();
 }
 
@@ -267,11 +270,23 @@ const HERO_ATLAS: [&str; 14] = [
 /// Sprite scale and height above the ground anchor, measured on the standing
 /// frame. The larger weapons and the stairs on the cores extend below the feet.
 pub fn size(kind: Kind, summon: bool) -> (f32, f32) {
-    if summon { return (1.22, 87.); }
+    if summon {
+        return (1.22, 87.);
+    }
     match kind {
         Kind::Hero(h) => {
-            let scale = match h { 3 => 1.15, 7 => 1.26, 9 => 1.74, _ => 1.48 };
-            (scale, [67.,65.,71.,91.,60.,71.,69.,72.,62.,47.,66.,69.,71.,66.][h] * scale)
+            let scale = match h {
+                3 => 1.15,
+                7 => 1.26,
+                9 => 1.74,
+                _ => 1.48,
+            };
+            (
+                scale,
+                [
+                    67., 65., 71., 91., 60., 71., 69., 72., 62., 47., 66., 69., 71., 66.,
+                ][h] * scale,
+            )
         }
         Kind::Tower => (0.80, 182.),
         Kind::Core => (0.74, 158.),
@@ -286,7 +301,9 @@ pub fn size(kind: Kind, summon: bool) -> (f32, f32) {
 }
 
 fn atlas_name(u: &Unit, summon: bool) -> &'static str {
-    if summon { return "summon_treant"; }
+    if summon {
+        return "summon_treant";
+    }
     match u.kind {
         Kind::Hero(h) => HERO_ATLAS[h],
         Kind::Melee => ["creep_dawn_melee", "creep_dusk_melee"][u.team],
@@ -305,22 +322,44 @@ fn atlas_name(u: &Unit, summon: bool) -> &'static str {
 
 /// Where each hero's face sits in its atlas (the facing frame): centre x, top, edge.
 const FACE: [(f32, f32, f32); 14] = [
-    (94.,46.,52.), (96.,43.,56.), (96.,53.,54.), (96.,62.,66.),
-    (93.,61.,48.), (96.,48.,57.), (95.,62.,59.), (92.,72.,53.),
-    (96.,68.,53.), (96.,59.,56.), (96.,80.,50.), (96.,74.,48.),
-    (96.,70.,56.), (96.,78.,50.),
+    (94., 46., 52.),
+    (96., 43., 56.),
+    (96., 53., 54.),
+    (96., 62., 66.),
+    (93., 61., 48.),
+    (96., 48., 57.),
+    (95., 62., 59.),
+    (92., 72., 53.),
+    (96., 68., 53.),
+    (96., 59., 56.),
+    (96., 80., 50.),
+    (96., 74., 48.),
+    (96., 70., 56.),
+    (96., 78., 50.),
 ];
 
 /// Use an actual facing camera crop of each hero, including in the tiny roster.
 pub fn bust(h: usize, r: Rect) -> bool {
     with_atlas(HERO_ATLAS[h], |a| {
         let (cx, top, edge) = FACE[h];
-        draw_texture_ex(&a.tex,r.x,r.y,WHITE,DrawTextureParams{
-            dest_size:Some(r.size()),
-            source:Some(Rect::new(cx-edge*0.5, a.dir(4).0 as f32 * a.cell+top, edge,edge)),
-            ..Default::default()
-        });
-    }).is_some()
+        draw_texture_ex(
+            &a.tex,
+            r.x,
+            r.y,
+            WHITE,
+            DrawTextureParams {
+                dest_size: Some(r.size()),
+                source: Some(Rect::new(
+                    cx - edge * 0.5,
+                    a.dir(4).0 as f32 * a.cell + top,
+                    edge,
+                    edge,
+                )),
+                ..Default::default()
+            },
+        );
+    })
+    .is_some()
 }
 
 /// The same face cropped to a disc of radius `rad` round `c` (minimap heroes): one
@@ -348,15 +387,17 @@ pub fn bust_disc(h: usize, c: Vec2, rad: f32) -> bool {
         gl.draw_mode(DrawMode::Triangles);
         gl.geometry(&verts, &idx);
         gl.texture(None);
-    }).is_some()
+    })
+    .is_some()
 }
 
 // A two-pixel silhouette traced directly from the current animated frame.
 // This costs one extra material switch only on the highlighted units.
 fn outline() -> Option<Material> {
     use macroquad::miniquad::*;
-    load_material(ShaderSource::Glsl {
-        vertex: r#"#version 100
+    load_material(
+        ShaderSource::Glsl {
+            vertex: r#"#version 100
 attribute vec3 position;
 attribute vec2 texcoord;
 uniform mat4 Model, Projection;
@@ -365,7 +406,7 @@ void main() {
     gl_Position = Projection * Model * vec4(position, 1.);
     uv = texcoord;
 }"#,
-        fragment: r#"#version 100
+            fragment: r#"#version 100
 varying highp vec2 uv;
 uniform sampler2D Texture;
 uniform highp vec2 stepUV;
@@ -381,18 +422,26 @@ void main() {
     lowp vec3 body = mix(sprite.rgb, vec3(1.0, 0.97, 0.9), flash);
     gl_FragColor = vec4(mix(rim.rgb, body, sprite.a), max(sprite.a, rim.a*edge) * fade);
 }"#,
-    },MaterialParams {
-        uniforms:vec![
-            UniformDesc::new("stepUV",UniformType::Float2),
-            UniformDesc::new("rim",UniformType::Float4),
-            UniformDesc::new("flash",UniformType::Float1),
-            UniformDesc::new("fade",UniformType::Float1),
-        ],
-        pipeline_params:PipelineParams {
-            color_blend:Some(BlendState::new(Equation::Add, BlendFactor::Value(BlendValue::SourceAlpha),BlendFactor::OneMinusValue(BlendValue::SourceAlpha))),
+        },
+        MaterialParams {
+            uniforms: vec![
+                UniformDesc::new("stepUV", UniformType::Float2),
+                UniformDesc::new("rim", UniformType::Float4),
+                UniformDesc::new("flash", UniformType::Float1),
+                UniformDesc::new("fade", UniformType::Float1),
+            ],
+            pipeline_params: PipelineParams {
+                color_blend: Some(BlendState::new(
+                    Equation::Add,
+                    BlendFactor::Value(BlendValue::SourceAlpha),
+                    BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
+                )),
+                ..Default::default()
+            },
             ..Default::default()
-        }, ..Default::default()
-    }).ok()
+        },
+    )
+    .ok()
 }
 
 thread_local! {
@@ -410,7 +459,11 @@ fn ground(u: &Unit, r: f32, ring: bool) {
         Color::from_rgba(8, 14, 18, 120),
     );
     if ring {
-        let c = if u.id == 0 {crate::GOLD} else {crate::TEAM[u.team]};
+        let c = if u.id == 0 {
+            crate::GOLD
+        } else {
+            crate::TEAM[u.team]
+        };
         draw_ellipse(u.pos.x, u.pos.y + 1., r, r * 0.42, 0., c.with_alpha(0.14));
         draw_ellipse_lines(
             u.pos.x,
@@ -438,15 +491,21 @@ pub struct Look {
 /// Draw unit `i` from its forge atlas, animated from the sim's attack and cast phases.
 /// Returns false when no atlas exists for this unit (caller falls back to procedural
 /// drawing).
-pub fn unit(g:&Game, i:usize, time: f32, cast_at: Option<f32>, look: Look) -> bool {
+pub fn unit(g: &Game, i: usize, time: f32, cast_at: Option<f32>, look: Look) -> bool {
     let rim = look.rim;
-    let u=&g.units[i];
-    let summon=g.summon_owner(i).is_some();
-    let name = atlas_name(u,summon);
-    let attack=g.attack_phase(i);
-    let release=g.attack_release(i);
-    let cast=g.cast_phase(i).map(|(_,elapsed,point)|0.45*elapsed/point.max(0.01))
-        .or_else(||cast_at.map(|t|0.45 + (g.time-t)*2.).filter(|t| *t < 1.));
+    let u = &g.units[i];
+    let summon = g.summon_owner(i).is_some();
+    let name = atlas_name(u, summon);
+    let attack = g.attack_phase(i);
+    let release = g.attack_release(i);
+    let cast = g
+        .cast_phase(i)
+        .map(|(_, elapsed, point)| 0.45 * elapsed / point.max(0.01))
+        .or_else(|| {
+            cast_at
+                .map(|t| 0.45 + (g.time - t) * 2.)
+                .filter(|t| *t < 1.)
+        });
     if !EMBEDDED.iter().any(|e| e.0 == name) {
         return match u.kind {
             Kind::Hero(h) if u.hp > 0. => {
@@ -470,8 +529,8 @@ pub fn unit(g:&Game, i:usize, time: f32, cast_at: Option<f32>, look: Look) -> bo
                 return;
             };
             a.frame_at(an, t)
-        } else if let (Some(t),Some(an)) = (cast,a.anims.get("cast")) {
-            a.frame_phase(an,t,0.45)
+        } else if let (Some(t), Some(an)) = (cast, a.anims.get("cast")) {
+            a.frame_phase(an, t, 0.45)
         } else if attack >= 0. && a.anims.contains_key("attack") {
             a.frame_phase(&a.anims["attack"], attack, release)
         } else if moving && a.anims.contains_key("run") {
@@ -524,23 +583,30 @@ pub fn unit(g:&Game, i:usize, time: f32, cast_at: Option<f32>, look: Look) -> bo
                     let c = rim.unwrap_or(Color::new(0., 0., 0., 0.));
                     let d = 3. / (vs * a.scale);
                     mat.set_uniform("stepUV", vec2(d / a.tex.width(), d / a.tex.height()));
-                    mat.set_uniform("rim", vec4(c.r,c.g,c.b,c.a));
+                    mat.set_uniform("rim", vec4(c.r, c.g, c.b, c.a));
                     mat.set_uniform("flash", flash);
                     mat.set_uniform("fade", fade);
                     gl_use_material(mat);
                     draw(WHITE);
                     gl_use_default_material();
-                } else { draw(WHITE.with_alpha(fade)); }
+                } else {
+                    draw(WHITE.with_alpha(fade));
+                }
             });
-        } else { draw(WHITE.with_alpha(fade)); }
-    }).is_some()
+        } else {
+            draw(WHITE.with_alpha(fade));
+        }
+    })
+    .is_some()
 }
 
 /// Weight the canopy by overlap in projected screen space, including a tree
 /// rooted well south of a unit. The rim fades gradually as the unit moves.
 fn cover(tree: Vec2, size: f32, p: Vec2, height: f32) -> f32 {
     let d = tree - p;
-    if d.y < 0. { return 0.; }
+    if d.y < 0. {
+        return 0.;
+    }
     let x = (d.x.abs() - height * 0.26).max(0.);
     let y = (size * 126. - d.y).clamp(0., height) + d.y - size * 126.;
     let r = vec2(x, y).length() / (size * 89.);
@@ -557,9 +623,13 @@ pub fn scenery(prop: &crate::terrain::Prop, g: &Game, units: &[(usize, &Unit)]) 
     let size = if tree { size * 0.86 } else { size };
     let mut opacity = 1f32;
     if tree {
-        for &(i,u) in units {
-            if u.pos.y > at.y { break; }
-            if u.hp <= 0. || (u.pos.x-at.x).abs()>180. || at.y-u.pos.y>310. { continue; }
+        for &(i, u) in units {
+            if u.pos.y > at.y {
+                break;
+            }
+            if u.hp <= 0. || (u.pos.x - at.x).abs() > 180. || at.y - u.pos.y > 310. {
+                continue;
+            }
             let height = self::size(u.kind, g.summon_owner(i).is_some()).1;
             opacity = opacity.min(1. - 0.87 * cover(at, size, u.pos, height));
         }
@@ -568,9 +638,17 @@ pub fn scenery(prop: &crate::terrain::Prop, g: &Game, units: &[(usize, &Unit)]) 
         let idle = &a.anims["idle"];
         let v = (variant.wrapping_mul(2654435761) >> 8) % idle.count;
         let light = 0.97 + v as f32 * 0.006;
-        a.draw(idle.first + v,4,at,size,Color::new(light, light, light, opacity));
+        a.draw(
+            idle.first + v,
+            4,
+            at,
+            size,
+            Color::new(light, light, light, opacity),
+        );
     });
-    if drawn.is_none() { crate::terrain::draw_prop(prop,g.time); }
+    if drawn.is_none() {
+        crate::terrain::draw_prop(prop, g.time);
+    }
 }
 // ---------------------------------------------------------------- legacy KayKit heroes
 // 160px cells, 12 columns; frame k, direction d at column k % 12, row (k / 12) * 8 + d.
