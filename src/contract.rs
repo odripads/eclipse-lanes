@@ -1,7 +1,7 @@
 use macroquad::prelude::*;
 pub const SIZE: f32 = 4800.;
 /// Entries in `items::ITEMS` (the length of `Unit::items`).
-pub const ITEM_KINDS: usize = 41;
+pub const ITEM_KINDS: usize = 50;
 pub const BASES: [Vec2; 2] = [vec2(320., 4480.), vec2(4480., 320.)];
 /// How far behind its core, toward its corner, each team's fountain stands: clear
 /// of the core's plinth, on a terrace of its own (`terrain.rs`).

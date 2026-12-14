@@ -154,6 +154,57 @@ pub enum Use {
     /// Lodestar Scroll: channel, then step out beside an allied tower or at the
     /// fountain (the rules are in `sim.rs`: `TP_CHANNEL`, `Game::teleport_by`).
     Teleport,
+    /// Rushgale Striders: a short burst of move and attack speed.
+    Sprint,
+    /// Wellspring Sabatons: mana for you and allied heroes near.
+    Replenish,
+    /// Rampart Greaves: shed slows and take a shield.
+    Brace,
+    /// Skyrift Shard: a longer step that slows enemies where you land.
+    RiftDash,
+    /// Highcrest Banner: move and attack speed for allied heroes near.
+    Rally,
+    /// Wyrdwood Staff: the enemy hero nearest the point can't attack or cast
+    /// and is slowed.
+    Hex,
+    /// Ravenous Sickle: attack speed and lifesteal, at the cost of taking more
+    /// damage.
+    Frenzy,
+    /// Arcflare Wand: a magic burst on the enemy nearest the point, half of it
+    /// splashing round.
+    ArcBurst,
+    /// Briarhide Cuirass: basic attacks that hit you hurt their attacker.
+    BriarWard,
+}
+
+impl Use {
+    /// The active's short name, as the shop's cards and tooltips show it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Use::Cleanse => "Cleanse",
+            Use::Blink => "Blink",
+            Use::TeamShield => "Team Shield",
+            Use::HealPulse => "Healing Chime",
+            Use::Stoneshell => "Stoneshell",
+            Use::Silence => "Silence",
+            Use::FrostRing => "Frost Ring",
+            Use::Mirror => "Rebound",
+            Use::BloodMoon => "Blood Moon",
+            Use::Flask => "Drink",
+            Use::Tea => "Sip",
+            Use::Powder => "Reveal",
+            Use::Teleport => "Teleport",
+            Use::Sprint => "Sprint",
+            Use::Replenish => "Replenish",
+            Use::Brace => "Brace",
+            Use::RiftDash => "Rift Dash",
+            Use::Rally => "Rally",
+            Use::Hex => "Hex",
+            Use::Frenzy => "Frenzy",
+            Use::ArcBurst => "Arc Burst",
+            Use::BriarWard => "Briar Ward",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -309,6 +360,17 @@ pub const WATCHLIGHT: usize = 39;
 /// hero starts with one and gets another on each death (`sim.rs`: `TP_CHANNEL`,
 /// `Game::teleport_by`, `Game::grant_scroll`).
 pub const LODESTAR: usize = 40;
+// 41: the finals, each with an active. The three boots branch from Swift Boots'
+// upgrades: speed and attack, mana for the team, toughness.
+pub const RUSHGALE_STRIDERS: usize = 41;
+pub const WELLSPRING_SABATONS: usize = 42;
+pub const RAMPART_GREAVES: usize = 43;
+pub const SKYRIFT_SHARD: usize = 44;
+pub const HIGHCREST_BANNER: usize = 45;
+pub const WYRDWOOD_STAFF: usize = 46;
+pub const RAVENOUS_SICKLE: usize = 47;
+pub const ARCFLARE_WAND: usize = 48;
+pub const BRIARHIDE_CUIRASS: usize = 49;
 
 /// Every item, by index.
 pub const ITEMS: [Item; ITEM_KINDS] = [
@@ -569,6 +631,98 @@ pub const ITEMS: [Item; ITEM_KINDS] = [
         BASE_SIDE,
         Use::Teleport,
     ),
+    // 41: boots finals, one per role
+    with_active(
+        as_boots(upgrade(
+            "Rushgale Striders",
+            "+70 move speed, +35% attack speed, +12 agility. Use, Sprint: +35% move speed and +20% attack speed for 3 s (20 s cooldown)",
+            &[HASTEWEAVE_BOOTS, GALEFEATHER_SASH],
+            450,
+            ItemStats { speed: 70., attack_speed: 0.35, agility: 12., ..Z },
+        )),
+        Use::Sprint,
+    ),
+    with_active(
+        as_boots(upgrade(
+            "Wellspring Sabatons",
+            "+65 move speed, +14 intelligence, +3 mana regen, +150 mana, -10% ability cooldowns. Use, Replenish: you and allied heroes within 750 regain 150 + 5 per level mana (45 s cooldown)",
+            &[SUNSTRIDE_SABATONS, FOCUS_PRISM],
+            400,
+            ItemStats { speed: 65., intelligence: 14., mana_regen: 3., mana: 150., cooldown: 0.1, ..Z },
+        )),
+        Use::Replenish,
+    ),
+    with_active(
+        as_boots(upgrade(
+            "Rampart Greaves",
+            "+75 move speed, +300 max health, +5 armour. Use, Brace: shed slows and gain a 180 + 14 per level shield for 4 s (30 s cooldown)",
+            &[GALEBORNE_GREAVES, DUSKHIDE_VEST],
+            450,
+            ItemStats { speed: 75., health: 300., armor: 5., ..Z },
+        )),
+        Use::Brace,
+    ),
+    // 44: the other finals
+    with_active(
+        upgrade(
+            "Skyrift Shard",
+            "+18 agility, +200 mana, +25 move speed, -10% ability cooldowns. Use, Rift Dash: step up to 800 toward the point; enemies within 260 of where you land are slowed 35% for 2 s; roots block it (16 s cooldown)",
+            &[WAYGLASS, GALEFEATHER_SASH],
+            500,
+            ItemStats { agility: 18., mana: 200., speed: 25., cooldown: 0.1, ..Z },
+        ),
+        Use::RiftDash,
+    ),
+    with_active(
+        upgrade(
+            "Highcrest Banner",
+            "+6 armour, +5 health regen, +250 max health. Aura: allied heroes within 900 get +3 armour and +2.5 health regen. Use, Rally: you and allied heroes within 900 gain 20% move speed and 25% attack speed for 5 s (45 s cooldown)",
+            &[DUSKHIDE_VEST, DEWLEAF_SPRIG, BASTION_PLATE],
+            450,
+            ItemStats { armor: 6., hp_regen: 5., health: 250., ..Z },
+        ),
+        Use::Rally,
+    ),
+    with_active(
+        upgrade(
+            "Wyrdwood Staff",
+            "+16 intelligence, +80 ability power, +3 mana regen, +200 mana, -10% ability cooldowns. Use, Hex: the enemy hero nearest the point, within 700, can't attack or cast and is slowed 60% for 2.5 s (28 s cooldown)",
+            &[HUSHFALL_SCEPTER, FOCUS_PRISM],
+            700,
+            ItemStats { intelligence: 16., power: 80., mana_regen: 3., mana: 200., cooldown: 0.1, ..Z },
+        ),
+        Use::Hex,
+    ),
+    with_active(
+        upgrade(
+            "Ravenous Sickle",
+            "+35 attack damage, +18% lifesteal, +30% attack speed. Use, Frenzy: +60% attack speed and +25% lifesteal for 5 s, but you take 15% more damage (25 s cooldown)",
+            &[GLOAMFANG_SABER, QUICKTHORN_GLOVES],
+            550,
+            ItemStats { damage: 35., lifesteal: 0.18, attack_speed: 0.3, ..Z },
+        ),
+        Use::Frenzy,
+    ),
+    with_active(
+        upgrade(
+            "Arcflare Wand",
+            "+300 mana, -20% ability cooldowns, +105 ability power, +10 intelligence. Use, Arc Burst: the enemy nearest the point, within 800, takes 140 + 8 per level + half your ability power as magic damage, and enemies within 260 of it take half that (22 s cooldown)",
+            &[DUSKGLASS_DIADEM, STARLIT_TORC],
+            600,
+            ItemStats { mana: 300., cooldown: 0.2, power: 105., intelligence: 10., ..Z },
+        ),
+        Use::ArcBurst,
+    ),
+    with_active(
+        upgrade(
+            "Briarhide Cuirass",
+            "+7 armour, +12 strength, +20% attack speed. Use, Briar Ward: for 5 s every basic attack that hits you returns 60% of its damage to the attacker (30 s cooldown)",
+            &[DUSKHIDE_VEST, CAIRN_BELT, QUICKTHORN_GLOVES],
+            550,
+            ItemStats { armor: 7., strength: 12., attack_speed: 0.2, ..Z },
+        ),
+        Use::BriarWard,
+    ),
 ];
 
 /// Full price of `ITEMS[k]`: its own cost plus, for a completed item, every
@@ -657,6 +811,15 @@ const fn cooldown_of(u: Use) -> f32 {
         Use::Tea => 1.,
         Use::Powder => 1.,
         Use::Teleport => 70.,
+        Use::Sprint => 20.,
+        Use::Replenish => 45.,
+        Use::Brace => 30.,
+        Use::RiftDash => 16.,
+        Use::Rally => 45.,
+        Use::Hex => 28.,
+        Use::Frenzy => 25.,
+        Use::ArcBurst => 22.,
+        Use::BriarWard => 30.,
     }
 }
 
@@ -694,6 +857,30 @@ pub const FLASK: (f32, f32) = (250., 8.);
 pub const TEA: (f32, f32) = (120., 20.);
 /// Sunflare Powder: radius, seconds, slow.
 pub const POWDER: (f32, f32, f32) = (1000., 12., 0.2);
+/// Rushgale Striders' Sprint: seconds, move speed and attack speed (fractions).
+pub const SPRINT: (f32, f32, f32) = (3., 0.35, 0.2);
+/// Wellspring Sabatons' Replenish: reach, mana = base + per level.
+pub const REPLENISH: (f32, f32, f32) = (750., 150., 5.);
+/// Rampart Greaves' Brace: shield = base + per level, lasting `.2` s.
+pub const BRACE: (f32, f32, f32) = (180., 14., 4.);
+/// Skyrift Shard's Rift Dash: longest step, slow radius round the landing,
+/// slow and its length.
+pub const RIFT_DASH: (f32, f32, f32, f32) = (800., 260., 0.35, 2.);
+/// Highcrest Banner's aura: reach, armour and health regen for allied heroes.
+pub const BANNER_AURA: (f32, f32, f32) = (900., 3., 2.5);
+/// Highcrest Banner's Rally: reach, seconds, move speed and attack speed.
+pub const RALLY: (f32, f32, f32, f32) = (900., 5., 0.2, 0.25);
+/// Wyrdwood Staff's Hex: reach, seconds, slow.
+pub const HEX: (f32, f32, f32) = (700., 2.5, 0.6);
+/// Ravenous Sickle's Frenzy: seconds, attack speed, lifesteal, and the extra
+/// share of damage taken meanwhile.
+pub const FRENZY: (f32, f32, f32, f32) = (5., 0.6, 0.25, 0.15);
+/// Arcflare Wand's Arc Burst: reach, damage = base + per level + share of
+/// ability power, splash radius and the splash's share.
+pub const ARC_BURST: (f32, f32, f32, f32, f32, f32) = (800., 140., 8., 0.5, 260., 0.5);
+/// Briarhide Cuirass' Briar Ward: seconds, and the share of each basic attack's
+/// damage returned to the attacker.
+pub const BRIAR: (f32, f32) = (5., 0.6);
 
 /// Selling an item refunds this fraction of its full price.
 pub const SELL_FRACTION: f32 = 0.5;
@@ -753,7 +940,167 @@ pub fn item_sound(k: usize) -> &'static str {
         Some(Use::Flask) | Some(Use::Tea) => "heal",
         Some(Use::Powder) => "magic_hit",
         Some(Use::Teleport) => "magic_cast",
+        Some(Use::Sprint) => "dash",
+        Some(Use::Replenish) => "pearl",
+        Some(Use::Brace) => "shield",
+        Some(Use::RiftDash) => "blink",
+        Some(Use::Rally) => "horn",
+        Some(Use::Hex) => "hex",
+        Some(Use::Frenzy) => "roar",
+        Some(Use::ArcBurst) => "magic_hit",
+        Some(Use::BriarWard) => "roots",
         None => "buy",
+    }
+}
+
+// ---------------------------------------------------------------- the shop's shelves
+
+/// Where an item sits in the upgrade tree, as the shop's rows show it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tier {
+    /// A component, bought outright.
+    Basic,
+    /// A completed item that builds into something bigger.
+    Upgrade,
+    /// A completed item nothing builds from.
+    Final,
+    /// Used up on use.
+    Consumable,
+}
+
+/// `ITEMS[k]`'s place in the tree.
+pub const fn tier(k: usize) -> Tier {
+    match ITEMS[k].category {
+        Category::Basic => Tier::Basic,
+        Category::Consumable => Tier::Consumable,
+        Category::Upgrade => {
+            let mut u = 0;
+            while u < ITEM_KINDS {
+                let parts = ITEMS[u].parts;
+                let mut n = 0;
+                while n < parts.len() {
+                    if parts[n] == k {
+                        return Tier::Upgrade;
+                    }
+                    n += 1;
+                }
+                u += 1;
+            }
+            Tier::Final
+        }
+    }
+}
+
+/// The shop's tabs, by what an item is for.
+pub const SHELF_NAMES: [&str; 6] = [
+    "Boots",
+    "Attack",
+    "Defence",
+    "Magic",
+    "Support",
+    "Consumables",
+];
+
+/// Every item on its shelf (`SHELF_NAMES` order), each shelf listed basics
+/// first, then upgrades, then finals, each row in the order that puts an item
+/// under the ones it builds from.
+pub const SHELVES: [&[usize]; 6] = [
+    &[
+        SWIFT_BOOTS,
+        HASTEWEAVE_BOOTS,
+        SUNSTRIDE_SABATONS,
+        GALEBORNE_GREAVES,
+        RUSHGALE_STRIDERS,
+        WELLSPRING_SABATONS,
+        RAMPART_GREAVES,
+    ],
+    &[
+        EMBER_BLADE,
+        THIRST_FANG,
+        QUICKTHORN_GLOVES,
+        GALEFEATHER_SASH,
+        SUNFORGED_CORE,
+        GLOAMFANG_SABER,
+        BLOODMOON_FANG,
+        RAVENOUS_SICKLE,
+        BRIGHTIRON_CLEAVER,
+        STONEFALL_MAUL,
+        HORIZON_GLAIVE,
+        DAWNSPLITTER,
+    ],
+    &[
+        BASTION_PLATE,
+        DUSKHIDE_VEST,
+        CAIRN_BELT,
+        PENUMBRA_SILK,
+        CAIRNSTONE_MANTLE,
+        BRIARHIDE_CUIRASS,
+        CLEARWATER,
+        TWINLIGHT_MIRROR,
+        WRAITHSILK_CLOAK,
+    ],
+    &[
+        FOCUS_PRISM,
+        ASTRAL_ORB,
+        STARLIT_TORC,
+        EVENTIDE_HEARTSTONE,
+        WAYGLASS,
+        DUSKGLASS_DIADEM,
+        HUSHFALL_SCEPTER,
+        SKYRIFT_SHARD,
+        STARWELL_ORB,
+        ARCFLARE_WAND,
+        WYRDWOOD_STAFF,
+    ],
+    &[
+        DEWLEAF_SPRIG,
+        MOONDEW_BEAD,
+        HEARTHWARD,
+        DAWNCHIME_CENSER,
+        FROSTVEIL_HALO,
+        HIGHCREST_BANNER,
+    ],
+    &[
+        DAWNMILK_FLASK,
+        DUSKBERRY_TEA,
+        SUNFLARE_POWDER,
+        WATCHLIGHT,
+        LODESTAR,
+    ],
+];
+
+/// The shelf `ITEMS[k]` is on (`SHELF_NAMES` order).
+pub fn shelf(k: usize) -> usize {
+    SHELVES
+        .iter()
+        .position(|s| s.contains(&k))
+        .unwrap_or(SHELVES.len() - 1)
+}
+
+/// What `ITEMS[k]` gives, in one line: its description up to the first full stop
+/// (the active or passive, named by `Use::name` and `passive_name`, follows it).
+pub fn brief(k: usize) -> &'static str {
+    let t = ITEMS[k].text;
+    t.split(". ").next().unwrap_or(t)
+}
+
+/// The name of `ITEMS[k]`'s passive or aura, if it has one.
+pub fn passive_name(k: usize) -> Option<&'static str> {
+    let p = ITEMS[k].passive;
+    if k == HIGHCREST_BANNER {
+        Some("Aura")
+    } else if p.crit.0 > 0. {
+        Some("Critical strike")
+    } else if p.bash.0 > 0. {
+        Some("Bash")
+    } else if p.cleave.0 > 0. {
+        Some("Cleave")
+    } else if p.true_strike {
+        Some("True strike")
+    } else if ITEMS[k].stats.evasion > 0. {
+        Some("Evasion")
+    } else {
+        None
     }
 }
 
@@ -834,9 +1181,9 @@ pub const BUILDS: [[usize; 8]; 14] = [
         GALEFEATHER_SASH,
         HASTEWEAVE_BOOTS,
         GLOAMFANG_SABER,
+        RUSHGALE_STRIDERS,
         DAWNSPLITTER,
         HORIZON_GLAIVE,
-        WRAITHSILK_CLOAK,
     ],
     // Mordren: melee strength tank
     [
@@ -845,9 +1192,9 @@ pub const BUILDS: [[usize; 8]; 14] = [
         DUSKHIDE_VEST,
         GALEBORNE_GREAVES,
         CAIRNSTONE_MANTLE,
+        RAMPART_GREAVES,
         BRIGHTIRON_CLEAVER,
-        STONEFALL_MAUL,
-        CLEARWATER,
+        BRIARHIDE_CUIRASS,
     ],
     // Aethra: caster support
     [
@@ -857,8 +1204,8 @@ pub const BUILDS: [[usize; 8]; 14] = [
         SUNSTRIDE_SABATONS,
         DUSKGLASS_DIADEM,
         HEARTHWARD,
+        WELLSPRING_SABATONS,
         DAWNCHIME_CENSER,
-        STARWELL_ORB,
     ],
     // Grothak: initiator
     [
@@ -868,8 +1215,8 @@ pub const BUILDS: [[usize; 8]; 14] = [
         GALEBORNE_GREAVES,
         WAYGLASS,
         CAIRNSTONE_MANTLE,
-        FROSTVEIL_HALO,
-        TWINLIGHT_MIRROR,
+        RAMPART_GREAVES,
+        SKYRIFT_SHARD,
     ],
     // Sable: assassin
     [
@@ -879,7 +1226,7 @@ pub const BUILDS: [[usize; 8]; 14] = [
         HASTEWEAVE_BOOTS,
         GLOAMFANG_SABER,
         WAYGLASS,
-        DAWNSPLITTER,
+        RUSHGALE_STRIDERS,
         BLOODMOON_FANG,
     ],
     // Pyra: nuker
@@ -889,9 +1236,9 @@ pub const BUILDS: [[usize; 8]; 14] = [
         MOONDEW_BEAD,
         SUNSTRIDE_SABATONS,
         DUSKGLASS_DIADEM,
-        HUSHFALL_SCEPTER,
         WAYGLASS,
-        STARWELL_ORB,
+        ARCFLARE_WAND,
+        WELLSPRING_SABATONS,
     ],
     // Thorne: support
     [
@@ -900,9 +1247,9 @@ pub const BUILDS: [[usize; 8]; 14] = [
         DUSKHIDE_VEST,
         SUNSTRIDE_SABATONS,
         HEARTHWARD,
+        HIGHCREST_BANNER,
+        WELLSPRING_SABATONS,
         FROSTVEIL_HALO,
-        DAWNCHIME_CENSER,
-        TWINLIGHT_MIRROR,
     ],
     // Grimjaw: melee carry
     [
@@ -912,7 +1259,7 @@ pub const BUILDS: [[usize; 8]; 14] = [
         HASTEWEAVE_BOOTS,
         GLOAMFANG_SABER,
         BRIGHTIRON_CLEAVER,
-        BLOODMOON_FANG,
+        RAVENOUS_SICKLE,
         STONEFALL_MAUL,
     ],
     // Morwen: disabler
@@ -923,8 +1270,8 @@ pub const BUILDS: [[usize; 8]; 14] = [
         SUNSTRIDE_SABATONS,
         HUSHFALL_SCEPTER,
         TWINLIGHT_MIRROR,
-        DUSKGLASS_DIADEM,
-        STARWELL_ORB,
+        WYRDWOOD_STAFF,
+        WELLSPRING_SABATONS,
     ],
     // Brannoc: artillery
     [
@@ -935,7 +1282,7 @@ pub const BUILDS: [[usize; 8]; 14] = [
         CLEARWATER,
         HUSHFALL_SCEPTER,
         HORIZON_GLAIVE,
-        CAIRNSTONE_MANTLE,
+        RAMPART_GREAVES,
     ],
     // Kessa: ganker, her spells scale with ability power
     [
@@ -946,7 +1293,7 @@ pub const BUILDS: [[usize; 8]; 14] = [
         DUSKGLASS_DIADEM,
         WAYGLASS,
         CAIRNSTONE_MANTLE,
-        STARWELL_ORB,
+        ARCFLARE_WAND,
     ],
     // Haldor: melee carry (Unbound Edge cleaves already)
     [
@@ -956,8 +1303,8 @@ pub const BUILDS: [[usize; 8]; 14] = [
         HASTEWEAVE_BOOTS,
         GLOAMFANG_SABER,
         HORIZON_GLAIVE,
+        RUSHGALE_STRIDERS,
         DAWNSPLITTER,
-        STONEFALL_MAUL,
     ],
     // Yselle: controller
     [
@@ -968,7 +1315,7 @@ pub const BUILDS: [[usize; 8]; 14] = [
         WAYGLASS,
         DUSKGLASS_DIADEM,
         FROSTVEIL_HALO,
-        STARWELL_ORB,
+        WELLSPRING_SABATONS,
     ],
     // Wenna: save support
     [
@@ -978,14 +1325,169 @@ pub const BUILDS: [[usize; 8]; 14] = [
         SUNSTRIDE_SABATONS,
         CLEARWATER,
         DAWNCHIME_CENSER,
-        HUSHFALL_SCEPTER,
-        HEARTHWARD,
+        HIGHCREST_BANNER,
+        WELLSPRING_SABATONS,
     ],
 ];
+
+// ---------------------------------------------------------------- docs
+
+/// The item tables of docs/items.md, built from `ITEMS` and `BUILDS`: (marker tag,
+/// table). The test `docs_tables_are_the_sim` keeps the file in step
+/// (`ECLIPSE_WRITE_DOCS=1` rewrites it).
+pub fn docs_item_tables() -> Vec<(&'static str, String)> {
+    let name = |k: usize| ITEMS[k].name;
+    let names = |ks: &mut dyn Iterator<Item = usize>| ks.map(name).collect::<Vec<_>>().join(", ");
+    let tier_name = |k: usize| match tier(k) {
+        Tier::Basic => "basic",
+        Tier::Upgrade => "upgrade",
+        Tier::Final => "final",
+        Tier::Consumable => "consumable",
+    };
+    // completed items, cheapest first
+    let mut done: Vec<usize> = (0..ITEM_KINDS)
+        .filter(|&k| ITEMS[k].category == Category::Upgrade)
+        .collect();
+    done.sort_by_key(|&k| (full_cost(k), k));
+
+    let mut basics = String::from(
+        "| Item | Shelf | Cost | Gives | Builds into |\n| --- | --- | ---: | --- | --- |\n",
+    );
+    for k in (0..ITEM_KINDS).filter(|&k| ITEMS[k].category == Category::Basic) {
+        basics += &format!(
+            "| {} | {} | {} | {} | {} |\n",
+            name(k),
+            SHELF_NAMES[shelf(k)],
+            ITEMS[k].cost,
+            ITEMS[k].text,
+            names(&mut builds_into(k)),
+        );
+    }
+
+    let mut completed =
+        String::from("| Item | Shelf | Tier | Total | Recipe | Parts | Gives |\n| --- | --- | --- | ---: | ---: | --- | --- |\n");
+    for &k in &done {
+        let parts: Vec<&str> = ITEMS[k].parts.iter().map(|&p| name(p)).collect();
+        completed += &format!(
+            "| {} | {} | {} | {} | {} | {} | {} |\n",
+            name(k),
+            SHELF_NAMES[shelf(k)],
+            tier_name(k),
+            full_cost(k),
+            ITEMS[k].cost,
+            parts.join(" + "),
+            ITEMS[k].text,
+        );
+    }
+
+    let mut consumables = String::from("| Item | Cost | Does |\n| --- | ---: | --- |\n");
+    for k in (0..ITEM_KINDS).filter(|&k| ITEMS[k].category == Category::Consumable) {
+        consumables += &format!("| {} | {} | {} |\n", name(k), ITEMS[k].cost, ITEMS[k].text);
+    }
+
+    fn tree(k: usize, depth: usize, out: &mut String) {
+        let pad = "  ".repeat(depth);
+        let it = &ITEMS[k];
+        if it.parts.is_empty() {
+            *out += &format!("{pad}- {} ({} g)\n", it.name, it.cost);
+            return;
+        }
+        *out += &format!("{pad}- **{}** ({} g in all)\n", it.name, full_cost(k));
+        for &p in it.parts {
+            tree(p, depth + 1, out);
+        }
+        *out += &format!("{pad}  - recipe {} g\n", it.cost);
+    }
+    let mut recipes = String::new();
+    for &k in &done {
+        tree(k, 0, &mut recipes);
+    }
+
+    let mut actives =
+        String::from("| Item | Active | Cooldown | Sound |\n| --- | --- | ---: | --- |\n");
+    for (n, &k) in ACTIVE_ITEMS.iter().enumerate() {
+        let act = ITEMS[k].active.map_or("", |u| u.name());
+        actives += &format!(
+            "| {} | {act} | {} s | `{}` |\n",
+            name(k),
+            ITEM_COOLDOWN[n],
+            item_sound(k)
+        );
+    }
+
+    let mut builds = String::from(
+        "| Hero | Start | Early parts | Boots | Then |\n| --- | --- | --- | --- | --- |\n",
+    );
+    for (h, b) in BUILDS.iter().enumerate() {
+        builds += &format!(
+            "| {} | {} | {} | {} | {} |\n",
+            crate::contract::HEROES[h],
+            name(b[0]),
+            names(&mut b[1..BUILD_EARLY].iter().copied()),
+            name(b[BUILD_EARLY]),
+            names(&mut b[BUILD_EARLY + 1..].iter().copied()),
+        );
+    }
+
+    vec![
+        ("item-basics", basics),
+        ("item-completed", completed),
+        ("item-consumables", consumables),
+        ("item-recipes", recipes),
+        ("item-actives", actives),
+        ("item-builds", builds),
+    ]
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_item_sits_on_one_shelf_in_tree_order() {
+        for k in 0..ITEM_KINDS {
+            let on = SHELVES.iter().filter(|s| s.contains(&k)).count();
+            assert_eq!(on, 1, "{} is on {on} shelves", ITEMS[k].name);
+        }
+        let rank = |k: usize| match tier(k) {
+            Tier::Basic => 0,
+            Tier::Upgrade => 1,
+            Tier::Final => 2,
+            Tier::Consumable => 3,
+        };
+        for (s, items) in SHELVES.iter().enumerate() {
+            assert!(
+                items.windows(2).all(|w| rank(w[0]) <= rank(w[1])),
+                "the {} shelf mixes its tiers",
+                SHELF_NAMES[s]
+            );
+        }
+        // the boots branch: every upgrade of Swift Boots is boots, and each of
+        // them leads on to a final pair with an active
+        let first: Vec<usize> = builds_into(SWIFT_BOOTS).collect();
+        assert!(first.len() >= 3);
+        let finals: Vec<usize> = first.iter().flat_map(|&b| builds_into(b)).collect();
+        assert!(finals.len() >= 3, "{} boots finals", finals.len());
+        for &k in first.iter().chain(&finals) {
+            assert!(ITEMS[k].boots && shelf(k) == 0, "{}", ITEMS[k].name);
+        }
+        for &k in &finals {
+            assert_eq!(tier(k), Tier::Final);
+            assert!(ITEMS[k].active.is_some(), "{} has no active", ITEMS[k].name);
+        }
+        // three boots finals with three different actives
+        let mut acts: Vec<&str> = finals
+            .iter()
+            .filter_map(|&k| ITEMS[k].active)
+            .map(Use::name)
+            .collect();
+        acts.dedup();
+        assert!(acts.len() >= 3);
+        // every completed item says what it does in one line
+        for k in 0..ITEM_KINDS {
+            assert!(!brief(k).is_empty() && brief(k).len() <= ITEMS[k].text.len());
+        }
+    }
 
     fn multiset(parts: &[usize]) -> [usize; ITEM_KINDS] {
         let mut m = [0; ITEM_KINDS];

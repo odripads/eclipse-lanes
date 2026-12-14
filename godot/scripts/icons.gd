@@ -31,26 +31,28 @@ const SWEEP_CELL := 64.0
 const ATLAS_CELL := 96
 const ATLAS_COLS := 10
 
-## Item tiers, by recipe: components grey, mid-tier upgrades (themselves part of another
-## recipe) green, finished upgrades gold, the priciest violet, active items blue; and
-## Tharvok's relics, which no shop sells, in the Undertide's river teal.
-enum Tier { BASIC, UPGRADE, TOP, LEGEND, ACTIVE, RELIC }
-const TIER_COLS: Array[Color] = [Color8(150, 162, 174), Color8(104, 206, 130), Color8(235, 195, 124),
-	Color8(186, 132, 255), Color8(104, 180, 255), Color8(92, 214, 222)]
-const TIER_NAMES: Array[String] = ["Component", "Upgrade", "Upgrade", "Legendary", "Active", "Relic"]
+## Item tiers, by an item's place in its upgrade tree (SimBridge.shop_tree, the sim's
+## items::tier): basic parts grey, upgrades (which build on into something) green,
+## finals gold, consumables orchid; and Tharvok's relics, which no shop sells, in the
+## Undertide's river teal. Every item icon is rimmed in its tier's colour.
+enum Tier { BASIC, UPGRADE, FINAL, CONSUMABLE, RELIC }
+const TIER_COLS: Array[Color] = [Color8(160, 170, 182), Color8(104, 206, 130), Color8(240, 196, 110),
+	Color8(214, 150, 232), Color8(92, 214, 222)]
+const TIER_NAMES: Array[String] = ["Basic", "Upgrade", "Final", "Consumable", "Relic"]
+## An item with an active: its hotkey box in the inventory and its tag in the shop.
+const ACTIVE_C := Color8(104, 180, 255)
 ## Tharvok's relics in the sim's DROP_NAMES order (Defs.DROP_EMBER, Defs.DROP_PEARL).
 const RELICS: Array[String] = ["ember", "pearl"]
 ## The minimap's jungle emblems: one per camp kind (small, medium, large, elder), then
 ## Tharvok's for his pit.
 const CAMP_EMBLEMS := 4
 const BOSS_EMBLEM := 4
-## An upgrade at least this dear is legendary.
-const LEGEND_PRICE := 2500
 
 ## Status effects as icons: [key in Hud.effects() (hero_state()["status"] and the
-## relics), label, buff, colour, glyph, painted source "hero:slot", "relic:name" or ""].
-## A status one ability alone applies shows that ability's painting, a relic's shows the
-## relic; buffs get a green-gold border, debuffs a red one.
+## relics), label, buff, colour, glyph, painted source "hero:slot", "relic:name",
+## "item:<icon name>" or ""]. A status one ability alone applies shows that ability's
+## painting, a relic's the relic, an item active's the item; buffs get a green-gold
+## border, debuffs a red one.
 const STATUS := [
 	["stun", "Stunned", false, Defs.STUN_C, "stun", ""],
 	["silence", "Silenced", false, Defs.SILENCE_C, "silence", ""],
@@ -71,6 +73,10 @@ const STATUS := [
 	["edge", "Whetted Edge", true, Color8(255, 196, 120), "crescent", "haldor:2"],
 	["ember", "Tide Ember", true, Defs.TIDE_C, "flame", "relic:ember"],
 	["pearl_t", "Deep Pearl", true, Defs.PEARL_C, "drop", "relic:pearl"],
+	["hex", "Hexed", false, Color8(150, 222, 110), "eye", "item:wyrdwood_staff"],
+	["ravage", "Frenzy", true, Defs.BLOOD_C, "fist", "item:ravenous_sickle"],
+	["briar", "Briar Ward", true, Color8(120, 176, 86), "vine", "item:briarhide_cuirass"],
+	["banner", "Highcrest Aura", true, Defs.GOLD, "shield", "item:highcrest_banner"],
 ]
 const BUFF_EDGE := Color8(196, 214, 110)
 const DEBUFF_EDGE := Color8(226, 64, 58)
@@ -80,6 +86,7 @@ static var _spells := {}      # lower-case hero name -> [texture, grey texture]
 static var _items := {}       # shop index -> [texture, grey texture]
 static var _ui := {}          # chrome name -> texture
 static var _tiers := PackedInt32Array()
+static var _slugs := {}       # item icon name -> shop index
 static var _atlas: Texture2D
 static var _atlas_grey: Texture2D
 static var _cells := {}       # "item:k", "relic:name", "camp:k", "glyph:h:s", "status:key" -> atlas cell
@@ -176,26 +183,22 @@ static func ui(name: String) -> Texture2D:
 	load_all()
 	return _ui.get(name) as Texture2D
 
+## Item `k`'s tier (Tier), from its place in the upgrade tree (SimBridge.shop_tree).
 static func item_tier(k: int) -> int:
 	if _tiers.is_empty():
-		var shop := SimBridge.shop()
-		var act := SimBridge.active_items()
-		var ups := {}
-		var parts := {}
-		for i in shop.size():
-			if int(shop[i][3]) == 1:
-				ups[i] = true
-				for p in shop[i][4]:
-					parts[int(p)] = true
-		_tiers.resize(shop.size())
-		for i in shop.size():
-			var t := Tier.BASIC
-			if act.has(i):
-				t = Tier.ACTIVE
-			elif ups.has(i):
-				t = Tier.LEGEND if int(shop[i][2]) >= LEGEND_PRICE else (Tier.UPGRADE if parts.has(i) else Tier.TOP)
-			_tiers[i] = t
+		var tree := SimBridge.shop_tree()
+		_tiers.resize(tree.size())
+		for i in tree.size():
+			_tiers[i] = clampi(int(tree[i][1]), Tier.BASIC, Tier.CONSUMABLE)
 	return _tiers[k] if k >= 0 and k < _tiers.size() else Tier.BASIC
+
+## The shop index of the item whose icon is named `slug` (see slug()), -1 for none.
+static func item_by_slug(name: String) -> int:
+	if _slugs.is_empty():
+		var shop := SimBridge.shop()
+		for k in shop.size():
+			_slugs[slug(String(shop[k][0]))] = k
+	return int(_slugs.get(name, -1))
 
 static func tier_colour(k: int) -> Color:
 	return TIER_COLS[item_tier(k)]
@@ -243,6 +246,11 @@ static func draw_status(ci: CanvasItem, r: Rect2, key: String) -> void:
 	if src.begins_with("relic:"):
 		draw_relic(ci, r, src.get_slice(":", 1))
 		return
+	if src.begins_with("item:"):
+		var k := item_by_slug(src.get_slice(":", 1))
+		if k >= 0:
+			draw_item(ci, r, k)
+			return
 	if src != "":
 		var hero := Defs.HEROES.find(src.get_slice(":", 0).capitalize())
 		var tex := spell_sheet(hero)
@@ -383,7 +391,9 @@ static func start_bake(parent: Node) -> void:
 		return
 	_bake_keys.clear()
 	for k in SimBridge.shop().size():
-		_bake_keys.append(["item", k])
+		# a painted item draws its painting: only the rest need a procedural cell
+		if item_texture(k) == null:
+			_bake_keys.append(["item", k])
 	for n in RELICS:
 		_bake_keys.append(["relic", n])
 	for k in CAMP_EMBLEMS + 1:

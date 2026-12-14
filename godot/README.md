@@ -26,7 +26,7 @@ after a sim change, or after new forge models land.
 | S / D / H | stop (then idle: attacks what comes near) / hold position (attacks only what is in range) / walk home |
 | Q W E R | hold to aim, release (or left click) to cast; right click cancels. Out of range, the hero walks into range first |
 | Ctrl + Q W E R | learn the ability |
-| B | shop: Basics, Upgrades and Consumables tabs; left click picks an item and shows its recipe tree, right-click or double-click buys it |
+| B | shop: a tab per shelf (Boots, Attack, Defence, Magic, Support, Consumables), items in Basic, Upgrade and Final rows; left click picks an item and shows what it builds from and a card for each item it builds into (click a card to walk up the tree), right-click or double-click buys it |
 | Goal button in the shop (or Tab + left click on an upgrade) | set a quick-buy goal; auto-buy is ON by default and buys each affordable component, with a toast per purchase |
 | N, left/right click the quick-buy slot | buy the goal's next part; Shift + right-click clears the goal; AUTO on the slot toggles automatic purchases |
 | 1-6 | use the item in that slot, aimed at the cursor (a Watchlight's key shows its planting range ring and a left click plants it; a Lodestar Scroll's aims a teleport, like T) |

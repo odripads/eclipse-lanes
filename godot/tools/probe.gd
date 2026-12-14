@@ -225,8 +225,12 @@ func _shop() -> void:
 	var relay := func() -> void:
 		b.stats = b.bridge.hero_state(0)
 		b.courier_state = b.bridge.courier(0)
-		hud.rects = Hud.shop_rects(vp, hud._shop_tab)
+		hud.rects = Hud.shop_rects(vp, hud._shop_tab, hud._shop_pick)
 		hud.rects.merge(Hud.satchel_rects(vp))
+	# open the shelf item `k` sits on, as its tab's click would
+	var open_on := func(k: int) -> void:
+		hud._shop_tab = Hud.item_tab(k)
+		relay.call()
 	var st := func() -> Dictionary: return b.bridge.hero_state(0)
 	var gold := func() -> int: return int(b.bridge.hero_state(0)["gold"])
 	var count := func(k: int) -> int: return (b.bridge.hero_state(0)["items"] as PackedInt32Array)[k]
@@ -236,30 +240,45 @@ func _shop() -> void:
 	_check("shop", b.shop_open and build.size() == 8 and hud._shop_pick == build[0] and hud._shop_tab == Hud.item_tab(build[0]),
 		"the shop opens on the first suggestion, %s (tab %d): pick %d, tab %d" % [
 			b.shop_items[build[0]][0], Hud.item_tab(build[0]), hud._shop_pick, hud._shop_tab])
-	# tabs: a click opens one, and the grid holds exactly that tab's items
+	# shelves: every item on exactly one, Boots first and Consumables last
+	var shelved := {}
+	var shelves_ok := Hud.shelf_count() == 6 and Hud.shelf_name(0) == "Boots" and Hud.shelf_name(5) == "Consumables"
+	for t in Hud.shelf_count():
+		for k in Hud.tab_items(t):
+			shelves_ok = shelves_ok and not shelved.has(k) and Hud.item_tab(k) == t
+			shelved[k] = true
+	# Consumables: Flask, Tea, Powder, the Watchlight and the Lodestar Scroll
+	_check("shop", shelves_ok and shelved.size() == b.shop_items.size() and Hud.tab_items(5).size() == 5,
+		"six shelves hold every one of the %d items once (%d shelved); Consumables %d" % [
+			b.shop_items.size(), shelved.size(), Hud.tab_items(5).size()])
+	# tabs: a click opens one, and the grid holds exactly that shelf's items, in tier rows
 	for t in [1, 0]:
 		relay.call()
 		_click(hud, (hud.rects["shop_tab%d" % t] as Rect2).get_center())
 	relay.call()
-	var basics: Array = Hud.tab_items(0)
+	var boots: Array = Hud.tab_items(0)
 	var grid_ok := hud._shop_tab == 0
 	for k in b.shop_items.size():
-		grid_ok = grid_ok and hud.rects.has("shop_row%d" % k) == (int(b.shop_items[k][3]) == 0)
+		grid_ok = grid_ok and hud.rects.has("shop_row%d" % k) == boots.has(k)
 	var panel: Rect2 = hud.rects["shop_panel"]
 	var cells := 0
-	for k in basics:
+	var tiers := [0, 0, 0, 0]
+	for k in boots:
 		var r: Rect2 = hud.rects["shop_row%d" % k]
 		grid_ok = grid_ok and panel.encloses(r) and not r.intersects(hud.rects["shop_details"])
-		for k2 in basics:
+		for k2 in boots:
 			grid_ok = grid_ok and (k2 == k or not r.intersects(hud.rects["shop_row%d" % k2]))
+			# a lower tier's row sits above a higher tier's
+			if Hud.tier_of(k2) > Hud.tier_of(k):
+				grid_ok = grid_ok and (hud.rects["shop_row%d" % k2] as Rect2).position.y >= r.end.y
+		tiers[Hud.tier_of(k)] += 1
 		cells += 1
-	# Consumables: Flask, Tea, Powder, the Watchlight and the Lodestar Scroll
-	_check("shop", grid_ok and basics.size() >= 12 and Hud.tab_items(1).size() >= 20 and Hud.tab_items(2).size() == 5,
-		"tab clicks: the Basics grid holds its %d items apart inside the panel and nothing else; Upgrades %d, Consumables %d" % [
-			cells, Hud.tab_items(1).size(), Hud.tab_items(2).size()])
+	_check("shop", grid_ok and tiers == [1, 3, 3, 0],
+		"tab clicks: the Boots grid holds its %d items apart inside the panel and nothing else, rows Basic %d, Upgrade %d, Final %d" % [
+			cells, tiers[0], tiers[1], tiers[2]])
 	var row := func(i: int) -> Rect2: return hud.rects["shop_row%d" % i]
 	var g0: int = gold.call()
-	var c0: Rect2 = row.call(basics[0])
+	var c0: Rect2 = row.call(boots[0])
 	var misses := {
 		"heading": panel.position + Vector2(100, 35),
 		"title bar right": panel.position + Vector2(panel.size.x - 40, 50),
@@ -272,15 +291,66 @@ func _shop() -> void:
 		_click(hud, misses[what], MOUSE_BUTTON_RIGHT)
 		_click(hud, misses[what], MOUSE_BUTTON_LEFT, true)
 		_check("shop", gold.call() == g0, "left, right and double click on the %s: gold %d -> %d" % [what, g0, gold.call()])
+	open_on.call(0)
 	_click(hud, row.call(0).get_center())
 	_check("shop", gold.call() == g0 and hud._shop_pick == 0,
 		"single left click on Ember Blade picks it without buying: gold %d -> %d" % [g0, gold.call()])
+	# the upgrade tree: Swift Boots' details show a card for each boots upgrade it builds
+	# into, each card a chip for the final boots that upgrade builds into in turn; a
+	# click on a card or a chip picks that item and never buys it
+	var swift := 3
+	open_on.call(swift)
+	_click(hud, row.call(swift).get_center())
+	relay.call()
+	var ups := Array(Hud.builds_into(swift))
+	var det: Rect2 = hud.rects["shop_details"]
+	var tree_cards := hud._shop_pick == swift and ups.size() >= 3
+	var finals: Array = []
+	var uses := {}
+	var chip := 0
+	for j in ups.size():
+		var u: int = ups[j]
+		var card: Rect2 = hud.rects.get("shop_into%d" % j, Rect2())
+		tree_cards = tree_cards and det.encloses(card) and bool(b.shop_items[u][8]) and Hud.item_tab(u) == 0 \
+			and Hud.tier_of(u) == Icons.Tier.UPGRADE
+		for k2 in range(j):
+			tree_cards = tree_cards and not card.intersects(hud.rects["shop_into%d" % k2])
+		for fin in Hud.builds_into(u):
+			var cr2: Rect2 = hud.rects.get("shop_next%d" % chip, Rect2())
+			tree_cards = tree_cards and card.encloses(cr2) and hud.shop_item_at("shop_next%d" % chip) == fin \
+				and Hud.tier_of(fin) == Icons.Tier.FINAL and bool(b.shop_items[fin][8])
+			finals.append(fin)
+			uses[Hud.active_name(fin)] = true
+			chip += 1
+	tree_cards = tree_cards and finals.size() >= 3 and uses.size() == finals.size() and not uses.has("")
+	_check("shop", tree_cards,
+		"Swift Boots builds into %d boots upgrades (%s), shown as cards in the details, and on into %d boots finals with their own actives (%s)" % [
+			ups.size(), ", ".join(PackedStringArray(ups.map(func(u): return String(b.shop_items[u][0])))), finals.size(),
+			", ".join(PackedStringArray(finals.map(func(fin): return "%s: %s" % [b.shop_items[fin][0], Hud.active_name(fin)])))])
+	var g_tree: int = gold.call()
+	_click(hud, (hud.rects["shop_into1"] as Rect2).get_center())
+	var walked: bool = hud._shop_pick == ups[1]
+	relay.call()
+	_click(hud, (hud.rects["shop_into0"] as Rect2).get_center())
+	walked = walked and hud._shop_pick == Hud.builds_into(ups[1])[0]
+	relay.call()
+	var up_part: bool = (Hud.details_layout(det, hud._shop_pick)["parts"] as Array).size() >= 2 and hud.shop_item_at("shop_part0") == ups[1]
+	hud.pick_item(swift)
+	relay.call()
+	_click(hud, (hud.rects["shop_next0"] as Rect2).get_center())
+	walked = walked and hud._shop_pick == finals[0]
+	_check("shop", walked and up_part and gold.call() == g_tree,
+		"clicking down the cards walks Swift Boots -> %s -> %s (built from it), a chip picks %s; none buys: gold %d -> %d" % [
+			b.shop_items[ups[1]][0], b.shop_items[Hud.builds_into(ups[1])[0]][0], b.shop_items[finals[0]][0], g_tree, gold.call()])
+	g0 = gold.call()
+	open_on.call(3)
 	var cost3 := int(b.shop_items[3][2])
 	_click(hud, row.call(3).get_center(), MOUSE_BUTTON_RIGHT)
 	var g1: int = gold.call()
 	_check("shop", g1 == g0 - cost3 and count.call(3) == 1,
 		"right click on Swift Boots buys it into the bag: gold %d -> %d (cost %d)" % [g0, g1, cost3])
 	var cost2 := int(b.shop_items[2][2])
+	open_on.call(2)
 	_click(hud, row.call(2).get_center())
 	_click(hud, row.call(2).get_center(), MOUSE_BUTTON_LEFT, true)
 	var g2: int = gold.call()
@@ -306,10 +376,10 @@ func _shop() -> void:
 	for u in b.shop_items.size():
 		if (b.shop_items[u][4] as PackedInt32Array).has(1):
 			into.append(u)
-	hud.rects["shop_into0"] = Rect2(1540, 400, 40, 40)
-	_click(hud, Vector2(1560, 420))
-	_check("shop", into.size() >= 3 and hud._shop_pick == into[0] and gold.call() == g2,
-		"Bastion Plate builds into %s; a click on the first picks %s without buying" % [
+	var listed := Hud.builds_into(1)
+	_click(hud, (hud.rects["shop_into0"] as Rect2).get_center())
+	_check("shop", into.size() >= 3 and listed.size() == into.size() and hud._shop_pick == listed[0] and gold.call() == g2,
+		"Bastion Plate builds into %s; a click on the first card picks %s without buying" % [
 			into.map(func(u): return b.shop_items[u][0]), b.shop_items[hud._shop_pick][0]])
 	# quick-buy: the Greaves' Quick-buy button makes it the goal; right-clicking the
 	# satchel's slot buys its next part, pays the last recipe and forms the Greaves
@@ -341,8 +411,7 @@ func _shop() -> void:
 	var f := SimBridge.fountain(0)
 	var away := f + (Vector2(2400, 2400) - f).normalized() * (SimBridge.shop_radius() + 500.0)
 	b.bridge.test_place(0, away.x, away.y)
-	hud._shop_tab = 0
-	relay.call()
+	open_on.call(0)
 	var reach := int(st.call()["reach"])
 	var held0: int = count.call(0)
 	var g4: int = gold.call()
@@ -1687,10 +1756,16 @@ func _overlay_priority() -> void:
 		"the critic's right-click at %s inside a recap drawn over %s (%s, %d g): hit \"%s\", gold %d -> %d" % [
 			critic, under, b.shop_items[int(under.substr(8))][0] if under != "" else "-",
 			b.bridge.price(int(under.substr(8))) if under != "" else 0, hit, g0, int(b.bridge.hero_state(0)["gold"])])
-	# the scoreboard (Tab) over both shop panels: no row under it buys; with it closed the
-	# same points do (so the points really are on rows)
+	# the scoreboard (Tab) over the shop, its fullest shelf open: no row under it buys;
+	# with it closed the same points do (so the points really are on rows)
+	var fullest := 0
+	for t in Hud.shelf_count():
+		if Hud.tab_items(t).size() > Hud.tab_items(fullest).size():
+			fullest = t
+	hud._shop_tab = fullest
 	b.scoreboard = true
 	await _draw_hud_now(hud, b)
+	rows = hud.rects.keys().filter(func(k): return String(k).begins_with("shop_row"))
 	var board: Rect2 = hud.rects.get("scoreboard", Rect2())
 	var covered: Array = []
 	for k in rows:
@@ -1704,7 +1779,7 @@ func _overlay_priority() -> void:
 		hits[hud.hit_at(c[1])] = true
 		spent += _spend_at(hud, b, c[1])
 	_check("overlay", covered.size() >= 8 and spent == 0 and hits.keys() == ["scoreboard"],
-		"Tab scoreboard over %d shop rows: hits %s, gold spent %d" % [covered.size(), hits.keys(), spent])
+		"Tab scoreboard over %d rows of the %s shelf: hits %s, gold spent %d" % [covered.size(), Hud.shelf_name(fullest), hits.keys(), spent])
 	b.scoreboard = false
 	await _draw_hud_now(hud, b)
 	var c0: Array = covered[0] if not covered.is_empty() else ["", Vector2.ZERO]
@@ -1912,7 +1987,7 @@ func _tooltips() -> void:
 					_tooltip_bounds(Hud.spell_tooltip(n, slot, vp, h), vp, "%s rank %d %d%%" % [n.name, n.rank, cdr], bad)
 				checked += 1
 	var real_fonts := Ui.body() != ThemeDB.fallback_font and (Ui.display() as FontVariation).base_font != ThemeDB.fallback_font
-	_check("tooltips", real_fonts and shop.size() == 41 and checked == 8 * SimBridge.playable_heroes() and bad.is_empty(),
+	_check("tooltips", real_fonts and shop.size() == 50 and checked == 8 * SimBridge.playable_heroes() and bad.is_empty(),
 		"%d items (sale on/off), %d spells (all ranks) at 0%% and 40%% CDR, game fonts %s, %d layout errors %s" % [
 			shop.size(), checked / 2, real_fonts, bad.size(), "; ".join(bad.slice(0, 5))])
 
@@ -2009,23 +2084,35 @@ func _icons() -> void:
 	_check("icons", wrong.is_empty() and pairs == 4 * (Defs.HEROES.size() - glyphs_only.size()),
 		"%d (hero, slot) pairs draw their own quadrant: worst colour distance to its source %.1f of 255%s" % [
 			pairs, worst, "" if wrong.is_empty() else ": " + "; ".join(wrong.slice(0, 6))])
-	# item tiers follow the recipes: components basic, recipe outputs upgraded, actives active
+	# item tiers follow the upgrade tree: basic parts, upgrades (which build on into
+	# something), finals and consumables; and every item has a painted icon of its own
 	var tiers := PackedStringArray()
-	var ups := {}
 	var shop := SimBridge.shop()
+	var built_into := {}
 	for k in shop.size():
-		if int(shop[k][3]) == 1:
-			ups[k] = true
-	var act := SimBridge.active_items()
-	for k in SimBridge.shop().size():
+		for p in (shop[k][4] as PackedInt32Array):
+			built_into[int(p)] = true
+	var icon_hashes := {}
+	var counts := [0, 0, 0, 0]
+	for k in shop.size():
 		var t := Icons.item_tier(k)
-		var want_ok := (t == Icons.Tier.ACTIVE) if act.has(k) else ((t != Icons.Tier.BASIC and t != Icons.Tier.ACTIVE) if ups.has(k) else t == Icons.Tier.BASIC)
-		if not want_ok:
-			tiers.append("%s %s" % [SimBridge.shop()[k][0], Icons.TIER_NAMES[t]])
-	var named := PackedStringArray()
-	for k in SimBridge.shop().size():
-		named.append("%s %s" % [SimBridge.shop()[k][0], Icons.TIER_NAMES[Icons.item_tier(k)]])
-	_check("icons", tiers.is_empty(), "item tiers: %s%s" % [", ".join(named), "" if tiers.is_empty() else "; wrong: " + ", ".join(tiers)])
+		var cat := int(shop[k][3])
+		var want: int = Icons.Tier.CONSUMABLE if cat == 2 else (Icons.Tier.BASIC if cat == 0 \
+			else (Icons.Tier.UPGRADE if built_into.has(k) else Icons.Tier.FINAL))
+		if t != want:
+			tiers.append("%s %s (want %s)" % [shop[k][0], Icons.TIER_NAMES[t], Icons.TIER_NAMES[want]])
+		counts[clampi(t, 0, 3)] += 1
+		var file := Icons.DIR + "items/%s.png" % Icons.slug(String(shop[k][0]))
+		if Icons.item_texture(k) == null or not FileAccess.file_exists(file):
+			tiers.append("%s has no painted icon" % shop[k][0])
+		else:
+			var h := hash(FileAccess.get_file_as_bytes(file))
+			if icon_hashes.has(h):
+				tiers.append("%s shares %s's icon" % [shop[k][0], shop[icon_hashes[h]][0]])
+			icon_hashes[h] = k
+	_check("icons", tiers.is_empty() and icon_hashes.size() == shop.size(),
+		"item tiers: %d basic, %d upgrade, %d final, %d consumable; %d painted icons, all different%s" % [
+			counts[0], counts[1], counts[2], counts[3], icon_hashes.size(), "" if tiers.is_empty() else "; wrong: " + ", ".join(tiers.slice(0, 8))])
 	# the console: four ability buttons with their frames (bevel band 5 px, the ultimate's
 	# corner studs ~11 px), apart, inside the console, clear of the stat grid and the
 	# inventory; the effect row and the skill prompt above the console clear of the gold bag
@@ -2707,12 +2794,15 @@ func _fog() -> void:
 func _items() -> void:
 	var act := SimBridge.active_items()
 	var shop := SimBridge.shop()
-	var act_ok := act.size() == 13
+	var act_ok := act.size() == 22
 	for j in act.size():
 		act_ok = act_ok and int(shop[act[j]][7]) == j
-	# the Lodestar Scroll: the last item, one with a use, never sold
-	var scroll := shop.size() - 1
-	_check("items", act_ok and shop.size() == 41 and SimBridge.ward_item() == 39 and int(shop[39][7]) == -1
+	# the Lodestar Scroll: a consumable with a use, never sold
+	var scroll := -1
+	for k in shop.size():
+		if String(shop[k][0]) == "Lodestar Scroll":
+			scroll = k
+	_check("items", act_ok and shop.size() == 50 and SimBridge.ward_item() == 39 and int(shop[39][7]) == -1 and scroll >= 0
 			and act.has(scroll) and String(shop[scroll][0]) == "Lodestar Scroll" and not SimBridge.sellable(scroll),
 		"%d items with a use among %d, each knowing its cooldown slot: %s; the Watchlight %d; the Lodestar Scroll %d (sellable %s)" % [
 			act.size(), shop.size(), act, SimBridge.ward_item(), scroll, SimBridge.sellable(scroll)])
@@ -2725,7 +2815,7 @@ func _items() -> void:
 	var sat := Hud.satchel_rect(vp)
 	var ok := true
 	var panel := Rect2()
-	for t in 3:
+	for t in Hud.shelf_count():
 		var lay := Hud.shop_rects(vp, t)
 		panel = lay["shop_panel"]
 		for k in Hud.tab_items(t):
@@ -2733,7 +2823,35 @@ func _items() -> void:
 			ok = ok and panel.encloses(r) and r.size.y > 60.0 and not r.intersects(lay["shop_details"])
 		for j in 8:
 			ok = ok and panel.encloses(lay["shop_rec%d" % j])
+		for j in Hud.shelf_count():
+			ok = ok and panel.encloses(lay["shop_tab%d" % j])
 		ok = ok and panel.encloses(lay["shop_details"]) and (lay["shop_details"] as Rect2).encloses(lay["shop_buy"])
+	# every item picked: its recipe chips and builds-into cards inside the details pane,
+	# apart, above the buy button; every item it builds into has a card (or is counted)
+	var crowded := PackedStringArray()
+	for k in shop.size():
+		var lay := Hud.shop_rects(vp, Hud.item_tab(k), k)
+		var d: Rect2 = lay["shop_details"]
+		var buy: Rect2 = lay["shop_buy"]
+		var dl := Hud.details_layout(d, k)
+		var pieces: Array = []
+		for key in lay:
+			var name := String(key)
+			if name.begins_with("shop_part") or name.begins_with("shop_into"):
+				pieces.append(lay[key])
+		for r: Rect2 in pieces:
+			if not d.encloses(r) or r.end.y > buy.position.y - 20.0:
+				crowded.append("%s %s" % [shop[k][0], r])
+		var cards: Array = dl["cards"]
+		for i in cards.size():
+			for j in i:
+				if (cards[i] as Rect2).intersects(cards[j]):
+					crowded.append("%s cards %d/%d" % [shop[k][0], i, j])
+		if cards.size() + int(dl["more"]) != Hud.builds_into(k).size() or cards.size() < mini(Hud.builds_into(k).size(), 5):
+			crowded.append("%s shows %d of %d" % [shop[k][0], cards.size(), Hud.builds_into(k).size()])
+	ok = ok and crowded.is_empty()
+	if not crowded.is_empty():
+		print("  crowded details: ", "; ".join(crowded.slice(0, 6)))
 	var sl := Hud.satchel_rects(vp)
 	for k in sl:
 		ok = ok and sat.encloses(sl[k])
