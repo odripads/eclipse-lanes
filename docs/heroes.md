@@ -453,24 +453,43 @@ aim at `best_clump`, wherever they hit the most heroes, when that is two or more
 more enemy heroes are in sight and their side's strength there tops ours by 1.7× (`fight_lost`:
 health times two-second damage, the Lanchester square law, so numbers count twice), every bot in
 that fight gives ground for 2.5 s. One under half health also uses its escape. Tower dives need
-the tower busy with creeps, the diver above 60% health, a sure kill and, before 35:00
+the tower busy with creeps, the diver above 60% health, a sure kill and, before 30:00
 (`LATE_DEFENCE`), an ally diving too (or a target under 20%).
 
 **Objectives.** The planner (`plan_team`) runs once a second per side, the sides half a second
 apart. It sends defenders to a structure under attack: heroes + 1 for a lane tower, heroes + 2
-on the high ground (inner towers), every bot for the core. From 35:00 (`LATE_DEFENCE`) the towers
+on the high ground (inner towers), every bot for the core. From 30:00 (`LATE_DEFENCE`) the towers
 are let go and only the core pulls the team home (before that the inner towers and the core weigh
-more). From 15:00 (`GROUP_TIME`), with two heroes more alive after a fight (one once the enemy core
-is open), everyone healthy pushes the nearest structure. From 15:00 too, the bots group on the lane
-their side pushes, while the carry farms the lane where an enemy wave has come deepest with no
-enemy hero near (`farm_lane`) until 35:00. After the laning, a bot with no wave of its own in
-its lane goes to meet the enemy creeps on its half (`farm_spot`), so nobody stands waiting.
+more). From 4:00 (`PUSH_FROM`) a won fight turns into a push (`plan_push`): with two heroes more
+up than the enemy (enemies back within 10 s count as up; one more is enough once the enemy core is
+open, and any edge once the enemy is down to two; while laning only a fight won outright, three
+enemy heroes down and two more of ours up), every bot above 45% health pushes the enemy structure
+nearest the group, outer towers first, then the high ground, then the core. A defence against
+creeps alone gives way to the push, a tower under 30% is finished at even numbers, a living hero
+holding the Tide Ember counts as one more, and the bot nearest the target pings it so the player
+sees the call. A bot takes a Lodestar Scroll to a push from anywhere when healthy and the landing
+is clear. From 10:00 (`GROUP_TIME`) the bots group on the lane their side pushes, while the carry
+farms the lane where an enemy wave has come deepest with no enemy hero near (`farm_lane`) until
+25:00 (`CARRY_GROUP`). After the laning, a bot with no wave of its own in its lane goes to meet
+the enemy creeps on its half (`farm_spot`), so nobody stands waiting.
 
-- *River boss.* From about 15:00 (or earlier to contest a visible attempt), `plan_boss` reads
+- *Pings.* The player's ping (Alt + left click, `Game::ping`) calls the free allied bots
+  (`answer_ping`): on or near an enemy hero in sight, converge and fight it (`Task::Rally`; a bot
+  farther than 4200 answers only with a Lodestar Scroll ready); on an enemy structure, push it (an
+  invulnerable one through the structure in front of it); on an allied tower, or near one with
+  enemy creeps about, defend it; anywhere else, gather there. A bot that is hurt (under 45%),
+  channelling, casting or running home takes the call up once free, while it lasts (8 s); a carry
+  still laning answers only calls within 3000; Easy bots skip two calls in five. The planner
+  leaves a bot on a call alone until the call ends (10 s plus the walk, at most 26 s). Bots ping
+  too, at most once per 20 s a side, to show the player the pushes they call.
+
+- *River boss.* From about 15:00, from 10:00 when the team leads by four kills or two towers
+  (`BOT_BOSS_AHEAD`), or earlier to contest a visible attempt, `plan_boss` reads
   Tharvok's real pit, health and respawn through `boss_unit()` and `boss_known()`. Three or more
   healthy bots gather only when `boss_fight_ok`
   says their attacks and ready spells can take him without feeding, and `boss_clear` says enough
-  enemies are dead or too far away to contest. They fight visible enemies over the pit, call off
+  enemies are dead or too far away to contest. After a won fight a structure nearer the group
+  than the pit comes first. They fight visible enemies over the pit, call off
   an attempt when outnumbered, and focus him again for a low-health finish. `plan_pickups` sends
   the carry, then the mid or richest core, for the Tide Ember; supports leave it to them.
 - *Jungle.* Supports pull the small camp into their lane wave and stack large or elder camps just
@@ -602,14 +621,15 @@ within its radius plus 150, trying shorter glides before she gives it up (`quiet
 Self-play measurements and the tuning history are in [balance.md](balance.md): a seeded batch
 (`cargo test --release --lib balance_batch -- --ignored --nocapture`, `ECLIPSE_BALANCE_N`
 matches, every lineup played from both sides) reports per-hero win rates, K/D/A, GPM, XPM,
-damage, level timings and per-match pacing. After the post-merge m1 pass every hero wins
-48.0–51.8% of 2000 fresh-seed matches (48.1–51.5% on the tuning seeds), the median match lasts
-36:05 (p10 27:08, p90 44:05), level 6 comes at 6–8 minutes and the first tower falls at 9:13.
-Dawn wins 51.5% on fresh seeds. Towers have 6000 / 10000 health (outer / inner) and cores 22000.
+damage, level timings and per-match pacing. After round p2 (the second playtest: objective
+bots and shorter matches) every hero wins 41.8–55.7% of 1000 matches with every lineup played
+from both sides, the median match lasts 26:03 (p10 19:34, p90 32:04), level 6 comes at 5:25–8:58
+and the first tower falls at 10:40. Dawn wins 48.2%. Towers have 4500 / 7500 health (outer /
+inner) and cores 18000.
 
 `cargo test --release balance_roster` (400 matches of its own; `ECLIPSE_ROSTER=n` for more) is
 the regression guard: it fails if a hero leaves 35–65%, a side leaves 43–57% or the average match
-leaves 25–45 minutes.
+leaves 20–35 minutes.
 
 The rest of this section was measured on cook before the pacing pass merged (18-minute matches,
 the old towers); docs/balance.md has the merged game's numbers.

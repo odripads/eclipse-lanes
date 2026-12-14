@@ -1,9 +1,11 @@
 # Eclipse balance: self-play measurements and tuning
 
-Goal (owner's 2015-era brief): matches of roughly 30–45 minutes between competent teams,
-laning that matters, comebacks possible, every hero viable. Concretely for this pass: every
-hero's win rate within 45–55% and the median match length at 30–40 sim minutes, changing numbers
-only (no new mechanics). Everything here is bot-vs-bot self-play on the shared Rust sim.
+Goal (owner's 2015-era brief): laning that matters, comebacks possible, every hero viable.
+The first passes aimed at matches of roughly 30–45 minutes (a median of 30–40 sim minutes,
+every hero's win rate within 45–55%, changing numbers only). After the second playtest the
+target is a median of about 22–27 minutes, reached mainly through bots that turn won fights
+into towers (round p2), with no per-hero changes and every hero inside `balance_roster`'s
+35–65%. Everything here is bot-vs-bot self-play on the shared Rust sim.
 
 ## How it is measured
 
@@ -34,8 +36,10 @@ Knobs: `ECLIPSE_BALANCE_N` (matches, rounded up to pairs; default 400), `ECLIPSE
   minute, damage per minute to every enemy (creeps and structures too) and to enemy heroes
   only, last hits, median time to level 6 and level 11, end level and end net worth.
 - Per match: length distribution, kills, kills by 10:00, first blood, first tower, first inner
-  tower (from then on a core can be hit), the net worth gap at 15:00 and comebacks (the side
-  behind on net worth at 15:00 wins).
+  tower (from then on a core can be hit), structures down by 10:00, 15:00 and 20:00, the net
+  worth gap at 15:00 and comebacks (the side behind on net worth at 15:00 wins). Since round p2
+  also what follows a team wipe (all five of a side dead) or a two-hero edge (one side two
+  heroes up on the other): how often a structure of the side behind falls within 60 s.
 - "Hero damage" is read off health lost by enemy heroes each step, shared by the heroes the sim
   credits with hurting them in that step (`dmg_by`); the sim has no per-source damage counter,
   so it is a close estimate, not exact.
@@ -47,6 +51,17 @@ machine is running (the matches got twice as long during tuning). `balance_roste
 `cargo test --release` still plays its own 400 matches as the regression guard.
 
 ## Result
+
+### Playtest 2: objective bots and shorter matches (round p2)
+
+Bots now take a structure after a won fight from 4:00, group from 10:00, let towers go from
+30:00 and take Tharvok from 10:00 when ahead, and the player can ping them (Alt + left click).
+Towers have 4500 / 7500 health and cores 18000, and the creep siege bonus starts at 23:00. On
+1000 matches (seeds 500001–500500, every lineup played from both sides) the median match lasts
+26:03 (p10 19:34, p90 32:04), against 31:37 (p10 23:56, p90 40:49) on cook before the round; each
+hero wins 41.8–55.7% and Dawn 48.2%. A two-hero edge ends in a structure within a minute half the
+time (41% before). See "Round p2" and the "Playtest-2 report"; the rest of this section describes
+the builds before it.
 
 ### Integrated build: fourteen heroes, items and the 2015 bots (round i1)
 
@@ -358,6 +373,57 @@ well as the side's: it was 44.25–48.25% across the rounds. With every lineup p
 sides Dawn wins 47.6% (±3.1), inside the 46–54% target. The most common completed item at the
 end is the Clearwater Charm, at 18.4% of all of them (the guard is 22%).
 
+### Round p2: objective-minded bots and shorter matches (playtest 2)
+
+The second playtest found the matches too long (cook's median was 31:37) and bots that went back
+to farming after a won fight instead of taking a tower. The target became a median of about
+22–27 minutes, reached mainly through objective play, with no per-hero changes. The bot changes
+(`laning.rs`, `pings.rs`, described in docs/heroes.md under *Objectives* and *Pings*):
+
+- `plan_push`: from 4:00 (`PUSH_FROM`) a won fight turns into a push of the enemy structure
+  nearest the group (outer towers, then the high ground, then the core): at a two-hero edge, a
+  one-hero edge once the enemy core is open, or any edge once the enemy is down to two. Enemies
+  back within 10 s count as up, a living Tide Ember holder counts twice, a defence against creeps
+  alone gives way, and a tower under 30% is finished at even numbers. While laning it takes a
+  fight won outright (three enemies down and two more of ours up).
+- Grouping from 10:00 (`GROUP_TIME`); the carry farms its own lane only until 25:00
+  (`CARRY_GROUP`); towers are let go from 30:00 (`LATE_DEFENCE`).
+- Tharvok from 10:00 when ahead (`BOT_BOSS_AHEAD`), but after a won fight a structure nearer
+  than his pit comes first.
+- Lodestar Scrolls to a push when healthy and calm, and to a defence or a ping's call.
+- Pings: the player's Alt + left click calls the free bots; the bots ping the pushes they call.
+
+Pilot runs of 200 matches each (seeds 500001–500100 from both sides) picked the package:
+
+| Step | Median | p10 | p90 | Note |
+| --- | --- | --- | --- | --- |
+| start (commit 81ce99c, 1000 matches) | 32:08 | 24:28 | 41:31 | a structure fell within 60 s of 73% of team wipes and 41.5% of two-hero edges |
+| objective bots and pings | 33:10 | 24:48 | 41:34 | the defenders answer pushes too, so the length held |
+| + group from 12:00, the carry until 25:00, towers let go from 30:00, siege bonus from 30:00, steep respawns from 35:00, respawn clock 1 s per 60 s | 30:59 | 23:34 | 37:05 | wipes → a structure 88% |
+| + towers 5000 / 8500, core 18000, siege bonus from 25:00 | 27:22 | 21:08 | 33:36 | |
+| merge cook f80d55b (goal auto-buy, one shop) | 27:34 | 21:08 | 34:00 | |
+| (core 16000: tried, reverted) | 27:28 | 21:02 | 33:34 | an open core falls quickly anyway |
+| (respawn clock 1 s per 45 s: tried, reverted) | 27:29 | 19:52 | 33:39 | only more stomps: 10% under 20:00 |
+| + group from 10:00 | 27:14 | 20:44 | 33:31 | |
+| + siege bonus from 23:00 | 27:12 | 20:44 | 33:02 | |
+| + towers 4500 / 7500 | 25:33 | 19:27 | 31:38 | |
+| the 1000-match round (seeds 500001–500500) | 26:03 | 19:34 | 32:04 | cook on the same seeds: 31:37, 23:56, 40:49 |
+
+Kept: towers 4500 / 7500 and core 18000; creep siege bonus from 23:00 (+50% a minute, as
+before); steep respawns from 35:00; the respawn clock 1 s per 60 s played; grouping from 10:00,
+the carry until 25:00, towers let go from 30:00, pushes from 4:00 and Tharvok from 10:00 when
+ahead.
+
+The objective bots alone did not shorten matches: both sides got them, and the defenders answer a
+push as readily as the attackers make one. What they changed is what a match is made of: a won
+fight now ends at a tower (see the "Playtest-2 report"), and with that the bots' schedule and the
+structures' health could come down without the late game turning into a stall.
+Shorter matches cost the late scalers most, as round 1 found the other way round: on the same
+1000 matches Sable fell from 46.6% on cook to 41.8%, the low end of a 41.8–55.7% spread (cook:
+45.1–55.7%), and Mordren and Aethra rose to 55.0 and 55.7%. Every hero stays well inside
+`balance_roster`'s 35–65%, which passes; per-hero changes were out of scope for this round
+(recommendation 9).
+
 ## Every number changed
 
 All in `src/sim.rs` unless marked; the kit entries in `src/kit.rs` and the ability lines in
@@ -365,20 +431,28 @@ All in `src/sim.rs` unless marked; the kit entries in `src/kit.rs` and the abili
 
 **Pacing**
 
-| What | Before | After |
-| --- | --- | --- |
-| Experience to the next level | 120 + 95 × level | 180 + 140 × level |
-| Tower health, outer / inner | 3600 / 4600 | 6000 / 10000 |
-| Tower shot | 150 | 170 |
-| Core health | 8000 | 22000 |
-| Lane creep growth | 1 + t / 540 s | 1 + t / 1000 s |
-| Creep siege bonus on structures (`STALL_TIME`) | from 14:00, +100% a minute | from 35:00, +50% a minute |
-| Steep respawn timers (`LATE_RESPAWN`) | from 25:00 | from 40:00 |
-| Hero kill gold | 240 + 20 × victim level | 200 + 14 × victim level |
-| Assist gold | 80 | 65 |
-| Bots play the careful laning phase until (`LANING_END`, `laning.rs`) | 5:00 | 8:00 |
-| Bots group up from (`GROUP_TIME`) | 9:00 | 15:00 |
-| Bots guard their towers until (`LATE_DEFENCE`, `laning.rs`) | 20:00 | 35:00 |
+| What | Before | After | Playtest 2 (round p2) |
+| --- | --- | --- | --- |
+| Experience to the next level | 120 + 95 × level | 180 + 140 × level | |
+| Tower health, outer / inner (`TOWER_HP`) | 3600 / 4600 | 6000 / 10000 | 4500 / 7500 |
+| Tower shot | 150 | 170 | |
+| Core health (`CORE_HP`) | 8000 | 22000 | 18000 |
+| Lane creep growth | 1 + t / 540 s | 1 + t / 1000 s | |
+| Creep siege bonus on structures (`STALL_TIME`) | from 14:00, +100% a minute | from 35:00, +50% a minute | from 23:00, +50% a minute |
+| Steep respawn timers (`LATE_RESPAWN`) | from 25:00 | from 40:00 | from 35:00 |
+| Respawn time's clock term | 1 s per 90 s played | 1 s per 90 s played | 1 s per 60 s played |
+| Hero kill gold | 240 + 20 × victim level | 200 + 14 × victim level | |
+| Assist gold | 80 | 65 | |
+| Bots play the careful laning phase until (`LANING_END`, `laning.rs`) | 5:00 | 8:00 | |
+| Bots group up from (`GROUP_TIME`) | 9:00 | 15:00 | 10:00 |
+| The carry farms its own lane until (`CARRY_GROUP`, `laning.rs`) | — | 35:00 | 25:00 |
+| Bots guard their towers until (`LATE_DEFENCE`, `laning.rs`) | 20:00 | 35:00 | 30:00 |
+| A won fight turns into a push from (`PUSH_FROM`, `laning.rs`) | — | 15:00 | 4:00 |
+| Bots take Tharvok when ahead from (`BOT_BOSS_AHEAD`, `laning.rs`) | — | 15:00 | 10:00 |
+
+A blank Playtest 2 cell is unchanged; a dash is a rule that came later. Before round p2 the
+carry farmed until `LATE_DEFENCE` and the push after a fight began at `GROUP_TIME` (both came
+with the 2015 bots), and Tharvok, from the jungle merge, was taken from 15:00 ahead or not.
 
 **Heroes (rounds 1–7, before the jungle merge; rounds m1 and i1 and docs/heroes.md have the current frames)**
 
@@ -398,7 +472,10 @@ All in `src/sim.rs` unless marked; the kit entries in `src/kit.rs` and the abili
 Tests that encoded the old balance were updated to the new numbers: the kill bounty and tower
 shot assertions in `sim.rs`, the match length windows (`matches_complete_in_target_window` 20–50
 minutes, `balance_roster` and `balance_both_teams_can_win` 25–45 minutes on average) and the
-test match limit (30 → 60 minutes).
+test match limit (30 → 60 minutes). Round p2 moved the windows down: each of
+`matches_complete_in_target_window`'s matches must pass 15 minutes and their mean must fall in
+20–35 minutes, and `balance_roster` and `balance_both_teams_can_win` hold the average to 20–35
+minutes.
 
 ## Pre-merge final report (round 7, fresh seeds)
 
@@ -522,6 +599,95 @@ Comebacks (the side behind on net worth at 15:00 wins): 32.1% of 1000 (321); beh
 
 _1000 matches, seeds 400001–400500 from both sides, after round i1; 273 seconds wall on eight threads._
 
+## Playtest-2 report (round p2)
+
+Before is cook at f80d55b (the shop round: goal auto-buy, one shop), after is round p2; both are
+1000 matches, seeds 500001–500500, every lineup played from both sides. A team wipe is all five
+of a side dead at once, a two-hero edge a moment one side has two more heroes up than the other;
+"a structure within 60 s" counts the ones where a structure of the side behind falls within the
+next minute.
+
+| Per match | Before (cook f80d55b) | After (round p2) |
+| --- | --- | --- |
+| Median length (p10–p90) | 31:37 (23:56–40:49) | 26:03 (19:34–32:04) |
+| Mean, longest | 32:11, 54:58 | 25:53, 39:08 |
+| Under 20 minutes, over 35 | 1%, 35% | 12%, 2% |
+| First tower, first inner tower (medians) | 12:37, 22:03 | 10:40, 18:07 |
+| Structures down by 15:00, by 20:00 (medians) | 1, 4 | 3, 6 |
+| Team wipes: a structure within 60 s | 79.3% of 87 (0.09 a match) | 78.7% of 61 (0.06 a match) |
+| Two-hero edges: a structure within 60 s | 41.0% of 14458 (14.5 a match) | 50.0% of 10065 (10.1 a match) |
+| Hero kills (a minute) | 50 (1.6) | 35 (1.4) |
+| Comebacks: behind at 15:00 and won | 34.9% | 25.2% |
+| Hero win rates | 45.1 (Thorne) – 55.7% (Yselle) | 41.8 (Sable) – 55.7% (Aethra) |
+| Dawn wins | 44.1% | 48.2% |
+
+Team wipes are rare in bot play (61 in 1000 matches), so their rate is good to about ±10 points;
+the two-hero edges are the measure that moved. The scenario test
+`after_a_wipe_the_bots_take_an_objective` (`pings.rs`) wipes Dusk at 11:00 in four seeded
+matches: within 2 s three in four of Dawn's bots up must set out for a structure or Tharvok, and
+in three of the four matches one of those must fall within the minute.
+
+**Pings.** `ping_response_report` (`cargo test --release --lib ping_response_report -- --ignored
+--nocapture`) pings 120 self-played matches at 5:00–18:00 three ways for Dawn and follows Dawn's
+bots for 30 s:
+
+| Ping | pings | read as | bots free to answer | took the call | got there in 30 s |
+| --- | --- | --- | --- | --- | --- |
+| on an enemy structure | 120 | Fight 2, Push 118 | 3.2 per ping | 100.0% | 63.5% |
+| on an allied structure | 120 | Defend 120 | 3.2 per ping | 100.0% | 94.8% |
+| on an enemy hero | 113 | Fight 113 | 3.2 per ping | 100.0% | 83.8% |
+
+"Free to answer" leaves out the player and any bot under 45% health, channelling, casting or
+running home (those take the call up once free while it lasts), and a carry still laning more
+than 3000 away; "got there" is within 900 of the target, following a hero wherever it goes. An
+enemy structure is often across the map, so a third of the bots on such a call are still on the
+way at 30 s. `bots_take_up_pings_in_a_real_match_and_get_there` holds these rates in
+`cargo test`, and the Godot probe checks the marker, the minimap rings and the bots on the call.
+
+| Hero | Picks | Win % (±95%) | Mid win % | K / D / A | GPM | XPM | Dmg / min | Hero dmg / min | CS | Lvl 6 | Lvl 11 (reached) | End lvl | End worth |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Veyra | 684 | 47.7 (±3.7) | 46.2 | 4.5 / 2.1 / 7.6 | 463 | 661 | 7003 | 1302 | 197 | 6:42 | 13:34 (99%) | 14.8 | 10267 |
+| Mordren | 762 | 55.0 (±3.5) | 55.6 | 3.9 / 4.0 / 8.3 | 317 | 612 | 2672 | 599 | 64 | 8:58 | 16:29 (97%) | 14.1 | 7222 |
+| Aethra | 720 | 55.7 (±3.6) | 57.2 | 3.6 / 4.4 / 9.4 | 317 | 623 | 4465 | 1278 | 69 | 6:35 | 15:21 (99%) | 14.3 | 6445 |
+| Grothak | 714 | 46.5 (±3.7) | 45.6 | 2.0 / 5.6 / 9.3 | 273 | 597 | 1909 | 542 | 41 | 8:50 | 16:58 (96%) | 13.8 | 5642 |
+| Sable | 710 | 41.8 (±3.6) | 39.5 | 6.7 / 3.9 / 5.7 | 407 | 625 | 3166 | 707 | 121 | 6:33 | 14:30 (98%) | 14.3 | 8866 |
+| Pyra | 698 | 49.7 (±3.7) | 46.8 | 5.1 / 2.6 / 7.8 | 431 | 646 | 7145 | 1684 | 174 | 5:25 | 12:47 (100%) | 14.8 | 10029 |
+| Thorne | 710 | 47.0 (±3.7) | 47.0 | 2.4 / 3.7 / 8.8 | 267 | 622 | 1521 | 465 | 36 | 6:58 | 15:21 (97%) | 14.2 | 5274 |
+| Grimjaw | 704 | 52.4 (±3.7) | 47.1 | 4.1 / 2.4 / 5.8 | 457 | 646 | 5163 | 707 | 186 | 6:25 | 14:11 (99%) | 14.6 | 10422 |
+| Morwen | 730 | 52.3 (±3.6) | 52.8 | 3.1 / 4.6 / 9.4 | 303 | 627 | 3163 | 961 | 58 | 6:37 | 14:59 (98%) | 14.3 | 6344 |
+| Brannoc | 720 | 49.9 (±3.7) | 52.7 | 3.3 / 2.0 / 9.4 | 360 | 638 | 4318 | 1127 | 111 | 6:31 | 14:19 (99%) | 14.6 | 8387 |
+| Kessa | 674 | 48.2 (±3.8) | 43.6 | 3.3 / 5.0 / 9.2 | 319 | 601 | 3398 | 822 | 70 | 8:40 | 16:35 (97%) | 14.0 | 7033 |
+| Haldor | 706 | 52.8 (±3.7) | 58.5 | 4.6 / 3.4 / 4.1 | 451 | 640 | 5120 | 562 | 170 | 7:18 | 15:01 (98%) | 14.3 | 9668 |
+| Yselle | 740 | 50.8 (±3.6) | 56.0 | 2.1 / 3.7 / 11.6 | 312 | 628 | 3282 | 836 | 81 | 6:55 | 14:54 (98%) | 14.4 | 6994 |
+| Wenna | 728 | 49.5 (±3.6) | 53.0 | 1.7 / 3.1 / 8.7 | 270 | 621 | 2221 | 522 | 44 | 6:56 | 15:26 (98%) | 14.2 | 5693 |
+
+1000 matches, 1000 decided (0 undecided at the cap); Dawn wins 48.2%.
+
+| Match length | min | p10 | p25 | median | mean | p75 | p90 | max |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| sim time | 13:51 | 19:34 | 22:26 | 26:03 | 25:53 | 29:05 | 32:04 | 39:08 |
+
+| Minutes | < 20 | 20–25 | 25–30 | 30–35 | 35–40 | 40–45 | 45–50 | ≥ 50 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| matches | 115 (12%) | 305 (30%) | 374 (37%) | 183 (18%) | 23 (2%) | 0 (0%) | 0 (0%) | 0 (0%) |
+
+| Per match | median | mean | p10 | p90 |
+| --- | --- | --- | --- | --- |
+| Hero kills | 35.0 | 35.9 | 23.0 | 49.0 |
+| Kills per minute | 1.4 | 1.4 | 1.0 | 1.7 |
+| Kills by 10:00 | 5.0 | 5.6 | 3.0 | 9.0 |
+| First blood | 3:41 | 4:15 | 1:08 | 8:13 |
+| First tower | 10:40 | 10:03 | 5:36 | 13:40 |
+| First inner tower (a core opens) | 18:07 | 18:31 | 13:47 | 23:40 |
+| Net worth gap at 15:00 | 3597.0 | 4203.2 | 693.6 | 8721.0 |
+| Structures down by 10:00 | 0.0 | 0.5 | 0.0 | 1.0 |
+| Structures down by 15:00 | 3.0 | 2.6 | 1.0 | 4.0 |
+| Structures down by 20:00 | 6.0 | 5.6 | 3.0 | 8.0 |
+
+Comebacks (the side behind on net worth at 15:00 wins): 25.2% of 997 (251); behind by 2000+: 20.2% of 698; by 5000+: 10.9% of 329.
+
+_1000 matches, seeds 500001–500500 from both sides, after round p2; 1189 seconds wall on five threads._
+
 ## What numbers could not fix: recommendations
 
 These need a mechanic or bot-logic change, so they are left for the owners of those areas.
@@ -547,18 +713,28 @@ These need a mechanic or bot-logic change, so they are left for the owners of th
 4. **The late game has no ceiling to grow into.** Heroes reach the level cap (15) around 25
    minutes and fill six item slots (≈10k net worth for the carries) around 30, so the last 10–15
    minutes of a 30–45 minute match are flat for hero power; the creep siege bonus from 35:00 is
-   what closes long games. More levels or a late item tier would give that stretch a goal.
+   what closes long games. More levels or a late item tier would give that stretch a goal. Since
+   round p2 the median match ends at 26:03, the heroes at level 13.8–14.8 on average, so the flat
+   stretch is mostly gone; the siege bonus now starts at 23:00 and closes the longest.
 5. **Structures are plain health.** Towers have no armour (only "spells deal half"), so their
-   toughness had to come from health (6000 / 10000, core 22000). Tower armour, or a protected
-   tier between the inner towers and the core, would make sieges read as sieges rather than long
-   health bars.
+   toughness had to come from health (6000 / 10000, core 22000; 4500 / 7500 and 18000 since
+   round p2). Tower armour, or a protected tier between the inner towers and the core, would
+   make sieges read as sieges rather than long health bars.
 6. **Dawn retains a small edge.** It wins 50.8% on the m1 tuning seeds and 51.5% on fresh seeds
    with the same lineups played from both sides, so the remainder is the map or the sim, not the
    heroes. The sim already randomises which side acts first each tick; the lanes' lengths and the
    shrine spots are the next suspects if later merges widen it. After the integration Dusk has
-   the edge instead: Dawn wins 47.6% of the mirrored fresh matches (±3.1).
+   the edge instead: Dawn wins 47.6% of the mirrored fresh matches (±3.1), 44.1% on cook before
+   round p2 and 48.2% after it (seeds 500001–500500).
 7. **The smoke cap is 60:00** (`godot/scripts/harness.gd`, `3600.0`), raised from 45:00 because
-   the longer tail can otherwise push its seeded match over the limit.
+   the longer tail can otherwise push its seeded match over the limit. After round p2 the longest
+   of 1000 matches lasted 39:08, so it is generous now.
 8. **Probes sample a seeded bot match.** Any balance or bot change moves those samples. This pass
    surfaced a gap in the aim probe (it aimed at creeps hidden in the fog, which no spell may
    target); it now skips them, see commit "Probe: skip fogged creeps".
+9. **Shorter matches lean against the late scalers and the comebacks.** Round p2 changed no hero,
+   yet on the same 1000 matches Sable went from 46.6 to 41.8% and the side behind at 15:00 won
+   25.2% instead of 34.9%: a 15-minute lead has less time to be undone, and the melee frames that
+   grow with levels and items get less of it. A per-hero pass for Sable and the catch-up bounty of
+   recommendation 3 are the levers; making the bots more willing to defend would buy comebacks
+   back only by lengthening matches again.
