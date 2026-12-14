@@ -904,7 +904,12 @@ impl SimBridge {
     #[func]
     fn ping(&mut self, x: f32, y: f32) -> i64 {
         let p = Self::pt(x, y);
-        self.game_mut().ping(p).map_or(-1, |k| k.index() as i64)
+        let first = self.game().effects.len();
+        let kind = self.game_mut().ping(p).map_or(-1, |k| k.index() as i64);
+        // like `cast`, collect the ping's cue at once, so its sound and minimap rings
+        // come on the click's frame
+        self.harvest(Some(first));
+        kind
     }
     /// The pings the player's team sees now (its own and its bots'), 5 floats each:
     /// x, y, kind (as `ping`), age in seconds, the pinging hero's unit index.
