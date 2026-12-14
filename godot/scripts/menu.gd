@@ -27,7 +27,7 @@ const PITCH: Array[String] = ["Kite foes from a distance", "Lead the charge",
 	"Drain, silence and haunt", "Shell them from across the map", "Drop from the sky onto a lone foe",
 	"Whet the glaive and carry the late game", "Wall off the field and cage the fight",
 	"Shield, lift and save your allies"]
-const TITLE_KEYS := ["play", "quality", "sound", "screen", "quit"]
+const TITLE_KEYS := ["play", "quality", "sound", "screen", "record", "quit"]
 ## Seconds a new splash takes to fade in over the last one.
 const FADE := 0.35
 ## Splash crop when the window isn't 16:9: keep the hero (right of centre) and faces.
@@ -270,6 +270,9 @@ func _title_press(k: String) -> void:
 			var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
 			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
 			_click_sound()
+		"record":
+			Recorder.toggle()
+			_click_sound()
 		"quit":
 			get_tree().quit()
 
@@ -411,7 +414,7 @@ func _draw_title(vp: Vector2) -> void:
 		if hot:
 			var c := Vector2(r.position.x - 22, r.get_center().y)
 			root.draw_colored_polygon(PackedVector2Array([c + Vector2(0, -8), c + Vector2(8, 0), c + Vector2(0, 8), c + Vector2(-8, 0)]), Defs.GOLD)
-	Art.say(root, said, "Enter  play     •     Up / Down  choose     •     1 – 0  pick a hero     •     Esc  quit",
+	Art.say(root, said, "Enter  play     •     Up / Down  choose     •     1 – 0  pick a hero     •     F9  record     •     Esc  quit",
 		Vector2(x, vp.y - 44), 18, Defs.SOFT, null, 2)
 
 func _title_label(k: String) -> Array:
@@ -422,6 +425,10 @@ func _title_label(k: String) -> Array:
 			return ["Sound", "Off" if audio and audio.muted else "On"]
 		"screen":
 			return ["Display", "Fullscreen" if DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN else "Windowed"]
+		"record":
+			if Recorder.blocked():
+				return ["Record Screen", "Blocked (permission)"]
+			return ["Record Screen", "● Recording  (F9 stops)" if Recorder.active() else "Off"]
 		"quit":
 			return ["Quit", ""]
 	return ["Play", ""]

@@ -22,6 +22,33 @@ var args := {}
 ## Seconds the loading screen stays up at least, once loaded (a key or click skips it).
 const LOADING_HOLD := 2.5
 
+var _rec_label: Label
+
+## A small red REC tag in the top-left corner while a recording runs (Recorder).
+func _rec_tag() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 100
+	add_child(layer)
+	_rec_label = Label.new()
+	_rec_label.position = Vector2(12, 8)
+	_rec_label.add_theme_font_size_override("font_size", 18)
+	_rec_label.add_theme_color_override("font_color", Color(1.0, 0.25, 0.2))
+	_rec_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	_rec_label.add_theme_constant_override("outline_size", 6)
+	_rec_label.visible = false
+	layer.add_child(_rec_label)
+
+func _process(_dt: float) -> void:
+	if _rec_label == null:
+		return
+	_rec_label.visible = Recorder.active()
+	if Recorder.active():
+		if Recorder.blocked():
+			_rec_label.text = "REC blocked: allow Screen Recording for the app that launched Eclipse"
+		else:
+			var t := int(Recorder.elapsed())
+			_rec_label.text = "● REC %d:%02d" % [t / 60, t % 60]
+
 func _ready() -> void:
 	# Build after the first frame: a shader created while the engine is still starting
 	# the main scene is never freed, and the headless run ended with "1 RID allocations
@@ -54,6 +81,8 @@ func _ready() -> void:
 		add_child(h)
 		h.run(self, args)
 		return
+	if Recorder.available():
+		_rec_tag()
 	menu = Menu.new()
 	add_child(menu)
 	menu.difficulty = _difficulty_arg()
@@ -161,6 +190,7 @@ func _on_leave(restart: bool, hero: int, practice: bool) -> void:
 ## after this, and headless a render instance updated as its node goes then read them
 ## freed ("material is null" at quit). Script teardown frees them, renderer still up.
 func _exit_tree() -> void:
+	Recorder.stop()
 	Models._scenes.clear()
 	Fx._spark_mats.clear()
 	Fx._tex_cache.clear()
@@ -181,6 +211,11 @@ func _unhandled_input(e: InputEvent) -> void:
 		match (e as InputEventKey).physical_keycode:
 			KEY_M:
 				audio.toggle_mute()
+			KEY_F9:
+				if Recorder.available():
+					Recorder.toggle()
+					if battle:
+						battle.hud.toast("Recording to %s" % Recorder.folder() if Recorder.active() else "Recording saved")
 			KEY_G:
 				world.set_quality("high" if world.quality == "balanced" else "balanced")
 				if battle:
