@@ -317,6 +317,49 @@ impl Grid {
         best.map_or_else(|| self.nearest_open(from), |b| b.1)
     }
 
+    /// Where a walk from `from` ordered to `p` ends: `p` itself when units can stand
+    /// there. A point in a grove, on a cliff face or past the map's rim ends on the
+    /// walker's side of it: at the last open ground on the straight line from `from`
+    /// before `p`, so a click on a cliff stops at its foot (or its lip) and a click
+    /// into the trees at their near edge, never round on their far side. Only when
+    /// open ground lies well nearer `p` and is a short walk away (past the end of a
+    /// thin line of trees, say) does the walk end there instead.
+    pub fn reachable_goal(&self, from: Vec2, p: Vec2) -> Vec2 {
+        let p = p.clamp(Vec2::ZERO, Vec2::splat(SIZE - 0.01));
+        if self.walkable(p) {
+            return p;
+        }
+        let from = self.nearest_open(from);
+        let back = from - p;
+        let steps = (back.length() / 8.).ceil().max(1.) as usize;
+        let mut near = from;
+        for k in 1..=steps {
+            let q = p + back * (k as f32 / steps as f32);
+            if self.walkable(q) {
+                near = q;
+                break;
+            }
+        }
+        let closest = self.nearest_open(p);
+        if closest.distance(p) + 1.5 * CELL < near.distance(p)
+            && self.path_length(from, closest) <= 1.3 * from.distance(closest) + 3. * CELL
+        {
+            return closest;
+        }
+        near
+    }
+
+    /// Length of the walk `path` gives from `a` to `b`.
+    pub fn path_length(&self, a: Vec2, b: Vec2) -> f32 {
+        let mut at = a;
+        let mut len = 0.;
+        for p in self.path(a, b) {
+            len += at.distance(p);
+            at = p;
+        }
+        len + at.distance(self.nearest_open(b))
+    }
+
     /// The straight segment `a`-`b` crosses only open cells.
     pub fn line_clear(&self, a: Vec2, b: Vec2) -> bool {
         self.cells_on(a, b, |k| self.open[k])
@@ -405,12 +448,21 @@ impl Grid {
     /// A walkable route from `a` to `b` (snapped to open ground): the corners to
     /// walk through, ending at the snapped `b`. Empty when `a` sees `b` directly.
     pub fn path(&self, a: Vec2, b: Vec2) -> Vec<Vec2> {
+        self.path_within(a, b, 0.)
+    }
+
+    /// A walkable route from `a` to within `reach` of `b` (snapped to open ground): the
+    /// corners to walk through, ending on open ground within `reach` of `b` (at the
+    /// snapped `b` itself for a reach of 0), by the shortest way there. So a ranged
+    /// attacker steps up to the near side of a cliff rather than walking round to the
+    /// ramp. Empty when `a` sees `b` directly or is already within reach.
+    pub fn path_within(&self, a: Vec2, b: Vec2, reach: f32) -> Vec<Vec2> {
         let b = self.nearest_open(b);
         let start = self.nearest_open(a);
-        if self.line_clear(a, b) {
+        if self.line_clear(a, b) || (reach > 0. && a.distance(b) <= reach) {
             return vec![];
         }
-        let cells = self.astar(self.index(start), self.index(b));
+        let cells = self.astar(self.index(start), b, reach);
         // string-pull: from each anchor walk to the farthest cell still in sight
         let mut pts: Vec<Vec2> = cells.iter().map(|&k| center(k % N, k / N)).collect();
         if let Some(last) = pts.last_mut() {
@@ -437,18 +489,30 @@ impl Grid {
         out
     }
 
-    /// Cells from `s` to `t` (excluding `s`); towards the closest reached cell if
-    /// the search runs out of budget.
-    fn astar(&self, s: usize, t: usize) -> Vec<usize> {
+    /// Cells from `s` to the cell of `goal`, or to the nearest open cell whose centre
+    /// lies within `reach` of `goal` (excluding `s`); towards the closest reached cell
+    /// if the search runs out of budget.
+    fn astar(&self, s: usize, goal: Vec2, reach: f32) -> Vec<usize> {
         thread_local! {
             static SCRATCH: RefCell<(Vec<f32>, Vec<u32>, Vec<u32>, u32)> =
                 RefCell::new((vec![0.; N * N], vec![0; N * N], vec![0; N * N], 0));
         }
+        let t = self.index(goal);
+        // the octile distance (in cells) less the most a disc of radius `reach` can
+        // shorten it (octile is at most 1.083 times euclidean), and a cell's slack:
+        // never more than the true cost, so the search still finds the shortest way
+        let slack = if reach > 0. {
+            reach / CELL * 1.083 + 1.
+        } else {
+            0.
+        };
         let h = |k: usize| {
             let dx = ((k % N) as f32 - (t % N) as f32).abs();
             let dy = ((k / N) as f32 - (t / N) as f32).abs();
-            dx.max(dy) + (std::f32::consts::SQRT_2 - 1.) * dx.min(dy)
+            (dx.max(dy) + (std::f32::consts::SQRT_2 - 1.) * dx.min(dy) - slack).max(0.)
         };
+        let arrived =
+            |k: usize| k == t || (reach > 0. && center(k % N, k / N).distance(goal) <= reach);
         SCRATCH.with(|cell| {
             let (g, parent, seen, gen) = &mut *cell.borrow_mut();
             *gen = gen.wrapping_add(2);
@@ -476,7 +540,8 @@ impl Grid {
                 if hk < best.0 {
                     best = (hk, k);
                 }
-                if k == t {
+                if arrived(k) {
+                    best = (0., k);
                     break;
                 }
                 expanded += 1;
@@ -494,7 +559,7 @@ impl Grid {
                     heap.push(Reverse((key(ng + h(n)), n as u32)));
                 }
             }
-            let end = if seen[t] == closed { t } else { best.1 };
+            let end = best.1;
             let mut cells = vec![];
             let mut k = end;
             while k != s {
@@ -868,5 +933,282 @@ mod tests {
                 assert_eq!(p, q);
             }
         }
+    }
+
+    /// Length of the walk `path` gives from `a` to `b`.
+    fn walk(g: &Grid, a: Vec2, b: Vec2) -> f32 {
+        g.path_length(a, b)
+    }
+
+    /// The river and the jungle ledges join the mid lane and the top lane: walking
+    /// from the river beside the mid bridge (or the Gloamwell's pool, or the mid lane)
+    /// to the top lane, on either side, is close to the straight line.
+    #[test]
+    fn river_and_ledges_join_mid_and_the_top_lane() {
+        let g = grid();
+        let routes = [
+            (
+                "river by mid to the top bridge",
+                vec2(2234., 2260.),
+                vec2(510., 510.),
+            ),
+            (
+                "river by mid to the top lane",
+                vec2(2234., 2260.),
+                vec2(450., 1990.),
+            ),
+            (
+                "pool to the top lane",
+                vec2(1760., 1760.),
+                vec2(450., 1990.),
+            ),
+            (
+                "mid bridge to the top lane",
+                vec2(2400., 2400.),
+                vec2(450., 1990.),
+            ),
+            (
+                "mid lane to the top lane",
+                vec2(1700., 3100.),
+                vec2(450., 1990.),
+            ),
+            (
+                "river by top to the top lane",
+                vec2(1300., 1250.),
+                vec2(450., 1700.),
+            ),
+            (
+                "top lane to the pool",
+                vec2(450., 1700.),
+                vec2(1760., 1760.),
+            ),
+            (
+                "medium camp to the bottom lane",
+                vec2(2600., 3150.),
+                vec2(2810., 4300.),
+            ),
+            (
+                "river by bottom to the bottom lane",
+                vec2(3300., 3200.),
+                vec2(2900., 4300.),
+            ),
+        ];
+        for (name, a, b) in routes {
+            for (a, b) in [(a, b), (vec2(a.y, a.x), vec2(b.y, b.x))] {
+                let a = g.nearest_open(a);
+                assert!(g.walkable(b), "{name}: {b:?} closed");
+                let ratio = walk(g, a, b) / a.distance(b);
+                assert!(
+                    ratio < 1.3,
+                    "{name}: {a:?} to {b:?} walks {ratio:.2}x the straight line"
+                );
+            }
+        }
+    }
+
+    /// Few walks between nearby open points go far out of their way (the map's open
+    /// ground hangs together; before the river banks were opened, the islands removed
+    /// and the ledges given three ramps each, 11% of these walks were over twice the
+    /// straight line and 6% over three times).
+    #[test]
+    fn few_walks_go_far_out_of_their_way() {
+        let g = grid();
+        let mut seed = 12345u64;
+        let mut rnd = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((seed >> 33) as f32) / (1u64 << 31) as f32
+        };
+        let mut ratios = vec![];
+        while ratios.len() < 4000 {
+            let a = vec2(rnd() * SIZE, rnd() * SIZE);
+            let b = a + Vec2::from_angle(rnd() * std::f32::consts::TAU) * (200. + rnd() * 500.);
+            if g.walkable(a) && g.walkable(b) {
+                ratios.push(walk(g, a, b) / a.distance(b));
+            }
+        }
+        ratios.sort_by(|a, b| a.total_cmp(b));
+        let over = |t: f32| ratios.iter().filter(|&&r| r > t).count() as f32 / ratios.len() as f32;
+        let p90 = ratios[ratios.len() * 9 / 10];
+        assert!(p90 < 1.8, "p90 detour {p90:.2}");
+        assert!(over(2.) < 0.08, "{:.1}% over 2x", 100. * over(2.));
+        assert!(over(3.) < 0.03, "{:.1}% over 3x", 100. * over(3.));
+    }
+
+    /// Every jungle footpath (both sides) is open from end to end and walks about as
+    /// long as it is drawn, and every ledge ramp's foot is on a lane or a footpath: no
+    /// path leads into the trees or up against a cliff.
+    #[test]
+    fn jungle_footpaths_lead_somewhere() {
+        let g = grid();
+        let mirror = |p: Vec2| vec2(p.y, p.x);
+        let mut feet = vec![];
+        for path in layout::camp_paths() {
+            for side in [false, true] {
+                let at = |p: Vec2| if side { mirror(p) } else { p };
+                let mut drawn = 0.;
+                for w in path.windows(2) {
+                    drawn += w[0].distance(w[1]);
+                    for k in 0..=40 {
+                        let p = at(w[0].lerp(w[1], k as f32 / 40.));
+                        assert!(g.walkable(p), "footpath {path:?} closed at {p:?}");
+                    }
+                }
+                let (a, b) = (at(path[0]), at(*path.last().unwrap()));
+                let len = walk(g, a, b);
+                assert!(
+                    len < drawn * 1.15 + 32.,
+                    "footpath {path:?}: {len:.0} to walk, {drawn:.0} drawn"
+                );
+                feet.push(a);
+                feet.push(b);
+            }
+        }
+        for r in &layout::tiers::ramps()[6..] {
+            let foot = r.c + r.dir * r.half_len;
+            let on_lane = layout::lane_dist(foot) < 140.;
+            let on_path = feet.iter().any(|f| f.distance(foot) < 40.);
+            assert!(on_lane || on_path, "ramp {r:?} leads nowhere");
+        }
+    }
+
+    /// Where a click on a cliff face or into a grove sends a walker: open ground on
+    /// its own side, a short walk away (never round to the cliff's top or the grove's
+    /// far side, as the open ground nearest the click once did).
+    #[test]
+    fn clicks_on_cliffs_and_groves_stop_on_this_side() {
+        use layout::tiers::{high_sd, ramps};
+        let g = grid();
+        let mut n = 0;
+        for k in 0..N * N {
+            let p = center(k % N, k / N);
+            if !layout::tiers::cliff_exact(p)
+                || high_sd(p).abs() > 16.
+                || ramps().iter().any(|r| r.c.distance(p) < 250.)
+            {
+                continue;
+            }
+            let e = vec2(4., 0.);
+            let up = -vec2(
+                high_sd(p + e) - high_sd(p - e),
+                high_sd(p + e.perp()) - high_sd(p - e.perp()),
+            )
+            .normalize_or_zero();
+            for d in [90., 150., 250.] {
+                let from = p - up * d;
+                if !g.walkable(from) || layout::tier_at(from) != layout::MID {
+                    continue;
+                }
+                n += 1;
+                let goal = g.reachable_goal(from, p);
+                assert!(g.walkable(goal));
+                assert_eq!(
+                    layout::tier_at(goal),
+                    layout::MID,
+                    "{from:?} clicks the cliff at {p:?}: sent up to {goal:?}"
+                );
+                let ratio = walk(g, from, goal) / from.distance(p);
+                assert!(
+                    ratio < 2.2,
+                    "{from:?} clicks the cliff at {p:?}: {ratio:.2}x the straight line"
+                );
+            }
+        }
+        assert!(n > 50, "only {n} cliff clicks tried");
+        let mut seed = 777u64;
+        let mut rnd = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((seed >> 33) as f32) / (1u64 << 31) as f32
+        };
+        let mut ratios = vec![];
+        while ratios.len() < 2000 {
+            let c = vec2(rnd() * SIZE, rnd() * SIZE);
+            if g.walkable(c) || !g.tree(c) {
+                continue;
+            }
+            let a = c + Vec2::from_angle(rnd() * std::f32::consts::TAU) * (150. + rnd() * 250.);
+            if !g.walkable(a) {
+                continue;
+            }
+            let goal = g.reachable_goal(a, c);
+            assert!(g.walkable(goal));
+            assert!(
+                goal.distance(c) <= a.distance(c),
+                "{a:?} clicks the trees at {c:?}: sent to {goal:?}"
+            );
+            ratios.push(walk(g, a, goal) / a.distance(c));
+        }
+        ratios.sort_by(|a, b| a.total_cmp(b));
+        let p90 = ratios[ratios.len() * 9 / 10];
+        assert!(
+            p90 < 1.7,
+            "grove clicks: p90 walk {p90:.2}x the straight line"
+        );
+    }
+
+    /// A walk to within reach of a point ends at the nearest such open ground: below a
+    /// cliff, short of the high ground, not round by a ramp. Tried below every cliff
+    /// with open ground running straight up to its foot.
+    #[test]
+    fn walks_into_reach_stop_short_of_a_cliff() {
+        use layout::tiers::{high_sd, ramps};
+        let g = grid();
+        let mut n = 0;
+        for k in 0..N * N {
+            let p = center(k % N, k / N);
+            if !layout::tiers::cliff_exact(p)
+                || high_sd(p).abs() > 16.
+                || ramps().iter().any(|r| r.c.distance(p) < 250.)
+            {
+                continue;
+            }
+            let e = vec2(4., 0.);
+            let up = -vec2(
+                high_sd(p + e) - high_sd(p - e),
+                high_sd(p + e.perp()) - high_sd(p - e.perp()),
+            )
+            .normalize_or_zero();
+            let goal = p + up * 120.;
+            if !g.walkable(goal) || layout::tier_at(goal) != layout::HIGH {
+                continue;
+            }
+            for d in [150., 250.] {
+                let from = p - up * d;
+                if !g.walkable(from)
+                    || layout::tier_at(from) != layout::MID
+                    || !g.line_clear(from, p - up * 50.)
+                {
+                    continue;
+                }
+                n += 1;
+                // the last open ground on the straight way up; in reach from there
+                let foot = (0..200)
+                    .map(|s| from + up * (4. * s as f32))
+                    .take_while(|&q| g.walkable(q))
+                    .last()
+                    .unwrap();
+                let reach = foot.distance(goal) + CELL;
+                let path = g.path_within(from, goal, reach);
+                let end = path.last().copied().unwrap_or(from);
+                let (gap, tier) = (end.distance(goal), layout::tier_at(end));
+                assert!(gap <= reach, "{from:?} ends {gap:.0} from {goal:?}");
+                assert_eq!(tier, layout::MID, "{from:?} climbs to get near {goal:?}");
+                let mut at = from;
+                let mut len = 0.;
+                for q in &path {
+                    len += at.distance(*q);
+                    at = *q;
+                }
+                let straight = from.distance(foot);
+                assert!(
+                    len < 1.3 * straight + 48.,
+                    "{from:?} walks {len:.0} to get near {goal:?} ({straight:.0} straight)"
+                );
+            }
+        }
+        assert!(n >= 4, "only {n} cliffs tried");
     }
 }

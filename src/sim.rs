@@ -1315,6 +1315,8 @@ pub const CC_DEATH_WINDOW: f32 = 3.;
 #[derive(Clone, Debug, Default)]
 pub struct Plan {
     pub goal: Vec2,
+    /// How near the goal the walk ends (an attacker's reach; 0 for a walk to it).
+    pub reach: f32,
     pub target: Vec2,
     pub at: f32,
     pub corners: Vec<Vec2>,
@@ -2890,8 +2892,9 @@ impl Game {
                     .distance(p)
                     .total_cmp(&self.units[b].pos.distance(p))
             });
-        // a ground order into the trees walks to the nearest open ground
-        let ground = self.ground(p);
+        // a ground order into the trees (or onto a cliff) walks to the open ground
+        // on this side of them
+        let ground = self.ground(self.units[0].pos, p);
         // a click on an item lying on the ground (that we see) picks it up
         let drop = self.drop_at(self.units[0].team, p).map(|d| d.id);
         let o = match (hit, drop) {
@@ -2904,11 +2907,22 @@ impl Game {
         self.inner.ex[0].target = None;
     }
 
-    /// Where a ground order at `p` ends: the nearest open ground (`nav`), out of
-    /// any standing tower or core.
-    fn ground(&self, p: Vec2) -> Vec2 {
+    /// Where a ground order at `p` for a unit standing at `from` ends: `p` on open
+    /// ground, else the open ground on the unit's side of the trees or cliff `p` is in
+    /// (`nav::Grid::reachable_goal`), out of any standing tower or core.
+    fn ground(&self, from: Vec2, p: Vec2) -> Vec2 {
+        self.clear_of_structures(nav::grid().reachable_goal(from, p))
+    }
+
+    /// Where a unit set down at `p` (a teleport's landing) stands: the nearest open
+    /// ground, out of any standing tower or core.
+    pub(crate) fn landing(&self, p: Vec2) -> Vec2 {
+        self.clear_of_structures(nav::grid().nearest_open(p))
+    }
+
+    /// Open ground `q` moved out of any standing tower or core's body.
+    fn clear_of_structures(&self, mut q: Vec2) -> Vec2 {
         let grid = nav::grid();
-        let mut q = grid.nearest_open(p);
         for s in STRUCT0..FIRST_MINION {
             let c = self.units[s].pos;
             let r = body(self.units[s].kind).0 + body(Kind::Hero(0)).0 + 4.;
@@ -5367,13 +5381,18 @@ impl Game {
     }
 
     fn move_to(&mut self, i: usize, p: Vec2, dt: f32) {
+        self.walk(i, p, 0., dt);
+    }
+
+    /// Unit `i` walks on its way to within `reach` of `p` (to `p` itself for 0).
+    fn walk(&mut self, i: usize, p: Vec2, reach: f32, dt: f32) {
         let e = &self.inner.ex[i];
         if e.stun > 0. || e.root > 0. || e.channel > 0. {
             return;
         }
         let s = self.speed(i) * dt;
         let pos = self.units[i].pos;
-        let p = self.waypoint(i, p);
+        let p = self.waypoint(i, p, reach);
         let d = p - pos;
         let len = d.length();
         if len < 1e-3 {
@@ -5449,27 +5468,34 @@ impl Game {
         }
     }
 
-    /// The point unit `i` should head for on its way to `p`: `p` itself (or the
-    /// nearest open ground to it) when the way is clear, else the next corner of a
-    /// path round the trees and cliffs. Plans are kept while the goal stays put
-    /// (it may drift a little: a chased unit) and remade at least once a second,
-    /// so a straight walk costs one line test a second and a path search only
-    /// happens when the trees are actually in the way.
-    fn waypoint(&mut self, i: usize, p: Vec2) -> Vec2 {
+    /// The point unit `i` should head for on its way to (within `reach` of) `p`: `p`
+    /// itself (or the open ground on this side of whatever it stands in) when the way
+    /// is clear, else the next corner of a path round the trees and cliffs. Plans are
+    /// kept while the goal stays put (it may drift a little: a chased unit) and remade
+    /// at least once a second, so a straight walk costs one line test a second and a
+    /// path search only happens when the trees are actually in the way. A corner is
+    /// skipped once the one after it is in sight (a shove from a crowd, or a corner
+    /// cut short, never sends the unit back to it).
+    fn waypoint(&mut self, i: usize, p: Vec2, reach: f32) -> Vec2 {
         let grid = nav::grid();
         let pos = self.units[i].pos;
         let now = self.time;
         let plan = &self.inner.ex[i].plan;
         let drift = plan.goal.distance(p);
-        if !plan.made || now - plan.at >= 1. || drift > 40f32.max(0.2 * pos.distance(p)) {
-            let target = grid.nearest_open(p);
+        if !plan.made
+            || now - plan.at >= 1.
+            || drift > 40f32.max(0.2 * pos.distance(p))
+            || plan.reach != reach
+        {
+            let target = grid.reachable_goal(pos, p);
             let corners = if grid.line_clear(pos, target) {
                 vec![]
             } else {
-                grid.path(pos, target)
+                grid.path_within(pos, target, reach)
             };
             self.inner.ex[i].plan = Plan {
                 goal: p,
+                reach,
                 target,
                 at: now,
                 corners,
@@ -5478,6 +5504,9 @@ impl Game {
         }
         let plan = &mut self.inner.ex[i].plan;
         while plan.corners.len() > 1 && pos.distance(plan.corners[0]) < 12. {
+            plan.corners.remove(0);
+        }
+        if plan.corners.len() > 1 && grid.line_clear(pos, plan.corners[1]) {
             plan.corners.remove(0);
         }
         match plan.corners.first() {
@@ -5809,10 +5838,13 @@ impl Game {
         }
     }
 
+    /// Attack `t`, or close in on it: by the shortest way to where it is in reach
+    /// (from the near side of a cliff, for a ranged attacker), not to its feet.
     fn engage(&mut self, i: usize, t: usize, dt: f32) {
         if !self.attack(i, t) {
             let p = self.units[t].pos;
-            self.move_to(i, p, dt);
+            let reach = (self.attack_reach(i, t) - 12.).max(0.);
+            self.walk(i, p, reach, dt);
         }
     }
 
@@ -6069,7 +6101,9 @@ impl Game {
                         Kind::Ranged
                     };
                     let jit = vec2(self.rand() - 0.5, self.rand() - 0.5) * 50.;
-                    let i = self.push(team, kind, start + jit);
+                    // mid's start is a few steps off the core's face: never inside it
+                    let at = self.clear_of_structures(start + jit);
+                    let i = self.push(team, kind, at);
                     let u = &mut self.units[i];
                     if kind == Kind::Melee {
                         u.max_hp = 420. * f;
@@ -6244,8 +6278,8 @@ impl Game {
         // orders aimed into the trees or a building (bots pick raw points) end
         // on open ground
         match self.inner.ex[i].order {
-            Order::Move(p) | Order::AttackMove(p) if self.ground(p) != p => {
-                let q = self.ground(p);
+            Order::Move(p) | Order::AttackMove(p) if self.ground(self.units[i].pos, p) != p => {
+                let q = self.ground(self.units[i].pos, p);
                 let e = &mut self.inner.ex[i];
                 e.order = match e.order {
                     Order::Move(_) => Order::Move(q),
@@ -6364,7 +6398,8 @@ impl Game {
                 let aim = target.map_or(p, |t| self.units[t].pos);
                 // a point deep in the trees can't be walked to: cast from the
                 // nearest ground (the spell then lands as far as it reaches)
-                let stuck = target.is_none() && self.units[i].pos.distance(self.ground(aim)) < 24.;
+                let pos = self.units[i].pos;
+                let stuck = target.is_none() && pos.distance(self.ground(pos, aim)) < 24.;
                 if self.in_cast_range(i, slot, p, target) || stuck {
                     self.inner.ex[i].order = match target {
                         // Duskcut and Nightbound keep attacking their victim
@@ -6383,7 +6418,10 @@ impl Game {
                 if self.units[i].items[WATCHLIGHT] == 0 {
                     self.inner.ex[i].order = self.rest_order(i);
                 } else if self.units[i].pos.distance(p) <= WARD_RANGE
-                    || self.units[i].pos.distance(self.ground(p)) < 24.
+                    || self.units[i]
+                        .pos
+                        .distance(self.ground(self.units[i].pos, p))
+                        < 24.
                 {
                     let e = &self.inner.ex[i];
                     if e.stun <= 0. && e.knock_t <= 0. {
@@ -6391,7 +6429,7 @@ impl Game {
                         self.plant_now(i, p);
                     }
                 } else {
-                    let aim = self.ground(p);
+                    let aim = self.ground(self.units[i].pos, p);
                     self.move_to(i, aim, dt);
                 }
             }
@@ -9878,7 +9916,7 @@ mod tests {
         // stunned allies come too (the stun stays); out of range she walks first
         assert!(g.inner.ex[ally].stun > 1.);
         let (mut g, _) = lab(13);
-        let farther = g.ground(g.units[0].pos + vec2(1300., 0.));
+        let farther = g.landing(g.units[0].pos + vec2(1300., 0.));
         g.units[ally].pos = farther;
         assert!(farther.distance(g.units[0].pos) > 1200.);
         assert!(g.cast(2, farther));
@@ -12172,6 +12210,206 @@ mod tests {
         g.units[0].items[HORIZON_GLAIVE] = 1;
         g.recompute(0);
         assert!((0..1000).all(|_| !g.attack_misses(0, foe)));
+    }
+
+    // ------------------------------------------------------------ walking and clicks
+
+    /// Cliffs with open ground running straight up to their foot, away from every ramp
+    /// and from the enemy base's towers: (a point 180 or 250 below the cliff, the point
+    /// on its face, the direction up it).
+    fn cliffs_from_below() -> Vec<(Vec2, Vec2, Vec2)> {
+        use crate::layout::tiers::{cliff_exact, high_sd, ramps};
+        let grid = nav::grid();
+        let mut out = vec![];
+        for j in 0..nav::N {
+            for i in 0..nav::N {
+                let p = (vec2(i as f32, j as f32) + Vec2::splat(0.5)) * nav::CELL;
+                if !cliff_exact(p)
+                    || high_sd(p).abs() > 16.
+                    || ramps().iter().any(|r| r.c.distance(p) < 250.)
+                {
+                    continue;
+                }
+                let e = vec2(4., 0.);
+                let up = -vec2(
+                    high_sd(p + e) - high_sd(p - e),
+                    high_sd(p + e.perp()) - high_sd(p - e.perp()),
+                )
+                .normalize_or_zero();
+                for d in [180., 250.] {
+                    let from = p - up * d;
+                    if grid.walkable(from)
+                        && crate::layout::tier_at(from) == crate::layout::MID
+                        && grid.line_clear(from, p - up * 50.)
+                        && BASES[1].distance(p) > 1500.
+                    {
+                        out.push((from, p, up));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Step until hero 0 starts an attack (true) or `seconds` pass, checking each tick
+    /// that it never steps away from unit `t` (nor, with `keep_tier`, off its tier).
+    fn closes_in(g: &mut Game, t: usize, seconds: f32, keep_tier: bool) -> bool {
+        let tier = g.tier(0);
+        let mut d = g.units[0].pos.distance(g.units[t].pos);
+        for _ in 0..(seconds * 30.) as usize {
+            let from = g.units[0].pos;
+            g.step(1. / 30.);
+            let now = g.units[0].pos.distance(g.units[t].pos);
+            assert!(
+                now <= d + 0.5,
+                "stepped away from {:?}: {from:?} to {:?}",
+                g.units[t].pos,
+                g.units[0].pos
+            );
+            assert!(
+                !keep_tier || g.tier(0) == tier,
+                "climbed to {:?}",
+                g.units[0].pos
+            );
+            d = now;
+            if cues(g).contains(&Cue::AttackStart { src: 0 }) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// An attack order walks straight at its target and swings once in reach, for
+    /// melee and ranged heroes, from every side: never a step back first.
+    #[test]
+    fn attack_orders_close_in_without_backing_off() {
+        for (hero, gap) in [(1, 450.), (0, 850.)] {
+            for k in 0..8 {
+                let mut g = quiet(hero);
+                let e = 5;
+                let dir = Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_4);
+                g.units[e].pos = nav::grid().nearest_open(ARENA + dir * gap);
+                // an ally beyond it keeps it in sight
+                g.units[1].pos = nav::grid().nearest_open(g.units[e].pos + dir * 80.);
+                g.update_sight();
+                assert!(!g.hidden(e, 0));
+                g.order(g.units[e].pos, false);
+                assert!(matches!(g.inner.ex[0].order, Order::Attack(t, _) if t == e));
+                assert!(
+                    closes_in(&mut g, e, 4., false),
+                    "hero {hero} never swung at {dir:?}"
+                );
+            }
+        }
+    }
+
+    /// A melee hero told to attack an enemy standing just up a cliff walks straight to
+    /// the cliff's foot and swings from below (uphill), rather than round by a ramp.
+    #[test]
+    fn attacks_up_a_cliff_swing_from_its_foot() {
+        let spots = cliffs_from_below();
+        let mut tried = 0;
+        for &(from, p, up) in spots.iter().take(40) {
+            let top = (0..20).map(|k| p + up * (40. + 4. * k as f32)).find(|&q| {
+                nav::grid().walkable(q) && crate::layout::tier_at(q) == crate::layout::HIGH
+            });
+            let Some(top) = top else { continue };
+            tried += 1;
+            let mut g = quiet(1);
+            g.units[0].pos = from;
+            let e = 5;
+            g.units[e].pos = top;
+            // an ally beside it lights the high ground
+            g.units[1].pos = top + up * 40.;
+            g.update_sight();
+            assert!(!g.hidden(e, 0), "{top:?} unseen");
+            g.order(top, false);
+            assert!(matches!(g.inner.ex[0].order, Order::Attack(t, _) if t == e));
+            assert!(
+                closes_in(&mut g, e, 4., true),
+                "never swung at {top:?} from {from:?}"
+            );
+        }
+        assert!(tried >= 4, "only {tried} of {} cliffs tried", spots.len());
+    }
+
+    /// A right click on a cliff face walks to its foot on the hero's side, straight
+    /// there, and stops: never up and round by a ramp to its top.
+    #[test]
+    fn a_click_on_a_cliff_walks_to_its_foot() {
+        let spots = cliffs_from_below();
+        assert!(spots.len() >= 6, "{} cliffs to try", spots.len());
+        for &(from, p, up) in spots.iter().take(40) {
+            // up the face, nearer its top than its foot
+            let p = p + up * 12.;
+            assert!(!nav::grid().walkable(p));
+            let mut g = quiet(1);
+            g.units[0].pos = from;
+            g.order(p, false);
+            let Order::Move(goal) = g.inner.ex[0].order else {
+                panic!("{:?}", g.inner.ex[0].order)
+            };
+            assert_eq!(
+                crate::layout::tier_at(goal),
+                crate::layout::MID,
+                "sent up to {goal:?}"
+            );
+            assert!(
+                goal.distance(p) < 80.,
+                "stops {:.0} short",
+                goal.distance(p)
+            );
+            let mut d = from.distance(p);
+            for _ in 0..120 {
+                g.step(1. / 30.);
+                let now = g.units[0].pos.distance(p);
+                assert!(now <= d + 0.5, "stepped back at {:?}", g.units[0].pos);
+                assert_eq!(g.tier(0), crate::layout::MID);
+                d = now;
+            }
+            assert!(
+                g.units[0].pos.distance(goal) < 12.,
+                "stopped at {:?}",
+                g.units[0].pos
+            );
+        }
+    }
+
+    /// The hero walks from the river beside the mid bridge (and from the Gloamwell's
+    /// pool) to the top lane by about the straight line: over the jungle ledge and its
+    /// ramps, or along the open river.
+    #[test]
+    fn the_hero_walks_from_the_mid_river_to_the_top_lane_straight() {
+        for (from, to) in [
+            (vec2(2234., 2260.), vec2(450., 1990.)),
+            (vec2(2234., 2260.), vec2(510., 600.)),
+            (vec2(1760., 1760.), vec2(450., 1990.)),
+            (vec2(1300., 1250.), vec2(450., 1700.)),
+        ] {
+            let mut g = quiet(1);
+            g.units[0].pos = nav::grid().nearest_open(from);
+            let start = g.units[0].pos;
+            g.order(to, false);
+            let mut walked = 0.;
+            for _ in 0..(20. * 30.) as usize {
+                let at = g.units[0].pos;
+                g.step(1. / 30.);
+                walked += at.distance(g.units[0].pos);
+                if g.units[0].pos.distance(to) < 8. {
+                    break;
+                }
+            }
+            assert!(
+                g.units[0].pos.distance(to) < 8.,
+                "{from:?} to {to:?}: stuck at {:?}",
+                g.units[0].pos
+            );
+            let ratio = walked / start.distance(to);
+            assert!(
+                ratio < 1.3,
+                "{from:?} to {to:?}: walked {ratio:.2}x the straight line"
+            );
+        }
     }
 
     // ------------------------------------------------------- shops, stash and courier

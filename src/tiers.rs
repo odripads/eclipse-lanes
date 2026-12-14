@@ -5,15 +5,16 @@
 //!   Tharvok's pit and a pool at each Gloamwell spot.
 //! - **Mid** (`MID`): lanes and jungle.
 //! - **High** (`HIGH`): both bases, each on a plateau with a ramp where every lane climbs
-//!   to it (the inner towers and the core stand up top), and the jungle plateaus. Two of
-//!   those plateaus per side are walkable ledges with a ramp down to their side lane.
+//!   to it (the inner towers and the core stand up top), and two jungle plateaus per
+//!   side, walkable ledges (`LEDGES`) each with three wide ramps: down to its side lane
+//!   and into the jungle on either hand.
 //!
 //! Tiers meet at **cliffs**, which no one walks up or down (the walkability grid closes a
 //! band `CLIFF_HALF` wide either side of every tier edge), and at **ramps**, walkable
-//! slopes: the base and ledge ramps (`ramps()`), and the river banks near each bridge and
-//! all round each Gloamwell pool, where each camp footpath meets the river, and either
-//! side of Tharvok's pit (`river_ramps()`), where the bank slopes gently into the water.
-//! Bridges carry the lanes over the river at mid height.
+//! slopes: the base and ledge ramps (`ramps()`), and the river's banks, which slope
+//! gently into the water everywhere (`river_soft`) except round Tharvok's pit, whose cliff
+//! rim is broken only where the river runs through and by one way in from each side's
+//! jungle (`pit_ways_in`). Bridges carry the lanes over the river at mid height.
 //!
 //! Each tier edge is the zero line of a signed distance (negative inside): `high_sd` for
 //! the plateaus, `low_sd` for the river. The sim reads the discrete tier from a grid baked
@@ -31,6 +32,8 @@ pub const HIGH: u8 = 2;
 pub const TIER_H: [f32; 3] = [-25., 0., 60.];
 /// Half-width of the band either side of a tier edge that no one can stand in.
 pub const CLIFF_HALF: f32 = 26.;
+/// How far a ramp's side walls reach out past its edge.
+const RAMP_WALL: f32 = 40.;
 /// Half-width of the drawn cliff face (where the height changes tier).
 pub const FACE: f32 = 11.;
 /// Half-width of the river's low ground, from its centre line.
@@ -160,7 +163,7 @@ pub fn ramps() -> &'static [Ramp] {
         ];
         let mut out: Vec<Ramp> = dawn.to_vec();
         out.extend(dawn.iter().map(Ramp::mirrored));
-        let ledges: Vec<Ramp> = LEDGES.iter().map(|l| l.ramp).collect();
+        let ledges: Vec<Ramp> = LEDGES.iter().flat_map(|l| l.ramps).collect();
         out.extend(ledges.iter().copied());
         out.extend(ledges.iter().map(Ramp::mirrored));
         out
@@ -168,36 +171,50 @@ pub fn ramps() -> &'static [Ramp] {
 }
 
 /// A walkable jungle ledge on Dawn's side (Dusk's is its mirror): the plateau it raises
-/// and the ramp up to it from its side lane. Its top is cleared of trees.
+/// and its ramps, wide slopes down to its side lane and into the jungle on either hand,
+/// so the high ground is never more than a short walk from a way up. Its top is cleared
+/// of trees.
 #[derive(Clone, Copy, Debug)]
 pub struct Ledge {
     pub plateau: usize,
-    pub ramp: Ramp,
+    pub ramps: [Ramp; 3],
 }
 
-/// Dawn's ledges: the big plateau beside the top lane and the one beside the bottom lane.
+/// Half-width of a ledge ramp (each is 230 units wide).
+const LEDGE_RAMP_W: f32 = 115.;
+
+const fn ledge_ramp(c: Vec2, dir: Vec2) -> Ramp {
+    Ramp {
+        c,
+        dir,
+        half_len: 110.,
+        half_w: LEDGE_RAMP_W,
+        upper: HIGH,
+        lower: MID,
+    }
+}
+
+/// Dawn's ledges: the plateau beside the top lane and the one beside the bottom lane.
+/// Each one's first ramp runs down to its side lane, the second and third into the
+/// jungle (footpaths, `CAMP_PATHS`, run on from their feet): the top-side ledge's to the
+/// Gloamwell's pool and the large camp, the bottom-side one's to the medium camp and
+/// Tharvok's pit.
 pub const LEDGES: [Ledge; 2] = [
     Ledge {
         plateau: 0,
-        ramp: Ramp {
-            c: vec2(600., 1990.),
-            dir: vec2(-1., 0.),
-            half_len: 105.,
-            half_w: 92.,
-            upper: HIGH,
-            lower: MID,
-        },
+        ramps: [
+            ledge_ramp(vec2(600., 1990.), vec2(-1., 0.)),
+            ledge_ramp(vec2(1262., 1905.), vec2(0.958, -0.287)),
+            ledge_ramp(vec2(930., 2240.), vec2(0., 1.)),
+        ],
     },
     Ledge {
-        plateau: 4,
-        ramp: Ramp {
-            c: vec2(2810., 4128.),
-            dir: vec2(0., 1.),
-            half_len: 110.,
-            half_w: 92.,
-            upper: HIGH,
-            lower: MID,
-        },
+        plateau: 2,
+        ramps: [
+            ledge_ramp(vec2(2810., 4128.), vec2(0., 1.)),
+            ledge_ramp(vec2(2700., 3617.), vec2(-0.351, -0.936)),
+            ledge_ramp(vec2(3174., 3934.), vec2(0.985, 0.174)),
+        ],
     },
 ];
 
@@ -222,35 +239,31 @@ pub fn ledge_plateaus() -> [usize; 4] {
     ]
 }
 
-/// Where the river's banks slope gently into the water instead of dropping as cliffs:
-/// (centre, radius). Each bridge's crossing (both banks, both sides of the deck), each
-/// Gloamwell pool (all round), the near bank where each camp footpath runs into the river, and the
-/// rim of Tharvok's pit on each side's jungle (the river runs on through the pit too).
-pub fn river_ramps() -> &'static [(Vec2, f32)] {
-    static R: OnceLock<Vec<(Vec2, f32)>> = OnceLock::new();
-    R.get_or_init(|| {
-        let mut v: Vec<(Vec2, f32)> = (0..3).map(|l| (LANES[l][2], 300.)).collect();
-        // the Gloamwell's pools slope gently all round
-        v.extend(crate::sim::SHRINE_SPOTS.iter().map(|&s| (s, POOL_R + 80.)));
-        // Dawn's: the footpath's last stretch, stepped back from the centre line to its bank
-        let mut dawn: Vec<(Vec2, f32)> = camp_path_river_ends()
-            .iter()
-            .map(|&(end, from)| (end + (from - end).normalize() * RIVER_HALF, 170.))
-            .collect();
-        let pit = crate::sim::BOSS_PIT;
-        dawn.push((pit + vec2(-1., 1.).normalize() * PIT_R, 190.));
-        v.extend(dawn.iter().copied());
-        v.extend(dawn.iter().map(|&(c, r)| (mirror(c), r)));
-        v
-    })
+/// Where Tharvok's pit opens to each side's jungle: (centre, radius) of the gentle bank
+/// that breaks its cliff rim, Dawn's (south-west) then Dusk's (north-east).
+pub fn pit_ways_in() -> [(Vec2, f32); 2] {
+    let pit = crate::sim::BOSS_PIT;
+    let dawn = pit + vec2(-1., 1.).normalize() * PIT_R;
+    [(dawn, 190.), (mirror(dawn), 190.)]
 }
 
-/// 0..1: how gentle the river bank is at `p` (1 on a river ramp).
+/// 0..1: how gentle the river's bank is at `p` (1 where it slopes, 0 on a cliff). The
+/// river and the Gloamwell's pools slope gently into the water all along their banks,
+/// so anyone can wade in or climb out anywhere the trees allow. Only Tharvok's pit keeps
+/// a cliff rim, broken where the river's channel runs through it and by a way in from
+/// each side's jungle (`pit_ways_in`).
 pub fn river_soft(p: Vec2) -> f32 {
-    river_ramps()
+    let d = p.distance(crate::sim::BOSS_PIT);
+    let rim = smoothstep(PIT_R + 90., PIT_R + 50., d) * smoothstep(PIT_R - 90., PIT_R - 50., d);
+    if rim <= 0. {
+        return 1.;
+    }
+    let channel = smoothstep(RIVER_HALF + 70., RIVER_HALF + 30., path_distance(p, &RIVER));
+    let way_in = pit_ways_in()
         .iter()
         .map(|&(c, r)| smoothstep(r, r * 0.72, p.distance(c)))
-        .fold(0., f32::max)
+        .fold(0., f32::max);
+    1. - rim * (1. - channel.max(way_in))
 }
 
 /// On a bridge deck (mid ground over the river).
@@ -282,6 +295,37 @@ fn dawn_base_sd(p: Vec2) -> f32 {
     disc.min(tongue(&r[0])).min(tongue(&r[2]))
 }
 
+/// The ramps up onto jungle plateau `k` (none if it is not a ledge).
+fn ledge_ramps(k: usize) -> &'static [Ramp] {
+    static R: OnceLock<Vec<Vec<Ramp>>> = OnceLock::new();
+    &R.get_or_init(|| {
+        (0..PLATEAUS.len())
+            .map(|k| {
+                let pl = PLATEAUS[k];
+                ramps()[6..]
+                    .iter()
+                    .filter(|r| ((r.c - r.dir * r.half_len - pl.center) / pl.radii).length() < 1.)
+                    .copied()
+                    .collect()
+            })
+            .collect()
+    })[k]
+}
+
+/// How far the high ground reaches past each side of a ledge ramp, and past its top.
+const LANDING_SIDE: f32 = 40.;
+const LANDING_BACK: f32 = 60.;
+
+/// Signed distance to the landing round the top half of ledge ramp `r`: the high ground
+/// beside and behind it, so the cliff runs along the ramp's sides and meets it square
+/// across its middle (the ramp cuts into the ledge rather than standing out of it).
+fn landing_sd(r: &Ramp, p: Vec2) -> f32 {
+    let (t, w) = r.local(p);
+    let half = (r.half_len + LANDING_BACK) * 0.5;
+    let d = vec2((t + half).abs() - half, w.abs() - (r.half_w + LANDING_SIDE));
+    d.max(Vec2::ZERO).length() + d.x.max(d.y).min(0.)
+}
+
 /// Signed distance to jungle plateau `k`'s edge, kept clear of lanes, trails and river.
 fn plateau_sd(p: Vec2, k: usize) -> f32 {
     let pl = PLATEAUS[k];
@@ -292,7 +336,12 @@ fn plateau_sd(p: Vec2, k: usize) -> f32 {
     // |q| - 1 over its gradient: about the distance to the ellipse
     let grad = (q / pl.radii).length() / len;
     let ellipse = (len + irregular - 1.) / grad.max(1e-6);
+    let landings = ledge_ramps(k)
+        .iter()
+        .map(|r| landing_sd(r, p))
+        .fold(f32::MAX, f32::min);
     ellipse
+        .min(landings)
         .max(PLATEAU_LANE_CLEAR - lane_distance(p))
         .max(PLATEAU_TRAIL_CLEAR - trail_distance(p))
         .max(PLATEAU_RIVER_CLEAR - path_distance(p, &RIVER))
@@ -303,9 +352,10 @@ fn plateau_sd(p: Vec2, k: usize) -> f32 {
 pub fn high_sd(p: Vec2) -> f32 {
     let base = dawn_base_sd(p).min(dawn_base_sd(mirror(p)));
     (0..PLATEAUS.len()).fold(base, |sd, k| {
-        // a plateau's distance is never less than its ellipse's: skip the far ones
+        // a plateau (with its ramps' landings) lies within this of its centre: skip the
+        // far ones
         let pl = PLATEAUS[k];
-        if (p - pl.center).length() - pl.radii.max_element() * 1.1 > sd {
+        if (p - pl.center).length() - pl.radii.max_element() * 1.1 - 80. > sd {
             sd
         } else {
             sd.min(plateau_sd(p, k))
@@ -353,8 +403,9 @@ pub fn cliff_exact(p: Vec2) -> bool {
             if w.abs() <= r.half_w - 4. {
                 return false;
             }
-            // the walls either side of the ramp, but not at its foot
-            if w.abs() <= r.half_w + CLIFF_HALF && t < r.half_len - 30. {
+            // the walls either side of the ramp, but not at its foot (thicker than a
+            // cell's diagonal, so the walkability grid closes them along any heading)
+            if w.abs() <= r.half_w + RAMP_WALL && t < r.half_len - 30. {
                 return true;
             }
         }
