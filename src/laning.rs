@@ -1411,7 +1411,7 @@ impl Game {
             if heroes == 0 && !(core && creeps >= 3) {
                 continue;
             }
-            // From `LATE_DEFENCE` (35 minutes) only the core pulls the team back:
+            // From `LATE_DEFENCE` (30 minutes) only the core pulls the team back:
             // late games are won by pushing, and guarding every tower stalls them
             // (the inner towers and the core still weigh more before that).
             if !core && now > LATE_DEFENCE {
@@ -4071,8 +4071,11 @@ mod laning_tests {
             g.inner.ex[i].task = None;
             g.units[i].pos = if i < 5 { fountain(0) } else { fountain(1) };
         }
-        g.units[8].hp = 0.;
-        g.units[9].hp = 0.;
+        // (dead for a while yet: a hero back within `PUSH_SOON` still counts as up)
+        for v in [8, 9] {
+            g.units[v].hp = 0.;
+            g.units[v].respawn = 40.;
+        }
         g.plan_team(0);
         for j in 1..5 {
             match g.inner.ex[j].task {

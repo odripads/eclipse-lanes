@@ -998,7 +998,8 @@ pub const R_LEVELS: [usize; 3] = [6, 11, 15];
 pub const MAX_RANK: [usize; 4] = [4, 4, 4, 3];
 pub const MAX_LEVEL: usize = 15;
 pub const WAVE_PERIOD: f32 = 30.;
-pub const GROUP_TIME: f32 = 720.;
+/// Bots group up as five from this sim time (10:00); the carry joins at `CARRY_GROUP`.
+pub const GROUP_TIME: f32 = 600.;
 pub const SHOP_RADIUS: f32 = 700.;
 /// Allies heal and restore mana this close to their fountain.
 pub const FOUNTAIN_RADIUS: f32 = 550.;
@@ -1035,11 +1036,11 @@ pub const UPHILL_MISS: f32 = 0.25;
 /// Lane creeps deal this fraction of their attack damage to towers and cores.
 const CREEP_SIEGE: f32 = 0.35;
 /// Outer and inner towers' health, and the cores'.
-pub const TOWER_HP: [f32; 2] = [5000., 8500.];
+pub const TOWER_HP: [f32; 2] = [4500., 7500.];
 pub const CORE_HP: f32 = 18000.;
-/// After this many seconds creeps deal growing bonus damage to structures.
-const STALL_TIME: f32 = 1500.;
-/// Respawn times start climbing steeply after this (see `hero_death`).
+/// After this many seconds (23:00) creeps deal growing bonus damage to structures.
+const STALL_TIME: f32 = 1380.;
+/// Respawn times start climbing steeply after this (35:00; see `hero_death`).
 const LATE_RESPAWN: f32 = 2100.;
 /// Most full bot decisions (`ai`, or a dead bot's shopping) in one tick.
 const THINK_BUDGET: usize = 3;
@@ -5297,7 +5298,8 @@ impl Game {
         }
         let u = &mut self.units[v];
         u.deaths += 1;
-        // past `LATE_RESPAWN` (40 minutes) a lost fight costs much longer, so late
+        // the clock term makes a won fight worth more siege time as the game goes on,
+        // and past `LATE_RESPAWN` (35 minutes) a lost fight costs much longer, so late
         // games close out
         u.respawn = 5. + 1.6 * lvl as f32 + now / 60. + ((now - LATE_RESPAWN) / 5.).max(0.);
         // dying costs unreliable gold
@@ -7437,11 +7439,12 @@ mod tests {
                 *all.entry(k).or_insert(0) += v;
             }
             assert!(g.winner.is_some(), "no winner: {}", summary(&g));
-            // one match may run long (about one in fifty passes 45 minutes,
-            // docs/balance.md): each must be decided before the cap, and their
-            // mean is held to the 25-45 minute target below
+            // one match may run short or long (about one in eight ends before 20
+            // minutes and one in fifty passes 35, docs/balance.md): each must last
+            // 15 minutes and be decided before the cap, and their mean is held to
+            // the 20-35 minute window below
             assert!(
-                g.time > 1200. && g.time < MATCH_LIMIT,
+                g.time > 900. && g.time < MATCH_LIMIT,
                 "length out of range: {}",
                 summary(&g)
             );
@@ -7473,7 +7476,7 @@ mod tests {
         }
         let mean = lengths.iter().sum::<f32>() / lengths.len() as f32;
         assert!(
-            (1500. ..=2700.).contains(&mean),
+            (1200. ..=2100.).contains(&mean),
             "mean length {mean:.0} of {lengths:?}"
         );
         println!("cues: {all:?}");
@@ -7880,7 +7883,7 @@ mod tests {
         assert_eq!(r.decided, r.games, "a match ran out of time");
         assert!(r.side_wins[0] >= 1 && r.side_wins[1] >= 1, "one-sided");
         let avg = r.lengths.iter().sum::<f32>() / r.games as f32;
-        assert!((1500. ..=2700.).contains(&avg), "avg length {avg}");
+        assert!((1200. ..=2100.).contains(&avg), "avg length {avg}");
         assert_eq!(r.never_cast, 0, "a hero never cast a spell");
         let (first, top) = item_pace(&r);
         assert!(
@@ -7897,8 +7900,8 @@ mod tests {
 
     /// Every hero against every other over 400 seeded matches: each hero wins
     /// 35–65% of the matches it plays (ten of the fourteen play each match),
-    /// sides stay near even, matches last 25–45 minutes on average (the
-    /// 2015-era pacing docs/balance.md tunes for), cores' median first completed
+    /// sides stay near even, matches last 20–35 minutes on average (the
+    /// pacing docs/balance.md tunes for: a median of 22–27), cores' median first completed
     /// item comes at 7.5–12 minutes and no completed item is more than 22% of
     /// those held at the end.
     /// 400 rather than 200 puts the 43–57% side band's edges near three
@@ -7923,7 +7926,7 @@ mod tests {
             "side bias: Dawn wins {dawn:.2}"
         );
         let avg = r.lengths.iter().sum::<f32>() / n;
-        assert!((1500. ..=2700.).contains(&avg), "avg length {avg:.0}");
+        assert!((1200. ..=2100.).contains(&avg), "avg length {avg:.0}");
         for h in 0..HEROES.len() {
             let rate = r.wins[h] as f32 / r.played[h].max(1) as f32;
             assert!(
