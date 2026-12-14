@@ -2,6 +2,10 @@
 # Builds Eclipse.app (a double-click launcher for the Godot client) onto the Desktop.
 # The icon is a crop of the title key art (godot/assets/game/art/menu.jpg) with the game's
 # name; needs rsvg-convert (Homebrew librsvg). Usage: sh tools/launcher/make.sh
+# NOTE: every rebuild is a new ad-hoc signature, so macOS forgets the launcher's Screen
+# Recording permission (Settings still shows "Eclipse" on, for the old build). After a
+# rebuild run: tccutil reset ScreenCapture com.odripads.eclipse-launcher, then approve the
+# prompt once and relaunch the game.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)

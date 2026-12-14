@@ -38,6 +38,10 @@ static func folder() -> String:
 	return OS.get_environment("HOME").path_join("Movies/Eclipse")
 
 static func toggle() -> void:
+	# a blocked attempt is cleared first, so the next press really starts again
+	if blocked():
+		stop()
+		return
 	if active():
 		stop()
 	else:
@@ -63,6 +67,14 @@ static func stop() -> void:
 		return
 	if OS.is_process_running(_pid):
 		OS.execute("/bin/kill", ["-TERM", str(_pid)])
+		# SIGTERM lets ffmpeg finish the file; one stuck waiting on the permission prompt
+		# ignores it, so it gets SIGKILL after 2 s rather than lingering after the game
+		for i in 40:
+			if not OS.is_process_running(_pid):
+				break
+			OS.delay_msec(50)
+		if OS.is_process_running(_pid):
+			OS.execute("/bin/kill", ["-KILL", str(_pid)])
 	_pid = -1
 	_path = ""
 	_started = 0.0
