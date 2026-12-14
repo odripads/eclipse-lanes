@@ -100,41 +100,43 @@ pub fn shop_colour(site: sim::Site) -> Color {
 
 /// The console along the bottom of the screen.
 const CONSOLE: Rect = Rect::new(236., 764., 1188., 130.);
-/// Shop panel columns: completed items on the left; basics, then consumables,
-/// on the right.
-const SHOP_X: [f32; 2] = [640., 1032.];
+/// Shop panel columns: the shelves (`sim::SHELVES`) in order, each under its
+/// title, flowing down one column and on into the next.
+const SHOP_X: [f32; 3] = [640., 904., 1168.];
 const SHOP_TOP: f32 = 66.;
-const ROW_H: f32 = 29.;
-const ROW_W: f32 = 384.;
-/// Rows start under the column titles.
+const ROW_H: f32 = 28.;
+const ROW_W: f32 = 256.;
+/// Rows a column holds (shelf titles included).
+const SHOP_ROWS: usize = 19;
+/// Rows start under the panel's title.
 const ROWS_TOP: f32 = SHOP_TOP + 54.;
 
-/// Shop column and row of `ITEMS[i]`: completed items in column 0; basics in
-/// column 1, then (after a gap for their title) the consumables.
-fn shop_cell(i: usize) -> (usize, usize) {
-    use sim::Category::*;
-    let cat = sim::ITEMS[i].category;
-    let before = |c: sim::Category| (0..i).filter(|&k| sim::ITEMS[k].category == c).count();
-    match cat {
-        Upgrade => (0, before(Upgrade)),
-        Basic => (1, before(Basic)),
-        Consumable => (
-            1,
-            (0..SHOP.len())
-                .filter(|&k| sim::ITEMS[k].category == Basic)
-                .count()
-                + 1
-                + before(Consumable),
-        ),
+/// Column and row of each shelf's title, then of each `ITEMS[i]`: shelf by shelf,
+/// a title then its items, a column holding SHOP_ROWS rows (a title never ends one).
+fn shop_flow() -> (
+    [(usize, usize); sim::SHELVES.len()],
+    [(usize, usize); ITEM_KINDS],
+) {
+    let mut titles = [(0, 0); sim::SHELVES.len()];
+    let mut cells = [(0, 0); ITEM_KINDS];
+    let (mut col, mut r) = (0, 0);
+    for (s, shelf) in sim::SHELVES.iter().enumerate() {
+        if r + 2 > SHOP_ROWS {
+            col += 1;
+            r = 0;
+        }
+        titles[s] = (col, r);
+        r += 1;
+        for &k in shelf.iter() {
+            if r >= SHOP_ROWS {
+                col += 1;
+                r = 0;
+            }
+            cells[k] = (col, r);
+            r += 1;
+        }
     }
-}
-
-/// Rows in the taller column.
-fn shop_rows() -> usize {
-    (0..SHOP.len())
-        .map(|i| shop_cell(i).1 + 1)
-        .max()
-        .unwrap_or(6)
+    (titles, cells)
 }
 
 /// The open shop's panel.
@@ -142,15 +144,25 @@ pub fn store() -> Rect {
     Rect::new(
         SHOP_X[0] - 8.,
         SHOP_TOP,
-        ROW_W * 2. + 24.,
-        54. + shop_rows() as f32 * ROW_H + 92.,
+        (ROW_W + 8.) * SHOP_X.len() as f32 + 8.,
+        54. + SHOP_ROWS as f32 * ROW_H + 92.,
+    )
+}
+
+/// The row at column `col`, row `r` of the shop.
+fn shop_slot(col: usize, r: usize) -> Rect {
+    Rect::new(
+        SHOP_X[col.min(SHOP_X.len() - 1)],
+        ROWS_TOP + r as f32 * ROW_H,
+        ROW_W,
+        ROW_H - 3.,
     )
 }
 
 /// Shop row of `ITEMS[i]`.
 pub fn row(i: usize) -> Rect {
-    let (col, r) = shop_cell(i);
-    Rect::new(SHOP_X[col], ROWS_TOP + r as f32 * ROW_H, ROW_W, ROW_H - 3.)
+    let (col, r) = shop_flow().1[i];
+    shop_slot(col, r)
 }
 
 /// The quick-buy line and the stash line at the foot of the shop.
@@ -903,8 +915,8 @@ impl Match {
         let reach = g.shops_in_reach(0);
         let p = store();
         panel(p, INK, GOLD);
-        let (bx, cx) = (SHOP_X[0], SHOP_X[1]);
-        ui.title("Upgrades", bx + 60., SHOP_TOP + 38., 26., GOLD);
+        let bx = SHOP_X[0];
+        ui.title("Armory", bx + 60., SHOP_TOP + 38., 26., GOLD);
         ui.text(
             "click buys    •    right-click: quick-buy goal",
             bx + 128.,
@@ -912,7 +924,6 @@ impl Match {
             13.,
             SOFT,
         );
-        ui.title("Basics", cx + 46., SHOP_TOP + 38., 26., GOLD);
         let place = if reach & sim::AT_BASE != 0 {
             "at your fountain"
         } else if reach & sim::AT_HIDDEN != 0 {
@@ -924,15 +935,14 @@ impl Match {
         };
         ui.text(
             place,
-            cx + 100.,
+            SHOP_X[2] + 100.,
             SHOP_TOP + 36.,
             13.,
             if reach != 0 { SOFT } else { TEAM[1] },
         );
-        let first_consumable =
-            (0..SHOP.len()).find(|&k| sim::ITEMS[k].category == sim::Category::Consumable);
-        if let Some(k) = first_consumable {
-            ui.title("Consumables", cx + 64., row(k).y - 6., 18., GOLD);
+        for (s, &(col, r)) in shop_flow().0.iter().enumerate() {
+            let t = shop_slot(col, r);
+            ui.heading(sim::SHELF_NAMES[s], t.x + 4., t.y + 20., 17., GOLD);
         }
         let owned: [usize; ITEM_KINDS] = std::array::from_fn(|k| g.owned(0, k));
         let goal = g.purse(0).goal;
@@ -961,7 +971,7 @@ impl Match {
                     SOFT.with_alpha(0.2)
                 },
             );
-            let icon = Rect::new(r.x + 3., r.y + 2., 22., 22.);
+            let icon = Rect::new(r.x + 3., r.y + 2., 21., 21.);
             icons::item(i, icon, if can || owned[i] > 0 { 1. } else { 0.5 });
             paint::bevel(
                 icon,
@@ -969,13 +979,13 @@ impl Match {
             );
             ui.text(
                 name,
-                r.x + 32.,
-                r.y + 18.,
-                14.,
+                r.x + 30.,
+                r.y + 17.,
+                13.,
                 if can { LIGHT } else { SOFT },
             );
             if owned[i] > 0 {
-                ui.text(&format!("×{}", owned[i]), r.x + 200., r.y + 18., 12., LIGHT);
+                ui.text(&format!("×{}", owned[i]), r.x + 15., r.y + 23., 10., LIGHT);
             }
             // the Watchlight: the team's stock and its next restock
             if i == sim::WATCHLIGHT {
@@ -991,8 +1001,8 @@ impl Match {
                 };
                 ui.text(
                     &line,
-                    r.x + 228.,
-                    r.y + 18.,
+                    r.x + 118.,
+                    r.y + 17.,
                     11.,
                     if stock > 0 {
                         GOLD.with_alpha(0.85)
@@ -1009,7 +1019,12 @@ impl Match {
                     if got {
                         have[c] -= 1;
                     }
-                    let q = Rect::new(r.x + 228. + j as f32 * 20., r.y + 5., 16., 16.);
+                    let q = Rect::new(
+                        r.right() - 46. - (parts.len() - j) as f32 * 14.,
+                        r.y + 6.,
+                        13.,
+                        13.,
+                    );
                     icons::item(c, q, if got { 1. } else { 0.35 });
                     draw_rectangle_lines(
                         q.x,
@@ -1025,8 +1040,8 @@ impl Match {
             if sim::shop_stock(i) == sim::AT_HIDDEN && reach & sim::AT_HIDDEN == 0 {
                 ui.text(
                     "hidden",
-                    r.right() - 104.,
-                    r.y + 18.,
+                    r.right() - 88.,
+                    r.y + 17.,
                     11.,
                     Color::from_hex(0xb48cff),
                 );
@@ -1034,9 +1049,9 @@ impl Match {
             let cost = now.unwrap_or(full);
             ui.text(
                 &format!("{cost}"),
-                r.right() - 44.,
-                r.y + 18.,
-                14.,
+                r.right() - 40.,
+                r.y + 17.,
+                13.,
                 if u.gold >= cost && now.is_some() {
                     GOLD
                 } else {

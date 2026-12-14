@@ -298,7 +298,7 @@ func _input(e: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 	var left := mb.button_index == MOUSE_BUTTON_LEFT
 	if hit.begins_with("shop_row") or hit.begins_with("shop_rec") or hit.begins_with("shop_part") \
-			or hit.begins_with("shop_into"):
+			or hit.begins_with("shop_into") or hit.begins_with("shop_next"):
 		# buying is deliberate: right-click or double-click an item; a single left
 		# click only picks it (the details pane shows its recipe). Headings, gaps and
 		# the frame never buy.
@@ -322,7 +322,7 @@ func _input(e: InputEvent) -> void:
 		return
 	if hit.begins_with("shop_tab"):
 		if left:
-			_shop_tab = clampi(int(hit.substr(8)), 0, 2)
+			_shop_tab = clampi(int(hit.substr(8)), 0, shelf_count() - 1)
 			if battle.audio:
 				battle.audio.ui("ui_click")
 		return
@@ -397,8 +397,9 @@ func _input(e: InputEvent) -> void:
 		battle.try_buyback()
 
 ## The shop item a shop hit name stands for: a grid cell ("shop_row<k>"), a suggested
-## item ("shop_rec<j>"), a part in the picked item's recipe ("shop_part<j>") or what the
-## picked item builds into ("shop_into<j>"); -1 for none.
+## item ("shop_rec<j>"), a part in the picked item's recipe ("shop_part<j>"), a card for
+## what the picked item builds into ("shop_into<j>") or a chip on a card for what that
+## builds into in turn ("shop_next<j>"); -1 for none.
 func shop_item_at(hit: String) -> int:
 	var n := battle.shop_items.size()
 	if hit.begins_with("shop_row"):
@@ -409,6 +410,9 @@ func shop_item_at(hit: String) -> int:
 		return _build[j] if j >= 0 and j < _build.size() else -1
 	if _shop_pick < 0 or _shop_pick >= n:
 		return -1
+	if hit.begins_with("shop_next"):
+		var next: Array = details_layout(details_rect(_vp), _shop_pick)["next"]
+		return int(next[j][1]) if j >= 0 and j < next.size() else -1
 	var list: PackedInt32Array = battle.shop_items[_shop_pick][4] if hit.begins_with("shop_part") else _into[_shop_pick]
 	return list[j] if j >= 0 and j < list.size() else -1
 
@@ -586,20 +590,41 @@ static func inspect_rect(vp: Vector2) -> Rect2:
 	var m := map_rect(vp)
 	return Rect2(m.position.x - 8, m.position.y - 8 - 12 - 172, m.size.x + 16, 172)
 ## The shop ("shop_panel"), right of centre under the top bar: its title and the shops
-## in reach, the hero's suggested items ("shop_rec0".."shop_rec7", SimBridge.builds),
-## three tabs ("shop_tab0".."shop_tab2": Basics, Upgrades, Consumables), the open tab's
-## items as a grid ("shop_row<k>", k a shop() index) and, right of the grid, the picked
-## item's details ("shop_details"): its recipe tree with owned and missing parts, what
-## it builds into ("shop_into0".."), "shop_buy" and, for an upgrade, "shop_goal" (make
-## it the quick-buy goal). A right-click or a double-click on any item buys it; a single
-## left click picks it.
-const SHOP_W := 1000.0
-const SHOP_H := 492.0
-const SHOP_COLS := 7
+## in reach, the hero's suggested items ("shop_rec0".."shop_rec7", SimBridge.builds), a
+## tab per shelf ("shop_tab0".."shop_tab5": Boots, Attack, Defence, Magic, Support,
+## Consumables; SimBridge.shelf_names), the open shelf's items in tier rows, Basic, then
+## Upgrade, then Final ("shop_row<k>", k a shop() index), lines joining each item to
+## what it builds into, and right of them the picked item's details ("shop_details"):
+## its tier, what it does, the recipe it is built from ("shop_part<j>"), a card per item
+## it builds into ("shop_into<j>"), each with chips for what that builds into in turn
+## ("shop_next<j>"), "shop_buy" and, for an upgrade, "shop_goal" (make it the quick-buy
+## goal). A right-click or a double-click on any item buys it; a single left click
+## picks it, so clicking down the cards walks an item's upgrade tree.
+const SHOP_W := 1040.0
+const SHOP_H := 700.0
+const SHOP_COLS := 6
 const SHOP_CELL := Vector2(78, 94)
 const SHOP_STEP := Vector2(84, 100)
-const TAB_NAMES := ["Basics", "Upgrades", "Consumables"]
 const REC_STEP := 52.0
+## The shelf tabs' row, and where the grid and the details pane start under it.
+const TAB_Y := 114.0
+const TAB_H := 44.0
+const GRID_Y := 172.0
+## A tier row's heading above its cells, and the gap after the row.
+const TIER_LABEL_H := 22.0
+const TIER_GAP := 8.0
+## Tier headings in the grid (Icons.Tier order: Basic, Upgrade, Final, Consumable).
+const TIER_HEADS := ["BASIC", "UPGRADE", "FINAL", "CONSUMABLE"]
+## The details pane: its description's lines, and a builds-into card's height range.
+const DESC_SIZE := 15
+const DESC_STEP := 18.0
+const DESC_LINES := 4
+const CARD_MIN := 34.0
+const CARD_MAX := 62.0
+const CARD_GAP := 5.0
+## The details pane: where the description starts, and a card's price column.
+const DESC_TOP := 78.0
+const PRICE_COL := 86.0
 
 static func shop_panel_rect(vp: Vector2) -> Rect2:
 	return Rect2(vp.x - 16 - SHOP_W, 84, SHOP_W, SHOP_H)
@@ -608,10 +633,11 @@ static func shop_panel_rect(vp: Vector2) -> Rect2:
 static func details_rect(vp: Vector2) -> Rect2:
 	var r := shop_panel_rect(vp)
 	var x := r.position.x + 24 + SHOP_COLS * SHOP_STEP.x + 8
-	return Rect2(x, r.position.y + 116, r.end.x - 20 - x, r.size.y - 116 - 18)
+	return Rect2(x, r.position.y + GRID_Y, r.end.x - 20 - x, r.size.y - GRID_Y - 18)
 
-## Every clickable piece of the shop with tab `tab` open (see shop_panel_rect).
-static func shop_rects(vp: Vector2, tab := 0) -> Dictionary:
+## Every clickable piece of the shop with shelf `tab` open and item `pick` picked (-1
+## none; see shop_panel_rect).
+static func shop_rects(vp: Vector2, tab := 0, pick := -1) -> Dictionary:
 	var r := shop_panel_rect(vp)
 	var out := {"shop_panel": r}
 	var x0 := r.position.x
@@ -619,16 +645,137 @@ static func shop_rects(vp: Vector2, tab := 0) -> Dictionary:
 	var early := SimBridge.build_early()
 	for j in 8:
 		out["shop_rec%d" % j] = Rect2(x0 + 150 + j * REC_STEP + (12 if j >= early else 0), y0 + 62, 44, 44)
-	for t in 3:
-		out["shop_tab%d" % t] = Rect2(x0 + 24 + t * 196, y0 + 124, 188, 38)
-	var items: Array = tab_items(tab)
-	for n in items.size():
-		out["shop_row%d" % items[n]] = Rect2(x0 + 24 + (n % SHOP_COLS) * SHOP_STEP.x,
-			y0 + 174 + (n / SHOP_COLS) * SHOP_STEP.y, SHOP_CELL.x, SHOP_CELL.y)
+	var tabs := shelf_count()
+	var tw := (SHOP_W - 48.0 - (tabs - 1) * 6.0) / tabs
+	for t in tabs:
+		out["shop_tab%d" % t] = Rect2(x0 + 24 + t * (tw + 6.0), y0 + TAB_Y, tw, TAB_H)
+	var cells: Dictionary = shelf_layout(vp, tab)["cells"]
+	for k in cells:
+		out["shop_row%d" % k] = cells[k]
 	var d := details_rect(vp)
 	out["shop_details"] = d
 	out["shop_buy"] = Rect2(d.position.x + 14, d.end.y - 52, 196, 40)
 	out["shop_goal"] = Rect2(d.position.x + 220, d.end.y - 52, d.size.x - 234, 40)
+	if pick >= 0 and pick < _tree.size():
+		var lay := details_layout(d, pick)
+		var parts: Array = lay["parts"]
+		for j in parts.size():
+			out["shop_part%d" % j] = parts[j]
+		var cards: Array = lay["cards"]
+		for j in cards.size():
+			out["shop_into%d" % j] = cards[j]
+		var next: Array = lay["next"]
+		for j in next.size():
+			out["shop_next%d" % j] = next[j][0]
+	return out
+
+## The open shelf's grid: its items in tier rows, Basic, Upgrade, Final (and
+## Consumable), each row centred and wrapping at SHOP_COLS, in shelf order (each row
+## sits under what it builds from): {"rows": [[tier, heading y], ...], "cells": {k:
+## Rect2}, "end": the y under the last row}.
+static func shelf_layout(vp: Vector2, tab: int) -> Dictionary:
+	var r := shop_panel_rect(vp)
+	var x0 := r.position.x + 24
+	var y := r.position.y + GRID_Y
+	var by_tier: Array = [[], [], [], []]
+	for k in tab_items(tab):
+		by_tier[clampi(tier_of(k), 0, 3)].append(k)
+	var rows: Array = []
+	var cells := {}
+	for t in 4:
+		var row: Array = by_tier[t]
+		if row.is_empty():
+			continue
+		rows.append([t, y])
+		y += TIER_LABEL_H
+		for start in range(0, row.size(), SHOP_COLS):
+			var n := mini(SHOP_COLS, row.size() - start)
+			var left := x0 + (SHOP_COLS - n) * SHOP_STEP.x * 0.5
+			for j in n:
+				cells[row[start + j]] = Rect2(left + j * SHOP_STEP.x, y, SHOP_CELL.x, SHOP_CELL.y)
+			y += SHOP_STEP.y
+		y += TIER_GAP
+	return {"rows": rows, "cells": cells, "end": y}
+
+## Where the details pane `d` puts item `k`'s pieces (shop_rects and _details share it):
+## {"desc": its description's lines, "tree": the y of its "Built from" recipe (-1 for an
+## item without one), "parts": the recipe's part chips, "sub": whether a part shows its
+## own parts under it, "into": the y of its "Builds into" heading (-1 for none), "cards":
+## a card per item it builds into (at most what fits; "more" counts the rest), "next":
+## [chip, item] per item a card's item builds into in turn}.
+static func details_layout(d: Rect2, k: int) -> Dictionary:
+	_shop_data()
+	var shop := _shop_rows
+	var out := {"desc": PackedStringArray(), "tree": -1.0, "parts": [], "sub": false, "end": d.position.y + DESC_TOP,
+		"into": -1.0, "cards": [], "next": [], "more": 0}
+	if k < 0 or k >= shop.size():
+		return out
+	var x := d.position.x + 14
+	var lines := wrapped(String(shop[k][1]), DESC_SIZE, d.size.x - 28)
+	if lines.size() > DESC_LINES:
+		var cut := lines.slice(0, DESC_LINES)
+		cut[DESC_LINES - 1] = cut[DESC_LINES - 1] + " …"
+		lines = cut
+	out["desc"] = lines
+	var y := d.position.y + DESC_TOP + lines.size() * DESC_STEP + 10
+	var parts: PackedInt32Array = shop[k][4]
+	if not parts.is_empty():
+		out["tree"] = y
+		var chips: Array = []
+		var sub := false
+		for j in parts.size():
+			chips.append(Rect2(x + j * 60, y + 22, 40, 40))
+			sub = sub or not (shop[parts[j]][4] as PackedInt32Array).is_empty()
+		out["parts"] = chips
+		out["sub"] = sub
+		y += 22 + 40 + (38 if sub else 0) + 10
+	out["end"] = y
+	var into: PackedInt32Array = _into[k]
+	if into.is_empty():
+		return out
+	out["into"] = y
+	var top := y + 24
+	var bottom := d.end.y - 80
+	var n := into.size()
+	var fit := maxi(1, int((bottom - top + CARD_GAP) / (CARD_MIN + CARD_GAP)))
+	if n > fit:
+		out["more"] = n - fit
+		n = fit
+	var h := clampf((bottom - top - (n - 1) * CARD_GAP) / maxf(n, 1), CARD_MIN, CARD_MAX)
+	var cards: Array = []
+	var next: Array = []
+	for j in n:
+		var c := Rect2(x + 16, top + j * (h + CARD_GAP), d.size.x - 28 - 16, h)
+		cards.append(c)
+		var later: PackedInt32Array = _into[into[j]]
+		var shown := mini(later.size(), 3)
+		var s := minf(26.0, h - 10.0)
+		for i in shown:
+			var chip := Rect2(c.end.x - 8 - PRICE_COL - (shown - i) * (s + 4), c.get_center().y - s * 0.5, s, s)
+			next.append([chip, later[i]])
+	out["cards"] = cards
+	out["next"] = next
+	return out
+
+## A text's lines wrapped to `width` at `size`, once per text, size and width.
+static var _wraps := {}
+
+static func wrapped(s: String, size: int, width: float) -> PackedStringArray:
+	var key := "%d|%d|%s" % [size, int(width), s]
+	if _wraps.has(key):
+		return _wraps[key]
+	var out := PackedStringArray()
+	var part := ""
+	for word in s.split(" ", false):
+		var candidate := word if part.is_empty() else part + " " + word
+		if not part.is_empty() and Ui.width_of(candidate, size) > width:
+			out.append(part)
+			part = word
+		else:
+			part = candidate
+	if not part.is_empty():
+		out.append(part)
+	_wraps[key] = out
 	return out
 
 ## The satchel, right of the console: the quick-buy slot ("quick_buy"), the stash
@@ -671,30 +818,40 @@ func follow_button_shown() -> bool:
 	return battle != null and battle.rig != null and not (battle.rig.follow or battle.rig.held) and battle.me_alive() \
 		and not _shop and _end == 0 and battle.finale_t < 0.0
 
-static var _tabs: Array = []          # shop indices per tab, cheapest first (hidden-shop basics last)
+static var _shop_rows: Array = []     # SimBridge.shop(), fetched once
+static var _shelves: Array = []       # shop indices per shelf (tab), in tree order
+static var _shelf_names := PackedStringArray()
+static var _tree: Array = []          # SimBridge.shop_tree(): [shelf, tier, active, passive, brief] per item
 static var _inside: Array = []        # per shop index: PackedByteArray, 1 for every item in its tree
-static var _into: Array = []          # per shop index: the completed items it is a direct part of
+static var _into: Array = []          # per shop index: the items it is a direct part of, cheapest first
 static var _active_of := PackedInt32Array()   # per shop index: its active_items() index, -1 none
 
-## SimBridge.shop() worked into the tables the shop draws from, once.
+## SimBridge.shop(), shelves and upgrade tree worked into the tables the shop draws
+## from, once.
 static func _shop_data() -> void:
-	if not _tabs.is_empty():
+	if not _shelves.is_empty():
 		return
 	var shop := SimBridge.shop()
 	var n := shop.size()
-	var tabs: Array = [[], [], []]
+	_shop_rows = shop
+	_tree = SimBridge.shop_tree()
+	_shelf_names = SimBridge.shelf_names()
 	_into = []
+	_inside = []
 	_active_of.resize(n)
 	for k in n:
-		var it: Array = shop[k]
-		tabs[clampi(int(it[3]), 0, 2)].append(k)
 		_into.append(PackedInt32Array())
-		_active_of[k] = int(it[7])
+		_active_of[k] = int(shop[k][7])
 	for u in n:
 		for p in (shop[u][4] as PackedInt32Array):
 			var into: PackedInt32Array = _into[p]
-			into.append(u)
+			if not into.has(u):
+				into.append(u)
 			_into[p] = into
+	for k in n:
+		var into: Array = Array(_into[k])
+		into.sort_custom(func(a: int, b: int) -> bool: return int(shop[a][2]) * 64 + a < int(shop[b][2]) * 64 + b)
+		_into[k] = PackedInt32Array(into)
 	for u in n:
 		var row := PackedByteArray()
 		row.resize(n)
@@ -705,24 +862,56 @@ static func _shop_data() -> void:
 				row[p] = 1
 				stack.append(p)
 		_inside.append(row)
-	var key := func(k: int) -> int:
-		return (100000 if int(shop[k][6]) == 4 else 0) + int(shop[k][2]) * 64 + k
-	for t in 3:
-		tabs[t].sort_custom(func(a: int, b: int) -> bool: return key.call(a) < key.call(b))
-	_tabs = tabs
+	var shelves: Array = []
+	for s in _shelf_names.size():
+		shelves.append(Array(SimBridge.shelf_items(s)))
+	_shelves = shelves
 
-## Shop indices on tab `t` (0 Basics, 1 Upgrades, 2 Consumables), in grid order.
+## How many shelves (tabs) the shop has.
+static func shelf_count() -> int:
+	_shop_data()
+	return _shelves.size()
+
+static func shelf_name(t: int) -> String:
+	_shop_data()
+	return _shelf_names[clampi(t, 0, _shelf_names.size() - 1)]
+
+## Shop indices on shelf `t` (0 Boots, 1 Attack, 2 Defence, 3 Magic, 4 Support,
+## 5 Consumables), in tree order.
 static func tab_items(t: int) -> Array:
 	_shop_data()
-	return _tabs[clampi(t, 0, 2)]
+	return _shelves[clampi(t, 0, _shelves.size() - 1)]
 
-## The tab item `k` sits on.
+## The shelf (tab) item `k` sits on.
 static func item_tab(k: int) -> int:
 	_shop_data()
-	for t in 3:
-		if (_tabs[t] as Array).has(k):
-			return t
-	return 0
+	return int(_tree[k][0]) if k >= 0 and k < _tree.size() else 0
+
+## Item `k`'s tier (Icons.Tier: 0 Basic, 1 Upgrade (it builds into something), 2 Final,
+## 3 Consumable).
+static func tier_of(k: int) -> int:
+	_shop_data()
+	return int(_tree[k][1]) if k >= 0 and k < _tree.size() else 0
+
+## Item `k`'s active ability's name, "" without one.
+static func active_name(k: int) -> String:
+	_shop_data()
+	return String(_tree[k][2]) if k >= 0 and k < _tree.size() else ""
+
+## Item `k`'s passive or aura's name ("Bash", "Aura"), "" without one.
+static func passive_name(k: int) -> String:
+	_shop_data()
+	return String(_tree[k][3]) if k >= 0 and k < _tree.size() else ""
+
+## What item `k` gives, in one line.
+static func brief(k: int) -> String:
+	_shop_data()
+	return String(_tree[k][4]) if k >= 0 and k < _tree.size() else ""
+
+## The items `k` builds into, directly.
+static func builds_into(k: int) -> PackedInt32Array:
+	_shop_data()
+	return _into[k] if k >= 0 and k < _into.size() else PackedInt32Array()
 
 ## Item `k` goes into completed item `u`, directly or inside one of its parts.
 static func goes_into(u: int, k: int) -> bool:
@@ -741,7 +930,7 @@ static func stash_slots(counts: PackedInt32Array) -> Array:
 	for k in counts.size():
 		if counts[k] <= 0:
 			continue
-		if (_tabs[2] as Array).has(k):
+		if tier_of(k) == 3:
 			slots.append(k)
 		else:
 			for c in counts[k]:
@@ -1669,7 +1858,7 @@ func _status_icon(r: Rect2, row: Array, v: float, seen: Dictionary, caption: boo
 	Icons.draw_sweep(root, r, clampf(1.0 - v / maxf(full, 0.01), 0.0, 1.0), Color(0, 0, 0, 0.6), true)
 	root.draw_rect(r.grow(-0.75), edge, false, 1.5 if r.size.x < 30.0 else 2.0)
 	root.draw_rect(r.grow(-2.5), Color(0, 0, 0, 0.45), false, 1.0)
-	if caption:
+	if caption and key != "banner":
 		var t := "%d" % ceili(v)
 		if key == "edge":
 			t = "%d" % roundi(v)
@@ -1697,6 +1886,10 @@ static func status_tooltip(row: Array, v: float, status: Dictionary, at: Rect2, 
 			what = "%d notches    •    +%d attack damage" % [roundi(v), roundi(float(status.get("edge_dmg", 0.0)))]
 		"ember":
 			what += "    •    fades in %d:%02d" % [int(v) / 60, int(v) % 60]
+		"banner":
+			what += "    •    armour and health regen while near an allied Highcrest Banner"
+		"hex":
+			what += "    •    no attacks, spells or items    •    %s left" % secs(snappedf(v, 0.1))
 		_:
 			what += "    •    %s left" % secs(snappedf(v, 0.1))
 	layout.line(what, 15, Defs.SOFT)
@@ -2209,7 +2402,7 @@ func _item_slot(st: Dictionary, s: int, k: int, base: Rect2) -> void:
 		Icons.draw_bevel(root, r, Icons.tier_colour(k).lightened(0.2 * lift))
 		var key := Rect2(r.position + Vector2(2, 2), Vector2(17, 17))
 		root.draw_rect(key, Color(0.02, 0.03, 0.04, 0.84))
-		root.draw_rect(key, Color(Icons.TIER_COLS[Icons.Tier.ACTIVE], 0.55), false, 1.0)
+		root.draw_rect(key, Color(Icons.ACTIVE_C, 0.55), false, 1.0)
 		Ui.mid(root, "T" if k == battle.tp_item else "%d" % (s + 1), key.get_center().x, key.end.y - 4, 13, Defs.LIGHT, Ui.bold())
 		if cooling:
 			Ui.mid(root, "%d" % ceili(cd[j]), r.get_center().x, r.get_center().y + 11, 30, Color.WHITE, Ui.display(), 4)
@@ -2442,10 +2635,10 @@ static func shop_places(sold: int) -> String:
 		return "side or hidden shops"
 	return "hidden shops" if sold & 4 else "side shops"
 
-## The shop (see shop_rects): title and shops in reach, the suggested items, the tabs,
-## the open tab's grid and the picked item's details.
+## The shop (see shop_rects): title and shops in reach, the suggested items, the shelf
+## tabs, the open shelf's tier rows and the picked item's details.
 func _shop_panel(st: Dictionary) -> void:
-	var lay := shop_rects(_vp, _shop_tab)
+	var lay := shop_rects(_vp, _shop_tab, _shop_pick)
 	rects.merge(lay, true)
 	var r: Rect2 = lay["shop_panel"]
 	Ui.frame(root, r)
@@ -2462,12 +2655,21 @@ func _shop_panel(st: Dictionary) -> void:
 	var m := root.get_local_mouse_position()
 	var have := _have(st)
 	_suggested(lay, have, m)
-	for t in 3:
+	for t in shelf_count():
 		var tr: Rect2 = lay["shop_tab%d" % t]
 		var on := t == _shop_tab
 		var fill := Defs.GOLD_DEEP.darkened(0.3) if on else (Defs.SLATE_HI if tr.has_point(m) else Defs.SLATE)
 		Ui.panel(root, tr, fill, Defs.GOLD if on else Color(Defs.GOLD, 0.45), 5, 2 if on else 1, false)
-		Ui.mid(root, TAB_NAMES[t], tr.get_center().x, tr.end.y - 12, 17, Color.WHITE if on else Defs.LIGHT, Ui.bold())
+		# the shelf's first item as its emblem, then its name
+		var items: Array = tab_items(t)
+		var label := shelf_name(t)
+		var w := 32.0 + Ui.width_of(label, 16, Ui.bold())
+		var x := tr.get_center().x - w * 0.5
+		if not items.is_empty():
+			var ic := Rect2(x, tr.get_center().y - 13, 26, 26)
+			root.draw_rect(ic.grow(1), Color(0, 0, 0, 0.9))
+			Ui.item_icon(root, ic, items[0], not on)
+		Ui.text(root, label, Vector2(x + 32, tr.get_center().y + 6), 16, Color.WHITE if on else Defs.LIGHT, Ui.bold())
 	_grid(st, lay, have, m)
 	_details(st, lay, have, m)
 
@@ -2514,13 +2716,46 @@ func _build_done(have: PackedInt32Array) -> PackedByteArray:
 		later = later or d
 	return done
 
-## The open tab's items: icon, what each costs the player now (owned parts count),
-## owned copies, and marks for items of the quick-buy goal and those sold away from base.
+## The open shelf in tier rows (shelf_layout): lines from each item to what it builds
+## into on this shelf (gold along the picked item's tree), a heading per row in its
+## tier's colour, then the cells: the icon in its tier's rim, what it costs the player
+## now (owned parts count), owned copies and a gold dot on the quick-buy goal and its
+## parts. With an item of this shelf picked, the items outside its tree dim.
 func _grid(st: Dictionary, lay: Dictionary, have: PackedInt32Array, m: Vector2) -> void:
 	var gold := int(st["gold"])
 	var goal := int(st.get("goal", -1))
-	for k in tab_items(_shop_tab):
-		var c: Rect2 = lay["shop_row%d" % k]
+	var shelf := shelf_layout(_vp, _shop_tab)
+	var cells: Dictionary = shelf["cells"]
+	var panel: Rect2 = lay["shop_panel"]
+	var left := panel.position.x + 24
+	var right := left + SHOP_COLS * SHOP_STEP.x - 6
+	var pick := _shop_pick if cells.has(_shop_pick) else -1
+	# the tree's lines, under the headings and the cells: from a part's foot to its
+	# upgrade's head
+	for u: int in cells:
+		for p in (battle.shop_items[u][4] as PackedInt32Array):
+			if not cells.has(p):
+				continue
+			var a: Rect2 = cells[p]
+			var b: Rect2 = cells[u]
+			var lit: bool = pick >= 0 and (u == pick or goes_into(pick, u) or p == pick or goes_into(p, pick))
+			_tree_line(Vector2(a.get_center().x, a.end.y), Vector2(b.get_center().x, b.position.y),
+				Color(Defs.GOLD, 0.9) if lit else Color(Icons.tier_colour(u), 0.22), 2.5 if lit else 1.5, lit)
+	for row: Array in shelf["rows"]:
+		var t: int = row[0]
+		var y: float = row[1]
+		var col: Color = Icons.TIER_COLS[t]
+		var x := left
+		if t == Icons.Tier.UPGRADE or t == Icons.Tier.FINAL:
+			# a chevron: this row builds from the rows above it
+			var c := Vector2(x + 6, y + 9)
+			root.draw_colored_polygon(PackedVector2Array([c + Vector2(-6, -4), c + Vector2(6, -4), c + Vector2(0, 4)]), col)
+			x += 18
+		Ui.text(root, TIER_HEADS[t], Vector2(x, y + 15), 13, col, Ui.bold())
+		var w := Ui.width_of(TIER_HEADS[t], 13, Ui.bold())
+		root.draw_line(Vector2(x + w + 10, y + 10), Vector2(right, y + 10), Color(col, 0.22), 1.0)
+	for k: int in cells:
+		var c: Rect2 = cells[k]
 		var hot := c.has_point(m)
 		var price := battle.bridge.price(k)
 		var afford := gold >= price
@@ -2530,10 +2765,9 @@ func _grid(st: Dictionary, lay: Dictionary, have: PackedInt32Array, m: Vector2) 
 		Ui.item_icon(root, ic, k)
 		Icons.draw_bevel(root, ic, Icons.tier_colour(k))
 		var sold := int(battle.shop_items[k][6])
-		if sold == 4:
-			_corner(ic, HIDDEN_C)
-		elif sold & 2:
-			_corner(ic, SIDE_C)
+		if sold & 1 == 0:
+			# the base shop doesn't sell it (exclusive stock): only side or hidden shops do
+			_corner(ic, HIDDEN_C if sold == 4 else SIDE_C)
 		if goal >= 0 and (k == goal or goes_into(goal, k)):
 			root.draw_circle(ic.position + Vector2(7, 7), 5.0, Color(0, 0, 0, 0.9))
 			root.draw_circle(ic.position + Vector2(7, 7), 3.5, Defs.GOLD)
@@ -2546,8 +2780,26 @@ func _grid(st: Dictionary, lay: Dictionary, have: PackedInt32Array, m: Vector2) 
 		if k == SimBridge.ward_item():
 			var stock := int(battle.bridge.ward_info()["stock"])
 			Ui.text(root, "%d" % stock, ic.position + Vector2(4, 15), 14, Defs.GOLD if stock > 0 else MISSING_C, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
+		if pick >= 0 and not hot and k != pick and not goes_into(pick, k) and not goes_into(k, pick):
+			root.draw_rect(c, Color(0.02, 0.03, 0.05, 0.42))
 		if hot and k != _shop_pick:
 			_shop_tip(k, c)
+	if float(shelf["end"]) < panel.end.y - 44.0:
+		Ui.text(root, clipped("Basic parts → Upgrades → Finals    •    Click an item to see its tree", 13, right - left),
+			Vector2(left, panel.end.y - 22), 13, Defs.SOFT)
+
+## A tree line from a part's foot to its upgrade's head: a curve leaving and arriving
+## upright, with an arrowhead into the upgrade when lit.
+func _tree_line(from: Vector2, to: Vector2, col: Color, width: float, arrow: bool) -> void:
+	var dy := Vector2(0, (to.y - from.y) * 0.5)
+	var pts := PackedVector2Array()
+	for i in 13:
+		var t := i / 12.0
+		var u := 1.0 - t
+		pts.append(from * (u * u * u) + (from + dy) * (3.0 * u * u * t) + (to - dy) * (3.0 * u * t * t) + to * (t * t * t))
+	root.draw_polyline(pts, col, width, true)
+	if arrow:
+		root.draw_colored_polygon(PackedVector2Array([to, to + Vector2(-5, -8), to + Vector2(5, -8)]), col)
 
 ## Corner marks: sold at the side shops too, or only at the hidden ones.
 const SIDE_C := Color8(110, 214, 196)
@@ -2568,16 +2820,24 @@ func _pip(at: Vector2, owned: bool) -> void:
 const OWNED_C := Color8(96, 222, 120)
 const MISSING_C := Color8(232, 84, 74)
 
-## Hover card for shop item `k`, left of the shop panel level with `cell`.
+## Hover card for shop item `k`, left of the shop panel level with `cell`: its name, tier,
+## shelf and price, what it does and what it builds into.
 func _shop_tip(k: int, cell: Rect2) -> void:
 	var it: Array = battle.shop_items[k]
 	var tip := Tooltip.new()
 	tip.line(String(it[0]), 20, Defs.GOLD, Ui.display())
-	tip.line(_kind_line(k), 14, Defs.SOFT)
+	tip.line(_kind_line(k), 14, Icons.tier_colour(k))
 	tip.y += 4
 	tip.wrap(String(it[1]), 15, 360)
+	var into := builds_into(k)
+	if not into.is_empty():
+		var names := PackedStringArray()
+		for u in into:
+			names.append(String(battle.shop_items[u][0]))
+		tip.y += 2
+		tip.wrap("Builds into " + ", ".join(names), 14, 360)
 	tip.y += 4
-	tip.line("Right-click or double-click to buy    •    Click for its recipe", 13, Defs.SOFT)
+	tip.line("Right-click or double-click to buy    •    Click for its tree", 13, Defs.SOFT)
 	if int(it[3]) == 1:
 		tip.line("Tab + click: make it your quick-buy goal", 13, Defs.SOFT)
 	var panel: Rect2 = rects.get("shop_panel", shop_panel_rect(_vp))
@@ -2585,42 +2845,50 @@ func _shop_tip(k: int, cell: Rect2) -> void:
 	tip.place(Vector2(panel.position.x - 14 - w * 0.5, maxf(cell.end.y, panel.position.y + tip.panel.size.y)), _vp)
 	_tooltip = tip
 
-## "Basic    •    Base and side shops", "Upgrade    •    2 450 g in all", ...
+## "Final    •    Boots    •    2200 g", "Consumable    •    50 g    •    Stacks", and where
+## it is sold when the base shop doesn't sell it.
 func _kind_line(k: int) -> String:
 	var it: Array = battle.shop_items[k]
+	var t := tier_of(k)
+	var line := "%s    •    %s    •    %d g" % [Icons.TIER_NAMES[t], shelf_name(item_tab(k)), int(it[2])]
+	if t == Icons.Tier.CONSUMABLE:
+		line = "%s    •    %d g    •    Stacks" % [Icons.TIER_NAMES[t], int(it[2])]
 	var sold := int(it[6])
-	var where := "Hidden shops only" if sold == 4 else ("Base and side shops" if sold & 2 else "Base shop")
-	match int(it[3]):
-		1:
-			return "Upgrade    •    %d g in all" % int(it[2])
-		2:
-			return "Consumable    •    %s    •    Stacks" % where
-	return "Basic    •    %s" % where
+	if sold & 1 == 0:
+		line += "    •    Only at the %s" % shop_places(sold)
+	return line
 
-## Description lines for the details pane, wrapped once per item and size.
-var _wraps := {}
+## `s` cut to fit `width` at `size` (bold with `bold`), ending in an ellipsis when cut;
+## once per text, size and width.
+static var _clips := {}
 
-func _wrapped(s: String, size: int, width: float) -> PackedStringArray:
-	var key := "%d|%d|%s" % [size, int(width), s]
-	if _wraps.has(key):
-		return _wraps[key]
-	var out := PackedStringArray()
-	var part := ""
-	for word in s.split(" ", false):
-		var candidate := word if part.is_empty() else part + " " + word
-		if not part.is_empty() and Ui.width_of(candidate, size) > width:
-			out.append(part)
-			part = word
-		else:
-			part = candidate
-	if not part.is_empty():
-		out.append(part)
-	_wraps[key] = out
+static func clipped(s: String, size: int, width: float, bold := false) -> String:
+	if width <= 8.0:
+		return ""
+	var key := "%d|%d|%s|%s" % [size, int(width), "b" if bold else "", s]
+	if _clips.has(key):
+		return _clips[key]
+	var font: Font = Ui.bold() if bold else null
+	var out := s
+	if Ui.width_of(s, size, font) > width:
+		# the longest start that fits with the ellipsis, found by halving (a few
+		# measurements, not one per character: no hitch the first time a card shows)
+		var lo := 0
+		var hi := s.length() - 1
+		while lo < hi:
+			var mid := (lo + hi + 1) / 2
+			if Ui.width_of(s.left(mid).strip_edges() + "…", size, font) <= width:
+				lo = mid
+			else:
+				hi = mid - 1
+		out = (s.left(lo).strip_edges() + "…") if lo > 0 else ""
+	_clips[key] = out
 	return out
 
-## The picked item: name, kind and where it is sold, what it does, its recipe tree
-## (owned parts green, missing red, then the recipe's gold) or what it builds into, and
-## the buy and quick-buy buttons.
+## The picked item: its icon in its tier's rim, its name, tier, active, shelf and price,
+## what it does, the recipe it is built from (owned parts green, missing red, then the
+## recipe's gold), a card for each item it builds into, then where it stands for the
+## player and the buy and quick-buy buttons.
 func _details(st: Dictionary, lay: Dictionary, have: PackedInt32Array, m: Vector2) -> void:
 	var d: Rect2 = lay["shop_details"]
 	Ui.panel(root, d, Color(Defs.SLATE, 0.55), Color(Defs.GOLD, 0.35), 6, 1, false)
@@ -2628,30 +2896,40 @@ func _details(st: Dictionary, lay: Dictionary, have: PackedInt32Array, m: Vector
 	if k < 0 or k >= battle.shop_items.size():
 		rects.erase("shop_buy")
 		rects.erase("shop_goal")
-		var lines := ["Click an item to see its recipe", "Right-click or double-click buys it",
-			"Tab + click sets the goal; auto-buy is on by default", "Away from shops, buys wait in the stash",
-			"C sends your courier with your stash"]
+		var lines := ["Click an item to see its upgrade tree", "Basic parts build into Upgrades, and Upgrades into Finals",
+			"Right-click or double-click buys", "Tab + click sets the goal; auto-buy is on by default",
+			"Away from shops, buys wait in the stash", "C sends your courier with your stash"]
 		for j in lines.size():
 			Ui.mid(root, lines[j], d.get_center().x, d.position.y + 48 + j * 30, 15 if j == 0 else 14, Defs.LIGHT if j == 0 else Defs.SOFT)
-		_legend(Vector2(d.position.x + 18, d.end.y - 30))
 		return
 	var it: Array = battle.shop_items[k]
+	var dl := details_layout(d, k)
 	var x := d.position.x + 14
 	var y := d.position.y + 12
+	var tier := tier_of(k)
+	var tc: Color = Icons.TIER_COLS[tier]
 	var ic := Rect2(x, y, 56, 56)
 	root.draw_rect(ic.grow(2), Color(0, 0, 0, 0.9))
 	Ui.item_icon(root, ic, k)
-	Ui.text(root, String(it[0]), Vector2(x + 68, y + 24), 20, Defs.LIGHT, Ui.bold())
-	Ui.text(root, _kind_line(k), Vector2(x + 68, y + 46), 14, Defs.SOFT)
-	var ty := y + 86
-	var lines := _wrapped(String(it[1]), 15, d.size.x - 28)
-	for j in mini(lines.size(), 5):
-		Ui.text(root, lines[j], Vector2(x, ty + j * 18), 15, Defs.LIGHT)
-	ty += mini(lines.size(), 5) * 18 + 4
-	if int(it[3]) == 1:
-		_recipe_tree(st, k, Vector2(x, ty), have, m)
-	else:
-		_builds_into(k, Vector2(x, ty), m)
+	Icons.draw_bevel(root, ic, tc)
+	Ui.text(root, String(it[0]), Vector2(x + 72, y + 22), 20, Defs.LIGHT, Ui.bold())
+	var tx := _tier_tag(Vector2(x + 72, y + 32), tier)
+	tx = _use_tag(Vector2(tx + 6, y + 33), k, d.end.x - 14)
+	var info := "%s    •    %d g%s" % [shelf_name(item_tab(k)), int(it[2]), " in all" if int(it[3]) == 1 else ""]
+	if tier == Icons.Tier.CONSUMABLE:
+		info = "%d g    •    Stacks in one slot" % int(it[2])
+	Ui.text(root, clipped(info, 14, d.end.x - 14 - tx), Vector2(tx, y + 46), 14, Defs.SOFT)
+	var lines: PackedStringArray = dl["desc"]
+	for j in lines.size():
+		Ui.text(root, lines[j], Vector2(x, d.position.y + DESC_TOP + 14 + j * DESC_STEP), DESC_SIZE, Defs.LIGHT)
+	if float(dl["tree"]) >= 0.0:
+		_recipe_tree(st, k, dl, have, m)
+	if float(dl["into"]) >= 0.0:
+		_builds_into(st, k, dl, have, m)
+	elif tier == Icons.Tier.FINAL:
+		Ui.text(root, "A final item: the top of its tree", Vector2(x, float(dl["end"]) + 14), 14, Color(tc, 0.85))
+	elif tier == Icons.Tier.CONSUMABLE:
+		Ui.text(root, "Used up as you use it    •    Stacks in one slot", Vector2(x, float(dl["end"]) + 14), 14, Defs.SOFT)
 	# where it stands now, then the buttons
 	var gold := int(st["gold"])
 	var price := battle.bridge.price_now(k)
@@ -2687,16 +2965,16 @@ func _details(st: Dictionary, lay: Dictionary, have: PackedInt32Array, m: Vector
 		status = "Lands in your bag"
 	# the Watchlight: the team's stock and the carry limit
 	if k == SimBridge.ward_item():
-		var info: Dictionary = battle.bridge.ward_info()
-		var stock := int(info["stock"])
-		var restock := float(info["restock"])
-		var line := "Team stock %d / %d" % [stock, int(info["stock_max"])]
+		var info2: Dictionary = battle.bridge.ward_info()
+		var stock := int(info2["stock"])
+		var restock := float(info2["restock"])
+		var line := "Team stock %d / %d" % [stock, int(info2["stock_max"])]
 		if restock > 0.0:
 			line += "    •    next in %d s" % ceili(restock)
 		Ui.text(root, line, Vector2(x, d.end.y - 84), 14, Defs.SOFT if stock > 0 else MISSING_C)
 		if price < 0:
 			status = "None left in the team's stock" if stock <= 0 \
-				else "You own %d, the most you may    •    Its slot key plants one" % int(info["carry"])
+				else "You own %d, the most you may    •    Its slot key plants one" % int(info2["carry"])
 	if have[k] > 0:
 		status = "Owned × %d    •    %s" % [have[k], status]
 	Ui.text(root, status, Vector2(x, d.end.y - 64), 14, sc)
@@ -2710,6 +2988,34 @@ func _details(st: Dictionary, lay: Dictionary, have: PackedInt32Array, m: Vector
 		_button(lay["shop_goal"], "Quick-buy set" if is_goal else "Quick-buy", "shop_goal", is_goal, 15)
 	else:
 		rects.erase("shop_goal")
+
+## A tier's tag ("FINAL" in its colour) with its top left at `at`; returns its right edge.
+func _tier_tag(at: Vector2, tier: int) -> float:
+	var col: Color = Icons.TIER_COLS[tier]
+	var tag := String(Icons.TIER_NAMES[tier]).to_upper()
+	var r := Rect2(at, Vector2(Ui.width_of(tag, 12, Ui.bold()) + 14.0, 19))
+	Ui.panel(root, r, Color(col.darkened(0.72), 0.95), col, 3, 1, false)
+	Ui.mid(root, tag, r.get_center().x, r.end.y - 5, 12, col, Ui.bold())
+	return r.end.x
+
+## Item `u`'s active (a blue tag) or else its passive (grey), its top left at `at`, when it
+## fits before `max_x`; returns where text may go on after it.
+func _use_tag(at: Vector2, u: int, max_x: float) -> float:
+	var tag := active_name(u)
+	var active := tag != ""
+	if not active:
+		tag = passive_name(u)
+	if tag == "":
+		return at.x
+	var r := Rect2(at, Vector2(Ui.width_of(tag, 12, Ui.bold()) + 16.0, 17))
+	if r.end.x > max_x:
+		return at.x
+	var col: Color = Icons.ACTIVE_C if active else PASSIVE_C
+	Ui.panel(root, r, Color(col.darkened(0.7), 0.95) if active else Color(0, 0, 0, 0.35), col, 8, 1, false)
+	Ui.mid(root, tag, r.get_center().x, r.end.y - 4.5, 12, col.lightened(0.35) if active else col, Ui.bold())
+	return r.end.x + 6.0
+
+const PASSIVE_C := Color8(172, 182, 194)
 
 ## The recipe tree of completed item `k` as the details pane shows it, for a player who
 ## owns `have` (inventory and stash) and has paid `paid` recipes: [parts, recipe paid],
@@ -2732,44 +3038,38 @@ static func recipe_marks(shop: Array, k: int, have: PackedInt32Array, paid: Pack
 		parts.append([p, owned, sub, owned or (p < paid.size() and paid[p] > 0)])
 	return [parts, k < paid.size() and paid[k] > 0]
 
-## Recipe tree of completed item `k` (recipe_marks): its parts left to right
-## ("shop_part<j>", owned green, missing red; a completed part shows its own parts in a
-## strip under it), then the recipe gold (paid or not).
-func _recipe_tree(st: Dictionary, k: int, at: Vector2, have: PackedInt32Array, m: Vector2) -> void:
+## Recipe tree of upgrade `k` (recipe_marks) where the details layout `dl` puts it: its
+## parts left to right ("shop_part<j>", owned green, missing red; a part with a recipe of
+## its own shows its parts in a strip under it), then the recipe's gold (paid or not).
+func _recipe_tree(st: Dictionary, k: int, dl: Dictionary, have: PackedInt32Array, m: Vector2) -> void:
 	var marks := recipe_marks(battle.shop_items, k, have, st.get("recipes", PackedInt32Array()))
-	Ui.text(root, "Recipe", at + Vector2(0, 14), 15, Defs.GOLD, Ui.bold())
-	var x := at.x
-	var y := at.y + 22
+	var chips: Array = dl["parts"]
 	var parts: Array = marks[0]
-	for j in parts.size():
+	if chips.is_empty():
+		return
+	var top: float = dl["tree"]
+	Ui.text(root, "Built from", Vector2((chips[0] as Rect2).position.x, top + 15), 15, Defs.GOLD, Ui.bold())
+	for j in mini(parts.size(), chips.size()):
 		var part: Array = parts[j]
 		var p: int = part[0]
-		var c := Rect2(x, y, 40, 40)
-		rects["shop_part%d" % j] = c
+		var c: Rect2 = chips[j]
 		_recipe_chip(c, p, part[1])
 		if c.has_point(m):
 			root.draw_rect(c, Color(1, 1, 1, 0.12))
 			_shop_tip(p, c)
 		var sub: Array = part[2]
 		if not sub.is_empty():
-			# a completed part: its own recipe in a strip under it
-			root.draw_rect(Rect2(x - 4, y + 46, sub.size() * 30 + 56, 32), Color(0, 0, 0, 0.35))
-			root.draw_line(Vector2(x + 20, y + 41), Vector2(x + 20, y + 46), Color(Defs.GOLD, 0.6), 1.5)
-			var sx := x
+			# a part with a recipe of its own: its parts in a strip under it
+			root.draw_rect(Rect2(c.position.x - 4, c.end.y + 6, sub.size() * 30 + 56, 32), Color(0, 0, 0, 0.35))
+			root.draw_line(Vector2(c.get_center().x, c.end.y + 1), Vector2(c.get_center().x, c.end.y + 6), Color(Defs.GOLD, 0.6), 1.5)
+			var sx := c.position.x
 			for q: Array in sub:
-				_recipe_chip(Rect2(sx, y + 50, 24, 24), q[0], q[1])
+				_recipe_chip(Rect2(sx, c.end.y + 10, 24, 24), q[0], q[1])
 				sx += 30
-			_recipe_gold(Rect2(sx, y + 50, 46, 24), int(battle.shop_items[p][5]), part[3], 13)
-		x += 40
-		Ui.mid(root, "+", x + 10, y + 27, 17, Defs.SOFT, Ui.bold())
-		x += 20
-	_recipe_gold(Rect2(x, y + 4, 64, 32), int(battle.shop_items[k][5]), marks[1], 14)
-	var into: PackedInt32Array = _into[k]
-	if not into.is_empty():
-		var names := PackedStringArray()
-		for u in into:
-			names.append(String(battle.shop_items[u][0]))
-		Ui.text(root, "Builds into " + ", ".join(names), Vector2(at.x, y + 102), 13, Defs.SOFT)
+			_recipe_gold(Rect2(sx, c.end.y + 10, 46, 24), int(battle.shop_items[p][5]), part[3], 13)
+		Ui.mid(root, "+", c.end.x + 10, c.position.y + 27, 17, Defs.SOFT, Ui.bold())
+	var last: Rect2 = chips[chips.size() - 1]
+	_recipe_gold(Rect2(last.end.x + 20, last.position.y + 4, 64, 32), int(battle.shop_items[k][5]), marks[1], 14)
 
 ## The recipe's own gold in a tree: a tag, green-edged once paid.
 func _recipe_gold(r: Rect2, gold: int, paid: bool, size: int) -> void:
@@ -2777,40 +3077,105 @@ func _recipe_gold(r: Rect2, gold: int, paid: bool, size: int) -> void:
 	Ui.mid(root, "%d g" % gold, r.get_center().x, r.get_center().y + size * 0.36, size, Defs.GOLD, Ui.bold())
 	_pip(Vector2(r.end.x - 1, r.position.y + 1), paid)
 
-## What basic item `k` builds into ("shop_into<j>": a click picks one).
-func _builds_into(k: int, at: Vector2, m: Vector2) -> void:
-	var into: PackedInt32Array = _into[k]
-	if into.is_empty():
-		if int(battle.shop_items[k][3]) == 2:
-			Ui.text(root, "Used up as you use it    •    Stacks in one slot", at + Vector2(0, 14), 14, Defs.SOFT)
+## What item `k` builds into, a card each where the details layout `dl` puts them
+## ("shop_into<j>"; a click picks one, so clicking down the cards walks up the tree),
+## joined to their heading by a gold trunk (see _into_card).
+func _builds_into(st: Dictionary, k: int, dl: Dictionary, have: PackedInt32Array, m: Vector2) -> void:
+	var into := builds_into(k)
+	var cards: Array = dl["cards"]
+	var head: float = dl["into"]
+	var d: Rect2 = rects.get("shop_details", details_rect(_vp))
+	var x := d.position.x + 14
+	var n := into.size()
+	Ui.text(root, "Builds into", Vector2(x, head + 16), 15, Defs.GOLD, Ui.bold())
+	var count := "%d item%s" % [n, "" if n == 1 else "s"]
+	if int(dl["more"]) > 0:
+		count = "%d more on the shelves    •    %s" % [int(dl["more"]), count]
+	Ui.right(root, count, d.end.x - 14, head + 16, 13, Defs.SOFT)
+	if cards.is_empty():
 		return
-	Ui.text(root, "Builds into", at + Vector2(0, 14), 15, Defs.GOLD, Ui.bold())
-	for j in mini(into.size(), 7):
-		var c := Rect2(at.x + j * 46, at.y + 22, 40, 40)
-		rects["shop_into%d" % j] = c
-		root.draw_rect(c.grow(1.5), Color(0, 0, 0, 0.9))
-		Ui.item_icon(root, c, into[j])
-		if c.has_point(m):
-			root.draw_rect(c, Color(1, 1, 1, 0.12))
-			_shop_tip(into[j], c)
+	var gold := int(st["gold"])
+	var trunk := x + 5
+	var last: Rect2 = cards[cards.size() - 1]
+	root.draw_line(Vector2(trunk, head + 22), Vector2(trunk, last.get_center().y), Color(Defs.GOLD, 0.55), 2.0)
+	var next: Array = dl["next"]
+	for j in cards.size():
+		var c: Rect2 = cards[j]
+		var cy := c.get_center().y
+		root.draw_line(Vector2(trunk, cy), Vector2(c.position.x - 6, cy), Color(Defs.GOLD, 0.55), 2.0)
+		root.draw_colored_polygon(PackedVector2Array([Vector2(c.position.x - 1, cy), Vector2(c.position.x - 8, cy - 4),
+			Vector2(c.position.x - 8, cy + 4)]), Color(Defs.GOLD, 0.85))
+		_into_card(c, into[j], gold, have, next, m)
 
-## Corner marks and pips, explained under the empty details pane.
-func _legend(at: Vector2) -> void:
-	_corner(Rect2(at + Vector2(0, -16), Vector2(16, 16)), SIDE_C)
-	Ui.text(root, "Side shops too", at + Vector2(22, -2), 13, Defs.SOFT)
-	_corner(Rect2(at + Vector2(118, -16), Vector2(16, 16)), HIDDEN_C)
-	Ui.text(root, "Hidden shops", at + Vector2(140, -2), 13, Defs.SOFT)
-	_pip(at + Vector2(252, -8), true)
-	Ui.text(root, "Owned", at + Vector2(262, -2), 13, Defs.SOFT)
+## One builds-into card in c for item `u`: its icon in its tier's rim, its name, its active
+## (or passive) and what it gives in a line; on the right what it costs the player now
+## (owned parts count) and the gold still missing (or "Can buy", "Owned"); left of that,
+## after an arrow, chips ("shop_next<j>", from `next`) for what it builds into in turn.
+func _into_card(c: Rect2, u: int, gold: int, have: PackedInt32Array, next: Array, m: Vector2) -> void:
+	var it: Array = battle.shop_items[u]
+	var hot := c.has_point(m)
+	var tc := Icons.tier_colour(u)
+	Ui.panel(root, c, Defs.SLATE_HI if hot else Color(Defs.SLATE, 0.92), Color(tc, 0.9 if hot else 0.55), 4, 1, false)
+	var s := minf(c.size.y - 8.0, 48.0)
+	var ic := Rect2(c.position.x + 5, c.get_center().y - s * 0.5, s, s)
+	root.draw_rect(ic.grow(1.5), Color(0, 0, 0, 0.9))
+	Ui.item_icon(root, ic, u)
+	root.draw_rect(ic, Color(tc, 0.95), false, 1.5)
+	var compact := c.size.y < 48.0
+	var right := c.end.x - 8
+	var now := battle.bridge.price(u)
+	var status := "Need %d g" % (now - gold)
+	var sc := MISSING_C
+	if have[u] > 0:
+		status = "Owned"
+		sc = OWNED_C
+	elif now <= gold:
+		status = "Can buy"
+		sc = OWNED_C
+	var cy := c.get_center().y
+	Ui.right(root, "%d g" % now, right, cy - 2 if compact else c.position.y + 21, 14 if compact else 15, Defs.GOLD, Ui.bold())
+	Ui.right(root, status, right, cy + 13 if compact else c.position.y + 39, 12 if compact else 13, sc, Ui.bold())
+	# what it builds into in turn
+	var text_end := right - PRICE_COL
+	var chip_hot := false
+	for e: Array in next:
+		var chip: Rect2 = e[0]
+		if chip.position.y < c.position.y or chip.end.y > c.end.y:
+			continue
+		var w: int = e[1]
+		text_end = minf(text_end, chip.position.x - 22.0)
+		root.draw_rect(chip.grow(1), Color(0, 0, 0, 0.9))
+		Ui.item_icon(root, chip, w)
+		root.draw_rect(chip, Color(Icons.tier_colour(w), 0.95), false, 1.0)
+		if chip.has_point(m):
+			chip_hot = true
+			root.draw_rect(chip, Color(1, 1, 1, 0.15))
+			_shop_tip(w, chip)
+	if text_end < right - PRICE_COL:
+		var ax := text_end + 6.0
+		root.draw_line(Vector2(ax, cy), Vector2(ax + 9, cy), Color(Defs.GOLD, 0.7), 1.5)
+		root.draw_colored_polygon(PackedVector2Array([Vector2(ax + 14, cy), Vector2(ax + 8, cy - 4), Vector2(ax + 8, cy + 4)]), Color(Defs.GOLD, 0.85))
+	var tx := ic.end.x + 10
+	var title := clipped(String(it[0]), 15, text_end - tx, true)
+	if compact:
+		Ui.text(root, title, Vector2(tx, cy + 5), 15, Defs.LIGHT, Ui.bold())
+		_use_tag(Vector2(tx + Ui.width_of(title, 15, Ui.bold()) + 8, cy - 9), u, text_end)
+	else:
+		Ui.text(root, title, Vector2(tx, c.position.y + 21), 15, Defs.LIGHT, Ui.bold())
+		var bx := _use_tag(Vector2(tx, c.position.y + 27), u, text_end)
+		Ui.text(root, clipped(brief(u), 13, text_end - bx), Vector2(bx, c.position.y + 40), 13, Defs.SOFT)
+	if hot and not chip_hot:
+		_shop_tip(u, c)
 
-## Item background: hover lightens it, the picked item (single left click) gets a gold
-## outline, a warmer fill and a gold tab on its left edge.
+## Item background, edged in its tier's colour (faint when the player can't afford it):
+## hover lightens it, the picked item (single left click) gets a gold outline, a warmer
+## fill and a gold tab on its left edge.
 func _shop_row_back(row: Rect2, k: int, hot: bool, afford: bool) -> void:
 	var picked := k == _shop_pick
 	var fill := Defs.SLATE_HI if hot else Defs.SLATE
 	if picked:
 		fill = Defs.SLATE_HI.lerp(Defs.GOLD_DEEP, 0.18)
-	Ui.panel(root, row, fill, Color(Defs.GOLD, 0.7 if afford else 0.25), 4, 1, false)
+	Ui.panel(root, row, fill, Color(Icons.tier_colour(k), 0.8 if afford else 0.3), 4, 1, false)
 	if picked:
 		root.draw_rect(row.grow(1.0), Defs.GOLD, false, 2.0)
 		root.draw_rect(Rect2(row.position.x - 5, row.position.y + 10, 4, row.size.y - 20), Defs.GOLD)
@@ -2872,7 +3237,7 @@ func _satchel(st: Dictionary) -> void:
 		if s < stash.size():
 			var k: int = stash[s]
 			Ui.item_icon(root, c, k)
-			if counts[k] > 1 and (_tabs[2] as Array).has(k):
+			if counts[k] > 1 and tier_of(k) == 3:
 				Ui.right(root, "%d" % counts[k], c.end.x - 3, c.end.y - 3, 13, Color.WHITE, Ui.bold(), 2)
 			if s == _stash_slot and k == _stash_item:
 				root.draw_rect(c.grow(2), Color(Defs.TEAM[1], 0.65 + 0.35 * sin(_t * 9.0)), false, 3.0)

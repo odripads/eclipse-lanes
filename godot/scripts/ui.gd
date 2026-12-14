@@ -638,7 +638,7 @@ const ITEM_COLS := [Color8(255, 140, 80), Color8(140, 180, 220), Color8(170, 150
 
 ## Upgrades get a gold frame: the first six's upgrades, the actives and 25-35.
 static func is_upgrade_icon(idx: int) -> bool:
-	return (idx >= 6 and idx <= 14) or (idx >= 25 and idx <= 35)
+	return (idx >= 6 and idx <= 14) or (idx >= 25 and idx <= 35) or idx >= 41
 
 static func _shape(ci: CanvasItem, pts: PackedVector2Array, fill: Color, edge := Color(0.025, 0.035, 0.05, 0.9), width := 1.2) -> void:
 	ci.draw_colored_polygon(pts, fill)
@@ -737,10 +737,10 @@ static func item_icon(ci: CanvasItem, r: Rect2, item: int, grey := false) -> voi
 static func item_colour(item: int) -> Color:
 	return ITEM_COLS[maxi(item, 0) % ITEM_COLS.size()]
 
-## Backdrop gradients per item tier (Icons.Tier): steel, jade, amber, amethyst, azure.
+## Backdrop gradients per item tier (Icons.Tier): steel, jade, amber, orchid, teal.
 const TIER_BACKS := [[Color8(50, 58, 68), Color8(11, 15, 20)], [Color8(30, 70, 50), Color8(7, 20, 15)],
-	[Color8(92, 66, 30), Color8(22, 14, 7)], [Color8(70, 40, 104), Color8(16, 9, 28)],
-	[Color8(26, 58, 96), Color8(7, 16, 30)]]
+	[Color8(92, 66, 30), Color8(22, 14, 7)], [Color8(76, 44, 92), Color8(18, 10, 24)],
+	[Color8(24, 70, 74), Color8(6, 18, 20)]]
 
 ## An item icon's backdrop: its tier's gradient, warmed by the item's own colour, with a
 ## soft glow behind the illustration.
@@ -775,24 +775,26 @@ static func item_art(ci: CanvasItem, r: Rect2, item: int) -> void:
 			5: _item_orb(ci, c, s, col)
 	elif idx < 12:
 		_upgrade_icon(ci, r, idx, col)
-	elif idx <= 15:
+	elif idx < 15:
 		_active_icon(ci, r, idx, col)
 	elif idx < 25:
 		_part_icon(ci, P, c, s, idx, col)
 	elif idx < 36:
 		_late_icon(ci, P, c, s, idx, col)
-	else:
+	elif idx <= 40:
 		_consumable_icon(ci, P, c, s, idx, col)
+	else:
+		_final_icon(ci, P, c, s, idx, col)
 	if is_upgrade_icon(idx):
 		_item_gold_frame(ci, r)
 	else:
 		_item_gem(ci, P, col)
 
-## An item's rim: gold metalwork round finished upgrades (violet for the priciest), a
-## thin rim in its tier's colour round the rest.
+## An item's rim: gold metalwork round finals, a thin rim in its tier's colour round the
+## rest.
 static func item_trim(ci: CanvasItem, r: Rect2, item: int) -> void:
 	var tier := Icons.item_tier(item)
-	if tier == Icons.Tier.TOP or tier == Icons.Tier.LEGEND:
+	if tier == Icons.Tier.FINAL:
 		_item_gold_frame(ci, r, Icons.TIER_COLS[tier])
 		return
 	var w := maxf(1.0, r.size.x / 48.0)
@@ -1034,6 +1036,12 @@ static func _consumable_icon(ci: CanvasItem, P: Callable, c: Vector2, s: float, 
 			for k in 10:
 				star.append(c + Vector2.from_angle(-PI * 0.5 + k * PI / 5.0) * s * (0.3 if k % 2 == 0 else 0.13))
 			ci.draw_colored_polygon(star, col)
+		39:  # Watchlight: a lantern on a stake, one green eye inside
+			ci.draw_line(P.call(0, 0.0), P.call(0, 0.78), Color8(120, 84, 52), lw * 2.4, true)
+			_shape(ci, PackedVector2Array([P.call(-0.34, -0.62), P.call(0.34, -0.62), P.call(0.3, 0.06), P.call(-0.3, 0.06)]),
+				Color8(46, 58, 50), dark, 1.4)
+			ci.draw_circle(P.call(0, -0.28), s * 0.2, Color8(150, 240, 130))
+			ci.draw_circle(P.call(0, -0.28), s * 0.08, Color(0.02, 0.06, 0.03))
 		_:  # Sunflare Powder
 			_shape(ci, PackedVector2Array([P.call(-0.2, -0.45), P.call(0.2, -0.45), P.call(0.55, 0.2), P.call(0.35, 0.62),
 				P.call(-0.35, 0.62), P.call(-0.55, 0.2)]), Color8(170, 120, 80), dark, 1.4)
@@ -1041,6 +1049,50 @@ static func _consumable_icon(ci: CanvasItem, P: Callable, c: Vector2, s: float, 
 			for k in 5:
 				var d := Vector2.from_angle(-PI * 0.5 + (k - 2) * 0.45)
 				ci.draw_circle(P.call(0, -0.55) + d * s * 0.3, s * 0.06, col.lightened(0.3))
+
+## The finals added with the boots branches and the new actives (shop 41-49), drawn
+## from the shared motifs: three boots, a rift shard, a banner, a staff, a sickle, a wand
+## and a thorned cuirass.
+static func _final_icon(ci: CanvasItem, P: Callable, c: Vector2, s: float, idx: int, col: Color) -> void:
+	var dark := Color(0.025, 0.035, 0.05, 0.9)
+	var lw := maxf(1.0, s * 0.06)
+	match idx:
+		41:  # Rushgale Striders: boots trailing fire
+			_item_boot(ci, P, Color8(236, 110, 60), true)
+			for k in 3:
+				ci.draw_line(P.call(-0.5, -0.4 + k * 0.3), P.call(-0.85, -0.48 + k * 0.3), Color8(255, 190, 90), lw * 1.4, true)
+		42:  # Wellspring Sabatons: boots with a water crystal
+			_item_boot(ci, P, Color8(70, 170, 170), true)
+			ci.draw_circle(P.call(-0.1, -0.3), s * 0.16, Color8(140, 230, 255))
+		43:  # Rampart Greaves: boots with a tower shield on the shin
+			_item_boot(ci, P, Color8(150, 170, 196), true)
+			var Q := func(x: float, y: float) -> Vector2: return P.call(-0.1 + x * 0.34, -0.25 + y * 0.34)
+			_item_shield(ci, Q, Color8(120, 140, 170), true)
+		44:  # Skyrift Shard: a tall cyan shard splitting the air
+			_shape(ci, PackedVector2Array([P.call(0, -0.8), P.call(0.28, -0.1), P.call(0.08, 0.8), P.call(-0.24, 0.1)]),
+				Color8(120, 230, 255), dark, 1.4)
+			ci.draw_line(P.call(-0.6, 0.5), P.call(0.6, -0.5), Color(1, 1, 1, 0.75), lw, true)
+		45:  # Highcrest Banner: a royal-blue banner with a gold crest
+			ci.draw_line(P.call(-0.5, -0.8), P.call(-0.5, 0.8), Color8(150, 110, 60), lw * 2.0, true)
+			_shape(ci, PackedVector2Array([P.call(-0.46, -0.72), P.call(0.6, -0.66), P.call(0.48, -0.1), P.call(0.6, 0.38),
+				P.call(-0.46, 0.3)]), Color8(50, 80, 170), dark, 1.4)
+			ci.draw_circle(P.call(0.06, -0.2), s * 0.16, Defs.GOLD)
+		46:  # Wyrdwood Staff: a gnarled staff with a green hex sigil
+			ci.draw_line(P.call(-0.5, 0.8), P.call(0.3, -0.4), Color8(110, 80, 50), lw * 2.6, true)
+			ci.draw_circle(P.call(0.36, -0.48), s * 0.24, Color8(130, 220, 110, 200))
+			ci.draw_arc(P.call(0.36, -0.48), s * 0.32, 0.0, TAU, 16, Color8(190, 120, 255), lw, true)
+		47:  # Ravenous Sickle: a black sickle with a red inner edge
+			ci.draw_arc(P.call(0.1, -0.1), s * 0.58, PI * 0.9, PI * 2.1, 20, Color8(40, 36, 44), lw * 3.0, true)
+			ci.draw_arc(P.call(0.1, -0.1), s * 0.48, PI * 1.0, PI * 2.0, 20, Defs.BLOOD_C, lw * 1.2, true)
+			ci.draw_line(P.call(-0.46, 0.0), P.call(-0.62, 0.8), Color8(120, 84, 52), lw * 2.0, true)
+		48:  # Arcflare Wand: a silver wand forking violet lightning
+			ci.draw_line(P.call(-0.6, 0.7), P.call(0.2, -0.2), Color8(210, 214, 226), lw * 2.0, true)
+			var bolt := PackedVector2Array([P.call(0.2, -0.2), P.call(0.5, -0.36), P.call(0.36, -0.5), P.call(0.72, -0.78)])
+			ci.draw_polyline(bolt, Color8(200, 150, 255), lw * 1.4, true)
+		_:  # Briarhide Cuirass: a breastplate bound in thorned vines
+			_item_shield(ci, P, Color8(110, 130, 110))
+			for k in 3:
+				ci.draw_line(P.call(-0.5, -0.4 + k * 0.32), P.call(0.5, -0.24 + k * 0.32), Color8(60, 130, 60), lw * 1.3, true)
 
 static func _item_gold_frame(ci: CanvasItem, r: Rect2, col := Defs.GOLD) -> void:
 	var c := r.get_center()

@@ -147,7 +147,13 @@ followed by the nine cells below.
 9. **Highcrest Banner**: a tall war banner on a pole, a golden crest on rich
    royal-blue cloth flowing in the wind; royal blue and gold backdrop.
 
-## Sheet 6: consumables
+## Sheet 6: consumables, and four second takes
+
+The last four cells redrew icons that read too close to a neighbour on the
+first sheets: Penumbra Silk (abstract wisps), Galefeather Sash (a loose fan of
+feathers), Starlit Torc (a gem band like the Duskglass Diadem) and Gloamfang
+Saber (the same red as the Ravenous Sickle). All four second takes replaced the
+first ones.
 
 1. **Dawnmilk Flask**: a round glass flask of milky rose-pink healing potion
    with a cork stopper; soft pink backdrop.
@@ -159,3 +165,21 @@ followed by the nine cells below.
    eye inside it; dark green backdrop.
 5. **Lodestar Scroll**: a rolled parchment scroll tied with cord, a glowing blue
    star rune shining from it; parchment and blue backdrop.
+6. **Penumbra Silk**: a neatly folded bolt of shadowy violet silk cloth tied
+   with a thin silver cord, one corner fading into shadow; smoky violet backdrop.
+7. **Galefeather Sash**: a belt sash made of long pale green feathers fastened
+   with a small silver buckle, the feathers lifting in a gust; pale green
+   backdrop.
+8. **Starlit Torc**: a rigid open silver neck ring seen from the front, both
+   open ends capped with glowing white star gems; midnight-blue backdrop.
+9. **Gloamfang Saber**: a curved black-steel saber with a dusky violet-red glow
+   along its edge and smoke curling off it; dusky violet backdrop.
+
+## How the set was made
+
+Each sheet was generated once with the connector's default four variations
+(24 images in all, 190 credits each). Every variation was sliced, the
+variations of a sheet were laid side by side with `--contact` (4 columns, one
+item a row), and the clearest variation of each item was kept: the one whose
+object fills its cell, reads at 48 px and differs most from its neighbours.
+`--contact assets/icons/items <out.png>` shows the whole set on one sheet.

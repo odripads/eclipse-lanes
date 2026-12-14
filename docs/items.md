@@ -5,24 +5,56 @@ Every item, recipe and shop in the game is original. The data lives in one table
 courier and what items do are in `src/economy.rs`, and the bots' shopping is in
 `src/bot_items.rs`. The tables below are generated from `ITEMS`.
 
-There are 41 items:
+There are 50 items:
 
 - **16 basic components.** All sixteen are sold at the base shops, eight of
   those at the side shops too. The three rare parts (Penumbra Silk, Sunforged
   Core and Eventide Heartstone) no longer require a hidden shop.
-- **20 completed items.** Each is made from two or three parts plus a
-  recipe. Two of them are built from another completed item: Bloodmoon Fang
-  from Gloamfang Saber, Starwell Orb from Duskglass Diadem.
+- **29 completed items.** Each is made from two or three parts plus a
+  recipe. Seven are **upgrades** that build on into something more; the other
+  22 are **finals**. Nine finals are built from an upgrade: the three boots
+  finals (Rushgale Striders from Hasteweave Boots, Wellspring Sabatons from
+  Sunstride Sabatons, Rampart Greaves from Galeborne Greaves), Bloodmoon Fang
+  and Ravenous Sickle from Gloamfang Saber, Starwell Orb and Arcflare Wand from
+  Duskglass Diadem, Skyrift Shard from Wayglass Shard and Wyrdwood Staff from
+  Hushfall Scepter.
 - **5 consumables.** They stack in one slot. One is the **Watchlight**, a
   ward from the team's limited stock: its slot key starts an aim and a click
   plants it. Another is the **Lodestar Scroll**, a teleport (see below): **T**
   or its slot key aims it.
 
-Thirteen items have an active you use with keys 1 to 6. Four have a unique
-passive: critical strike, bash, cleave and true strike. If you hold more than
-one copy, only the strongest counts. Lifesteal adds up across items. Evasion
-from several items stacks multiplicatively: a Wraithsilk Cloak and a Penumbra
-Silk together dodge 36% of attacks.
+Twenty-two items have an active you use with keys 1 to 6. Four have a unique
+passive: critical strike, bash, cleave and true strike; the Highcrest Banner
+has an aura. If you hold more than one copy, only the strongest counts.
+Lifesteal adds up across items. Evasion from several items stacks
+multiplicatively: a Wraithsilk Cloak and a Penumbra Silk together dodge 36% of
+attacks.
+
+## The shop: shelves and the upgrade tree
+
+The Godot client's shop has a tab per shelf: **Boots, Attack, Defence, Magic,
+Support and Consumables** (`SHELVES` in `src/items.rs`; every item sits on one).
+A shelf lays its items out in rows by tier, **Basic** on top, then
+**Upgrade**, then **Final**, and faint lines run from each part to what it
+builds into. Every item icon has a thin border in its tier's colour: grey for
+basic parts, green for upgrades, gold for finals, orchid for consumables.
+
+Click an item to pick it. The details pane then shows:
+
+- its tier, its active (blue tag) or passive (grey tag), its shelf and price,
+  and what it does;
+- **Built from**: its recipe, with the parts you own in green and the ones you
+  are missing in red, then the recipe's gold;
+- **Builds into**: a card for each item it is a part of, with that item's
+  icon, name, active, a one-line effect, what it costs you now (the parts you
+  own count) and the gold you still need. Small icons on the right of a card
+  show what that item builds into in turn.
+
+Clicking a card or one of its small icons picks that item, so clicking down
+the cards walks up the tree: Swift Boots shows its three boots upgrades
+(Hasteweave, Sunstride, Galeborne), and each of those shows its final boots.
+A click only picks; a right-click or a double-click buys. In the grid, the
+picked item's tree is drawn in gold and the items outside it dim.
 
 ## Shops
 
@@ -127,9 +159,36 @@ can't be sold (the free ones would mint gold).
 ## Actives and passives
 
 - Items go off at once, with no cast point.
-- A stun stops items; a silence does not. A root stops only the Wayglass Shard.
+- A stun or a hex stops items; a silence does not. A root stops the dashes of
+  the Wayglass Shard and the Skyrift Shard.
 - Cooldown reduction does not shorten item cooldowns.
 - A consumable uses up one charge per use.
+
+The nine actives added with the boots branches and the new finals:
+
+- **Sprint** (Rushgale Striders): +35% move speed and +20% attack speed for 3 s.
+- **Replenish** (Wellspring Sabatons): you and allied heroes within 750 regain
+  150 mana, plus 5 per level.
+- **Brace** (Rampart Greaves): ends your slows and shields 180 damage, plus 14
+  per level, for 4 s.
+- **Rift Dash** (Skyrift Shard): dash up to 800 toward the cursor, then slow
+  enemies within 260 of the landing by 35% for 2 s.
+- **Rally** (Highcrest Banner): allied heroes within 900 get +20% move speed
+  and +25% attack speed for 5 s. The banner's aura gives allied heroes within
+  900 +3 armour and 2.5 health a second; it doesn't stack.
+- **Hex** (Wyrdwood Staff): the visible enemy hero nearest the cursor within
+  700 can't attack, cast or use items and is slowed 60% for 2.5 s.
+- **Frenzy** (Ravenous Sickle): for 5 s, +60% attack speed and +25%
+  lifesteal, but you take 15% more damage.
+- **Arc Burst** (Arcflare Wand): the enemy nearest the cursor within 800 takes
+  140 magic damage, plus 8 per level and half your ability power; enemies
+  within 260 of it take half that.
+- **Briar Ward** (Briarhide Cuirass): for 5 s, attackers take 60% of the
+  attack damage they deal you.
+
+Bots use all nine: a hurt or slowed bot braces, a fleeing one sprints or
+dashes home, a bot in a fight hexes, rallies, frenzies, bursts or wards, and a
+support refills its allies' mana.
 
 The passives:
 
@@ -164,8 +223,8 @@ lands.
 
 | Input | 3D client (Godot) | 2D client |
 | --- | --- | --- |
-| B | open or close the shop (tabs: Basics, Upgrades, Consumables) | open or close the shop list |
-| Left click an item | pick it: the details pane shows its recipe tree, marking parts you own and parts you're missing | buy it |
+| B | open or close the shop (tabs: Boots, Attack, Defence, Magic, Support, Consumables; rows Basic, Upgrade, Final) | open or close the shop list (by shelf, in three columns) |
+| Left click an item | pick it: the details pane shows what it is built from (parts you own and parts you're missing) and a card for each item it builds into; clicking a card picks that item | buy it |
 | Right click or double click an item | buy it (a recipe item buys its missing parts) | right click a completed item: make it the quick-buy goal |
 | Goal button in the details pane | make the picked item the quick-buy goal | |
 | N, or left/right click the quick-buy slot | buy the goal's next part; Shift + right-click clears it; AUTO toggles automatic purchases (default on) | buy the goal's next part; auto-buy is on |

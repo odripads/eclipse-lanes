@@ -2,7 +2,7 @@ extends SceneTree
 ## Slices painted item sheets into the per-item icons both clients read.
 ##
 ##   godot --headless --path godot -s tools/slice_items.gd -- <sheet.png> <slug,slug,...> [out dir]
-##   godot --headless --path godot -s tools/slice_items.gd -- --contact <icons dir> <out.png>
+##   godot --headless --path godot -s tools/slice_items.gd -- --contact <icons dir> <out.png> [columns]
 ##
 ## A sheet is any square-ish image of nine paintings in a 3x3 grid, read left to right,
 ## top to bottom, split by black gutters (docs/item_icon_prompts.md). The slugs name the
@@ -15,8 +15,8 @@ extends SceneTree
 ## ../assets/icons/items (shared: the 2D client embeds it, godot/build.sh copies it into
 ## the Godot project).
 ##
-## `--contact` lays every icon in a directory out on one sheet, 10 to a row at 96 px,
-## with its file name's initials under it, to check the set by eye.
+## `--contact` lays every icon in a directory out on one sheet in name order, 10 to a
+## row (or `columns`) at 96 px, to check the set by eye.
 
 const CELL := 128
 ## A pixel is gutter-dark when no channel exceeds this.
@@ -28,7 +28,7 @@ const FRINGE := 4
 func _init() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.size() >= 3 and args[0] == "--contact":
-		quit(_contact(args[1], args[2]))
+		quit(_contact(args[1], args[2], int(args[3]) if args.size() > 3 else 10))
 		return
 	if args.size() < 2:
 		push_error("usage: godot --headless --path godot -s tools/slice_items.gd -- <sheet.png> <slug,...x9> [out dir]")
@@ -149,8 +149,8 @@ static func _edge_run(p: PackedFloat32Array, from_end: bool) -> int:
 		k += 1
 	return k
 
-## Every PNG in `dir` on one sheet, 10 to a row at 96 px, in name order.
-func _contact(dir: String, out: String) -> int:
+## Every PNG in `dir` on one sheet, `cols` to a row at 96 px, in name order.
+func _contact(dir: String, out: String, cols: int) -> int:
 	var names := PackedStringArray()
 	for f in DirAccess.get_files_at(dir):
 		if f.get_extension().to_lower() == "png" and not f.begins_with("."):
@@ -161,7 +161,7 @@ func _contact(dir: String, out: String) -> int:
 		return 1
 	const S := 96
 	const PAD := 6
-	var cols := 10
+	cols = maxi(cols, 1)
 	var rows := (names.size() + cols - 1) / cols
 	var sheet := Image.create_empty(cols * (S + PAD) + PAD, rows * (S + PAD) + PAD, false, Image.FORMAT_RGB8)
 	sheet.fill(Color(0.1, 0.1, 0.12))
