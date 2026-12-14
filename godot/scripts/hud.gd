@@ -253,10 +253,7 @@ func minimap_under_mouse() -> Vector2:
 	return Vector2.INF
 
 func blocks_edge_pan() -> bool:
-	if modal() or _shop:
-		return true
-	var m := root.get_local_mouse_position()
-	return rects.has("minimap") and (rects["minimap"] as Rect2).grow(16).has_point(m)
+	return mouse_over_ui()
 
 # ------------------------------------------------------------------ input
 
@@ -338,10 +335,14 @@ func _input(e: InputEvent) -> void:
 			battle.toggle_goal(_shop_pick)
 		return
 	if hit == "quick_buy":
-		if left:
+		if left or (mb.button_index == MOUSE_BUTTON_RIGHT and not mb.shift_pressed):
 			battle.quick_buy()
-		elif mb.button_index == MOUSE_BUTTON_RIGHT:
+		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.shift_pressed:
 			battle.clear_goal()
+		return
+	if hit == "quick_auto":
+		if left:
+			battle.toggle_auto_buy()
 		return
 	if hit == "courier_go" or hit == "courier_home":
 		if left:
@@ -639,7 +640,11 @@ static func satchel_rect(vp: Vector2) -> Rect2:
 
 static func satchel_rects(vp: Vector2) -> Dictionary:
 	var r := satchel_rect(vp)
-	var out := {"satchel": r, "quick_buy": Rect2(r.position.x + 12, r.position.y + 12, 46, 46)}
+	var out := {
+		"satchel": r,
+		"quick_buy": Rect2(r.position.x + 12, r.position.y + 12, 46, 46),
+		"quick_auto": Rect2(r.end.x - 54, r.position.y + 12, 42, 46),
+	}
 	for s in SimBridge.stash_slots():
 		out["stash%d" % s] = Rect2(r.position.x + 74 + s * 44, r.position.y + 70, 38, 38)
 	var w := (r.size.x - 34) * 0.5
@@ -2624,7 +2629,7 @@ func _details(st: Dictionary, lay: Dictionary, have: PackedInt32Array, m: Vector
 		rects.erase("shop_buy")
 		rects.erase("shop_goal")
 		var lines := ["Click an item to see its recipe", "Right-click or double-click buys it",
-			"Tab + click sets the quick-buy goal, N buys its parts", "Away from shops, buys wait in the stash",
+			"Tab + click sets the goal; auto-buy is on by default", "Away from shops, buys wait in the stash",
 			"C sends your courier with your stash"]
 		for j in lines.size():
 			Ui.mid(root, lines[j], d.get_center().x, d.position.y + 48 + j * 30, 15 if j == 0 else 14, Defs.LIGHT if j == 0 else Defs.SOFT)
@@ -2848,7 +2853,15 @@ func _satchel(st: Dictionary) -> void:
 		Ui.text(root, "Quick-buy", Vector2(tx, q.position.y + 18), 15, Defs.LIGHT, Ui.bold())
 		Ui.text(root, "Pick an upgrade in the shop, then Quick-buy", Vector2(tx, q.position.y + 40), 13, Defs.SOFT)
 	if qhot and goal >= 0:
-		_tooltip = _small_tip("Click or N buys the next part    •    Right-click clears the goal", q)
+		_tooltip = _small_tip("Click, right-click or N buys the next part    •    Shift + right-click clears the goal", q)
+	var auto: Rect2 = lay["quick_auto"]
+	var auto_on := bool(st.get("auto_buy", true))
+	var ahot := auto.has_point(m)
+	Ui.panel(root, auto, Defs.SLATE_HI if ahot else Defs.SLATE, Defs.GOLD if auto_on else Color(Defs.SOFT, 0.5), 4, 1, false)
+	Ui.mid(root, "AUTO", auto.get_center().x, auto.position.y + 17, 10, Defs.SOFT, Ui.bold())
+	Ui.mid(root, "ON" if auto_on else "OFF", auto.get_center().x, auto.end.y - 10, 12, Defs.GOLD if auto_on else Defs.SOFT, Ui.bold())
+	if ahot:
+		_tooltip = _small_tip("Auto-buy %s    •    Click to turn it %s" % ["on" if auto_on else "off", "off" if auto_on else "on"], auto)
 	# the stash
 	Ui.text(root, "Stash", Vector2(r.position.x + 14, r.position.y + 95), 15, Defs.SOFT, Ui.bold())
 	var counts: PackedInt32Array = st.get("stash", PackedInt32Array())

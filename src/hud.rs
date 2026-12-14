@@ -460,7 +460,7 @@ impl Match {
                         sim::WARD_CARRY
                     )
                 }
-                None if sim::ITEMS[i].sold == sim::AT_HIDDEN => {
+                None if sim::shop_stock(i) == sim::AT_HIDDEN => {
                     format!("{} is sold only at the hidden shops", SHOP[i].0)
                 }
                 None if sim::active_slot(i).is_some() && self.g.owned(0, i) > 0 => {
@@ -484,7 +484,10 @@ impl Match {
         self.g.set_goal(goal);
         sound("ui_click");
         self.toast(&match goal {
-            Some(k) => format!("Quick-buy: {}    •    N buys the next part", SHOP[k].0),
+            Some(k) => format!(
+                "Quick-buy: {}    •    Auto-buy buys each affordable part",
+                SHOP[k].0
+            ),
             None => "Quick-buy cleared".to_string(),
         });
     }
@@ -558,8 +561,15 @@ impl Match {
                     } else if !self.tab {
                         self.trade(i, right, sound);
                     }
-                } else if quick_line().contains(m) && left {
-                    self.quick_buy(sound);
+                } else if quick_line().contains(m) {
+                    if right
+                        && (is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift))
+                    {
+                        self.g.set_goal(None);
+                        self.toast("Quick-buy cleared");
+                    } else {
+                        self.quick_buy(sound);
+                    }
                 } else if stash_line().contains(m) {
                     self.courier(right, sound);
                 }
@@ -1012,7 +1022,7 @@ impl Match {
                     draw_circle(q.right(), q.y + 2., 3., if got { TEAM[0] } else { TEAM[1] });
                 }
             }
-            if sim::ITEMS[i].sold == sim::AT_HIDDEN && reach & sim::AT_HIDDEN == 0 {
+            if sim::shop_stock(i) == sim::AT_HIDDEN && reach & sim::AT_HIDDEN == 0 {
                 ui.text(
                     "hidden",
                     r.right() - 104.,
@@ -1068,7 +1078,7 @@ impl Match {
                 );
             }
             _ => ui.text(
-                "Quick-buy: right-click an upgrade to build toward it, then N buys its next part",
+                "Quick-buy: right-click an upgrade to build toward it; auto-buy is on",
                 q.x + 12.,
                 q.y + 23.,
                 14.,

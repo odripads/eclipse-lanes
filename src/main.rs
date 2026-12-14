@@ -493,6 +493,10 @@ impl Match {
                 self.toast(&format!("Level {} reached", u.level));
             }
         }
+        for k in self.g.take_auto_purchases() {
+            a.ui("buy");
+            self.toast(&format!("Auto-buy: {}", sim::SHOP[k].0));
+        }
         a.react(&self.g, self.cam, 0);
         let near = |p: Vec2| (p.x - self.cam.x).abs() < 1300. && (p.y - self.cam.y).abs() < 950.;
         let mut news = None;
