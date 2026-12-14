@@ -12,7 +12,10 @@ fn main() {
             .filter_map(|e| e.ok().map(|e| e.path()))
             .filter(|p| p.extension().is_some_and(|x| x == "txt"))
             // skip macOS AppleDouble files (`._name`) that exFAT volumes sprout
-            .filter(|p| !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')))
+            .filter(|p| {
+                !p.file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with('.'))
+            })
             .collect();
         manifests.sort();
         for txt in manifests {
@@ -38,7 +41,11 @@ fn main() {
     // every time when a watched path does not exist)
     println!("cargo:rerun-if-changed=assets/icons");
     let mut icons = String::new();
-    for (konst, dir) in [("SHEETS", "spells"), ("ITEM_ART", "items"), ("CHROME", "ui")] {
+    for (konst, dir) in [
+        ("SHEETS", "spells"),
+        ("ITEM_ART", "items"),
+        ("CHROME", "ui"),
+    ] {
         let dir = Path::new("assets/icons").join(dir);
         if dir.is_dir() {
             println!("cargo:rerun-if-changed={}", dir.display());
@@ -48,7 +55,9 @@ fn main() {
             .unwrap_or_default();
         pngs.retain(|p| {
             p.extension().is_some_and(|x| x == "png")
-                && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))
+                && !p
+                    .file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with('.'))
         });
         pngs.sort();
         icons += &format!("const {konst}: &[(&str, &[u8])] = &[\n");
@@ -60,5 +69,9 @@ fn main() {
         }
         icons += "];\n";
     }
-    fs::write(Path::new(&env::var("OUT_DIR").unwrap()).join("icons.rs"), icons).unwrap();
+    fs::write(
+        Path::new(&env::var("OUT_DIR").unwrap()).join("icons.rs"),
+        icons,
+    )
+    .unwrap();
 }
