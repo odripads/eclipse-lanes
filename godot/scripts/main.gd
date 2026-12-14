@@ -44,7 +44,7 @@ func _process(_dt: float) -> void:
 	_rec_label.visible = Recorder.active()
 	if Recorder.active():
 		if Recorder.blocked():
-			_rec_label.text = "REC blocked: allow Screen Recording for the app that launched Eclipse"
+			_rec_label.text = "REC blocked: turn on Godot in System Settings > Privacy & Security > Screen & System Audio Recording, then reopen Eclipse"
 		else:
 			var t := int(Recorder.elapsed())
 			_rec_label.text = "● REC %d:%02d" % [t / 60, t % 60]
