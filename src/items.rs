@@ -28,6 +28,19 @@ pub const AT_BASE: u8 = 1;
 pub const AT_SIDE: u8 = 2;
 pub const AT_HIDDEN: u8 = 4;
 
+/// Keep the exclusive-shop rules available without gating the current base shop.
+pub const EXCLUSIVE_SHOP_STOCK: bool = false;
+
+/// Where `ITEMS[k]` can currently be bought. The original `Item::sold` flags stay
+/// intact so exclusive side and hidden stock can be restored with the flag above.
+pub fn shop_stock(k: usize) -> u8 {
+    if EXCLUSIVE_SHOP_STOCK {
+        ITEMS[k].sold
+    } else {
+        ITEMS[k].sold | AT_BASE
+    }
+}
+
 /// What an item adds to its holder. Attributes convert as `ATTRIBUTE_*` say;
 /// `Game::item_stats` folds them into health, mana, regeneration, armour, attack
 /// speed and ability power.

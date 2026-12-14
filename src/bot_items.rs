@@ -1,8 +1,8 @@
 // Included into sim.rs: how bots spend their gold and use their items. They
 // build their recommended items (`items::BUILDS`) one quick-buy goal at a time,
 // buy parts wherever they are (away from a shop into the stash, which the
-// courier then brings out), walk to a hidden shop for a part only sold there,
-// and use the newer item actives in a fight.
+// courier then brings out), and use the newer item actives in a fight. The old
+// hidden-shop errand stays behind the exclusive-stock flag.
 
 impl Game {
     /// Bot `i`'s build: the recommended items, with the Clearwater Charm (or
@@ -201,11 +201,10 @@ impl Game {
         }
     }
 
-    /// Where bot `i` should walk to shop, if anywhere: the build's next part is
-    /// sold only at the hidden shops, the bot can pay for it, it is healthy,
-    /// no enemy hero is near, and its own side's hidden shop is close enough.
+    /// Legacy exclusive-stock errand, disabled while every item is at base:
+    /// where bot `i` should walk when its next part is hidden-shop-only.
     pub(crate) fn bot_errand(&self, i: usize) -> Option<Vec2> {
-        if self.time < 600. || self.inner.ex[i].retreat {
+        if !EXCLUSIVE_SHOP_STOCK || self.time < 600. || self.inner.ex[i].retreat {
             return None;
         }
         let k = self.quick_buy_next(i)?;

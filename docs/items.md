@@ -7,9 +7,9 @@ courier and what items do are in `src/economy.rs`, and the bots' shopping is in
 
 There are 41 items:
 
-- **16 basic components.** Thirteen are sold at the base shops, eight of those
-  at the side shops too. Three rare parts (Penumbra Silk, Sunforged Core,
-  Eventide Heartstone) are sold only at the hidden shops.
+- **16 basic components.** All sixteen are sold at the base shops, eight of
+  those at the side shops too. The three rare parts (Penumbra Silk, Sunforged
+  Core and Eventide Heartstone) no longer require a hidden shop.
 - **20 completed items.** Each is made from two or three parts plus a
   recipe. Two of them are built from another completed item: Bloodmoon Fang
   from Gloamfang Saber, Starwell Orb from Duskglass Diadem.
@@ -28,11 +28,13 @@ Silk together dodge 36% of attacks.
 
 | Shop | Where | Sells | Who |
 | --- | --- | --- | --- |
-| Base shop | each team's fountain, within 700 | every item except the three rare parts | its own team, alive or dead |
-| Side shops | two barges moored on the river line just past the top and bottom lanes' bridges, toward the map corner: (360, 360) and (4440, 4440) | boots, the attribute, armour, regeneration and attack speed parts, and the consumables | both teams |
-| Hidden shops | a mirrored pair deep in each team's top jungle, between the hard and large camps: (1275, 2350) on Dawn's side, (2350, 1275) on Dusk's | the three rare parts | both teams |
+| Base shop | each team's fountain, within 700 | every item | its own team, alive or dead |
+| Side shops | two barges moored on the river line just past the top and bottom lanes' bridges, toward the map corner: (360, 360) and (4440, 4440) | no exclusive stock; selling only | both teams |
+| Hidden shops | a mirrored pair deep in each team's top jungle, between the hard and large camps: (1275, 2350) on Dawn's side, (2350, 1275) on Dusk's | no exclusive stock; selling only | both teams |
 
-You use a side or hidden shop by standing within 360 of it. The side shops
+No item requires a side or hidden shop. Their stalls remain as places to sell
+while standing within 360; the old exclusive-stock rules remain behind
+`EXCLUSIVE_SHOP_STOCK` in `src/items.rs`, disabled by default. The side shops
 sit on the river line, so both teams walk the same distance to them, and each
 one covers its lane's bend. They stay clear of the bridge decks and of the
 river boss's pit in the bottom river. The hidden shops are over 800 from every
@@ -46,12 +48,11 @@ height tiers added, so the stall moved.) Trees, rocks and shrubs keep a
 clearing round every stall (`SHOP_CLEARING`). `shop_sites_are_open_and_clear`
 checks all of this.
 
-- **Buying.** You can buy base-shop items from anywhere, even while dead.
+- **Buying.** You can buy every item from the base shop, even while dead.
   - At a shop that sells the item, it goes into your inventory (into the stash
     if the inventory is full).
   - Away from such a shop, it waits in the stash. The courier brings it out,
     or it moves into your inventory the next time you are home.
-  - The rare parts can only be bought at a hidden shop.
 - **Selling.** You can sell any held item at any shop in reach for half its
   full price. For a completed item, that is half of everything that went into
   it. Items in the stash can be sold at the base shop. A recipe you paid for
@@ -67,10 +68,13 @@ only for what is missing, two levels deep. A paid recipe combines with its
 parts where they meet: in the inventory, in the stash, or across both at the
 base shop.
 
-Pick a completed item as your **quick-buy goal**. **N**, or the quick-buy
-slot beside the console, buys its next missing part in recipe order. When you
-buy the last part, the recipe is paid and the item completes, in the
-inventory or in the stash. The goal then clears.
+Pick a completed item as your **quick-buy goal**. **N**, a left click or a
+right click on the quick-buy slot buys its next missing part in recipe order.
+**Auto-buy is ON by default**: it buys every next component as soon as you can
+afford it and shows a toast for each purchase. Click **AUTO** on the slot to
+toggle it. **Shift + right-click** clears the goal. When the last part is
+bought, the recipe is paid and the item completes, in the inventory or in the
+stash. The goal then clears.
 
 ## The courier
 
@@ -91,9 +95,8 @@ minimap shows only your own team's couriers: yours always (in gold), an
 ally's once it leaves its spot.
 
 Bots work through their hero's suggested build (the table at the end) one
-quick-buy goal at a time. They buy parts wherever they are, walk to a hidden
-shop for a rare part, and send their own courier for whatever waits in their
-stash.
+quick-buy goal at a time. They buy every part from the base shop wherever they
+are and send their own courier for whatever waits in their stash.
 
 ## The Lodestar Scroll
 
@@ -165,7 +168,7 @@ lands.
 | Left click an item | pick it: the details pane shows its recipe tree, marking parts you own and parts you're missing | buy it |
 | Right click or double click an item | buy it (a recipe item buys its missing parts) | right click a completed item: make it the quick-buy goal |
 | Goal button in the details pane | make the picked item the quick-buy goal | |
-| N, or the quick-buy slot | buy the goal's next part (right click the slot to clear the goal) | buy the goal's next part |
+| N, or left/right click the quick-buy slot | buy the goal's next part; Shift + right-click clears it; AUTO toggles automatic purchases (default on) | buy the goal's next part; auto-buy is on |
 | Tab + left click an item (shop open) | make it the quick-buy goal, as the Goal button does; no scoreboard while the shop is open, and a click with Tab down never buys | make a completed item the quick-buy goal; a click with Tab down never buys or sells |
 | T | aim a Lodestar Scroll; left click a friendly tower (or the fountain) in the world or on the minimap to teleport there; right click cancels | the same |
 | 1 to 6 | use the item in that slot, aimed at the cursor (a Watchlight's key aims it, a click plants it; a Lodestar Scroll's aims a teleport, like T) | the same |

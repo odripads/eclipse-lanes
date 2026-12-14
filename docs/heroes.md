@@ -486,9 +486,9 @@ its lane goes to meet the enemy creeps on its half (`farm_spot`), so nobody stan
   home to fetch wards to the stash and the courier.)
 
 **Items.** Each hero follows its item build (`items::BUILDS`) one quick-buy goal at a time, as a
-player would: the early parts outright, then each completed item part by part, bought wherever
-the bot stands (away from a shop into the stash, which the courier brings out), with a walk to a
-hidden shop for a part sold only there (`bot_errand`). Situational buys: one active item picked
+player would: the early parts outright, then each completed item part by part, bought from the
+base shop wherever the bot stands (away from base into the stash, which the courier brings out).
+Situational buys: one active item picked
 against the enemy lineup (`bot_active_pick`: supports carry the Lantern, divers the Shard),
 slotted in after the early parts, and a bot that keeps dying (`behind`: three deaths more than
 kills, or its side five kills down and two deaths of its own) builds its health item (Galeborne
