@@ -1,12 +1,12 @@
 // Included into sim.rs: the item economy's rules. The items themselves are data
 // in `items.rs`; this is buying and selling, the stash, recipes and the
-// quick-buy goal, the courier, and what item actives and passives do.
+// quick-buy goal, the couriers, and what item actives and passives do.
 
 /// A hero's gold, booked as it moves (see `Game::ledger`). Two balances hold at
 /// all times for a hero whose gold only ever changed through the game:
 /// `gold == earned + refunded - spent - lost - buyback`, and the worth of what
 /// it owns (inventory, stash, courier, paid recipes) equals
-/// `spent - sold_worth - used_worth`.
+/// `spent + granted - sold_worth - used_worth`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Ledger {
     /// Bounties and passive income.
@@ -22,6 +22,9 @@ pub struct Ledger {
     /// Full price of the items sold, and of the consumable charges used.
     pub sold_worth: usize,
     pub used_worth: usize,
+    /// Full price of the items the game gave for free (the Lodestar Scrolls of
+    /// the start and of each death: `Game::grant_scroll`).
+    pub granted: usize,
 }
 
 /// A hero's shopping state beside its inventory (`Unit::items`).
@@ -54,48 +57,79 @@ impl Default for Purse {
     }
 }
 
-/// Courier: walking speed, health, seconds to come back after it is killed, the
-/// enemy hero's bounty for killing it, and how close it hands items over.
+/// Courier (one per hero): walking speed, health, seconds to come back after it
+/// is killed, the enemy hero's bounty for killing it, and how close it hands
+/// items over.
 pub const COURIER_SPEED: f32 = 380.;
 pub const COURIER_HP: f32 = 300.;
 pub const COURIER_RESPAWN: f32 = 90.;
 pub const COURIER_BOUNTY: usize = 100;
 pub const COURIER_REACH: f32 = 150.;
 
-/// What a team's courier is doing.
+/// Lodestar Scroll: seconds of channel, the farthest a landing beside a tower
+/// strays from the tower's centre toward the aim, and the shortest trip worth a
+/// scroll (a landing nearer than this is refused: walk it).
+pub const TP_CHANNEL: f32 = 3.;
+pub const TP_SPREAD: f32 = 350.;
+pub const TP_MIN: f32 = 700.;
+/// `Ex::channel_slot` while a hero reads a Lodestar Scroll (abilities use 0 to 3).
+pub const TP_SLOT: usize = 4;
+
+/// A Lodestar Scroll teleport under way. Its channel runs in `Ex::channel`
+/// (with `Ex::channel_slot == TP_SLOT`), so whatever breaks a channel breaks it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Teleport {
+    /// Where the hero will stand.
+    pub to: Vec2,
+    /// The allied tower it goes to (None: its fountain).
+    pub dest: Option<usize>,
+}
+
+/// What a hero's courier is doing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Errand {
     /// Waiting by the fountain (or walking back to it to fetch an order).
     Idle,
-    /// Carrying a hero's stash out to that hero.
+    /// Carrying its hero's stash out to that hero (the index is its hero's).
     Deliver(usize),
-    /// Walking home; anything still carried goes back into its owner's stash.
+    /// Walking home; anything still carried goes back into its hero's stash.
     Return,
 }
 
-/// Each team's courier: a unit (`Kind::Courier`) that ferries stash items out
-/// to heroes, one hero's order at a time, first come first served.
+/// Each hero's own courier: a unit (`Kind::Courier`) of the hero's team that
+/// ferries that hero's stash out to it and serves nobody else.
+/// `State::couriers[h]` is hero `h`'s.
 #[derive(Clone, Debug)]
 pub struct Courier {
     /// Its index in `Game::units`.
     pub unit: usize,
+    /// The hero it serves.
+    pub hero: usize,
     pub errand: Errand,
-    /// Items it carries, and whose they are.
+    /// Items it carries (always its hero's).
     pub carry: [usize; ITEM_KINDS],
-    pub owner: Option<usize>,
-    /// Heroes waiting for a delivery.
-    pub queue: Vec<usize>,
+    /// Its hero asked for a delivery: it loads the stash at home and sets out.
+    pub called: bool,
     /// Sim time it comes back after being killed.
     pub back_at: f32,
     pub deliveries: usize,
     pub deaths: usize,
 }
 
-/// Where team `team`'s courier waits: beside the fountain, off the walk out.
-pub fn courier_home(team: usize) -> Vec2 {
+/// Where hero `h`'s courier waits: beside its team's fountain, off the walk
+/// out. The fountains sit in opposite corners; Dawn's five couriers stand in a
+/// row along the bottom edge and Dusk's along the top, past the heroes' start
+/// spots, in team-slot order.
+pub fn courier_home(h: usize) -> Vec2 {
+    let team = usize::from(h >= 5);
     let f = fountain(team);
-    let out = (vec2(SIZE / 2., SIZE / 2.) - f).normalize();
-    nav::grid().nearest_open(f + vec2(-out.y, out.x) * 190. + out * 40.)
+    let (along, edge) = if team == 0 {
+        (vec2(1., 0.), vec2(0., 1.))
+    } else {
+        (vec2(-1., 0.), vec2(0., -1.))
+    };
+    let k = (h % 5) as f32;
+    nav::grid().nearest_open(f + along * (300. + 36. * k) + edge * 25.)
 }
 
 fn pool_has(pool: &[usize; ITEM_KINDS], parts: &[usize]) -> bool {
@@ -304,8 +338,7 @@ impl Game {
     }
 
     fn carried(&self, i: usize) -> [usize; ITEM_KINDS] {
-        let c = &self.inner.couriers[self.units[i].team];
-        if c.owner == Some(i) { c.carry } else { [0; ITEM_KINDS] }
+        self.inner.couriers.get(i).map_or([0; ITEM_KINDS], |c| c.carry)
     }
 
     fn owned_pool(&self, i: usize) -> [usize; ITEM_KINDS] {
@@ -321,8 +354,7 @@ impl Game {
     /// Worth at full price of everything hero `i` owns, paid recipes included.
     pub fn worth(&self, i: usize) -> usize {
         let p = &self.inner.purse[i];
-        let c = &self.inner.couriers[self.units[i].team];
-        let carried = if c.owner == Some(i) { pool_worth(&c.carry) } else { 0 };
+        let carried = pool_worth(&self.carried(i));
         let recipes: usize = (0..ITEM_KINDS).map(|k| p.recipes[k] * ITEMS[k].cost).sum();
         pool_worth(&self.units[i].items) + pool_worth(&p.stash) + carried + recipes
     }
@@ -627,9 +659,19 @@ impl Game {
         (SHOP[k].2 as f32 * SELL_FRACTION) as usize
     }
 
+    /// Whether `ITEMS[k]` may be sold: everything but the Lodestar Scroll (the
+    /// game hands those out, so selling them would mint gold).
+    pub fn sellable(k: usize) -> bool {
+        k < ITEM_KINDS && k != LODESTAR
+    }
+
     /// Hero `i` sells one `ITEMS[k]` from its inventory, at any shop in reach.
     pub(crate) fn sell_by(&mut self, i: usize, k: usize) -> bool {
-        if i >= 10 || k >= ITEM_KINDS || self.shops_in_reach(i) == 0 || self.units[i].items[k] == 0 {
+        if i >= 10
+            || !Self::sellable(k)
+            || self.shops_in_reach(i) == 0
+            || self.units[i].items[k] == 0
+        {
             return false;
         }
         self.units[i].items[k] -= 1;
@@ -640,7 +682,7 @@ impl Game {
     /// Hero `i` sells one `ITEMS[k]` waiting in its stash (at its base shop).
     pub(crate) fn sell_stash_by(&mut self, i: usize, k: usize) -> bool {
         if i >= 10
-            || k >= ITEM_KINDS
+            || !Self::sellable(k)
             || self.shops_in_reach(i) & AT_BASE == 0
             || self.inner.purse[i].stash[k] == 0
         {
@@ -675,26 +717,32 @@ impl Game {
         self.after_change(i, true);
     }
 
-    // ---------------------------------------------------------------- courier
+    // ---------------------------------------------------------------- couriers
 
-    /// Team `team`'s courier.
-    pub fn courier(&self, team: usize) -> &Courier {
-        &self.inner.couriers[team.min(1)]
+    /// Hero `h`'s courier.
+    pub fn courier(&self, h: usize) -> &Courier {
+        &self.inner.couriers[h.min(self.inner.couriers.len() - 1)]
     }
 
-    /// Place both couriers beside their fountains (match start).
+    /// The courier whose unit is `u`, by its hero's index.
+    fn courier_of_unit(&self, u: usize) -> Option<usize> {
+        self.inner.couriers.iter().position(|c| c.unit == u)
+    }
+
+    /// Place every hero's courier beside its fountain (match start).
     fn spawn_couriers(&mut self) {
-        for team in 0..2 {
-            let i = self.push(team, Kind::Courier, courier_home(team));
+        for h in 0..10 {
+            let team = self.units[h].team;
+            let i = self.push(team, Kind::Courier, courier_home(h));
             let u = &mut self.units[i];
             u.max_hp = COURIER_HP;
             u.hp = COURIER_HP;
             self.inner.couriers.push(Courier {
                 unit: i,
+                hero: h,
                 errand: Errand::Idle,
                 carry: [0; ITEM_KINDS],
-                owner: None,
-                queue: vec![],
+                called: false,
                 back_at: 0.,
                 deliveries: 0,
                 deaths: 0,
@@ -702,14 +750,15 @@ impl Game {
         }
     }
 
-    /// Ask the team courier to bring hero `i`'s stash out to it. False with an
-    /// empty stash or a dead hero.
+    /// Send hero `i`'s courier out with its stash (it fetches it at home first).
+    /// False with an empty stash, a dead hero, or nothing that would fit in the
+    /// hero's inventory.
     pub(crate) fn courier_deliver_by(&mut self, i: usize) -> bool {
         if i >= 10 || !self.alive(i) || slots_used(&self.inner.purse[i].stash) == 0 {
             return false;
         }
-        let c = &mut self.inner.couriers[self.units[i].team];
-        if c.errand == Errand::Deliver(i) || c.queue.contains(&i) {
+        let c = &self.inner.couriers[i];
+        if c.errand == Errand::Deliver(i) || c.called {
             return true;
         }
         let mut carry = [0; ITEM_KINDS];
@@ -728,45 +777,49 @@ impl Game {
         if !self.hand_over_plan(i, carry, stash).moved {
             return false;
         }
-        let c = &mut self.inner.couriers[self.units[i].team];
-        c.queue.push(i);
+        self.inner.couriers[i].called = true;
         true
     }
 
-    /// Call team `team`'s courier home; what it carries goes back to the stash.
-    pub(crate) fn courier_return_team(&mut self, team: usize) -> bool {
-        let c = &mut self.inner.couriers[team];
-        c.queue.clear();
+    /// Call hero `i`'s courier home; what it carries goes back to the stash.
+    pub(crate) fn courier_return_by(&mut self, i: usize) -> bool {
+        if i >= 10 {
+            return false;
+        }
+        let c = &mut self.inner.couriers[i];
+        c.called = false;
         if matches!(c.errand, Errand::Deliver(_)) {
             c.errand = Errand::Return;
         }
         true
     }
 
-    /// The courier's turn: fetch the next order at the fountain, walk it out,
-    /// hand it over, walk home.
+    /// A courier's turn: fetch its hero's stash at the fountain when called,
+    /// walk it out, hand it over, walk home.
     fn act_courier(&mut self, i: usize, dt: f32) {
-        let team = self.units[i].team;
-        let home = courier_home(team);
+        let Some(h) = self.courier_of_unit(i) else {
+            return;
+        };
+        let home = courier_home(h);
         let pos = self.units[i].pos;
-        match self.inner.couriers[team].errand {
+        match self.inner.couriers[h].errand {
             Errand::Idle => {
-                if self.inner.couriers[team].queue.is_empty() {
+                if !self.inner.couriers[h].called {
                     if pos.distance(home) > 30. {
-                        self.move_to(i, home, dt);
+                        self.courier_walk(i, home, dt);
                     }
                     return;
                 }
                 if pos.distance(home) > 60. {
-                    self.move_to(i, home, dt);
+                    self.courier_walk(i, home, dt);
                     return;
                 }
-                let h = self.inner.couriers[team].queue.remove(0);
+                self.inner.couriers[h].called = false;
                 if !self.alive(h) || slots_used(&self.inner.purse[h].stash) == 0 {
                     return;
                 }
                 // load what fits on its back
-                let c = &mut self.inner.couriers[team];
+                let c = &mut self.inner.couriers[h];
                 let stash = &mut self.inner.purse[h].stash;
                 for k in 0..ITEM_KINDS {
                     while stash[k] > 0 {
@@ -779,30 +832,55 @@ impl Game {
                         stash[k] -= 1;
                     }
                 }
-                c.owner = Some(h);
                 c.errand = Errand::Deliver(h);
             }
-            Errand::Deliver(h) => {
+            Errand::Deliver(_) => {
                 if !self.alive(h) {
-                    self.inner.couriers[team].errand = Errand::Return;
+                    self.inner.couriers[h].errand = Errand::Return;
                     return;
                 }
                 let to = self.units[h].pos;
                 if pos.distance(to) <= COURIER_REACH {
-                    self.hand_over(team, h);
-                    self.inner.couriers[team].errand = Errand::Return;
+                    self.hand_over(h);
+                    self.inner.couriers[h].errand = Errand::Return;
                 } else {
-                    self.move_to(i, to, dt);
+                    self.courier_walk(i, to, dt);
                 }
             }
             Errand::Return => {
                 if pos.distance(home) <= 40. {
-                    self.unload(team);
-                    self.inner.couriers[team].errand = Errand::Idle;
+                    self.unload(h);
+                    self.inner.couriers[h].errand = Errand::Idle;
                 } else {
-                    self.move_to(i, home, dt);
+                    self.courier_walk(i, home, dt);
                 }
             }
+        }
+    }
+
+    /// Courier unit `i` walks toward `goal`. Couriers have no body in the crowd
+    /// (`separate` skips them), but they never float through a tower or a core:
+    /// one that strays into a plinth is set back on its rim, a little way round
+    /// toward the side its goal lies on.
+    fn courier_walk(&mut self, i: usize, goal: Vec2, dt: f32) {
+        self.move_to(i, goal, dt);
+        let mut p = self.units[i].pos;
+        for s in STRUCT0..FIRST_MINION.min(self.units.len()) {
+            if !self.alive(s) {
+                continue;
+            }
+            let c = self.units[s].pos;
+            let rim = body(self.units[s].kind).0 + body(Kind::Courier).0;
+            let d = p - c;
+            if d.length_squared() >= rim * rim {
+                continue;
+            }
+            let out = d.try_normalize().unwrap_or(vec2(1., 0.));
+            let side = if out.perp_dot(goal - c) >= 0. { 1. } else { -1. };
+            p = c + Vec2::from_angle(0.06 * side).rotate(out) * rim;
+        }
+        if p != self.units[i].pos {
+            self.units[i].pos = nav::grid().nearest_open(p);
         }
     }
 
@@ -837,15 +915,15 @@ impl Game {
         Handover { inv, stash, recipes, carry, moved }
     }
 
-    /// The courier gives hero `h` what fits in its inventory, including anything
-    /// that forms immediately from the handover.
-    fn hand_over(&mut self, team: usize, h: usize) {
-        let plan = self.hand_over_plan(h, self.inner.couriers[team].carry, self.inner.purse[h].stash);
+    /// Hero `h`'s courier gives it what fits in its inventory, including
+    /// anything that forms immediately from the handover.
+    fn hand_over(&mut self, h: usize) {
+        let plan = self.hand_over_plan(h, self.inner.couriers[h].carry, self.inner.purse[h].stash);
         if plan.moved {
             self.units[h].items = plan.inv;
             self.inner.purse[h].stash = plan.stash;
             self.inner.purse[h].recipes = plan.recipes;
-            let c = &mut self.inner.couriers[team];
+            let c = &mut self.inner.couriers[h];
             c.carry = plan.carry;
             c.deliveries += 1;
             let at = self.units[h].pos;
@@ -854,25 +932,30 @@ impl Game {
         }
     }
 
-    /// What the courier still carries goes back into its owner's stash.
-    fn unload(&mut self, team: usize) {
-        let c = &mut self.inner.couriers[team];
-        if let Some(h) = c.owner.take() {
-            for k in 0..ITEM_KINDS {
-                self.inner.purse[h].stash[k] += c.carry[k];
-                c.carry[k] = 0;
-            }
-            self.after_change(h, false);
+    /// What hero `h`'s courier still carries goes back into the hero's stash.
+    fn unload(&mut self, h: usize) {
+        let c = &mut self.inner.couriers[h];
+        if c.carry.iter().all(|&n| n == 0) {
+            return;
         }
+        for k in 0..ITEM_KINDS {
+            self.inner.purse[h].stash[k] += c.carry[k];
+            c.carry[k] = 0;
+        }
+        self.after_change(h, false);
     }
 
-    /// The courier fell: its load returns to the stash, the killer's hero is
-    /// paid, and it comes back after `COURIER_RESPAWN`.
+    /// A courier fell: its load returns to its hero's stash, the killer's hero
+    /// is paid, and it comes back after `COURIER_RESPAWN`.
     fn courier_died(&mut self, v: usize, killer: usize) {
+        let Some(h) = self.courier_of_unit(v) else {
+            return;
+        };
         let team = self.units[v].team;
-        self.unload(team);
-        let c = &mut self.inner.couriers[team];
+        self.unload(h);
+        let c = &mut self.inner.couriers[h];
         c.errand = Errand::Idle;
+        c.called = false;
         c.back_at = self.time + COURIER_RESPAWN;
         c.deaths += 1;
         let hero = if killer < 10 {
@@ -883,21 +966,168 @@ impl Game {
         if let Some(k) = hero.filter(|&k| self.units[k].team != team) {
             self.bounty(k, COURIER_BOUNTY);
         }
-        self.log(format!("{}'s courier was killed", ["Dawn", "Dusk"][team]));
+        let name = match self.units[h].kind {
+            Kind::Hero(id) => HEROES[id % HEROES.len()],
+            _ => "A",
+        };
+        self.log(format!("{name}'s courier was killed"));
     }
 
     /// Bring dead couriers back on time.
     fn tick_couriers(&mut self) {
-        for team in 0..self.inner.couriers.len() {
-            let i = self.inner.couriers[team].unit;
-            if !self.alive(i) && self.time >= self.inner.couriers[team].back_at {
+        for h in 0..self.inner.couriers.len() {
+            let i = self.inner.couriers[h].unit;
+            if !self.alive(i) && self.time >= self.inner.couriers[h].back_at {
                 let u = &mut self.units[i];
                 u.hp = u.max_hp;
-                u.pos = courier_home(team);
+                u.pos = courier_home(h);
                 self.inner.ex[i] = Ex::default();
-                self.inner.couriers[team].errand = Errand::Idle;
+                self.inner.couriers[h].errand = Errand::Idle;
             }
         }
+    }
+
+    // ---------------------------------------------------------------- the Lodestar Scroll
+
+    /// One more Lodestar Scroll for hero `i` from the game (one at the start,
+    /// one on each death): onto its stack, else into a free inventory slot, else
+    /// the stash (none when that is full too). Booked as `Ledger::granted`.
+    fn grant_scroll(&mut self, i: usize) {
+        if i >= 10 {
+            return;
+        }
+        let k = LODESTAR;
+        let mut inv = self.units[i].items;
+        inv[k] += 1;
+        if slots_used(&inv) <= MAX_ITEMS {
+            self.units[i].items = inv;
+        } else {
+            let mut stash = self.inner.purse[i].stash;
+            stash[k] += 1;
+            if slots_used(&stash) > STASH_SLOTS {
+                return;
+            }
+            self.inner.purse[i].stash = stash;
+        }
+        self.inner.purse[i].ledger.granted += SHOP[k].2;
+        self.after_change(i, false);
+    }
+
+    /// Where a Lodestar Scroll aimed at `p` takes hero `i`: (the standing allied
+    /// tower nearest `p`, or None when its fountain is nearer; the spot it lands
+    /// on). Beside a tower it lands toward the aim, at most `TP_SPREAD` from the
+    /// tower's centre and clear of its body (aimed at the tower itself: on its
+    /// home side); at the fountain, toward the aim within 250. Always open ground.
+    pub fn tp_target(&self, i: usize, p: Vec2) -> (Option<usize>, Vec2) {
+        let team = self.units[i].team;
+        let f = fountain(team);
+        let mut best: (Option<usize>, f32) = (None, p.distance(f));
+        for s in STRUCT0..FIRST_MINION.min(self.units.len()) {
+            let u = &self.units[s];
+            if u.team == team && u.kind == Kind::Tower && u.hp > 0. && p.distance(u.pos) < best.1 {
+                best = (Some(s), p.distance(u.pos));
+            }
+        }
+        let to = match best.0 {
+            Some(s) => {
+                let c = self.units[s].pos;
+                let gap = body(Kind::Tower).0 + body(Kind::Hero(0)).0 + 30.;
+                let d = p.distance(c);
+                let dir = if d > gap * 0.5 {
+                    (p - c) / d
+                } else {
+                    (f - c).normalize_or_zero()
+                };
+                c + dir * d.clamp(gap, TP_SPREAD)
+            }
+            None => f + (p - f).clamp_length_max(250.),
+        };
+        (best.0, self.ground(to))
+    }
+
+    /// Hero `i` may start a Lodestar Scroll teleport now: it holds one in its
+    /// inventory, the scroll is off cooldown, and the hero is alive and free to
+    /// act (not stunned, silenced, aloft, knocked back or rising from the Ember).
+    pub fn tp_ready(&self, i: usize) -> bool {
+        let Some(slot) = active_slot(LODESTAR) else {
+            return false;
+        };
+        self.item_ready(i, slot) && self.inner.ex[i].silence <= 0. && !self.ember_reviving(i)
+    }
+
+    /// Hero `i` reads a Lodestar Scroll aimed at `p` (see `tp_target`): it stands
+    /// channelling for `TP_CHANNEL`, then appears at the landing. Like any order
+    /// it ends a cast point or a channel under way (an earlier teleport too). A
+    /// stun, a silence, being moved, any later order, or the tower falling breaks
+    /// it; only a teleport that lands uses up the scroll and starts its cooldown.
+    /// False when not `tp_ready`, or when the landing is under `TP_MIN` away.
+    pub(crate) fn teleport_by(&mut self, i: usize, p: Vec2) -> bool {
+        if !self.tp_ready(i) {
+            return false;
+        }
+        let (dest, to) = self.tp_target(i, p);
+        if self.units[i].pos.distance(to) < TP_MIN {
+            return false;
+        }
+        self.cancel_cast(i);
+        self.break_channel(i);
+        self.interrupt(i);
+        let rest = self.rest_order(i);
+        let e = &mut self.inner.ex[i];
+        e.order = rest;
+        e.target = None;
+        e.channel = TP_CHANNEL;
+        e.channel_slot = TP_SLOT;
+        e.tp = Some(Teleport { to, dest });
+        self.cue(to, Cue::TeleportStart { src: i });
+        true
+    }
+
+    /// Teleports under way: one whose tower fell (or whose hero lost its
+    /// scroll) is called off; one whose channel ran out lands, using up a scroll
+    /// and starting the cooldown.
+    fn tick_teleports(&mut self) {
+        let k = LODESTAR;
+        let Some(slot) = active_slot(k) else {
+            return;
+        };
+        for i in 0..10.min(self.units.len()) {
+            let Some(t) = self.inner.ex[i].tp else {
+                continue;
+            };
+            if !self.alive(i) || t.dest.is_some_and(|s| !self.alive(s)) || self.units[i].items[k] == 0 {
+                self.break_channel(i);
+                continue;
+            }
+            if self.inner.ex[i].channel > 0. {
+                continue;
+            }
+            self.inner.ex[i].tp = None;
+            let team = self.units[i].team;
+            let from = self.units[i].pos;
+            let to = self.ground(t.to);
+            self.relocate(i, to, true);
+            self.units[i].items[k] -= 1;
+            self.inner.purse[i].ledger.used_worth += SHOP[k].2;
+            self.sync_slots(i);
+            self.inner.ex[i].item_cd[slot] = ITEM_COOLDOWN[slot];
+            self.inner.item_uses[slot] += 1;
+            self.inner.tp_landed[team] += 1;
+            self.fx(from, from, 60., team, 0.5, 14);
+            self.fx(to, to, 60., team, 0.5, 14);
+            self.cue(to, Cue::Teleport { src: i });
+        }
+    }
+
+    /// Teleports under way that `team` sees: (hero, landing, seconds left). Its
+    /// own heroes' always; an enemy's while `team` sees the landing.
+    pub fn teleports(&self, team: usize) -> Vec<(usize, Vec2, f32)> {
+        (0..10.min(self.units.len()))
+            .filter_map(|i| {
+                let t = self.inner.ex[i].tp?;
+                (self.units[i].team == team || self.sees(team, t.to)).then_some((i, t.to, self.inner.ex[i].channel))
+            })
+            .collect()
     }
 
     // ---------------------------------------------------------------- item actives
@@ -945,6 +1175,8 @@ impl Game {
             return false;
         };
         match act {
+            // a channel, not an instant use: the scroll is spent on landing
+            Use::Teleport => return self.teleport_by(i, p),
             // shed roots, silences, slows and poisons
             Use::Cleanse => {
                 let id = self.units[i].id;

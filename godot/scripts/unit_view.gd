@@ -199,8 +199,12 @@ func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -
 		# flat ground only: not stretched up river banks and slopes
 		ring.normal_fade = 0.55
 		add_child(ring)
-	elif kind == Defs.K_MELEE or kind == Defs.K_RANGED or kind == Defs.K_NEUTRAL or kind == Defs.K_COURIER:
+	elif kind == Defs.K_MELEE or kind == Defs.K_RANGED or kind == Defs.K_NEUTRAL:
 		ring = make_decal(ring_texture(), r * S * 2.0 * 2.0, Defs.TEAM[team] * Color(1, 1, 1, 0.45))
+		add_child(ring)
+	elif kind == Defs.K_COURIER:
+		# a smaller, fainter ring: five couriers wait side by side at each fountain
+		ring = make_decal(ring_texture(), r * S * 2.0 * 1.3, Defs.TEAM[team] * Color(1, 1, 1, 0.35))
 		add_child(ring)
 	elif kind == Defs.K_WARD:
 		ring = make_decal(ring_texture(), r * S * 2.0 * 3.0, Defs.TEAM[team] * Color(1.2, 1.2, 1.2, 0.7))

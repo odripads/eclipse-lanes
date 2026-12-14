@@ -138,6 +138,9 @@ pub enum Use {
     Tea,
     /// Sunflare Powder: reveal and slow invisible enemies near.
     Powder,
+    /// Lodestar Scroll: channel, then step out beside an allied tower or at the
+    /// fountain (the rules are in `sim.rs`: `TP_CHANNEL`, `Game::teleport_by`).
+    Teleport,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -267,9 +270,14 @@ pub const HORIZON_GLAIVE: usize = 35;
 pub const DAWNMILK_FLASK: usize = 36;
 pub const DUSKBERRY_TEA: usize = 37;
 pub const SUNFLARE_POWDER: usize = 38;
-/// The Watchlight: a ward from the team's limited stock, planted with T (the
-/// rules are in `sim.rs`: `WARD_STOCK`, `WARD_CARRY`, `Game::plant`).
+/// The Watchlight: a ward from the team's limited stock, planted from its
+/// inventory slot (the rules are in `sim.rs`: `WARD_STOCK`, `WARD_CARRY`,
+/// `Game::plant`).
 pub const WATCHLIGHT: usize = 39;
+/// The Lodestar Scroll: a teleport to an allied tower or the fountain. Every
+/// hero starts with one and gets another on each death (`sim.rs`: `TP_CHANNEL`,
+/// `Game::teleport_by`, `Game::grant_scroll`).
+pub const LODESTAR: usize = 40;
 
 /// Every item, by index.
 pub const ITEMS: [Item; ITEM_KINDS] = [
@@ -508,11 +516,11 @@ pub const ITEMS: [Item; ITEM_KINDS] = [
         BASE_SIDE,
         Use::Powder,
     ),
-    // 39: the Watchlight, planted with its own key (T) rather than used from
-    // its slot, so it has no active
+    // 39: the Watchlight, planted where its slot key aims it (an order of its
+    // own, `Game::plant`) rather than used at once, so it has no active
     Item {
         name: "Watchlight",
-        text: "Plant within 500 (T): a hidden eye that sees 1600 around, high ground included, for 6 min. Stacks in one slot, two at most; limited team stock",
+        text: "Plant within 500 (its slot key, then click): a hidden eye that sees 1600 around, high ground included, for 6 min. Stacks in one slot, two at most; limited team stock",
         category: Category::Consumable,
         cost: 75,
         parts: &[],
@@ -522,6 +530,14 @@ pub const ITEMS: [Item; ITEM_KINDS] = [
         active: None,
         boots: false,
     },
+    // 40: the teleport
+    consumable(
+        "Lodestar Scroll",
+        "Use (T or its slot key, then click): channel 3 s, then appear beside the allied tower nearest the click, or at the fountain. Stun, silence or any order breaks it; only a finished teleport uses the scroll. You start with one and get one each death. Stacks in one slot; can't be sold",
+        100,
+        BASE_SIDE,
+        Use::Teleport,
+    ),
 ];
 
 /// Full price of `ITEMS[k]`: its own cost plus, for a completed item, every
@@ -609,6 +625,7 @@ const fn cooldown_of(u: Use) -> f32 {
         Use::Flask => 1.,
         Use::Tea => 1.,
         Use::Powder => 1.,
+        Use::Teleport => 70.,
     }
 }
 
@@ -704,6 +721,7 @@ pub fn item_sound(k: usize) -> &'static str {
         Some(Use::BloodMoon) => "roar",
         Some(Use::Flask) | Some(Use::Tea) => "heal",
         Some(Use::Powder) => "magic_hit",
+        Some(Use::Teleport) => "magic_cast",
         None => "buy",
     }
 }

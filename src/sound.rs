@@ -1506,6 +1506,11 @@ impl Audio {
                     let k = items::ACTIVE_ITEMS[slot.min(items::ACTIVES - 1)];
                     self.play(items::item_sound(k), 0.55 * v * mine, 0.05)
                 }
+                // a Lodestar Scroll: a hum at the landing as the channel starts, a
+                // blink as the hero arrives (yours is heard wherever the camera is)
+                Cue::TeleportStart { src } => self.play("magic_cast", 0.45 * if src == me { v.max(0.5) } else { v }, 0.05),
+                Cue::Teleport { src } => self.play("blink", 0.5 * if src == me { v.max(0.6) } else { v }, 0.05),
+                Cue::TeleportCancel { src } if src == me => self.play("blink", 0.25, 0.05),
                 // a Watchlight planted (louder when it is yours)
                 Cue::Plant { src } => {
                     let mine = if src == me { 1.3 } else { 1. };

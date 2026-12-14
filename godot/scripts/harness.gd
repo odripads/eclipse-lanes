@@ -1548,6 +1548,13 @@ func _smoke() -> int:
 				b.use_slot(frames / 40 % 6, vp * 0.5 + Vector2(80, 0))
 			27:
 				b.courier(frames / 40 % 5 != 4)
+			29:
+				# now and then the player's own Lodestar Scroll: T, then a click on the
+				# minimap by the fountain (refused while it recharges or when too close)
+				if frames % 1200 == 29:
+					b.begin_tp_aim()
+					if b.aim_tp:
+						b.minimap_click(SimBridge.fountain(0), MOUSE_BUTTON_LEFT)
 			13:
 				b.command(vp * 0.5 + Vector2(120, -40), false)
 			17:
@@ -1582,6 +1589,8 @@ func _smoke() -> int:
 		var keys: Array = b.audio.stats.keys()
 		keys.sort()
 		print("SMOKE audio: " + ", ".join(keys.map(func(k): return "%s %d" % [k, b.audio.stats[k]])))
+	var landed := b.bridge.tp_landed()
+	print("SMOKE teleports: Lodestar Scrolls read to the end: Dawn %d, Dusk %d" % [landed[0], landed[1]])
 	var slain: PackedFloat32Array = b.jungle.get("slain", PackedFloat32Array())
 	print("SMOKE jungle: %d views built outside their pools %s; Tharvok slain %d times%s" % [
 		b.units.unpooled, b.units.unpooled_by, slain.size() / 2, (" (first at %s)" % Defs.clock(slain[0])) if slain.size() > 0 else ""])

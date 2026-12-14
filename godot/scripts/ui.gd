@@ -633,8 +633,8 @@ const ITEM_COLS := [Color8(255, 140, 80), Color8(140, 180, 220), Color8(170, 150
 	Color8(170, 160, 150), Color8(160, 130, 220), Color8(255, 170, 110),
 	# consumables (36-38): Dawnmilk Flask, Duskberry Tea, Sunflare Powder
 	Color8(250, 236, 220), Color8(150, 120, 220), Color8(255, 200, 90),
-	# the Watchlight (39)
-	Color8(250, 226, 150)]
+	# the Watchlight (39), the Lodestar Scroll (40)
+	Color8(250, 226, 150), Color8(156, 204, 255)]
 
 ## Upgrades get a gold frame: the first six's upgrades, the actives and 25-35.
 static func is_upgrade_icon(idx: int) -> bool:
@@ -1024,6 +1024,16 @@ static func _consumable_icon(ci: CanvasItem, P: Callable, c: Vector2, s: float, 
 			ci.draw_line(P.call(-0.45, -0.05), P.call(0.36, -0.05), col, lw * 2.0, true)
 			for k in 2:
 				ci.draw_arc(P.call(-0.15 + k * 0.3, -0.45), s * 0.12, PI * 0.5, PI * 1.5, 8, Color(1, 1, 1, 0.5), lw, true)
+		40:  # Lodestar Scroll: a rolled scroll sealed with a pale star
+			_shape(ci, PackedVector2Array([P.call(-0.5, -0.3), P.call(0.5, -0.3), P.call(0.5, 0.3), P.call(-0.5, 0.3)]),
+				Color8(226, 212, 180), dark, 1.4)
+			for side in [-1.0, 1.0]:
+				ci.draw_circle(P.call(0.5 * side, 0.0), s * 0.17, Color8(186, 164, 124))
+				ci.draw_arc(P.call(0.5 * side, 0.0), s * 0.17, 0.0, TAU, 12, dark, lw, true)
+			var star := PackedVector2Array()
+			for k in 10:
+				star.append(c + Vector2.from_angle(-PI * 0.5 + k * PI / 5.0) * s * (0.3 if k % 2 == 0 else 0.13))
+			ci.draw_colored_polygon(star, col)
 		_:  # Sunflare Powder
 			_shape(ci, PackedVector2Array([P.call(-0.2, -0.45), P.call(0.2, -0.45), P.call(0.55, 0.2), P.call(0.35, 0.62),
 				P.call(-0.35, 0.62), P.call(-0.55, 0.2)]), Color8(170, 120, 80), dark, 1.4)

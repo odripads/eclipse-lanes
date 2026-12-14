@@ -36,7 +36,8 @@ var _end_t := 0.0
 var _recap: Array = []
 var _drag_map := false
 ## Shop item the last single left click picked (-1 none): the details pane shows it;
-## a right-click or a double-click on an item buys.
+## a right-click or a double-click on an item buys, Tab + left click makes it the
+## quick-buy goal.
 var _shop_pick := -1
 ## The shop's open tab: 0 Basics, 1 Upgrades, 2 Consumables.
 var _shop_tab := 0
@@ -86,6 +87,8 @@ var _inspect_unit := -1
 ## Left edge of the skill-point prompt drawn this frame (the status row stops short of it).
 var _prompt_left := INF
 var _fountains: Array[Vector2] = []
+## Where each hero's courier waits at its fountain (SimBridge.courier_homes), by hero.
+var _courier_homes := PackedVector2Array()
 var _fountain_r := 0.0
 var _fountain_burn_r := 0.0
 
@@ -106,6 +109,7 @@ func setup(b: Battle) -> void:
 	apply_quality(b.world.quality if b.world else "medium")
 	minimap_tex = b.world.minimap
 	_fountains = [SimBridge.fountain(0), SimBridge.fountain(1)]
+	_courier_homes = SimBridge.courier_homes()
 	_fountain_r = SimBridge.fountain_radius()
 	_fountain_burn_r = SimBridge.fountain_burn_radius()
 	init_shop(b.hero)
@@ -117,11 +121,16 @@ func init_shop(hero: int) -> void:
 	_early = SimBridge.build_early()
 	_stash_n = SimBridge.stash_slots()
 	_sites = SimBridge.shop_sites()
+	_size_item_fx()
+	_shop_data()
+
+## Size the per-active flash, press and cooldown arrays to the sim's actives, all at rest.
+## init_shop does it; a HUD built without a shop (probes) does it on its first item draw.
+func _size_item_fx() -> void:
 	var n := actives().size()
 	for a in [_item_ready_t, _item_fail_t, _item_press_t, _item_cd_prev]:
 		a.resize(n)
 		a.fill(0.0)
-	_shop_data()
 
 func apply_quality(q: String) -> void:
 	if portrait == null:
@@ -235,6 +244,14 @@ func mouse_over_ui() -> bool:
 			return true
 	return false
 
+## The sim point under the mouse while it is over the minimap, else Vector2.INF (an
+## aimed Lodestar Scroll aims there).
+func minimap_under_mouse() -> Vector2:
+	var m := root.get_local_mouse_position()
+	if rects.has("minimap") and (rects["minimap"] as Rect2).has_point(m):
+		return _map_point(m)
+	return Vector2.INF
+
 func blocks_edge_pan() -> bool:
 	if modal() or _shop:
 		return true
@@ -291,6 +308,14 @@ func _input(e: InputEvent) -> void:
 		var i := shop_item_at(hit)
 		if i < 0:
 			return
+		if battle.tab_held:
+			# Tab + click: the quick-buy goal, as the Quick-buy button sets it (the second
+			# click of a double click neither buys nor clears it again). With Tab down a
+			# click never buys: a right-click does nothing.
+			if left and not mb.double_click:
+				pick_item(i)
+				battle.tab_goal(i)
+			return
 		if mb.button_index == MOUSE_BUTTON_RIGHT or (left and mb.double_click):
 			battle.buy(i)
 		elif left:
@@ -330,7 +355,10 @@ func _input(e: InputEvent) -> void:
 		return
 	if hit == "minimap":
 		var p := _map_point(m)
-		if left and not battle.attack_armed:
+		if battle.aim_tp:
+			# an aimed Lodestar Scroll: a left click picks the tower there, a right cancels
+			battle.minimap_click(p, mb.button_index)
+		elif left and not battle.attack_armed:
 			_drag_map = true
 			battle.minimap_click(p, MOUSE_BUTTON_LEFT)
 		else:
@@ -391,6 +419,12 @@ func _sell_click(s: int) -> void:
 	if s >= slots.size() or slots[s] < 0:
 		return
 	var item: int = slots[s]
+	if not SimBridge.sellable(item):
+		_sell_slot = -1
+		if battle.audio:
+			battle.audio.ui("error")
+		toast("The %s can't be sold" % battle.shop_items[item][0])
+		return
 	if int(battle.stats.get("reach", 0)) == 0:
 		battle.sell(item)
 		_sell_slot = -1
@@ -414,6 +448,12 @@ func _stash_click(s: int) -> void:
 	if s >= stash.size():
 		return
 	var item: int = stash[s]
+	if not SimBridge.sellable(item):
+		_stash_slot = -1
+		if battle.audio:
+			battle.audio.ui("error")
+		toast("The %s can't be sold" % battle.shop_items[item][0])
+		return
 	if int(battle.stats.get("reach", 0)) & 1 == 0:
 		battle.sell_stash(item)
 		_stash_slot = -1
@@ -619,11 +659,11 @@ static func bar_safe_top(vp: Vector2, x: float, follow_button: bool) -> float:
 		return FOLLOW_SAFE
 	return TOP_SAFE
 
-## The "Space  Follow hero" button shows: the camera roams, the hero lives, and neither
+## The "Follow hero" button shows: the camera roams, the hero lives, and neither
 ## the shop nor an end screen covers the top of the screen, and no core is falling (the
 ## ending holds the camera on it).
 func follow_button_shown() -> bool:
-	return battle != null and battle.rig != null and not battle.rig.follow and battle.me_alive() \
+	return battle != null and battle.rig != null and not (battle.rig.follow or battle.rig.held) and battle.me_alive() \
 		and not _shop and _end == 0 and battle.finale_t < 0.0
 
 static var _tabs: Array = []          # shop indices per tab, cheapest first (hidden-shop basics last)
@@ -940,7 +980,7 @@ func _top_bar() -> void:
 	var p := Rect2(_vp.x - 136, 12, 122, 44)
 	_button(p, "II    Esc", "pause_btn", false, 18)
 	if follow_button_shown():
-		_button(Rect2(cx - 130, 80, 260, 40), "Space    Follow hero", "follow_btn", false, 17)
+		_button(Rect2(cx - 130, 80, 260, 40), "Follow hero    •    F1", "follow_btn", false, 17)
 
 ## Five portraits a side flanking the clock: each hero's face over a health strip; dead
 ## heroes darken under their respawn timer, the player's slot is framed in gold and the
@@ -1119,12 +1159,22 @@ func _minimap() -> void:
 			root.draw_colored_polygon(PackedVector2Array([wp + Vector2(0, -5), wp + Vector2(4, 0), wp + Vector2(0, 5), wp + Vector2(-4, 0)]), Color(0, 0, 0, 0.85))
 			root.draw_colored_polygon(PackedVector2Array([wp + Vector2(0, -3.5), wp + Vector2(2.6, 0), wp + Vector2(0, 3.5), wp + Vector2(-2.6, 0)]), wc)
 		elif kind == Defs.K_COURIER:
-			# a courier: a small diamond in its team's colour
-			var p := _to_map(Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y]))
-			var d := PackedVector2Array([p + Vector2(0, -6), p + Vector2(5, 0), p + Vector2(0, 6), p + Vector2(-5, 0)])
+			# couriers: only your own team's, and an ally's only once it leaves its spot at
+			# the fountain (five wait there side by side); yours in gold and a size larger
+			var team := int(cur[b + Defs.U_TEAM])
+			var whose := int(cur[b + Defs.U_OWNER])
+			var cp := Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y])
+			if team != me_team:
+				continue
+			if whose != 0 and whose >= 0 and whose < _courier_homes.size() and cp.distance_to(_courier_homes[whose]) < 90.0:
+				continue
+			var p := _to_map(cp)
+			var big := 6.0 if whose == 0 else 4.5
+			var d := PackedVector2Array([p + Vector2(0, -big), p + Vector2(big * 0.83, 0), p + Vector2(0, big), p + Vector2(-big * 0.83, 0)])
 			root.draw_colored_polygon(d, Color(0, 0, 0, 0.9))
-			var e := PackedVector2Array([p + Vector2(0, -4.5), p + Vector2(3.5, 0), p + Vector2(0, 4.5), p + Vector2(-3.5, 0)])
-			root.draw_colored_polygon(e, Defs.TEAM[int(cur[b + Defs.U_TEAM])].lightened(0.25))
+			var inner := big - 1.5
+			var e := PackedVector2Array([p + Vector2(0, -inner), p + Vector2(inner * 0.78, 0), p + Vector2(0, inner), p + Vector2(-inner * 0.78, 0)])
+			root.draw_colored_polygon(e, Defs.GOLD if whose == 0 else Defs.TEAM[team].lightened(0.25))
 	for i in _mm_creeps:
 		var b := i * st
 		var p := _to_map(Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y]))
@@ -1360,7 +1410,12 @@ func _unit_title(u: Dictionary, kind: int, team: int, mine: bool) -> Array:
 		Defs.K_BOSS:
 			return ["Tharvok", "The Undertide  •  %d g each" % int(u.get("bounty", 0))]
 		Defs.K_COURIER:
-			return ["%s courier" % side, "Carries your stash    •    C" if mine else "Kill it for a bounty"]
+			var whose := int(u.get("courier_of", -1))
+			if whose == 0:
+				return ["Your courier", "Carries your stash    •    C sends it, Shift + C calls it home"]
+			var hk := battle.bridge.hero_of(whose) if whose > 0 else -1
+			var owner_name: String = Defs.HEROES[hk] if hk >= 0 and hk < Defs.HEROES.size() else side
+			return ["%s's courier" % owner_name, "Carries their stash" if mine else "Kill it for a bounty"]
 	var owner := int(u["owner"])
 	if owner >= 0 and owner < 10:
 		var oh := posmod(int(battle.cur[owner * Defs.U_STRIDE + Defs.U_HERO]), Defs.HEROES.size())
@@ -1588,11 +1643,14 @@ func _status_row(st: Dictionary) -> void:
 	if s["channel"] > 0.0:
 		var hero: int = battle.hero
 		var con := console_rect(_vp)
-		var sname: String = battle.spells[clampi(int(s["channel_slot"]), 0, 3)][0]
+		# slot 4 is a Lodestar Scroll being read (sim TP_SLOT), 0-3 the hero's spells
+		var cs := int(s["channel_slot"])
+		var sname: String = "Lodestar Scroll" if cs == 4 else String(battle.spells[clampi(cs, 0, 3)][0])
 		var cr := Rect2(_vp.x * 0.5 - 150, con.position.y - 120, 300, 44)
 		Ui.panel(root, cr, Color(Defs.INK, 0.94), Defs.ACCENT[hero % Defs.ACCENT.size()], 4, 1, false)
 		Ui.mid(root, "Channelling %s" % sname, cr.get_center().x, cr.position.y + 22, 17, Defs.LIGHT, Ui.bold())
-		Ui.bar(root, Rect2(cr.position.x + 16, cr.end.y - 13, cr.size.x - 32, 6), clampf(s["channel"] / 3.05, 0.0, 1.0), Defs.ACCENT[hero % Defs.ACCENT.size()])
+		var full := battle.tp_channel if cs == 4 else 3.05
+		Ui.bar(root, Rect2(cr.position.x + 16, cr.end.y - 13, cr.size.x - 32, 6), clampf(s["channel"] / full, 0.0, 1.0), Defs.ACCENT[hero % Defs.ACCENT.size()])
 
 ## One effect icon in r: `row` from Icons.STATUS, `v` left of it (seconds; a shield's
 ## strength), its sweep against the most `seen` holds for it, and with `caption` the
@@ -2101,10 +2159,13 @@ func _items(st: Dictionary, x: float, y: float) -> void:
 ## Inventory slot `s` holding item `k` on rect `base`: the icon in a bevel tinted by the
 ## item's tier, lifted on hover. A passive item catches a slow sheen now and then; an
 ## active one shows its key, its cooldown sweep and seconds, a flash when it is ready
-## again and a red flash when a use is refused; a stack of Watchlights shows T and how
-## many. A sale armed on it pulses red.
+## again and a red flash when a use is refused; a stack of Watchlights shows its key and
+## how many, a Lodestar Scroll shows T (its own key; the slot's works too). A sale armed
+## on it pulses red.
 func _item_slot(st: Dictionary, s: int, k: int, base: Rect2) -> void:
 	var j := actives().find(k)
+	if j >= _item_press_t.size():
+		_size_item_fx()
 	var lift: float = _inv_lift[s]
 	var press: float = _item_press_t[j] if j >= 0 else 0.0
 	var fail: float = _item_fail_t[j] if j >= 0 else 0.0
@@ -2121,7 +2182,7 @@ func _item_slot(st: Dictionary, s: int, k: int, base: Rect2) -> void:
 		var key := Rect2(r.position + Vector2(2, 2), Vector2(17, 17))
 		root.draw_rect(key, Color(0.02, 0.03, 0.04, 0.84))
 		root.draw_rect(key, Color(Defs.GOLD, 0.55), false, 1.0)
-		Ui.mid(root, "T", key.get_center().x, key.end.y - 4, 13, Defs.LIGHT, Ui.bold())
+		Ui.mid(root, "%d" % (s + 1), key.get_center().x, key.end.y - 4, 13, Defs.LIGHT, Ui.bold())
 		var counts: PackedInt32Array = st["items"]
 		Ui.right(root, "%d" % counts[k], r.end.x - 5, r.end.y - 5, 17, Color.WHITE, Ui.bold(), 3)
 	elif j < 0:
@@ -2144,7 +2205,7 @@ func _item_slot(st: Dictionary, s: int, k: int, base: Rect2) -> void:
 		var key := Rect2(r.position + Vector2(2, 2), Vector2(17, 17))
 		root.draw_rect(key, Color(0.02, 0.03, 0.04, 0.84))
 		root.draw_rect(key, Color(Icons.TIER_COLS[Icons.Tier.ACTIVE], 0.55), false, 1.0)
-		Ui.mid(root, "%d" % (s + 1), key.get_center().x, key.end.y - 4, 13, Defs.LIGHT, Ui.bold())
+		Ui.mid(root, "T" if k == battle.tp_item else "%d" % (s + 1), key.get_center().x, key.end.y - 4, 13, Defs.LIGHT, Ui.bold())
 		if cooling:
 			Ui.mid(root, "%d" % ceili(cd[j]), r.get_center().x, r.get_center().y + 11, 30, Color.WHITE, Ui.display(), 4)
 		if rt > 0.0:
@@ -2512,6 +2573,8 @@ func _shop_tip(k: int, cell: Rect2) -> void:
 	tip.wrap(String(it[1]), 15, 360)
 	tip.y += 4
 	tip.line("Right-click or double-click to buy    •    Click for its recipe", 13, Defs.SOFT)
+	if int(it[3]) == 1:
+		tip.line("Tab + click: make it your quick-buy goal", 13, Defs.SOFT)
 	var panel: Rect2 = rects.get("shop_panel", shop_panel_rect(_vp))
 	var w := tip.panel.size.x
 	tip.place(Vector2(panel.position.x - 14 - w * 0.5, maxf(cell.end.y, panel.position.y + tip.panel.size.y)), _vp)
@@ -2561,8 +2624,8 @@ func _details(st: Dictionary, lay: Dictionary, have: PackedInt32Array, m: Vector
 		rects.erase("shop_buy")
 		rects.erase("shop_goal")
 		var lines := ["Click an item to see its recipe", "Right-click or double-click buys it",
-			"N buys your quick-buy goal's next part", "Away from shops, buys wait in the stash",
-			"C sends the courier with your stash"]
+			"Tab + click sets the quick-buy goal, N buys its parts", "Away from shops, buys wait in the stash",
+			"C sends your courier with your stash"]
 		for j in lines.size():
 			Ui.mid(root, lines[j], d.get_center().x, d.position.y + 48 + j * 30, 15 if j == 0 else 14, Defs.LIGHT if j == 0 else Defs.SOFT)
 		_legend(Vector2(d.position.x + 18, d.end.y - 30))
@@ -2628,7 +2691,7 @@ func _details(st: Dictionary, lay: Dictionary, have: PackedInt32Array, m: Vector
 		Ui.text(root, line, Vector2(x, d.end.y - 84), 14, Defs.SOFT if stock > 0 else MISSING_C)
 		if price < 0:
 			status = "None left in the team's stock" if stock <= 0 \
-				else "You own %d, the most you may    •    T plants one" % int(info["carry"])
+				else "You own %d, the most you may    •    Its slot key plants one" % int(info["carry"])
 	if have[k] > 0:
 		status = "Owned × %d    •    %s" % [have[k], status]
 	Ui.text(root, status, Vector2(x, d.end.y - 64), 14, sc)
@@ -2815,16 +2878,18 @@ func _satchel(st: Dictionary) -> void:
 		"dead":
 			status = "Courier slain    •    back in %d s" % ceili(float(cr.get("back_in", 0.0)))
 			sc = MISSING_C
+		"fetch":
+			status = "Courier fetching your stash"
+			sc = OWNED_C
 		"deliver":
-			var who := int(cr.get("for", -1))
-			var h := battle.bridge.hero_of(who) if who > 0 else -1
-			var whom := Defs.HEROES[h] if h >= 0 and h < Defs.HEROES.size() else "an ally"
-			status = "Courier bringing your items" if who == 0 else "Courier busy for %s" % whom
-			sc = OWNED_C if who == 0 else Defs.SOFT
+			status = "Courier bringing your items"
+			sc = OWNED_C
 		"return":
 			status = "Courier heading home"
-	if errand != "dead" and (cr.get("queue", PackedInt32Array()) as PackedInt32Array).has(0):
-		status += "    •    you're queued"
+		_:
+			if bool(cr.get("called", false)):
+				status = "Courier setting out with your stash"
+				sc = OWNED_C
 	Ui.text(root, status, Vector2(r.position.x + 14, r.end.y - 56), 13, sc)
 	_button(lay["courier_go"], "Deliver    C", "courier_go", not stash.is_empty() and errand != "dead", 15)
 	_button(lay["courier_home"], "Home    Shift C", "courier_home", false, 15)
@@ -2951,13 +3016,13 @@ func _modal() -> void:
 		["A  then click   /   S   /   D", "Attack-move   /   Stop   /   Hold"],
 		["Q W E R", "Hold to aim, release to cast   •   Ctrl + key to learn"],
 		["B  /  N   /   H", "Shop  /  Quick-buy   /   Walk home"],
-		["1 – 6", "Use the item in that slot"],
+		["1 – 6", "Use the item in that slot   •   Watchlight: then click"],
 		["C  /  Shift + C", "Courier: bring your stash  /  send it home"],
 		["Right-click an item", "Sell it at a shop   •   Twice to confirm"],
-		["Y   /   T   /   L", "Buy back   /   Plant a Watchlight   /   Taunt"],
-		["Tab   /   Alt", "Scores   /   Show attack range"],
+		["Y   /   T   /   L", "Buy back   /   Teleport (Lodestar Scroll)   /   Taunt"],
+		["Tab   /   Alt", "Scores (in the shop + click: goal)   /   Range"],
 		["Arrows, screen edge", "Pan camera   •   Middle-drag or Shift + drag"],
-		["Space   /   Wheel", "Follow hero   /   Zoom"],
+		["F1   /   Wheel", "Centre on hero (hold to follow)   /   Zoom"],
 		["Minimap", "Click to look, right-click to move"],
 		["M  /  F  /  Esc", "Audio  /  Fullscreen  /  Resume"],
 	]

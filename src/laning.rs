@@ -5,6 +5,10 @@
 const LANING_END: f32 = 480.;
 /// Bots stop rotating back to defend towers (the core still) after this.
 const LATE_DEFENCE: f32 = 2100.;
+/// Bots and the Lodestar Scroll (`Game::bot_teleport`): no teleport before this
+/// sim time; only toward a goal at least this far off; and only when the
+/// landing is this much nearer the goal than the bot stands.
+const BOT_TP: (f32, f32, f32) = (60., 2800., 1500.);
 /// Bots start taking Tharvok from about this time.
 const BOT_BOSS_TIME: f32 = 900.;
 /// The longest bots will spend bringing Tharvok down (`Game::boss_fight_ok`).
@@ -518,6 +522,41 @@ impl Game {
         self.units[i].range > 300.
     }
 
+    /// Bot `i` reads a Lodestar Scroll toward `anchor` when that saves a long
+    /// walk (see `BOT_TP`): from the fountain back to its lane, push or farm,
+    /// healthy and with no enemy hero in sight at the landing; or to an allied
+    /// tower it was sent to defend that the enemy is really pressing (two heroes
+    /// at it, or one while the tower is hurt). Never in the first minute.
+    fn bot_teleport(&mut self, i: usize, anchor: Vec2, task: Option<Task>) -> bool {
+        let (after, walk, saved_min) = BOT_TP;
+        if self.time < after || self.inner.ex[i].retreat || !self.tp_ready(i) {
+            return false;
+        }
+        let team = self.units[i].team;
+        let pos = self.units[i].pos;
+        let hpf = self.units[i].hp / self.units[i].max_hp;
+        let (dest, to) = self.tp_target(i, anchor);
+        if dest.is_none() || pos.distance(anchor) < walk || pos.distance(anchor) - to.distance(anchor) < saved_min {
+            return false;
+        }
+        let go = match task {
+            Some(Task::Defend(s)) => {
+                let sp = self.units[s].pos;
+                let raiders = self.heroes_near(team, sp, 1100.);
+                let hurt = self.units[s].hp < 0.75 * self.units[s].max_hp;
+                self.units[s].kind == Kind::Tower
+                    && to.distance(sp) < 900.
+                    && (raiders >= 2 || (raiders >= 1 && hurt))
+                    && hpf > 0.5
+            }
+            None | Some(Task::Push(_)) => {
+                pos.distance(fountain(team)) < 1200. && hpf > 0.8 && self.heroes_near(team, to, 1000.) == 0
+            }
+            _ => false,
+        };
+        go && self.teleport_by(i, anchor)
+    }
+
     /// Where a bot stands while laning: behind its own wave front, spaced by
     /// attack range, with a lateral offset so lane partners never stack.
     fn lane_anchor(&self, i: usize, lane: usize) -> Vec2 {
@@ -884,6 +923,11 @@ impl Game {
                 .map_or_else(|| self.lane_anchor(i, lane), |d| d.pos),
             None => self.lane_anchor(i, lane),
         };
+        // a long walk ahead: read a Lodestar Scroll instead (back to the lane
+        // from the fountain, or to a tower the enemy is pressing)
+        if self.bot_teleport(i, anchor, task) {
+            return;
+        }
         let ganking = matches!(task, Some(Task::Gank(_)));
         let hp = self.units[i].hp;
         let aggr = self.inner.ex[i].aggr;
@@ -3897,6 +3941,12 @@ mod laning_tests {
         let toward_dusk = (lane_pt(0, 1, 3) - mid).normalize();
         g.units[me].pos = mid;
         g.units[bot].pos = mid + toward_dusk * 300.;
+        // only the chaser near mid: the rest of Dusk waits, parked, at its
+        // fountain (whoever happens to be mid at 70 s is not under test)
+        for k in (5..10).filter(|&k| k != bot) {
+            g.units[k].pos = fountain(1);
+            g.inner.ex[k].ai_t = 1e9;
+        }
         let home = tower_pos(0, 1, 0);
         g.order(fountain(0), false);
         let mut closest = f32::MAX;

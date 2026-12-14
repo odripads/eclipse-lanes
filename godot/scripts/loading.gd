@@ -30,7 +30,9 @@ const TIPS: Array[String] = [
 	"Shop at your fountain or while you wait to respawn. You can carry six items.",
 	"Upgrades use the parts you already carry, so you only pay for what is missing.",
 	"Sold items return half their price.",
-	"Active items go on Z, X and C. A Clearwater Charm washes off roots, silences, slows and poisons.",
+	"Items with a use go on keys 1 to 6. A Clearwater Charm washes off roots, silences, slows and poisons.",
+	"Tap F1 to centre the camera on your hero; hold it to follow your hero until you let go.",
+	"C sends your own courier out with your stash; Shift + C calls it home.",
 	"Your ultimate unlocks at level 6, with new ranks at levels 11 and 15.",
 	"Creep waves march from both bases every 30 seconds.",
 	# The jungle and Tharvok (CAMP_FIRST, CAMP_PERIOD, BOSS_RESPAWN, BOSS_BOUNTY,
@@ -45,7 +47,10 @@ const TIPS: Array[String] = [
 	# in src/sim.rs, WARD_SIGHT in src/vision.rs).
 	"You can't see up onto higher ground, and attacks from below miss one time in four.",
 	"Attacking down from high ground shows you to the enemy below for a second.",
-	"Hold T to aim a Watchlight, release to plant it. It sees over cliffs and trees for 6 minutes.",
+	"Press a Watchlight's slot key, then click to plant it. It sees over cliffs and trees for 6 minutes.",
+	# The Lodestar Scroll (TP_CHANNEL, cooldown 70 s, src/economy.rs)
+	"Press T, then click a friendly tower or your fountain: 3 seconds later a Lodestar Scroll takes you there.",
+	"You start with a Lodestar Scroll and get one more each time you die. A stun or any order breaks the read.",
 	"The shop holds a few Watchlights per team and restocks one every 90 seconds.",
 	"A Watchlight standing in a camp's spawn box stops the camp from filling.",
 	"Tharvok's pit is low ground: watch it from the rim, where his blows up at you can miss.",

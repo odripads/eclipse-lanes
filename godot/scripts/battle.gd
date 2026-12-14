@@ -8,12 +8,16 @@ signal leave(restart: bool)
 
 const TICK := Defs.TICK
 const SLOT_KEYS := [KEY_Q, KEY_W, KEY_E, KEY_R]
-## Keys 1-6 use the item in that inventory slot (a Watchlight's key aims it, like T).
+## Keys 1-6 use the item in that inventory slot (a Watchlight's or a Lodestar Scroll's
+## key aims it; a click plants the ward or picks where to teleport).
 const SLOT_ITEM_KEYS := [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6]
-## Plants a Watchlight: aim on key down, plant where the cursor is on key up (or click).
-const WARD_KEY := KEY_T
+## Reads a Lodestar Scroll: aim on key down, then a left click (in the world or on the
+## minimap) picks the allied tower or fountain nearest it; a right click cancels.
+const TP_KEY := KEY_T
 ## The Watchlight's aim colour.
 const WARD_COL := Color8(250, 226, 150)
+## The Lodestar Scroll's aim colour, and the landing markers' (their team's, lightened).
+const TP_COL := Color8(156, 204, 255)
 ## The Gloamwell's colour, and how many seconds before a rising its spot is marked.
 const SHRINE_COL := Color8(150, 236, 214)
 const SHRINE_WARN := 12.0
@@ -42,8 +46,17 @@ var paused := false
 var shop_open := false
 var scoreboard := false
 var aim_slot := -1
-## T held or pressed: a Watchlight is being aimed (fx.aim shows its range and spot).
+## A Watchlight's slot key pressed: a ward is being aimed (fx.aim shows its range and spot).
 var aim_ward := false
+## T or a Lodestar Scroll's slot key pressed: a teleport is being aimed (fx.aim marks the
+## landing beside the allied tower or at the fountain nearest the cursor).
+var aim_tp := false
+## The Lodestar Scroll's shop index and channel seconds (SimBridge.tp_info).
+var tp_item := -1
+var tp_channel := 3.0
+## Tab is down: the scoreboard shows, unless the shop is open, where Tab + left click on
+## an item makes it the quick-buy goal instead (hud.gd).
+var tab_held := false
 var attack_armed := false
 var input_enabled := true
 var stats := {}
@@ -58,8 +71,12 @@ var shrine := {}
 ## SimBridge.counterplay() this frame: Stoneweight pin counts and Nightbound binds, as
 ## Dawn may know them (fx draws the leash, the overlay the pin and step strips).
 var counter := PackedFloat32Array()
-## The player's team courier (SimBridge.courier), refreshed with `stats`.
+## The player's own courier (SimBridge.courier(0)), refreshed with `stats`.
 var courier_state := {}
+## Landing markers for the teleports Dawn sees (SimBridge.teleports): a ring and a beam
+## each, one pool for the match, team-tinted materials (prewarmed in _load).
+var _tp_marks: Array[Node3D] = []
+var _tp_mats: Array[StandardMaterial3D] = []
 var _shrine_mark: Node3D
 var _shrine_mat: StandardMaterial3D
 ## SimBridge.jungle() this frame: camps, Tharvok's pit and what Dawn knows of him, the
@@ -128,10 +145,14 @@ func start(w: World, a: Sfx, h: int, practice: bool, seed := -1) -> void:
 	cur = bridge.units()
 	prev = cur
 	stats = bridge.hero_state(0)
-	courier_state = bridge.courier(int(stats.get("team", 0)))
+	courier_state = bridge.courier(0)
+	var tpi := bridge.tp_info()
+	tp_item = int(tpi["item"])
+	tp_channel = float(tpi["channel"])
 	shrine = bridge.shrine()
 	_shrine_mark = _make_shrine_mark()
 	add_child(_shrine_mark)
+	_make_tp_marks()
 	jungle = bridge.jungle()
 	jungle_marks = JungleMarks.new()
 	add_child(jungle_marks)
@@ -233,6 +254,11 @@ func _load() -> void:
 	# the Gloamwell's marker, in view once so its material compiles behind the card
 	_shrine_mark.visible = true
 	_shrine_mark.global_position = world.at(at.x, at.y)
+	# a teleport landing marker in each team's tint, likewise
+	for team in 2:
+		_tp_marks[team].visible = true
+		_tp_marks[team].global_position = world.at(at.x + 200.0 * (team * 2 - 1), at.y + 160.0)
+		_tp_mats[team].albedo_color = Color(Defs.TEAM[team].lightened(0.35), 0.6)
 	# the procedural icons (items, glyphs, effects) render into one atlas behind the card
 	Icons.start_bake(self)
 	var heads := _start_heads()
@@ -351,7 +377,7 @@ func _frame(dt: float) -> void:
 		_sim_dirty = false
 		_last_sim_t = sim_t
 		stats = bridge.hero_state(0)
-		courier_state = bridge.courier(int(stats.get("team", 0)))
+		courier_state = bridge.courier(0)
 		_update_shrine()
 		jungle = bridge.jungle()
 		counter = bridge.counterplay()
@@ -359,6 +385,7 @@ func _frame(dt: float) -> void:
 		# (in the ending no cast is under way: the sim stopped mid wind-up)
 		units.cast_phases = bridge.cast_phases() if finale_t < 0.0 else PackedFloat32Array()
 	jungle_marks.update(dt if animating else 0.0, jungle["drops"])
+	_update_tp_marks()
 	var tc := Perf.start()
 	_handle_cues(bridge.take_cues())
 	_handle_spawned(bridge.take_spawned())
@@ -426,6 +453,7 @@ func _begin_finale() -> void:
 	input_enabled = false
 	aim_slot = -1
 	aim_ward = false
+	aim_tp = false
 	attack_armed = false
 	select(-1)
 	if paused:
@@ -482,10 +510,8 @@ func _unhandled_input(e: InputEvent) -> void:
 			MOUSE_BUTTON_WHEEL_DOWN:
 				rig.wheel(-1.0)
 			MOUSE_BUTTON_RIGHT:
-				if aim_slot >= 0 or attack_armed or aim_ward:
-					aim_slot = -1
-					aim_ward = false
-					attack_armed = false
+				if aim_slot >= 0 or attack_armed or aim_ward or aim_tp:
+					disarm()
 				else:
 					command(mb.position, false)
 			MOUSE_BUTTON_LEFT:
@@ -493,7 +519,9 @@ func _unhandled_input(e: InputEvent) -> void:
 				# after A it attack-moves. Right click gives orders.
 				if mb.shift_pressed:
 					return
-				if aim_ward:
+				if aim_tp:
+					teleport(rig.sim_at(mb.position))
+				elif aim_ward:
 					plant(mb.position)
 				elif aim_slot >= 0:
 					cast(aim_slot, mb.position)
@@ -508,20 +536,21 @@ func _unhandled_input(e: InputEvent) -> void:
 	var k := e as InputEventKey
 	# the scoreboard shows while Tab is held: its release counts under the pause panel too
 	if not k.pressed and k.physical_keycode == KEY_TAB:
+		tab_held = false
 		scoreboard = false
+	# F1 centres on the hero, and follows it while held: its release counts anywhere
+	if not k.pressed and k.physical_keycode == KEY_F1:
+		rig.hero_key(false, _follow_target())
+		return
 	if hud.modal():
 		if k.pressed and not k.echo and k.physical_keycode == KEY_ESCAPE and paused and not ended:
 			set_paused(false)
 		return
 	var slot := SLOT_KEYS.find(k.physical_keycode)
 	if not k.pressed:
-		if k.physical_keycode == KEY_TAB:
-			scoreboard = false
-		elif slot >= 0 and slot == aim_slot:
+		if slot >= 0 and slot == aim_slot:
 			# quick cast: the spell goes off where the cursor is when the key comes up
 			cast(slot, get_viewport().get_mouse_position())
-		elif k.physical_keycode == WARD_KEY and aim_ward:
-			plant(get_viewport().get_mouse_position())
 		return
 	if k.echo:
 		return
@@ -533,8 +562,12 @@ func _unhandled_input(e: InputEvent) -> void:
 			begin_aim(slot)
 		get_viewport().set_input_as_handled()
 		return
-	if k.physical_keycode == WARD_KEY:
-		begin_ward_aim()
+	if k.physical_keycode == TP_KEY:
+		begin_tp_aim()
+		get_viewport().set_input_as_handled()
+		return
+	if k.physical_keycode == KEY_F1:
+		rig.hero_key(true, _follow_target())
 		get_viewport().set_input_as_handled()
 		return
 	var item_slot := SLOT_ITEM_KEYS.find(k.physical_keycode)
@@ -545,19 +578,14 @@ func _unhandled_input(e: InputEvent) -> void:
 	match k.physical_keycode:
 		KEY_A:
 			if me_alive():
+				disarm()
 				attack_armed = true
-				aim_slot = -1
-				aim_ward = false
 		KEY_S:
 			bridge.stop()
-			attack_armed = false
-			aim_slot = -1
-			aim_ward = false
+			disarm()
 		KEY_D:
 			bridge.hold()
-			attack_armed = false
-			aim_slot = -1
-			aim_ward = false
+			disarm()
 		KEY_H:
 			if me_alive():
 				bridge.walk_home()
@@ -573,20 +601,20 @@ func _unhandled_input(e: InputEvent) -> void:
 			try_buyback()
 		KEY_L:
 			# taunt: the hero laughs or taunts (a short cooldown keeps it from spamming);
-			# T is the Watchlight (WARD_KEY)
+			# T reads a Lodestar Scroll (TP_KEY)
 			if audio and me_alive():
 				audio.hero_taunt()
 		KEY_V:
 			drink_pearl()
 		KEY_TAB:
-			scoreboard = true
+			# with the shop open Tab is the goal modifier (Tab + click), not the scoreboard
+			tab_held = true
+			scoreboard = not shop_open
 		KEY_ESCAPE:
 			if shop_open:
 				toggle_shop()
-			elif aim_slot >= 0 or attack_armed or aim_ward:
-				aim_slot = -1
-				aim_ward = false
-				attack_armed = false
+			elif aim_slot >= 0 or attack_armed or aim_ward or aim_tp:
+				disarm()
 			elif selected >= 0:
 				select(-1)
 			elif bridge.winner() < 0:
@@ -667,6 +695,8 @@ func set_paused(on: bool) -> void:
 
 func toggle_shop() -> void:
 	shop_open = not shop_open
+	if shop_open:
+		scoreboard = false
 	hud.show_shop(shop_open)
 	if audio:
 		audio.ui("ui_shop_open" if shop_open else "ui_click")
@@ -748,6 +778,7 @@ func protected_text(i: int) -> String:
 func begin_aim(slot: int) -> void:
 	attack_armed = false
 	aim_ward = false
+	aim_tp = false
 	if aim_kind(slot) == "passive":
 		hud.toast("%s is a passive    •    always on once learned" % spells[slot][0])
 		return
@@ -794,9 +825,13 @@ func use_slot(s: int, screen: Vector2) -> void:
 	var target := rig.sim_at(screen) if rig else (me_pos() if cur.size() > Defs.U_Y else Vector2.ZERO)
 	var slots: PackedInt32Array = stats.get("slots", PackedInt32Array())
 	var k: int = slots[s] if s < slots.size() else -1
-	# a Watchlight's slot key aims it, as T does (a click plants it)
+	# a Watchlight's slot key aims it (a click plants it), a Lodestar Scroll's aims a
+	# teleport, as T does (a click picks the tower)
 	if k >= 0 and k == SimBridge.ward_item():
 		begin_ward_aim()
+		return
+	if k >= 0 and k == tp_item:
+		begin_tp_aim()
 		return
 	var j := int(shop_items[k][7]) if k >= 0 else -1
 	if bridge.use_slot(s, target.x, target.y):
@@ -839,7 +874,15 @@ func _refused(k: int, j: int) -> void:
 	else:
 		hud.toast("%s can't be used now    •    Stunned, rooted or no target" % item_name)
 
-## T down: aim a Watchlight (range ring, spot and walk preview). Without one, say so.
+## No spell, ward, teleport or attack-move armed any more.
+func disarm() -> void:
+	aim_slot = -1
+	aim_ward = false
+	aim_tp = false
+	attack_armed = false
+	aim_plan = {}
+
+## A Watchlight's slot key: aim it (range ring, spot and walk preview). Without one, say so.
 func begin_ward_aim() -> void:
 	if not me_alive():
 		return
@@ -852,9 +895,59 @@ func begin_ward_aim() -> void:
 		else:
 			hud.toast("No Watchlight    •    The Armory restocks in %d s" % ceili(float(info["restock"])))
 		return
-	attack_armed = false
-	aim_slot = -1
+	disarm()
 	aim_ward = true
+
+## T or a Lodestar Scroll's slot key: aim a teleport (fx.aim marks where the hero would
+## land: beside the allied tower nearest the cursor, or at the fountain). A refusal says
+## why: no scroll in the bag, recharging, silenced, or already reading one.
+func begin_tp_aim() -> void:
+	if not me_alive():
+		return
+	var info := bridge.tp_info()
+	if bool(info["reading"]):
+		hud.toast("Teleporting    •    %.1f s    •    Any order breaks it" % float(info["left"]))
+		return
+	if bool(info["ready"]):
+		disarm()
+		aim_tp = true
+		return
+	_tp_refused(info)
+
+## Why the Lodestar Scroll can't be read now (SimBridge.tp_info `info`).
+func _tp_refused(info: Dictionary) -> void:
+	if audio:
+		audio.ui("error")
+	hud.fail_item(int(shop_items[tp_item][7]) if tp_item >= 0 else -1)
+	if int(info["held"]) <= 0:
+		if int(info["owned"]) > 0:
+			hud.toast("Your Lodestar Scroll is in the stash    •    C sends the courier")
+		else:
+			hud.toast("No Lodestar Scroll    •    %d g in the Armory (B)" % int(info["price"]))
+	elif float(info["cd"]) > 0.0:
+		hud.toast("Lodestar Scroll is recharging    •    %d s" % ceili(float(info["cd"])))
+	else:
+		hud.toast("Can't teleport now    •    Stunned, silenced or in the air")
+
+## Read the Lodestar Scroll toward sim point `p` (the world or the minimap under a
+## click): a 3 s channel, then the hero steps out beside the allied tower nearest `p`,
+## or at the fountain. Enemies who see the landing see it coming.
+func teleport(p: Vector2) -> void:
+	aim_tp = false
+	aim_plan = {}
+	if not me_alive():
+		return
+	var plan := bridge.tp_plan(p.x, p.y)
+	if bridge.teleport(p.x, p.y):
+		_sim_dirty = true
+		hud.press_item(int(shop_items[tp_item][7]))
+		return
+	if bool(plan["too_close"]) and bool(bridge.tp_info()["ready"]):
+		if audio:
+			audio.ui("error")
+		hud.toast("Too close to teleport    •    Pick a farther tower or the fountain")
+	else:
+		_tp_refused(bridge.tp_info())
 
 ## Plant a Watchlight at the ground under screen point `screen` (the hero walks into
 ## range first).
@@ -872,6 +965,7 @@ func plant(screen: Vector2) -> void:
 func cast(slot: int, screen: Vector2) -> void:
 	aim_slot = -1
 	aim_ward = false
+	aim_tp = false
 	aim_plan = {}
 	var plan := aim_at(slot, screen)
 	var target: Vector2 = plan["at"]
@@ -954,7 +1048,7 @@ func buy(slot: int) -> void:
 		if slot == ward and int(bridge.ward_info()["stock"]) <= 0:
 			hud.toast("No Watchlights in stock    •    One more in %d s" % ceili(float(bridge.ward_info()["restock"])))
 		elif slot == ward:
-			hud.toast("You own all the Watchlights you may    •    Plant one with T")
+			hud.toast("You own all the Watchlights you may    •    Plant one with its slot key")
 		elif int(shop_items[slot][6]) == 4 and reach & 4 == 0:
 			hud.toast("%s is sold only at the hidden shops" % shop_items[slot][0])
 		elif int(shop_items[slot][7]) >= 0 and int(shop_items[slot][3]) != 2 and have > 0:
@@ -998,6 +1092,12 @@ func sell_stash(slot: int) -> void:
 func toggle_goal(slot: int) -> void:
 	var goal := -1 if int(stats.get("goal", -1)) == slot else slot
 	if not bridge.set_goal(goal):
+		if audio:
+			audio.ui("error")
+		if int(shop_items[slot][3]) != 1:
+			hud.toast("%s has no parts    •    Only an upgrade can be the quick-buy goal" % shop_items[slot][0])
+		else:
+			hud.toast("You already own the %s" % shop_items[slot][0])
 		return
 	_sim_dirty = true
 	stats = bridge.hero_state(0)
@@ -1005,11 +1105,17 @@ func toggle_goal(slot: int) -> void:
 		audio.ui("ui_click")
 	hud.toast("Quick-buy: %s    •    N buys the next part" % shop_items[goal][0] if goal >= 0 else "Quick-buy cleared")
 
+## Tab + left click on shop item `slot` (hud.gd): make it the quick-buy goal, or stop
+## it being the goal, as the shop's Quick-buy button does (only an upgrade has parts).
+func tab_goal(slot: int) -> void:
+	if slot >= 0 and slot < shop_items.size():
+		toggle_goal(slot)
+
 func clear_goal() -> void:
 	if int(stats.get("goal", -1)) >= 0:
 		toggle_goal(int(stats["goal"]))
 
-## N: buy the quick-buy goal's next part (T is the Watchlight, G the graphics quality).
+## N: buy the quick-buy goal's next part (T is the Lodestar Scroll, G the graphics quality).
 func quick_buy() -> void:
 	var next := int(stats.get("quick_next", -1))
 	if next < 0:
@@ -1045,7 +1151,15 @@ func courier(deliver: bool) -> void:
 			audio.ui("error")
 		hud.toast("Your stash is empty" if me_alive() else "The courier waits until you respawn")
 
+## A click on the minimap at sim point `p`: right gives a move (or attack-move) order,
+## left moves the camera, or picks the teleport's tower while a Lodestar Scroll is aimed.
 func minimap_click(p: Vector2, button: int) -> void:
+	if aim_tp and button == MOUSE_BUTTON_LEFT:
+		teleport(p)
+		return
+	if aim_tp:
+		disarm()
+		return
 	if button == MOUSE_BUTTON_RIGHT:
 		order_at(p, attack_armed)
 		attack_armed = false
@@ -1054,6 +1168,15 @@ func minimap_click(p: Vector2, button: int) -> void:
 
 ## The armed spell's preview: the plan a release at the cursor would follow (aim_at).
 func _update_aim() -> void:
+	if aim_tp and me_alive():
+		# the cursor over the minimap aims there; anywhere else at the ground under it
+		var tp := hud.minimap_under_mouse()
+		if tp == Vector2.INF:
+			tp = rig.sim_at(get_viewport().get_mouse_position())
+		aim_plan = bridge.tp_plan(tp.x, tp.y)
+		fx.aim(aim_plan, TP_COL if not bool(aim_plan["too_close"]) else Color(0.62, 0.62, 0.62))
+		return
+	aim_tp = false
 	if aim_ward and me_alive():
 		var wp := rig.sim_at(get_viewport().get_mouse_position())
 		aim_plan = bridge.ward_plan(wp.x, wp.y)
@@ -1075,7 +1198,7 @@ func _update_aim() -> void:
 
 func _update_cursor() -> void:
 	var kind := "point"
-	if aim_slot >= 0 or aim_ward:
+	if aim_slot >= 0 or aim_ward or aim_tp:
 		kind = "aim"
 	elif attack_armed:
 		kind = "attack"
@@ -1156,9 +1279,7 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 					rig.shake_at(world.at(pos.x, pos.y), 0.15 if a != 0 else 0.3)
 					if a == 0:
 						hud.on_player_death(bridge.recent_hits())
-						aim_slot = -1
-						aim_ward = false
-						attack_armed = false
+						disarm()
 			Defs.Cue.LEARN:
 				if a == 0:
 					hud.flash_slot(x)
@@ -1196,10 +1317,8 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 			Defs.Cue.EMBER_SAVE:
 				hud.banner("The Tide Ember Burns", "%s will rise where they fell" % _hero_name(a), _team_of(a))
 				if a == 0:
-					# down until the Ember revives: no spell, ward or attack stays armed
-					aim_slot = -1
-					aim_ward = false
-					attack_armed = false
+					# down until the Ember revives: no spell, ward, teleport or attack stays armed
+					disarm()
 			Defs.Cue.EMBER_REVIVE:
 				var v := units.view(a)
 				if v and not _hidden(a):
@@ -1215,6 +1334,18 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 			Defs.Cue.PEARL_BREAK:
 				if a == 0:
 					hud.toast("A blow broke the Deep Pearl's heal")
+			Defs.Cue.TELEPORT_START:
+				if a == 0:
+					hud.toast("Teleporting    •    Stun, silence or any order breaks it")
+				elif _team_of(a) != me_team:
+					hud.toast("%s is teleporting in" % _hero_name(a))
+			Defs.Cue.TELEPORT:
+				var tv := units.view(a)
+				if tv and not _hidden(a):
+					fx.level_up(tv)
+			Defs.Cue.TELEPORT_CANCEL:
+				if a == 0:
+					hud.toast("Teleport broken    •    The scroll is kept")
 	if audio:
 		var ta := Perf.start()
 		audio.react(c, cur)
@@ -1269,6 +1400,79 @@ func _make_shrine_mark() -> Node3D:
 	mark.add_child(pillar)
 	mark.visible = false
 	return mark
+
+## The pool of teleport landing markers: a ring on the ground and a pale beam each, in
+## two shared team materials (unshaded, additive), hidden until a teleport shows.
+func _make_tp_marks() -> void:
+	for team in 2:
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mat.albedo_color = Color(Defs.TEAM[team].lightened(0.35), 0.6)
+		_tp_mats.append(mat)
+	var r := 95.0 * Defs.S
+	for k in 10:
+		var mark := Node3D.new()
+		mark.name = "Teleport%d" % k
+		var ring := MeshInstance3D.new()
+		ring.name = "Ring"
+		var tm := TorusMesh.new()
+		tm.inner_radius = r - 0.14
+		tm.outer_radius = r + 0.14
+		tm.rings = 40
+		tm.ring_segments = 6
+		ring.mesh = tm
+		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ring.position.y = 0.5
+		mark.add_child(ring)
+		var beam := MeshInstance3D.new()
+		beam.name = "Beam"
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.2
+		cm.bottom_radius = 0.55
+		cm.height = 7.0
+		cm.cap_top = false
+		cm.cap_bottom = false
+		cm.radial_segments = 12
+		beam.mesh = cm
+		beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		beam.position.y = 3.5
+		mark.add_child(beam)
+		for m: MeshInstance3D in [ring, beam]:
+			m.material_override = _tp_mats[k % 2]
+		mark.visible = false
+		add_child(mark)
+		_tp_marks.append(mark)
+
+## Show a marker at each teleport Dawn sees (its own heroes' always, an enemy's where it
+## has vision of the landing): the ring tightens as the channel runs out.
+func _update_tp_marks() -> void:
+	if _tp_marks.is_empty():
+		return
+	var tps := bridge.teleports() if finale_t < 0.0 else PackedFloat32Array()
+	var n := mini(tps.size() / 5, _tp_marks.size())
+	var pulse := 0.75 + 0.25 * sin(Time.get_ticks_msec() * 0.008)
+	for team in 2:
+		_tp_mats[team].albedo_color = Color(Defs.TEAM[team].lightened(0.35), 0.7 * pulse)
+	for k in _tp_marks.size():
+		var mark := _tp_marks[k]
+		if k >= n:
+			mark.visible = false
+			continue
+		var b := k * 5
+		var team := clampi(int(tps[b + 1]), 0, 1)
+		var left := clampf(tps[b + 4] / maxf(tp_channel, 0.1), 0.0, 1.0)
+		mark.visible = true
+		mark.global_position = world.at(tps[b + 2], tps[b + 3])
+		var ring := mark.get_node("Ring") as MeshInstance3D
+		ring.material_override = _tp_mats[team]
+		ring.scale = Vector3.ONE * (1.0 + 0.6 * left)
+		var beam := mark.get_node("Beam") as MeshInstance3D
+		beam.material_override = _tp_mats[team]
+		beam.scale = Vector3(1.0, 0.35 + 0.65 * (1.0 - left), 1.0)
+		beam.position.y = 3.5 * beam.scale.y
 
 func _update_shrine() -> void:
 	shrine = bridge.shrine()

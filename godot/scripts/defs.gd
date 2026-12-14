@@ -36,7 +36,7 @@ const U_TIER := 24
 const U_LANE := 25
 const U_GOLD := 26
 const U_XP := 27
-## Summons: owner unit index, else -1.
+## Summons: owner unit index; couriers: the hero whose stash they carry; else -1.
 const U_OWNER := 28
 ## Channel seconds left and its slot (-1 when not channelling).
 const U_CHAN := 29
@@ -52,7 +52,7 @@ const K_CORE := 4
 ## A jungle creature (U_HERO holds its SimBridge.neutral_names() index) and the river boss.
 const K_NEUTRAL := 5
 const K_BOSS := 6
-## A team courier (Kind::Courier): ferries stash items out to heroes.
+## A hero's own courier (Kind::Courier): ferries its stash items out to it.
 const K_COURIER := 7
 ## The jungle's side in U_TEAM.
 const NEUTRAL := 2
@@ -122,7 +122,9 @@ enum Cue { ATTACK_START, ATTACK_RELEASE, ATTACK_HIT, CAST, DEATH, BOUNTY, DENY, 
 	PEARL_BREAK,
 	# item passives and the courier: a critical strike and a bash (a = src, b = tgt), a
 	# delivery (a = hero); and a Watchlight planted (a = src)
-	CRIT = 40, BASH, DELIVERED, PLANT }
+	CRIT = 40, BASH, DELIVERED, PLANT,
+	# the Lodestar Scroll (a = hero, x/y = the landing): a teleport begun, landed, broken
+	TELEPORT_START, TELEPORT, TELEPORT_CANCEL }
 # --- travelling spells (MISSILE_STRIDE): x, y, to x, to y, team, kind, hero, slot, speed, src
 const M_STRIDE := 10
 # --- lasting areas (ZONE_STRIDE): x, y, to x, to y, radius, team, kind, left, src, follow,

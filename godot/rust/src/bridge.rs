@@ -82,6 +82,10 @@ fn cue_code(c: &Cue) -> (f32, f32, f32) {
         Cue::Bash { src, tgt } => (41., src as f32, tgt as f32),
         Cue::Delivered { unit } => (42., unit as f32, -1.),
         Cue::Plant { src } => (43., src as f32, -1.),
+        // a Lodestar Scroll: begun (at the landing), landed, broken off
+        Cue::TeleportStart { src } => (44., src as f32, -1.),
+        Cue::Teleport { src } => (45., src as f32, -1.),
+        Cue::TeleportCancel { src } => (46., src as f32, -1.),
     }
 }
 
@@ -347,7 +351,12 @@ impl SimBridge {
             e.lane as f32,
             u.gold as f32,
             level_xp,
-            e.owner.map_or(-1., |o| o as f32),
+            // a summon's owner; a courier's hero (whose stash it carries)
+            if u.kind == Kind::Courier {
+                g.inner.couriers.iter().find(|c| c.unit == i).map_or(-1., |c| c.hero as f32)
+            } else {
+                e.owner.map_or(-1., |o| o as f32)
+            },
             e.channel,
             if e.channel > 0. { e.channel_slot as f32 } else { -1. },
             e.stun.max(e.knock_t),
@@ -811,8 +820,9 @@ impl SimBridge {
     fn bind_leash() -> f32 {
         sim::BIND_LEASH
     }
-    /// T: plant a Watchlight at (x, y), walking into `ward_info()["range"]` first.
-    /// False without one in the inventory.
+    /// The Watchlight's slot key, then a click: plant a Watchlight at (x, y),
+    /// walking into `ward_info()["range"]` first. False without one in the
+    /// inventory.
     #[func]
     fn plant(&mut self, x: f32, y: f32) -> bool {
         let p = Self::pt(x, y);
@@ -875,6 +885,99 @@ impl SimBridge {
         d.set("target", -1i64);
         d.set("ready", g.units[0].hp > 0. && g.units[0].items[sim::WATCHLIGHT] > 0);
         d
+    }
+    /// T (or the scroll's slot key), then a click: read a Lodestar Scroll toward
+    /// (x, y). The player stands channelling `tp_info()["channel"]` seconds, then
+    /// appears beside the allied tower nearest the click (or at the fountain). A
+    /// stun, silence or any order breaks it. False when it can't start now.
+    #[func]
+    fn teleport(&mut self, x: f32, y: f32) -> bool {
+        let p = Self::pt(x, y);
+        self.game_mut().teleport(p)
+    }
+    /// The Lodestar Scroll as the HUD shows it: `shop()` index (`item`), price,
+    /// channel seconds, cooldown (`cooldown`, and `cd` left now), the scrolls in
+    /// the player's bag (`held`) and owned anywhere (`owned`), whether one may be
+    /// read now (`ready`), and whether the player is reading one (`reading`, with
+    /// `left` seconds of channel).
+    #[func]
+    fn tp_info(&self) -> VarDictionary {
+        let g = self.game();
+        let k = items::LODESTAR;
+        let slot = items::active_slot(k).unwrap_or(0);
+        let e = &g.inner.ex[0];
+        let mut d = VarDictionary::new();
+        d.set("item", k as i64);
+        d.set("price", SHOP[k].2 as i64);
+        d.set("channel", sim::TP_CHANNEL);
+        d.set("cooldown", items::ITEM_COOLDOWN[slot]);
+        d.set("cd", g.item_cooldown(0, slot));
+        d.set("held", g.units[0].items[k] as i64);
+        d.set("owned", g.owned(0, k) as i64);
+        d.set("ready", g.tp_ready(0));
+        d.set("reading", e.tp.is_some());
+        d.set("left", if e.tp.is_some() { e.channel } else { 0. });
+        d.set("min", sim::TP_MIN);
+        d
+    }
+    /// The aim preview for a Lodestar Scroll aimed at (x, y), in `aim_plan`'s
+    /// shape: aim "point", the landing as `dest` (beside the allied tower nearest
+    /// the aim, or at the fountain), `structure` the tower's unit index (-1 the
+    /// fountain), `range` 0 (any distance), `too_close` when the landing is under
+    /// `tp_info()["min"]` away, and `ready` when it would start now.
+    #[func]
+    fn tp_plan(&self, x: f32, y: f32) -> VarDictionary {
+        let g = self.game();
+        let from = g.units[0].pos;
+        let p = vec2(x, y).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
+        let (dest, to) = g.tp_target(0, p);
+        let close = from.distance(to) < sim::TP_MIN;
+        let v = |q: Vec2| Vector2::new(q.x, q.y);
+        let mut d = VarDictionary::new();
+        d.set("slot", -1i64);
+        d.set("rank", 1i64);
+        d.set("aim", "point");
+        d.set("at", v(p));
+        d.set("from", v(from));
+        d.set("dest", v(to));
+        d.set("structure", dest.map_or(-1, |s| s as i64));
+        d.set("range", 0.0f32);
+        d.set("radius", 90.0f32);
+        d.set("walk", false);
+        d.set("stand", v(from));
+        d.set("target", -1i64);
+        d.set("too_close", close);
+        d.set("ready", g.tp_ready(0) && !close);
+        d
+    }
+    /// Teleports under way that Dawn sees (its own heroes' always, an enemy's
+    /// where Dawn sees the landing), 5 floats each: hero unit index, its team,
+    /// landing x and y, seconds of channel left.
+    #[func]
+    fn teleports(&self) -> PackedFloat32Array {
+        let g = self.game();
+        let mut out = Vec::new();
+        for (i, at, left) in g.teleports(0) {
+            out.extend_from_slice(&[i as f32, g.units[i].team as f32, at.x, at.y, left]);
+        }
+        PackedFloat32Array::from(out.as_slice())
+    }
+    /// Where each hero's courier waits at its fountain, by hero index (10 points).
+    #[func]
+    fn courier_homes() -> PackedVector2Array {
+        let v: Vec<Vector2> = (0..10)
+            .map(|h| {
+                let p = sim::courier_home(h);
+                Vector2::new(p.x, p.y)
+            })
+            .collect();
+        PackedVector2Array::from(v.as_slice())
+    }
+    /// Lodestar Scroll teleports each team's heroes have landed: [Dawn, Dusk].
+    #[func]
+    fn tp_landed(&self) -> PackedInt32Array {
+        let g = self.game();
+        PackedInt32Array::from(&g.inner.tp_landed.map(|n| n as i32))
     }
     /// Height tier at sim point (x, y): 0 river (low ground), 1 lanes and jungle,
     /// 2 base plateaus and jungle ledges (`layout::tiers`).
@@ -1105,6 +1208,11 @@ impl SimBridge {
         self.game_mut()
             .buy(slot.clamp(0, SHOP.len() as i64 - 1) as usize)
     }
+    /// Whether `shop()[slot]` can be sold at all (the Lodestar Scroll can't).
+    #[func]
+    fn sellable(slot: i64) -> bool {
+        Game::sellable(slot.clamp(0, SHOP.len() as i64 - 1) as usize)
+    }
     /// Sell one `shop()[slot]` from the inventory for half its price (at any shop).
     #[func]
     fn sell(&mut self, slot: i64) -> bool {
@@ -1129,46 +1237,43 @@ impl SimBridge {
         let k = (slot >= 0).then(|| slot.min(SHOP.len() as i64 - 1) as usize);
         self.game_mut().set_goal(k)
     }
-    /// T: buy the quick-buy goal's next missing part (the goal itself once only
+    /// N: buy the quick-buy goal's next missing part (the goal itself once only
     /// its recipe is missing).
     #[func]
     fn quick_buy(&mut self) -> bool {
         self.game_mut().quick_buy()
     }
-    /// C: send the team courier with the player's stash.
+    /// C: send the player's own courier out with the stash.
     #[func]
     fn courier_deliver(&mut self) -> bool {
         self.game_mut().courier_deliver()
     }
-    /// Shift + C: call the team courier home.
+    /// Shift + C: call the player's courier home.
     #[func]
     fn courier_return(&mut self) -> bool {
         self.game_mut().courier_return()
     }
-    /// Team `team`'s courier: its unit index, errand ("idle", "deliver",
-    /// "return", "dead"), who it carries for (-1 none), whether it carries the
-    /// player's items, heroes waiting, seconds until it is back after dying,
-    /// deliveries made and times killed.
+    /// Hero `hero`'s own courier (every hero has one; 0 is the player's): its
+    /// unit index, the hero it serves, errand ("idle", "deliver", "return",
+    /// "dead"), whether it was called and is on its way to fetch the stash,
+    /// seconds until it is back after dying, deliveries made and times killed.
     #[func]
-    fn courier(&self, team: i64) -> VarDictionary {
+    fn courier(&self, hero: i64) -> VarDictionary {
         let g = self.game();
-        let c = g.courier(team.clamp(0, 1) as usize);
+        let c = g.courier(hero.clamp(0, 9) as usize);
         let mut d = VarDictionary::new();
         let dead = !g.alive(c.unit);
         d.set("unit", c.unit as i64);
+        d.set("hero", c.hero as i64);
         let errand = match c.errand {
             _ if dead => "dead",
+            Errand::Idle if c.called => "fetch",
             Errand::Idle => "idle",
             Errand::Deliver(_) => "deliver",
             Errand::Return => "return",
         };
         d.set("errand", errand);
-        d.set("owner", c.owner.map_or(-1, |o| o as i64));
-        d.set("for", match c.errand {
-            Errand::Deliver(h) => h as i64,
-            _ => -1,
-        });
-        d.set("queue", &PackedInt32Array::from(c.queue.iter().map(|&h| h as i32).collect::<Vec<_>>()));
+        d.set("called", c.called);
         d.set("back_in", if dead { (c.back_at - g.time).max(0.) } else { 0. });
         d.set("deliveries", c.deliveries as i64);
         d.set("deaths", c.deaths as i64);
@@ -1443,6 +1548,15 @@ impl SimBridge {
             d.set("role", ROLE_NAMES[e.role as usize]);
         }
         d.set("owner", e.owner.map_or(-1, |o| o as i64));
+        // a courier: the hero it serves
+        d.set(
+            "courier_of",
+            if u.kind == Kind::Courier {
+                g.inner.couriers.iter().find(|c| c.unit == i).map_or(-1, |c| c.hero as i64)
+            } else {
+                -1
+            },
+        );
         d.set("invulnerable", u.hp > 0. && g.invulnerable(i));
         d.set("ward_life", g.ward_life(i));
         match u.kind {

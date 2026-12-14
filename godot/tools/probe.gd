@@ -8,6 +8,10 @@ extends SceneTree
 ##   casts   every player cast reaches take_spawned() after its wind-up, tagged, and only once
 ##   shop    only an item row buys, and only on a right-click or a double-click; upgrade
 ##           rows (shop 6-11) pick and buy the same way
+##   controls F1 centres on the hero (held, it follows); T aims a Lodestar Scroll (a click
+##           on the minimap reads it, an order breaks it, a read lands by the tower); a
+##           Watchlight is aimed from its slot key only; Tab + click in the shop sets the
+##           quick-buy goal with no scoreboard
 ##   hidden  F_HIDDEN enemies can't be picked, hovered, targeted or seen on the minimap
 ##   aim     a unit-target aim at a creep's centre takes that creep; heroes win near ties
 ##   camera  650 units all round the hero stay on screen and clear of the HUD at the
@@ -104,6 +108,7 @@ func _run() -> void:
 		return
 	_casts()
 	_shop()
+	_controls()
 	_hidden_pick()
 	_aim_and_hidden_target()
 	_camera()
@@ -244,8 +249,8 @@ func _shop() -> void:
 		for k2 in basics:
 			grid_ok = grid_ok and (k2 == k or not r.intersects(hud.rects["shop_row%d" % k2]))
 		cells += 1
-	# Consumables: Flask, Tea, Powder and the Watchlight
-	_check("shop", grid_ok and basics.size() >= 12 and Hud.tab_items(1).size() >= 20 and Hud.tab_items(2).size() == 4,
+	# Consumables: Flask, Tea, Powder, the Watchlight and the Lodestar Scroll
+	_check("shop", grid_ok and basics.size() >= 12 and Hud.tab_items(1).size() >= 20 and Hud.tab_items(2).size() == 5,
 		"tab clicks: the Basics grid holds its %d items apart inside the panel and nothing else; Upgrades %d, Consumables %d" % [
 			cells, Hud.tab_items(1).size(), Hud.tab_items(2).size()])
 	var row := func(i: int) -> Rect2: return hud.rects["shop_row%d" % i]
@@ -342,7 +347,8 @@ func _shop() -> void:
 	relay.call()
 	_click(hud, (hud.rects["courier_go"] as Rect2).get_center())
 	var cr: Dictionary = b.bridge.courier(0)
-	var sent := String(cr["errand"]) == "deliver" or (cr["queue"] as PackedInt32Array).has(0)
+	# the player's own courier: it fetches the stash at its spot by the fountain, then delivers
+	var sent := String(cr["errand"]) in ["fetch", "deliver"] and int(cr["hero"]) == 0
 	# it empties the stash at the fountain at once, then walks out: wait for the hand-over
 	var t := 0
 	while t < 30 * 90 and count.call(0) == held0:
@@ -472,10 +478,37 @@ func _aim_and_hidden_target() -> void:
 			if creep_near:
 				tie_cases += 1
 				tie_bad += int(g.preview_target(0, hp.x, hp.y) != h)
+	# staged near ties too, so the check doesn't rest on how this seed's lanes happen to
+	# play out (a seed can go ten minutes without one): at 0:50, a Dusk hero 420 from
+	# Morwen on the mid lane with one of its creeps 40 to 110 off it, on four sides
+	var staged := 0
+	var staged_bad := 0
+	var g2 := SimBridge.new()
+	g2.new_match(8, false, 7)
+	g2.fast_forward(30 * 50)
+	var u2 := g2.units()
+	var creep := -1
+	for j in range(24, u2.size() / st):
+		var o := j * st
+		if u2[o + Defs.U_HP] > 0.0 and int(u2[o + Defs.U_TEAM]) == 1 and int(u2[o + Defs.U_KIND]) <= Defs.K_RANGED:
+			creep = j
+			break
+	var foe := 5
+	var at := Vector2(2100, 2700)
+	g2.test_place(0, 1800, 3000)
+	g2.test_place(foe, at.x, at.y)
+	for d in ([40.0, 80.0, 110.0] if creep >= 0 else []):
+		for a in 4:
+			var cp: Vector2 = at + Vector2.from_angle(a * PI * 0.5) * float(d)
+			g2.test_place(creep, cp.x, cp.y)
+			if int(g2.units()[foe * st + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0:
+				continue
+			staged += 1
+			staged_bad += int(g2.preview_target(0, at.x, at.y) != foe)
 	_check("aim", creep_cases > 0 and creep_bad == 0,
 		"aim at the centre of a creep with an enemy hero within 260: %d of %d took the creep (or a hero under 50 units off; %d creeps in the fog skipped)%s" % [creep_cases - creep_bad, creep_cases, creep_hidden, worst])
-	_check("aim", tie_cases > 0 and tie_bad == 0,
-		"aim at an enemy hero with an enemy creep within 120: %d of %d took the hero" % [tie_cases - tie_bad, tie_cases])
+	_check("aim", staged > 0 and tie_bad == 0 and staged_bad == 0,
+		"aim at an enemy hero with an enemy creep within 120: %d of %d took the hero in the match, %d of %d staged ones (creep 40-110 off)" % [tie_cases - tie_bad, tie_cases, staged - staged_bad, staged])
 	_check("hidden", hidden_bad == 0,
 		"aim at an F_HIDDEN enemy hero in reach: %d of %d aims targeted it (sim preview_target)" % [hidden_bad, hidden_cases])
 
@@ -486,6 +519,195 @@ func _key(b: Battle, key: Key) -> void:
 	e.physical_keycode = key
 	e.pressed = true
 	b._unhandled_input(e)
+
+func _key_up(b: Battle, key: Key) -> void:
+	var e := InputEventKey.new()
+	e.physical_keycode = key
+	e.pressed = false
+	b._unhandled_input(e)
+
+## The first playtest's controls, sent through Battle._unhandled_input as keys arrive:
+##   F1      a tap centres the camera on the hero at once and leaves it there; held, the
+##           camera follows the hero until the key is let go, then stays put
+##   1-6     a Watchlight's slot key aims it; T never does
+##   T       aims a Lodestar Scroll: the plan lands beside the allied tower nearest the
+##           aim, a right click cancels, a minimap click reads it (the channel and its
+##           landing marker show), S breaks it and keeps the scroll; a read to the end lands
+##           there, spends the scroll and starts its cooldown, and T then refuses
+##   Tab     with the shop open, Tab + click on an upgrade makes it the quick-buy goal (no
+##           scoreboard, nothing bought, a double click doesn't undo it, a plain click only
+##           picks); with the shop closed Tab still shows the scores
+func _controls() -> void:
+	var b := Battle.new()
+	b.set_process(false)
+	b.set_process_unhandled_input(false)
+	b.bridge.new_match(8, false, 7)
+	b.bridge.test_quiet()
+	b.shop_items = SimBridge.shop()
+	b.stats = b.bridge.hero_state(0)
+	b.cur = b.bridge.units()
+	var tpi := b.bridge.tp_info()
+	b.tp_item = int(tpi["item"])
+	b.tp_channel = float(tpi["channel"])
+	var hud := Hud.new()
+	hud.set_process(false)
+	hud.battle = b
+	hud.root = Control.new()
+	hud.root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hud.add_child(hud.root)
+	b.hud = hud
+	b.add_child(hud)
+	var world := _light_world()
+	var view := SubViewport.new()
+	view.size = Vector2i(1920, 1080)
+	root.add_child(view)
+	var cam := Camera3D.new()
+	view.add_child(cam)
+	cam.current = true
+	cam.fov = CameraRig.FOV
+	var rig := CameraRig.new()
+	rig.cam = cam
+	rig.world = world
+	b.rig = rig
+	b.add_child(rig)
+	root.add_child(b)
+	hud.init_shop(b.bridge.hero())
+	# F1 tapped: on the hero at once, and left there once the key is up
+	var me := Vector2(b.cur[Defs.U_X], b.cur[Defs.U_Y])
+	var want := CameraRig.follow_point(me, rig.zoom)
+	rig.follow = false
+	rig.focus = Vector2(2400, 2400)
+	_key(b, KEY_F1)
+	var tap_at := rig.focus
+	var held_down := rig.held
+	_key_up(b, KEY_F1)
+	var hero := me
+	for k in 10:
+		hero += Vector2(36, -24)
+		rig.update(0.1, hero, true, true)
+	var tap_stays := rig.focus.distance_to(want)
+	# held: it follows the walking hero, and stops when let go
+	_key(b, KEY_F1)
+	for k in 20:
+		hero += Vector2(36, -24)
+		rig.update(0.1, hero, true, true)
+	var lag := rig.focus.distance_to(CameraRig.follow_point(hero, rig.zoom))
+	var held_mid := rig.held
+	# the "Follow hero" button stays away while F1 holds the camera on the hero
+	var button_held := hud.follow_button_shown()
+	_key_up(b, KEY_F1)
+	var button_after := hud.follow_button_shown()
+	var let_go := rig.focus
+	for k in 10:
+		hero += Vector2(36, -24)
+		rig.update(0.1, hero, true, true)
+	var drift := rig.focus.distance_to(let_go)
+	_check("controls", tap_at.distance_to(want) < 1.0 and held_down and tap_stays < 1.0 and held_mid and lag < 60.0
+			and not rig.held and drift < 0.5 and not rig.follow and not button_held and button_after,
+		"F1: a tap centres on the hero (%.1f off) and stays (%.1f off after it walks on); held, the camera follows %.0f behind (Follow button shown %s); let go, it drifts %.1f (button %s)" % [
+			tap_at.distance_to(want), tap_stays, lag, button_held, drift, button_after])
+	# a Watchlight from its slot key; T aims a teleport instead
+	b.bridge.test_gold(1500)
+	var waited := 0
+	while int(b.bridge.ward_info()["stock"]) <= 0 and waited < 10:
+		b.bridge.fast_forward(30 * 30)
+		waited += 1
+	var ward_bought := b.bridge.buy(SimBridge.ward_item())
+	b.stats = b.bridge.hero_state(0)
+	b.cur = b.bridge.units()
+	var ws := (b.stats["slots"] as PackedInt32Array).find(SimBridge.ward_item())
+	var ss := (b.stats["slots"] as PackedInt32Array).find(b.tp_item)
+	if ws >= 0:
+		_key(b, (KEY_1 + ws) as Key)
+	var ward_aim := b.aim_ward and not b.aim_tp
+	_key(b, KEY_T)
+	var t_aim := b.aim_tp and not b.aim_ward
+	_key(b, KEY_ESCAPE)
+	var esc := not b.aim_tp and not b.aim_ward
+	if ss >= 0:
+		_key(b, (KEY_1 + ss) as Key)
+	var slot_aim := b.aim_tp and not b.aim_ward
+	_check("controls", ward_bought and ws >= 0 and ward_aim and t_aim and esc and ss >= 0 and slot_aim,
+		"a Watchlight (slot %d) aims from its key %s; T then aims a teleport %s, not the ward; Esc clears both %s; the scroll's slot key (%d) aims a teleport too %s" % [
+			ws + 1, ward_aim, t_aim, esc, ss + 1, slot_aim])
+	# T: aim a teleport at Dawn's mid outer tower
+	var tw := -1
+	for i in range(10, b.cur.size() / Defs.U_STRIDE):
+		var o := i * Defs.U_STRIDE
+		if int(b.cur[o + Defs.U_KIND]) == Defs.K_TOWER and int(b.cur[o + Defs.U_TEAM]) == 0 \
+				and int(b.cur[o + Defs.U_LANE]) == 1 and int(b.cur[o + Defs.U_TIER]) == 0:
+			tw = i
+	var tp_at := Vector2(b.cur[tw * Defs.U_STRIDE + Defs.U_X], b.cur[tw * Defs.U_STRIDE + Defs.U_Y]) if tw >= 0 else Vector2.ZERO
+	var aim_at := tp_at + Vector2(150, -150)
+	_key(b, KEY_T)
+	var aiming := b.aim_tp
+	var plan := b.bridge.tp_plan(aim_at.x, aim_at.y)
+	var dest: Vector2 = plan["dest"]
+	var plan_ok := int(plan["structure"]) == tw and dest.distance_to(tp_at) > 100.0 and dest.distance_to(tp_at) <= 360.0 \
+		and not bool(plan["too_close"]) and bool(plan["ready"])
+	var rc := InputEventMouseButton.new()
+	rc.button_index = MOUSE_BUTTON_RIGHT
+	rc.pressed = true
+	b._unhandled_input(rc)
+	var cancelled := not b.aim_tp
+	_key(b, KEY_T)
+	b.minimap_click(aim_at, MOUSE_BUTTON_LEFT)
+	var info := b.bridge.tp_info()
+	var marks := b.bridge.teleports()
+	var reading := bool(info["reading"]) and not b.aim_tp and marks.size() == 5 and int(marks[0]) == 0 \
+		and int(marks[1]) == 0 and Vector2(marks[2], marks[3]).distance_to(dest) < 1.0
+	_key(b, KEY_S)
+	info = b.bridge.tp_info()
+	var broke := not bool(info["reading"]) and int(info["held"]) == 1 and float(info["cd"]) <= 0.0 and b.bridge.teleports().is_empty()
+	_key(b, KEY_T)
+	b.minimap_click(aim_at, MOUSE_BUTTON_LEFT)
+	for t in ceili(b.tp_channel * 30.0) + 3:
+		b.bridge.tick()
+	b.cur = b.bridge.units()
+	info = b.bridge.tp_info()
+	var landed := Vector2(b.cur[Defs.U_X], b.cur[Defs.U_Y])
+	var land_ok := landed.distance_to(dest) < 60.0 and landed.distance_to(tp_at) > 80.0 and int(info["held"]) == 0 \
+		and float(info["cd"]) > 60.0 and not bool(info["reading"])
+	_key(b, KEY_T)
+	var refused := not b.aim_tp
+	_check("controls", tw >= 0 and aiming and plan_ok and cancelled and reading and broke and land_ok and refused,
+		"T: aims a teleport %s landing (%.0f, %.0f), %.0f from the mid tower (unit %d, plan %d); right click cancels %s; a minimap click reads it %s (marker %s); S breaks it and keeps the scroll %s; read to the end it lands %.0f from the plan, %.0f from the tower, scroll spent, cooldown %.0f s %s; T then refuses %s" % [
+			aiming, dest.x, dest.y, dest.distance_to(tp_at), tw, int(plan["structure"]), cancelled, reading, marks, broke,
+			landed.distance_to(dest), landed.distance_to(tp_at), float(info["cd"]), land_ok, refused])
+	# Tab + click in the open shop: the quick-buy goal, no scoreboard, nothing bought
+	var vp := Vector2(1920, 1080)
+	b.toggle_shop()
+	var up := 9
+	hud._shop_tab = Hud.item_tab(up)
+	hud.rects = Hud.shop_rects(vp, hud._shop_tab)
+	var g0 := int(b.bridge.hero_state(0)["gold"])
+	_key(b, KEY_TAB)
+	var no_board := b.tab_held and not b.scoreboard
+	var cell: Rect2 = hud.rects["shop_row%d" % up]
+	_click(hud, cell.get_center())
+	_click(hud, cell.get_center(), MOUSE_BUTTON_LEFT, true)
+	# and with Tab down a right-click (which buys in the shop) does nothing
+	_click(hud, cell.get_center(), MOUSE_BUTTON_RIGHT)
+	var hs := b.bridge.hero_state(0)
+	var goal_ok := int(hs["goal"]) == up and int(hs["gold"]) == g0 and not b.scoreboard
+	_key_up(b, KEY_TAB)
+	var released := not b.tab_held and not b.scoreboard
+	var other := -1
+	for k in Hud.tab_items(hud._shop_tab):
+		if k != up and other < 0:
+			other = k
+	_click(hud, (hud.rects["shop_row%d" % other] as Rect2).get_center())
+	var pick_only := int(b.bridge.hero_state(0)["goal"]) == up and hud._shop_pick == other
+	b.toggle_shop()
+	_key(b, KEY_TAB)
+	var board := b.scoreboard
+	_key_up(b, KEY_TAB)
+	_check("controls", no_board and goal_ok and released and pick_only and board and not b.scoreboard,
+		"Tab in the open shop shows no scores %s; Tab + click (and a double click, then a right-click) sets %s as the quick-buy goal and buys nothing %s (goal %d, gold %d -> %d); let go %s; a plain click on %s only picks it %s; shop closed, Tab shows the scores %s" % [
+			no_board, b.shop_items[up][0], goal_ok, int(hs["goal"]), g0, int(hs["gold"]), released, b.shop_items[other][0], pick_only, board])
+	b.queue_free()
+	view.queue_free()
+	world.queue_free()
 
 func _select() -> void:
 	var view := SubViewport.new()
@@ -594,22 +816,32 @@ func _select() -> void:
 	_check("select", stat_missing.is_empty() and tot.size() == 4 and absf(tot[0] - float(b.spells[0][3])) < 0.01,
 		"hero_state console stats: missing %s, Q cooldown total %.2f (base %.2f, no CDR)" % [
 			stat_missing, tot[0] if tot.size() > 0 else -1.0, float(b.spells[0][3])])
-	# inventory: right click arms the sale, a second one sells
+	# inventory: right click arms the sale, a second one sells; the Lodestar Scroll every
+	# hero starts with can't be sold, so two right clicks on it arm and sell nothing
 	b.bridge.fast_forward(30 * 200)
 	b.bridge.buy(0)
 	b.stats = b.bridge.hero_state(0)
 	var items: PackedInt32Array = b.stats["items"]
+	var slots: PackedInt32Array = b.stats["slots"]
+	var scroll := int(b.bridge.tp_info()["item"])
+	var s0 := slots.find(0)
+	var sc := slots.find(scroll)
 	var g0 := int(b.stats["gold"])
-	hud.rects = {"inv0": Rect2(1500, 950, 62, 62)}
+	hud.rects = {"inv%d" % s0: Rect2(1500, 950, 62, 62), "inv%d" % sc: Rect2(1570, 950, 62, 62)}
+	_click(hud, Vector2(1601, 981), MOUSE_BUTTON_RIGHT)
+	_click(hud, Vector2(1601, 981), MOUSE_BUTTON_RIGHT)
+	var hs1: Dictionary = b.bridge.hero_state(0)
+	var kept: int = (hs1["items"] as PackedInt32Array)[scroll]
+	var unsold := sc >= 0 and hud._sell_slot == -1 and kept == items[scroll] and kept > 0 and int(hs1["gold"]) == g0
 	_click(hud, Vector2(1531, 981), MOUSE_BUTTON_RIGHT)
 	var after1: PackedInt32Array = b.bridge.hero_state(0)["items"]
-	var armed := hud._sell_slot == 0 and after1[0] == items[0]
+	var armed := s0 >= 0 and hud._sell_slot == s0 and after1[0] == items[0]
 	_click(hud, Vector2(1531, 981), MOUSE_BUTTON_RIGHT)
 	var hs2: Dictionary = b.bridge.hero_state(0)
 	var after2: PackedInt32Array = hs2["items"]
-	_check("select", items[0] == 1 and armed and after2[0] == 0 and int(hs2["gold"]) == g0 + SimBridge.sell_value(0),
-		"right click on an inventory slot: held %d, first click armed %s (kept %d), second sold (left %d, gold %d -> %d, +%d)" % [
-			items[0], armed, after1[0], after2[0], g0, int(hs2["gold"]), SimBridge.sell_value(0)])
+	_check("select", unsold and items[0] == 1 and armed and after2[0] == 0 and int(hs2["gold"]) == g0 + SimBridge.sell_value(0),
+		"right click on an inventory slot: the scroll (slot %d) twice sells nothing %s (kept %d); held %d in slot %d, first click armed %s (kept %d), second sold (left %d, gold %d -> %d, +%d)" % [
+			sc + 1, unsold, kept, items[0], s0 + 1, armed, after1[0], after2[0], g0, int(hs2["gold"]), SimBridge.sell_value(0)])
 	b.queue_free()
 	view.queue_free()
 
@@ -1536,7 +1768,7 @@ func _tooltips() -> void:
 					_tooltip_bounds(Hud.spell_tooltip(n, slot, vp, h), vp, "%s rank %d %d%%" % [n.name, n.rank, cdr], bad)
 				checked += 1
 	var real_fonts := Ui.body() != ThemeDB.fallback_font and (Ui.display() as FontVariation).base_font != ThemeDB.fallback_font
-	_check("tooltips", real_fonts and shop.size() == 40 and checked == 8 * SimBridge.playable_heroes() and bad.is_empty(),
+	_check("tooltips", real_fonts and shop.size() == 41 and checked == 8 * SimBridge.playable_heroes() and bad.is_empty(),
 		"%d items (sale on/off), %d spells (all ranks) at 0%% and 40%% CDR, game fonts %s, %d layout errors %s" % [
 			shop.size(), checked / 2, real_fonts, bad.size(), "; ".join(bad.slice(0, 5))])
 
@@ -2331,11 +2563,15 @@ func _fog() -> void:
 func _items() -> void:
 	var act := SimBridge.active_items()
 	var shop := SimBridge.shop()
-	var act_ok := act.size() == 12
+	var act_ok := act.size() == 13
 	for j in act.size():
 		act_ok = act_ok and int(shop[act[j]][7]) == j
-	_check("items", act_ok and shop.size() == 40 and SimBridge.ward_item() == 39 and int(shop[39][7]) == -1,
-		"%d items with a use among %d, each knowing its cooldown slot: %s; the Watchlight %d" % [act.size(), shop.size(), act, SimBridge.ward_item()])
+	# the Lodestar Scroll: the last item, one with a use, never sold
+	var scroll := shop.size() - 1
+	_check("items", act_ok and shop.size() == 41 and SimBridge.ward_item() == 39 and int(shop[39][7]) == -1
+			and act.has(scroll) and String(shop[scroll][0]) == "Lodestar Scroll" and not SimBridge.sellable(scroll),
+		"%d items with a use among %d, each knowing its cooldown slot: %s; the Watchlight %d; the Lodestar Scroll %d (sellable %s)" % [
+			act.size(), shop.size(), act, SimBridge.ward_item(), scroll, SimBridge.sellable(scroll)])
 	# layout: every tab's grid inside the shop and apart; the shop clear of the console, the
 	# gold bag (a click there closes it) and the satchel; the satchel on screen, clear of the
 	# console and the minimap

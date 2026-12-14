@@ -81,8 +81,16 @@ struct Match {
     cast_seen: u64,
     /// Recent basic-attack impacts: (time, where, direction of the blow, melee).
     sparks: Vec<(f32, Vec2, Vec2, bool)>,
-    /// T held: aiming a Watchlight (planted where the cursor is on release).
+    /// A Watchlight's slot key pressed: aiming it (a left click plants it).
     ward_aim: bool,
+    /// T or a Lodestar Scroll's slot key pressed: aiming a teleport (a left click on
+    /// the field or the minimap reads it toward the allied tower nearest the click).
+    tp_aim: bool,
+    /// Tab is down: the scores, or with the shop open the goal modifier (Tab + click on
+    /// a completed item makes it the quick-buy goal; a click with Tab never trades).
+    tab: bool,
+    /// F1 is down: the camera stays on the hero (and the Follow button is hidden).
+    hero_key: bool,
     /// Smoke captures: hold the sim still.
     frozen: bool,
     /// Seconds since a core fell (the closing shot plays before the report).
@@ -122,11 +130,34 @@ impl Match {
             cast_seen: 0,
             sparks: Vec::new(),
             ward_aim: false,
+            tp_aim: false,
+            tab: false,
+            hero_key: false,
             frozen: false,
             ending: 0.,
             juice: hud::Juice::default(),
             fx: hud::Feedback::default(),
         }
+    }
+    /// T or a Lodestar Scroll's slot key: aim a teleport, or say why not.
+    fn begin_tp(&mut self, sound: impl Fn(&'static str)) {
+        if self.g.units[0].hp <= 0. {
+            return;
+        }
+        if self.g.tp_ready(0) {
+            self.ward_aim = false;
+            self.tp_aim = true;
+            return;
+        }
+        sound("error");
+        let cd = sim::active_slot(sim::LODESTAR).map_or(0., |slot| self.g.item_cooldown(0, slot));
+        self.toast(&if self.g.units[0].items[sim::LODESTAR] == 0 {
+            "No Lodestar Scroll    •    Buy one at the shop".to_string()
+        } else if cd > 0. {
+            format!("Lodestar Scroll is recharging    •    {:.0} s", cd.ceil())
+        } else {
+            "Can't teleport now    •    Stunned or silenced".to_string()
+        });
     }
     fn toast(&mut self, s: &str) {
         self.msg = s.to_string();
@@ -163,28 +194,38 @@ impl Match {
                 a.ui("ui_shop_open");
             }
         }
-        let scores = is_key_down(KeyCode::Tab);
+        // Tab shows the scores, except in the shop, where Tab + click sets the goal
+        self.tab = is_key_down(KeyCode::Tab);
+        let scores = self.tab && !self.shop;
         let layer = self.pointer_layer(m, scores);
         let on_map = layer == Layer::Minimap;
         let target = self.pointer_target(layer, m);
         let recenter = layer == Layer::Hud && left && FOLLOW.contains(m) && !self.follow;
         let attack = is_key_pressed(KeyCode::A);
         let drag = is_key_down(KeyCode::LeftShift);
-        // T: aim a Watchlight (a range ring while held), plant it on release or a left
-        // click on the field; a right click or Esc cancels
-        if is_key_pressed(KeyCode::T) {
-            if self.g.units[0].items[sim::WATCHLIGHT] == 0 {
-                a.ui("error");
-                self.toast("No Watchlight    •    Buy one at the shop");
-            } else if self.g.units[0].hp > 0. {
-                self.ward_aim = true;
+        // T: aim a Lodestar Scroll; a left click on the field or the minimap reads it
+        // toward the allied tower (or fountain) nearest the click. A Watchlight is aimed
+        // from its slot key (1 to 6) and planted with a left click on the field. A right
+        // click or Esc cancels either.
+        if is_key_pressed(KeyCode::T) && !scores {
+            self.begin_tp(|name| a.ui(name));
+        }
+        let aiming = self.ward_aim || self.tp_aim;
+        if self.tp_aim {
+            if right || is_key_pressed(KeyCode::Escape) || self.g.units[0].hp <= 0. {
+                self.tp_aim = false;
+            } else if left && (layer == Layer::World || layer == Layer::Minimap) {
+                self.tp_aim = false;
+                if !self.g.teleport(target) {
+                    a.ui("error");
+                    self.toast("Can't teleport there    •    Pick a farther tower or the fountain");
+                }
             }
         }
-        let aiming = self.ward_aim;
         if self.ward_aim {
             if right || is_key_pressed(KeyCode::Escape) || self.g.units[0].hp <= 0. {
                 self.ward_aim = false;
-            } else if is_key_released(KeyCode::T) || (left && layer == Layer::World) {
+            } else if left && layer == Layer::World {
                 self.ward_aim = false;
                 if !self.g.plant(target) {
                     a.ui("error");
@@ -235,7 +276,13 @@ impl Match {
         } else {
             self.edge_time = 0.;
         }
-        if on_map && is_mouse_button_down(MouseButton::Left) {
+        // F1: a tap centres the camera on the hero, held it follows the hero (and the
+        // camera can't be panned away) until let go
+        self.hero_key = is_key_down(KeyCode::F1);
+        let hero_key = self.hero_key;
+        if hero_key {
+            // F1 held: no minimap jump, drag or pan moves the camera off the hero
+        } else if on_map && is_mouse_button_down(MouseButton::Left) && !aiming {
             self.cam = target;
             self.follow = false;
         } else if !scores && (is_mouse_button_down(MouseButton::Middle)
@@ -247,7 +294,7 @@ impl Match {
             self.cam += pan.normalize() * dt * 1080. * self.zoom;
             self.follow = false;
         }
-        if is_key_down(KeyCode::Space) || recenter {
+        if recenter {
             self.follow = true;
             self.edge_time = 0.;
         }
@@ -255,14 +302,14 @@ impl Match {
         self.zoom_goal = (self.zoom_goal - wheel.clamp(-1., 1.) * 0.05).clamp(0.82, 1.60);
         let old_zoom = self.zoom;
         self.zoom += (self.zoom_goal - self.zoom) * (1. - (-15. * dt).exp());
-        if !self.follow && !on_map {
+        if !(self.follow || hero_key) && !on_map {
             self.cam += (m - vec2(720., 450.)) * (old_zoom - self.zoom);
         }
         let margin = vec2(570., 280.) * self.zoom;
         let max = Vec2::splat(SIZE) - margin + vec2(0., 48.) * self.zoom;
-        if self.follow {
+        if self.follow || hero_key {
             let desired = (self.g.units[0].pos + vec2(0., 48.) * self.zoom).clamp(margin, max);
-            if is_key_pressed(KeyCode::Space) || recenter || desired.distance(self.cam) > 1350. {
+            if is_key_pressed(KeyCode::F1) || recenter || desired.distance(self.cam) > 1350. {
                 self.cam = desired;
             } else {
                 self.cam = self.cam.lerp(desired, 1. - (-9. * dt).exp());
@@ -270,7 +317,7 @@ impl Match {
         }
         self.cam = self.cam.clamp(margin, max);
         let shift = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
-        // N: quick-buy the goal's next part (T is the Watchlight); C / Shift+C: the courier
+        // N: quick-buy the goal's next part (T is the Lodestar Scroll); C / Shift+C: the courier
         if is_key_pressed(KeyCode::N) && !scores {
             self.quick_buy(|name| a.ui(name));
         }
@@ -315,7 +362,7 @@ impl Match {
             self.g.walk_home();
             self.toast("Returning to base");
         }
-        // L: the hero's taunt line (T is the Watchlight)
+        // L: the hero's taunt line (T is the Lodestar Scroll)
         if is_key_pressed(KeyCode::L) && self.g.units[0].hp > 0. {
             a.hero_taunt();
         }
@@ -336,11 +383,17 @@ impl Match {
                 continue;
             }
             let item = self.g.item_slots(0)[s];
-            // a Watchlight's slot key aims it, like T (a left click plants it)
+            // a Watchlight's slot key aims it (a left click plants it); a Lodestar
+            // Scroll's aims a teleport, as T does
             if item == Some(sim::WATCHLIGHT) {
                 if self.g.units[0].hp > 0. {
+                    self.tp_aim = false;
                     self.ward_aim = true;
                 }
+                continue;
+            }
+            if item == Some(sim::LODESTAR) {
+                self.begin_tp(|name| a.ui(name));
                 continue;
             }
             if self.g.use_slot(s, target) {
@@ -509,6 +562,24 @@ impl Match {
         let u = &g.units[0];
         if is_key_down(KeyCode::LeftAlt) && u.hp > 0. {
             draw_circle_lines(u.pos.x, u.pos.y, u.range, 2., LIGHT.with_alpha(0.55));
+        }
+        // teleports under way that Dawn sees: a ring at each landing, tightening as the
+        // channel runs out
+        for (i, at, left) in g.teleports(0) {
+            let c = if g.units[i].team == 0 { hud::WARD_C } else { Color::new(1., 0.45, 0.4, 1.) };
+            let k = (left / sim::TP_CHANNEL).clamp(0., 1.);
+            draw_circle_lines(at.x, at.y, 70. + 60. * k, 3., c.with_alpha(0.85));
+            draw_circle(at.x, at.y, 8., c.with_alpha(0.6));
+        }
+        if self.tp_aim {
+            // where the hero would land: beside the allied tower nearest the cursor, or
+            // at the fountain
+            let (_, to) = g.tp_target(0, mouse);
+            let near = to.distance(u.pos) < sim::TP_MIN;
+            let c = if near { SOFT.with_alpha(0.6) } else { Color::new(0.61, 0.8, 1., 1.) };
+            draw_circle(to.x, to.y, 90., c.with_alpha(0.12));
+            draw_circle_lines(to.x, to.y, 90., 3., c);
+            draw_line(mouse.x, mouse.y, to.x, to.y, 1.5, c.with_alpha(0.5));
         }
         if self.ward_aim {
             // the planting range, and where the Watchlight would stand (walks there if
@@ -756,7 +827,7 @@ async fn main() {
                     }
                     _ => {}
                 }
-            } else if is_key_down(KeyCode::Tab) {
+            } else if is_key_down(KeyCode::Tab) && !s.shop {
                 s.scores(&ui);
             }
         } else {
@@ -796,7 +867,7 @@ async fn loading_card(ui: &Ui, screen: &Camera2D) {
 }
 
 #[test]
-fn tab_blocks_both_shop_buttons_and_minimap_sends_one_move() {
+fn tab_in_the_shop_only_sets_goals_and_its_scoreboard_blocks_the_minimap() {
     let mut s = Match::with_seed(0, false, 7);
     s.shop = true; // B is open. Both buying and selling the boots must be possible.
     let boots = sim::SWIFT_BOOTS;
@@ -808,11 +879,13 @@ fn tab_blocks_both_shop_buttons_and_minimap_sends_one_move() {
     let initial = wallet(&s);
     let mut orders = Vec::new();
     let mut press = |s: &mut Match, m, tab, right| {
+        s.tab = tab;
         s.pointer_press(s.pointer_layer(m, tab), m, right, |_| {}, |s, pick, point| {
             orders.push((pick, point));
             s.issue_order(pick, point, false);
         });
     };
+    // with the shop open Tab is the goal modifier: a click with it never buys or sells
     for right in [false, true] {
         press(&mut s, at, true, right);
         assert_eq!(wallet(&s), initial);
@@ -823,11 +896,18 @@ fn tab_blocks_both_shop_buttons_and_minimap_sends_one_move() {
     press(&mut s, at, false, true);
     assert_eq!(s.g.units[0].items, initial.1);
     assert_eq!(s.g.units[0].gold, price + Game::sell_value(boots));
-    // right-click on a completed item makes it the quick-buy goal
+    // right-click, or Tab + left click, on a completed item toggles the quick-buy goal
     let greaves = sim::GALEBORNE_GREAVES;
     press(&mut s, hud::row(greaves).center(), false, true);
     assert_eq!(s.g.purse(0).goal, Some(greaves));
+    press(&mut s, hud::row(greaves).center(), true, false);
+    assert_eq!(s.g.purse(0).goal, None);
+    press(&mut s, hud::row(greaves).center(), true, false);
+    assert_eq!(s.g.purse(0).goal, Some(greaves));
+    assert_eq!(s.g.units[0].gold, price + Game::sell_value(boots));
 
+    // shop closed: Tab shows the scoreboard, which swallows a minimap click
+    s.shop = false;
     let map = MAP.center();
     press(&mut s, map, true, true);
     press(&mut s, map, false, false);

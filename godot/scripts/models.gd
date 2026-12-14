@@ -91,9 +91,10 @@ const PLACEHOLDERS := {
 	# the Watchlight: built in code (`_ward`), a lantern of the team's colour on a staff
 	"ward_dawn": {"file": "", "procedural": "ward", "scale": 1.0},
 	"ward_dusk": {"file": "", "procedural": "ward", "scale": 1.0},
-	# the team couriers: a floating lantern wisp with a satchel (no forge model yet)
-	"courier_dawn": {"file": "", "procedural": "courier", "scale": 1.0, "team": ["CourierRing"]},
-	"courier_dusk": {"file": "", "procedural": "courier", "scale": 1.0, "team": ["CourierRing"]},
+	# the couriers (one per hero): a floating lantern wisp with a satchel (no forge model
+	# yet), kept small so five waiting side by side at a fountain don't crowd the base
+	"courier_dawn": {"file": "", "procedural": "courier", "scale": 0.56, "team": ["CourierRing"]},
+	"courier_dusk": {"file": "", "procedural": "courier", "scale": 0.56, "team": ["CourierRing"]},
 }
 
 const DEFAULT_CLIPS := {"idle": "Idle", "run": "Running_A", "death": "Death_A", "victory": "Cheer"}
@@ -240,7 +241,10 @@ static func instantiate(name: String) -> Node3D:
 	if s.get("procedural", "") == "ward":
 		return _ward(1 if name.ends_with("dusk") else 0)
 	if s.get("procedural", "") == "courier":
-		return _courier()
+		# as a reused view sets it (unit_view.gd), so a courier keeps its size after dying
+		var c := _courier()
+		c.scale = (s["scale"] as Vector3) * CHARACTER_SCALE
+		return c
 	var path: String = s["scene"]
 	if path.is_empty():
 		return Node3D.new()

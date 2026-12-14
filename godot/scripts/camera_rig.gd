@@ -1,8 +1,9 @@
 class_name CameraRig
 extends Node3D
 ## Classic RTS camera: fixed yaw, ~56° pitch, a narrow zoom band. Edge pan, arrow keys,
-## middle-drag (or Shift + left drag), wheel zoom anchored at the cursor, Space to
-## re-centre and follow the hero, minimap jumps, and a small trauma-based shake.
+## middle-drag (or Shift + left drag), wheel zoom anchored at the cursor, F1 to centre
+## on the hero (held, it follows the hero until let go), minimap jumps, and a small
+## trauma-based shake.
 ##
 ## Framing, as in the classic lane-battle games: at the default zoom you see a full cast
 ## range (650+ sim units) all round the hero, clear of the HUD, at 16:9 and 16:10.
@@ -27,6 +28,8 @@ var focus := Vector2(1200, 3600) # sim units
 var zoom := 1.0
 var zoom_goal := 1.0
 var follow := true
+## F1 held (`hero_key`): the camera follows the hero until the key is let go.
+var held := false
 var locked := false              # input disabled (menus, shots)
 var _focus_h := 0.0
 var _edge_t := 0.0
@@ -109,7 +112,7 @@ func update(dt: float, hero: Vector2, hero_alive: bool, ui_blocks_edge: bool) ->
 			_edge_t = 0.0
 		var dragging := Input.is_mouse_button_pressed(MOUSE_BUTTON_MIDDLE) or \
 			(Input.is_key_pressed(KEY_SHIFT) and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not ui_blocks_edge)
-		if dragging:
+		if dragging and not held:
 			if _drag_last.x >= 0.0 and _drag_last != m:
 				var a := ground_at(_drag_last)
 				var b := ground_at(m)
@@ -118,22 +121,18 @@ func update(dt: float, hero: Vector2, hero_alive: bool, ui_blocks_edge: bool) ->
 			_drag_last = m
 		else:
 			_drag_last = Vector2(-1, -1)
-			if pan != Vector2.ZERO:
+			if pan != Vector2.ZERO and not held:
 				focus += pan.normalized() * PAN_SPEED * zoom * dt
 				follow = false
-		if Input.is_key_pressed(KEY_SPACE):
-			if not follow:
-				focus = _follow_point(hero)
-			follow = true
 	var old := zoom
 	zoom = lerpf(zoom, zoom_goal, 1.0 - exp(-12.0 * dt))
-	if absf(old - zoom) > 0.0001 and not follow and not locked:
+	if absf(old - zoom) > 0.0001 and not (follow or held) and not locked:
 		# keep the ground point under the cursor in place while zooming
 		var before := ground_at(m)
 		_place()
 		var after := ground_at(m)
 		focus += Vector2(before.x - after.x, before.z - after.z) / Defs.S
-	if follow and hero_alive:
+	if (follow or held) and hero_alive:
 		var want := _follow_point(hero)
 		if want.distance_to(focus) > 1400.0:
 			focus = want
@@ -143,6 +142,22 @@ func update(dt: float, hero: Vector2, hero_alive: bool, ui_blocks_edge: bool) ->
 	_focus_h = lerpf(_focus_h, world.height(focus.x, focus.y), 1.0 - exp(-5.0 * dt))
 	_trauma = maxf(_trauma - dt * 1.6, 0.0)
 	_place()
+
+## F1 pressed (`down`) or let go: a press centres on the hero at once, and while the key
+## stays down the camera follows it (panning can't pull away); letting go leaves the
+## camera where it is. Key repeats are ignored.
+func hero_key(down: bool, hero: Vector2) -> void:
+	if down and not held:
+		focus = _follow_point(hero)
+		_clamp()
+		_focus_h = world.height(focus.x, focus.y)
+		_place()
+	held = down
+
+func _notification(what: int) -> void:
+	# a key let go while the window was in the background never reports its release
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		held = false
 
 func wheel(dir: float) -> void:
 	zoom_goal = clampf(zoom_goal - dir * 0.06, ZMIN, ZMAX)

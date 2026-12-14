@@ -78,8 +78,8 @@ impl Game {
         }
     }
 
-    /// Bot shopping, each think: a consumable when home early on, Watchlights
-    /// for the ward carrier, then the build's next part wherever the bot stands
+    /// Bot shopping, each think: a consumable when home early on, a Lodestar
+    /// Scroll when out of them, Watchlights for the ward carrier, then the build's next part wherever the bot stands
     /// (into the stash away from a shop), selling a spare item for room at the
     /// base shop, and the courier for whatever waits in the stash.
     fn bot_shop(&mut self, i: usize) {
@@ -100,6 +100,17 @@ impl Game {
             && self.units[i].gold >= SHOP[starter].2 + reserve
         {
             self.buy_by(i, starter);
+        }
+        // a Lodestar Scroll in hand once the first completed item is in (the game
+        // gives one at the start and one each death; a bot that read its last
+        // buys the next at the base)
+        if reach & AT_BASE != 0
+            && self.inner.purse[i].first_done.is_some()
+            && self.owned(i, LODESTAR) == 0
+            && self.held(i) < MAX_ITEMS
+            && self.units[i].gold >= SHOP[LODESTAR].2 + reserve
+        {
+            self.buy_by(i, LODESTAR);
         }
         // the ward carrier keeps a Watchlight or two once its first component is
         // in, leaving the last ones in the stock to the rest of the team
@@ -178,9 +189,10 @@ impl Game {
             mark(k, &mut keep);
         }
         let items = self.units[i].items;
-        // an active (bought for this lineup) is never spare, nor a Watchlight
+        // an active (bought for this lineup) is never spare, nor a Watchlight,
+        // nor a Lodestar Scroll (it can't be sold)
         let spare = (0..ITEM_KINDS)
-            .filter(|&k| items[k] > 0 && keep[k] == 0 && k != WATCHLIGHT)
+            .filter(|&k| items[k] > 0 && keep[k] == 0 && k != WATCHLIGHT && Self::sellable(k))
             .filter(|&k| ITEMS[k].active.is_none() || stacks(k))
             .min_by_key(|&k| SHOP[k].2);
         match spare {

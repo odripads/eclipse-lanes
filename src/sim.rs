@@ -539,7 +539,7 @@ pub use crate::items::*;
 // ---------------------------------------------------------------- the Watchlight
 
 /// The Watchlight (`items::WATCHLIGHT`): a ward a hero plants (`Order::Plant`,
-/// key T) up to `WARD_RANGE` away. It stands `WARD_LIFE` seconds as a
+/// aimed from its inventory slot) up to `WARD_RANGE` away. It stands `WARD_LIFE` seconds as a
 /// `Kind::Ward` unit and sees `vision::WARD_SIGHT` around from above (over cliffs
 /// and trees). Enemies cannot see it unless one of their heroes stands within
 /// `WARD_SPOT` of it or it is inside one of their towers' or core's `TRUE_SIGHT`;
@@ -1063,9 +1063,12 @@ pub struct Ex {
     pub rage_dmg: f32,
     /// Spinning (Whirlwind): no basic attacks.
     pub spin: f32,
-    /// Channelling ability `channel_slot`; moving, stuns and silences end it.
+    /// Channelling ability `channel_slot` (`TP_SLOT`: a Lodestar Scroll);
+    /// moving, stuns and silences end it.
     pub channel: f32,
     pub channel_slot: usize,
+    /// Heroes: a Lodestar Scroll teleport under way (its channel is `channel`).
+    pub tp: Option<Teleport>,
     /// Nightbound: while `mark` lasts, `mark_src`'s attacks on this hero deal
     /// `mark_amp` more, and whenever it strays past `BIND_LEASH` she steps behind
     /// it and strikes for `mark_base` (`mark_steps` more times, `mark_cd` apart).
@@ -1440,9 +1443,22 @@ pub enum Cue {
         src: usize,
         tgt: usize,
     },
-    /// The courier handed hero `unit` its items.
+    /// Hero `unit`'s courier handed it its items.
     Delivered {
         unit: usize,
+    },
+    /// Hero `src` began reading a Lodestar Scroll. The cue sits where it will
+    /// land, so whoever sees that spot sees its marker.
+    TeleportStart {
+        src: usize,
+    },
+    /// Hero `src`'s teleport landed at the cue position.
+    Teleport {
+        src: usize,
+    },
+    /// Hero `src`'s teleport was broken off (the cue sits at its landing).
+    TeleportCancel {
+        src: usize,
     },
     /// The Gloamwell rose at `SHRINE_SPOTS[spot]` (public news).
     ShrineRise {
@@ -1624,8 +1640,10 @@ pub struct State {
     pub pull_t: [f32; 2],
     /// Each hero's stash, paid recipes, quick-buy goal, slots and gold ledger.
     pub purse: [Purse; 10],
-    /// Each team's courier.
+    /// Each hero's own courier (`couriers[h]` serves hero `h`).
     pub couriers: Vec<Courier>,
+    /// Lodestar Scroll teleports each team's heroes landed.
+    pub tp_landed: [usize; 2],
     /// A Twinlight Mirror's rebound is being dealt (it doesn't rebound again).
     pub rebound: bool,
 }
@@ -1985,6 +2003,7 @@ impl Game {
                 pull_t: [0.; 2],
                 purse: [Purse::default(); 10],
                 couriers: vec![],
+                tp_landed: [0; 2],
                 rebound: false,
             },
         };
@@ -2042,6 +2061,10 @@ impl Game {
         // Tharvok is in his pit from the start (everyone knows it)
         g.spawn_boss();
         g.spawn_couriers();
+        // every hero starts with a Lodestar Scroll
+        for i in 0..10 {
+            g.grant_scroll(i);
+        }
         g.update_sight();
         g
     }
@@ -2625,6 +2648,9 @@ impl Game {
             Cue::Miss { src, tgt } => own(src) || own(tgt) || sees,
             // a delivery is the team's own business
             Cue::Delivered { unit } => own(unit),
+            // a teleport's marker shows to whoever sees where it lands
+            Cue::TeleportStart { src } | Cue::TeleportCancel { src } => own(src) || sees,
+            Cue::Teleport { src } => own(src) || (sees && src < self.units.len() && !self.hidden(src, team)),
             Cue::TowerUnderAttack { team: t } => t == team || sees,
             Cue::ShrineRise { .. } | Cue::ShrineClaim { .. } => true,
             Cue::NeutralSkill { .. } => sees,
@@ -2839,8 +2865,8 @@ impl Game {
         true
     }
 
-    /// Player T: plant a Watchlight at `p`, walking until it is within
-    /// `WARD_RANGE` first. Like a move order it cancels a cast point and ends a
+    /// Player (the Watchlight's slot key, then a click): plant a Watchlight at
+    /// `p`, walking until it is within `WARD_RANGE` first. Like a move order it cancels a cast point and ends a
     /// channel. False without a Watchlight in the inventory.
     pub fn plant(&mut self, p: Vec2) -> bool {
         self.plant_by(0, p)
@@ -2981,20 +3007,26 @@ impl Game {
         self.set_goal_by(0, k)
     }
 
-    /// Player T: buy the quick-buy goal's next missing part.
+    /// Player N: buy the quick-buy goal's next missing part.
     pub fn quick_buy(&mut self) -> bool {
         self.quick_buy_by(0)
     }
 
-    /// Player C: send the courier out with the stash.
+    /// Player C: send the hero's courier out with the stash.
     pub fn courier_deliver(&mut self) -> bool {
         self.courier_deliver_by(0)
     }
 
     /// Player Shift+C: call the courier home.
     pub fn courier_return(&mut self) -> bool {
-        let team = self.units[0].team;
-        self.courier_return_team(team)
+        self.courier_return_by(0)
+    }
+
+    /// Player T (or the scroll's slot key) and a click: read a Lodestar Scroll
+    /// toward `p` (see `teleport_by`).
+    pub fn teleport(&mut self, p: Vec2) -> bool {
+        self.update_sight();
+        self.teleport_by(0, p)
     }
 
     /// Player 1 to 6: use the item in inventory slot `s` (0 to 5), aimed at `p`.
@@ -4121,8 +4153,13 @@ impl Game {
         e.knock_t = T;
     }
 
+    /// End unit `i`'s channel: an ability's, or a Lodestar Scroll's (called off,
+    /// the scroll kept).
     fn break_channel(&mut self, i: usize) {
         self.inner.ex[i].channel = 0.;
+        if let Some(t) = self.inner.ex[i].tp.take() {
+            self.cue(t.to, Cue::TeleportCancel { src: i });
+        }
     }
 
     /// End invisibility (casting or attacking).
@@ -4300,6 +4337,7 @@ impl Game {
         e.rage = 0.;
         e.spin = 0.;
         e.channel = 0.;
+        e.tp = None;
         e.casting = None;
         e.mark = 0.;
         e.mark_steps = 0;
@@ -4657,6 +4695,10 @@ impl Game {
     /// (`Ex::calm`: no chasing until the next order); a bot holds until its next
     /// think picks a fresh order from where it stands.
     fn relocate(&mut self, i: usize, to: Vec2, drop_order: bool) {
+        // being moved breaks a teleport under way
+        if self.inner.ex[i].tp.is_some() {
+            self.break_channel(i);
+        }
         self.units[i].pos = to;
         let rest = self.rest_order(i);
         let player = i == 0 && !self.inner.autopilot;
@@ -5077,6 +5119,8 @@ impl Game {
         e.streak = 0;
         e.multi = 0;
         self.clear_status(v);
+        // each death brings a Lodestar Scroll for the way back
+        self.grant_scroll(v);
         self.score[et] += 1;
         if let Some(k) = credit {
             let kp = self.units[k].pos;
@@ -5715,6 +5759,7 @@ impl Game {
             self.spawn_wave();
         }
         self.timers(dt);
+        self.tick_teleports();
         self.tick_shrine(dt);
         self.tick_ward_stock();
         self.tick_camps();
@@ -8000,7 +8045,18 @@ mod tests {
         for i in 1..10 {
             g.inner.ex[i].stun = 1e6;
         }
+        empty_handed(&mut g);
         g
+    }
+
+    /// Take every hero's starting Lodestar Scroll away (and its booking), for
+    /// tests that count inventory slots from an empty bag.
+    fn empty_handed(g: &mut Game) {
+        for i in 0..10 {
+            g.units[i].items[LODESTAR] = 0;
+            g.inner.purse[i].ledger.granted = 0;
+            g.sync_slots(i);
+        }
     }
 
     /// A lane creep with wave-one stats.
@@ -9488,6 +9544,7 @@ mod tests {
             }
         }
         let mut g = Game::new(0);
+        empty_handed(&mut g);
         g.units[0].gold = 10_000;
         let dmg = g.units[0].damage;
         assert!(g.buy(THIRST_FANG) && g.buy(EMBER_BLADE));
@@ -9506,6 +9563,7 @@ mod tests {
         assert_eq!(g.held(0), 1);
         // with every slot full, an item made from held parts still fits
         let mut g = Game::new(0);
+        empty_handed(&mut g);
         g.units[0].gold = 10_000;
         for k in [EMBER_BLADE, CAIRN_BELT, BASTION_PLATE, SWIFT_BOOTS, FOCUS_PRISM, ASTRAL_ORB] {
             assert!(g.buy(k));
@@ -9531,6 +9589,7 @@ mod tests {
     #[test]
     fn selling_refunds_half_and_frees_a_slot() {
         let mut g = Game::new(0);
+        empty_handed(&mut g);
         g.units[0].gold = 2000;
         assert!(g.buy(1));
         let (hp, gold) = (g.units[0].max_hp, g.units[0].gold);
@@ -9544,6 +9603,7 @@ mod tests {
         assert!(!g.sell(0), "sold away from the shop");
         // a completed item sells for half of everything that went into it
         let mut g = Game::new(0);
+        empty_handed(&mut g);
         g.units[0].gold = 5000;
         assert!(g.buy(STONEFALL_MAUL));
         let gold = g.units[0].gold;
@@ -11094,6 +11154,11 @@ mod tests {
     #[test]
     fn every_item_active_waits_out_its_cooldown() {
         for (slot, &k) in ACTIVE_ITEMS.iter().enumerate() {
+            // the Lodestar Scroll is a channel, spent and cooled down only on landing
+            // (a_lodestar_scroll_lands_beside_the_tower_after_its_channel)
+            if k == LODESTAR {
+                continue;
+            }
             let name = SHOP[k].0;
             let mut g = holding(0, k);
             if stacks(k) {
@@ -11618,14 +11683,10 @@ mod tests {
         g.units[0].items[SWIFT_BOOTS] = 1;
         g.units[0].items[EMBER_BLADE] = 5;
         g.inner.purse[0].recipes[GALEBORNE_GREAVES] = 1;
-        {
-            let c = &mut g.inner.couriers[0];
-            c.owner = Some(0);
-            c.carry[BASTION_PLATE] = 1;
-        }
+        g.inner.couriers[0].carry[BASTION_PLATE] = 1;
         assert_eq!(g.held(0), MAX_ITEMS);
 
-        g.hand_over(0, 0);
+        g.hand_over(0);
 
         assert_eq!(g.units[0].items[GALEBORNE_GREAVES], 1);
         assert_eq!(g.units[0].items[SWIFT_BOOTS], 0);
@@ -11637,7 +11698,7 @@ mod tests {
         g.units[0].items[EMBER_BLADE] = MAX_ITEMS;
         g.inner.purse[0].stash[BASTION_PLATE] = 1;
         assert!(!g.courier_deliver(), "an undeliverable order was queued again");
-        assert!(g.courier(0).queue.is_empty());
+        assert!(!g.courier(0).called);
     }
 
     #[test]
@@ -11723,6 +11784,316 @@ mod tests {
     }
 
     #[test]
+    fn every_hero_has_its_own_courier_for_its_own_stash() {
+        let mut g = quiet(0);
+        // the bots keep still and don't shop: only the orders here move couriers
+        for i in 1..10 {
+            g.inner.ex[i].ai_t = 1e9;
+        }
+        assert_eq!(g.inner.couriers.len(), 10);
+        for h in 0..10 {
+            let c = g.courier(h);
+            assert_eq!(c.hero, h);
+            let u = &g.units[c.unit];
+            assert_eq!((u.kind, u.team), (Kind::Courier, g.units[h].team));
+            // home: open ground by its own fountain, apart from its teammates'
+            // couriers, off the core's plinth and the heroes' start spots
+            let home = courier_home(h);
+            assert!(nav::grid().walkable(home), "courier {h} at {home:?}");
+            assert!(u.pos.distance(home) < 1.);
+            let team = u.team;
+            assert!(home.distance(fountain(team)) < SHOP_RADIUS);
+            assert!(home.distance(BASES[team]) > body(Kind::Core).0 + 40.);
+            for k in 0..10 {
+                if k != h && g.units[k].team == team {
+                    assert!(home.distance(courier_home(k)) >= 35., "couriers {h} and {k} crowd");
+                }
+            }
+            let fresh = Game::with_seed(0, 5);
+            for k in 0..10 {
+                assert!(home.distance(fresh.units[k].pos) > 60., "courier {h} on hero {k}'s start spot");
+            }
+            // mirrored across the map
+            if h < 5 {
+                let other = courier_home(h + 5);
+                assert!((home + other - Vec2::splat(SIZE)).length() < 30., "{home:?} vs {other:?}");
+            }
+        }
+        // the player's order sends only the player's courier, with only its stash
+        g.units[0].gold = 3000;
+        g.units[1].gold = 3000;
+        g.units[1].pos = ARENA + vec2(300., 0.);
+        assert!(g.buy(EMBER_BLADE));
+        assert!(g.buy_by(1, BASTION_PLATE));
+        assert_eq!(g.purse(1).stash[BASTION_PLATE], 1);
+        assert!(g.courier_deliver());
+        advance(&mut g, 4.);
+        assert_eq!(g.courier(0).errand, Errand::Deliver(0));
+        assert_eq!((g.courier(0).carry[EMBER_BLADE], g.courier(0).carry[BASTION_PLATE]), (1, 0));
+        assert_eq!(g.courier(1).errand, Errand::Idle);
+        assert!(g.units[g.courier(1).unit].pos.distance(courier_home(1)) < 40.);
+        assert_eq!(g.purse(1).stash[BASTION_PLATE], 1, "the player's courier took an ally's stash");
+        // the ally's own courier serves the ally meanwhile
+        assert!(g.courier_deliver_by(1));
+        advance(&mut g, 4.);
+        assert_eq!(g.courier(1).errand, Errand::Deliver(1));
+        assert_eq!(g.courier(1).carry[BASTION_PLATE], 1);
+        // Shift+C calls only the player's courier home
+        assert!(g.courier_return());
+        advance(&mut g, 1.);
+        assert_eq!(g.courier(0).errand, Errand::Return);
+        assert_eq!(g.courier(1).errand, Errand::Deliver(1));
+        let start = g.time;
+        while g.units[1].items[BASTION_PLATE] == 0 && g.time - start < 90. {
+            g.step(1. / 30.);
+        }
+        assert_eq!(g.units[1].items[BASTION_PLATE], 1, "the ally's courier never arrived");
+        assert_eq!(g.units[0].items[BASTION_PLATE] + g.units[1].items[EMBER_BLADE], 0);
+        // a slain courier gives its load back to its own hero only, and its
+        // enemy is paid; the other couriers carry on
+        let start = g.time;
+        while g.courier(0).errand != Errand::Idle && g.time - start < 90. {
+            g.step(1. / 30.);
+        }
+        assert_eq!(g.purse(0).stash[EMBER_BLADE], 1);
+        assert!(g.courier_deliver());
+        advance(&mut g, 4.);
+        assert_eq!(g.courier(0).carry[EMBER_BLADE], 1);
+        let killer = 6;
+        let gold = g.units[killer].gold;
+        g.damage(killer, g.courier(0).unit, 1e6, false);
+        assert_eq!(g.purse(0).stash[EMBER_BLADE], 1);
+        assert_eq!(g.purse(1).stash, [0; ITEM_KINDS]);
+        assert_eq!(g.units[killer].gold, gold + COURIER_BOUNTY);
+        assert_eq!((g.courier(0).deaths, g.courier(1).deaths), (1, 0));
+        assert!(g.alive(g.courier(1).unit));
+    }
+
+    #[test]
+    fn lodestar_scrolls_come_at_the_start_on_each_death_and_from_the_shop() {
+        let g = Game::with_seed(0, 5);
+        for i in 0..10 {
+            assert_eq!(g.units[i].items[LODESTAR], 1, "hero {i} starts without a scroll");
+            assert_eq!(g.ledger(i).granted, SHOP[LODESTAR].2);
+            assert_eq!(g.ledger(i).spent, 0);
+            assert_eq!(g.worth(i), SHOP[LODESTAR].2);
+            assert!(g.purse(i).slots.contains(&Some(LODESTAR)));
+        }
+        let price = SHOP[LODESTAR].2;
+        assert!((90..=110).contains(&price));
+        assert!(stacks(LODESTAR) && ITEMS[LODESTAR].sold & AT_BASE != 0);
+        let mut g = quiet(0);
+        assert_eq!(g.units[0].items[LODESTAR], 0);
+        g.units[0].gold = 1000;
+        g.units[0].pos = fountain(0);
+        assert!(g.buy(LODESTAR));
+        assert!(g.buy(LODESTAR));
+        assert_eq!(g.units[0].items[LODESTAR], 2);
+        assert_eq!(g.held(0), 1, "the stack takes one slot");
+        assert_eq!(g.units[0].gold, 1000 - 2 * price);
+        assert_eq!(g.ledger(0).spent, 2 * price);
+        // never sold back (the free ones would mint gold)
+        assert!(!g.sell(LODESTAR));
+        assert_eq!(g.units[0].items[LODESTAR], 2);
+        // each death brings one more, onto the stack
+        g.units[0].pos = ARENA;
+        g.damage(5, 0, 1e7, false);
+        assert!(!g.alive(0));
+        assert_eq!(g.units[0].items[LODESTAR], 3);
+        assert_eq!(g.held(0), 1);
+        let l = g.ledger(0);
+        assert_eq!(l.granted, price);
+        assert_eq!(g.worth(0), l.spent + l.granted - l.sold_worth - l.used_worth);
+        // with a full bag and no stack, the death's scroll waits in the stash
+        let mut g = quiet(1);
+        for k in [EMBER_BLADE, BASTION_PLATE, FOCUS_PRISM, THIRST_FANG, ASTRAL_ORB, CAIRN_BELT] {
+            g.units[0].items[k] = 1;
+        }
+        g.sync_slots(0);
+        g.damage(5, 0, 1e7, false);
+        assert_eq!(g.units[0].items[LODESTAR], 0);
+        assert_eq!(g.purse(0).stash[LODESTAR], 1);
+        assert_eq!(g.ledger(0).granted, price);
+    }
+
+    /// A lab game with one Lodestar Scroll in the player's bag.
+    fn with_scroll(hero: usize) -> Game {
+        let mut g = quiet(hero);
+        g.grant_scroll(0);
+        g
+    }
+
+    #[test]
+    fn a_lodestar_scroll_lands_beside_the_tower_after_its_channel() {
+        let mut g = with_scroll(0);
+        let slot = active_slot(LODESTAR).unwrap();
+        let tower = tower_index(0, 1, 0);
+        let c = g.units[tower].pos;
+        let from = g.units[0].pos;
+        let aim = c + vec2(220., -120.);
+        let (dest, to) = g.tp_target(0, aim);
+        assert_eq!(dest, Some(tower));
+        // from the scroll's slot key, like any item
+        let s = g.purse(0).slots.iter().position(|&k| k == Some(LODESTAR)).unwrap();
+        assert!(g.use_slot(s, aim));
+        assert_eq!(g.inner.ex[0].channel, TP_CHANNEL);
+        assert_eq!(g.inner.ex[0].channel_slot, TP_SLOT);
+        assert_eq!(g.teleports(0), vec![(0, to, TP_CHANNEL)]);
+        assert!(cues(&g).contains(&Cue::TeleportStart { src: 0 }));
+        let start = g.cues_since(0).find(|q| q.cue == Cue::TeleportStart { src: 0 }).unwrap();
+        assert_eq!(start.pos, to, "the marker sits where it lands");
+        // standing still through the channel; the scroll is still there
+        steps(&mut g, TP_CHANNEL - 0.1);
+        assert_eq!(g.units[0].pos, from, "moved during the channel");
+        assert_eq!(g.units[0].items[LODESTAR], 1, "spent before landing");
+        steps(&mut g, 0.2);
+        assert_eq!(g.units[0].pos, to);
+        assert!(g.inner.ex[0].tp.is_none() && g.teleports(0).is_empty());
+        // beside the tower, never inside its body
+        let d = to.distance(c);
+        assert!(d >= body(Kind::Tower).0 + body(Kind::Hero(0)).0, "landed {d:.0} from the tower's centre");
+        assert!(d <= TP_SPREAD + 40., "landed {d:.0} away");
+        // spent, booked, cooled down
+        assert_eq!(g.units[0].items[LODESTAR], 0);
+        assert_eq!(g.ledger(0).used_worth, SHOP[LODESTAR].2);
+        assert!(cues(&g).contains(&Cue::Teleport { src: 0 }));
+        assert_eq!(g.inner.tp_landed, [1, 0]);
+        assert!(g.item_cooldown(0, slot) > ITEM_COOLDOWN[slot] - 0.5);
+        assert!((60. ..=80.).contains(&ITEM_COOLDOWN[slot]));
+        // the next scroll waits out the shared cooldown
+        g.grant_scroll(0);
+        assert!(!g.teleport(fountain(0)), "read on cooldown");
+        advance(&mut g, ITEM_COOLDOWN[slot] + 0.1);
+        assert!(g.teleport(fountain(0)));
+        steps(&mut g, TP_CHANNEL + 0.1);
+        assert!(g.units[0].pos.distance(fountain(0)) <= 260.);
+        assert_eq!(g.inner.tp_landed, [2, 0]);
+        // a trip shorter than `TP_MIN` is refused
+        g.grant_scroll(0);
+        advance(&mut g, ITEM_COOLDOWN[slot] + 0.1);
+        assert!(!g.teleport(fountain(0)));
+        assert!(g.inner.ex[0].tp.is_none());
+    }
+
+    #[test]
+    fn a_teleport_breaks_on_a_stun_a_silence_an_order_or_its_tower_and_keeps_the_scroll() {
+        let mut g = with_scroll(0);
+        let slot = active_slot(LODESTAR).unwrap();
+        let from = g.units[0].pos;
+        let home = fountain(0);
+        let kept = |g: &Game| {
+            g.inner.ex[0].tp.is_none()
+                && g.units[0].items[LODESTAR] == 1
+                && g.item_cooldown(0, slot) == 0.
+                && g.ledger(0).used_worth == 0
+                && g.teleports(0).is_empty()
+        };
+        // a stun
+        assert!(g.teleport(home));
+        steps(&mut g, 1.);
+        g.stun(0, 0.5);
+        assert!(kept(&g), "a stun did not break it");
+        assert_eq!(g.inner.ex[0].channel, 0.);
+        assert!(cues(&g).contains(&Cue::TeleportCancel { src: 0 }));
+        assert!(!g.teleport(home), "read while stunned");
+        steps(&mut g, TP_CHANNEL);
+        assert_eq!(g.units[0].pos, from);
+        // a silence, which also keeps a new one from starting
+        assert!(g.teleport(home));
+        steps(&mut g, 1.);
+        g.silence(0, 1.);
+        assert!(kept(&g), "a silence did not break it");
+        assert!(!g.teleport(home), "read while silenced");
+        steps(&mut g, 1.1);
+        // an order (moving away)
+        assert!(g.teleport(home));
+        steps(&mut g, 1.);
+        g.order(from + vec2(150., 0.), false);
+        assert!(kept(&g), "an order did not break it");
+        steps(&mut g, TP_CHANNEL);
+        assert!(g.units[0].pos.distance(home) > 1000.);
+        // a cast order, a stop
+        assert!(g.teleport(home));
+        g.stop();
+        assert!(kept(&g), "a stop did not break it");
+        // the tower falling calls it off
+        let tower = tower_index(0, 1, 0);
+        assert!(g.teleport(g.units[tower].pos + vec2(160., 0.)));
+        assert_eq!(g.inner.ex[0].tp.unwrap().dest, Some(tower));
+        steps(&mut g, 1.);
+        g.damage(5, tower, 1e7, false);
+        assert!(!g.alive(tower));
+        steps(&mut g, 0.1);
+        assert!(kept(&g), "its tower fell and it went on");
+        // and death
+        assert!(g.teleport(home));
+        steps(&mut g, 1.);
+        g.damage(5, 0, 1e7, false);
+        assert!(g.inner.ex[0].tp.is_none() && g.teleports(0).is_empty());
+        assert_eq!(g.inner.tp_landed, [0, 0]);
+    }
+
+    #[test]
+    fn teleports_go_to_the_allied_tower_nearest_the_aim_or_the_fountain() {
+        let g = Game::with_seed(0, 5);
+        let grid = nav::grid();
+        for team in 0..2 {
+            let i = team * 5;
+            for lane in 0..3 {
+                for tier in 0..2 {
+                    let s = tower_index(team, lane, tier);
+                    let c = g.units[s].pos;
+                    for aim in [c, c + vec2(250., 0.), c + vec2(0., -250.), c + vec2(-80., 60.)] {
+                        let (dest, to) = g.tp_target(i, aim);
+                        assert_eq!(dest, Some(s), "aim {aim:?} by tower {s}");
+                        let d = to.distance(c);
+                        assert!(d >= body(Kind::Tower).0 + body(Kind::Hero(0)).0, "{d:.0} from tower {s}");
+                        assert!(d <= TP_SPREAD + 60., "{d:.0} from tower {s}");
+                        assert!(grid.walkable(to), "tower {s}: {to:?} closed");
+                    }
+                }
+            }
+            let (dest, to) = g.tp_target(i, fountain(team));
+            assert_eq!(dest, None);
+            assert!(to.distance(fountain(team)) <= 260. && grid.walkable(to));
+            // an enemy structure is never a destination
+            for s in STRUCT0..FIRST_MINION {
+                let (dest, _) = g.tp_target(i, g.units[s].pos);
+                assert!(dest.map_or(true, |d| g.units[d].team == team && g.units[d].kind == Kind::Tower));
+            }
+        }
+    }
+
+    #[test]
+    fn an_enemy_sees_a_teleport_marker_only_where_it_has_vision() {
+        let mut g = with_scroll(0);
+        let tower = tower_index(0, 1, 0);
+        assert!(g.teleport(g.units[tower].pos + vec2(160., 0.)));
+        let at = g.inner.ex[0].tp.unwrap().to;
+        let c = *g.cues_since(0).find(|q| q.cue == Cue::TeleportStart { src: 0 }).unwrap();
+        assert!(c.seen[0]);
+        assert!(!g.sees(1, at), "Dusk sees Dawn's tower from the start");
+        assert!(!c.seen[1] && g.teleports(1).is_empty());
+        // a Dusk hero near the landing sees the marker
+        g.units[5].pos = at + vec2(150., 0.);
+        g.update_sight();
+        assert!(g.sees(1, at));
+        assert_eq!(g.teleports(1), vec![(0, at, TP_CHANNEL)]);
+    }
+
+    #[test]
+    fn bots_read_lodestar_scrolls_in_a_match() {
+        let mut g = Game::with_seed(2, 11);
+        g.inner.autopilot = true;
+        while g.winner.is_none() && g.time < 1500. {
+            advance(&mut g, 10.);
+        }
+        let landed = g.inner.tp_landed;
+        assert!(landed[0] + landed[1] >= 4, "{landed:?} teleports by {:.0} s", g.time);
+        assert!(landed[0] > 0 && landed[1] > 0, "{landed:?}");
+    }
+
+    #[test]
     fn every_heros_gold_and_items_balance_its_ledger_through_a_bot_match() {
         /// Both balances of `Ledger` for every hero, and the slot limits.
         fn books(g: &Game) {
@@ -11730,13 +12101,14 @@ mod tests {
                 let l = g.ledger(i);
                 let books = l.earned as i64 + l.refunded as i64 - l.spent as i64 - l.lost as i64 - l.buyback as i64;
                 assert_eq!(g.units[i].gold as i64, books, "hero {i} at {:.0} s: {l:?}", g.time);
-                let kept = l.spent as i64 - l.sold_worth as i64 - l.used_worth as i64;
+                let kept = l.spent as i64 + l.granted as i64 - l.sold_worth as i64 - l.used_worth as i64;
                 assert_eq!(g.worth(i) as i64, kept, "hero {i} at {:.0} s: {l:?}", g.time);
                 assert!(g.held(i) <= MAX_ITEMS && slots_used(&g.purse(i).stash) <= STASH_SLOTS);
-            }
-            for team in 0..2 {
-                let c = g.courier(team);
-                assert!(c.owner.is_some() || slots_used(&c.carry) == 0);
+                // its own courier, of its own team, carrying only what fits
+                let c = g.courier(i);
+                assert_eq!(c.hero, i);
+                assert_eq!(g.units[c.unit].team, g.units[i].team);
+                assert!(slots_used(&c.carry) <= MAX_ITEMS);
             }
         }
         let mut g = Game::with_seed(3, 17);

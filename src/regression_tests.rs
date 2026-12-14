@@ -319,13 +319,15 @@ fn buying_each_item_deducts_exactly_its_current_price() {
         }
         let cost = g.price(0, item);
         assert_eq!(cost, expected, "unexpected current price for item {item}");
+        // (every hero starts with a Lodestar Scroll)
+        let before = g.units[0].items[item];
         assert!(g.buy(item), "could not buy item {item}");
         assert_eq!(
             g.units[0].gold,
             10_000 - cost,
             "wrong price for item {item}"
         );
-        assert_eq!(g.units[0].items[item], 1, "item {item} was not added");
+        assert_eq!(g.units[0].items[item], before + 1, "item {item} was not added");
     }
 
     let mut g = Game::with_seed(0, 5);

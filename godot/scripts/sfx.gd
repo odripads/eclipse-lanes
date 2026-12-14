@@ -1308,6 +1308,16 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 			Defs.Cue.DELIVERED:
 				if a == 0:
 					play("buy", 0.4, 0.2)
+			Defs.Cue.TELEPORT_START:
+				# a Lodestar Scroll read (pos is the landing): a low hum where it is aimed,
+				# and the reader's own cast where the camera is when it is yours
+				play("magic_cast@0.7", 0.45 * maxf(v, 0.5 if a == 0 else 0.0), 0.1, pan)
+			Defs.Cue.TELEPORT:
+				# the hero steps out at the landing
+				play("blink@0.85", 0.5 * maxf(v, 0.6 if a == 0 else 0.0), 0.1, pan)
+			Defs.Cue.TELEPORT_CANCEL:
+				if a == 0:
+					play("blink@0.6", 0.25, 0.2)
 			Defs.Cue.SHRINE_RISE:
 				# public news, heard wherever the camera is
 				play("gloamwell_rise", 0.45, 1.0)

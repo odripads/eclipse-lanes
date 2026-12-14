@@ -265,7 +265,8 @@ pub enum Layer {
 
 impl Match {
     pub fn pointer_layer(&self, m: Vec2, scores: bool) -> Layer {
-        if scores {
+        // with the shop open Tab is the goal modifier (Tab + click), not the scores
+        if scores && !self.shop {
             Layer::Scores
         } else if self.recap_rect().is_some_and(|r| r.contains(m)) {
             Layer::Recap
@@ -370,7 +371,10 @@ impl Match {
     /// Shop hotkeys use the same transaction as a click on a visible row.
     pub fn trade(&mut self, i: usize, sell: bool, sound: impl Fn(&'static str)) {
         if sell {
-            if self.g.sell(i) {
+            if !Game::sellable(i) {
+                sound("error");
+                self.toast(&format!("The {} can't be sold", SHOP[i].0));
+            } else if self.g.sell(i) {
                 sound("buy");
                 self.toast(&format!("Sold {} for {} gold", SHOP[i].0, Game::sell_value(i)));
             } else {
@@ -391,7 +395,7 @@ impl Match {
                     format!("No Watchlights in stock    •    One more in {:.0} s", self.g.ward_restock_in(0))
                 }
                 None if i == sim::WATCHLIGHT && self.g.owned(0, i) >= sim::WARD_CARRY => {
-                    format!("You own the most Watchlights ({})    •    Plant one with T", sim::WARD_CARRY)
+                    format!("You own the most Watchlights ({})    •    Plant one with its slot key", sim::WARD_CARRY)
                 }
                 None if sim::ITEMS[i].sold == sim::AT_HIDDEN => {
                     format!("{} is sold only at the hidden shops", SHOP[i].0)
@@ -405,8 +409,8 @@ impl Match {
         }
     }
 
-    /// Right-click on a completed item in the shop: make it (or stop it being)
-    /// the quick-buy goal.
+    /// Right-click (or Tab + click) on a completed item in the shop: make it (or
+    /// stop it being) the quick-buy goal.
     pub fn toggle_goal(&mut self, i: usize, sound: impl Fn(&'static str)) {
         if Game::recipe(i).is_none() {
             return;
@@ -437,7 +441,7 @@ impl Match {
             self.toast("Courier returning");
         } else if self.g.courier_deliver() {
             sound("ui_click");
-            let c = self.g.courier(self.g.units[0].team);
+            let c = self.g.courier(0);
             if self.g.alive(c.unit) {
                 self.toast("Courier on its way with your stash");
             } else {
@@ -478,12 +482,12 @@ impl Match {
             }
             Layer::Shop => {
                 if let Some(i) = (0..SHOP.len()).find(|&i| row(i).contains(m)) {
-                    if right && Game::recipe(i).is_some() {
+                    // Tab + click sets the quick-buy goal, as a right-click does; a
+                    // click with Tab down never buys or sells
+                    if (right || self.tab) && Game::recipe(i).is_some() {
                         self.toggle_goal(i, sound);
-                    } else if right {
-                        self.trade(i, true, sound);
-                    } else {
-                        self.trade(i, false, sound);
+                    } else if !self.tab {
+                        self.trade(i, right, sound);
                     }
                 } else if quick_line().contains(m) && left {
                     self.quick_buy(sound);
@@ -564,8 +568,9 @@ impl Match {
         if g.inner.practice {
             ui.text("Practice", 22., if a.muted() { 106. } else { 84. }, 18., GOLD);
         }
-        if !self.follow {
-            ui.button(FOLLOW, "Space   Follow hero", false);
+        // hidden while F1 holds the camera on the hero too
+        if !self.follow && !self.hero_key {
+            ui.button(FOLLOW, "Follow hero   F1", false);
         }
         self.shrine_meter(ui);
         self.console(ui);
@@ -867,8 +872,9 @@ impl Match {
             format!("courier back in {:.0}s", (c.back_at - g.time).max(0.))
         } else {
             match c.errand {
+                sim::Errand::Idle if c.called => "courier fetching your stash".to_string(),
                 sim::Errand::Idle => "courier at the fountain".to_string(),
-                sim::Errand::Deliver(h) => format!("courier carrying for {}", HEROES[g.hero_of(h).unwrap_or(0)]),
+                sim::Errand::Deliver(_) => "courier bringing your items".to_string(),
                 sim::Errand::Return => "courier returning".to_string(),
             }
         };
@@ -1103,10 +1109,10 @@ impl Match {
             ("Click or right-click", "Move or focus an enemy"),
             ("A   /   S   /   D", "Attack-move to cursor   /   Stop   /   Hold position"),
             ("Q W E R", "Cast toward cursor   •   Ctrl + key to learn"),
-            ("B  /  H  /  Tab", "Shop  /  Walk home  /  Hold for scores"),
-            ("Y   /   T   /   L", "Buy back   /   Plant a Watchlight   /   Taunt"),
+            ("B  /  H  /  Tab", "Shop  /  Walk home  /  Scores (shop: + click sets goal)"),
+            ("Y   /   T   /   L", "Buy back   /   Teleport (Lodestar Scroll)   /   Taunt"),
             ("1 – 6   /   N   /   C", "Use an item   /   Quick-buy   /   Courier (Shift: call home)"),
-            ("Arrows   /   Space", "Pan camera   /   Follow hero"),
+            ("Arrows   /   F1", "Pan camera   /   Centre on hero (hold: follow)"),
             ("Shift + drag", "Move the camera freely"),
             ("Minimap", "Click to look, right-click to move"),
             ("Scroll   /   Option", "Zoom   /   Show attack range"),
