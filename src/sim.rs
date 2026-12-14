@@ -1758,6 +1758,8 @@ pub struct State {
     pub pull_t: [f32; 2],
     /// Each hero's stash, paid recipes, quick-buy goal, slots and gold ledger.
     pub purse: [Purse; 10],
+    /// Player items bought by quick-buy automation, waiting for the client toast.
+    pub auto_purchases: Vec<usize>,
     /// Each hero's own courier (`couriers[h]` serves hero `h`).
     pub couriers: Vec<Courier>,
     /// Lodestar Scroll teleports each team's heroes landed.
@@ -2131,6 +2133,7 @@ impl Game {
                 boss_t: [0.; 2],
                 pull_t: [0.; 2],
                 purse: [Purse::default(); 10],
+                auto_purchases: vec![],
                 couriers: vec![],
                 tp_landed: [0; 2],
                 pings: vec![],
@@ -3171,7 +3174,11 @@ impl Game {
 
     /// Player: set (or clear) the quick-buy goal.
     pub fn set_goal(&mut self, k: Option<usize>) -> bool {
-        self.set_goal_by(0, k)
+        let ok = self.set_goal_by(0, k);
+        if ok && k.is_some() {
+            self.auto_buy_player();
+        }
+        ok
     }
 
     /// Player N: buy the quick-buy goal's next missing part.
@@ -6083,6 +6090,9 @@ impl Game {
             self.unstick();
             // Heroes can cross an already-lit cell between sight map refreshes.
             self.scout_items();
+        }
+        if self.winner.is_none() {
+            self.auto_buy_player();
         }
     }
 
@@ -12305,13 +12315,14 @@ mod tests {
         let mut g = quiet(0);
         g.units[0].gold = 10_000;
         let site = |kind: Site| SHOP_SITES.iter().find(|s| s.0 == kind).unwrap().1;
-        // a hidden-only part is sold nowhere else, not even into the stash
+        // The original rare-part flag remains, but base stock makes it buyable
+        // from anywhere into the stash.
         assert_eq!(ITEMS[PENUMBRA_SILK].sold, AT_HIDDEN);
-        assert!(!g.can_buy(0, PENUMBRA_SILK));
-        assert_eq!(g.price_now(0, WRAITHSILK_CLOAK), None);
+        assert!(g.can_buy(0, PENUMBRA_SILK));
+        assert!(g.price_now(0, WRAITHSILK_CLOAK).is_some());
         g.units[0].pos = site(Site::Side);
         assert_eq!(g.shops_in_reach(0), AT_SIDE);
-        assert!(!g.can_buy(0, PENUMBRA_SILK));
+        assert!(g.can_buy(0, PENUMBRA_SILK));
         // a side-shop ware lands in the inventory; a base-only item waits in the stash
         assert!(ITEMS[SWIFT_BOOTS].sold & AT_SIDE != 0 && g.buy(SWIFT_BOOTS));
         assert_eq!(g.units[0].items[SWIFT_BOOTS], 1);
@@ -12350,6 +12361,7 @@ mod tests {
     fn buying_the_last_part_of_the_goal_completes_it_even_in_the_stash() {
         let mut g = quiet(0);
         g.units[0].gold = 10_000;
+        g.set_auto_buy(false);
         assert!(!g.set_goal(Some(EMBER_BLADE)), "a basic item is no goal");
         assert!(g.set_goal(Some(BLOODMOON_FANG)));
         // quick-buy walks the tree part by part, into the stash away from a shop
@@ -12377,9 +12389,73 @@ mod tests {
     }
 
     #[test]
+    fn auto_buy_walks_a_multi_component_goal_as_gold_arrives() {
+        let mut g = quiet(0);
+        assert!(g.purse(0).auto_buy, "auto-buy defaults on");
+        g.units[0].gold = ITEMS[SUNFORGED_CORE].cost - 1;
+        assert!(g.set_goal(Some(DAWNSPLITTER)));
+        assert_eq!(
+            g.purse(0).stash[SUNFORGED_CORE],
+            0,
+            "bought before it was affordable"
+        );
+
+        for (part, cost, next) in [
+            (SUNFORGED_CORE, 1, EMBER_BLADE),
+            (EMBER_BLADE, ITEMS[EMBER_BLADE].cost, GALEFEATHER_SASH),
+            (GALEFEATHER_SASH, ITEMS[GALEFEATHER_SASH].cost, DAWNSPLITTER),
+        ] {
+            g.earn(0, cost);
+            g.step(1. / 30.);
+            assert_eq!(
+                g.purse(0).stash[part],
+                1,
+                "{} was not auto-bought",
+                SHOP[part].0
+            );
+            assert_eq!(g.quick_buy_next(0), Some(next));
+        }
+        assert_eq!(
+            g.purse(0).recipes[DAWNSPLITTER],
+            0,
+            "recipe paid before its gold arrived"
+        );
+        g.earn(0, ITEMS[DAWNSPLITTER].cost);
+        g.step(1. / 30.);
+        assert_eq!(g.purse(0).stash[DAWNSPLITTER], 1);
+        assert_eq!(g.purse(0).goal, None);
+        assert_eq!(
+            g.take_auto_purchases(),
+            [SUNFORGED_CORE, EMBER_BLADE, GALEFEATHER_SASH, DAWNSPLITTER]
+        );
+        assert_eq!(g.ledger(0).spent, SHOP[DAWNSPLITTER].2);
+
+        g.units[0].gold = 10_000;
+        g.set_auto_buy(false);
+        assert!(g.set_goal(Some(GALEBORNE_GREAVES)));
+        g.step(1. / 30.);
+        assert_eq!(g.purse(0).stash[GALEBORNE_GREAVES], 0);
+        assert_eq!(g.purse(0).goal, Some(GALEBORNE_GREAVES));
+    }
+
+    #[test]
+    fn every_item_is_buyable_at_the_base_shop() {
+        for k in 0..ITEM_KINDS {
+            let mut g = quiet(0);
+            g.units[0].pos = fountain(0);
+            g.units[0].gold = 100_000;
+            assert_ne!(shop_stock(k) & AT_BASE, 0, "{} lacks base stock", SHOP[k].0);
+            assert!(g.can_buy(0, k), "{} cannot be bought at base", SHOP[k].0);
+            assert!(g.buy(k), "{} purchase failed at base", SHOP[k].0);
+            assert!(g.owned(0, k) > 0, "{} did not reach the buyer", SHOP[k].0);
+        }
+    }
+
+    #[test]
     fn quick_buy_counts_courier_cargo_without_buying_it_twice() {
         let mut g = quiet(0);
         g.units[0].gold = 10_000;
+        g.set_auto_buy(false);
         assert!(g.set_goal(Some(GALEBORNE_GREAVES)));
         assert!(g.buy(SWIFT_BOOTS));
         assert!(g.courier_deliver());

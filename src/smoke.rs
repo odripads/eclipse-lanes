@@ -170,6 +170,7 @@ impl Smoke {
                 s.g.inner.ex[0].item_cd[1] = 9.4;
                 s.g.inner.shrine.favor[0] = 42.;
                 // a quick-buy goal with one part held, and something in the stash
+                s.g.set_auto_buy(false);
                 s.g.set_goal(Some(sim::GLOAMFANG_SABER));
                 s.g.inner.purse[0].stash[sim::CAIRN_BELT] = 1;
                 s.shop = true;

@@ -37,6 +37,8 @@ pub struct Purse {
     pub recipes: [usize; ITEM_KINDS],
     /// The quick-buy goal: the item being built toward.
     pub goal: Option<usize>,
+    /// Automatically buy the goal's next affordable component.
+    pub auto_buy: bool,
     /// Which item sits in which inventory slot (keys 1 to 6).
     pub slots: [Option<usize>; MAX_ITEMS],
     pub ledger: Ledger,
@@ -50,6 +52,7 @@ impl Default for Purse {
             stash: [0; ITEM_KINDS],
             recipes: [0; ITEM_KINDS],
             goal: None,
+            auto_buy: true,
             slots: [None; MAX_ITEMS],
             ledger: Ledger::default(),
             first_done: None,
@@ -245,7 +248,8 @@ fn plan_item(
     let it = &ITEMS[k];
     if it.category != Category::Upgrade {
         // in person at a shop that sells it, or from anywhere into the stash
-        if it.sold & reach == 0 && it.sold & AT_BASE == 0 {
+        let sold = shop_stock(k);
+        if sold & reach == 0 && sold & AT_BASE == 0 {
             return false;
         }
         buy[k] += 1;
@@ -410,7 +414,7 @@ impl Game {
         let mut recipes = p.recipes;
         for c in 0..ITEM_KINDS {
             // in person at a shop selling it: into the inventory; else the stash
-            if ITEMS[c].sold & reach != 0 {
+            if shop_stock(c) & reach != 0 {
                 inv[c] += buy[c];
             } else {
                 stash[c] += buy[c];
@@ -650,6 +654,37 @@ impl Game {
             return false;
         };
         self.buy_by(i, k)
+    }
+
+    /// Buy every currently affordable step of the human player's goal. Bots keep
+    /// their own shopping schedule and reserves; autopilot uses that same path.
+    fn auto_buy_player(&mut self) {
+        if self.inner.autopilot || !self.inner.purse[0].auto_buy {
+            return;
+        }
+        for _ in 0..ITEM_KINDS {
+            let Some(k) = self.quick_buy_next(0) else {
+                break;
+            };
+            if !self.buy_by(0, k) {
+                break;
+            }
+            self.inner.auto_purchases.push(k);
+        }
+    }
+
+    /// Player toggle for automatic quick-buy purchases. Enabling it buys anything
+    /// already affordable immediately.
+    pub fn set_auto_buy(&mut self, enabled: bool) {
+        self.inner.purse[0].auto_buy = enabled;
+        if enabled {
+            self.auto_buy_player();
+        }
+    }
+
+    /// Take the player's auto-purchases since the previous client read.
+    pub fn take_auto_purchases(&mut self) -> Vec<usize> {
+        std::mem::take(&mut self.inner.auto_purchases)
     }
 
     // ---------------------------------------------------------------- selling

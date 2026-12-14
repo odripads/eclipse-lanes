@@ -21,6 +21,7 @@ const FOLLOW_OFFSET := 200.0
 const CAMERA_MARGIN := 120.0
 const PAN_SPEED := 1350.0        # sim units per second at zoom 1
 const EDGE := 10.0               # px from the window border that pans
+const EDGE_PAN_DEFAULT := true
 
 var cam: Camera3D
 var world: World
@@ -31,8 +32,8 @@ var follow := true
 ## F1 held (`hero_key`): the camera follows the hero until the key is let go.
 var held := false
 var locked := false              # input disabled (menus, shots)
+var edge_pan := EDGE_PAN_DEFAULT
 var _focus_h := 0.0
-var _edge_t := 0.0
 var _drag_last := Vector2(-1, -1)
 var _trauma := 0.0
 var _t := 0.0
@@ -104,12 +105,8 @@ func update(dt: float, hero: Vector2, hero_alive: bool, ui_blocks_edge: bool) ->
 			-1.0 if m.x < EDGE else (1.0 if m.x > size.x - EDGE else 0.0),
 			-1.0 if m.y < EDGE else (1.0 if m.y > size.y - EDGE else 0.0))
 		var focused := DisplayServer.window_is_focused()
-		if focused and inside and border != Vector2.ZERO and not ui_blocks_edge:
-			_edge_t += dt
-			if _edge_t > 0.12:
-				pan += border
-		else:
-			_edge_t = 0.0
+		if edge_pan and focused and inside and border != Vector2.ZERO and not ui_blocks_edge:
+			pan += border
 		var dragging := Input.is_mouse_button_pressed(MOUSE_BUTTON_MIDDLE) or \
 			(Input.is_key_pressed(KEY_SHIFT) and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not ui_blocks_edge)
 		if dragging and not held:
