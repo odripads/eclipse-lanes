@@ -1077,7 +1077,7 @@ impl Game {
             }
             None => f + (p - f).clamp_length_max(250.),
         };
-        (best.0, self.ground(to))
+        (best.0, self.landing(to))
     }
 
     /// Hero `i` may start a Lodestar Scroll teleport now: it holds one in its
@@ -1140,7 +1140,7 @@ impl Game {
             self.inner.ex[i].tp = None;
             let team = self.units[i].team;
             let from = self.units[i].pos;
-            let to = self.ground(t.to);
+            let to = self.landing(t.to);
             self.relocate(i, to, true);
             self.units[i].items[k] -= 1;
             self.inner.purse[i].ledger.used_worth += SHOP[k].2;

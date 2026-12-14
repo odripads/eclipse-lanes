@@ -41,7 +41,11 @@ uniform sampler2D cliff_map : filter_linear, repeat_disable;
 uniform float map_m = 96.0;
 uniform float tier_low = -0.8;
 uniform float tier_high = 1.92;
-uniform vec3 lip_green : source_color = vec3(0.16, 0.3, 0.08);
+// the sunlit rim along the top of every cliff: pale, dry grass over stone, so each tier's
+// edge reads as a bright line above the dark face and the shaded ground at its foot
+uniform vec3 lip_light : source_color = vec3(0.62, 0.6, 0.4);
+// high ground: warmer and brighter than the lanes and jungle below it
+uniform vec3 high_tint = vec3(1.16, 1.11, 0.9);
 
 varying vec3 wpos;
 varying vec3 wnrm;
@@ -87,10 +91,10 @@ void fragment() {
 	// forest floor: deep shade and leaf litter, the dark mass that frames the lanes
 	col = mix(col, mix(litter, grass_dark, 0.4) * (0.6 + 0.4 * gl), smoothstep(0.15, 0.8, ax.r) * 0.8);
 	vec3 n = use_normals > 0.5 ? texture(grass_nrm, ug).rgb : vec3(0.5, 0.5, 1.0);
-	// high ground: a touch warmer and brighter than the lanes below it
-	col *= mix(vec3(1.0), vec3(1.07, 1.05, 0.95), cm.a);
-	// the lip of a cliff: a rim of dense, darker foliage
-	col = mix(col, lip_green * (0.75 + 0.55 * gl) * (0.85 + 0.3 * macro2), cm.b * smoothstep(0.25, 0.6, macro2 + 0.3) * 0.75);
+	// high ground: warmer and brighter than the lanes below it
+	col *= mix(vec3(1.0), high_tint, cm.a);
+	// the lip of a cliff: a bright, dry rim (ramps have none: their way up stays plain)
+	col = mix(col, lip_light * (0.9 + 0.25 * gl) * (0.92 + 0.16 * macro2), cm.b * 0.72);
 
 	float wd = 0.0;
 	float ws = 0.0;
@@ -160,7 +164,7 @@ void fragment() {
 	}
 
 	// the ground at a cliff's foot lies in its shade
-	col *= 1.0 - 0.3 * cm.g * (1.0 - wr);
+	col *= 1.0 - 0.42 * cm.g * (1.0 - wr);
 	// wet darkening at the shoreline, darkest in a seam right at the waterline
 	float wet = smoothstep(water_level + 0.35, water_level, wpos.y) * ax.b;
 	float seam = smoothstep(water_level + 0.09, water_level + 0.015, wpos.y) * (1.0 - under) * ax.b;

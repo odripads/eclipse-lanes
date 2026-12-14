@@ -21,7 +21,7 @@ after a sim change, or after new forge models land.
 | Input | Action |
 | --- | --- |
 | Left click | select a unit and inspect it (panel above the minimap); Esc clears |
-| Right click | move / attack the unit under the cursor |
+| Right click | move / attack the unit under the cursor (an enemy wins over an ally drawn across it; a click on trees or a cliff walks to their near side, and the cursor greys over ground no one can stand on) |
 | A + left click | attack-move |
 | S / D / H | stop (then idle: attacks what comes near) / hold position (attacks only what is in range) / walk home |
 | Q W E R | hold to aim, release (or left click) to cast; right click cancels. Out of range, the hero walks into range first |
@@ -62,8 +62,10 @@ or click ends the loading screen's short hold.
   ramps, so feet stand on the same ground the sim walks. The grid is 640 cells a side,
   warped so the playable square gets 9.4 sim units a cell (the hill skirt is coarse), built
   on every core at load. A 1024² cliff map (face, foot shade, lip, high ground) drives the
-  rock strata, darker cliff foot, foliage lip and warmer plateau in `terrain.gdshader`;
-  rocks tumble along each cliff's foot and bushes line each lip. The fog pass fogs each
+  rock strata, shaded cliff foot, pale sunlit lip and warmer, brighter plateau in
+  `terrain.gdshader`, so every tier edge reads as a bright line over a dark face and a
+  ramp (no lip) as the plain way up; rocks tumble along each cliff's foot and a few
+  bushes sit on each lip. The fog pass fogs each
   pixel by its own tier (`SimBridge.tier_map()`), with high ground counting as seen only
   where the team's eyes on high ground or its wards see (the fog grid's luminance), and
   darker (0.92) when unseen.

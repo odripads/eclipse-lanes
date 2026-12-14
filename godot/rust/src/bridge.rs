@@ -747,6 +747,23 @@ impl SimBridge {
         g.inner.ex[0].target = None;
         0
     }
+    /// Where the player's move (or attack-move) order now ends, for an order just given
+    /// at sim point (x, y): (x, y) itself on open ground, else the open ground on the
+    /// hero's side of the trees or cliff clicked (`Game::order`). (x, y) when the order
+    /// is something else (an attack, a pick-up).
+    #[func]
+    fn move_goal(&self, x: f32, y: f32) -> Vector2 {
+        match self.game().inner.ex[0].order {
+            Order::Move(p) | Order::AttackMove(p) => Vector2::new(p.x, p.y),
+            _ => Vector2::new(x, y),
+        }
+    }
+    /// Units can stand at sim point (x, y) (the walkability grid: not in the trees, on a
+    /// cliff face or past the map's rim).
+    #[func]
+    fn walkable(&self, x: f32, y: f32) -> bool {
+        nav::grid().walkable(Self::pt(x, y))
+    }
     /// S: stop, then idle (acquires and chases enemies that come near).
     #[func]
     fn stop(&mut self) {

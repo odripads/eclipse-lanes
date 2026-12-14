@@ -148,8 +148,10 @@ fn trail_distance(p: Vec2) -> f32 {
     best
 }
 
-// Footpaths into the jungle camps on Dawn's side (Dusk's mirror them across the
-// river), from the side trails, the river and the mid lane.
+// Footpaths through the jungle on Dawn's side (Dusk's mirror them across the river):
+// into the camps from the side trails, the river and the mid lane; from the foot of
+// each jungle ledge's ramps (`tiers::LEDGES`) to the camp, pool or pit it looks over;
+// and from the river by the top bridge through the forest to the top lane.
 const CAMP_PATH_RIVER_WEST: [Vec2; 4] = [
     vec2(810.0, 2820.0),
     vec2(1200.0, 2650.0),
@@ -165,21 +167,26 @@ const CAMP_PATH_RIVER_SOUTH: [Vec2; 4] = [
 ];
 const CAMP_PATH_MEDIUM_MID: [Vec2; 2] = [vec2(2600.0, 3150.0), vec2(2125.0, 2675.0)];
 const CAMP_PATH_SMALL: [Vec2; 2] = [vec2(1700.0, 4000.0), vec2(1720.0, 4380.0)];
-/// Where Dawn's camp footpaths run into the river: (the end on the river's centre line,
-/// the waypoint before it). `layout::tiers` slopes the near bank there.
-#[allow(dead_code)]
-fn camp_path_river_ends() -> [(Vec2, Vec2); 2] {
-    [
-        (CAMP_PATH_RIVER_WEST[3], CAMP_PATH_RIVER_WEST[2]),
-        (CAMP_PATH_RIVER_SOUTH[3], CAMP_PATH_RIVER_SOUTH[2]),
-    ]
-}
-const CAMP_PATHS: [&[Vec2]; 5] = [
+// the top-side ledge's river ramp down into the Gloamwell's pool, its jungle ramp down
+// to the large camp
+const CAMP_PATH_LEDGE_POOL: [Vec2; 2] = [vec2(1367.0, 1873.0), vec2(1560.0, 1815.0)];
+const CAMP_PATH_LEDGE_LARGE: [Vec2; 2] = [vec2(930.0, 2350.0), vec2(1200.0, 2650.0)];
+// the bottom-side ledge's jungle ramp down to the medium camp, its pit ramp down to
+// Tharvok's pit
+const CAMP_PATH_LEDGE_MEDIUM: [Vec2; 2] = [vec2(2661.0, 3514.0), vec2(2600.0, 3150.0)];
+const CAMP_PATH_LEDGE_PIT: [Vec2; 2] = [vec2(3282.0, 3953.0), vec2(3445.0, 3955.0)];
+const CAMP_PATH_RIVER_TOP: [Vec2; 2] = [vec2(1200.0, 1104.0), vec2(481.0, 1450.0)];
+const CAMP_PATHS: [&[Vec2]; 10] = [
     &CAMP_PATH_RIVER_WEST,
     &CAMP_PATH_LARGE_MID,
     &CAMP_PATH_RIVER_SOUTH,
     &CAMP_PATH_MEDIUM_MID,
     &CAMP_PATH_SMALL,
+    &CAMP_PATH_LEDGE_POOL,
+    &CAMP_PATH_LEDGE_LARGE,
+    &CAMP_PATH_LEDGE_MEDIUM,
+    &CAMP_PATH_LEDGE_PIT,
+    &CAMP_PATH_RIVER_TOP,
 ];
 /// The clearings the camps stand in (Dawn's side) and the river boss's pit:
 /// centre and radius. Keep in step with `sim::CAMPS` and `sim::BOSS_PIT`.
@@ -208,7 +215,9 @@ fn camp_distance(p: Vec2) -> f32 {
 }
 
 // Read through the library (`layout::tiers` shapes the jungle plateaus from these);
-// the 2D binary draws the tiers' ground instead.
+// the 2D binary draws the tiers' ground instead. Every jungle plateau is a walkable
+// ledge with ramps (`tiers::LEDGES`): no raised ground stands out of reach, so open
+// ground that looks walkable is.
 #[allow(dead_code)]
 #[derive(Clone, Copy)]
 struct Plateau {
@@ -216,7 +225,7 @@ struct Plateau {
     radii: Vec2,
 }
 #[allow(dead_code)]
-const PLATEAUS: [Plateau; 10] = [
+const PLATEAUS: [Plateau; 4] = [
     Plateau {
         center: vec2(930.0, 1990.0),
         radii: vec2(360.0, 260.0),
@@ -226,36 +235,12 @@ const PLATEAUS: [Plateau; 10] = [
         radii: vec2(260.0, 360.0),
     },
     Plateau {
-        center: vec2(1510.0, 1230.0),
-        radii: vec2(280.0, 190.0),
-    },
-    Plateau {
-        center: vec2(1230.0, 1510.0),
-        radii: vec2(190.0, 280.0),
-    },
-    Plateau {
         center: vec2(2810.0, 3870.0),
         radii: vec2(360.0, 260.0),
     },
     Plateau {
         center: vec2(3870.0, 2810.0),
         radii: vec2(260.0, 360.0),
-    },
-    Plateau {
-        center: vec2(3290.0, 3570.0),
-        radii: vec2(280.0, 190.0),
-    },
-    Plateau {
-        center: vec2(3570.0, 3290.0),
-        radii: vec2(190.0, 280.0),
-    },
-    Plateau {
-        center: vec2(840.0, 1180.0),
-        radii: vec2(210.0, 300.0),
-    },
-    Plateau {
-        center: vec2(1180.0, 840.0),
-        radii: vec2(300.0, 210.0),
     },
 ];
 /// Ground height: the shared height tiers (`layout::tiers`: river, lanes and jungle,

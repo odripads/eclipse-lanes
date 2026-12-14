@@ -81,6 +81,13 @@ pub fn trails() -> [&'static [Vec2]; 4] {
     TRAILS
 }
 
+/// The jungle footpaths on Dawn's side, as waypoints (Dusk's are their mirror
+/// images across the river): into the camps, down from the jungle ledges' ramps, and
+/// from the river through the forest to the top lane (`terrain.rs`).
+pub fn camp_paths() -> &'static [&'static [Vec2]] {
+    &CAMP_PATHS
+}
+
 pub fn trail_dist(p: Vec2) -> f32 {
     trail_distance(p)
 }

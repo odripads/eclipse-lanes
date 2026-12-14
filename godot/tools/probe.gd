@@ -13,6 +13,11 @@ extends SceneTree
 ##           Watchlight is aimed from its slot key only; Tab + click in the shop sets the
 ##           quick-buy goal with no scoreboard
 ##   hidden  F_HIDDEN enemies can't be picked, hovered, targeted or seen on the minimap
+##   orders  a right click (UnitLayer.pick with prefer_foes) anywhere it touches an enemy
+##           attacks that enemy, even where the player's own hero is drawn over it; a move
+##           order into the trees ends on open ground on the hero's side of them
+##           (SimBridge.move_goal, where the click marker goes) and the cursor reads the
+##           ground there as blocked (SimBridge.walkable)
 ##   aim     a unit-target aim at a creep's centre takes that creep; heroes win near ties
 ##   camera  650 units all round the hero stay on screen and clear of the HUD at the
 ##           default zoom and fully zoomed out, at 16:9 and 16:10
@@ -111,6 +116,7 @@ func _run() -> void:
 	_controls()
 	_pings()
 	_hidden_pick()
+	_orders()
 	_aim_and_hidden_target()
 	_camera()
 	_boundary()
@@ -475,6 +481,99 @@ func _hidden_pick() -> void:
 			_check("hidden", at_feet == 1 and at_chest == 1 and on_map,
 				"same enemy visible (control): pick at feet %d, at chest %d, on minimap %s" % [at_feet, at_chest, on_map])
 	view.free()
+
+# ------------------------------------------------------------------ orders
+
+## Playtest 2: "clicking an enemy makes the hero walk backwards". The player's hero stands
+## just in front of an enemy hero (the camera looks up the map, so it is drawn over the
+## enemy's legs). Every screen point the enemy's body touches, a right click's pick
+## (prefer_foes) takes the enemy; plain pick (selection) may still take the hero in front,
+## and must somewhere, or this proves nothing. Then a move order on a point in the trees
+## beside the mid lane: it ends on open ground, nearer the click than the hero was and
+## no farther from the hero than the click, and the cursor's walkability test reads the
+## click point blocked and the lane open.
+func _orders() -> void:
+	var view := SubViewport.new()
+	view.size = Vector2i(1920, 1080)
+	root.add_child(view)
+	var cam := Camera3D.new()
+	view.add_child(cam)
+	cam.current = true
+	cam.fov = CameraRig.FOV
+	var units := UnitLayer.new()
+	view.add_child(units)
+	var mine := UnitView.new()
+	mine.team = 0
+	var foe := UnitView.new()
+	foe.team = 1
+	for v: UnitView in [mine, foe]:
+		v.alive = true
+		v.height = 2.0
+		units.add_child(v)
+	var cur := PackedFloat32Array()
+	cur.resize(2 * Defs.U_STRIDE)
+	for i in 2:
+		var b := i * Defs.U_STRIDE
+		cur[b + Defs.U_TEAM] = i
+		cur[b + Defs.U_HP] = 500
+		cur[b + Defs.U_FLAGS] = Defs.F_ALIVE
+	var hero := Vector2(2400, 2400)
+	cam.global_transform = CameraRig.view_at(Defs.w(hero.x, hero.y + CameraRig.FOLLOW_OFFSET), 1.0)
+	mine.global_position = Defs.w(hero.x, hero.y)
+	foe.global_position = Defs.w(hero.x + 20, hero.y - 60)
+	var top := cam.unproject_position(foe.global_position + Vector3(0, 2.4, 0))
+	var bottom := cam.unproject_position(mine.global_position)
+	var touched := 0
+	var right_ok := 0
+	var plain_mine := 0
+	var bad := ""
+	var y := top.y - 20.0
+	while y < bottom.y + 20.0:
+		var x := top.x - 80.0
+		while x < top.x + 80.0:
+			var m := Vector2(x, y)
+			units.by_index = [null, foe]
+			var on_foe := units.pick(cam, m, cur, 0, {}) == 1
+			units.by_index = [mine, foe]
+			if on_foe:
+				touched += 1
+				var right := units.pick(cam, m, cur, 0, {}, true)
+				if right == 1:
+					right_ok += 1
+				elif bad == "":
+					bad = "at (%.0f, %.0f) the right click took %d" % [m.x, m.y, right]
+				if units.pick(cam, m, cur, 0, {}) == 0:
+					plain_mine += 1
+			x += 3.0
+		y += 3.0
+	_check("orders", touched > 50 and right_ok == touched and plain_mine > 0,
+		"enemy hero behind the player's: a right click on %d of %d points touching it takes it %s (a plain pick takes the player's own hero at %d of them)" % [
+			right_ok, touched, bad, plain_mine])
+	view.free()
+	# a move order into the trees beside the mid lane stops this side of them
+	var g := SimBridge.new()
+	g.new_match(8, false, 7)
+	g.test_quiet()
+	var from := Vector2(1500, 3300)
+	g.test_place(0, from.x, from.y)
+	var side := Vector2(1, 1).normalized()
+	var click := Vector2(-1, -1)
+	for k in range(4, 40):
+		var p := from + side * (k * 24.0)
+		if not g.walkable(p.x, p.y):
+			click = p + side * 40.0
+			break
+	var given := false
+	var goal := Vector2(-1, -1)
+	if click.x >= 0.0:
+		given = g.order(click.x, click.y, false)
+		goal = g.move_goal(click.x, click.y)
+	var near_side := goal.x >= 0.0 and g.walkable(goal.x, goal.y) and goal.distance_to(click) < from.distance_to(click) \
+		and goal.distance_to(from) <= from.distance_to(click) + 1.0
+	_check("orders", click.x >= 0.0 and not g.walkable(click.x, click.y) and g.walkable(from.x, from.y) and given and near_side,
+		"a move order at (%.0f, %.0f) in the trees %.0f from the hero (walkable %s, the lane %s): given %s, ends at (%.0f, %.0f), %.0f from the click on open ground %s" % [
+			click.x, click.y, from.distance_to(click), g.walkable(click.x, click.y), g.walkable(from.x, from.y), given,
+			goal.x, goal.y, goal.distance_to(click), g.walkable(goal.x, goal.y)])
 
 # ------------------------------------------------------------------ 4: aim magnetism
 
@@ -2949,7 +3048,7 @@ func _tiers() -> void:
 	for i in range(10, 24):
 		if int(u[i * Defs.U_STRIDE + Defs.U_TEAM]) == 0:
 			dawn.append(Vector2(u[i * Defs.U_STRIDE + Defs.U_X], u[i * Defs.U_STRIDE + Defs.U_Y]))
-	# a walkable jungle ledge (beyond the top of a ledge ramp, 6-9) out of sight of every
+	# a walkable jungle ledge (beyond the top of a ledge ramp, 6-17) out of sight of every
 	# Dawn structure, and the mid ground beyond the ramp's foot
 	var top := Vector2(-1, -1)
 	var below := Vector2(-1, -1)
@@ -3050,7 +3149,7 @@ func _tiers() -> void:
 			climb_bad += 1
 			if detail == "":
 				detail = "ramp %d: %.2f -> %.2f m (tiers %.2f -> %.2f), steady %s" % [k / 7, hs[0], hs[24], lo, hi, steady]
-	_check("tiers", ramps.size() == 70 and climb_bad == 0,
+	_check("tiers", ramps.size() == 126 and climb_bad == 0,
 		"%d ramps climb steadily from their foot to their top's tier height; %d not %s" % [ramps.size() / 7, climb_bad, detail])
 
 # ------------------------------------------------------------------ round 4: escapes

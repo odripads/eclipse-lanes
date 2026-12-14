@@ -511,7 +511,8 @@ static func settled(rows: PackedFloat32Array) -> PackedFloat32Array:
 func _hover_index() -> int:
 	if not input_enabled or hud.mouse_over_ui():
 		return -1
-	return units.pick(rig.cam, get_viewport().get_mouse_position(), cur, int(cur[Defs.U_TEAM]))
+	# what a right click here would act on (so the attack cursor tells the truth)
+	return units.pick(rig.cam, get_viewport().get_mouse_position(), cur, int(cur[Defs.U_TEAM]), units.bar_rects, true)
 
 # ------------------------------------------------------------------ input
 
@@ -722,11 +723,13 @@ func toggle_shop() -> void:
 	if audio:
 		audio.ui("ui_shop_open" if shop_open else "ui_click")
 
-## Right click / A-click at a screen point: units under the cursor win over the ground.
-## An enemy, or an ally you may deny, is attacked by its sim id (attack_unit); anything
-## else is a move (or attack-move) to where it stands or to the ground.
+## Right click / A-click at a screen point: a unit you may attack under the cursor wins
+## over the ground and over any ally drawn there. An enemy, or an ally you may deny, is
+## attacked by its sim id (attack_unit); anything else is a move (or attack-move) to the
+## ground under the cursor, even over an ally's body (walking to its feet instead could
+## turn the hero back the way it came).
 func command(screen: Vector2, attack: bool) -> void:
-	var i := units.pick(rig.cam, screen, cur, int(cur[Defs.U_TEAM]))
+	var i := units.pick(rig.cam, screen, cur, int(cur[Defs.U_TEAM]), units.bar_rects, true)
 	if i > 0 and attack_unit(i):
 		return
 	# a right click on a ground item (Tide Ember, Deep Pearl) walks over and takes it
@@ -737,13 +740,7 @@ func command(screen: Vector2, attack: bool) -> void:
 			_sim_dirty = true
 			fx.click_marker(world.at(at.x, at.y), false)
 			return
-	var target: Vector2
-	if i >= 0:
-		var b := i * Defs.U_STRIDE
-		target = Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y])
-	else:
-		target = rig.sim_at(screen)
-	order_at(target, attack, i)
+	order_at(rig.sim_at(screen), attack, i)
 
 ## Unit `i` may be attacked by the player: a visible enemy, or an ally it may deny.
 func attackable(i: int) -> bool:
@@ -778,14 +775,18 @@ func attack_unit(i: int) -> bool:
 
 func order_at(target: Vector2, attack: bool, picked := -1) -> void:
 	target = target.clamp(Vector2.ZERO, Vector2(Defs.SIZE, Defs.SIZE))
+	var mark := target
 	if not bridge.order(target.x, target.y, attack):
 		hud.toast(protected_text(picked))
 		if audio:
 			audio.ui("error")
-	elif audio and me_alive():
-		audio.hero_order(attack)
+	else:
+		# a click on trees or a cliff marks where the hero will stop: this side of them
+		mark = bridge.move_goal(target.x, target.y)
+		if audio and me_alive():
+			audio.hero_order(attack)
 	var enemy := picked >= 0 and int(cur[picked * Defs.U_STRIDE + Defs.U_TEAM]) != int(cur[Defs.U_TEAM])
-	fx.click_marker(world.at(target.x, target.y), attack or enemy)
+	fx.click_marker(world.at(mark.x, mark.y), attack or enemy)
 
 ## Why enemy structure `i` can't be attacked yet, as the sim rules it (Game::invulnerable):
 ## an inner tower until the outer tower of its lane falls; the core until both towers of
@@ -1254,7 +1255,18 @@ func _update_cursor() -> void:
 		kind = "attack"
 	elif units.hovered >= 0 and attackable(units.hovered):
 		kind = "attack"
+	elif units.hovered < 0 and not _cursor_ground_open():
+		kind = "blocked"
 	Cursors.use(kind)
+
+## The ground under the mouse is open (units can stand there); true over the HUD.
+func _cursor_ground_open() -> bool:
+	if not input_enabled or hud.mouse_over_ui() or rig == null:
+		return true
+	var at := rig.sim_at(get_viewport().get_mouse_position())
+	if at.x < 0.0 or at.y < 0.0 or at.x >= Defs.SIZE or at.y >= Defs.SIZE:
+		return false
+	return bridge.walkable(at.x, at.y)
 
 # ------------------------------------------------------------------ cues
 
