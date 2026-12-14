@@ -238,9 +238,12 @@ static func bar_hit_rect(r: Rect2) -> Rect2:
 ##  - its health bar (`bars`, see note_bar), padded to 11 px tall: half the larger of the
 ##    horizontal and vertical offsets from the bar's centre over its half size (0 at the
 ##    centre, at most 0.5 on the drawn bar, so a bar beats the edge of another body).
-## Allies you can't attack rank behind (+0.6), so right-clicks in a crowd fall on
-## enemies; allies you may deny (F_DENY) rank like enemies.
-func pick(cam: Camera3D, m: Vector2, cur: PackedFloat32Array, team: int, bars: Dictionary = bar_rects) -> int:
+## Allies you can't attack rank behind (+0.6), so clicks in a crowd fall on enemies;
+## allies you may deny (F_DENY) rank like enemies. With `prefer_foes` (right-click
+## orders and the hover that shows what one would do) they rank behind every unit you
+## may attack that the point touches, your own hero too: a right click that touches an
+## enemy at all attacks it, never walks to the ally drawn over it.
+func pick(cam: Camera3D, m: Vector2, cur: PackedFloat32Array, team: int, bars: Dictionary = bar_rects, prefer_foes := false) -> int:
 	var n := mini(by_index.size(), cur.size() / Defs.U_STRIDE)
 	var best := -1
 	var best_d := 1e9
@@ -273,7 +276,7 @@ func pick(cam: Camera3D, m: Vector2, cur: PackedFloat32Array, team: int, bars: D
 		if score > 1.0:
 			continue
 		if int(cur[b + Defs.U_TEAM]) == team and flags & Defs.F_DENY == 0:
-			score += 0.6
+			score += 1.01 if prefer_foes else 0.6
 		if score < best_d:
 			best_d = score
 			best = i

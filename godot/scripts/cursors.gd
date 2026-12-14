@@ -1,5 +1,6 @@
 class_name Cursors
-## Procedural mouse cursors: gilded pointer, red attack pointer, spell reticle.
+## Procedural mouse cursors: gilded pointer, red attack pointer, spell reticle, and a
+## grey pointer over ground the hero can't stand on (trees, cliff faces, the map's rim).
 
 static var _tex := {}
 static var _current := ""
@@ -39,7 +40,7 @@ static func _make(kind: String) -> Texture2D:
 				var dk := Color(0, 0, 0, 0.8 * cov_dark / t)
 				img.set_pixel(x, y, c.blend(dk) if c.a < 0.01 else Color(c.r, c.g, c.b, maxf(c.a, dk.a)))
 		return ImageTexture.create_from_image(img)
-	var fill := Defs.GOLD if kind == "point" else Color8(240, 80, 70)
+	var fill := Defs.GOLD if kind == "point" else (Color8(150, 146, 138) if kind == "blocked" else Color8(240, 80, 70))
 	var hi := fill.lightened(0.45)
 	var poly := PackedVector2Array([Vector2(3, 3), Vector2(3, 33), Vector2(11, 26), Vector2(17, 39), Vector2(23, 36), Vector2(17, 24), Vector2(28, 24)])
 	var inner := PackedVector2Array()

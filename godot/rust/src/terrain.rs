@@ -661,8 +661,9 @@ impl MapGen {
                     let scale = 0.3 + 0.38 * hash(gx, gy, 95) * (0.6 + 0.4 * hash(gx, gy, 96));
                     let variant = (hash(gx, gy, 97) * 3.).floor();
                     Self::push_inst(&mut self.rocks, p, y - 0.1 * scale, scale, rot, variant);
-                } else if side < -FACE - 3. && side > -FACE - 18. && r < 0.5 && y > WATER + 0.1 {
-                    // the lip: shrubs, now and then a rock
+                } else if side < -FACE - 3. && side > -FACE - 18. && r < 0.3 && y > WATER + 0.1 {
+                    // the lip: a shrub here and there (sparse, so the bright rim the
+                    // terrain shader draws there reads as one line), now and then a rock
                     let k = hash(gx, gy, 98);
                     let (variant, scale) = if k < 0.82 {
                         (0., 0.55 + 0.4 * hash(gx, gy, 95))
