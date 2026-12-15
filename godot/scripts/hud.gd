@@ -247,7 +247,7 @@ func _ping_call_text(at: Vector2, k: int, target := PackedInt32Array()) -> Strin
 	if k == 1 or k == 2:
 		var want_team := (1 - me_team) if k == 1 else me_team
 		var best_d := 380.0
-		var target := ""
+		var label := ""
 		for i in range(10, n):
 			var b := i * st
 			if cur[b + Defs.U_HP] <= 0.0 or int(cur[b + Defs.U_TEAM]) != want_team:
@@ -259,10 +259,10 @@ func _ping_call_text(at: Vector2, k: int, target := PackedInt32Array()) -> Strin
 			if d < best_d:
 				best_d = d
 				if kind == Defs.K_CORE:
-					target = "%s Core" % Defs.TEAM_NAME[want_team]
+					label = "%s Core" % Defs.TEAM_NAME[want_team]
 				else:
-					target = "%s tower" % lanes[clampi(int(cur[b + Defs.U_LANE]), 0, 2)]
-		return "%s %s" % [verb, target] if target != "" else "%s here" % verb
+					label = "%s tower" % lanes[clampi(int(cur[b + Defs.U_LANE]), 0, 2)]
+		return "%s %s" % [verb, label] if label != "" else "%s here" % verb
 	var pit: Vector2 = battle.jungle.get("pit", Vector2.INF)
 	if pit != Vector2.INF and at.distance_to(pit) < 320.0:
 		return "%s at Tharvok" % verb
