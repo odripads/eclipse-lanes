@@ -1099,6 +1099,12 @@ pub struct Casting {
     pub point: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MissCause {
+    Uphill,
+    Evaded,
+}
+
 /// A ranged basic attack in flight. It homes on its target and deals `damage` on arrival.
 /// If the target dies first it flies on to `target_pos` and fizzles.
 #[derive(Clone, Copy, Debug)]
@@ -1116,9 +1122,8 @@ pub struct Projectile {
     /// Units per second.
     pub speed: f32,
     pub damage: f32,
-    /// A miss (uphill, `UPHILL_MISS`, or dodged; `Game::attack_misses`): it
-    /// flies home and deals nothing.
-    pub miss: bool,
+    /// The cause fixed at release; it flies home and deals nothing.
+    pub miss: Option<MissCause>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1490,10 +1495,11 @@ pub enum Cue {
     },
     /// A basic attack missed: one from lower ground at a target on higher
     /// ground (`UPHILL_MISS`), or one the target dodged (evasion). Clients show
-    /// a "miss" over the target.
+    /// the preserved cause over the target.
     Miss {
         src: usize,
         tgt: usize,
+        cause: MissCause,
     },
     /// Hero `src` lost its attack target; the cue is its last visible position.
     TargetLost {
@@ -1572,6 +1578,10 @@ pub enum Cue {
     ItemUse {
         src: usize,
         slot: usize,
+    },
+    BloodMoon {
+        src: usize,
+        enabled: bool,
     },
     /// Hero `src` planted a Watchlight at the cue position.
     Plant {
@@ -2861,12 +2871,13 @@ impl Game {
             }
             Cue::Respawn { unit } => own(unit) || sees,
             Cue::ItemUse { src, .. }
+            | Cue::BloodMoon { src, .. }
             | Cue::Plant { src }
             | Cue::Crit { src, .. }
             | Cue::Bash { src, .. } => {
                 own(src) || (sees && src < self.units.len() && !self.hidden(src, team))
             }
-            Cue::Miss { src, tgt } => own(src) || own(tgt) || sees,
+            Cue::Miss { src, tgt, .. } => own(src) || own(tgt) || sees,
             // a delivery is the team's own business, and so is a ping
             Cue::Delivered { unit } => own(unit),
             Cue::TargetLost { src } | Cue::Ping { src, .. } => own(src),
@@ -3132,7 +3143,7 @@ impl Game {
 
     /// Player (the Watchlight's slot key, then a click): plant a Watchlight at
     /// `p`, walking until it is within `WARD_RANGE` first. Like a move order it cancels a cast point and ends a
-    /// channel. False without a Watchlight in the inventory.
+    /// channel. False without a Watchlight or while items are disabled.
     pub fn plant(&mut self, p: Vec2) -> bool {
         self.plant_by(0, p)
     }
@@ -5945,14 +5956,14 @@ impl Game {
         // below; one up at higher ground may miss, and evasion may dodge it
         let tteam = self.units[t].team;
         self.reveal_downhill(i, b, tteam);
-        let miss = self.attack_misses(i, t);
+        let miss = self.attack_miss_cause(i, t);
         self.cue(a, Cue::AttackRelease { src: i, tgt: t });
         let speed = attack_profile(kind).2;
         let src_id = self.units[i].id;
         if speed <= 0. {
             self.fx(a, b, 0., team, 0.12, 0);
-            if miss {
-                self.miss(i, src_id, t);
+            if let Some(cause) = miss {
+                self.miss(i, src_id, t, cause);
             } else {
                 self.land(i, src_id, t, d);
             }
@@ -5975,14 +5986,13 @@ impl Game {
         }
     }
 
-    /// A basic attack misses `tgt` (uphill, or dodged): nothing lands, the
-    /// clients show a "miss".
-    fn miss(&mut self, src: usize, src_id: usize, tgt: usize) {
+    /// A basic attack misses `tgt`: nothing lands; clients show its release cause.
+    fn miss(&mut self, src: usize, src_id: usize, tgt: usize, cause: MissCause) {
         if self.units[src].id != src_id || !self.alive(tgt) {
             return;
         }
         let at = self.units[tgt].pos;
-        self.cue(at, Cue::Miss { src, tgt });
+        self.cue(at, Cue::Miss { src, tgt, cause });
     }
 
     /// A basic attack connects with `tgt`.
@@ -6075,8 +6085,8 @@ impl Game {
             let step = p.speed * dt;
             if len <= step + 1. {
                 self.inner.projectiles.remove(k);
-                if live && p.miss {
-                    self.miss(p.src, p.src_id, p.tgt);
+                if live && p.miss.is_some() {
+                    self.miss(p.src, p.src_id, p.tgt, p.miss.unwrap());
                 } else if live {
                     self.land(p.src, p.src_id, p.tgt, p.damage);
                 }
@@ -8894,7 +8904,9 @@ mod tests {
             g.step(1. / 30.);
             for c in g.cues_since(seen) {
                 match c.cue {
-                    Cue::Miss { src, tgt } if shooters.contains(&src) && tgt == target => miss += 1,
+                    Cue::Miss { src, tgt, .. } if shooters.contains(&src) && tgt == target => {
+                        miss += 1
+                    }
                     Cue::AttackHit { src, tgt } if shooters.contains(&src) && tgt == target => {
                         hit += 1
                     }
@@ -8973,9 +8985,9 @@ mod tests {
             g.step(1. / 30.);
             for c in g.cues_since(seen) {
                 match c.cue {
-                    Cue::Miss { src, tgt: 0 } if src == b => his.0 += 1,
+                    Cue::Miss { src, tgt: 0, .. } if src == b => his.0 += 1,
                     Cue::AttackHit { src, tgt: 0 } if src == b => his.1 += 1,
-                    Cue::Miss { src: 0, tgt } if tgt == b => mine.0 += 1,
+                    Cue::Miss { src: 0, tgt, .. } if tgt == b => mine.0 += 1,
                     Cue::AttackHit { src: 0, tgt } if tgt == b => mine.1 += 1,
                     _ => {}
                 }
@@ -12791,6 +12803,27 @@ mod tests {
     }
 
     #[test]
+    fn bloodmoon_toggle_cues_and_flashes_distinguish_direction() {
+        let (mut g, slot) = using(0, BLOODMOON_FANG);
+        let p = g.units[0].pos;
+        assert!(g.use_item(slot, p));
+        assert!(g.inner.ex[0].blood);
+        assert_eq!(g.effects.last().unwrap().kind, 15);
+        advance(&mut g, 1.1);
+        assert!(g.use_item(slot, p));
+        assert!(!g.inner.ex[0].blood);
+        assert_eq!(g.effects.last().unwrap().kind, 20);
+        let states: Vec<bool> = g
+            .cues_since(0)
+            .filter_map(|c| match c.cue {
+                Cue::BloodMoon { src: 0, enabled } => Some(enabled),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(states, [true, false]);
+    }
+
+    #[test]
     fn bloodmoon_trades_health_for_damage_and_lifesteal_until_toggled_off() {
         let (mut g, slot) = using(1, BLOODMOON_FANG);
         let p = g.units[0].pos;
@@ -13056,13 +13089,80 @@ mod tests {
         );
         // a miss lands nothing and the clients see it
         let (hp, id) = (g.units[foe].hp, g.units[0].id);
-        g.miss(0, id, foe);
+        g.miss(0, id, foe, MissCause::Evaded);
         assert_eq!(g.units[foe].hp, hp);
-        assert!(cues(&g).contains(&Cue::Miss { src: 0, tgt: foe }));
+        assert!(cues(&g).contains(&Cue::Miss {
+            src: 0,
+            tgt: foe,
+            cause: MissCause::Evaded,
+        }));
         // the Horizon Glaive's true strike
         g.units[0].items[HORIZON_GLAIVE] = 1;
         g.recompute(0);
         assert!((0..1000).all(|_| !g.attack_misses(0, foe)));
+    }
+
+    #[test]
+    fn projectiles_keep_the_miss_cause_fixed_at_release() {
+        let (foot, top) = ledge_spots();
+        let mut g = quiet(0);
+        g.units[0].pos = foot;
+        let target = creep(&mut g, 1, Kind::Melee, top);
+        g.inner.ex[target].stun = 1e6;
+        for _ in 0..100 {
+            g.release(0, target);
+            if g.inner
+                .projectiles
+                .last()
+                .is_some_and(|p| p.miss == Some(MissCause::Uphill))
+            {
+                break;
+            }
+            g.inner.projectiles.clear();
+        }
+        assert_eq!(
+            g.inner.projectiles.last().unwrap().miss,
+            Some(MissCause::Uphill)
+        );
+        g.units[0].pos = top;
+        g.units[target].items[WRAITHSILK_CLOAK] = 1;
+        g.fly(10.);
+        assert!(g.cues_since(0).any(|c| matches!(
+            c.cue,
+            Cue::Miss {
+                cause: MissCause::Uphill,
+                ..
+            }
+        )));
+
+        let mut g = quiet(0);
+        let target = 5;
+        g.units[target].pos = g.units[0].pos + vec2(300., 0.);
+        g.units[target].items[WRAITHSILK_CLOAK] = 1;
+        for _ in 0..100 {
+            g.release(0, target);
+            if g.inner
+                .projectiles
+                .last()
+                .is_some_and(|p| p.miss == Some(MissCause::Evaded))
+            {
+                break;
+            }
+            g.inner.projectiles.clear();
+        }
+        assert_eq!(
+            g.inner.projectiles.last().unwrap().miss,
+            Some(MissCause::Evaded)
+        );
+        g.units[target].items[WRAITHSILK_CLOAK] = 0;
+        g.fly(10.);
+        assert!(g.cues_since(0).any(|c| matches!(
+            c.cue,
+            Cue::Miss {
+                cause: MissCause::Evaded,
+                ..
+            }
+        )));
     }
 
     // ------------------------------------------------------------ walking and clicks
@@ -13660,6 +13760,78 @@ mod tests {
         assert_eq!(g.units[0].items[BLOODMOON_FANG], 1);
         assert_eq!(g.units[0].items[GLOAMFANG_SABER], 0);
         assert_eq!(g.held(0), MAX_ITEMS);
+    }
+
+    #[test]
+    fn second_courier_call_queues_a_return_and_fetch_for_new_stock() {
+        let mut g = quiet(0);
+        g.units[0].gold = 10_000;
+        assert!(g.buy(SWIFT_BOOTS));
+        assert_eq!(g.courier_delivery(), Delivery::Queued);
+        advance(&mut g, 4.);
+        assert_eq!(g.courier(0).carry[SWIFT_BOOTS], 1);
+        assert!(g.buy(BASTION_PLATE));
+        assert_eq!(g.courier_delivery(), Delivery::AlreadyQueued);
+        assert!(g.courier(0).refetch);
+        for _ in 0..90 * 30 {
+            g.step(1. / 30.);
+            if g.units[0].items[BASTION_PLATE] > 0 {
+                break;
+            }
+        }
+        assert_eq!(g.units[0].items[SWIFT_BOOTS], 1);
+        assert_eq!(g.units[0].items[BASTION_PLATE], 1);
+        assert!(g.courier(0).deliveries >= 2);
+        assert!(!g.courier(0).refetch);
+    }
+
+    #[test]
+    fn purchase_plans_report_real_destinations_formations_and_refusals() {
+        let mut g = quiet(0);
+        g.units[0].pos = fountain(0);
+        g.units[0].gold = 20_000;
+        for k in [
+            SWIFT_BOOTS,
+            BASTION_PLATE,
+            FOCUS_PRISM,
+            THIRST_FANG,
+            ASTRAL_ORB,
+            CAIRN_BELT,
+        ] {
+            g.units[0].items[k] = 1;
+        }
+        let plan = g.purchase_plan(0, EMBER_BLADE).unwrap();
+        assert_eq!(plan.destination, Destination::Stash);
+        assert!(!plan.pending && plan.formed.is_empty());
+        assert!(g.buy(EMBER_BLADE));
+        assert_eq!(g.purse(0).stash[EMBER_BLADE], 1);
+        g.inner.purse[0].stash[THIRST_FANG] = STASH_SLOTS;
+        assert_eq!(
+            g.purchase_plan(0, DAWNMILK_FLASK),
+            Err(PurchaseRefusal::NoSpace)
+        );
+
+        let mut g = quiet(0);
+        g.units[0].items[SWIFT_BOOTS] = 1;
+        g.units[0].gold = 10_000;
+        let plan = g.purchase_plan(0, GALEBORNE_GREAVES).unwrap();
+        assert!(plan.pending);
+        assert_eq!(plan.destination, Destination::Stash);
+        assert!(g.buy(GALEBORNE_GREAVES));
+        assert_eq!(
+            g.purchase_plan(0, GALEBORNE_GREAVES),
+            Err(PurchaseRefusal::Waiting)
+        );
+
+        let mut g = quiet(0);
+        g.units[0].pos = fountain(0);
+        g.units[0].gold = 10_000;
+        g.units[0].items[SWIFT_BOOTS] = 1;
+        g.units[0].items[BASTION_PLATE] = 1;
+        let plan = g.purchase_plan(0, GALEBORNE_GREAVES).unwrap();
+        assert_eq!(plan.formed, [GALEBORNE_GREAVES]);
+        assert_eq!(plan.destination, Destination::Bag);
+        assert!(!plan.pending);
     }
 
     #[test]

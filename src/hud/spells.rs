@@ -731,7 +731,11 @@ impl Match {
             return;
         }
         if ex.channel > 0. {
-            let name = SPELLS[self.hero][ex.channel_slot.min(3)].0;
+            let name = if ex.channel_slot == sim::TP_SLOT {
+                "Lodestar Scroll"
+            } else {
+                SPELLS[self.hero][ex.channel_slot.min(3)].0
+            };
             panel(Rect::new(580., 622., 280., 40.), INK, ACC[self.hero]);
             ui.mid(&format!("Channelling {name}"), 720., 640., 16., LIGHT);
             bar(

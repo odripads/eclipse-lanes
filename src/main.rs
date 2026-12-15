@@ -144,6 +144,11 @@ impl Match {
         if self.g.units[0].hp <= 0. {
             return;
         }
+        let ex = &self.g.inner.ex[0];
+        if ex.channel > 0. && ex.channel_slot == sim::TP_SLOT {
+            self.toast("Teleporting    •    Any order breaks it");
+            return;
+        }
         if self.g.tp_ready(0) {
             self.ward_aim = false;
             self.tp_aim = true;
@@ -444,13 +449,13 @@ impl Match {
                 },
             });
         }
+        if is_key_pressed(KeyCode::S) {
+            self.g.stop();
+        }
+        if is_key_pressed(KeyCode::D) {
+            self.g.hold();
+        }
         if layer == Layer::World {
-            if is_key_pressed(KeyCode::S) {
-                self.g.stop();
-            }
-            if is_key_pressed(KeyCode::D) {
-                self.g.hold();
-            }
             for (i, key) in KEYS.iter().enumerate() {
                 if is_key_pressed(*key) && !ctrl {
                     if self.g.cast(i, target) {
@@ -896,7 +901,10 @@ async fn main() {
                     && is_mouse_button_pressed(MouseButton::Left)
                     && PAUSE.contains(ui.mouse))
             {
-                if s.shop {
+                if is_key_pressed(KeyCode::Escape) && (s.ward_aim || s.tp_aim) {
+                    s.ward_aim = false;
+                    s.tp_aim = false;
+                } else if s.shop {
                     s.shop = false;
                 } else {
                     s.paused = !s.paused;

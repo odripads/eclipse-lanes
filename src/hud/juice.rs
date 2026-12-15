@@ -215,13 +215,20 @@ impl Juice {
                         size: 34.,
                     });
                 }
-                // an uphill attack that missed: "miss" over its target
-                Cue::Miss { tgt, .. } if visible && near(c.pos) => {
+                Cue::Miss { src, tgt, cause } if visible && near(c.pos) => {
                     let at = g.units.get(tgt).map_or(c.pos, |u| u.pos);
+                    let text = if src != 0 {
+                        "miss"
+                    } else {
+                        match cause {
+                            sim::MissCause::Uphill => "Uphill miss",
+                            sim::MissCause::Evaded => "Evaded",
+                        }
+                    };
                     self.pops.push(Pop {
                         t: now,
                         at: at - vec2(0., 78.),
-                        text: "miss".into(),
+                        text: text.into(),
                         col: Color::new(0.82, 0.86, 0.9, 1.),
                         size: 22.,
                     });

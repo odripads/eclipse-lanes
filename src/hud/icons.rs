@@ -185,7 +185,7 @@ const fn relic_status(
 
 /// Every status icon, in the order `Match::status_values` reports them (the Godot
 /// client's `Icons.STATUS` with its relics, plus the Gloamwell's Favor and the enemy's).
-pub const STATUS: [Status; 21] = [
+pub const STATUS: [Status; 28] = [
     st("Stunned", false, STUN_C, "stun", None),
     st("Silenced", false, SILENCE_C, "silence", None),
     st("Rooted", false, ROOT_C, "vine", None),
@@ -219,6 +219,19 @@ pub const STATUS: [Status; 21] = [
     ),
     relic_status("Tide Ember", TIDE_C, "flame", 0),
     relic_status("Deep Pearl", PEARL_C, "drop", 1),
+    st("Blood Moon: -20 HP/s", true, BLOOD_C, "flame", None),
+    st("Stoneshell", true, STONE_C, "shield", None),
+    st("Twinlight Mirror", true, SOUL_C, "prism", None),
+    st("Hexed", false, color_u8!(150, 222, 110, 255), "eye", None),
+    st("Frenzy", true, BLOOD_C, "fist", None),
+    st(
+        "Briar Ward",
+        true,
+        color_u8!(120, 176, 86, 255),
+        "vine",
+        None,
+    ),
+    st("Highcrest Aura", true, GOLD, "shield", None),
 ];
 pub const BUFF_EDGE: Color = color_u8!(196, 214, 110, 255);
 pub const DEBUFF_EDGE: Color = color_u8!(226, 64, 58, 255);

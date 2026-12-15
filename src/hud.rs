@@ -1512,7 +1512,10 @@ impl Match {
             ),
             ("Shift + drag", "Move the camera freely"),
             ("Minimap", "Click to look, right-click to move"),
-            ("Scroll   /   Option", "Zoom   /   Show attack range"),
+            (
+                "Scroll   /   Option",
+                "Zoom / Range   •   Uphill from below: 25% miss",
+            ),
             ("M  /  F  /  Esc", "Audio  /  Fullscreen  /  Resume"),
         ]
         .iter()

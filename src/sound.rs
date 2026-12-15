@@ -1606,7 +1606,9 @@ impl Audio {
                 Cue::ItemUse { src, slot } => {
                     let mine = if src == me { 1.2 } else { 1. };
                     let k = items::ACTIVE_ITEMS[slot.min(items::ACTIVES - 1)];
-                    self.play(items::item_sound(k), 0.55 * v * mine, 0.05)
+                    if k != items::BLOODMOON_FANG {
+                        self.play(items::item_sound(k), 0.55 * v * mine, 0.05)
+                    }
                 }
                 // a Lodestar Scroll: a hum at the landing as the channel starts, a
                 // blink as the hero arrives (yours is heard wherever the camera is)
@@ -1625,6 +1627,7 @@ impl Audio {
                     self.play("ward_plant", 0.5 * v * mine, 0.2)
                 }
                 // an attack up the cliff, or one dodged, that found nothing
+                Cue::BloodMoon { enabled, .. } => self.ui(if enabled { "roar" } else { "charm" }),
                 Cue::Miss { .. } => self.on_miss(c.pos),
                 Cue::Crit { .. } => self.on_crit(c.pos),
                 Cue::Bash { .. } => self.on_bash(c.pos),

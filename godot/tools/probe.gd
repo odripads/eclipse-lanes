@@ -139,6 +139,7 @@ func _run() -> void:
 	_jungle()
 	_tiers()
 	_icons()
+	_round6()
 	await _audio_assets()
 	await _audio_rules()
 	await _audio_jungle()
@@ -4137,3 +4138,177 @@ func _jungle() -> void:
 		"12 min through the unit layer: %d views built outside the pools (up to %d creatures alive at once)" % [layer.unpooled, most])
 	layer.queue_free()
 	world.queue_free()
+
+
+# ------------------------------------------------------------------ Round 6 sim regressions
+
+func _round6() -> void:
+	var act := SimBridge.active_items()
+	for case in [[9, 3], [43, 9], [6, 0]]:
+		var g := SimBridge.new()
+		g.new_match(0, false, 7)
+		g.test_quiet()
+		g.test_place(0, 2400.0, 2400.0)
+		g.test_gold(20000)
+		g.test_item(0, case[1], 1)
+		var goal: int = case[0]
+		var set := g.set_goal(goal)
+		var waiting: Dictionary = g.hero_state(0)
+		var dispatched := g.courier_deliver_result()
+		g.fast_forward(30 * 90)
+		var done: Dictionary = g.hero_state(0)
+		var events := g.take_auto_purchases()
+		g.fast_forward(30 * 10)
+		var after: Dictionary = g.hero_state(0)
+		_check("round6", set and int(waiting.get("quick_waiting", -1)) == goal and dispatched == "queued"
+				and int(done["goal"]) == -1 and int(done["owned"][goal]) == 1
+				and int(after["owned"][goal]) == 1 and int(after["owned"][case[1]]) == 0 and events.size() <= 8,
+			"#01/#02 %s: paid waiting %d, courier %s, completed once, goal %d, auto events %d" % [
+				SimBridge.shop()[goal][0], int(waiting.get("quick_waiting", -1)), dispatched, int(done["goal"]), events.size()])
+
+	var full := SimBridge.new()
+	full.new_match(0, false, 7)
+	full.test_quiet()
+	full.test_place(0, 2400.0, 2400.0)
+	full.test_gold(20000)
+	full.test_item(0, 40, 0)
+	for k in [0, 2, 4, 5, 22, 3]:
+		full.test_item(0, k, 1)
+	full.test_recipe(6, 1)
+	var bought_parts: bool = full.buy(15) and full.buy(21)
+	var full_dispatch := full.courier_deliver_result()
+	full.fast_forward(30 * 90)
+	var full_state: Dictionary = full.hero_state(0)
+	var occupied := 0
+	for k in full_state["slots"]:
+		occupied += int(k >= 0)
+	_check("round6", bought_parts and full_dispatch == "queued" and int(full_state["items"][6]) == 1 and occupied == 6,
+		"#03 three-component delivery into a full bag: dispatch %s, Cleaver %d, slots %d" % [
+			full_dispatch, int(full_state["items"][6]), occupied])
+
+	var hidden := SimBridge.new()
+	hidden.new_match(0, false, 7)
+	hidden.test_quiet()
+	var hp := _hero_at(hidden)
+	hidden.test_place(5, hp.x + 100.0, hp.y)
+	hidden.test_item(5, 36, 2)
+	hidden.test_item(5, 31, 1)
+	hidden.test_status(5, "invis", 30.0)
+	var flask_used := hidden.test_use_item(5, act.find(36), hp.x + 100.0, hp.y)
+	var private_fx := hidden.take_spawned()
+	hidden.test_status(5, "dusted", 10.0)
+	var fang_used := hidden.test_use_item(5, act.find(31), hp.x + 100.0, hp.y)
+	var dusted_fx := hidden.take_spawned()
+	_check("round6", flask_used and private_fx.is_empty() and fang_used and not dusted_fx.is_empty(),
+		"#07 hidden Flask effects %d on a lit cell; dusted Fang effects %d" % [private_fx.size(), dusted_fx.size()])
+
+	var ground := SimBridge.new()
+	ground.new_match(0, false, 7)
+	ground.test_quiet()
+	var ground_at := _hero_at(ground)
+	ground.test_place(5, ground_at.x + 200.0, ground_at.y)
+	var gu := ground.units()
+	var enemy_at := Vector2(gu[5 * Defs.U_STRIDE + Defs.U_X], gu[5 * Defs.U_STRIDE + Defs.U_Y])
+	var enemy_id := int(gu[5 * Defs.U_STRIDE + Defs.U_ID])
+	var move: bool = ground.ground_order(enemy_at.x, enemy_at.y, false)
+	var move_kind := ground.order_kind()
+	var amove: bool = ground.ground_order(enemy_at.x, enemy_at.y, true)
+	var amove_kind := ground.order_kind()
+	var pinned := ground.attack_unit(5, enemy_id) == 0
+	_check("round6", move and move_kind == "move" and amove and amove_kind == "attack_move" and pinned and ground.order_kind() == "attack",
+		"#08 exact enemy-position ground orders: %s / %s; explicit unit order %s" % [move_kind, amove_kind, ground.order_kind()])
+
+	var cast := SimBridge.new()
+	cast.new_match(12, false, 7)
+	cast.test_quiet()
+	cast.test_ready(0, 1)
+	cast.test_place(0, 700.0, 3300.0)
+	var walk_plan: Dictionary = cast.aim_plan(0, 1500.0, 2600.0)
+	var stand: Vector2 = walk_plan["stand"]
+	var first: Vector2 = walk_plan["first"]
+	_check("round6", bool(walk_plan["walk"]) and cast.walkable(stand.x, stand.y) and cast.walkable(first.x, first.y)
+			and stand.distance_to(Vector2(1500.0, 2600.0)) <= 840.0,
+		"#11 walk-to-cast stand %s and first corner %s are reachable within range" % [stand, first])
+
+	var courier := SimBridge.new()
+	courier.new_match(0, false, 7)
+	courier.test_quiet()
+	courier.test_place(0, 2400.0, 2400.0)
+	courier.test_gold(10000)
+	var sent: bool = courier.buy(3) and courier.courier_deliver_result() == "queued"
+	courier.fast_forward(30 * 4)
+	var cargo: Dictionary = courier.courier(0)
+	var mid_buy := courier.buy(1)
+	var second := courier.courier_deliver_result()
+	var refetch: Dictionary = courier.courier(0)
+	courier.fast_forward(30 * 90)
+	var delivered: Dictionary = courier.hero_state(0)
+	_check("round6", sent and mid_buy and second == "already_queued" and bool(refetch["refetch"])
+			and int(cargo["cargo"][3]) == 1 and int(delivered["items"][3]) == 1 and int(delivered["items"][1]) == 1,
+		"#16 cargo count %d, second C %s with refetch %s, both items delivered %s" % [
+			int(cargo["cargo"][3]), second, refetch["refetch"], int(refetch["deliveries"]) >= 1])
+
+	var shop := SimBridge.new()
+	shop.new_match(0, false, 7)
+	shop.test_quiet()
+	shop.test_gold(20000)
+	shop.test_item(0, 40, 0)
+	for k in [3, 1, 2, 4, 5, 15]:
+		shop.test_item(0, k, 1)
+	var spill: Dictionary = shop.purchase_plan(0)
+	var bought_spill := shop.buy(0)
+	shop.test_place(0, 2400.0, 2400.0)
+	shop.test_item(0, 1, 0)
+	shop.test_item(0, 3, 1)
+	var pending: Dictionary = shop.purchase_plan(9)
+	_check("round6", bool(spill["ok"]) and String(spill["destination"]) == "stash" and bought_spill
+			and bool(pending["ok"]) and bool(pending["pending"]),
+		"#17 full-bag purchase destination %s; split Greaves pending %s" % [spill["destination"], pending["pending"]])
+
+	var toggle := SimBridge.new()
+	toggle.new_match(0, false, 7)
+	toggle.test_quiet()
+	toggle.test_gold(20000)
+	var bought_toggle: bool = toggle.buy(31) and toggle.buy(7) and toggle.buy(30)
+	var fang_on: bool = toggle.test_use_item(0, act.find(31), 0.0, 0.0)
+	var on_state: Dictionary = toggle.hero_state(0)
+	var on_cues := toggle.take_cues()
+	var blood_cue := false
+	for b in range(0, on_cues.size(), Defs.C_STRIDE):
+		blood_cue = blood_cue or (int(on_cues[b]) == Defs.Cue.BLOOD_MOON and int(on_cues[b + 5]) == 1)
+	toggle.fast_forward(40)
+	var fang_off: bool = toggle.test_use_item(0, act.find(31), 0.0, 0.0)
+	var off_state: Dictionary = toggle.hero_state(0)
+	var shell: bool = toggle.test_use_item(0, act.find(7), 0.0, 0.0)
+	var mirror: bool = toggle.test_use_item(0, act.find(30), 0.0, 0.0)
+	var defensive: Dictionary = toggle.hero_state(0)
+	_check("round6", bought_toggle and fang_on and bool(on_state["bloodmoon"]) and fang_off and not bool(off_state["bloodmoon"])
+			and shell and mirror and float(defensive["status"]["block_t"]) > 5.0 and float(defensive["status"]["mirror"]) > 3.0
+			and blood_cue,
+		"#20 Blood Moon on/off %s/%s; Stoneshell %.1f s, Mirror %.1f s" % [
+			on_state["bloodmoon"], off_state["bloodmoon"], defensive["status"]["block_t"], defensive["status"]["mirror"]])
+
+	var miss := SimBridge.new()
+	miss.new_match(0, false, 7)
+	miss.test_quiet()
+	miss.test_place(0, 2400.0, 2400.0)
+	var mp := _hero_at(miss)
+	miss.test_place(5, mp.x + 300.0, mp.y)
+	miss.test_item(5, 34, 1)
+	miss.test_hp(5, 100000.0)
+	miss.test_status(5, "stun", 100.0)
+	var mu := miss.units()
+	var started := miss.attack_unit(5, int(mu[5 * Defs.U_STRIDE + Defs.U_ID])) == 0
+	var miss_cause := -1
+	for t in 30 * 30:
+		miss.tick()
+		var cues := miss.take_cues()
+		for b in range(0, cues.size(), Defs.C_STRIDE):
+			if int(cues[b]) == Defs.Cue.MISS and int(cues[b + 4]) == 0:
+				miss_cause = int(cues[b + 6])
+				break
+		if miss_cause >= 0:
+			break
+	_check("round6", miss_cause == 1,
+		"#27 in-flight evasion preserved: started %s, order %s, cause %d after %.1f s (1 = Evaded)" % [
+			started, miss.order_kind(), miss_cause, miss.time()])

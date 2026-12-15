@@ -126,7 +126,7 @@ enum Cue { ATTACK_START, ATTACK_RELEASE, ATTACK_HIT, CAST, DEATH, BOUNTY, DENY, 
 	# the Lodestar Scroll (a = hero, x/y = the landing): a teleport begun, landed, broken
 	TELEPORT_START, TELEPORT, TELEPORT_CANCEL,
 	# a ping by the player's team (a = hero, b = kind: 0 fight, 1 push, 2 defend, 3 gather)
-	PING, TARGET_LOST }
+	PING, TARGET_LOST, BLOOD_MOON }
 # --- travelling spells (MISSILE_STRIDE): x, y, to x, to y, team, kind, hero, slot, speed, src
 const M_STRIDE := 10
 # --- lasting areas (ZONE_STRIDE): x, y, to x, to y, radius, team, kind, left, src, follow,
