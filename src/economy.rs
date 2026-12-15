@@ -834,6 +834,46 @@ impl Game {
         }
     }
 
+    /// The goal transaction when the next quick-buy step also pays every remaining
+    /// recipe and forms the goal immediately.
+    pub fn quick_buy_completion(&self, i: usize) -> Option<PurchasePlan> {
+        let goal = self.inner.purse[i].goal?;
+        let next = self.quick_buy_next(i)?;
+        let plan = self.purchase_plan(i, goal).ok()?;
+        if !plan.formed.contains(&goal) {
+            return None;
+        }
+        let mut free = self.owned_pool(i);
+        let mut recipes = self.inner.purse[i].recipes;
+        let mut buy = [0; ITEM_KINDS];
+        let mut pay = [0; ITEM_KINDS];
+        if !plan_item(
+            goal,
+            true,
+            self.shops_in_reach(i),
+            &mut free,
+            &mut recipes,
+            &mut buy,
+            &mut pay,
+        ) {
+            return None;
+        }
+        let completes = if next == goal {
+            buy.iter().all(|&n| n == 0)
+        } else {
+            buy[next] == 1 && buy.iter().sum::<usize>() == 1
+        };
+        completes.then_some(plan)
+    }
+
+    /// Gold the next quick-buy step costs, including a recipe it immediately pays.
+    pub fn quick_buy_price(&self, i: usize) -> Option<usize> {
+        if let Some(plan) = self.quick_buy_completion(i) {
+            return Some(plan.gold);
+        }
+        self.quick_buy_next(i).and_then(|k| self.price_now(i, k))
+    }
+
     /// Quick-buy for hero `i`: buy the goal's next missing part (or its last
     /// recipes). False when there is nothing affordable to buy.
     pub(crate) fn quick_buy_by(&mut self, i: usize) -> bool {
@@ -853,16 +893,18 @@ impl Game {
             let Some(k) = self.quick_buy_next(0) else {
                 break;
             };
+            let completed = self.quick_buy_completion(0).and_then(|_| self.inner.purse[0].goal);
             if !self.buy_by(0, k) {
                 break;
             }
-            if let Some(old) = self.inner.auto_purchases.iter().rposition(|&bought| bought == k) {
+            let event = completed.unwrap_or(k);
+            if let Some(old) = self.inner.auto_purchases.iter().rposition(|&bought| bought == event) {
                 self.inner.auto_purchases.remove(old);
             }
             if self.inner.auto_purchases.len() == 32 {
                 self.inner.auto_purchases.remove(0);
             }
-            self.inner.auto_purchases.push(k);
+            self.inner.auto_purchases.push(event);
         }
     }
 

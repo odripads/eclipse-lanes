@@ -257,8 +257,7 @@ func _load() -> void:
 	var veiled_hero := Models.instantiate(veiled_hero_name)
 	stage.add_child(veiled_hero)
 	Models.dress(veiled_hero, veiled_hero_name, 0)
-	for mesh in veiled_hero.find_children("*", "GeometryInstance3D", true, false):
-		(mesh as GeometryInstance3D).transparency = 0.6
+	warm_translucent_hero(veiled_hero, 0)
 	var kh := kv + 1
 	veiled_hero.global_position = world.at(at.x + ((kh % 8) - 3.5) * 160.0, at.y + ((kh / 8) - 2.0) * 160.0)
 	var hap := veiled_hero.find_child("AnimationPlayer", true, false) as AnimationPlayer
@@ -320,6 +319,21 @@ func _load() -> void:
 	if audio:
 		audio.match_start()
 	loaded.emit()
+
+## Compile the same outline hull and overlay used by a live invisible allied hero.
+static func warm_translucent_hero(model: Node3D, team: int) -> void:
+	var outline := UnitView.outline_material(team)
+	for mi in model.find_children("*", "MeshInstance3D", true, false):
+		var mesh := mi as MeshInstance3D
+		if mesh.mesh and not mesh.mesh.has_meta("outline_ready"):
+			var keep: Array[Material] = []
+			for si in mesh.get_surface_override_material_count():
+				keep.append(mesh.get_surface_override_material(si))
+			mesh.mesh = Models.outline_mesh(mesh.mesh)
+			for si in mini(keep.size(), mesh.get_surface_override_material_count()):
+				mesh.set_surface_override_material(si, keep[si])
+		mesh.material_overlay = outline
+		mesh.transparency = 0.6
 
 ## The ten heroes' faces for the HUD: one small Portrait viewport each, all rendering at
 ## once behind the loading card; _keep_heads() stores the stills and frees them.
@@ -975,7 +989,9 @@ func _tp_refused(info: Dictionary) -> void:
 		audio.ui("error")
 	hud.fail_item(int(shop_items[tp_item][7]) if tp_item >= 0 else -1)
 	if int(info["held"]) <= 0:
-		if int(info["owned"]) > 0:
+		if int(info.get("cargo", 0)) > 0:
+			hud.toast("Your Lodestar Scroll is already on the courier")
+		elif int(info["owned"]) > 0:
 			hud.toast("Your Lodestar Scroll is in the stash    •    C sends the courier")
 		else:
 			hud.toast("No Lodestar Scroll    •    %d g in the Armory (B)" % int(info["price"]))
@@ -1093,7 +1109,7 @@ func learn(slot: int) -> void:
 
 ## Buy shop item `slot`: a completed item buys whatever parts and recipes are missing.
 ## A refusal says why: one owned already, no room, unavailable stock or gold.
-func buy(slot: int) -> void:
+func buy(slot: int, announce := -1) -> void:
 	var reach := int(stats.get("reach", 0))
 	var deal: Dictionary = bridge.purchase_plan(slot)
 	var plan := Hud.buy_plan(shop_items, slot, stats)
@@ -1105,7 +1121,9 @@ func buy(slot: int) -> void:
 		var names := PackedStringArray()
 		for k in deal["formed"]:
 			names.append(String(shop_items[k][0]))
-		if names.is_empty():
+		if announce >= 0:
+			names = PackedStringArray([String(shop_items[announce][0])])
+		elif names.is_empty():
 			names.append(String(shop_items[slot][0]))
 		var what := ", ".join(names)
 		if bool(deal["pending"]):
@@ -1228,7 +1246,7 @@ func quick_buy() -> void:
 		else:
 			hud.toast("No quick-buy goal    •    Pick an upgrade in the shop, then Quick-buy")
 		return
-	buy(next)
+	buy(next, int(stats.get("quick_forms", -1)))
 	stats = bridge.hero_state(0)
 	var goal := int(stats.get("goal", -1))
 	if goal >= 0 and int(stats.get("quick_next", -1)) == goal and int(stats.get("reach", 0)) & 1:
@@ -1495,7 +1513,7 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 				if a == 0:
 					hud.toast("Teleport broken    •    The scroll is kept")
 			Defs.Cue.PING:
-				hud.team_ping(pos, x, a, _hero_name(a))
+				hud.team_ping(pos, x, a, _hero_name(a), bridge.ping_target(pos.x, pos.y, x, a))
 	if audio:
 		var ta := Perf.start()
 		audio.react(c, cur)

@@ -140,6 +140,7 @@ func _run() -> void:
 	_tiers()
 	_icons()
 	_round6()
+	_round7()
 	await _audio_assets()
 	await _audio_rules()
 	await _audio_jungle()
@@ -394,8 +395,8 @@ func _shop() -> void:
 	relay.call()
 	_click(hud, (hud.rects["shop_goal"] as Rect2).get_center())
 	var hs: Dictionary = st.call()
-	_check("shop", int(hs["goal"]) == up and int(hs["quick_next"]) == 1 and int(hs["quick_price"]) == int(b.shop_items[1][2]),
-		"the Quick-buy button sets %s as the goal: next %d, %d g" % [b.shop_items[up][0], int(hs["quick_next"]), int(hs["quick_price"])])
+	_check("shop", int(hs["goal"]) == up and int(hs["quick_next"]) == 1 and int(hs["quick_price"]) == b.bridge.price(up) and int(hs["quick_forms"]) == up,
+		"the Quick-buy button sets %s as the goal: next %d, combined part + recipe %d g, forms %s" % [b.shop_items[up][0], int(hs["quick_next"]), int(hs["quick_price"]), b.shop_items[int(hs["quick_forms"])][0]])
 	var waited := 0
 	while gold.call() < b.bridge.price(up) and waited < 40:
 		b.bridge.fast_forward(30 * 30)
@@ -406,9 +407,9 @@ func _shop() -> void:
 	b.bridge.test_place(0, home.x, home.y)
 	relay.call()
 	_click(hud, (hud.rects["quick_buy"] as Rect2).get_center(), MOUSE_BUTTON_RIGHT)
-	_check("shop", count.call(up) == 1 and count.call(3) == 0 and count.call(1) == 0 and g3 - gold.call() == price,
-		"a right-click on the quick-buy slot buys the Bastion Plate, pays the recipe and forms the Greaves: held %d, boots %d, plate %d, gold %d -> %d (price %d)" % [
-			count.call(up), count.call(3), count.call(1), g3, gold.call(), price])
+	_check("shop", count.call(up) == 1 and count.call(3) == 0 and count.call(1) == 0 and g3 - gold.call() == price and hud._toast.begins_with("Galeborne Greaves"),
+		"a right-click on the quick-buy slot buys the Bastion Plate, pays the recipe and forms the Greaves: held %d, boots %d, plate %d, gold %d -> %d (price %d), toast \"%s\"" % [
+			count.call(up), count.call(3), count.call(1), g3, gold.call(), price, hud._toast])
 	b.sell(up)
 	assert(b.bridge.set_goal(up))
 	relay.call()
@@ -835,7 +836,17 @@ func _controls() -> void:
 	hud._toast = ""
 	hud._toast_t = 0.0
 	b.bridge.take_cues()
-	b.minimap_click(aim_at, MOUSE_BUTTON_LEFT)
+	hud._vp = Vector2(1920, 1080)
+	hud.rects["minimap"] = Hud.map_rect(hud._vp)
+	var mm_rect: Rect2 = hud.rects["minimap"]
+	var alt_click := InputEventMouseButton.new()
+	alt_click.button_index = MOUSE_BUTTON_LEFT
+	alt_click.pressed = true
+	alt_click.alt_pressed = true
+	alt_click.position = mm_rect.position + aim_at / Defs.SIZE * mm_rect.size
+	alt_click.global_position = alt_click.position
+	hud._input(alt_click)
+	var alt_confirmed := not b.aim_tp
 	b._handle_cues(b.bridge.take_cues())
 	b.teleports = b.bridge.teleports()
 	var no_tp_toast := hud._toast_t <= 0.0
@@ -856,7 +867,7 @@ func _controls() -> void:
 			ch_clear, no_tp_toast, mm_aim_ok, mm_chan_ok])
 	var info := b.bridge.tp_info()
 	var marks := b.bridge.teleports()
-	var reading := bool(info["reading"]) and not b.aim_tp and marks.size() == 5 and int(marks[0]) == 0 \
+	var reading := alt_confirmed and bool(info["reading"]) and not b.aim_tp and marks.size() == 5 and int(marks[0]) == 0 \
 		and int(marks[1]) == 0 and Vector2(marks[2], marks[3]).distance_to(dest) < 1.0
 	# P0 #09: middle-click and auxiliary buttons over the minimap must never issue a move or break TP
 	var mm_vp := Vector2(1920, 1080)
@@ -908,6 +919,16 @@ func _controls() -> void:
 		"T: aims a teleport %s landing (%.0f, %.0f), %.0f from the mid tower (unit %d, plan %d); right click cancels %s; a minimap click reads it %s (marker %s); S breaks it and keeps the scroll %s; read to the end it lands %.0f from the plan, %.0f from the tower, scroll spent, cooldown %.0f s %s; T then refuses %s" % [
 			aiming, dest.x, dest.y, dest.distance_to(tp_at), tw, int(plan["structure"]), cancelled, reading, marks, broke,
 			landed.distance_to(dest), landed.distance_to(tp_at), float(info["cd"]), land_ok, refused])
+	# With the only scroll already outbound, T names the courier instead of the stash.
+	assert(b.bridge.buy(b.tp_item))
+	assert(b.bridge.courier_deliver_result() in ["queued", "already_queued"])
+	b.bridge.fast_forward(4)
+	info = b.bridge.tp_info()
+	hud._toast = ""
+	b._tp_refused(info)
+	var outbound_ok := int(info["held"]) == 0 and int(info["cargo"]) == 1 and hud._toast.contains("already on the courier")
+	_check("controls", outbound_ok,
+		"T with the only Lodestar Scroll outbound: held %d, cargo %d, message \"%s\"" % [int(info["held"]), int(info["cargo"]), hud._toast])
 	# Tab + click in the open shop: the quick-buy goal, no scoreboard, nothing bought
 	var vp := Vector2(1920, 1080)
 	# auto-buy would spend on the new goal at once; this check is about what Tab + click does
@@ -1016,7 +1037,7 @@ func _pings() -> void:
 	b.pings = ps
 	var mm_rings0 := hud.minimap_ping_rings()
 	var rings := mm_rings0.size() == 1 and (mm_rings0[0][2] as Color).is_equal_approx(Defs.PING_C[1])
-	var call_labeled := hud._alert.begins_with("Push") and hud._alert_t > 0.0
+	var call_labeled := hud._alert == "Push mid tower" and hud._alert_t > 0.0
 	# P2 #24: minimap ping ring pauses when battle.paused and keeps independent red tower alarms
 	b.paused = true
 	hud.alert("Your tower is under attack", Vector2(1200, 3600))
@@ -4312,3 +4333,42 @@ func _round6() -> void:
 	_check("round6", miss_cause == 1,
 		"#27 in-flight evasion preserved: started %s, order %s, cause %d after %.1f s (1 = Evaded)" % [
 			started, miss.order_kind(), miss_cause, miss.time()])
+
+func _round7() -> void:
+	var g := SimBridge.new()
+	g.new_match(2, false, 7)
+	g.test_quiet()
+	g.test_ready(0, 1)
+	var from := Vector2(700, 3300)
+	g.test_place(0, from.x, from.y)
+	var stand_ok := 0
+	for k in 96:
+		var aim := from + Vector2.RIGHT.rotated(TAU * k / 96.0) * 805.0
+		if g.walkable(aim.x, aim.y):
+			continue
+		var plan := g.aim_plan(0, aim.x, aim.y)
+		if not bool(plan.get("walk", false)):
+			continue
+		var stand: Vector2 = plan["stand"]
+		if stand.distance_to(from) > 0.0 and stand.distance_to(aim) <= 800.0:
+			stand_ok += 1
+	_check("round7", stand_ok > 0,
+		"#11 tree-edge aims plan against the original 800-range cast disc: %d forward stand points" % stand_ok)
+
+	var no_space := Hud.watchlight_refusal("no_space", 2, 2)
+	var limited := Hud.watchlight_refusal("owned", 2, 2)
+	_check("round7", no_space.contains("No room") and not no_space.contains("most you may") and limited.contains("most you may"),
+		"#17 Watchlight refusal stays distinct: no-space \"%s\"; carry-limit \"%s\"" % [no_space, limited])
+
+	var model := Models.instantiate(Models.name_for(Defs.K_HERO, 0, 0))
+	root.add_child(model)
+	Models.dress(model, Models.name_for(Defs.K_HERO, 0, 0), 0)
+	Battle.warm_translucent_hero(model, 0)
+	var meshes := model.find_children("*", "MeshInstance3D", true, false)
+	var outlined := not meshes.is_empty()
+	for mi in meshes:
+		var mesh := mi as MeshInstance3D
+		outlined = outlined and mesh.mesh.has_meta("outline_ready") and mesh.material_overlay != null and mesh.transparency >= 0.59
+	_check("round7", outlined,
+		"#28 translucent hero warm-up uses runtime outline hulls and material overlays on %d meshes" % meshes.size())
+	model.queue_free()

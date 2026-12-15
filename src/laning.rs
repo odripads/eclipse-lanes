@@ -786,7 +786,9 @@ impl Game {
             return;
         }
         let release_call = match self.inner.ex[i].task {
-            Some((Task::Rally(at, foe), _)) if self.answering(i) => {
+            Some((Task::Rally(at, foe), _))
+                if self.answering(i) && self.inner.ex[i].called_kind == Some(PingKind::Fight) =>
+            {
                 let anchor = match foe {
                     Some(t) if self.alive(t) && !self.hidden(t, team) => self.units[t].pos,
                     _ => at,
@@ -799,6 +801,7 @@ impl Game {
         if release_call {
             self.inner.ex[i].task = None;
             self.inner.ex[i].called = None;
+            self.inner.ex[i].called_kind = None;
         }
         self.ai_items(i);
         self.ai_support(i);
@@ -810,9 +813,16 @@ impl Game {
         {
             self.use_pearl_by(i);
         }
+        // A decisive push already accepted the 30% health threshold; the ordinary
+        // 35% laning retreat must not immediately undo that commitment.
+        let (ours_up, theirs_up) = self.push_numbers(team);
+        let committed_push = hpf >= 0.30
+            && matches!(self.inner.ex[i].task, Some((Task::Push(_), _)))
+            && (self.clean_wipe(team) || theirs_up <= 1 && ours_up > theirs_up);
         // retreat when low, or earlier when nearby enemy heroes could burst us
-        if hpf < if early { 0.35 } else { 0.28 }
-            || (hpf < 0.5 && self.units[i].hp < 0.8 * self.burst_near(i, 800.))
+        if !committed_push
+            && (hpf < if early { 0.35 } else { 0.28 }
+                || (hpf < 0.5 && self.units[i].hp < 0.8 * self.burst_near(i, 800.)))
         {
             self.inner.ex[i].retreat = true;
         }
@@ -1525,6 +1535,8 @@ impl Game {
             if !self.free_bot(j)
                 || self.units[j].hp < 0.45 * self.units[j].max_hp
                 || self.units[j].pos.distance(pos) > 1800.
+                || (self.units[j].pos.distance(at) >= PING_FIGHT_REACH
+                    && !self.tp_viable(j, at, Some(Task::Rally(at, Some(t)))))
                 || !matches!(
                     e.task,
                     None | Some((
@@ -4502,6 +4514,51 @@ mod laning_tests {
         g.plan_push(0);
         assert_eq!(g.inner.ex[1].task.map(|t| t.0), Some(Task::Push(target)));
         assert_eq!(g.inner.ex[2].task.map(|t| t.0), Some(Task::Push(target)));
+    }
+
+    #[test]
+    fn a_thirty_one_percent_survivor_keeps_its_decisive_early_push() {
+        let mut g = planner_lab(PUSH_FROM - 30.);
+        let at = lane_pt(0, 1, 2);
+        for j in 0..10 {
+            g.units[j].hp = 0.;
+            g.units[j].respawn = 60.;
+        }
+        g.units[1].hp = 0.31 * g.units[1].max_hp;
+        g.units[1].pos = at;
+        g.inner.ex[1].retreat = true;
+        g.inner.ex[1].task = Some((Task::Jungle(0), g.time + 30.));
+        g.plan_push(0);
+        let target = match g.inner.ex[1].task {
+            Some((Task::Push(s), _)) => s,
+            t => panic!("31% survivor did not push: {t:?}"),
+        };
+        g.ai(1);
+        assert_eq!(g.inner.ex[1].task.map(|t| t.0), Some(Task::Push(target)));
+        assert!(!g.inner.ex[1].retreat);
+    }
+
+    #[test]
+    fn distant_human_attacks_do_not_recruit_bots_without_a_viable_scroll() {
+        let mut g = planner_lab(30.);
+        g.inner.autopilot = false;
+        let at = vec2(100., 1500.);
+        g.units[0].pos = at;
+        g.units[1].pos = at + vec2(300., 0.);
+        g.units[6].pos = at + vec2(4500., 0.);
+        g.inner.ex[6].invis = 0.;
+        g.inner.ex[6].revealed[0] = f32::INFINITY;
+        g.inner.ex[0].order = Order::Attack(6, g.units[6].id);
+        g.update_sight();
+        assert!(!g.hidden(6, 0));
+        assert!(g.units[1].pos.distance(g.units[6].pos) >= PING_FIGHT_REACH);
+        g.plan_human_fight(0);
+        assert!(!matches!(g.inner.ex[1].task, Some((Task::Rally(_, Some(6)), _))));
+
+        g.time = 120.;
+        g.units[1].items[LODESTAR] = 0;
+        g.plan_human_fight(0);
+        assert!(!matches!(g.inner.ex[1].task, Some((Task::Rally(_, Some(6)), _))));
     }
 
     #[test]

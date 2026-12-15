@@ -1336,6 +1336,8 @@ pub struct Ex {
     /// Bots: the task a ping's call gave this bot (`Game::answer_ping`); while it
     /// is still the bot's task the planner leaves the bot alone (`answering`).
     pub called: Option<(Task, f32)>,
+    /// The ping kind behind `called`; distant-flight rechecks apply only to fights.
+    pub called_kind: Option<PingKind>,
     /// Bots: sim time of the last ping this bot weighed (it answers each once).
     pub answered: Option<f32>,
 }
@@ -3723,17 +3725,14 @@ impl Game {
                 first: from,
             });
         }
-        let goal = self.ground(from, aim);
-        let grid = nav::grid();
-        let corners = grid.path_within(from, goal, allowance);
-        let stand = if let Some(&stand) = corners.last() {
-            stand
-        } else if grid.line_clear(from, goal) {
-            let near = goal + (from - goal).normalize_or_zero() * allowance;
-            self.ground(from, near)
+        let goal = if target.is_some() {
+            self.ground(from, aim)
         } else {
-            from
+            aim
         };
+        let grid = nav::grid();
+        let stand = grid.nearest_open_within(goal, from, allowance);
+        let corners = grid.path(from, stand);
         Some(CastWalk {
             stand,
             first: corners.first().copied().unwrap_or(stand),
@@ -8664,6 +8663,35 @@ mod tests {
         g.units[5].pos = grid.nearest_open(b + vec2(150., 0.));
         let moved = g.cast_walk(0, 0, b, Some(5)).unwrap();
         assert_ne!(moving.stand, moved.stand);
+    }
+
+    #[test]
+    fn cast_walk_measures_the_stand_point_from_the_original_aim_disc() {
+        let grid = nav::grid();
+        let from = grid.nearest_open(vec2(700., 3300.));
+        let mut g = quiet(2);
+        g.units[0].pos = from;
+        let allowance = 800. - 8.;
+        let mut checked = 0;
+        for k in 0..96 {
+            let aim = from + Vec2::from_angle(k as f32 * std::f32::consts::TAU / 96.) * 805.;
+            if grid.walkable(aim) {
+                continue;
+            }
+            let edge = g.ground(from, aim);
+            if edge.distance(from) < 700. || edge.distance(from) >= allowance {
+                continue;
+            }
+            let route = g.cast_walk(0, 0, aim, None).unwrap();
+            assert!(route.stand.distance(aim) <= allowance + nav::CELL);
+            assert!(
+                route.stand.distance(from) > 0.,
+                "stand point went behind the caster: from={from} aim={aim} edge={edge} route={route:?}"
+            );
+            assert!(grid.walkable(route.stand));
+            checked += 1;
+        }
+        assert!(checked > 0, "no near-edge tree aim found");
     }
 
     #[test]
@@ -13757,6 +13785,25 @@ mod tests {
         g.step(1. / 30.);
         assert_eq!(g.purse(0).stash[GALEBORNE_GREAVES], 0);
         assert_eq!(g.purse(0).goal, Some(GALEBORNE_GREAVES));
+    }
+
+    #[test]
+    fn quick_buy_combines_the_last_part_and_recipe_in_its_plan() {
+        let mut g = quiet(0);
+        g.units[0].pos = fountain(0);
+        g.units[0].items[SWIFT_BOOTS] = 1;
+        g.units[0].gold = 1050;
+        g.set_auto_buy(false);
+        assert!(g.set_goal(Some(GALEBORNE_GREAVES)));
+        assert_eq!(g.quick_buy_next(0), Some(BASTION_PLATE));
+        let plan = g.quick_buy_completion(0).unwrap();
+        assert_eq!(plan.gold, 1050);
+        assert!(plan.formed.contains(&GALEBORNE_GREAVES));
+        assert_eq!(g.quick_buy_price(0), Some(1050));
+        assert!(g.quick_buy());
+        assert_eq!(g.units[0].gold, 0);
+        assert_eq!(g.units[0].items[GALEBORNE_GREAVES], 1);
+        assert_eq!(g.purse(0).goal, None);
     }
 
     #[test]

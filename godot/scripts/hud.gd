@@ -188,7 +188,7 @@ func alert(s: String, at: Vector2) -> void:
 ## goes to do): rings on the minimap read from battle.pings (sim age/lifetime), the ping
 ## chime plays, bots name who calls for what, and the player gets a brief confirmation of
 ## the resolved intent and target.
-func team_ping(at: Vector2, kind: int, src: int, who: String) -> void:
+func team_ping(at: Vector2, kind: int, src: int, who: String, target := PackedInt32Array()) -> void:
 	var k := clampi(kind, 0, 3)
 	if battle and battle.audio:
 		battle.audio.ping()
@@ -197,12 +197,12 @@ func team_ping(at: Vector2, kind: int, src: int, who: String) -> void:
 		_alert_t = 3.0
 		_alert_c = Defs.PING_C[k]
 	else:
-		_alert = _ping_call_text(at, k)
+		_alert = _ping_call_text(at, k, target)
 		_alert_t = 2.0
 		_alert_c = Defs.PING_C[k]
 
 ## Concise confirmation of a player ping's resolved call and visible target (zero fog leak).
-func _ping_call_text(at: Vector2, k: int) -> String:
+func _ping_call_text(at: Vector2, k: int, target := PackedInt32Array()) -> String:
 	var verb: String = Defs.PING_LABEL[clampi(k, 0, 3)]
 	if battle == null or battle.cur.is_empty():
 		return verb
@@ -211,6 +211,25 @@ func _ping_call_text(at: Vector2, k: int) -> String:
 	var n := cur.size() / st
 	var me_team := int(cur[Defs.U_TEAM])
 	var lanes := ["top", "mid", "bot"]
+	if target.size() == 2:
+		var on := target[0]
+		if on < 0 or on >= n:
+			return "%s here" % verb
+		var ob := on * st
+		if int(cur[ob + Defs.U_ID]) != target[1] or cur[ob + Defs.U_HP] <= 0.0:
+			return "%s here" % verb
+		var resolved_kind := int(cur[ob + Defs.U_KIND])
+		if k == 0:
+			if resolved_kind == Defs.K_BOSS:
+				return "%s Tharvok" % verb
+			if on < 10:
+				return "%s %s" % [verb, Defs.HEROES[posmod(int(cur[ob + Defs.U_HERO]), Defs.HEROES.size())]]
+		elif k == 1 or k == 2:
+			if resolved_kind == Defs.K_CORE:
+				return "%s %s Core" % [verb, Defs.TEAM_NAME[int(cur[ob + Defs.U_TEAM])]]
+			if resolved_kind == Defs.K_TOWER:
+				return "%s %s tower" % [verb, lanes[clampi(int(cur[ob + Defs.U_LANE]), 0, 2)]]
+		return "%s here" % verb
 	if k == 0:
 		var best_d := 320.0
 		var name := ""
@@ -462,10 +481,9 @@ func _input(e: InputEvent) -> void:
 		return
 	if hit == "minimap":
 		var p := _map_point(m)
-		if left and mb.alt_pressed:
-			# Match field priority: Alt + left-click pings only when no spell/ward/TP is armed
-			if not (battle.aim_tp or battle.aim_ward or battle.aim_slot >= 0):
-				battle.ping(p)
+		if left and mb.alt_pressed and not (battle.aim_tp or battle.aim_ward or battle.aim_slot >= 0):
+			# Idle Alt + left-click pings; armed clicks follow the same route as unmodified ones.
+			battle.ping(p)
 			return
 		if right:
 			battle.minimap_click(p, MOUSE_BUTTON_RIGHT)
@@ -3129,6 +3147,13 @@ func _kind_line(k: int) -> String:
 ## once per text, size and width.
 static var _clips := {}
 
+static func watchlight_refusal(reason: String, stock: int, carry: int) -> String:
+	if reason == "no_space":
+		return "No room in the inventory or the stash"
+	if stock <= 0:
+		return "None left in the team's stock"
+	return "You own %d, the most you may    •    Its slot key plants one" % carry
+
 static func clipped(s: String, size: int, width: float, bold := false) -> String:
 	if width <= 8.0:
 		return ""
@@ -3250,8 +3275,7 @@ func _details(st: Dictionary, lay: Dictionary, have: PackedInt32Array, m: Vector
 			line += "    •    next in %d s" % ceili(restock)
 		Ui.text(root, line, Vector2(x, d.end.y - 84), 14, Defs.SOFT if stock > 0 else MISSING_C)
 		if price < 0:
-			status = "None left in the team's stock" if stock <= 0 \
-				else "You own %d, the most you may    •    Its slot key plants one" % int(info2["carry"])
+			status = watchlight_refusal(reason, stock, int(info2["carry"]))
 	if have[k] > 0:
 		status = "Owned × %d    •    %s" % [have[k], status]
 	Ui.text(root, status, Vector2(x, d.end.y - 64), 14, sc)

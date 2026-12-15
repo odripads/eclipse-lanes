@@ -961,6 +961,22 @@ impl SimBridge {
         self.harvest(Some(first));
         kind
     }
+    /// The sim-resolved unit for the newest matching team ping: unit index and id,
+    /// or an empty array for a gathering with no unit target.
+    #[func]
+    fn ping_target(&self, x: f32, y: f32, kind: i64, src: i64) -> PackedInt32Array {
+        let g = self.game();
+        let target = g.pings(0).filter(|q| {
+            q.src == src.max(0) as usize
+                && q.kind.index() == kind.clamp(0, 3) as usize
+                && q.pos.distance(Self::pt(x, y)) < 1.
+        }).last();
+        target
+            .and_then(|q| q.on)
+            .map(|(unit, id)| PackedInt32Array::from([unit as i32, id as i32].as_slice()))
+            .unwrap_or_default()
+    }
+
     /// The pings the player's team sees now (its own and its bots'), 5 floats each:
     /// x, y, kind (as `ping`), age in seconds, the pinging hero's unit index.
     #[func]
@@ -990,7 +1006,7 @@ impl SimBridge {
     }
     /// The Lodestar Scroll as the HUD shows it: `shop()` index (`item`), price,
     /// channel seconds, cooldown (`cooldown`, and `cd` left now), the scrolls in
-    /// the player's bag (`held`) and owned anywhere (`owned`), whether one may be
+    /// the player's bag (`held`), owned anywhere (`owned`) and on the courier (`cargo`), whether one may be
     /// read now (`ready`), and whether the player is reading one (`reading`, with
     /// `left` seconds of channel).
     #[func]
@@ -1007,6 +1023,7 @@ impl SimBridge {
         d.set("cd", g.item_cooldown(0, slot));
         d.set("held", g.units[0].items[k] as i64);
         d.set("owned", g.owned(0, k) as i64);
+        d.set("cargo", g.courier(0).carry[k] as i64);
         d.set("ready", g.tp_ready(0));
         d.set("reading", e.tp.is_some());
         d.set("left", if e.tp.is_some() { e.channel } else { 0. });
