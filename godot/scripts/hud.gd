@@ -308,10 +308,13 @@ func _input(e: InputEvent) -> void:
 		if hit.begins_with("btn") and battle.audio:
 			battle.audio.ui("ui_click")
 		return
+	if mb.button_index != MOUSE_BUTTON_LEFT and mb.button_index != MOUSE_BUTTON_RIGHT:
+		return
 	if hit == "":
 		return
 	get_viewport().set_input_as_handled()
 	var left := mb.button_index == MOUSE_BUTTON_LEFT
+	var right := mb.button_index == MOUSE_BUTTON_RIGHT
 	if hit.begins_with("shop_row") or hit.begins_with("shop_rec") or hit.begins_with("shop_part") \
 			or hit.begins_with("shop_into") or hit.begins_with("shop_next"):
 		# buying is deliberate: right-click or double-click an item; a single left
@@ -377,11 +380,12 @@ func _input(e: InputEvent) -> void:
 			return
 		if battle.aim_tp:
 			# an aimed Lodestar Scroll: a left click picks the tower there, a right cancels
-			battle.minimap_click(p, mb.button_index)
+			if left or right:
+				battle.minimap_click(p, mb.button_index)
 		elif left and not battle.attack_armed:
 			_drag_map = true
 			battle.minimap_click(p, MOUSE_BUTTON_LEFT)
-		else:
+		elif right or (left and battle.attack_armed):
 			battle.minimap_click(p, MOUSE_BUTTON_RIGHT)
 		return
 	if hit.begins_with("inv"):

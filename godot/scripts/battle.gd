@@ -1204,7 +1204,10 @@ func courier(deliver: bool) -> void:
 
 ## A click on the minimap at sim point `p`: right gives a move (or attack-move) order,
 ## left moves the camera, or picks the teleport's tower while a Lodestar Scroll is aimed.
+## Middle and auxiliary mouse buttons are ignored so camera middle-drag never sends an order.
 func minimap_click(p: Vector2, button: int) -> void:
+	if button != MOUSE_BUTTON_LEFT and button != MOUSE_BUTTON_RIGHT:
+		return
 	if aim_tp and button == MOUSE_BUTTON_LEFT:
 		teleport(p)
 		return

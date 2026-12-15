@@ -832,9 +832,41 @@ func _controls() -> void:
 	var marks := b.bridge.teleports()
 	var reading := bool(info["reading"]) and not b.aim_tp and marks.size() == 5 and int(marks[0]) == 0 \
 		and int(marks[1]) == 0 and Vector2(marks[2], marks[3]).distance_to(dest) < 1.0
+	# P0 #09: middle-click and auxiliary buttons over the minimap must never issue a move or break TP
+	var mm_vp := Vector2(1920, 1080)
+	hud._vp = mm_vp
+	hud.rects = {"minimap": Hud.map_rect(mm_vp)}
+	var mm_mid := (hud.rects["minimap"] as Rect2).get_center()
+	var mm_focus0 := rig.focus
+	for btn: int in [MOUSE_BUTTON_MIDDLE, MOUSE_BUTTON_XBUTTON1]:
+		_click(hud, mm_mid, btn)
+	for t in 3:
+		b.bridge.tick()
+	var tp_kept := bool(b.bridge.tp_info()["reading"]) and b.bridge.teleports().size() == 5 \
+		and rig.focus.distance_to(mm_focus0) < 0.5 and not hud._drag_map
 	_key(b, KEY_S)
 	info = b.bridge.tp_info()
 	var broke := not bool(info["reading"]) and int(info["held"]) == 1 and float(info["cd"]) <= 0.0 and b.bridge.teleports().is_empty()
+	# middle/aux click over minimap while idle and while attack-armed: no move order, arming stays
+	b.cur = b.bridge.units()
+	var pos_idle0 := Vector2(b.cur[Defs.U_X], b.cur[Defs.U_Y])
+	for btn: int in [MOUSE_BUTTON_MIDDLE, MOUSE_BUTTON_XBUTTON1]:
+		_click(hud, mm_mid, btn)
+	for t in 10:
+		b.bridge.tick()
+	b.cur = b.bridge.units()
+	var idle_still := Vector2(b.cur[Defs.U_X], b.cur[Defs.U_Y]).distance_to(pos_idle0) < 1.0 and rig.focus.distance_to(mm_focus0) < 0.5
+	b.attack_armed = true
+	for btn: int in [MOUSE_BUTTON_MIDDLE, MOUSE_BUTTON_XBUTTON1]:
+		_click(hud, mm_mid, btn)
+	for t in 10:
+		b.bridge.tick()
+	b.cur = b.bridge.units()
+	var armed_still := b.attack_armed and Vector2(b.cur[Defs.U_X], b.cur[Defs.U_Y]).distance_to(pos_idle0) < 1.0
+	b.attack_armed = false
+	_check("controls", tp_kept and idle_still and armed_still,
+		"minimap middle/aux clicks ignored: TP channel kept %s, idle stayed put %s, attack-armed kept and stayed put %s" % [
+			tp_kept, idle_still, armed_still])
 	_key(b, KEY_T)
 	b.minimap_click(aim_at, MOUSE_BUTTON_LEFT)
 	for t in ceili(b.tp_channel * 30.0) + 3:
