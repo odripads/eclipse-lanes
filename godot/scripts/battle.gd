@@ -972,6 +972,7 @@ func _tp_refused(info: Dictionary) -> void:
 func ping(p: Vector2) -> void:
 	if bridge.ping(p.x, p.y) >= 0:
 		_sim_dirty = true
+		pings = bridge.pings()
 		return
 	if audio:
 		audio.ui("error")

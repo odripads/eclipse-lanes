@@ -1012,8 +1012,19 @@ func _pings() -> void:
 		if int(cues[k]) == Defs.Cue.PING and int(cues[k + 4]) == 0 and int(cues[k + 5]) == 1:
 			cue_ok = true
 	b._handle_cues(cues)
-	var rings := hud._pings.size() == 1 and (hud._pings[0][2] as Color).is_equal_approx(Defs.PING_C[1])
 	b.pings = ps
+	var mm_rings0 := hud.minimap_ping_rings()
+	var rings := mm_rings0.size() == 1 and (mm_rings0[0][2] as Color).is_equal_approx(Defs.PING_C[1])
+	var call_labeled := hud._alert.begins_with("Push") and hud._alert_t > 0.0
+	# P2 #24: minimap ping ring pauses when battle.paused and keeps independent red tower alarms
+	b.paused = true
+	hud.alert("Your tower is under attack", Vector2(1200, 3600))
+	hud._process(5.0)
+	var paused_rings := hud.minimap_ping_rings()
+	var paused_ok := paused_rings.size() == 2
+	b.paused = false
+	hud._process(3.5) # expires the 3 s red alarm, keeps the sim-backed 4 s team ping
+	var alarm_split_ok := hud._pings.is_empty() and hud.minimap_ping_rings().size() == 1
 	b._update_ping_marks()
 	var mark := b._ping_marks[0]
 	var mark_ok := mark.visible and Vector2(mark.global_position.x, mark.global_position.z).distance_to(under * Defs.S) < 0.1 \
@@ -1022,15 +1033,17 @@ func _pings() -> void:
 	# ten seconds on, the bots on the call are nearer the tower
 	for t in 300:
 		b.bridge.tick()
+	b.pings = b.bridge.pings()
+	var expired_ok := hud.minimap_ping_rings().is_empty()
 	b.cur = b.bridge.units()
 	var closer := 0
 	for j in answering:
 		var d := Vector2(b.cur[j * Defs.U_STRIDE + Defs.U_X], b.cur[j * Defs.U_STRIDE + Defs.U_Y]).distance_to(tp)
 		if d < near_bots[j - 1] - 300.0 or d < 900.0:
 			closer += 1
-	_check("pings", tw >= 0 and placed and cue_ok and rings and mark_ok and answering.size() >= 2 and closer >= 2,
-		"Alt + click on Dusk's mid tower (unit %d, %.0f off) pings it as a push %s (%s); its cue reaches the HUD %s, minimap rings in the push colour %s, the marker stands there %s; %d of Dawn's bots take the call (%s), %d of them nearer the tower 10 s on" % [
-			tw, under.distance_to(tp), placed, ps, cue_ok, rings, mark_ok, answering.size(), answering, closer])
+	_check("pings", tw >= 0 and placed and cue_ok and rings and call_labeled and paused_ok and alarm_split_ok and expired_ok and mark_ok and answering.size() >= 2 and closer >= 2,
+		"Alt + click on Dusk's mid tower (unit %d, %.0f off) pings it as a push %s (%s); cue %s, minimap rings %s, player label \"%s\" %s, pause-safe %s, red alarm independent %s, sim expiry %s, marker %s; %d bots take call (%s), %d closer" % [
+			tw, under.distance_to(tp), placed, ps, cue_ok, rings, hud._alert, call_labeled, paused_ok, alarm_split_ok, expired_ok, mark_ok, answering.size(), answering, closer])
 	# the rate limit: three pings in any five seconds
 	b.bridge.take_cues()
 	var spot := Vector2(2400, 2400)
@@ -1066,10 +1079,12 @@ func _pings() -> void:
 	var mm_ok := last >= 0 and Vector2(ps[last], ps[last + 1]).distance_to(want) < 1.0 and int(ps[last + 2]) == 3 \
 		and rig.focus.distance_to(focus0) < 0.5 and not hud._drag_map
 	b._handle_cues(b.bridge.take_cues())
-	var mm_rings := hud._pings.size() == 1 and (hud._pings[0][2] as Color).is_equal_approx(Defs.PING_C[3])
+	b.pings = ps
+	var mm_all := hud.minimap_ping_rings()
+	var mm_rings := mm_all.size() == 1 and (mm_all[0][2] as Color).is_equal_approx(Defs.PING_C[3]) and hud._alert.begins_with("Gather")
 	_check("pings", n_ok == 3 and refused and mm_ok and mm_rings,
-		"three pings in a moment pass (%d), a fourth is refused with a toast %s; Alt + click on the minimap pings that spot as a gathering, the camera stays %s, rings in the gather colour %s" % [
-			n_ok, refused, mm_ok, mm_rings])
+		"three pings in a moment pass (%d), a fourth is refused with a toast %s; Alt + click on the minimap pings that spot as a gathering, the camera stays %s, rings in the gather colour with label \"%s\" %s" % [
+			n_ok, refused, mm_ok, hud._alert, mm_rings])
 	b.queue_free()
 	view.queue_free()
 	world.queue_free()
@@ -2253,6 +2268,27 @@ func _tooltips() -> void:
 	_check("tooltips", real_fonts and shop.size() == 50 and checked == 8 * SimBridge.playable_heroes() and bad.is_empty(),
 		"%d items (sale on/off), %d spells (all ranks) at 0%% and 40%% CDR, game fonts %s, %d layout errors %s" % [
 			shop.size(), checked / 2, real_fonts, bad.size(), "; ".join(bad.slice(0, 5))])
+	# P2 #25 & #26: unsellable Lodestar Scroll tooltip omits sale price and notes T/slot key;
+	# scoreboard item hover tooltip names item & tier cleanly within viewport bounds.
+	var g_tp := SimBridge.new()
+	g_tp.new_match(0, false, 7)
+	var tp_k := int(g_tp.tp_info()["item"])
+	var scroll_tip := Hud.item_tooltip(shop[tp_k], tp_k, true, vp, 0, tp_k)
+	var scroll_texts := PackedStringArray()
+	for run in scroll_tip.runs:
+		scroll_texts.append(String(run.text))
+	var joined := " | ".join(scroll_texts)
+	var scroll_ok := not joined.contains("Right-click to sell") and joined.contains("Cannot be sold") and joined.contains("Press T (or 1)")
+	var sb_bad := PackedStringArray()
+	var sb_at := Rect2(1300, 320, 22, 22)
+	for k in shop.size():
+		var st := Hud.scoreboard_item_tooltip(shop[k], k, sb_at, vp)
+		if st.runs.size() < 2 or String(st.runs[0].text) != String(shop[k][0]) or not String(st.runs[1].text).begins_with(Icons.TIER_NAMES[Icons.item_tier(k)]):
+			sb_bad.append("scoreboard tip %d" % k)
+		_tooltip_bounds(st, vp, "sb %s" % shop[k][0], sb_bad)
+	_check("tooltips", scroll_ok and sb_bad.is_empty(),
+		"P2 #25/#26: Lodestar Scroll tooltip honest & names slot key %s; all %d scoreboard hover tooltips valid (%d errors %s)" % [
+			scroll_ok, shop.size(), sb_bad.size(), "; ".join(sb_bad.slice(0, 4))])
 
 ## A 4x4 grid of mean colours over `r` of `img` (as tools/slice_icons.gd fingerprints a
 ## source cell), as 0..255 floats.

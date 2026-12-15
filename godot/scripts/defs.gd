@@ -171,6 +171,7 @@ const TEAM_NAME: Array[String] = ["Dawn", "Dusk", "Jungle"]
 const PING_C: Array[Color] = [Color8(255, 118, 84), Color8(235, 195, 124), Color8(120, 196, 255),
 	Color8(170, 236, 220)]
 const PING_SAY: Array[String] = ["calls a fight", "calls a push", "calls a defence", "calls the team"]
+const PING_LABEL: Array[String] = ["Attack", "Push", "Defend", "Gather"]
 ## Tharvok's river teal, the Tide Ember's flame and the Deep Pearl's sheen.
 const BOSS_C := Color8(96, 196, 200)
 const TIDE_C := Color8(255, 176, 92)
