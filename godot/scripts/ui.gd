@@ -495,7 +495,7 @@ static func glyph(ci: CanvasItem, kind: String, c: Vector2, s: float, g: Color, 
 			ci.draw_circle(P.call(0.16, -0.1), s * 0.11, Color(0, 0, 0, 0.75))
 			ci.draw_arc(c, s * 0.68, 0, TAU, 32, soft, 2.0, true)
 		"thorns":
-			# Wrath of the Grove: a ring of hooked thorns bursting outwards
+			# Overgrowth: a ring of hooked thorns bursting outwards
 			ci.draw_arc(c, s * 0.3, 0, TAU, 24, g, 3.0, true)
 			for k in 8:
 				var d := Vector2.from_angle(TAU * k / 8.0 + PI / 8.0)
@@ -522,7 +522,7 @@ static func glyph(ci: CanvasItem, kind: String, c: Vector2, s: float, g: Color, 
 				ci.draw_circle(P.call(0.2 + k * 0.12, -0.2 + k * 0.25), s * 0.07, g)
 			ci.draw_circle(P.call(-0.55, 0.05), s * 0.12, g)
 		"feather":
-			# Razor Feathers: one quill slanting up with a leaf-shaped vane
+			# Wave of Terror: one quill slanting up with a leaf-shaped vane
 			var fa: Vector2 = P.call(-0.42, 0.42)
 			var fb: Vector2 = P.call(0.55, -0.55)
 			var fn := (fb - fa).normalized().orthogonal()

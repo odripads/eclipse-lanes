@@ -59,7 +59,7 @@ var _hex_fill := PackedVector2Array()
 var _hex_line := PackedVector2Array()
 
 ## Disable and mark tags, most important first; drawn in a pill on the frame's top edge.
-const TAGS := ["STUNNED", "SILENCED", "ROOTED", "BOUND", "HIDDEN"]
+const TAGS := ["STUNNED", "SILENCED", "ROOTED", "MARKED", "HIDDEN", "TAUNTED", "HEXED"]
 const TAG_H := 12.0
 const CHAN_H := 5.0
 ## Hostile frames and bars end in points this wide (friends keep square ends), so a
@@ -222,7 +222,7 @@ func layout_bars(cam: Camera3D, vp: Vector2, z: float) -> void:
 			var b := i * st
 			_hero_i.append(i)
 			_hero_anchor.append(p)
-			_hero_tag.append(_tag_of(int(cur[b + Defs.U_FLAGS])))
+			_hero_tag.append(_tag_of(int(cur[b + Defs.U_FLAGS]), int(cur[b + Defs.U_CC])))
 			var nstrips := (1 if cur[b + Defs.U_CHAN] > 0.0 else 0) + (1 if cur[b + Defs.U_SHIELD] > 0.0 else 0) + (1 if pin_frac(i) > 0.0 else 0)
 			_hero_chan.append(nstrips)
 	_layout_heroes(z, vp)
@@ -477,9 +477,15 @@ func _layout_heroes(z: float, vp: Vector2) -> void:
 		_hero_box[k] = box
 		_hero_rect[k] = Rect2(box.position.x + cap, box.position.y + top, w, h)
 
-static func _tag_of(flags: int) -> int:
+## The frame's status pill (index into TAGS): the hardest disable first. A hex also
+## silences, so HEXED outranks SILENCED.
+static func _tag_of(flags: int, cc: int = 0) -> int:
 	if flags & Defs.F_STUN:
 		return 0
+	if cc & Defs.CC_TAUNT:
+		return 5
+	if cc & Defs.CC_HEX:
+		return 6
 	if flags & Defs.F_SILENCE:
 		return 1
 	if flags & Defs.F_ROOT:
@@ -496,6 +502,8 @@ static func _tag_colour(t: int) -> Color:
 		1: return Defs.SILENCE_C
 		2: return Defs.ROOT_C
 		3: return Defs.BLOOD_C
+		5: return Defs.TAUNT_C
+		6: return Defs.HEX_C
 	return Defs.SILENCE_C.lightened(0.2)
 
 func _hero_bar(i: int, r: Rect2, tag: int, me_team: int, dt: float) -> void:
@@ -540,7 +548,7 @@ func _hero_bar(i: int, r: Rect2, tag: int, me_team: int, dt: float) -> void:
 		var col := _tag_colour(tag)
 		var text: String = TAGS[tag]
 		var tw := Ui.width_of(text, NAME_SIZE - 2, Ui.bold())
-		# Nightbound: one pip per step behind the bound hero Sable has left
+		# Deathmark: one pip per step behind the bound hero Mortessa has left
 		var pips := bind_steps(i) if tag == 3 else 0
 		var pw := 7.0 * pips + (3.0 if pips > 0 else 0.0)
 		var pill := Rect2(r.end.x - tw - pw - 10.0, r.position.y - TAG_H, tw + pw + 10.0, TAG_H + 1.0)
@@ -550,7 +558,7 @@ func _hero_bar(i: int, r: Rect2, tag: int, me_team: int, dt: float) -> void:
 		for q in pips:
 			canvas.draw_circle(Vector2(pill.position.x + 5.0 + tw + 6.0 + 7.0 * q, pill.get_center().y), 2.5, col)
 	# strips under the frame, one each: the channel draining (gold), the shield (its
-	# share of max health, so it shows at full health too) and the Stoneweight count
+	# share of max health, so it shows at full health too) and the Landslide count
 	# filling towards the pin (stone, flashing in its last third)
 	if cur[b + Defs.U_CHAN] > 0.0 or cur[b + Defs.U_SHIELD] > 0.0 or pin_frac(i) > 0.0:
 		var y := r.end.y + 1.0
@@ -585,7 +593,7 @@ func hero_strips(i: int) -> PackedStringArray:
 		out.append("pin")
 	return out
 
-## Hero `i`'s Stoneweight count as a share of the pin time (0 outside heavy ground).
+## Hero `i`'s Landslide count as a share of the pin time (0 outside heavy ground).
 func pin_frac(i: int) -> float:
 	var o := i * SimBridge.COUNTER_STRIDE
 	if battle == null or i >= 10 or battle.counter.size() < o + SimBridge.COUNTER_STRIDE:

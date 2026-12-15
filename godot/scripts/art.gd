@@ -19,9 +19,10 @@ static var _vignette: GradientTexture2D
 static func path(name: String) -> String:
 	return DIR + name + ".jpg"
 
-## The splash of hero `h` (Defs.HEROES order): "veyra", "mordren", ...
+## The splash of hero `h` (Defs.HEROES order), filed under its asset key
+## (Defs.HERO_SLUGS: "veyra", "mordren", ...), never its display name.
 static func splash(h: int) -> String:
-	return Defs.HEROES[posmod(h, Defs.HEROES.size())].to_lower()
+	return Defs.HERO_SLUGS[posmod(h, Defs.HERO_SLUGS.size())]
 
 ## Every piece: menu, loading, then each hero's splash.
 static func names() -> PackedStringArray:

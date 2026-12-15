@@ -1,6 +1,6 @@
 //! `SimBridge`: owns one `Game`, steps it at the fixed 30 Hz tick and hands Godot packed
 //! snapshots (units, projectiles, effects, cues) plus every player order the 2D client has.
-use eclipse_lanes::contract::{Game, Kind, Unit, HEROES, SIZE};
+use eclipse_lanes::contract::{Game, Kind, Unit, HEROES, HERO_SLUGS, SIZE, TITLES};
 use eclipse_lanes::kit::{self, Aim, Measure};
 use eclipse_lanes::nav;
 use eclipse_lanes::items::{self, Category, ITEMS};
@@ -12,7 +12,7 @@ use glam::{vec2, Vec2};
 use godot::prelude::*;
 
 /// Floats per unit in `units()`. Keep in sync with `godot/scripts/defs.gd` (U_*).
-pub const UNIT_STRIDE: usize = 32;
+pub const UNIT_STRIDE: usize = 33;
 /// Floats per projectile in `projectiles()`.
 pub const PROJ_STRIDE: usize = 10;
 /// Floats per effect in `effects()` and `take_spawned()`.
@@ -196,7 +196,7 @@ impl SimBridge {
                     slot = sl as f32;
                     src = s as f32;
                 } else if e.kind == 4 {
-                    // Delayed ability landing (Cinder Comet): not tied to a cast this tick.
+                    // Delayed ability landing (Glacial Comet): not tied to a cast this tick.
                     slot = 3.;
                     hero = -2.;
                 }
@@ -369,7 +369,21 @@ impl SimBridge {
             e.channel,
             if e.channel > 0. { e.channel_slot as f32 } else { -1. },
             e.stun.max(e.knock_t),
+            Self::cc_flags(g, i),
         ]);
+    }
+
+    /// The second flags word (`Defs.U_CC`; the first is full): 1 taunted, 2 hexed,
+    /// 4 under a grave.
+    fn cc_flags(g: &Game, i: usize) -> f32 {
+        let e = &g.inner.ex[i];
+        let mut f = 0u32;
+        for (on, b) in [(e.taunt_sec > 0., 1), (e.hex > 0., 2), (e.grave > 0., 4)] {
+            if on {
+                f |= b;
+            }
+        }
+        f as f32
     }
 }
 
@@ -690,7 +704,7 @@ impl SimBridge {
     }
 
     /// Effects created since the last call, with the caster's hero index and slot when
-    /// known (hero -2 marks a delayed landing such as Cinder Comet).
+    /// known (hero -2 marks a delayed landing such as Glacial Comet).
     #[func]
     fn take_spawned(&mut self) -> PackedFloat32Array {
         PackedFloat32Array::from(std::mem::take(&mut self.spawned))
@@ -832,7 +846,7 @@ impl SimBridge {
         Vector2::new(q.x, q.y)
     }
     /// Counterplay per hero (rows 0-9, `COUNTER_STRIDE` floats each), as Dawn may know
-    /// it (`Game::counterplay`): Stoneweight pin count in seconds (of `pin_time()`), bind
+    /// it (`Game::counterplay`): Landslide pin count in seconds (of `pin_time()`), bind
     /// seconds left, the binder's steps left, the binder's unit index while Dawn sees her
     /// (else -1), the bound hero's distance from her (0 when unseen), and 1 when the row
     /// holds anything (0 for a hero Dawn can't see: nothing about it is told).
@@ -855,12 +869,12 @@ impl SimBridge {
         }
         PackedFloat32Array::from(out)
     }
-    /// Stoneweight: seconds in the heavy ground before it pins.
+    /// Landslide: seconds in the heavy ground before it pins.
     #[func]
     fn pin_time() -> f32 {
         sim::PIN_TIME
     }
-    /// Nightbound: the leash past which Sable steps behind the bound hero.
+    /// Deathmark: the leash past which Mortessa steps behind the bound hero.
     #[func]
     fn bind_leash() -> f32 {
         sim::BIND_LEASH
@@ -1578,7 +1592,7 @@ impl SimBridge {
         d.set("denies", e.denies as i64);
         d.set("assists", e.assists as i64);
         d.set("respawn", u.respawn);
-        // what a basic attack deals now (Red Tempest included); "damage_base" without
+        // what a basic attack deals now (God's Strength included); "damage_base" without
         // temporary bonuses, "ambush" the next hit's bonus while invisible
         d.set("damage", g.attack_damage(i));
         d.set("damage_base", u.damage);
@@ -1706,6 +1720,8 @@ impl SimBridge {
         st.set("frail", e.frail);
         st.set("cleave", e.cleave);
         st.set("hex", e.hex);
+        st.set("taunt", e.taunt_sec);
+        st.set("grave", e.grave);
         st.set("ravage", e.ravage);
         st.set("briar", e.briar);
         st.set("banner", if e.banner { 1. } else { 0. });
@@ -1813,6 +1829,9 @@ impl SimBridge {
         st.set("haste", e.haste);
         st.set("invis", e.invis);
         st.set("rage", e.rage);
+        st.set("hex", e.hex);
+        st.set("taunt", e.taunt_sec);
+        st.set("grave", e.grave);
         st.set("channel", e.channel);
         d.set("status", &st);
         d
@@ -1877,6 +1896,16 @@ impl SimBridge {
     #[func]
     fn hero_names() -> PackedStringArray {
         HEROES.iter().map(|s| GString::from(*s)).collect()
+    }
+    /// Stable asset keys per hero (`contract::HERO_SLUGS`): file names, never shown.
+    #[func]
+    fn hero_slugs() -> PackedStringArray {
+        HERO_SLUGS.iter().map(|s| GString::from(*s)).collect()
+    }
+    /// Hero titles ("the Gale Ranger"), in `HEROES` order.
+    #[func]
+    fn hero_titles() -> PackedStringArray {
+        TITLES.iter().map(|s| GString::from(*s)).collect()
     }
     /// Heroes whose kits exist in the sim (playable now).
     #[func]
@@ -2242,7 +2271,7 @@ impl SimBridge {
                     }
                 }
                 if sim::is_mobility(h, slot) {
-                    // Skyfall: the caster lands there, so on open ground (as Game::cast)
+                    // a ground blink (none today): the caster lands there, so on open ground (as Game::cast)
                     dest = nav::grid().nearest_open(dest);
                 }
             }
@@ -2379,11 +2408,26 @@ impl SimBridge {
     fn test_status(&mut self, i: i64, what: GString, v: f32) {
         let g = self.game_mut();
         let i = (i.max(0) as usize).min(g.units.len() - 1);
+        if what.to_string() == "taunt" {
+            // taunted onto the nearest living enemy hero (a probe's badge check)
+            let p = g.units[i].pos;
+            let team = g.units[i].team;
+            if let Some(src) = (0..10)
+                .filter(|&j| g.units[j].team != team && g.units[j].hp > 0.)
+                .min_by(|&a, &b| {
+                    g.units[a].pos.distance(p).total_cmp(&g.units[b].pos.distance(p))
+                })
+            {
+                g.taunt(i, src, v);
+            }
+            return;
+        }
         let e = &mut g.inner.ex[i];
         match what.to_string().as_str() {
             "invis" => e.invis = v,
             "dusted" => e.dusted = v,
             "hex" => e.hex = v,
+            "grave" => e.grave = v,
             "aloft" => e.aloft = v,
             "stun" => e.stun = v,
             "root" => e.root = v,
@@ -2462,7 +2506,7 @@ impl SimBridge {
     }
 
     /// Why the player cannot cast right now: "" when nothing blocks it, else "stunned",
-    /// "silenced" or "rooted" (mobility spells only).
+    /// "taunted", "hexed", "silenced" or "rooted" (mobility spells only).
     #[func]
     fn cast_block(&self, slot: i64) -> GString {
         let g = self.game();
@@ -2470,6 +2514,10 @@ impl SimBridge {
         let h = g.hero_of(0).unwrap_or(0);
         let s = if e.stun > 0. || e.knock_t > 0. {
             "stunned"
+        } else if g.taunted(0) {
+            "taunted"
+        } else if e.hex > 0. {
+            "hexed"
         } else if e.silence > 0. {
             "silenced"
         } else if e.root > 0. && e.rage <= 0. && sim::is_mobility(h, slot.clamp(0, 3) as usize) {

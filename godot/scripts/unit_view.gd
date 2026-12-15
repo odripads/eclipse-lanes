@@ -41,6 +41,8 @@ var last_phase := -1.0
 var hover := false
 var is_player := false
 var flags := 0
+## Crowd-control flags (Defs.U_CC): Defs.CC_TAUNT, CC_HEX, CC_GRAVE.
+var cc := 0
 var hp_frac := 1.0
 var ground := Vector3.ZERO
 var status: Dictionary = {}
@@ -54,9 +56,9 @@ var _translucent := -1.0
 var _tower_meshes: Array[Node] = []
 var _rage_k := 1.0
 var _spin := 0.0
-## Seconds into a Skyfall glide (0 on the ground).
+## Seconds into an aloft glide (0 on the ground).
 var _aloft := 0.0
-## How long a Skyfall glide lasts and how high the arc peaks, in metres (sim SKYFALL_TIME).
+## How long an aloft glide lasts and how high the arc peaks, in metres (sim SKYFALL_TIME).
 const ALOFT_TIME := 1.0
 const ALOFT_PEAK := 7.0
 ## Sim seconds this frame (Battle sets it before the views update; below 0, a view's own
@@ -145,7 +147,7 @@ func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -
 	hero = int(row[base + Defs.U_HERO])
 	team = int(row[base + Defs.U_TEAM])
 	is_player = player
-	# summons are drawn as their owner's creature (Thorne's treant)
+	# summons are drawn as their owner's creature (Sylvarch's treant)
 	if int(row[base + Defs.U_FLAGS]) & Defs.F_SUMMON != 0:
 		summon = true
 		var owner := int(row[base + Defs.U_OWNER])
@@ -430,6 +432,7 @@ func _drive_windup(t: float, point: float) -> void:
 func drive(cur: PackedFloat32Array, b: int, pos: Vector2, speed: float, dt: float) -> void:
 	_time += dt
 	flags = int(cur[b + Defs.U_FLAGS])
+	cc = int(cur[b + Defs.U_CC])
 	var hp := cur[b + Defs.U_HP]
 	hp_frac = clampf(hp / maxf(cur[b + Defs.U_MHP], 1.0), 0.0, 1.0)
 	var now_alive := hp > 0.0
@@ -681,13 +684,15 @@ func _drive_forge_structure(cur: PackedFloat32Array, b: int, dt: float) -> void:
 
 ## Status looks beyond the basic four (created on first use): root, silence, channel,
 ## death mark, poison, rage, frenzy, stone skin, venom, refraction, cleave; invisibility,
-## spin, rage size and the Skyfall glide.
+## spin, rage size, the hex shrink and the aloft glide.
 ## Status looks, most urgent first. At most `STATUS_MAX` show at once, so a hero under
 ## many effects keeps a readable silhouette instead of a pile of overlapping glows
 ## (the frame's tag pill and strips still say everything).
-const STATUS_PRIORITY := ["stun", "root", "silence", "mark", "frail", "channel", "slow",
+const STATUS_PRIORITY := ["stun", "taunt", "hex", "grave", "root", "silence", "mark", "frail", "channel", "slow",
 	"poison", "venom", "rage", "frenzy", "cleave", "armor", "shield", "haste"]
 const STATUS_MAX := 3
+## A hexed unit's size: a small, harmless critter.
+const HEX_SCALE := 0.55
 ## Every flag `_status_wanted` reads: with none set and no look showing, the looks are skipped.
 const STATUS_FLAGS_MASK := Defs.F_STUN | Defs.F_ROOT | Defs.F_SILENCE | Defs.F_MARK | Defs.F_CHANNEL \
 	| Defs.F_SLOW | Defs.F_DOT | Defs.F_VENOM | Defs.F_RAGE | Defs.F_FRENZY | Defs.F_ARMOR \
@@ -697,8 +702,12 @@ var _status_active := false
 func _status_wanted(key: String) -> bool:
 	match key:
 		"stun": return flags & Defs.F_STUN != 0
+		"taunt": return cc & Defs.CC_TAUNT != 0
+		"hex": return cc & Defs.CC_HEX != 0
+		"grave": return cc & Defs.CC_GRAVE != 0
 		"root": return flags & Defs.F_ROOT != 0
-		"silence": return flags & Defs.F_SILENCE != 0
+		# a hex silences too: its own look says so
+		"silence": return flags & Defs.F_SILENCE != 0 and cc & Defs.CC_HEX == 0
 		"mark": return flags & Defs.F_MARK != 0
 		"channel": return flags & Defs.F_CHANNEL != 0
 		"slow": return flags & Defs.F_SLOW != 0
@@ -722,7 +731,7 @@ func status_shown() -> int:
 	return k
 
 func _status_more(dt: float) -> void:
-	if (flags & STATUS_FLAGS_MASK) != 0 or _status_active:
+	if (flags & STATUS_FLAGS_MASK) != 0 or cc != 0 or _status_active:
 		var shown := 0
 		for key in STATUS_PRIORITY:
 			var on := shown < STATUS_MAX and _status_wanted(key)
@@ -738,7 +747,14 @@ func _status_more(dt: float) -> void:
 			if status.has("mark") and status["mark"].visible:
 				var pulse := 1.0 + 0.18 * sin(_time * 9.0)
 				status["mark"].scale = Vector3(pulse, pulse, pulse)
-	# Skyfall: Kessa rises on an arc while she glides (out of reach in the sim), then
+			if status.has("taunt") and status["taunt"].visible:
+				var throb := 1.0 + 0.22 * absf(sin(_time * 7.0))
+				status["taunt"].scale = Vector3(throb, throb, throb)
+			if status.has("hex") and status["hex"].visible:
+				status["hex"].rotation.y += dt * 2.6
+			if status.has("grave") and status["grave"].visible:
+				status["grave"].rotation.y -= dt * 0.8
+	# aloft: a unit rises on an arc while it glides (out of reach in the sim), then
 	# drops onto the landing
 	if flags & Defs.F_ALOFT != 0:
 		_aloft += sim_dt if sim_dt >= 0.0 else dt
@@ -753,14 +769,16 @@ func _status_more(dt: float) -> void:
 		if anim:
 			anim.active = vis
 	_set_translucent(0.6 if flags & Defs.F_INVIS != 0 else 0.0)
-	# Red Tempest: the berserker swells
+	# God's Strength: the knight swells; a hex shrinks the victim to a critter
 	var want_rage := 1.18 if flags & Defs.F_RAGE != 0 else 1.0
+	if cc & Defs.CC_HEX != 0:
+		want_rage = HEX_SCALE
 	if not is_equal_approx(_rage_k, want_rage):
 		_rage_k = lerpf(_rage_k, want_rage, 1.0 - exp(-6.0 * dt))
 		if absf(_rage_k - want_rage) < 0.0005:
 			_rage_k = want_rage
 		model.scale = (spec["scale"] as Vector3) * (1.0 if spec["structure"] else Models.CHARACTER_SCALE) * _rage_k
-	# Whirlwind: spin the whole model
+	# Counter Helix: spin the whole model
 	if flags & Defs.F_SPIN != 0:
 		_spin += dt * 16.0
 		model.rotation.y = yaw + _spin
@@ -810,6 +828,9 @@ func _make_status(key: String) -> Node3D:
 			var col: Color = Defs.SPELL_COLORS[clampi(hero, 0, Defs.SPELL_COLORS.size() - 1)][3] if hero >= 0 else Defs.GOLD
 			return Fx.channel_glow(height, col)
 		"mark": return Fx.mark_sigil(height)
+		"taunt": return Fx.taunt_sigil(height)
+		"hex": return Fx.hex_swirl(height)
+		"grave": return Fx.grave_halo(height)
 		"poison": return Fx.poison_bubbles(height)
 		"rage": return Fx.rage_aura(height, true)
 		"frenzy": return Fx.rage_aura(height, false)
