@@ -185,17 +185,90 @@ func alert(s: String, at: Vector2) -> void:
 		battle.audio.ping()
 
 ## A ping by the player's team at sim point `at` (Alt + click, or a bot telling what it
-## goes to do): rings on the minimap in the colour of its call (`kind`), the ping chime,
-## and for a bot's ping (`src` != 0) a line saying who calls for what.
+## goes to do): rings on the minimap read from battle.pings (sim age/lifetime), the ping
+## chime plays, bots name who calls for what, and the player gets a brief confirmation of
+## the resolved intent and target.
 func team_ping(at: Vector2, kind: int, src: int, who: String) -> void:
 	var k := clampi(kind, 0, 3)
-	_pings.append([at, 0.0, Defs.PING_C[k]])
 	if battle and battle.audio:
 		battle.audio.ping()
 	if src != 0:
 		_alert = "%s %s" % [who, Defs.PING_SAY[k]]
 		_alert_t = 3.0
 		_alert_c = Defs.PING_C[k]
+	else:
+		_alert = _ping_call_text(at, k)
+		_alert_t = 2.0
+		_alert_c = Defs.PING_C[k]
+
+## Concise confirmation of a player ping's resolved call and visible target (zero fog leak).
+func _ping_call_text(at: Vector2, k: int) -> String:
+	var verb: String = Defs.PING_LABEL[clampi(k, 0, 3)]
+	if battle == null or battle.cur.is_empty():
+		return verb
+	var cur := battle.cur
+	var st := Defs.U_STRIDE
+	var n := cur.size() / st
+	var me_team := int(cur[Defs.U_TEAM])
+	var lanes := ["top", "mid", "bot"]
+	if k == 0:
+		var best_d := 320.0
+		var name := ""
+		for i in mini(10, n):
+			var b := i * st
+			if cur[b + Defs.U_HP] <= 0.0 or int(cur[b + Defs.U_TEAM]) == me_team:
+				continue
+			if int(cur[b + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0:
+				continue
+			var d := at.distance_to(Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y]))
+			if d < best_d:
+				best_d = d
+				name = Defs.HEROES[posmod(int(cur[b + Defs.U_HERO]), Defs.HEROES.size())]
+		return "%s %s" % [verb, name] if name != "" else "%s here" % verb
+	if k == 1 or k == 2:
+		var want_team := (1 - me_team) if k == 1 else me_team
+		var best_d := 380.0
+		var target := ""
+		for i in range(10, n):
+			var b := i * st
+			if cur[b + Defs.U_HP] <= 0.0 or int(cur[b + Defs.U_TEAM]) != want_team:
+				continue
+			var kind := int(cur[b + Defs.U_KIND])
+			if kind != Defs.K_TOWER and kind != Defs.K_CORE:
+				continue
+			var d := at.distance_to(Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y]))
+			if d < best_d:
+				best_d = d
+				if kind == Defs.K_CORE:
+					target = "%s Core" % Defs.TEAM_NAME[want_team]
+				else:
+					target = "%s tower" % lanes[clampi(int(cur[b + Defs.U_LANE]), 0, 2)]
+		return "%s %s" % [verb, target] if target != "" else "%s here" % verb
+	var pit: Vector2 = battle.jungle.get("pit", Vector2.INF)
+	if pit != Vector2.INF and at.distance_to(pit) < 320.0:
+		return "%s at Tharvok" % verb
+	if bool(battle.shrine.get("active", false)):
+		var sp := Vector2(float(battle.shrine.get("x", -1e5)), float(battle.shrine.get("y", -1e5)))
+		if at.distance_to(sp) < 320.0:
+			return "%s at Gloamwell" % verb
+	return "%s here" % verb
+
+## All active minimap ping rings: independent red structure/shrine alarms plus Dawn's live
+## sim pings (driven by battle.pings age and battle.ping_life, pausing cleanly when paused).
+## Each entry: [sim_pos, age, colour, life].
+func minimap_ping_rings() -> Array:
+	var out: Array = []
+	for pg in _pings:
+		out.append([pg[0], float(pg[1]), pg[2], 3.0])
+	if battle != null and battle.finale_t < 0.0:
+		var ps := battle.pings
+		var life := maxf(battle.ping_life, 0.1)
+		for k in ps.size() / 5:
+			var b := k * 5
+			var age := float(ps[b + 3]) + battle.acc
+			if age >= 0.0 and age < life:
+				out.append([Vector2(ps[b], ps[b + 1]), age, Defs.PING_C[clampi(int(ps[b + 2]), 0, 3)], life])
+	return out
 
 func flash_slot(i: int) -> void:
 	if i >= 0 and i < 4:
@@ -251,9 +324,13 @@ func modal() -> bool:
 	return _pause or _end != 0
 
 func mouse_over_ui() -> bool:
+	if root == null:
+		return modal()
+	return mouse_over_ui_at(root.get_local_mouse_position())
+
+func mouse_over_ui_at(m: Vector2) -> bool:
 	if modal():
 		return true
-	var m := root.get_local_mouse_position()
 	for k in rects:
 		if (rects[k] as Rect2).has_point(m):
 			return true
@@ -268,7 +345,18 @@ func minimap_under_mouse() -> Vector2:
 	return Vector2.INF
 
 func blocks_edge_pan() -> bool:
-	return mouse_over_ui()
+	if root == null:
+		return modal()
+	return blocks_edge_pan_at(root.get_local_mouse_position())
+
+## Reserve the topmost strip (CameraRig.TOP_EDGE_OVERRIDE) for north edge-pan outside
+## modal screens and active drags so the top bar never creates a wide dead zone.
+func blocks_edge_pan_at(m: Vector2) -> bool:
+	if modal() or _drag_map:
+		return true
+	if m.y >= 0.0 and m.y < CameraRig.TOP_EDGE_OVERRIDE and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		return false
+	return mouse_over_ui_at(m)
 
 # ------------------------------------------------------------------ input
 
@@ -308,10 +396,13 @@ func _input(e: InputEvent) -> void:
 		if hit.begins_with("btn") and battle.audio:
 			battle.audio.ui("ui_click")
 		return
+	if mb.button_index != MOUSE_BUTTON_LEFT and mb.button_index != MOUSE_BUTTON_RIGHT:
+		return
 	if hit == "":
 		return
 	get_viewport().set_input_as_handled()
 	var left := mb.button_index == MOUSE_BUTTON_LEFT
+	var right := mb.button_index == MOUSE_BUTTON_RIGHT
 	if hit.begins_with("shop_row") or hit.begins_with("shop_rec") or hit.begins_with("shop_part") \
 			or hit.begins_with("shop_into") or hit.begins_with("shop_next"):
 		# buying is deliberate: right-click or double-click an item; a single left
@@ -371,18 +462,18 @@ func _input(e: InputEvent) -> void:
 		return
 	if hit == "minimap":
 		var p := _map_point(m)
-		if left and mb.alt_pressed and not battle.aim_tp:
-			# Alt + click: ping there for the team
-			battle.ping(p)
+		if left and mb.alt_pressed:
+			# Match field priority: Alt + left-click pings only when no spell/ward/TP is armed
+			if not (battle.aim_tp or battle.aim_ward or battle.aim_slot >= 0):
+				battle.ping(p)
 			return
-		if battle.aim_tp:
-			# an aimed Lodestar Scroll: a left click picks the tower there, a right cancels
-			battle.minimap_click(p, mb.button_index)
-		elif left and not battle.attack_armed:
-			_drag_map = true
-			battle.minimap_click(p, MOUSE_BUTTON_LEFT)
-		else:
+		if right:
 			battle.minimap_click(p, MOUSE_BUTTON_RIGHT)
+			return
+		if left:
+			if not battle.is_armed():
+				_drag_map = true
+			battle.minimap_click(p, MOUSE_BUTTON_LEFT)
 		return
 	if hit.begins_with("inv"):
 		if mb.button_index == MOUSE_BUTTON_RIGHT:
@@ -581,6 +672,17 @@ const STATUS_STEP := 40.0
 static func status_origin(vp: Vector2) -> Vector2:
 	var con := console_rect(vp)
 	return Vector2(con.position.x + 190.0, con.position.y - 46.0)
+
+## Channel panel sits on its own row above the status icons, strictly below toasts/warnings
+## at every canvas height (1920x1080, 1920x1248, ...).
+static func channel_rect(vp: Vector2) -> Rect2:
+	var con := console_rect(vp)
+	return Rect2(vp.x * 0.5 - 200.0, con.position.y - 108.0, 400.0, 50.0)
+
+## Warning, alert and toast strip: always 12 px clear above the channel panel.
+static func message_rect(vp: Vector2, w: float, h: float) -> Rect2:
+	var ch := channel_rect(vp)
+	return Rect2(vp.x * 0.5 - w * 0.5, ch.position.y - 12.0 - h, w, h)
 
 ## Screen areas the HUD always covers during play (frames included): the top bar, the
 ## personal tally, the pause button, the minimap, the console and the satchel.
@@ -990,9 +1092,10 @@ func _process(dt: float) -> void:
 		_banners[0][3] += dt
 		if _banners[0][3] > 2.8:
 			_banners.pop_front()
-	for p in _pings:
-		p[1] += dt
-	_pings = _pings.filter(func(p): return p[1] < 3.0)
+	if battle == null or not battle.paused:
+		for p in _pings:
+			p[1] += dt
+		_pings = _pings.filter(func(p): return p[1] < 3.0)
 	_hover_tick()
 	_feedback(dt)
 	root.queue_redraw()
@@ -1397,12 +1500,16 @@ func _minimap() -> void:
 		var i := _mm_heroes[k]
 		var b := i * st
 		_mm_hero(_to_map(Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y])), int(cur[b + Defs.U_HERO]), int(cur[b + Defs.U_TEAM]) & 1, i == 0)
-	for pg in _pings:
+	_mm_teleports(me_team)
+	for pg in minimap_ping_rings():
 		var p := _to_map(pg[0])
-		var t: float = pg[1]
+		var age: float = pg[1]
+		var col: Color = pg[2]
+		var life: float = maxf(float(pg[3]), 0.1)
+		var fade := 1.0 - smoothstep(0.75, 1.0, age / life)
 		for k in 2:
-			var tt := fmod(t + k * 0.5, 1.0)
-			root.draw_arc(p, 6.0 + tt * 26.0, 0, TAU, 32, Color(pg[2], 1.0 - tt), 2.5, true)
+			var tt := fmod(age + k * 0.5, 1.0)
+			root.draw_arc(p, 6.0 + tt * 26.0, 0, TAU, 32, Color(col, (1.0 - tt) * fade), 2.5, true)
 	# camera frame
 	var q := battle.rig.frustum_quad()
 	var pts := PackedVector2Array()
@@ -1414,6 +1521,94 @@ func _minimap() -> void:
 	if pts.size() == 4:
 		pts.append(pts[0])
 		root.draw_polyline(pts, Color(1, 1, 1, 0.85), 1.5, true)
+
+## Nearest allied tower (or fountain) sim position for a teleport landing at `land`, or the
+## explicitly selected `struct_i` unit index when aiming.
+func _tp_anchor_sim(me_team: int, land: Vector2, struct_i := -2) -> Vector2:
+	var cur := battle.cur
+	var st := Defs.U_STRIDE
+	if struct_i >= 0 and struct_i * st + Defs.U_Y < cur.size():
+		return Vector2(cur[struct_i * st + Defs.U_X], cur[struct_i * st + Defs.U_Y])
+	var home: Vector2 = _fountains[me_team] if _fountains.size() == 2 else SimBridge.fountain(me_team)
+	if struct_i == -1:
+		return home
+	var best := home
+	var best_d := land.distance_to(home)
+	for i in range(10, cur.size() / st):
+		var b := i * st
+		if cur[b + Defs.U_HP] <= 0.0 or int(cur[b + Defs.U_TEAM]) != me_team:
+			continue
+		if int(cur[b + Defs.U_KIND]) != Defs.K_TOWER:
+			continue
+		var tp := Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y])
+		var d := land.distance_to(tp)
+		if d < best_d:
+			best_d = d
+			best = tp
+	return best
+
+## The Lodestar Scroll's minimap feedback targets right now (used by _mm_teleports and probes):
+## when aiming T, the selected tower/fountain and snapped landing; when channeling, active
+## visible teleport landings.
+func minimap_tp_targets() -> Dictionary:
+	var out := {"aiming": false, "too_close": false, "tower": Vector2.INF, "landing": Vector2.INF, "channeling": []}
+	if battle == null or battle.cur.is_empty():
+		return out
+	var me_team := int(battle.cur[Defs.U_TEAM])
+	if battle.aim_tp and not battle.aim_plan.is_empty() and battle.aim_plan.has("dest"):
+		var dest: Vector2 = battle.aim_plan["dest"]
+		out["aiming"] = true
+		out["too_close"] = bool(battle.aim_plan.get("too_close", false))
+		out["landing"] = dest
+		out["tower"] = _tp_anchor_sim(me_team, dest, int(battle.aim_plan.get("structure", -1)))
+	var tps := battle.teleports
+	if tps.is_empty() and battle.finale_t < 0.0 and battle.bridge != null:
+		tps = battle.bridge.teleports()
+	var list: Array = []
+	for k in tps.size() / 5:
+		var b := k * 5
+		var land := Vector2(tps[b + 2], tps[b + 3])
+		var hero_i := int(tps[b])
+		var entry := {
+			"hero": hero_i,
+			"team": clampi(int(tps[b + 1]), 0, 1),
+			"landing": land,
+			"left": float(tps[b + 4]),
+			"tower": _tp_anchor_sim(me_team, land) if hero_i == 0 else Vector2.INF,
+		}
+		list.append(entry)
+	out["channeling"] = list
+	return out
+
+## Draw the selected tower and snapped TP landing spot on the minimap while aiming and
+## channeling T, plus any other teleports Dawn sees.
+func _mm_teleports(me_team: int) -> void:
+	var info := minimap_tp_targets()
+	var me_m := _to_map(battle.me_pos()) if not battle.cur.is_empty() else Vector2.ZERO
+	var pulse := 0.65 + 0.35 * sin(_t * 7.0)
+	if bool(info["aiming"]):
+		var col: Color = Color(0.62, 0.66, 0.72) if bool(info["too_close"]) else Battle.TP_COL
+		var tm := _to_map(info["tower"] as Vector2)
+		var lm := _to_map(info["landing"] as Vector2)
+		root.draw_line(me_m, lm, Color(col, 0.45), 1.5, true)
+		root.draw_arc(tm, 11.5, 0, TAU, 28, Color(col, 0.9 * pulse), 2.2, true)
+		root.draw_circle(lm, 4.5, Color(0, 0, 0, 0.85))
+		root.draw_circle(lm, 3.0, col)
+		root.draw_arc(lm, 7.0 + 3.0 * pulse, 0, TAU, 24, Color(col, 0.95), 2.0, true)
+	for tp: Dictionary in info["channeling"]:
+		var hero_i := int(tp["hero"])
+		var team := int(tp["team"])
+		var lm := _to_map(tp["landing"] as Vector2)
+		var frac := clampf(float(tp["left"]) / maxf(battle.tp_channel, 0.1), 0.0, 1.0)
+		var col: Color = Battle.TP_COL if hero_i == 0 else Defs.TEAM[team].lightened(0.35)
+		if hero_i == 0:
+			var tw: Vector2 = tp["tower"]
+			if tw != Vector2.INF:
+				root.draw_arc(_to_map(tw), 11.5, 0, TAU, 28, Color(col, 0.85), 2.0, true)
+			root.draw_line(me_m, lm, Color(col, 0.6), 1.6, true)
+		root.draw_arc(lm, 5.5 + 13.0 * frac, 0, TAU, 28, Color(col, 0.95), 2.2, true)
+		root.draw_circle(lm, 4.2, Color(0, 0, 0, 0.85))
+		root.draw_circle(lm, 2.8, col)
 
 const MM_HERO_R := 11.0
 const DISC_N := 20
@@ -1855,15 +2050,16 @@ func _status_row(st: Dictionary) -> void:
 		_tooltip = status_tooltip(hover[0], hover[1], s, hover[2], _vp)
 	if s["channel"] > 0.0:
 		var hero: int = battle.hero
-		var con := console_rect(_vp)
 		# slot 4 is a Lodestar Scroll being read (sim TP_SLOT), 0-3 the hero's spells
 		var cs := int(s["channel_slot"])
 		var sname: String = "Lodestar Scroll" if cs == 4 else String(battle.spells[clampi(cs, 0, 3)][0])
-		var cr := Rect2(_vp.x * 0.5 - 150, con.position.y - 120, 300, 44)
-		Ui.panel(root, cr, Color(Defs.INK, 0.94), Defs.ACCENT[hero % Defs.ACCENT.size()], 4, 1, false)
-		Ui.mid(root, "Channelling %s" % sname, cr.get_center().x, cr.position.y + 22, 17, Defs.LIGHT, Ui.bold())
+		var left := float(s["channel"])
+		var cr := channel_rect(_vp)
+		var col: Color = Battle.TP_COL if cs == 4 else Defs.ACCENT[hero % Defs.ACCENT.size()]
+		Ui.panel(root, cr, Color(Defs.INK, 0.94), col, 4, 1, false)
+		Ui.fit(root, "Channelling %s    •    %.1f s    •    S cancels" % [sname, left], cr.get_center().x, cr.position.y + 24, 16, Defs.LIGHT, cr.size.x - 24.0)
 		var full := battle.tp_channel if cs == 4 else 3.05
-		Ui.bar(root, Rect2(cr.position.x + 16, cr.end.y - 13, cr.size.x - 32, 6), clampf(s["channel"] / full, 0.0, 1.0), Defs.ACCENT[hero % Defs.ACCENT.size()])
+		Ui.bar(root, Rect2(cr.position.x + 16, cr.end.y - 13, cr.size.x - 32, 6), clampf(left / full, 0.0, 1.0), col)
 
 ## One effect icon in r: `row` from Icons.STATUS, `v` left of it (seconds; a shield's
 ## strength), its sweep against the most `seen` holds for it, and with `caption` the
@@ -2299,8 +2495,8 @@ static func spell_tooltip(n: Dictionary, slot: int, vp: Vector2, hero := -1) -> 
 	return layout
 
 ## An item's tooltip: its icon rimmed in its tier's colour beside the name and tier, then
-## what it gives, its cooldown (active items) and what selling it pays.
-static func item_tooltip(it: Array, k: int, can_sell: bool, vp: Vector2) -> Tooltip:
+## what it gives, its cooldown (active items), scroll key hint and what selling it pays.
+static func item_tooltip(it: Array, k: int, can_sell: bool, vp: Vector2, slot := -1, tp_item := -1) -> Tooltip:
 	var layout := Tooltip.new()
 	var tier := Icons.item_tier(k)
 	layout.set_icon("item", 48.0, k)
@@ -2313,11 +2509,37 @@ static func item_tooltip(it: Array, k: int, can_sell: bool, vp: Vector2) -> Tool
 	layout.wrap(body.left(cooldown) if cooldown >= 0 else body, 16, minf(400, vp.x - 64))
 	if cooldown >= 0:
 		layout.line(body.substr(cooldown + 2).trim_suffix(")"), 16, Defs.SOFT)
-	if can_sell:
+	if slot >= 0 and k == tp_item:
+		layout.y += 4
+		layout.line("Press T (or %d) to aim" % (slot + 1), 14, Defs.SOFT)
+	var sellable := SimBridge.sellable(k)
+	if can_sell and sellable:
 		layout.y += 4
 		layout.line("Right-click to sell for %d g" % SimBridge.sell_value(k), 14, Defs.SOFT)
+	elif not sellable:
+		layout.y += 4
+		layout.line("Cannot be sold", 14, Defs.SOFT)
 	var console := console_rect(vp)
 	layout.place(Vector2(console.end.x - 120, console.position.y - 90), vp)
+	return layout
+
+## Concise hover tooltip for an item icon on the Tab scoreboard or final report, using
+## only the already-scouted shop index `k` (zero fog leak).
+static func scoreboard_item_tooltip(it: Array, k: int, at: Rect2, vp: Vector2) -> Tooltip:
+	var layout := Tooltip.new()
+	var tier := Icons.item_tier(k)
+	layout.set_icon("item", 38.0, k)
+	layout.icon_edge = Icons.TIER_COLS[tier]
+	layout.line(String(it[0]), 18, Defs.GOLD, Ui.display())
+	var sub := Icons.TIER_NAMES[tier]
+	if active_of(k) >= 0:
+		sub += "    •    Active"
+	layout.line(sub, 13, Icons.TIER_COLS[tier])
+	var b := brief(k)
+	if b != "":
+		layout.end_header()
+		layout.wrap(b, 14, minf(320.0, vp.x - 64.0))
+	layout.place(Vector2(at.get_center().x, at.position.y - 8.0), vp)
 	return layout
 
 ## Item counts (one per shop() entry) as the inventory's slots: one shop index per item
@@ -2344,9 +2566,9 @@ static func actives() -> PackedInt32Array:
 	return _actives
 func _items(st: Dictionary, x: float, y: float) -> void:
 	var slots: PackedInt32Array = st.get("slots", PackedInt32Array())
-	var counts: PackedInt32Array = st["items"]
 	var m := root.get_local_mouse_position()
 	var hover := -1
+	var hover_slot := -1
 	for s in 6:
 		var base := Rect2(x + (s % 3) * ITEM_STEP, y + (s / 3) * ITEM_STEP, ITEM_SIZE, ITEM_SIZE)
 		var k: int = slots[s] if s < slots.size() else -1
@@ -2355,11 +2577,12 @@ func _items(st: Dictionary, x: float, y: float) -> void:
 			_item_slot(st, s, k, base)
 			if base.has_point(m):
 				hover = k
+				hover_slot = s
 		else:
 			root.draw_rect(base.grow(2), Color(0, 0, 0, 0.9))
 			Icons.draw_empty_slot(root, base)
 			Icons.draw_bevel(root, base, Color(0.36, 0.4, 0.45))
-		Ui.text(root, "%d" % (s + 1), base.position + Vector2(4, 15), 13, Defs.LIGHT if k >= 0 else Color(Defs.SOFT, 0.5), Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
+			Ui.text(root, "%d" % (s + 1), base.position + Vector2(4, 15), 13, Color(Defs.SOFT, 0.5), Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
 	var g := Rect2(x - 2, y - 56, 212, 40)
 	rects["bag"] = g
 	var hot := g.has_point(m)
@@ -2371,7 +2594,8 @@ func _items(st: Dictionary, x: float, y: float) -> void:
 	var up := 80.0 if _favor_chip(st, Rect2(g.position.x, g.position.y - 40, g.size.x, 32)) else 40.0
 	_relic_chips(st, Rect2(g.position.x, g.position.y - up, g.size.x, 32))
 	if hover >= 0:
-		_tooltip = item_tooltip(battle.shop_items[hover], hover, int(st.get("reach", 0)) != 0, _vp)
+		var can_sell := int(st.get("reach", 0)) != 0 and SimBridge.sellable(hover)
+		_tooltip = item_tooltip(battle.shop_items[hover], hover, can_sell, _vp, hover_slot, battle.tp_item)
 
 ## Inventory slot `s` holding item `k` on rect `base`: the icon in a bevel tinted by the
 ## item's tier, lifted on hover. A passive item catches a slow sheen now and then; an
@@ -2431,6 +2655,7 @@ func _item_slot(st: Dictionary, s: int, k: int, base: Rect2) -> void:
 			Icons.draw_ring(root, r, Color(FAIL_C, fail), 1.05)
 	if j < 0 and k != SimBridge.ward_item():
 		Icons.draw_bevel(root, r, Icons.tier_colour(k).lightened(0.2 * lift))
+		Ui.text(root, "%d" % (s + 1), r.position + Vector2(4, 15), 13, Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
 	# a stack's size: consumables stack in one slot (the Watchlight's shows above)
 	var stack: PackedInt32Array = st["items"]
 	if k != SimBridge.ward_item() and k < battle.shop_items.size() and int(battle.shop_items[k][3]) == 2 and stack[k] > 1:
@@ -2565,12 +2790,12 @@ func _messages(st: Dictionary) -> void:
 	var cx := _vp.x * 0.5
 	var w := _warning(st)
 	if w != "":
-		var r := Rect2(cx - 260, _vp.y - 300, 520, 46)
+		var r := message_rect(_vp, 520, 46)
 		Ui.panel(root, r, Defs.INK, Defs.TEAM[1])
 		Ui.mid(root, w, cx, r.end.y - 15, 20, Defs.LIGHT, Ui.bold())
 		return
 	if _alert_t > 0.0:
-		var r := Rect2(cx - 240, _vp.y - 300, 480, 42)
+		var r := message_rect(_vp, 480, 42)
 		Ui.panel(root, r, Defs.INK, _alert_c)
 		Ui.mid(root, _alert, cx, r.end.y - 14, 19, Defs.LIGHT)
 		return
@@ -2579,9 +2804,16 @@ func _messages(st: Dictionary) -> void:
 		msg = _toast
 	elif battle.bridge.time() < 12.0:
 		msg = "Wait for your wave    •    Stay behind it    •    H to walk home"
+	elif battle.aim_tp:
+		if bool(battle.aim_plan.get("too_close", false)):
+			msg = "Too close to teleport    •    Pick a farther tower or the fountain"
+		else:
+			msg = "Lodestar Scroll    •    Click an allied tower or fountain (field or minimap)    •    Right-click cancels"
 	elif battle.aim_slot >= 0:
 		var spell_name: String = battle.spells[battle.aim_slot][0]
-		if bool(battle.aim_plan.get("walk", false)):
+		if mouse_over_ui():
+			msg = "%s    •    Over UI: release cancels" % spell_name
+		elif bool(battle.aim_plan.get("walk", false)):
 			msg = "%s    •    Out of range: walks into range, then casts    •    Right-click to cancel" % spell_name
 		else:
 			msg = "%s    •    Release to cast    •    Right-click to cancel" % spell_name
@@ -2589,7 +2821,7 @@ func _messages(st: Dictionary) -> void:
 		msg = "Attack-move    •    Click a target or the ground"
 	if msg != "":
 		var tw := Ui.width_of(msg, 19) + 60
-		var r := Rect2(cx - tw * 0.5, _vp.y - 300, tw, 42)
+		var r := message_rect(_vp, tw, 42)
 		var a := clampf(_toast_t * 3.0, 0.0, 1.0) if _toast_t > 0.0 else 1.0
 		Ui.panel(root, r, Color(Defs.INK, 0.92 * a), Color(Defs.SOFT, 0.6 * a))
 		Ui.mid(root, msg, cx, r.end.y - 14, 19, Color(Defs.LIGHT, a))
@@ -3354,6 +3586,9 @@ func _player_table(r: Rect2, header_y: float, final := false) -> void:
 			Ui.text(root, cols[j], Vector2(xs[j], header_y), 16, Defs.SOFT)
 		else:
 			Ui.mid(root, cols[j], xs[j], header_y, 16, Defs.SOFT)
+	var m := root.get_local_mouse_position()
+	var hover_item := -1
+	var hover_rect := Rect2()
 	for i in 10:
 		var hs: Dictionary = battle.bridge.score_row(i)
 		var team := int(hs["team"])
@@ -3383,10 +3618,19 @@ func _player_table(r: Rect2, header_y: float, final := false) -> void:
 			if k >= 0:
 				var ir := Rect2(xs[9] + ix * 26, y - 20, 22, 22)
 				Ui.item_icon(root, ir, k)
-				root.draw_rect(ir, Color(Icons.tier_colour(k), 0.85), false, 1.0)
+				var hot := ir.has_point(m)
+				root.draw_rect(ir, Color.WHITE if hot else Color(Icons.tier_colour(k), 0.85), false, 1.5 if hot else 1.0)
+				if active_of(k) >= 0:
+					root.draw_rect(Rect2(ir.end.x - 5.5, ir.position.y + 0.5, 5.0, 5.0), Color(0, 0, 0, 0.85))
+					root.draw_rect(Rect2(ir.end.x - 4.5, ir.position.y + 1.5, 3.0, 3.0), Icons.ACTIVE_C)
+				if hot:
+					hover_item = k
+					hover_rect = ir
 				ix += 1
 		if not final and float(hs["respawn"]) > 0.0:
 			Ui.right(root, "%ds" % ceili(float(hs["respawn"])), xs[1] - 26, y, 15, Defs.TEAM[1].lightened(0.3), Ui.bold())
+	if hover_item >= 0 and hover_item < battle.shop_items.size():
+		scoreboard_item_tooltip(battle.shop_items[hover_item], hover_item, hover_rect, _vp).draw(root)
 
 func _modal() -> void:
 	var a := 1.0 if _end == 0 else clampf(_end_t * 1.5, 0.0, 1.0)
@@ -3404,30 +3648,31 @@ func _modal() -> void:
 		_button(Rect2(cx - 300, report.end.y - 96, 280, 62), "Rematch", "btn_rematch", true)
 		_button(Rect2(cx + 20, report.end.y - 96, 280, 62), "Choose hero", "btn_menu", false)
 		return
-	var r := Rect2(cx - 400, 110, 800, 720)
+	var r := Rect2(cx - 430, 100, 860, 740)
 	Ui.frame(root, r)
-	Ui.mid(root, "Paused", cx, r.position.y + 100, 68, Defs.GOLD, Ui.display(), 5)
+	Ui.mid(root, "Paused", cx, r.position.y + 92, 68, Defs.GOLD, Ui.display(), 5)
 	var lines := [
-		["Left-click", "Select and inspect a unit   •   Casts an aimed spell"],
-		["Right-click", "Move, or attack the unit under the cursor"],
-		["A  then click   /   S   /   D", "Attack-move   /   Stop   /   Hold"],
-		["Q W E R", "Hold to aim, release to cast   •   Ctrl + key to learn"],
-		["B  /  N   /   H", "Shop  /  Quick-buy   /   Walk home"],
-		["1 – 6", "Use the item in that slot   •   Watchlight: then click"],
-		["C  /  Shift + C", "Courier: bring your stash  /  send it home"],
-		["Right-click an item", "Sell it at a shop   •   Twice to confirm"],
-		["Y   /   T   /   L", "Buy back   /   Teleport (Lodestar Scroll)   /   Taunt"],
-		["Tab   /   Alt", "Scores (in the shop + click: goal)   /   Range"],
-		["Arrows, screen edge", "Pan camera   •   Middle-drag or Shift + drag"],
-		["F1   /   Wheel", "Centre on hero (hold to follow)   /   Zoom"],
-		["Minimap   /   Alt + click", "Click to look, right-click to move   /   Ping"],
-		["M  /  F  /  Esc", "Audio  /  Fullscreen  /  Resume"],
+		["Left-click", "Select & inspect unit   •   Confirm aimed spell / ward / TP"],
+		["Right-click", "Move or attack under cursor   •   Cancel armed aim"],
+		["A then click  /  S  /  D", "Attack-move   /   Stop (cancels TP)   /   Hold"],
+		["Q W E R", "Hold to aim, release on field to cast   •   Ctrl + key learns"],
+		["B  /  Shop tile", "Shop  •  Click: inspect  •  Right/2x: buy  •  Tab+click: goal"],
+		["Quick-buy slot (N)", "Click or right-click buys next  •  Goal auto-buys while AUTO on"],
+		["1 – 6  (Inventory)", "Use item in slot   •   Watchlight: click   •   Scroll: like T"],
+		["Sell (Inv / Stash slot)", "Right-click inventory/stash slot at shop   •   Twice confirms"],
+		["C  /  Shift + C", "Courier: deliver stash   /   Send home"],
+		["H  /  Y  /  T  /  L", "Walk home  /  Buy back  /  Teleport (Scroll)  /  Taunt"],
+		["Tab  /  Alt", "Scoreboard (hover items; in shop Tab+click = goal)  /  Range"],
+		["Arrows, screen edge", "Pan camera   •   Middle-drag or Shift + left-drag"],
+		["F1  /  Wheel", "Centre on hero (hold to follow)   /   Zoom"],
+		["Minimap  /  Alt + click", "Left: look, Right: move   /   Ping (field or minimap)"],
+		["M  /  F  /  Esc", "Audio   /   Fullscreen   /   Close or resume"],
 	]
-	# 26 px rows (baselines): the last one ends some 30 px above the Resume button
+	# 24 px rows (baselines): 15 rows fit cleanly above the Resume button
 	for j in lines.size():
-		var y := r.position.y + 150 + j * 26
-		Ui.text(root, lines[j][0], Vector2(r.position.x + 60, y), 19, Defs.GOLD, Ui.bold())
-		Ui.text(root, lines[j][1], Vector2(r.position.x + 330, y), 19, Defs.LIGHT)
+		var y := r.position.y + 138 + j * 24
+		Ui.text(root, lines[j][0], Vector2(r.position.x + 48, y), 17, Defs.GOLD, Ui.bold())
+		Ui.text(root, lines[j][1], Vector2(r.position.x + 286, y), 17, Defs.LIGHT)
 	_button(Rect2(cx - 300, r.end.y - 196, 600, 62), "Resume", "btn_resume", true)
 	_button(Rect2(cx - 300, r.end.y - 116, 290, 58), "Restart", "btn_rematch", false)
 	_button(Rect2(cx + 10, r.end.y - 116, 290, 58), "Choose hero", "btn_menu", false)

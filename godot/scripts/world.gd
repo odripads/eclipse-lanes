@@ -141,17 +141,56 @@ func height(x: float, y: float) -> float:
 func at(x: float, y: float, lift := 0.0) -> Vector3:
 	return Vector3(x * S, mg.height(x, y) + lift, y * S)
 
-## First intersection of a ray with the terrain (iterative, no physics).
+## Terrain elevation bounds (metres) for front-to-back ground raycasting.
+const RAY_H_MAX := 6.5
+const RAY_H_PLAY := 2.8
+const RAY_H_MIN := -1.5
+
+## First intersection of a ray with the terrain (front-to-back search through the height
+## band with binary refinement of the first crossing, so clicking a cliff lip hits the
+## visible upper face rather than projecting through to a lower terrace behind it).
 func ray_ground(from: Vector3, dir: Vector3) -> Vector3:
-	if absf(dir.y) < 1e-4:
-		return from
-	var t := (0.0 - from.y) / dir.y
-	var p := from + dir * t
-	for i in 6:
-		var h := mg.height(p.x / S, p.z / S)
-		t = (h - from.y) / dir.y
-		p = from + dir * t
-	return p
+	if dir.y >= -1e-4:
+		if absf(dir.y) < 1e-4:
+			return from
+		return from + dir * maxf((0.0 - from.y) / dir.y, 0.0)
+	var t_rim := maxf(0.0, (RAY_H_MAX - from.y) / dir.y)
+	var t_play := maxf(0.0, (RAY_H_PLAY - from.y) / dir.y)
+	var t_lo := t_rim
+	var p_rim := from + dir * t_rim
+	var p_play := from + dir * t_play
+	var lo_m := 220.0 * S
+	var hi_m := (Defs.SIZE - 220.0) * S
+	if p_rim.x > lo_m and p_rim.x < hi_m and p_rim.z > lo_m and p_rim.z < hi_m \
+			and p_play.x > lo_m and p_play.x < hi_m and p_play.z > lo_m and p_play.z < hi_m:
+		t_lo = t_play
+	var t_hi := maxf(t_lo + 0.01, (RAY_H_MIN - from.y) / dir.y)
+	var horiz := Vector2(dir.x, dir.z).length()
+	var span := t_hi - t_lo
+	var steps := clampi(ceili(span * maxf(horiz, 0.25) / 0.04), 32, 240)
+	var dt := span / float(steps)
+	var prev_t := t_lo
+	var prev_p := from + dir * prev_t
+	if prev_p.y <= mg.height(prev_p.x / S, prev_p.z / S):
+		return prev_p
+	for i in range(1, steps + 1):
+		var cur_t := t_lo + dt * float(i)
+		var cur_p := from + dir * cur_t
+		if cur_p.y <= mg.height(cur_p.x / S, cur_p.z / S):
+			var a := prev_t
+			var b := cur_t
+			for _j in 10:
+				var mid := (a + b) * 0.5
+				var mp := from + dir * mid
+				if mp.y <= mg.height(mp.x / S, mp.z / S):
+					b = mid
+				else:
+					a = mid
+			return from + dir * ((a + b) * 0.5)
+		prev_t = cur_t
+	var fallback := from + dir * t_hi
+	var fh := mg.height(fallback.x / S, fallback.z / S)
+	return from + dir * maxf((fh - from.y) / dir.y, 0.0)
 
 # ------------------------------------------------------------------ helpers
 

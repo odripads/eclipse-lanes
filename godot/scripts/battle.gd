@@ -76,6 +76,7 @@ var counter := PackedFloat32Array()
 var courier_state := {}
 ## Landing markers for the teleports Dawn sees (SimBridge.teleports): a ring and a beam
 ## each, one pool for the match, team-tinted materials (prewarmed in _load).
+var teleports := PackedFloat32Array()
 var _tp_marks: Array[Node3D] = []
 var _tp_mats: Array[StandardMaterial3D] = []
 ## SimBridge.pings() this frame (x, y, kind, age, hero per ping of Dawn's), their markers
@@ -250,6 +251,19 @@ func _load() -> void:
 		(mesh as GeometryInstance3D).transparency = 0.65
 	var kv := names.size() + stalls.size()
 	veiled.global_position = world.at(at.x + ((kv % 8) - 3.5) * 160.0, at.y + ((kv / 8) - 2.0) * 160.0)
+	# an invisible allied hero (e.g. Sable in Smoke Veil) sets per-mesh transparency on a
+	# skinned, outlined hero: stage one behind the loading card so that pipeline compiles here
+	var veiled_hero_name := Models.name_for(Defs.K_HERO, hero, 0)
+	var veiled_hero := Models.instantiate(veiled_hero_name)
+	stage.add_child(veiled_hero)
+	Models.dress(veiled_hero, veiled_hero_name, 0)
+	for mesh in veiled_hero.find_children("*", "GeometryInstance3D", true, false):
+		(mesh as GeometryInstance3D).transparency = 0.6
+	var kh := kv + 1
+	veiled_hero.global_position = world.at(at.x + ((kh % 8) - 3.5) * 160.0, at.y + ((kh / 8) - 2.0) * 160.0)
+	var hap := veiled_hero.find_child("AnimationPlayer", true, false) as AnimationPlayer
+	if hap and hap.get_animation_list().size() > 0:
+		hap.play(hap.get_animation_list()[0])
 	card.progress = 0.55
 	var made := fx.warm_up(at)
 	# the creatures' slam, mend, fire splash and bash, and Tharvok's shockwave, in ochre
@@ -571,8 +585,8 @@ func _unhandled_input(e: InputEvent) -> void:
 	var slot := SLOT_KEYS.find(k.physical_keycode)
 	if not k.pressed:
 		if slot >= 0 and slot == aim_slot:
-			# quick cast: the spell goes off where the cursor is when the key comes up
-			cast(slot, get_viewport().get_mouse_position())
+			# quick cast: cancel if released over blocking UI so it never casts behind it
+			release_quick_cast(slot, get_viewport().get_mouse_position())
 		return
 	if k.echo:
 		return
@@ -896,6 +910,20 @@ func _refused(k: int, j: int) -> void:
 	else:
 		hud.toast("%s can't be used now    •    Stunned, rooted or no target" % item_name)
 
+## True while any spell, Watchlight, Lodestar Scroll or attack-move is armed.
+func is_armed() -> bool:
+	return aim_slot >= 0 or aim_ward or aim_tp or attack_armed
+
+## Quick-cast key release: cancel cleanly if the cursor sits over blocking UI (shop,
+## inventory, scoreboard, minimap, console) instead of casting behind it.
+func release_quick_cast(slot: int, screen: Vector2) -> bool:
+	var ui_pt := hud.root.get_canvas_transform().affine_inverse() * screen if hud != null and hud.root != null else screen
+	if hud != null and hud.mouse_over_ui_at(ui_pt):
+		disarm()
+		return false
+	cast(slot, screen)
+	return true
+
 ## No spell, ward, teleport or attack-move armed any more.
 func disarm() -> void:
 	aim_slot = -1
@@ -957,6 +985,7 @@ func _tp_refused(info: Dictionary) -> void:
 func ping(p: Vector2) -> void:
 	if bridge.ping(p.x, p.y) >= 0:
 		_sim_dirty = true
+		pings = bridge.pings()
 		return
 	if audio:
 		audio.ui("error")
@@ -1202,18 +1231,26 @@ func courier(deliver: bool) -> void:
 			audio.ui("error")
 		hud.toast("Your stash is empty" if me_alive() else "The courier waits until you respawn")
 
-## A click on the minimap at sim point `p`: right gives a move (or attack-move) order,
-## left moves the camera, or picks the teleport's tower while a Lodestar Scroll is aimed.
+## A click on the minimap at sim point `p`: shares the field's armed priority order.
+## Right-click cancels any armed aim before issuing a move order; left-click confirms TP
+## or attack-move, cancels non-minimap aims (spell/ward), or jumps the camera when idle.
+## Middle and auxiliary mouse buttons are ignored so camera middle-drag never sends an order.
 func minimap_click(p: Vector2, button: int) -> void:
-	if aim_tp and button == MOUSE_BUTTON_LEFT:
-		teleport(p)
-		return
-	if aim_tp:
-		disarm()
+	if button != MOUSE_BUTTON_LEFT and button != MOUSE_BUTTON_RIGHT:
 		return
 	if button == MOUSE_BUTTON_RIGHT:
-		order_at(p, attack_armed)
+		if is_armed():
+			disarm()
+		else:
+			order_at(p, false)
+		return
+	if aim_tp:
+		teleport(p)
+	elif aim_ward or aim_slot >= 0:
+		disarm()
+	elif attack_armed:
 		attack_armed = false
+		order_at(p, true)
 	else:
 		rig.jump(p)
 
@@ -1229,6 +1266,10 @@ func _update_aim() -> void:
 		return
 	aim_tp = false
 	if aim_ward and me_alive():
+		if hud != null and hud.mouse_over_ui():
+			aim_plan = {}
+			fx.aim({}, Color.WHITE)
+			return
 		var wp := rig.sim_at(get_viewport().get_mouse_position())
 		aim_plan = bridge.ward_plan(wp.x, wp.y)
 		var wv := units.view(0)
@@ -1237,6 +1278,10 @@ func _update_aim() -> void:
 	aim_ward = false
 	if aim_slot < 0 or not me_alive():
 		aim_slot = -1 if not me_alive() else aim_slot
+		aim_plan = {}
+		fx.aim({}, Color.WHITE)
+		return
+	if hud != null and hud.mouse_over_ui():
 		aim_plan = {}
 		fx.aim({}, Color.WHITE)
 		return
@@ -1397,9 +1442,7 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 				if a == 0:
 					hud.toast("A blow broke the Deep Pearl's heal")
 			Defs.Cue.TELEPORT_START:
-				if a == 0:
-					hud.toast("Teleporting    •    Stun, silence or any order breaks it")
-				elif _team_of(a) != me_team:
+				if a != 0 and _team_of(a) != me_team:
 					hud.toast("%s is teleporting in" % _hero_name(a))
 			Defs.Cue.TELEPORT:
 				var tv := units.view(a)
@@ -1513,9 +1556,10 @@ func _make_tp_marks() -> void:
 ## Show a marker at each teleport Dawn sees (its own heroes' always, an enemy's where it
 ## has vision of the landing): the ring tightens as the channel runs out.
 func _update_tp_marks() -> void:
+	teleports = bridge.teleports() if finale_t < 0.0 else PackedFloat32Array()
 	if _tp_marks.is_empty():
 		return
-	var tps := bridge.teleports() if finale_t < 0.0 else PackedFloat32Array()
+	var tps := teleports
 	var n := mini(tps.size() / 5, _tp_marks.size())
 	var pulse := 0.75 + 0.25 * sin(Time.get_ticks_msec() * 0.008)
 	for team in 2:

@@ -818,6 +818,10 @@ func _controls() -> void:
 	_key(b, KEY_T)
 	var aiming := b.aim_tp
 	var plan := b.bridge.tp_plan(aim_at.x, aim_at.y)
+	b.aim_plan = plan
+	var mm_aim := hud.minimap_tp_targets()
+	var mm_aim_ok := bool(mm_aim["aiming"]) and (mm_aim["landing"] as Vector2).distance_to(plan["dest"]) < 1.0 \
+		and (mm_aim["tower"] as Vector2).distance_to(tp_at) < 1.0
 	var dest: Vector2 = plan["dest"]
 	var plan_ok := int(plan["structure"]) == tw and dest.distance_to(tp_at) > 100.0 and dest.distance_to(tp_at) <= 360.0 \
 		and not bool(plan["too_close"]) and bool(plan["ready"])
@@ -827,14 +831,67 @@ func _controls() -> void:
 	b._unhandled_input(rc)
 	var cancelled := not b.aim_tp
 	_key(b, KEY_T)
+	hud._toast = ""
+	hud._toast_t = 0.0
+	b.bridge.take_cues()
 	b.minimap_click(aim_at, MOUSE_BUTTON_LEFT)
+	b._handle_cues(b.bridge.take_cues())
+	b.teleports = b.bridge.teleports()
+	var no_tp_toast := hud._toast_t <= 0.0
+	var mm_chan := hud.minimap_tp_targets()
+	var mm_chan_list: Array = mm_chan["channeling"]
+	var mm_chan_ok := mm_chan_list.size() == 1 and (mm_chan_list[0]["landing"] as Vector2).distance_to(dest) < 1.0 \
+		and (mm_chan_list[0]["tower"] as Vector2).distance_to(tp_at) < 1.0
+	# P1 #14: channel bar and warning/toast rows never overlap at 1920x1080 or 1920x1248
+	var ch_clear := true
+	for sz: Vector2 in [Vector2(1920, 1080), Vector2(1920, 1248)]:
+		var ch := Hud.channel_rect(sz)
+		var warn := Hud.message_rect(sz, 520.0, 46.0)
+		var tst := Hud.message_rect(sz, 480.0, 42.0)
+		var st_y := Hud.status_origin(sz).y
+		ch_clear = ch_clear and warn.end.y < ch.position.y and tst.end.y < ch.position.y and ch.end.y < st_y
+	_check("controls", ch_clear and no_tp_toast and mm_aim_ok and mm_chan_ok,
+		"P1 #14 TP HUD: channel/message clear at 1080p & 1248p %s, no overlapping TP start toast %s, minimap TP aim %s & channel %s" % [
+			ch_clear, no_tp_toast, mm_aim_ok, mm_chan_ok])
 	var info := b.bridge.tp_info()
 	var marks := b.bridge.teleports()
 	var reading := bool(info["reading"]) and not b.aim_tp and marks.size() == 5 and int(marks[0]) == 0 \
 		and int(marks[1]) == 0 and Vector2(marks[2], marks[3]).distance_to(dest) < 1.0
+	# P0 #09: middle-click and auxiliary buttons over the minimap must never issue a move or break TP
+	var mm_vp := Vector2(1920, 1080)
+	hud._vp = mm_vp
+	hud.rects = {"minimap": Hud.map_rect(mm_vp)}
+	var mm_mid := (hud.rects["minimap"] as Rect2).get_center()
+	var mm_focus0 := rig.focus
+	for btn: int in [MOUSE_BUTTON_MIDDLE, MOUSE_BUTTON_XBUTTON1]:
+		_click(hud, mm_mid, btn)
+	for t in 3:
+		b.bridge.tick()
+	var tp_kept := bool(b.bridge.tp_info()["reading"]) and b.bridge.teleports().size() == 5 \
+		and rig.focus.distance_to(mm_focus0) < 0.5 and not hud._drag_map
 	_key(b, KEY_S)
 	info = b.bridge.tp_info()
 	var broke := not bool(info["reading"]) and int(info["held"]) == 1 and float(info["cd"]) <= 0.0 and b.bridge.teleports().is_empty()
+	# middle/aux click over minimap while idle and while attack-armed: no move order, arming stays
+	b.cur = b.bridge.units()
+	var pos_idle0 := Vector2(b.cur[Defs.U_X], b.cur[Defs.U_Y])
+	for btn: int in [MOUSE_BUTTON_MIDDLE, MOUSE_BUTTON_XBUTTON1]:
+		_click(hud, mm_mid, btn)
+	for t in 10:
+		b.bridge.tick()
+	b.cur = b.bridge.units()
+	var idle_still := Vector2(b.cur[Defs.U_X], b.cur[Defs.U_Y]).distance_to(pos_idle0) < 1.0 and rig.focus.distance_to(mm_focus0) < 0.5
+	b.attack_armed = true
+	for btn: int in [MOUSE_BUTTON_MIDDLE, MOUSE_BUTTON_XBUTTON1]:
+		_click(hud, mm_mid, btn)
+	for t in 10:
+		b.bridge.tick()
+	b.cur = b.bridge.units()
+	var armed_still := b.attack_armed and Vector2(b.cur[Defs.U_X], b.cur[Defs.U_Y]).distance_to(pos_idle0) < 1.0
+	b.attack_armed = false
+	_check("controls", tp_kept and idle_still and armed_still,
+		"minimap middle/aux clicks ignored: TP channel kept %s, idle stayed put %s, attack-armed kept and stayed put %s" % [
+			tp_kept, idle_still, armed_still])
 	_key(b, KEY_T)
 	b.minimap_click(aim_at, MOUSE_BUTTON_LEFT)
 	for t in ceili(b.tp_channel * 30.0) + 3:
@@ -955,8 +1012,19 @@ func _pings() -> void:
 		if int(cues[k]) == Defs.Cue.PING and int(cues[k + 4]) == 0 and int(cues[k + 5]) == 1:
 			cue_ok = true
 	b._handle_cues(cues)
-	var rings := hud._pings.size() == 1 and (hud._pings[0][2] as Color).is_equal_approx(Defs.PING_C[1])
 	b.pings = ps
+	var mm_rings0 := hud.minimap_ping_rings()
+	var rings := mm_rings0.size() == 1 and (mm_rings0[0][2] as Color).is_equal_approx(Defs.PING_C[1])
+	var call_labeled := hud._alert.begins_with("Push") and hud._alert_t > 0.0
+	# P2 #24: minimap ping ring pauses when battle.paused and keeps independent red tower alarms
+	b.paused = true
+	hud.alert("Your tower is under attack", Vector2(1200, 3600))
+	hud._process(5.0)
+	var paused_rings := hud.minimap_ping_rings()
+	var paused_ok := paused_rings.size() == 2
+	b.paused = false
+	hud._process(3.5) # expires the 3 s red alarm, keeps the sim-backed 4 s team ping
+	var alarm_split_ok := hud._pings.is_empty() and hud.minimap_ping_rings().size() == 1
 	b._update_ping_marks()
 	var mark := b._ping_marks[0]
 	var mark_ok := mark.visible and Vector2(mark.global_position.x, mark.global_position.z).distance_to(under * Defs.S) < 0.1 \
@@ -965,15 +1033,17 @@ func _pings() -> void:
 	# ten seconds on, the bots on the call are nearer the tower
 	for t in 300:
 		b.bridge.tick()
+	b.pings = b.bridge.pings()
+	var expired_ok := hud.minimap_ping_rings().is_empty()
 	b.cur = b.bridge.units()
 	var closer := 0
 	for j in answering:
 		var d := Vector2(b.cur[j * Defs.U_STRIDE + Defs.U_X], b.cur[j * Defs.U_STRIDE + Defs.U_Y]).distance_to(tp)
 		if d < near_bots[j - 1] - 300.0 or d < 900.0:
 			closer += 1
-	_check("pings", tw >= 0 and placed and cue_ok and rings and mark_ok and answering.size() >= 2 and closer >= 2,
-		"Alt + click on Dusk's mid tower (unit %d, %.0f off) pings it as a push %s (%s); its cue reaches the HUD %s, minimap rings in the push colour %s, the marker stands there %s; %d of Dawn's bots take the call (%s), %d of them nearer the tower 10 s on" % [
-			tw, under.distance_to(tp), placed, ps, cue_ok, rings, mark_ok, answering.size(), answering, closer])
+	_check("pings", tw >= 0 and placed and cue_ok and rings and call_labeled and paused_ok and alarm_split_ok and expired_ok and mark_ok and answering.size() >= 2 and closer >= 2,
+		"Alt + click on Dusk's mid tower (unit %d, %.0f off) pings it as a push %s (%s); cue %s, minimap rings %s, player label \"%s\" %s, pause-safe %s, red alarm independent %s, sim expiry %s, marker %s; %d bots take call (%s), %d closer" % [
+			tw, under.distance_to(tp), placed, ps, cue_ok, rings, hud._alert, call_labeled, paused_ok, alarm_split_ok, expired_ok, mark_ok, answering.size(), answering, closer])
 	# the rate limit: three pings in any five seconds
 	b.bridge.take_cues()
 	var spot := Vector2(2400, 2400)
@@ -1009,10 +1079,12 @@ func _pings() -> void:
 	var mm_ok := last >= 0 and Vector2(ps[last], ps[last + 1]).distance_to(want) < 1.0 and int(ps[last + 2]) == 3 \
 		and rig.focus.distance_to(focus0) < 0.5 and not hud._drag_map
 	b._handle_cues(b.bridge.take_cues())
-	var mm_rings := hud._pings.size() == 1 and (hud._pings[0][2] as Color).is_equal_approx(Defs.PING_C[3])
+	b.pings = ps
+	var mm_all := hud.minimap_ping_rings()
+	var mm_rings := mm_all.size() == 1 and (mm_all[0][2] as Color).is_equal_approx(Defs.PING_C[3]) and hud._alert.begins_with("Gather")
 	_check("pings", n_ok == 3 and refused and mm_ok and mm_rings,
-		"three pings in a moment pass (%d), a fourth is refused with a toast %s; Alt + click on the minimap pings that spot as a gathering, the camera stays %s, rings in the gather colour %s" % [
-			n_ok, refused, mm_ok, mm_rings])
+		"three pings in a moment pass (%d), a fourth is refused with a toast %s; Alt + click on the minimap pings that spot as a gathering, the camera stays %s, rings in the gather colour with label \"%s\" %s" % [
+			n_ok, refused, mm_ok, hud._alert, mm_rings])
 	b.queue_free()
 	view.queue_free()
 	world.queue_free()
@@ -1181,7 +1253,20 @@ func _camera() -> void:
 		"Brannoc's plate clears Tharvok's name and bar")
 	bars.free()
 	battle.free()
-	for size: Vector2i in [Vector2i(1920, 1080), Vector2i(1920, 1200)]:
+	var edge_hud := Hud.new()
+	edge_hud.rects = {"topbar": Hud.top_rect(Vector2(1920, 1080))}
+	var top_free := not edge_hud.blocks_edge_pan_at(Vector2(960, 2.0))
+	var top_body := edge_hud.blocks_edge_pan_at(Vector2(960, 24.0))
+	edge_hud._pause = true
+	var top_modal := edge_hud.blocks_edge_pan_at(Vector2(960, 2.0))
+	edge_hud._pause = false
+	edge_hud._drag_map = true
+	var top_drag := edge_hud.blocks_edge_pan_at(Vector2(960, 2.0))
+	edge_hud.free()
+	_check("camera", top_free and top_body and top_modal and top_drag,
+		"topmost 4 px strip over clock bar allows north edge-pan %s (body blocks %s, modal blocks %s, active drag blocks %s)" % [
+			top_free, top_body, top_modal, top_drag])
+	for size: Vector2i in [Vector2i(1920, 1080), Vector2i(1920, 1200), Vector2i(1920, 1248)]:
 		var view := SubViewport.new()
 		view.size = size
 		root.add_child(view)
@@ -1217,10 +1302,7 @@ func _camera() -> void:
 			var south := cam.unproject_position(Defs.w(hero.x, hero.y + 650))
 			var line := "%dx%d zoom %.2f: hero y %.0f, 650 north y %.0f, 650 south y %.0f (console top %.0f); tightest of 32 directions %s, %.0f px clear" % [
 				size.x, size.y, z, hs.y, north.y, south.y, Hud.console_rect(vp).position.y, worst_dir, worst]
-			if z < 1.0:
-				print("PROBE camera info  " + line)
-			else:
-				_check("camera", worst > 0.0, line)
+			_check("camera", worst > 0.0, line)
 		var rig := CameraRig.new()
 		view.add_child(rig)
 		rig.cam = cam
@@ -1598,6 +1680,48 @@ func _aim_battle(world: World, fx: Fx, layer: UnitLayer) -> void:
 	var cd: PackedFloat32Array = b.bridge.hero_state(0)["cd"]
 	_check("preview", b.aim_slot == -1 and cd[0] == 0.0 and b.bridge.take_spawned().is_empty(),
 		"Battle: Frost Lance armed, right-click cancels: aim %d, cooldown %.1f" % [b.aim_slot, cd[0]])
+	# P1 #15: quick-cast release over blocking UI (shop, inventory, minimap) cancels instead of casting behind it;
+	# right-click on minimap with armed aim cancels without moving; Alt+click on minimap while armed does not ping.
+	var vp15 := Vector2(1920, 1080)
+	hud._vp = vp15
+	hud.rects = {
+		"shop_panel": Hud.shop_panel_rect(vp15),
+		"minimap": Hud.map_rect(vp15),
+		"inv0": Rect2(Hud.console_rect(vp15).end.x - 220, Hud.console_rect(vp15).position.y + 30, 62, 62),
+	}
+	var ui_cancel_ok := true
+	for rkey: String in ["shop_panel", "inv0", "minimap"]:
+		b.begin_aim(0)
+		var fired := b.release_quick_cast(0, (hud.rects[rkey] as Rect2).get_center())
+		ui_cancel_ok = ui_cancel_ok and not fired and b.aim_slot == -1
+	var pos0 := Vector2(b.cur[Defs.U_X], b.cur[Defs.U_Y])
+	var mm_c := (hud.rects["minimap"] as Rect2).get_center()
+	b.begin_aim(0)
+	var alt_ev := InputEventMouseButton.new()
+	alt_ev.button_index = MOUSE_BUTTON_LEFT
+	alt_ev.pressed = true
+	alt_ev.alt_pressed = true
+	alt_ev.position = mm_c
+	alt_ev.global_position = mm_c
+	hud._input(alt_ev)
+	var no_ping_armed := b.bridge.pings().is_empty() and b.aim_slot == 0
+	_click(hud, mm_c, MOUSE_BUTTON_RIGHT)
+	var rc_disarmed_spell := b.aim_slot == -1
+	b.aim_ward = true
+	_click(hud, mm_c, MOUSE_BUTTON_RIGHT)
+	var rc_disarmed_ward := not b.aim_ward
+	b.attack_armed = true
+	_click(hud, mm_c, MOUSE_BUTTON_RIGHT)
+	var rc_disarmed_atk := not b.attack_armed
+	for t in 15:
+		b.bridge.tick()
+	var u15 := b.bridge.units()
+	var stayed_put := Vector2(u15[Defs.U_X], u15[Defs.U_Y]).distance_to(pos0) < 1.0
+	var cd15: PackedFloat32Array = b.bridge.hero_state(0)["cd"]
+	_check("preview", ui_cancel_ok and no_ping_armed and rc_disarmed_spell and rc_disarmed_ward and rc_disarmed_atk and stayed_put and cd15[0] == 0.0,
+		"P1 #15 armed UI priority: quick-cast release over shop/inv/minimap cancelled %s, Alt+click armed skipped ping %s, minimap right-click disarmed spell %s/ward %s/atk %s without moving %s (cd %.1f)" % [
+			ui_cancel_ok, no_ping_armed, rc_disarmed_spell, rc_disarmed_ward, rc_disarmed_atk, stayed_put, cd15[0]])
+	hud.rects.clear()
 	b.begin_aim(0)
 	var plan := b.aim_at(0, screen)
 	click.call(MOUSE_BUTTON_LEFT)
@@ -1641,11 +1765,26 @@ func _deny_picks() -> void:
 	var g := SimBridge.new()
 	g.new_match(8, false, 7)
 	g.set_autopilot(true)
+	var bhost := Battle.new()
+	bhost.set_process(false)
+	bhost.set_process_unhandled_input(false)
+	bhost.units = layer
+	bhost.world = world
+	var rig := CameraRig.new()
+	rig.cam = cam
+	rig.world = world
+	bhost.rig = rig
+	var ov := Overlay.new()
+	ov.setup(bhost)
+	ov.set_process(false)
 	var st := Defs.U_STRIDE
 	var names := ["enemy creeps", "deniable allies", "enemy heroes"]
 	var tried := [0, 0, 0]
+	var bar_tried := [0, 0, 0]
 	var wrong := [[0, 0], [0, 0], [0, 0]]       # chest, bar: picked another unit
 	var wrong_team := [[0, 0], [0, 0], [0, 0]]  # ... of the other team
+	var hero_outer_tried := 0
+	var hero_outer_wrong := 0
 	var examples: Array = []
 	var orders := 0
 	var orders_ok := 0
@@ -1662,28 +1801,11 @@ func _deny_picks() -> void:
 		var me := Vector2(u[Defs.U_X], u[Defs.U_Y])
 		var focus := CameraRig.follow_point(me, 1.0)
 		cam.global_transform = CameraRig.view_at(world.at(focus.x, focus.y), 1.0)
+		bhost.cur = u
+		bhost.counter = g.counterplay()
+		ov.layout_bars(cam, Vector2(vp.size), 1.0)
+		var bars := layer.bar_rects
 		var n := u.size() / st
-		# the bars the overlay would draw this frame (creeps, summons, structures)
-		var bars := {}
-		for i in range(10, n):
-			var v := layer.view(i)
-			if v == null or not v.alive or int(u[i * st + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0:
-				continue
-			if cam.is_position_behind(v.head()):
-				continue
-			var hp := cam.unproject_position(v.head())
-			var w := Overlay.CREEP_W
-			var hh := Overlay.CREEP_H
-			if v.kind == Defs.K_TOWER:
-				w = 112.0
-				hh = 8.0
-			elif v.kind == Defs.K_CORE:
-				w = 150.0
-				hh = 10.0
-			elif int(u[i * st + Defs.U_FLAGS]) & Defs.F_SUMMON != 0:
-				w = 46.0
-				hh = 5.0
-			bars[i] = Rect2(roundf(hp.x - w * 0.5), roundf(hp.y - hh), roundf(w), hh)
 		for i in range(1, n):
 			var b := i * st
 			var v := layer.view(i)
@@ -1705,19 +1827,37 @@ func _deny_picks() -> void:
 				j = 2
 			tried[j] += 1
 			var clicks := [cam.unproject_position(v.chest())]
-			clicks.append((bars[i] as Rect2).get_center() if bars.has(i) else Vector2(-1, -1))
+			var has_bar := bars.has(i)
+			if has_bar:
+				bar_tried[j] += 1
+				clicks.append((bars[i] as Rect2).get_center())
+			else:
+				clicks.append(Vector2(-1, -1))
 			for c in 2:
 				if clicks[c].x < 0.0:
 					continue
 				var pick := layer.pick(cam, clicks[c], u, 0, bars)
 				if pick != i:
-					wrong[j][c] += 1
-					if pick >= 0 and int(u[pick * st + Defs.U_TEAM]) != team:
-						wrong_team[j][c] += 1
-						if examples.size() < 4:
-							examples.append("%s: %s click on %d picked %d" % [Defs.clock(g.time()), ["chest", "bar"][c], i, pick])
+					# A chest click covered by any drawn HP bar on top, or a creep bar
+					# covered by an opaque hero frame drawn on top of it, is expected to
+					# target the unit whose visible frame covers that pixel.
+					var on_top_bar := pick >= 0 and bars.has(pick) and (bars[pick] as Rect2).has_point(clicks[c]) \
+						and (c == 0 or (i >= 10 and pick < 10))
+					if not on_top_bar:
+						wrong[j][c] += 1
+						if pick >= 0 and int(u[pick * st + Defs.U_TEAM]) != team:
+							wrong_team[j][c] += 1
+							if examples.size() < 4:
+								examples.append("%s: %s click on %d picked %d" % [Defs.clock(g.time()), ["chest", "bar"][c], i, pick])
+			if j == 2 and has_bar:
+				var hr: Rect2 = bars[i]
+				for side: float in [0.15, 0.85]:
+					var outer := Vector2(hr.position.x + hr.size.x * side, hr.get_center().y)
+					hero_outer_tried += 1
+					if layer.pick(cam, outer, u, 0, bars, true) != i or layer.pick(cam, outer, u, 0, bars, false) != i:
+						hero_outer_wrong += 1
 			if j == 1 and orders < 20:
-				var pick := layer.pick(cam, clicks[0], u, 0, bars)
+				var pick := layer.pick(cam, clicks[1] if has_bar else clicks[0], u, 0, bars)
 				if pick > 0:
 					orders += 1
 					g.set_autopilot(false)
@@ -1729,17 +1869,58 @@ func _deny_picks() -> void:
 						orders_ok += 1
 					elif examples.size() < 6:
 						examples.append("%s: attack order on deniable %d gave %d, target %d" % [Defs.clock(g.time()), pick, res, tgt])
+	# P1 #10 explicit crowded case: two stacked enemy hero frames raised above a crowded
+	# wave where an enemy hero's outer HP frame sits right over an enemy creep's body.
+	var g2 := SimBridge.new()
+	g2.new_match(8, false, 7)
+	g2.fast_forward(30 * 50)
+	var u2 := g2.units()
+	var creep_i := -1
+	for i in range(10, u2.size() / st):
+		var o := i * st
+		if u2[o + Defs.U_HP] > 0.0 and int(u2[o + Defs.U_TEAM]) == 1 and int(u2[o + Defs.U_KIND]) <= Defs.K_RANGED:
+			creep_i = i
+			break
+	var stack_ok := false
+	var stack_detail := ""
+	if creep_i >= 0:
+		var spot := Vector2(2100, 2700)
+		g2.test_place(0, spot.x - 160.0, spot.y + 120.0)
+		g2.test_place(5, spot.x, spot.y)
+		g2.test_place(6, spot.x + 8.0, spot.y - 8.0)
+		g2.test_place(creep_i, spot.x + 48.0, spot.y - 125.0)
+		u2 = g2.units()
+		layer.cast_phases = g2.cast_phases()
+		layer.update(u2, u2, 1.0, 0.0)
+		var focus2 := CameraRig.follow_point(Vector2(u2[Defs.U_X], u2[Defs.U_Y]), 1.0)
+		cam.global_transform = CameraRig.view_at(world.at(focus2.x, focus2.y), 1.0)
+		bhost.cur = u2
+		bhost.counter = g2.counterplay()
+		ov.layout_bars(cam, Vector2(vp.size), 1.0)
+		if layer.bar_rects.has(5) and layer.bar_rects.has(6):
+			var r5: Rect2 = layer.bar_rects[5]
+			var r6: Rect2 = layer.bar_rects[6]
+			var raised := r6.end.y < r5.position.y
+			var outer_r := Vector2(r6.position.x + r6.size.x * 0.85, r6.get_center().y)
+			var outer_l := Vector2(r6.position.x + r6.size.x * 0.15, r6.get_center().y)
+			var pr := layer.pick(cam, outer_r, u2, 0, layer.bar_rects, true)
+			var pl := layer.pick(cam, outer_l, u2, 0, layer.bar_rects, false)
+			stack_ok = raised and pr == 6 and pl == 6
+			stack_detail = "raised %s (y %.0f above %.0f), outer-right right-click %d, outer-left plain %d" % [raised, r6.end.y, r5.position.y, pr, pl]
 	for j in 3:
-		print("PROBE picks info  %s in reach: %d; chest clicks wrong unit %d (other team %d), bar clicks wrong unit %d (other team %d)" % [
-			names[j], tried[j], wrong[j][0], wrong_team[j][0], wrong[j][1], wrong_team[j][1]])
-	_check("picks", tried[1] > 100 and wrong_team[1][0] == 0 and wrong_team[1][1] == 0 and wrong[1][1] == 0,
-		"deniable allies: %d sampled, chest clicks picked the other team %d times (was 104 of 426), bar clicks missed %d %s" % [
-			tried[1], wrong_team[1][0], wrong[1][1], examples])
-	_check("picks", wrong_team[0][0] + wrong_team[2][0] == 0 and wrong[0][1] + wrong[2][1] == 0,
-		"enemy creeps and heroes: chest clicks picked the other team %d times, bar clicks missed %d (of %d)" % [
-			wrong_team[0][0] + wrong_team[2][0], wrong[0][1] + wrong[2][1], tried[0] + tried[2]])
+		print("PROBE picks info  %s in reach: %d (bars %d); chest clicks wrong unit %d (other team %d), bar clicks wrong unit %d (other team %d)" % [
+			names[j], tried[j], bar_tried[j], wrong[j][0], wrong_team[j][0], wrong[j][1], wrong_team[j][1]])
+	_check("picks", tried[1] > 100 and bar_tried[1] > 100 and wrong_team[1][0] == 0 and wrong_team[1][1] == 0 and wrong[1][1] == 0,
+		"deniable allies: %d sampled (%d real bars), chest clicks picked the other team %d times (was 104 of 426), bar clicks missed %d %s" % [
+			tried[1], bar_tried[1], wrong_team[1][0], wrong[1][1], examples])
+	_check("picks", bar_tried[2] > 0 and hero_outer_tried > 0 and hero_outer_wrong == 0 and wrong_team[0][0] + wrong_team[2][0] == 0 and wrong[0][1] + wrong[2][1] == 0 and stack_ok,
+		"enemy creeps and heroes: %d real hero bars (%d outer-half samples, %d wrong), stacked hero frame (%s), chest other-team %d, bar misses %d (of %d)" % [
+			bar_tried[2], hero_outer_tried, hero_outer_wrong, stack_detail, wrong_team[0][0] + wrong_team[2][0], wrong[0][1] + wrong[2][1], bar_tried[0] + bar_tried[2]])
 	_check("picks", orders > 0 and orders_ok == orders,
-		"right-click on a deniable ally's chest attacks it by id: %d of %d became the hero's target" % [orders_ok, orders])
+		"right-click on a deniable ally's bar/chest attacks it by id: %d of %d became the hero's target" % [orders_ok, orders])
+	ov.free()
+	rig.free()
+	bhost.free()
 	layer.free()
 	vp.free()
 	world.free()
@@ -2089,6 +2270,27 @@ func _tooltips() -> void:
 	_check("tooltips", real_fonts and shop.size() == 50 and checked == 8 * SimBridge.playable_heroes() and bad.is_empty(),
 		"%d items (sale on/off), %d spells (all ranks) at 0%% and 40%% CDR, game fonts %s, %d layout errors %s" % [
 			shop.size(), checked / 2, real_fonts, bad.size(), "; ".join(bad.slice(0, 5))])
+	# P2 #25 & #26: unsellable Lodestar Scroll tooltip omits sale price and notes T/slot key;
+	# scoreboard item hover tooltip names item & tier cleanly within viewport bounds.
+	var g_tp := SimBridge.new()
+	g_tp.new_match(0, false, 7)
+	var tp_k := int(g_tp.tp_info()["item"])
+	var scroll_tip := Hud.item_tooltip(shop[tp_k], tp_k, true, vp, 0, tp_k)
+	var scroll_texts := PackedStringArray()
+	for run in scroll_tip.runs:
+		scroll_texts.append(String(run.text))
+	var joined := " | ".join(scroll_texts)
+	var scroll_ok := not joined.contains("Right-click to sell") and joined.contains("Cannot be sold") and joined.contains("Press T (or 1)")
+	var sb_bad := PackedStringArray()
+	var sb_at := Rect2(1300, 320, 22, 22)
+	for k in shop.size():
+		var st := Hud.scoreboard_item_tooltip(shop[k], k, sb_at, vp)
+		if st.runs.size() < 2 or String(st.runs[0].text) != String(shop[k][0]) or not String(st.runs[1].text).begins_with(Icons.TIER_NAMES[Icons.item_tier(k)]):
+			sb_bad.append("scoreboard tip %d" % k)
+		_tooltip_bounds(st, vp, "sb %s" % shop[k][0], sb_bad)
+	_check("tooltips", scroll_ok and sb_bad.is_empty(),
+		"P2 #25/#26: Lodestar Scroll tooltip honest & names slot key %s; all %d scoreboard hover tooltips valid (%d errors %s)" % [
+			scroll_ok, shop.size(), sb_bad.size(), "; ".join(sb_bad.slice(0, 4))])
 
 ## A 4x4 grid of mean colours over `r` of `img` (as tools/slice_icons.gd fingerprints a
 ## source cell), as 0..255 floats.
@@ -3151,6 +3353,67 @@ func _tiers() -> void:
 				detail = "ramp %d: %.2f -> %.2f m (tiers %.2f -> %.2f), steady %s" % [k / 7, hs[0], hs[24], lo, hi, steady]
 	_check("tiers", ramps.size() == 126 and climb_bad == 0,
 		"%d ramps climb steadily from their foot to their top's tier height; %d not %s" % [ramps.size() / 7, climb_bad, detail])
+	# P1 #12: front-to-back terrain raycast hits north-facing cliff lips across all zooms
+	var w := World.new()
+	w.mg = mg
+	var rview := SubViewport.new()
+	rview.size = Vector2i(1920, 1080)
+	root.add_child(rview)
+	var rcam := Camera3D.new()
+	rview.add_child(rcam)
+	rcam.current = true
+	rcam.fov = CameraRig.FOV
+	var lips: Array[Vector2] = []
+	for k in range(0, pts.size(), 3):
+		if int(pts[k + 2]) != 2:
+			continue
+		var lx: float = pts[k]
+		var ly: float = pts[k + 1]
+		if lx < 400.0 or lx > Defs.SIZE - 400.0 or ly < 400.0 or ly > Defs.SIZE - 400.0:
+			continue
+		if mg.height(lx, ly) - mg.height(lx, ly - 70.0) > 1.3:
+			lips.append(Vector2(lx, ly))
+			if lips.size() >= 12:
+				break
+	var ray_cases := 0
+	var ray_bad := 0
+	var ray_note := ""
+	for z: float in [CameraRig.ZMIN, 1.0, CameraRig.ZMAX]:
+		for lip in lips:
+			var foc := Vector2(lip.x, lip.y + 340.0)
+			rcam.global_transform = CameraRig.view_at(w.at(foc.x, foc.y), z)
+			var base_s := rcam.unproject_position(w.at(lip.x, lip.y))
+			for dy: float in [-8.0, -3.0, 0.0, 3.0, 8.0]:
+				var sc := base_s + Vector2(0.0, dy)
+				if sc.x < 10.0 or sc.x > 1910.0 or sc.y < 10.0 or sc.y > 1070.0:
+					continue
+				var ro := rcam.project_ray_origin(sc)
+				var rd := rcam.project_ray_normal(sc)
+				var got := w.ray_ground(ro, rd)
+				# ultra-fine 0.02 m front-to-back oracle for first surface crossing
+				var t0_ref := maxf(0.0, (World.RAY_H_MAX - ro.y) / rd.y)
+				var t1_ref := maxf(t0_ref + 0.01, (World.RAY_H_MIN - ro.y) / rd.y)
+				var ref_t := t1_ref
+				var t_cur := t0_ref
+				while t_cur <= t1_ref:
+					var rp_ref := ro + rd * t_cur
+					if rp_ref.y <= mg.height(rp_ref.x / Defs.S, rp_ref.z / Defs.S):
+						ref_t = t_cur
+						break
+					t_cur += 0.02
+				var ref_p := ro + rd * ref_t
+				var got_t := (got - ro).dot(rd)
+				ray_cases += 1
+				if absf(got_t - ref_t) > 0.16 or absf(got.y - ref_p.y) > 0.12:
+					ray_bad += 1
+					if ray_note == "":
+						ray_note = "z=%.2f lip(%.0f,%.0f) dy=%.0f: got t=%.2f y=%.2f vs first-hit t=%.2f y=%.2f" % [
+							z, lip.x, lip.y, dy, got_t, got.y, ref_t, ref_p.y]
+	_check("tiers", lips.size() >= 6 and ray_cases > 100 and ray_bad == 0,
+		"cliff-lip raycast across 3 zooms (%d north-facing lips, %d rays): %d projected past first hit %s" % [
+			lips.size(), ray_cases, ray_bad, ray_note])
+	rview.free()
+	w.free()
 
 # ------------------------------------------------------------------ round 4: escapes
 

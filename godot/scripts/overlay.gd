@@ -48,6 +48,10 @@ var _creep_i := PackedInt32Array()
 var _creep_anchor := PackedVector2Array()
 var _creep_box: Array[Rect2] = []
 var _creep_order := PackedInt32Array()
+## Structures and Tharvok placed this frame (parallel to their bar rects).
+var _struct_i := PackedInt32Array()
+var _struct_anchor := PackedVector2Array()
+var _struct_rect: Array[Rect2] = []
 ## The HUD's follow-hero button shows this frame (bars keep below it).
 var _follow_shown := false
 ## Reused polygon buffers for hostile hex frames (zero per-bar allocations).
@@ -143,28 +147,7 @@ func _draw_bars() -> void:
 	if _flash.size() < n:
 		_flash.resize(n)
 	var z := _zoom_k()
-	_follow_shown = battle.hud != null and battle.hud.follow_button_shown()
-	_boss_box = Rect2()
-	_hero_i.clear()
-	_hero_anchor.clear()
-	_hero_tag.clear()
-	_hero_chan.clear()
-	battle.units.clear_bars()
-	# Creeps are collected first so nearby bars can be staggered instead of merging.
-	_creep_i.clear()
-	_creep_anchor.clear()
-	for i in range(10, n):
-		var b := i * st
-		var kind := int(cur[b + Defs.U_KIND])
-		# structures and Tharvok get their own wide bars, outside the creep layout
-		var structure := kind == Defs.K_TOWER or kind == Defs.K_CORE or kind == Defs.K_BOSS
-		if structure:
-			continue
-		var p := _anchor(i, b, cam, vp)
-		if p.x > -1e8:
-			_creep_i.append(i)
-			_creep_anchor.append(p)
-	_layout_creeps(z, vp)
+	layout_bars(cam, vp, z)
 	for k in _creep_i.size():
 		var i := _creep_i[k]
 		var p := _creep_box[k].get_center() + Vector2(0, _creep_box[k].size.y * 0.5)
@@ -174,24 +157,10 @@ func _draw_bars() -> void:
 			canvas.draw_line(Vector2(anchor.x, _creep_box[k].end.y + 1.0), anchor - Vector2(0, 2.0),
 				Color(Defs.TEAM[team], 0.55), 1.0)
 		_small_bar(i, i * st, p, int(cur[i * st + Defs.U_KIND]), me_team, dt, z)
-	for i in range(10, n):
+	for k in _struct_i.size():
+		var i := _struct_i[k]
 		var b := i * st
-		var kind := int(cur[b + Defs.U_KIND])
-		if kind != Defs.K_TOWER and kind != Defs.K_CORE and kind != Defs.K_BOSS:
-			continue
-		var p := _anchor(i, b, cam, vp)
-		if p.x > -1e8:
-			_small_bar(i, b, p, kind, me_team, dt, z)
-	for i in mini(10, n):
-		var p := _anchor(i, i * st, cam, vp)
-		if p.x > -1e8:
-			var b := i * st
-			_hero_i.append(i)
-			_hero_anchor.append(p)
-			_hero_tag.append(_tag_of(int(cur[b + Defs.U_FLAGS])))
-			var nstrips := (1 if cur[b + Defs.U_CHAN] > 0.0 else 0) + (1 if cur[b + Defs.U_SHIELD] > 0.0 else 0) + (1 if pin_frac(i) > 0.0 else 0)
-			_hero_chan.append(nstrips)
-	_layout_heroes(z, vp)
+		_small_bar(i, b, _struct_anchor[k], int(cur[b + Defs.U_KIND]), me_team, dt, z)
 	# leaders first, so no line crosses another hero's frame
 	for k in _hero_i.size():
 		var p := _hero_anchor[k]
@@ -204,6 +173,64 @@ func _draw_bars() -> void:
 		_hero_bar(_hero_i[k], _hero_rect[k], _hero_tag[k], me_team, dt)
 	_shrine_meter(cam, vp)
 	_draw_popups(cam)
+
+## Compute final staggered creep, structure and stacked hero bar rects for this frame and
+## register every visible bar with `battle.units` so hovering or clicking any drawn HP bar
+## (including raised hero frames) targets that unit reliably.
+func layout_bars(cam: Camera3D, vp: Vector2, z: float) -> void:
+	if battle == null or battle.cur.is_empty():
+		return
+	var cur := battle.cur
+	var me_team := int(cur[Defs.U_TEAM])
+	var st := Defs.U_STRIDE
+	var n := cur.size() / st
+	_follow_shown = battle.hud != null and battle.hud.follow_button_shown()
+	_boss_box = Rect2()
+	_hero_i.clear()
+	_hero_anchor.clear()
+	_hero_tag.clear()
+	_hero_chan.clear()
+	_creep_i.clear()
+	_creep_anchor.clear()
+	_struct_i.clear()
+	_struct_anchor.clear()
+	_struct_rect.clear()
+	battle.units.clear_bars()
+	for i in range(10, n):
+		var b := i * st
+		var kind := int(cur[b + Defs.U_KIND])
+		var p := _anchor(i, b, cam, vp)
+		if p.x <= -1e8:
+			continue
+		if kind == Defs.K_TOWER or kind == Defs.K_CORE or kind == Defs.K_BOSS:
+			_struct_i.append(i)
+			_struct_anchor.append(p)
+			var sr := _small_bar_rect(p, kind, int(cur[b + Defs.U_FLAGS]), z)
+			_struct_rect.append(sr)
+			battle.units.note_bar(i, sr)
+			if kind == Defs.K_BOSS:
+				_boss_box = sr.grow_individual(CAP, NAME_SIZE + 9.0, CAP, 2.0)
+		else:
+			_creep_i.append(i)
+			_creep_anchor.append(p)
+	_layout_creeps(z, vp)
+	for k in _creep_i.size():
+		battle.units.note_bar(_creep_i[k], _creep_box[k])
+	for i in mini(10, n):
+		var p := _anchor(i, i * st, cam, vp)
+		if p.x > -1e8:
+			var b := i * st
+			_hero_i.append(i)
+			_hero_anchor.append(p)
+			_hero_tag.append(_tag_of(int(cur[b + Defs.U_FLAGS])))
+			var nstrips := (1 if cur[b + Defs.U_CHAN] > 0.0 else 0) + (1 if cur[b + Defs.U_SHIELD] > 0.0 else 0) + (1 if pin_frac(i) > 0.0 else 0)
+			_hero_chan.append(nstrips)
+	_layout_heroes(z, vp)
+	for k in _hero_i.size():
+		var i := _hero_i[k]
+		var ally := int(cur[i * st + Defs.U_TEAM]) == me_team
+		var hr: Rect2 = _hero_rect[k]
+		battle.units.note_bar(i, hr if ally else hr.grow_individual(CAP * 0.5, 0.0, CAP * 0.5, 0.0))
 
 ## The Gloamwell while it stands, over its pillar: a ring that fills as a side's claim
 ## builds (ours, and the enemy's while we see the ring), what is happening ("Claiming 1.8
@@ -340,13 +367,7 @@ func _layout_creeps(z: float, vp: Vector2) -> void:
 		box.position.y = maxf(box.position.y, Hud.bar_safe_top(vp, p.x, _follow_shown))
 		_creep_box[k] = box
 
-## Creeps, summons, towers and cores: a plain outlined bar.
-func _small_bar(i: int, b: int, p: Vector2, kind: int, me_team: int, dt: float, z: float) -> void:
-	var cur := battle.cur
-	var team := int(cur[b + Defs.U_TEAM])
-	var mhp := maxf(cur[b + Defs.U_MHP], 1.0)
-	var frac := clampf(cur[b + Defs.U_HP] / mhp, 0.0, 1.0)
-	var flags := int(cur[b + Defs.U_FLAGS])
+static func _small_bar_rect(p: Vector2, kind: int, flags: int, z: float) -> Rect2:
 	var w := CREEP_W * z
 	var h := CREEP_H
 	if kind == Defs.K_TOWER:
@@ -361,8 +382,17 @@ func _small_bar(i: int, b: int, p: Vector2, kind: int, me_team: int, dt: float, 
 	elif flags & Defs.F_SUMMON != 0:
 		w = 42.0 * z
 		h = 4.0
+	return Rect2(roundf(p.x - w * 0.5), roundf(p.y - h), roundf(w), h)
+
+## Creeps, summons, towers and cores: a plain outlined bar.
+func _small_bar(i: int, b: int, p: Vector2, kind: int, me_team: int, dt: float, z: float) -> void:
+	var cur := battle.cur
+	var team := int(cur[b + Defs.U_TEAM])
+	var mhp := maxf(cur[b + Defs.U_MHP], 1.0)
+	var frac := clampf(cur[b + Defs.U_HP] / mhp, 0.0, 1.0)
+	var flags := int(cur[b + Defs.U_FLAGS])
 	var ally := team == me_team
-	var r := Rect2(roundf(p.x - w * 0.5), roundf(p.y - h), roundf(w), h)
+	var r := _small_bar_rect(p, kind, flags, z)
 	battle.units.note_bar(i, r)
 	var tr := _trail_of(i, int(cur[b + Defs.U_ID]), frac, dt)
 	var view: UnitView = battle.units.view(i)
@@ -373,7 +403,7 @@ func _small_bar(i: int, b: int, p: Vector2, kind: int, me_team: int, dt: float, 
 		if hovered:
 			canvas.draw_rect(r.grow(2.0), edge, false, 2.0)
 	else:
-		var cap := minf(CAP, h + 1.0)
+		var cap := minf(CAP, r.size.y + 1.0)
 		_frame(r.grow(2.0 if hovered else 1.0), cap, Color(0, 0, 0, 0.9), Color(edge, 0.95) if hovered else Color(0, 0, 0, 0), 2.0)
 	if ally and flags & Defs.F_DENY != 0:
 		canvas.draw_rect(r.grow(2.0), Color(1, 1, 1, 0.8), false, 1.0)
