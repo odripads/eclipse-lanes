@@ -76,6 +76,7 @@ var counter := PackedFloat32Array()
 var courier_state := {}
 ## Landing markers for the teleports Dawn sees (SimBridge.teleports): a ring and a beam
 ## each, one pool for the match, team-tinted materials (prewarmed in _load).
+var teleports := PackedFloat32Array()
 var _tp_marks: Array[Node3D] = []
 var _tp_mats: Array[StandardMaterial3D] = []
 ## SimBridge.pings() this frame (x, y, kind, age, hero per ping of Dawn's), their markers
@@ -1400,9 +1401,7 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 				if a == 0:
 					hud.toast("A blow broke the Deep Pearl's heal")
 			Defs.Cue.TELEPORT_START:
-				if a == 0:
-					hud.toast("Teleporting    •    Stun, silence or any order breaks it")
-				elif _team_of(a) != me_team:
+				if a != 0 and _team_of(a) != me_team:
 					hud.toast("%s is teleporting in" % _hero_name(a))
 			Defs.Cue.TELEPORT:
 				var tv := units.view(a)
@@ -1516,9 +1515,10 @@ func _make_tp_marks() -> void:
 ## Show a marker at each teleport Dawn sees (its own heroes' always, an enemy's where it
 ## has vision of the landing): the ring tightens as the channel runs out.
 func _update_tp_marks() -> void:
+	teleports = bridge.teleports() if finale_t < 0.0 else PackedFloat32Array()
 	if _tp_marks.is_empty():
 		return
-	var tps := bridge.teleports() if finale_t < 0.0 else PackedFloat32Array()
+	var tps := teleports
 	var n := mini(tps.size() / 5, _tp_marks.size())
 	var pulse := 0.75 + 0.25 * sin(Time.get_ticks_msec() * 0.008)
 	for team in 2:

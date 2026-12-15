@@ -586,6 +586,17 @@ static func status_origin(vp: Vector2) -> Vector2:
 	var con := console_rect(vp)
 	return Vector2(con.position.x + 190.0, con.position.y - 46.0)
 
+## Channel panel sits on its own row above the status icons, strictly below toasts/warnings
+## at every canvas height (1920x1080, 1920x1248, ...).
+static func channel_rect(vp: Vector2) -> Rect2:
+	var con := console_rect(vp)
+	return Rect2(vp.x * 0.5 - 200.0, con.position.y - 108.0, 400.0, 50.0)
+
+## Warning, alert and toast strip: always 12 px clear above the channel panel.
+static func message_rect(vp: Vector2, w: float, h: float) -> Rect2:
+	var ch := channel_rect(vp)
+	return Rect2(vp.x * 0.5 - w * 0.5, ch.position.y - 12.0 - h, w, h)
+
 ## Screen areas the HUD always covers during play (frames included): the top bar, the
 ## personal tally, the pause button, the minimap, the console and the satchel.
 static func covered_rects(vp: Vector2) -> Array[Rect2]:
@@ -1401,6 +1412,7 @@ func _minimap() -> void:
 		var i := _mm_heroes[k]
 		var b := i * st
 		_mm_hero(_to_map(Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y])), int(cur[b + Defs.U_HERO]), int(cur[b + Defs.U_TEAM]) & 1, i == 0)
+	_mm_teleports(me_team)
 	for pg in _pings:
 		var p := _to_map(pg[0])
 		var t: float = pg[1]
@@ -1418,6 +1430,94 @@ func _minimap() -> void:
 	if pts.size() == 4:
 		pts.append(pts[0])
 		root.draw_polyline(pts, Color(1, 1, 1, 0.85), 1.5, true)
+
+## Nearest allied tower (or fountain) sim position for a teleport landing at `land`, or the
+## explicitly selected `struct_i` unit index when aiming.
+func _tp_anchor_sim(me_team: int, land: Vector2, struct_i := -2) -> Vector2:
+	var cur := battle.cur
+	var st := Defs.U_STRIDE
+	if struct_i >= 0 and struct_i * st + Defs.U_Y < cur.size():
+		return Vector2(cur[struct_i * st + Defs.U_X], cur[struct_i * st + Defs.U_Y])
+	var home: Vector2 = _fountains[me_team] if _fountains.size() == 2 else SimBridge.fountain(me_team)
+	if struct_i == -1:
+		return home
+	var best := home
+	var best_d := land.distance_to(home)
+	for i in range(10, cur.size() / st):
+		var b := i * st
+		if cur[b + Defs.U_HP] <= 0.0 or int(cur[b + Defs.U_TEAM]) != me_team:
+			continue
+		if int(cur[b + Defs.U_KIND]) != Defs.K_TOWER:
+			continue
+		var tp := Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y])
+		var d := land.distance_to(tp)
+		if d < best_d:
+			best_d = d
+			best = tp
+	return best
+
+## The Lodestar Scroll's minimap feedback targets right now (used by _mm_teleports and probes):
+## when aiming T, the selected tower/fountain and snapped landing; when channeling, active
+## visible teleport landings.
+func minimap_tp_targets() -> Dictionary:
+	var out := {"aiming": false, "too_close": false, "tower": Vector2.INF, "landing": Vector2.INF, "channeling": []}
+	if battle == null or battle.cur.is_empty():
+		return out
+	var me_team := int(battle.cur[Defs.U_TEAM])
+	if battle.aim_tp and not battle.aim_plan.is_empty() and battle.aim_plan.has("dest"):
+		var dest: Vector2 = battle.aim_plan["dest"]
+		out["aiming"] = true
+		out["too_close"] = bool(battle.aim_plan.get("too_close", false))
+		out["landing"] = dest
+		out["tower"] = _tp_anchor_sim(me_team, dest, int(battle.aim_plan.get("structure", -1)))
+	var tps := battle.teleports
+	if tps.is_empty() and battle.finale_t < 0.0 and battle.bridge != null:
+		tps = battle.bridge.teleports()
+	var list: Array = []
+	for k in tps.size() / 5:
+		var b := k * 5
+		var land := Vector2(tps[b + 2], tps[b + 3])
+		var hero_i := int(tps[b])
+		var entry := {
+			"hero": hero_i,
+			"team": clampi(int(tps[b + 1]), 0, 1),
+			"landing": land,
+			"left": float(tps[b + 4]),
+			"tower": _tp_anchor_sim(me_team, land) if hero_i == 0 else Vector2.INF,
+		}
+		list.append(entry)
+	out["channeling"] = list
+	return out
+
+## Draw the selected tower and snapped TP landing spot on the minimap while aiming and
+## channeling T, plus any other teleports Dawn sees.
+func _mm_teleports(me_team: int) -> void:
+	var info := minimap_tp_targets()
+	var me_m := _to_map(battle.me_pos()) if not battle.cur.is_empty() else Vector2.ZERO
+	var pulse := 0.65 + 0.35 * sin(_t * 7.0)
+	if bool(info["aiming"]):
+		var col: Color = Color(0.62, 0.66, 0.72) if bool(info["too_close"]) else Battle.TP_COL
+		var tm := _to_map(info["tower"] as Vector2)
+		var lm := _to_map(info["landing"] as Vector2)
+		root.draw_line(me_m, lm, Color(col, 0.45), 1.5, true)
+		root.draw_arc(tm, 11.5, 0, TAU, 28, Color(col, 0.9 * pulse), 2.2, true)
+		root.draw_circle(lm, 4.5, Color(0, 0, 0, 0.85))
+		root.draw_circle(lm, 3.0, col)
+		root.draw_arc(lm, 7.0 + 3.0 * pulse, 0, TAU, 24, Color(col, 0.95), 2.0, true)
+	for tp: Dictionary in info["channeling"]:
+		var hero_i := int(tp["hero"])
+		var team := int(tp["team"])
+		var lm := _to_map(tp["landing"] as Vector2)
+		var frac := clampf(float(tp["left"]) / maxf(battle.tp_channel, 0.1), 0.0, 1.0)
+		var col: Color = Battle.TP_COL if hero_i == 0 else Defs.TEAM[team].lightened(0.35)
+		if hero_i == 0:
+			var tw: Vector2 = tp["tower"]
+			if tw != Vector2.INF:
+				root.draw_arc(_to_map(tw), 11.5, 0, TAU, 28, Color(col, 0.85), 2.0, true)
+			root.draw_line(me_m, lm, Color(col, 0.6), 1.6, true)
+		root.draw_arc(lm, 5.5 + 13.0 * frac, 0, TAU, 28, Color(col, 0.95), 2.2, true)
+		root.draw_circle(lm, 4.2, Color(0, 0, 0, 0.85))
+		root.draw_circle(lm, 2.8, col)
 
 const MM_HERO_R := 11.0
 const DISC_N := 20
@@ -1859,15 +1959,16 @@ func _status_row(st: Dictionary) -> void:
 		_tooltip = status_tooltip(hover[0], hover[1], s, hover[2], _vp)
 	if s["channel"] > 0.0:
 		var hero: int = battle.hero
-		var con := console_rect(_vp)
 		# slot 4 is a Lodestar Scroll being read (sim TP_SLOT), 0-3 the hero's spells
 		var cs := int(s["channel_slot"])
 		var sname: String = "Lodestar Scroll" if cs == 4 else String(battle.spells[clampi(cs, 0, 3)][0])
-		var cr := Rect2(_vp.x * 0.5 - 150, con.position.y - 120, 300, 44)
-		Ui.panel(root, cr, Color(Defs.INK, 0.94), Defs.ACCENT[hero % Defs.ACCENT.size()], 4, 1, false)
-		Ui.mid(root, "Channelling %s" % sname, cr.get_center().x, cr.position.y + 22, 17, Defs.LIGHT, Ui.bold())
+		var left := float(s["channel"])
+		var cr := channel_rect(_vp)
+		var col: Color = Battle.TP_COL if cs == 4 else Defs.ACCENT[hero % Defs.ACCENT.size()]
+		Ui.panel(root, cr, Color(Defs.INK, 0.94), col, 4, 1, false)
+		Ui.fit(root, "Channelling %s    •    %.1f s    •    S cancels" % [sname, left], cr.get_center().x, cr.position.y + 24, 16, Defs.LIGHT, cr.size.x - 24.0)
 		var full := battle.tp_channel if cs == 4 else 3.05
-		Ui.bar(root, Rect2(cr.position.x + 16, cr.end.y - 13, cr.size.x - 32, 6), clampf(s["channel"] / full, 0.0, 1.0), Defs.ACCENT[hero % Defs.ACCENT.size()])
+		Ui.bar(root, Rect2(cr.position.x + 16, cr.end.y - 13, cr.size.x - 32, 6), clampf(left / full, 0.0, 1.0), col)
 
 ## One effect icon in r: `row` from Icons.STATUS, `v` left of it (seconds; a shield's
 ## strength), its sweep against the most `seen` holds for it, and with `caption` the
@@ -2569,12 +2670,12 @@ func _messages(st: Dictionary) -> void:
 	var cx := _vp.x * 0.5
 	var w := _warning(st)
 	if w != "":
-		var r := Rect2(cx - 260, _vp.y - 300, 520, 46)
+		var r := message_rect(_vp, 520, 46)
 		Ui.panel(root, r, Defs.INK, Defs.TEAM[1])
 		Ui.mid(root, w, cx, r.end.y - 15, 20, Defs.LIGHT, Ui.bold())
 		return
 	if _alert_t > 0.0:
-		var r := Rect2(cx - 240, _vp.y - 300, 480, 42)
+		var r := message_rect(_vp, 480, 42)
 		Ui.panel(root, r, Defs.INK, _alert_c)
 		Ui.mid(root, _alert, cx, r.end.y - 14, 19, Defs.LIGHT)
 		return
@@ -2583,6 +2684,11 @@ func _messages(st: Dictionary) -> void:
 		msg = _toast
 	elif battle.bridge.time() < 12.0:
 		msg = "Wait for your wave    •    Stay behind it    •    H to walk home"
+	elif battle.aim_tp:
+		if bool(battle.aim_plan.get("too_close", false)):
+			msg = "Too close to teleport    •    Pick a farther tower or the fountain"
+		else:
+			msg = "Lodestar Scroll    •    Click an allied tower or fountain (field or minimap)    •    Right-click cancels"
 	elif battle.aim_slot >= 0:
 		var spell_name: String = battle.spells[battle.aim_slot][0]
 		if bool(battle.aim_plan.get("walk", false)):
@@ -2593,7 +2699,7 @@ func _messages(st: Dictionary) -> void:
 		msg = "Attack-move    •    Click a target or the ground"
 	if msg != "":
 		var tw := Ui.width_of(msg, 19) + 60
-		var r := Rect2(cx - tw * 0.5, _vp.y - 300, tw, 42)
+		var r := message_rect(_vp, tw, 42)
 		var a := clampf(_toast_t * 3.0, 0.0, 1.0) if _toast_t > 0.0 else 1.0
 		Ui.panel(root, r, Color(Defs.INK, 0.92 * a), Color(Defs.SOFT, 0.6 * a))
 		Ui.mid(root, msg, cx, r.end.y - 14, 19, Color(Defs.LIGHT, a))

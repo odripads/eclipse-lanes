@@ -818,6 +818,10 @@ func _controls() -> void:
 	_key(b, KEY_T)
 	var aiming := b.aim_tp
 	var plan := b.bridge.tp_plan(aim_at.x, aim_at.y)
+	b.aim_plan = plan
+	var mm_aim := hud.minimap_tp_targets()
+	var mm_aim_ok := bool(mm_aim["aiming"]) and (mm_aim["landing"] as Vector2).distance_to(plan["dest"]) < 1.0 \
+		and (mm_aim["tower"] as Vector2).distance_to(tp_at) < 1.0
 	var dest: Vector2 = plan["dest"]
 	var plan_ok := int(plan["structure"]) == tw and dest.distance_to(tp_at) > 100.0 and dest.distance_to(tp_at) <= 360.0 \
 		and not bool(plan["too_close"]) and bool(plan["ready"])
@@ -827,7 +831,28 @@ func _controls() -> void:
 	b._unhandled_input(rc)
 	var cancelled := not b.aim_tp
 	_key(b, KEY_T)
+	hud._toast = ""
+	hud._toast_t = 0.0
+	b.bridge.take_cues()
 	b.minimap_click(aim_at, MOUSE_BUTTON_LEFT)
+	b._handle_cues(b.bridge.take_cues())
+	b.teleports = b.bridge.teleports()
+	var no_tp_toast := hud._toast_t <= 0.0
+	var mm_chan := hud.minimap_tp_targets()
+	var mm_chan_list: Array = mm_chan["channeling"]
+	var mm_chan_ok := mm_chan_list.size() == 1 and (mm_chan_list[0]["landing"] as Vector2).distance_to(dest) < 1.0 \
+		and (mm_chan_list[0]["tower"] as Vector2).distance_to(tp_at) < 1.0
+	# P1 #14: channel bar and warning/toast rows never overlap at 1920x1080 or 1920x1248
+	var ch_clear := true
+	for sz: Vector2 in [Vector2(1920, 1080), Vector2(1920, 1248)]:
+		var ch := Hud.channel_rect(sz)
+		var warn := Hud.message_rect(sz, 520.0, 46.0)
+		var tst := Hud.message_rect(sz, 480.0, 42.0)
+		var st_y := Hud.status_origin(sz).y
+		ch_clear = ch_clear and warn.end.y < ch.position.y and tst.end.y < ch.position.y and ch.end.y < st_y
+	_check("controls", ch_clear and no_tp_toast and mm_aim_ok and mm_chan_ok,
+		"P1 #14 TP HUD: channel/message clear at 1080p & 1248p %s, no overlapping TP start toast %s, minimap TP aim %s & channel %s" % [
+			ch_clear, no_tp_toast, mm_aim_ok, mm_chan_ok])
 	var info := b.bridge.tp_info()
 	var marks := b.bridge.teleports()
 	var reading := bool(info["reading"]) and not b.aim_tp and marks.size() == 5 and int(marks[0]) == 0 \
