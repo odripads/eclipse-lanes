@@ -215,7 +215,9 @@ impl Juice {
                         size: 34.,
                     });
                 }
-                Cue::Miss { src, tgt, cause } if visible && near(c.pos) => {
+                Cue::Miss { src, tgt, cause }
+                    if visible && tgt < g.units.len() && !g.hidden(tgt, 0) && near(c.pos) =>
+                {
                     let at = g.units.get(tgt).map_or(c.pos, |u| u.pos);
                     let text = if src != 0 {
                         "miss"

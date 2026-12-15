@@ -88,7 +88,7 @@ pub(super) fn star(p: Vec2, r: f32, c: Color) {
 }
 
 /// Quick visual for a spell `Fx` of kind 7 or above (see `contract::Fx`).
-pub fn spell_fx(e: &Fx, time: f32) {
+pub fn spell_fx(e: &Fx, time: f32, team: usize) {
     let t = (1. - e.life / e.duration).clamp(0., 1.);
     let fade = 1. - t;
     let (to, r) = (e.to, e.radius);
@@ -262,10 +262,11 @@ pub fn spell_fx(e: &Fx, time: f32) {
             }
         }
         19 => {
+            let from = if e.from_seen[team.min(1)] { e.from } else { to };
             let n = 10;
             for k in 0..n {
                 let f = k as f32 / n as f32;
-                let p = e.from.lerp(to, f) + vec2(0., (f * 12. + time * 9.).sin() * 10. - 40.);
+                let p = from.lerp(to, f) + vec2(0., (f * 12. + time * 9.).sin() * 10. - 40.);
                 draw_circle(
                     p.x,
                     p.y,

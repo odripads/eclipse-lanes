@@ -1309,7 +1309,7 @@ func _update_aim() -> void:
 		var wp := rig.sim_at(get_viewport().get_mouse_position())
 		aim_plan = bridge.ward_plan(wp.x, wp.y)
 		var wv := units.view(0)
-		fx.aim(aim_plan, WARD_COL, wv.global_position if wv else Vector3.INF)
+		fx.aim(aim_plan if bool(aim_plan.get("ready", false)) else {}, WARD_COL, wv.global_position if wv else Vector3.INF)
 		return
 	aim_ward = false
 	if aim_slot < 0 or not me_alive():
@@ -1437,12 +1437,13 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 			Defs.Cue.SHRINE_RISE:
 				hud.alert("The Gloamwell rises in the %s river" % ("north" if x % 2 == 0 else "south"), pos)
 			Defs.Cue.MISS:
-				var tv := units.view(x)
-				var at := tv.head() + Vector3(0, 0.3, 0) if tv and tv.alive else world.at(pos.x, pos.y, 2.4)
-				var label := "miss"
-				if a == 0:
-					label = "Evaded" if int(c[b + 6]) == 1 else "Uphill miss"
-				overlay.popup(label, at, Color(0.92, 0.9, 0.86), 1.05 if a == 0 or x == 0 else 0.85)
+				if not _hidden(x):
+					var tv := units.view(x)
+					var at := tv.head() + Vector3(0, 0.3, 0) if tv and tv.alive else world.at(pos.x, pos.y, 2.4)
+					var label := "miss"
+					if a == 0:
+						label = "Evaded" if int(c[b + 6]) == 1 else "Uphill miss"
+					overlay.popup(label, at, Color(0.92, 0.9, 0.86), 1.05 if a == 0 or x == 0 else 0.85)
 			Defs.Cue.PLANT:
 				if a == 0:
 					var wi := bridge.ward_info()
@@ -1743,7 +1744,7 @@ func _handle_spawned(s: PackedFloat32Array) -> void:
 		var b := k * Defs.E_STRIDE
 		var t0 := Perf.start()
 		fx.spell(int(s[b]), int(s[b + 1]), Vector2(s[b + 2], s[b + 3]), Vector2(s[b + 4], s[b + 5]),
-			s[b + 6], s[b + 8], int(s[b + 9]), int(s[b + 10]))
+			s[b + 6], s[b + 8], int(s[b + 9]), int(s[b + 10]), s[b + 12] != 0.0)
 		Perf.add_since("cues/spell%d" % int(s[b]), t0)
 
 ## Row of team `team`'s core in `cur`, or -1.

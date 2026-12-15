@@ -2763,7 +2763,7 @@ static func relic_tooltip(name: String, st: Dictionary, vp: Vector2) -> Tooltip:
 		layout.wrap("Drink to heal to full health and mana over %s. Any blow breaks the heal." % secs(times[2]), 16, width)
 		var n := int(st.get("pearls", 0))
 		var ready := bool(st.get("pearl_ready", true))
-		layout.line(("V or click to drink" if ready else "Not while healing or stunned") + ("    •    %d held" % n if n > 1 else ""), 15, Defs.SOFT)
+		layout.line(("V or click to drink" if ready else "Not while healing or items are disabled") + ("    •    %d held" % n if n > 1 else ""), 15, Defs.SOFT)
 	var console := console_rect(vp)
 	layout.place(Vector2(console.end.x - 120, console.position.y - 130), vp)
 	return layout
@@ -2818,6 +2818,11 @@ func _messages(st: Dictionary) -> void:
 			msg = "Too close to teleport    •    Pick a farther tower or the fountain"
 		else:
 			msg = "Lodestar Scroll    •    Click an allied tower or fountain (field or minimap)    •    Right-click cancels"
+	elif battle.aim_ward:
+		if bool(battle.bridge.ward_info().get("disabled", false)):
+			msg = "Watchlight can't be planted now    •    Items are disabled    •    Right-click cancels"
+		else:
+			msg = "Watchlight    •    Click the ground to plant    •    Right-click cancels"
 	elif battle.aim_slot >= 0:
 		var spell_name: String = battle.spells[battle.aim_slot][0]
 		if mouse_over_ui():

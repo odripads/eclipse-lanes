@@ -16,7 +16,7 @@ pub const UNIT_STRIDE: usize = 32;
 /// Floats per projectile in `projectiles()`.
 pub const PROJ_STRIDE: usize = 10;
 /// Floats per effect in `effects()` and `take_spawned()`.
-pub const FX_STRIDE: usize = 12;
+pub const FX_STRIDE: usize = 13;
 /// Floats per cue in `take_cues()`.
 pub const CUE_STRIDE: usize = 8;
 /// Floats per travelling spell in `missiles()`.
@@ -239,6 +239,7 @@ impl SimBridge {
                 hero,
                 slot,
                 src,
+                e.from_seen[0] as u8 as f32,
             ]);
         }
     }
@@ -540,7 +541,7 @@ impl SimBridge {
     }
 
     /// Live spell effects (legacy basic-attack streaks are skipped):
-    /// kind, team, from x/y, to x/y, radius, life, duration, -1, -1, -1.
+    /// kind, team, from x/y, to x/y, radius, life, duration, -1, -1, -1, origin visible.
     #[func]
     fn effects(&self) -> PackedFloat32Array {
         let g = self.game();
@@ -562,6 +563,7 @@ impl SimBridge {
                 -1.,
                 -1.,
                 -1.,
+                e.from_seen[0] as u8 as f32,
             ]);
         }
         PackedFloat32Array::from(out)
@@ -930,7 +932,10 @@ impl SimBridge {
         d.set("walk", walk);
         d.set("stand", v(stand));
         d.set("target", -1i64);
-        d.set("ready", g.units[0].hp > 0. && g.units[0].items[sim::WATCHLIGHT] > 0);
+        d.set(
+            "ready",
+            g.units[0].hp > 0. && g.units[0].items[sim::WATCHLIGHT] > 0 && !g.items_disabled(0),
+        );
         d
     }
     /// T (or the scroll's slot key), then a click: read a Lodestar Scroll toward

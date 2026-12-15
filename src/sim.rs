@@ -2786,7 +2786,8 @@ impl Game {
 
     fn fx(&mut self, from: Vec2, to: Vec2, radius: f32, team: usize, duration: f32, kind: usize) {
         let s = &self.inner.sight;
-        let seen = [0, 1].map(|t| t == team || s.sees(t, from) || s.sees(t, to));
+        let from_seen = [0, 1].map(|t| t == team || s.sees(t, from));
+        let seen = [0, 1].map(|t| from_seen[t] || s.sees(t, to));
         self.effects.push(Fx {
             from,
             to,
@@ -2796,6 +2797,24 @@ impl Game {
             duration,
             kind,
             seen,
+            from_seen,
+        });
+    }
+
+    fn targeted_fx(&mut self, unit: usize, from: Vec2, to: Vec2, duration: f32, kind: usize) {
+        let team = self.units[unit].team;
+        let from_seen = [0, 1].map(|t| t == team || (self.sees(t, from) && !self.hidden(unit, t)));
+        let seen = [0, 1].map(|t| from_seen[t] || self.sees(t, to));
+        self.effects.push(Fx {
+            from,
+            to,
+            radius: 0.,
+            team,
+            life: duration,
+            duration,
+            kind,
+            seen,
+            from_seen,
         });
     }
 
@@ -2821,6 +2840,7 @@ impl Game {
             duration,
             kind,
             seen,
+            from_seen: seen,
         });
     }
 
@@ -2877,7 +2897,9 @@ impl Game {
             | Cue::Bash { src, .. } => {
                 own(src) || (sees && src < self.units.len() && !self.hidden(src, team))
             }
-            Cue::Miss { src, tgt, .. } => own(src) || own(tgt) || sees,
+            Cue::Miss { tgt, .. } => {
+                own(tgt) || (sees && tgt < self.units.len() && !self.hidden(tgt, team))
+            }
             // a delivery is the team's own business, and so is a ping
             Cue::Delivered { unit } => own(unit),
             Cue::TargetLost { src } | Cue::Ping { src, .. } => own(src),
@@ -5740,6 +5762,10 @@ impl Game {
                 .first()
                 .is_some_and(|&c| !grid.line_clear(pos, c))
             || (plan.corners.is_empty() && !grid.line_clear(pos, plan.target))
+            || (plan.corners.is_empty()
+                && plan.goal != p
+                && matches!(self.inner.ex[i].order, Order::Attack(..))
+                && !grid.line_clear(pos, grid.reachable_goal(pos, p)))
         {
             let target = grid.reachable_goal(pos, p);
             let corners = if grid.line_clear(pos, target) {
@@ -6583,7 +6609,9 @@ impl Game {
                     let last = self.inner.ex[i]
                         .chase_last
                         .filter(|&(unit, unit_id, _)| unit == t && unit_id == id);
-                    if i == 0 && !self.inner.autopilot {
+                    let disappeared =
+                        self.valid((t, id)) && self.hidden(t, team) && self.inner.ex[t].aloft <= 0.;
+                    if i == 0 && !self.inner.autopilot && disappeared {
                         if let Some((_, _, last)) = last {
                             let from = self.units[i].pos;
                             let to = from + (last - from).clamp_length_max(600.);
@@ -7524,14 +7552,14 @@ impl Game {
         self.use_pearl_by(0)
     }
 
-    /// Hero `i` holds a Pearl and may use it now (alive, not stunned, not already healing).
+    /// Hero `i` holds a Pearl and may use it now (alive, items enabled, not already healing).
     pub fn pearl_ready(&self, i: usize) -> bool {
         i < 10
             && self.alive(i)
             && self.winner.is_none()
             && self.inner.ex[i].pearls > 0
             && self.inner.ex[i].pearl_t <= 0.
-            && self.inner.ex[i].stun <= 0.
+            && !self.items_disabled(i)
     }
 
     pub(crate) fn use_pearl_by(&mut self, i: usize) -> bool {
@@ -7542,8 +7570,8 @@ impl Game {
         let e = &mut self.inner.ex[i];
         e.pearls -= 1;
         e.pearl_t = PEARL_TIME;
-        let (at, team) = (self.units[i].pos, self.units[i].team);
-        self.fx(at, at, 60., team, PEARL_TIME, 11);
+        let at = self.units[i].pos;
+        self.self_fx(i, at, at, 60., PEARL_TIME, 11);
         self.cue(at, Cue::PearlUse { unit: i });
         true
     }
@@ -8668,6 +8696,88 @@ mod tests {
         assert!(g
             .cues_since(0)
             .any(|c| c.pos == last && matches!(c.cue, Cue::TargetLost { src: 0 })));
+    }
+
+    #[test]
+    fn a_small_turn_behind_trees_replans_the_new_endpoint() {
+        let grid = nav::grid();
+        let a = grid.nearest_open(vec2(700., 3300.));
+        let mut pair = None;
+        'search: for reach in [180., 260., 340., 480.] {
+            for k in 0..48 {
+                let b = grid.nearest_open(
+                    a + Vec2::from_angle(k as f32 * std::f32::consts::TAU / 48.) * reach,
+                );
+                if !grid.line_clear(a, b) {
+                    continue;
+                }
+                for j in 0..24 {
+                    let c = grid.nearest_open(
+                        b + Vec2::from_angle(j as f32 * std::f32::consts::TAU / 24.) * 30.,
+                    );
+                    if b.distance(c) <= 40. && !grid.line_clear(a, c) {
+                        pair = Some((b, c));
+                        break 'search;
+                    }
+                }
+            }
+        }
+        let (b, c) = pair.expect("no small turn behind a tree found");
+        let mut g = quiet(0);
+        g.units[0].pos = a;
+        let _ = g.waypoint(0, b, 0.);
+        assert!(g.inner.ex[0].plan.corners.is_empty());
+        g.inner.ex[0].plan.at = g.time;
+        g.inner.ex[0].order = Order::Attack(5, g.units[5].id);
+        let _ = g.waypoint(0, c, 0.);
+        assert_eq!(g.inner.ex[0].plan.goal, c);
+        assert!(!g.inner.ex[0].plan.corners.is_empty());
+    }
+
+    #[test]
+    fn kills_denies_and_visible_airborne_targets_never_start_a_lost_sight_chase() {
+        for airborne in [false, true] {
+            let mut g = quiet(0);
+            let last = g.units[0].pos + vec2(300., 0.);
+            g.units[5].pos = last;
+            g.update_sight();
+            g.order(last, false);
+            g.step(1. / 30.);
+            assert_eq!(g.inner.ex[0].chase_last, Some((5, g.units[5].id, last)));
+            if airborne {
+                g.inner.ex[5].aloft = 2.;
+            } else {
+                g.damage(0, 5, 1e7, false);
+            }
+            let seq = g.inner.cue_seq;
+            g.step(1. / 30.);
+            assert!(
+                !matches!(g.inner.ex[0].order, Order::Move(_)),
+                "airborne={airborne}"
+            );
+            assert!(!g
+                .cues_since(seq)
+                .any(|c| matches!(c.cue, Cue::TargetLost { src: 0 })));
+            assert_eq!(g.inner.ex[0].chase_last, None);
+        }
+
+        let mut g = quiet(0);
+        let last = g.units[0].pos + vec2(300., 0.);
+        let ally = creep(&mut g, 0, Kind::Melee, last);
+        g.units[ally].hp = 0.2 * g.units[ally].max_hp;
+        g.order(last, false);
+        g.step(1. / 30.);
+        assert_eq!(
+            g.inner.ex[0].chase_last,
+            Some((ally, g.units[ally].id, last))
+        );
+        g.damage(0, ally, 1e7, false);
+        let seq = g.inner.cue_seq;
+        g.step(1. / 30.);
+        assert!(!matches!(g.inner.ex[0].order, Order::Move(_)));
+        assert!(!g
+            .cues_since(seq)
+            .any(|c| matches!(c.cue, Cue::TargetLost { src: 0 })));
     }
 
     #[test]
@@ -11756,6 +11866,68 @@ mod tests {
         assert!(!g.shows_zone(0, &z), "an aura gave an invisible hero away");
     }
 
+    #[test]
+    fn concealed_item_origins_stay_hidden_while_public_impacts_remain() {
+        let mut g = quiet(0);
+        let enemy = 5;
+        g.units[enemy].pos = g.units[0].pos + vec2(120., 0.);
+        g.inner.ex[enemy].stun = 0.;
+        g.inner.ex[enemy].invis = 5.;
+        g.inner.ex[enemy].pearls = 1;
+        g.update_sight();
+        assert!(g.sees(0, g.units[enemy].pos) && g.hidden(enemy, 0));
+        assert!(g.use_pearl_by(enemy));
+        let bloom = g.effects.last().unwrap();
+        assert_eq!(bloom.kind, 11);
+        assert_eq!(bloom.seen, [false, true]);
+        assert_eq!(bloom.from_seen, [false, true]);
+
+        for k in [HUSHFALL_SCEPTER, WYRDWOOD_STAFF, ARCFLARE_WAND] {
+            let mut g = quiet(0);
+            let enemy = 5;
+            g.units[0].pos = ARENA;
+            g.units[enemy].pos = ARENA + vec2(220., 0.);
+            g.units[enemy].items[k] = 1;
+            g.inner.ex[enemy].stun = 0.;
+            g.inner.ex[enemy].invis = 5.;
+            g.update_sight();
+            assert!(g.sees(0, g.units[enemy].pos) && g.hidden(enemy, 0));
+            let first = g.effects.len();
+            let slot = active_slot(k).unwrap();
+            assert!(
+                g.use_item_by(enemy, slot, g.units[0].pos),
+                "{} failed",
+                SHOP[k].0
+            );
+            let beam = g.effects[first..]
+                .iter()
+                .find(|e| e.kind == 19 && e.from != e.to)
+                .unwrap();
+            assert!(beam.seen[0], "{} hid its visible impact", SHOP[k].0);
+            assert!(!beam.from_seen[0], "{} disclosed its caster", SHOP[k].0);
+            assert!(beam.seen[1] && beam.from_seen[1]);
+        }
+    }
+
+    #[test]
+    fn misses_do_not_reveal_a_target_hidden_from_the_viewer() {
+        let mut g = quiet(0);
+        let enemy = 5;
+        g.units[enemy].pos = g.units[0].pos + vec2(200., 0.);
+        g.inner.ex[enemy].invis = 5.;
+        g.update_sight();
+        assert!(g.hidden(enemy, 0));
+        let src_id = g.units[0].id;
+        g.miss(0, src_id, enemy, MissCause::Evaded);
+        let cue = g.cues_since(g.inner.cue_seq - 1).last().unwrap();
+        assert_eq!(cue.heard_by(0), Heard::Hidden);
+        assert_eq!(cue.heard_by(1), Heard::Seen);
+        g.inner.ex[enemy].invis = 0.;
+        g.miss(0, src_id, enemy, MissCause::Evaded);
+        let cue = g.cues_since(g.inner.cue_seq - 1).last().unwrap();
+        assert_eq!(cue.heard_by(0), Heard::Seen);
+    }
+
     /// The critic's round-3 measurement (player hero 8, seed 7, bots on both sides):
     /// every enemy level-up, deny, creep or summon death and spell effect in a cell
     /// Dawn can't see must stay hidden from Dawn's client.
@@ -13763,6 +13935,47 @@ mod tests {
     }
 
     #[test]
+    fn returned_cargo_cannot_strand_a_paid_cleaver() {
+        let mut g = quiet(2);
+        for k in [
+            EMBER_BLADE,
+            THIRST_FANG,
+            ASTRAL_ORB,
+            PENUMBRA_SILK,
+            SWIFT_BOOTS,
+        ] {
+            g.units[0].items[k] = 1;
+        }
+        g.units[0].gold = 20_000;
+        g.set_auto_buy(false);
+        for _ in 0..2 {
+            assert!(g.buy(FOCUS_PRISM));
+        }
+        assert_eq!(g.courier_delivery(), Delivery::Queued);
+        advance(&mut g, 4.);
+        assert_eq!(g.courier(0).carry[FOCUS_PRISM], 2);
+
+        for _ in 0..4 {
+            assert!(g.buy(FOCUS_PRISM));
+        }
+        assert!(g.buy(CAIRN_BELT));
+        assert!(g.buy(QUICKTHORN_GLOVES));
+        assert!(g.buy_recipe(BRIGHTIRON_CLEAVER));
+        assert_eq!(g.courier_delivery(), Delivery::AlreadyQueued);
+        for _ in 0..90 * 30 {
+            g.step(1. / 30.);
+            if g.units[0].items[BRIGHTIRON_CLEAVER] > 0 {
+                break;
+            }
+        }
+        assert_eq!(g.units[0].items[BRIGHTIRON_CLEAVER], 1);
+        assert_eq!(g.units[0].items[EMBER_BLADE], 0);
+        assert_eq!(g.purse(0).recipes[BRIGHTIRON_CLEAVER], 0);
+        assert_eq!(g.courier(0).carry[CAIRN_BELT], 0);
+        assert_eq!(g.courier(0).carry[QUICKTHORN_GLOVES], 0);
+    }
+
+    #[test]
     fn second_courier_call_queues_a_return_and_fetch_for_new_stock() {
         let mut g = quiet(0);
         g.units[0].gold = 10_000;
@@ -15236,6 +15449,28 @@ mod tests {
         g.drop_item(TIDE_EMBER, at(1700., 1600.), g.time + 5.);
         advance(&mut g, 5.5);
         assert!(g.inner.drops.is_empty());
+    }
+
+    #[test]
+    fn deep_pearl_uses_the_shared_item_lockout() {
+        for disable in 0..4 {
+            let mut g = quiet(0);
+            g.inner.ex[0].pearls = 1;
+            let e = &mut g.inner.ex[0];
+            match disable {
+                0 => e.stun = 2.,
+                1 => e.hex = 2.,
+                2 => e.knock_t = 2.,
+                _ => e.aloft = 2.,
+            }
+            assert!(!g.pearl_ready(0), "disable {disable}");
+            assert!(!g.use_pearl(), "disable {disable}");
+            assert_eq!(g.inner.ex[0].pearls, 1, "disable {disable}");
+        }
+        let mut g = quiet(0);
+        g.inner.ex[0].pearls = 1;
+        g.inner.ex[0].silence = 2.;
+        assert!(g.use_pearl(), "silence does not disable items");
     }
 
     #[test]
