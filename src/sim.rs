@@ -12100,6 +12100,85 @@ mod tests {
     }
 
     #[test]
+    fn mid_tier_boots_quickstep_welltap_and_steadfast() {
+        let (mut g, slot) = using(0, HASTEWEAVE_BOOTS);
+        let p = g.units[0].pos;
+        let speed = g.speed(0);
+        assert!(g.use_item(slot, p));
+        let (t, ms, attack) = QUICKSTEP;
+        assert!((g.inner.ex[0].haste - t).abs() < 0.01);
+        assert!((g.speed(0) - speed * (1. + ms)).abs() < 0.5);
+        assert_eq!(g.inner.ex[0].haste_as, attack);
+        assert_eq!(g.inner.ex[0].item_cd[slot], 24.);
+        assert!(!g.use_item(slot, p), "Quickstep ignored its cooldown");
+        advance(&mut g, t + 0.2);
+        assert!((g.speed(0) - speed).abs() < 0.5);
+
+        let (mut g, slot) = using(0, SUNSTRIDE_SABATONS);
+        let p = g.units[0].pos;
+        let (r, base, per) = WELLTAP;
+        let (near, far, foe) = (1, 2, 5);
+        g.units[near].pos = p + vec2(r - 100., 0.);
+        g.units[far].pos = p + vec2(r + 200., 0.);
+        g.units[foe].pos = p + vec2(0., 200.);
+        for j in [0, near, far, foe] {
+            g.units[j].mana = 0.;
+        }
+        assert!(g.use_item(slot, p));
+        let mana = base + per * g.units[0].level as f32;
+        for (j, filled) in [(0, true), (near, true), (far, false), (foe, false)] {
+            let want = if filled {
+                mana.min(g.units[j].max_mana)
+            } else {
+                0.
+            };
+            assert!((g.units[j].mana - want).abs() < 0.01, "hero {j}");
+        }
+        assert_eq!(g.inner.ex[0].item_cd[slot], 48.);
+
+        let (mut g, slot) = using(0, GALEBORNE_GREAVES);
+        let p = g.units[0].pos;
+        g.inner.ex[0].slow = 3.;
+        g.inner.ex[0].slow_pct = 0.5;
+        assert!(g.use_item(slot, p));
+        let (base, per, t) = STEADFAST;
+        let e = &g.inner.ex[0];
+        assert_eq!((e.slow, e.slow_pct), (0., 0.));
+        assert!((e.shield - (base + per * g.units[0].level as f32)).abs() < 0.01);
+        assert!((e.shield_t - t).abs() < 0.01);
+        assert_eq!(e.item_cd[slot], 34.);
+        let hp = g.units[0].hp;
+        g.damage(5, 0, 50., true);
+        assert_eq!(g.units[0].hp, hp, "Steadfast let a small hit through");
+    }
+
+    #[test]
+    fn bots_use_mid_tier_boot_actives_and_keep_them_as_upgrades() {
+        for boots in [HASTEWEAVE_BOOTS, SUNSTRIDE_SABATONS, GALEBORNE_GREAVES] {
+            let (mut g, slot) = using(0, boots);
+            let p = g.units[0].pos;
+            g.units[0].hp = 0.3 * g.units[0].max_hp;
+            g.units[0].mana = 0.2 * g.units[0].max_mana;
+            g.units[5].pos = p + vec2(200., 0.);
+            g.update_sight();
+            g.ai_final_items(0);
+            assert!(
+                g.inner.ex[0].item_cd[slot] > 0.,
+                "bot did not use {}",
+                ITEMS[boots].name
+            );
+
+            let mut g = holding(0, boots);
+            g.units[0].pos = fountain(0);
+            g.units[0].items[PENUMBRA_SILK] = 5;
+            g.recompute(0);
+            assert!(g.bot_sell_spare(0));
+            assert_eq!(g.units[0].items[boots], 1);
+            assert_eq!(g.units[0].items[PENUMBRA_SILK], 4);
+        }
+    }
+
+    #[test]
     fn skyrift_dash_slows_where_it_lands_and_a_root_holds_it() {
         let (mut g, slot) = using(0, SKYRIFT_SHARD);
         let p = g.units[0].pos;

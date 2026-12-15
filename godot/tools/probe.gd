@@ -2893,7 +2893,7 @@ func _fog() -> void:
 func _items() -> void:
 	var act := SimBridge.active_items()
 	var shop := SimBridge.shop()
-	var act_ok := act.size() == 22
+	var act_ok := act.size() == 25
 	for j in act.size():
 		act_ok = act_ok and int(shop[act[j]][7]) == j
 	# the Lodestar Scroll: a consumable with a use, never sold
@@ -3009,6 +3009,49 @@ func _items() -> void:
 	_check("items", s >= 0 and used and absf(cd[0] - total[0]) < 0.01 and ready[0] == 0 and not b.bridge.use_slot(s, 0.0, 0.0),
 		"key %d uses the Charm: ITEM_USE cue %s, cooldown %.1f of %.1f, ready %d, second use refused" % [s + 1, used, cd[0], total[0], ready[0]])
 	b.queue_free()
+	# the mid-tier boots: their own smaller actives and cooldowns, through the same bridge
+	var boot_sim := SimBridge.new()
+	boot_sim.new_match(8, false, 7)
+	boot_sim.test_quiet()
+	boot_sim.test_gold(20000)
+	var bought_boots := true
+	for k in [25, 26, 9]:
+		bought_boots = boot_sim.buy(k) and bought_boots
+	var quick := act.find(25)
+	var quick_speed := float(boot_sim.hero_state(0)["speed"])
+	var quick_used := boot_sim.use_item(quick, 0.0, 0.0)
+	var quick_state := boot_sim.hero_state(0)
+	_check("items", bought_boots and quick >= 0 and quick_used
+			and absf(float(quick_state["speed"]) - quick_speed * 1.22) < 0.5
+			and absf(float(quick_state["status"]["haste"]) - 2.5) < 0.01
+			and absf(float(quick_state["item_cd"][quick]) - 24.0) < 0.01,
+		"Hasteweave Boots: Quickstep raises speed %.1f -> %.1f for %.1f s (cooldown %.1f)" % [
+			quick_speed, float(quick_state["speed"]), float(quick_state["status"]["haste"]), float(quick_state["item_cd"][quick])])
+	var well := act.find(26)
+	var well_at := _hero_at(boot_sim)
+	boot_sim.test_place(1, well_at.x + 500.0, well_at.y)
+	boot_sim.test_place(2, well_at.x + 700.0, well_at.y)
+	boot_sim.test_place(5, well_at.x + 200.0, well_at.y)
+	for i in [0, 1, 2, 5]:
+		boot_sim.test_mana(i, 0.0)
+	var well_used := boot_sim.use_item(well, well_at.x, well_at.y)
+	_check("items", well >= 0 and well_used
+			and float(boot_sim.hero_state(0)["mana"]) > 0.0 and float(boot_sim.hero_state(1)["mana"]) > 0.0
+			and float(boot_sim.hero_state(2)["mana"]) == 0.0 and float(boot_sim.hero_state(5)["mana"]) == 0.0
+			and absf(float(boot_sim.hero_state(0)["item_cd"][well]) - 48.0) < 0.01,
+		"Sunstride Sabatons: Welltap fills self/near ally %.0f/%.0f, leaves far ally/enemy %.0f/%.0f (cooldown %.1f)" % [
+			float(boot_sim.hero_state(0)["mana"]), float(boot_sim.hero_state(1)["mana"]),
+			float(boot_sim.hero_state(2)["mana"]), float(boot_sim.hero_state(5)["mana"]),
+			float(boot_sim.hero_state(0)["item_cd"][well])])
+	var steadfast := act.find(9)
+	boot_sim.test_status(0, "slow", 3.0)
+	var steadfast_used := boot_sim.use_item(steadfast, well_at.x, well_at.y)
+	var steadfast_state := boot_sim.hero_state(0)
+	_check("items", steadfast >= 0 and steadfast_used and float(steadfast_state["status"]["slow"]) == 0.0
+			and absf(float(steadfast_state["status"]["shield"]) - 108.0) < 0.01
+			and absf(float(steadfast_state["item_cd"][steadfast]) - 34.0) < 0.01,
+		"Galeborne Greaves: Steadfast sheds the slow and shields %.0f (cooldown %.1f)" % [
+			float(steadfast_state["status"]["shield"]), float(steadfast_state["item_cd"][steadfast])])
 	# the Gloamwell: dormant, then risen at 2:00 with a public SHRINE_RISE cue
 	var g := SimBridge.new()
 	g.new_match(8, false, 7)

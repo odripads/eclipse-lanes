@@ -329,11 +329,11 @@ impl Game {
         self.ai_final_items(i);
     }
 
-    /// The finals' actives: Sprint to run or to chase, Replenish when the team
-    /// is dry, Brace under fire or slowed, Rift Dash out of trouble or onto a
-    /// weak enemy hero, Rally and Arc Burst in a fight, Hex like the Scepter's
-    /// silence, Frenzy while trading blows with a hero, and Briar Ward when
-    /// enemy heroes are hitting us.
+    /// The boot actives: Quickstep or Sprint to run or chase, Welltap or
+    /// Replenish when the team is dry, Steadfast or Brace under fire or slowed.
+    /// Then Rift Dash out of trouble or onto a weak enemy hero, Rally and Arc
+    /// Burst in a fight, Hex like the Scepter's silence, Frenzy while trading
+    /// blows with a hero, and Briar Ward when enemy heroes are hitting us.
     fn ai_final_items(&mut self, i: usize) {
         let team = self.units[i].team;
         let pos = self.units[i].pos;
@@ -356,37 +356,42 @@ impl Game {
             v
         };
         let weak = |g: &Game, j: usize| g.units[j].hp < 0.35 * g.units[j].max_hp;
-        // Wellspring Sabatons: two heroes short of mana, or ourselves nearly dry
-        let well = slot(WELLSPRING_SABATONS);
-        if self.item_ready(i, well) {
-            let (r, base, _) = REPLENISH;
-            let dry = (0..10)
-                .filter(|&j| {
-                    let u = &self.units[j];
-                    u.team == team && self.alive(j) && u.pos.distance(pos) <= r && u.max_mana - u.mana >= base
-                })
-                .count();
-            if dry >= 2 || (mpf < 0.25 && foes > 0) {
-                self.use_item_by(i, well, pos);
+        // Sunstride and Wellspring: two heroes short of mana, or ourselves nearly dry
+        for (boots, (r, base, _)) in [(SUNSTRIDE_SABATONS, WELLTAP), (WELLSPRING_SABATONS, REPLENISH)] {
+            let well = slot(boots);
+            if self.item_ready(i, well) {
+                let dry = (0..10)
+                    .filter(|&j| {
+                        let u = &self.units[j];
+                        u.team == team && self.alive(j) && u.pos.distance(pos) <= r && u.max_mana - u.mana >= base
+                    })
+                    .count();
+                if dry >= 2 || (mpf < 0.25 && foes > 0) {
+                    self.use_item_by(i, well, pos);
+                }
             }
         }
         if foes == 0 {
             return;
         }
-        // Rampart Greaves: hurt, or slowed hard, with enemy heroes near
-        let brace = slot(RAMPART_GREAVES);
-        if self.item_ready(i, brace) {
-            let e = &self.inner.ex[i];
-            if hpf < 0.6 || (e.slow > 0. && e.slow_pct >= 0.25) {
-                self.use_item_by(i, brace, pos);
+        // Galeborne and Rampart: hurt, or slowed hard, with enemy heroes near
+        for boots in [GALEBORNE_GREAVES, RAMPART_GREAVES] {
+            let brace = slot(boots);
+            if self.item_ready(i, brace) {
+                let e = &self.inner.ex[i];
+                if hpf < 0.6 || (e.slow > 0. && e.slow_pct >= 0.25) {
+                    self.use_item_by(i, brace, pos);
+                }
             }
         }
-        // Rushgale Striders: run when hurt, chase a weak enemy hero when healthy
-        let sprint = slot(RUSHGALE_STRIDERS);
-        if self.item_ready(i, sprint) {
-            let chase = hpf > 0.5 && enemies(self, 900.).first().is_some_and(|&j| weak(self, j));
-            if hpf < 0.35 || chase {
-                self.use_item_by(i, sprint, pos);
+        // Hasteweave and Rushgale: run when hurt, chase a weak enemy hero when healthy
+        for boots in [HASTEWEAVE_BOOTS, RUSHGALE_STRIDERS] {
+            let sprint = slot(boots);
+            if self.item_ready(i, sprint) {
+                let chase = hpf > 0.5 && enemies(self, 900.).first().is_some_and(|&j| weak(self, j));
+                if hpf < 0.35 || chase {
+                    self.use_item_by(i, sprint, pos);
+                }
             }
         }
         // Skyrift Shard: out of reach of the enemy when low, onto a weak enemy
