@@ -1673,11 +1673,26 @@ func _deny_picks() -> void:
 	var g := SimBridge.new()
 	g.new_match(8, false, 7)
 	g.set_autopilot(true)
+	var bhost := Battle.new()
+	bhost.set_process(false)
+	bhost.set_process_unhandled_input(false)
+	bhost.units = layer
+	bhost.world = world
+	var rig := CameraRig.new()
+	rig.cam = cam
+	rig.world = world
+	bhost.rig = rig
+	var ov := Overlay.new()
+	ov.setup(bhost)
+	ov.set_process(false)
 	var st := Defs.U_STRIDE
 	var names := ["enemy creeps", "deniable allies", "enemy heroes"]
 	var tried := [0, 0, 0]
+	var bar_tried := [0, 0, 0]
 	var wrong := [[0, 0], [0, 0], [0, 0]]       # chest, bar: picked another unit
 	var wrong_team := [[0, 0], [0, 0], [0, 0]]  # ... of the other team
+	var hero_outer_tried := 0
+	var hero_outer_wrong := 0
 	var examples: Array = []
 	var orders := 0
 	var orders_ok := 0
@@ -1694,28 +1709,11 @@ func _deny_picks() -> void:
 		var me := Vector2(u[Defs.U_X], u[Defs.U_Y])
 		var focus := CameraRig.follow_point(me, 1.0)
 		cam.global_transform = CameraRig.view_at(world.at(focus.x, focus.y), 1.0)
+		bhost.cur = u
+		bhost.counter = g.counterplay()
+		ov.layout_bars(cam, Vector2(vp.size), 1.0)
+		var bars := layer.bar_rects
 		var n := u.size() / st
-		# the bars the overlay would draw this frame (creeps, summons, structures)
-		var bars := {}
-		for i in range(10, n):
-			var v := layer.view(i)
-			if v == null or not v.alive or int(u[i * st + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0:
-				continue
-			if cam.is_position_behind(v.head()):
-				continue
-			var hp := cam.unproject_position(v.head())
-			var w := Overlay.CREEP_W
-			var hh := Overlay.CREEP_H
-			if v.kind == Defs.K_TOWER:
-				w = 112.0
-				hh = 8.0
-			elif v.kind == Defs.K_CORE:
-				w = 150.0
-				hh = 10.0
-			elif int(u[i * st + Defs.U_FLAGS]) & Defs.F_SUMMON != 0:
-				w = 46.0
-				hh = 5.0
-			bars[i] = Rect2(roundf(hp.x - w * 0.5), roundf(hp.y - hh), roundf(w), hh)
 		for i in range(1, n):
 			var b := i * st
 			var v := layer.view(i)
@@ -1737,19 +1735,35 @@ func _deny_picks() -> void:
 				j = 2
 			tried[j] += 1
 			var clicks := [cam.unproject_position(v.chest())]
-			clicks.append((bars[i] as Rect2).get_center() if bars.has(i) else Vector2(-1, -1))
+			var has_bar := bars.has(i)
+			if has_bar:
+				bar_tried[j] += 1
+				clicks.append((bars[i] as Rect2).get_center())
+			else:
+				clicks.append(Vector2(-1, -1))
 			for c in 2:
 				if clicks[c].x < 0.0:
 					continue
 				var pick := layer.pick(cam, clicks[c], u, 0, bars)
 				if pick != i:
-					wrong[j][c] += 1
-					if pick >= 0 and int(u[pick * st + Defs.U_TEAM]) != team:
-						wrong_team[j][c] += 1
-						if examples.size() < 4:
-							examples.append("%s: %s click on %d picked %d" % [Defs.clock(g.time()), ["chest", "bar"][c], i, pick])
+					# A chest click directly covered by another unit's drawn HP bar on top
+					# of it is supposed to target that visible bar.
+					var on_drawn_bar := c == 0 and pick >= 0 and bars.has(pick) and (bars[pick] as Rect2).has_point(clicks[c])
+					if not on_drawn_bar:
+						wrong[j][c] += 1
+						if pick >= 0 and int(u[pick * st + Defs.U_TEAM]) != team:
+							wrong_team[j][c] += 1
+							if examples.size() < 4:
+								examples.append("%s: %s click on %d picked %d" % [Defs.clock(g.time()), ["chest", "bar"][c], i, pick])
+			if j == 2 and has_bar:
+				var hr: Rect2 = bars[i]
+				for side: float in [0.15, 0.85]:
+					var outer := Vector2(hr.position.x + hr.size.x * side, hr.get_center().y)
+					hero_outer_tried += 1
+					if layer.pick(cam, outer, u, 0, bars, true) != i or layer.pick(cam, outer, u, 0, bars, false) != i:
+						hero_outer_wrong += 1
 			if j == 1 and orders < 20:
-				var pick := layer.pick(cam, clicks[0], u, 0, bars)
+				var pick := layer.pick(cam, clicks[1] if has_bar else clicks[0], u, 0, bars)
 				if pick > 0:
 					orders += 1
 					g.set_autopilot(false)
@@ -1761,17 +1775,58 @@ func _deny_picks() -> void:
 						orders_ok += 1
 					elif examples.size() < 6:
 						examples.append("%s: attack order on deniable %d gave %d, target %d" % [Defs.clock(g.time()), pick, res, tgt])
+	# P1 #10 explicit crowded case: two stacked enemy hero frames raised above a crowded
+	# wave where an enemy hero's outer HP frame sits right over an enemy creep's body.
+	var g2 := SimBridge.new()
+	g2.new_match(8, false, 7)
+	g2.fast_forward(30 * 50)
+	var u2 := g2.units()
+	var creep_i := -1
+	for i in range(10, u2.size() / st):
+		var o := i * st
+		if u2[o + Defs.U_HP] > 0.0 and int(u2[o + Defs.U_TEAM]) == 1 and int(u2[o + Defs.U_KIND]) <= Defs.K_RANGED:
+			creep_i = i
+			break
+	var stack_ok := false
+	var stack_detail := ""
+	if creep_i >= 0:
+		var spot := Vector2(2100, 2700)
+		g2.test_place(0, spot.x - 160.0, spot.y + 120.0)
+		g2.test_place(5, spot.x, spot.y)
+		g2.test_place(6, spot.x + 8.0, spot.y - 8.0)
+		g2.test_place(creep_i, spot.x + 48.0, spot.y - 125.0)
+		u2 = g2.units()
+		layer.cast_phases = g2.cast_phases()
+		layer.update(u2, u2, 1.0, 0.0)
+		var focus2 := CameraRig.follow_point(Vector2(u2[Defs.U_X], u2[Defs.U_Y]), 1.0)
+		cam.global_transform = CameraRig.view_at(world.at(focus2.x, focus2.y), 1.0)
+		bhost.cur = u2
+		bhost.counter = g2.counterplay()
+		ov.layout_bars(cam, Vector2(vp.size), 1.0)
+		if layer.bar_rects.has(5) and layer.bar_rects.has(6):
+			var r5: Rect2 = layer.bar_rects[5]
+			var r6: Rect2 = layer.bar_rects[6]
+			var raised := r6.end.y < r5.position.y
+			var outer_r := Vector2(r6.position.x + r6.size.x * 0.85, r6.get_center().y)
+			var outer_l := Vector2(r6.position.x + r6.size.x * 0.15, r6.get_center().y)
+			var pr := layer.pick(cam, outer_r, u2, 0, layer.bar_rects, true)
+			var pl := layer.pick(cam, outer_l, u2, 0, layer.bar_rects, false)
+			stack_ok = raised and pr == 6 and pl == 6
+			stack_detail = "raised %s (y %.0f above %.0f), outer-right right-click %d, outer-left plain %d" % [raised, r6.end.y, r5.position.y, pr, pl]
 	for j in 3:
-		print("PROBE picks info  %s in reach: %d; chest clicks wrong unit %d (other team %d), bar clicks wrong unit %d (other team %d)" % [
-			names[j], tried[j], wrong[j][0], wrong_team[j][0], wrong[j][1], wrong_team[j][1]])
-	_check("picks", tried[1] > 100 and wrong_team[1][0] == 0 and wrong_team[1][1] == 0 and wrong[1][1] == 0,
-		"deniable allies: %d sampled, chest clicks picked the other team %d times (was 104 of 426), bar clicks missed %d %s" % [
-			tried[1], wrong_team[1][0], wrong[1][1], examples])
-	_check("picks", wrong_team[0][0] + wrong_team[2][0] == 0 and wrong[0][1] + wrong[2][1] == 0,
-		"enemy creeps and heroes: chest clicks picked the other team %d times, bar clicks missed %d (of %d)" % [
-			wrong_team[0][0] + wrong_team[2][0], wrong[0][1] + wrong[2][1], tried[0] + tried[2]])
+		print("PROBE picks info  %s in reach: %d (bars %d); chest clicks wrong unit %d (other team %d), bar clicks wrong unit %d (other team %d)" % [
+			names[j], tried[j], bar_tried[j], wrong[j][0], wrong_team[j][0], wrong[j][1], wrong_team[j][1]])
+	_check("picks", tried[1] > 100 and bar_tried[1] > 100 and wrong_team[1][0] == 0 and wrong_team[1][1] == 0 and wrong[1][1] == 0,
+		"deniable allies: %d sampled (%d real bars), chest clicks picked the other team %d times (was 104 of 426), bar clicks missed %d %s" % [
+			tried[1], bar_tried[1], wrong_team[1][0], wrong[1][1], examples])
+	_check("picks", bar_tried[2] > 0 and hero_outer_tried > 0 and hero_outer_wrong == 0 and wrong_team[0][0] + wrong_team[2][0] == 0 and wrong[0][1] + wrong[2][1] == 0 and stack_ok,
+		"enemy creeps and heroes: %d real hero bars (%d outer-half samples, %d wrong), stacked hero frame (%s), chest other-team %d, bar misses %d (of %d)" % [
+			bar_tried[2], hero_outer_tried, hero_outer_wrong, stack_detail, wrong_team[0][0] + wrong_team[2][0], wrong[0][1] + wrong[2][1], bar_tried[0] + bar_tried[2]])
 	_check("picks", orders > 0 and orders_ok == orders,
-		"right-click on a deniable ally's chest attacks it by id: %d of %d became the hero's target" % [orders_ok, orders])
+		"right-click on a deniable ally's bar/chest attacks it by id: %d of %d became the hero's target" % [orders_ok, orders])
+	ov.free()
+	rig.free()
+	bhost.free()
 	layer.free()
 	vp.free()
 	world.free()

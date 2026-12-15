@@ -212,8 +212,8 @@ func view(i: int) -> UnitView:
 	return by_index[i]
 
 ## Health bars the overlay drew last frame: sim index -> screen rect (overlay.gd calls
-## note_bar as it draws each creep, summon and structure bar), so a click on a bar picks
-## its unit.
+## note_bar for every visible creep, summon, structure and stacked hero frame), so a click
+## on a drawn bar picks its unit.
 var bar_rects := {}
 
 func clear_bars() -> void:
@@ -230,14 +230,13 @@ static func bar_hit_rect(r: Rect2) -> Rect2:
 ## and unit-target aims. Units hidden from the player (F_HIDDEN: invisible or fogged
 ## enemies) are never picked.
 ##
-## Every unit the point touches is a candidate, scored by how near the point is to the
-## middle of what it touched, as a fraction of that thing's size, and the lowest wins:
-##  - its body, a capsule from its feet to 90% of its height, about 0.28 of its height in
-##    radius: distance from the capsule's axis over the radius (0 on the axis, so a click
-##    on a creep's chest takes that creep even with a taller body behind it);
-##  - its health bar (`bars`, see note_bar), padded to 11 px tall: half the larger of the
-##    horizontal and vertical offsets from the bar's centre over its half size (0 at the
-##    centre, at most 0.5 on the drawn bar, so a bar beats the edge of another body).
+## Every unit the point touches is a candidate, lowest score wins:
+##  - an explicit hit inside the visible drawn bar (`r.has_point(m)`): hero frames score in
+##    [0.0, 0.25] (drawn on top of creep bars and bodies), other bars in [0.26, 0.48], so
+##    clicking any visible HP strip beats overlapped bodies behind it;
+##  - a hit in the vertical padding around a thin creep bar scores in [0.52, 0.75];
+##  - its body capsule (feet to 90% height, radius ~0.28 height) scores in [0.50, 1.00]
+##    monotonically with distance from its axis.
 ## Allies you can't attack rank behind (+0.6), so clicks in a crowd fall on enemies;
 ## allies you may deny (F_DENY) rank like enemies. With `prefer_foes` (right-click
 ## orders and the hover that shows what one would do) they rank behind every unit you
@@ -261,18 +260,23 @@ func pick(cam: Camera3D, m: Vector2, cur: PackedFloat32Array, team: int, bars: D
 			var hit := bar_hit_rect(r)
 			if hit.has_point(m):
 				var c := r.get_center()
-				score = 0.5 * maxf(absf(m.x - c.x) / (hit.size.x * 0.5), absf(m.y - c.y) / (hit.size.y * 0.5))
+				var u := clampf(maxf(absf(m.x - c.x) / maxf(hit.size.x * 0.5, 1.0),
+					absf(m.y - c.y) / maxf(hit.size.y * 0.5, 1.0)), 0.0, 1.0)
+				if r.has_point(m):
+					score = 0.25 * u if i < 10 else 0.26 + 0.22 * u
+				else:
+					score = 0.52 + 0.23 * u
 		var feet := v.global_position
 		if not cam.is_position_behind(feet):
 			var a := cam.unproject_position(feet)
 			var h := cam.unproject_position(feet + Vector3(0, v.height * 0.9, 0))
 			var px_per_m := a.distance_to(cam.unproject_position(feet + cam.global_basis.x))
-			var r := maxf(v.height * 0.28, 0.45) * px_per_m
+			var rad := maxf(v.height * 0.28, 0.45) * px_per_m
 			if v.kind == Defs.K_TOWER or v.kind == Defs.K_CORE:
-				r = 1.4 * px_per_m
+				rad = 1.4 * px_per_m
 			var d := Geometry2D.get_closest_point_to_segment(m, a, h).distance_to(m)
-			if d <= r:
-				score = minf(score, d / r)
+			if d <= rad:
+				score = minf(score, 0.5 + 0.5 * (d / rad))
 		if score > 1.0:
 			continue
 		if int(cur[b + Defs.U_TEAM]) == team and flags & Defs.F_DENY == 0:
