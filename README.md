@@ -41,34 +41,37 @@ Tharvok, the Undertide, waits in a pit in the southeast river: a basin of low gr
 
 ## Controls
 
-| Input | Action |
+Controls below lead with the **Godot 3D client**, with **2D fallback** differences noted where they differ (see also [docs/items.md](docs/items.md#controls)).
+
+| Input | Action (Godot 3D client; 2D fallback notes) |
 | --- | --- |
-| Left or right click on battlefield | Move or focus an enemy |
-| A / S / D | Attack-move toward cursor / stop (then attack what comes near) / hold position (attack only what is in range) |
-| Q W E R | Quick-cast at cursor or activate a self ability; out of range, the hero walks into range first |
+| Right click on battlefield | Move, or attack an enemy / deniable ally under the cursor (2D fallback: left or right click moves/attacks) |
+| Left click on battlefield | Select and inspect a unit, or confirm an aimed spell / ward / teleport / attack-move |
+| A / S / D | `A` then left click to attack-move (2D fallback: `A` attack-moves toward cursor immediately) / stop / hold position |
+| Q W E R | Hold to aim, release over the battlefield to cast (releasing over HUD/shop cancels; right click cancels); self abilities cast at once; out of range, walks into range first |
 | Ctrl + Q W E R or click + | Learn a skill rank |
 | H | Walk back to your fountain to heal |
-| T | Aim a Lodestar Scroll: left click a friendly tower or your fountain (on the battlefield or the minimap) to teleport there after a 3 s channel; right click cancels. Stun, silence or any order breaks the channel |
+| T | Aim a Lodestar Scroll: left click a friendly tower or your fountain (on the battlefield or the minimap) to teleport there after a 3 s channel; right click cancels. Stun, silence, S or any order breaks the channel |
 | Right click on a Tide Ember or Deep Pearl | Walk over and pick it up |
 | V | Drink a Deep Pearl |
 | L | Taunt: your hero laughs or taunts (a short cooldown stops spam) |
-| B | Open the shop: click an item to buy it, right-click (or Tab + left click) a completed item to make it your quick-buy goal |
-| N / right click the quick-buy slot | Buy the next part of your quick-buy goal (auto-buy is on by default; Shift + right click clears the goal) |
-| 1–6 | Use the item in that slot (aimed at the cursor); a Watchlight's key shows its planting range and a left click plants it; a Lodestar Scroll's aims it like T |
-| Right click an inventory item at a shop | Sell it for half its price |
+| B (Shop tile) | Open or close the Armory: left-click a **shop tile** to inspect its recipe, **right-click or double-click** a shop tile to buy it, **Tab + left-click** (or the Goal button) to set a quick-buy goal — while **AUTO** is on (default), setting a goal auto-buys affordable parts immediately (2D fallback: left-click buys, right-click sets goal) |
+| N / Quick-buy slot | Press `N`, or left/right click the **quick-buy slot** to buy the goal's next part; **Shift + right-click** clears the goal; click **AUTO** to toggle automatic purchases |
+| 1–6 (Inventory slots) | Use the item in that slot (aimed at the cursor); a Watchlight's key aims it and a left click plants it; a Lodestar Scroll's key aims it like `T` |
+| Right click an inventory or stash slot | Sell an **inventory slot** at any shop (click twice to confirm in Godot) or a **stash slot** at your fountain for half its price (Lodestar Scroll cannot be sold) |
 | C / Shift + C | Send your own courier with your stash / call it home |
 | Y | Buy back while dead |
-| Minimap | Left click to look, right click to order |
-| Screen edges or arrows | Pan freely |
+| Minimap | Left click to look, right click to move (cancels an armed aim first); `T` + left click teleports |
+| Screen edges or arrows | Pan freely (edge pan is on by default) |
 | Shift + left drag or middle drag | Grab the map and move it |
 | F1 | Tap to centre on your hero; hold to follow it until you let go |
 | Scroll / hold left Option or Alt | Zoom / display attack range |
 | Option or Alt + left click (field or minimap) | Ping for your team, at most three in five seconds: on an enemy hero or a fight your bots converge and fight, on an enemy structure they group and push it, on your own tower they defend it, elsewhere they gather. Bots ping when they call a push |
-| Hold Tab | Scoreboard (with the shop open, no scoreboard: Tab + left click sets the quick-buy goal) |
+| Hold Tab | Scoreboard (hover item icons to read their names; with the shop open, no scoreboard: `Tab + left-click` sets the quick-buy goal) |
 | M / F | Mute / fullscreen |
 | 1–9, 0 / Shift + 1–4 | Pick one of the first ten / last four heroes on the select screen |
 | B on the select screen (Godot client) | Cycle the enemy bots' level: easy, normal or hard (`-- --difficulty hard` from the command line) |
-| Esc | Close shop, pause a match or quit from hero select |
+| Esc | Close shop, cancel aim, clear selection, pause a match or quit from hero select |
 
 ## Build and play
 

@@ -3530,30 +3530,31 @@ func _modal() -> void:
 		_button(Rect2(cx - 300, report.end.y - 96, 280, 62), "Rematch", "btn_rematch", true)
 		_button(Rect2(cx + 20, report.end.y - 96, 280, 62), "Choose hero", "btn_menu", false)
 		return
-	var r := Rect2(cx - 400, 110, 800, 720)
+	var r := Rect2(cx - 430, 100, 860, 740)
 	Ui.frame(root, r)
-	Ui.mid(root, "Paused", cx, r.position.y + 100, 68, Defs.GOLD, Ui.display(), 5)
+	Ui.mid(root, "Paused", cx, r.position.y + 92, 68, Defs.GOLD, Ui.display(), 5)
 	var lines := [
-		["Left-click", "Select and inspect a unit   •   Casts an aimed spell"],
-		["Right-click", "Move, or attack the unit under the cursor"],
-		["A  then click   /   S   /   D", "Attack-move   /   Stop   /   Hold"],
-		["Q W E R", "Hold to aim, release to cast   •   Ctrl + key to learn"],
-		["B  /  N   /   H", "Shop  /  Quick-buy   /   Walk home"],
-		["1 – 6", "Use the item in that slot   •   Watchlight: then click"],
-		["C  /  Shift + C", "Courier: bring your stash  /  send it home"],
-		["Right-click an item", "Sell it at a shop   •   Twice to confirm"],
-		["Y   /   T   /   L", "Buy back   /   Teleport (Lodestar Scroll)   /   Taunt"],
-		["Tab   /   Alt", "Scores (in the shop + click: goal)   /   Range"],
-		["Arrows, screen edge", "Pan camera   •   Middle-drag or Shift + drag"],
-		["F1   /   Wheel", "Centre on hero (hold to follow)   /   Zoom"],
-		["Minimap   /   Alt + click", "Click to look, right-click to move   /   Ping"],
-		["M  /  F  /  Esc", "Audio  /  Fullscreen  /  Resume"],
+		["Left-click", "Select & inspect unit   •   Confirm aimed spell / ward / TP"],
+		["Right-click", "Move or attack under cursor   •   Cancel armed aim"],
+		["A then click  /  S  /  D", "Attack-move   /   Stop (cancels TP)   /   Hold"],
+		["Q W E R", "Hold to aim, release on field to cast   •   Ctrl + key learns"],
+		["B  /  Shop tile", "Shop  •  Click: inspect  •  Right/2x: buy  •  Tab+click: goal"],
+		["Quick-buy slot (N)", "Click or right-click buys next  •  Goal auto-buys while AUTO on"],
+		["1 – 6  (Inventory)", "Use item in slot   •   Watchlight: click   •   Scroll: like T"],
+		["Sell (Inv / Stash slot)", "Right-click inventory/stash slot at shop   •   Twice confirms"],
+		["C  /  Shift + C", "Courier: deliver stash   /   Send home"],
+		["H  /  Y  /  T  /  L", "Walk home  /  Buy back  /  Teleport (Scroll)  /  Taunt"],
+		["Tab  /  Alt", "Scoreboard (hover items; in shop Tab+click = goal)  /  Range"],
+		["Arrows, screen edge", "Pan camera   •   Middle-drag or Shift + left-drag"],
+		["F1  /  Wheel", "Centre on hero (hold to follow)   /   Zoom"],
+		["Minimap  /  Alt + click", "Left: look, Right: move   /   Ping (field or minimap)"],
+		["M  /  F  /  Esc", "Audio   /   Fullscreen   /   Close or resume"],
 	]
-	# 26 px rows (baselines): the last one ends some 30 px above the Resume button
+	# 24 px rows (baselines): 15 rows fit cleanly above the Resume button
 	for j in lines.size():
-		var y := r.position.y + 150 + j * 26
-		Ui.text(root, lines[j][0], Vector2(r.position.x + 60, y), 19, Defs.GOLD, Ui.bold())
-		Ui.text(root, lines[j][1], Vector2(r.position.x + 330, y), 19, Defs.LIGHT)
+		var y := r.position.y + 138 + j * 24
+		Ui.text(root, lines[j][0], Vector2(r.position.x + 48, y), 17, Defs.GOLD, Ui.bold())
+		Ui.text(root, lines[j][1], Vector2(r.position.x + 286, y), 17, Defs.LIGHT)
 	_button(Rect2(cx - 300, r.end.y - 196, 600, 62), "Resume", "btn_resume", true)
 	_button(Rect2(cx - 300, r.end.y - 116, 290, 58), "Restart", "btn_rematch", false)
 	_button(Rect2(cx + 10, r.end.y - 116, 290, 58), "Choose hero", "btn_menu", false)
