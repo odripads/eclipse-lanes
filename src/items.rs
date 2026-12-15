@@ -1201,7 +1201,7 @@ pub const BUILD_EARLY: usize = 3;
 /// item), the boots, then the completed items. The shop shows them; bots
 /// build them (see `bot_items.rs`).
 pub const BUILDS: [[usize; 8]; 14] = [
-    // Veyra: ranged agility carry
+    // Windra: ranged agility carry
     [
         DAWNMILK_FLASK,
         THIRST_FANG,
@@ -1212,7 +1212,7 @@ pub const BUILDS: [[usize; 8]; 14] = [
         DAWNSPLITTER,
         HORIZON_GLAIVE,
     ],
-    // Mordren: melee strength tank
+    // Svardan: melee strength tank
     [
         DAWNMILK_FLASK,
         CAIRN_BELT,
@@ -1223,7 +1223,7 @@ pub const BUILDS: [[usize; 8]; 14] = [
         BRIGHTIRON_CLEAVER,
         BRIARHIDE_CUIRASS,
     ],
-    // Aethra: caster support
+    // Rylith: caster support
     [
         DAWNMILK_FLASK,
         ASTRAL_ORB,
@@ -1234,7 +1234,7 @@ pub const BUILDS: [[usize; 8]; 14] = [
         WELLSPRING_SABATONS,
         DAWNCHIME_CENSER,
     ],
-    // Grothak: initiator
+    // Tor: initiator
     [
         DAWNMILK_FLASK,
         CAIRN_BELT,
@@ -1245,7 +1245,7 @@ pub const BUILDS: [[usize; 8]; 14] = [
         RAMPART_GREAVES,
         SKYRIFT_SHARD,
     ],
-    // Sable: assassin
+    // Mortessa: assassin
     [
         DAWNMILK_FLASK,
         EMBER_BLADE,
@@ -1256,7 +1256,7 @@ pub const BUILDS: [[usize; 8]; 14] = [
         RUSHGALE_STRIDERS,
         BLOODMOON_FANG,
     ],
-    // Pyra: nuker
+    // Embra: nuker
     [
         DAWNMILK_FLASK,
         ASTRAL_ORB,
@@ -1267,7 +1267,7 @@ pub const BUILDS: [[usize; 8]; 14] = [
         ARCFLARE_WAND,
         WELLSPRING_SABATONS,
     ],
-    // Thorne: support
+    // Sylvarch: support
     [
         DAWNMILK_FLASK,
         DEWLEAF_SPRIG,
@@ -1278,7 +1278,7 @@ pub const BUILDS: [[usize; 8]; 14] = [
         WELLSPRING_SABATONS,
         FROSTVEIL_HALO,
     ],
-    // Grimjaw: melee carry
+    // Mogrul: melee carry
     [
         DAWNMILK_FLASK,
         THIRST_FANG,
@@ -1289,7 +1289,7 @@ pub const BUILDS: [[usize; 8]; 14] = [
         RAVENOUS_SICKLE,
         STONEFALL_MAUL,
     ],
-    // Morwen: disabler
+    // Malvessa: disabler
     [
         DAWNMILK_FLASK,
         ASTRAL_ORB,
@@ -1300,7 +1300,7 @@ pub const BUILDS: [[usize; 8]; 14] = [
         WYRDWOOD_STAFF,
         WELLSPRING_SABATONS,
     ],
-    // Brannoc: artillery
+    // Kardun: artillery
     [
         DAWNMILK_FLASK,
         DEWLEAF_SPRIG,
@@ -1311,7 +1311,7 @@ pub const BUILDS: [[usize; 8]; 14] = [
         HORIZON_GLAIVE,
         RAMPART_GREAVES,
     ],
-    // Kessa: ganker, her spells scale with ability power
+    // Shendra: ganker, her spells scale with ability power
     [
         DAWNMILK_FLASK,
         FOCUS_PRISM,
@@ -1322,7 +1322,7 @@ pub const BUILDS: [[usize; 8]; 14] = [
         CAIRNSTONE_MANTLE,
         ARCFLARE_WAND,
     ],
-    // Haldor: melee carry (Unbound Edge cleaves already)
+    // Tresdar: melee carry (Duel wins whet the glaive)
     [
         DAWNMILK_FLASK,
         THIRST_FANG,
@@ -1333,7 +1333,7 @@ pub const BUILDS: [[usize; 8]; 14] = [
         RUSHGALE_STRIDERS,
         DAWNSPLITTER,
     ],
-    // Yselle: controller
+    // Vitrael: controller
     [
         DAWNMILK_FLASK,
         FOCUS_PRISM,
@@ -1344,7 +1344,7 @@ pub const BUILDS: [[usize; 8]; 14] = [
         FROSTVEIL_HALO,
         WELLSPRING_SABATONS,
     ],
-    // Wenna: save support
+    // Dazelle: save support
     [
         DAWNMILK_FLASK,
         DEWLEAF_SPRIG,

@@ -1508,7 +1508,7 @@ impl Game {
 
     pub fn items_disabled(&self, i: usize) -> bool {
         let e = &self.inner.ex[i];
-        e.stun > 0. || e.hex > 0. || e.knock_t > 0. || e.aloft > 0.
+        e.stun > 0. || e.hex > 0. || e.knock_t > 0. || e.aloft > 0. || self.taunted(i)
     }
 
     /// Hero `i` holds active `slot` (`ACTIVE_ITEMS` order) and may use it now:
@@ -1728,12 +1728,7 @@ impl Game {
                 let Some(j) = target else {
                     return false;
                 };
-                self.silence(j, t);
-                self.slow(j, t, pct);
-                self.interrupt(j);
-                self.cancel_cast(j);
-                let e = &mut self.inner.ex[j];
-                e.hex = e.hex.max(t);
+                self.hex(j, t, pct);
                 self.assist_tag(i, j);
                 let q = self.units[j].pos;
                 self.targeted_fx(i, pos, q, 0.3, 19);

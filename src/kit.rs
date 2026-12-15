@@ -101,10 +101,18 @@ pub enum Probe {
     /// Cleave: seconds, and the share of each attack that cleaves.
     CleaveTime,
     Cleave,
-    /// Seconds before an ally is lifted to the caster (Beckon).
+    /// Seconds before an ally is lifted to the caster (no ability lifts an ally today).
     Lift,
     /// Whetted Edge: attack damage per notch.
     Edge,
+    /// Seconds the enemy is taunted (Berserker's Call, Duel).
+    Taunt,
+    /// Seconds the enemy is hexed: no attacks, spells or items.
+    Hex,
+    /// Seconds the ally can't die (Hallowed Grave).
+    Grave,
+    /// Health at or below which an enemy is executed outright (Culling Blade).
+    Execute,
 }
 
 impl Probe {
@@ -199,19 +207,9 @@ const fn passive(stats: &'static [Stat]) -> Ability {
     }
 }
 
-const fn dash(reach: [f32; 4], radius: f32, stats: &'static [Stat]) -> Ability {
-    Ability {
-        aim: Aim::Dash,
-        range: 0.,
-        reach,
-        radius,
-        stats,
-    }
-}
-
 /// Every hero's four abilities (see `sim::SPELLS` for names and descriptions).
 pub const ABILITIES: [[Ability; 4]; 14] = [
-    // ---- Veyra
+    // ---- Windra
     [
         ab(
             Aim::Line,
@@ -229,10 +227,11 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
                 st("Attack speed", HasteAttack, Percent, [0.4; 4]),
             ],
         ),
-        dash(
-            [300., 350., 400., 450.],
+        ab(
+            Aim::Unit,
+            750.,
             40.,
-            &[st("Distance", Reach, Distance, [300., 350., 400., 450.])],
+            &[st("Stun", Stun, Seconds, [1.0, 1.4, 1.8, 2.2])],
         ),
         ab(
             Aim::Point,
@@ -251,7 +250,7 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
             ],
         ),
     ],
-    // ---- Mordren
+    // ---- Svardan
     [
         ab(
             Aim::SelfCast,
@@ -271,26 +270,26 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
                 st("Duration", ShieldTime, Seconds, [4.; 4]),
             ],
         ),
-        dash(
-            [450.; 4],
-            170.,
+        ab(
+            Aim::Unit,
+            600.,
+            crate::sim::STORM_RADIUS,
             &[
-                sc("Damage", Hit, [80., 130., 180., 230.], 0.6, 0.),
-                st("Stun", Stun, Seconds, [0.6, 0.8, 1.0, 1.2]),
-                st("Distance", Reach, Distance, [450.; 4]),
+                sc("Damage", Hit, [90., 140., 190., 240.], 0.7, 0.),
+                st("Stun", Stun, Seconds, [1.0, 1.2, 1.4, 1.6]),
             ],
         ),
         ab(
             Aim::SelfCast,
             0.,
-            380.,
+            0.,
             &[
-                sc("Damage", Hit, [240., 360., 480., 480.], 1.4, 0.),
-                st("Stun", Stun, Seconds, [0.85, 1.05, 1.25, 1.25]),
+                st("Bonus damage", RageDamage, Flat, [40., 60., 80., 80.]),
+                st("Duration", Rage, Seconds, [8.; 4]),
             ],
         ),
     ],
-    // ---- Aethra
+    // ---- Rylith
     [
         ab(
             Aim::Point,
@@ -308,10 +307,14 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
             500.,
             &[sc("Heal", Heal, [80., 125., 170., 215.], 1.0, 0.)],
         ),
-        dash(
-            [400., 450., 500., 550.],
+        ab(
+            Aim::Unit,
+            550.,
             40.,
-            &[st("Distance", Reach, Distance, [400., 450., 500., 550.])],
+            &[
+                st("Root", Root, Seconds, [1.2, 1.5, 1.8, 2.1]),
+                sc("Damage per second", DotRate, [40., 55., 70., 85.], 0.2, 0.),
+            ],
         ),
         ab(
             Aim::Point,
@@ -323,7 +326,7 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
             ],
         ),
     ],
-    // ---- Grothak
+    // ---- Tor
     [
         ab(
             Aim::Unit,
@@ -365,7 +368,7 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
             ],
         ),
     ],
-    // ---- Sable
+    // ---- Mortessa
     [
         ab(
             Aim::Unit,
@@ -374,13 +377,13 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
             &[sc("Damage", Hit, [90., 140., 190., 240.], 0.8, 0.6)],
         ),
         ab(
-            Aim::SelfCast,
-            0.,
-            0.,
+            Aim::Unit,
+            800.,
+            40.,
             &[
-                st("Invisible", Invis, Seconds, [3., 3.5, 4., 4.5]),
-                sc("Ambush damage", Ambush, [60., 100., 140., 180.], 0.5, 0.),
-                st("Move speed", HasteMove, Percent, [0.25; 4]),
+                sc("Damage", Hit, [60., 95., 130., 165.], 0.5, 0.5),
+                st("Slow", Slow, Percent, [0.5; 4]),
+                st("Slow duration", SlowTime, Seconds, [1.5, 2., 2.5, 3.]),
             ],
         ),
         ab(
@@ -411,11 +414,11 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
                     Percent,
                     [0.25, 0.35, 0.45, 0.45],
                 ),
-                st("Bind", Mark, Seconds, [4.; 4]),
+                st("Mark", Mark, Seconds, [4.; 4]),
             ],
         ),
     ],
-    // ---- Pyra
+    // ---- Embra
     [
         ab(
             Aim::Point,
@@ -432,13 +435,14 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
                 st("Duration", ZoneTime, Seconds, [4.; 4]),
             ],
         ),
-        dash(
-            [400.; 4],
-            90.,
+        ab(
+            Aim::Point,
+            crate::sim::LSA_RANGE,
+            225.,
             &[
-                sc("Burn per second", ZoneRate, [20., 30., 40., 50.], 0.15, 0.),
-                st("Trail lasts", ZoneTime, Seconds, [3.; 4]),
-                st("Distance", Reach, Distance, [400.; 4]),
+                sc("Damage", Hit, [75., 110., 145., 180.], 0.6, 0.),
+                st("Stun", Stun, Seconds, [1.0, 1.2, 1.4, 1.6]),
+                st("Delay", Delay, Seconds, [0.5; 4]),
             ],
         ),
         ab(
@@ -452,7 +456,7 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
             ],
         ),
     ],
-    // ---- Thorne
+    // ---- Sylvarch
     [
         ab(
             Aim::Unit,
@@ -504,7 +508,7 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
             ],
         ),
     ],
-    // ---- Grimjaw
+    // ---- Mogrul
     [
         ab(
             Aim::SelfCast,
@@ -531,25 +535,31 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
                 st("Duration", Frenzy, Seconds, [5.; 4]),
             ],
         ),
-        dash(
-            [550.; 4],
-            200.,
-            &[
-                sc("Damage", Hit, [100., 150., 200., 250.], 0.5, 0.),
-                st("Distance", Reach, Distance, [550.; 4]),
-            ],
-        ),
         ab(
             Aim::SelfCast,
             0.,
-            0.,
+            crate::sim::CALL_RADIUS,
             &[
-                st("Bonus damage", RageDamage, Flat, [40., 60., 80., 80.]),
-                st("Duration", Rage, Seconds, [8.; 4]),
+                st("Taunt", Taunt, Seconds, [1.6, 2.0, 2.4, 2.8]),
+                st("Armour", Armor, Flat, [12., 16., 20., 24.]),
+            ],
+        ),
+        ab(
+            Aim::Unit,
+            200.,
+            40.,
+            &[
+                st(
+                    "Executes at or below",
+                    Execute,
+                    Flat,
+                    [250., 350., 450., 450.],
+                ),
+                sc("Damage", Hit, [150., 250., 300., 300.], 1., 0.),
             ],
         ),
     ],
-    // ---- Morwen
+    // ---- Malvessa
     [
         ab(
             Aim::Unit,
@@ -565,18 +575,17 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
             600.,
             40.,
             &[
-                st("Silence", Silence, Seconds, [1.5, 2., 2.5, 3.]),
+                st("Hex", Hex, Seconds, [1.5, 2., 2.5, 3.]),
                 st("Slow", Slow, Percent, [0.5; 4]),
             ],
         ),
         ab(
-            Aim::Point,
-            750.,
-            300.,
+            Aim::Line,
+            800.,
+            80.,
             &[
-                sc("Damage", Hit, [75., 115., 155., 195.], 0.8, 0.),
-                st("Field slow", ZoneSlow, Percent, [0.4; 4]),
-                st("Field lasts", ZoneTime, Seconds, [3.; 4]),
+                sc("Damage", Hit, [80., 130., 180., 230.], 0.7, 0.),
+                st("Stun", Stun, Seconds, [1.0, 1.25, 1.5, 1.75]),
             ],
         ),
         ab(
@@ -595,7 +604,7 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
             ],
         ),
     ],
-    // ---- Brannoc
+    // ---- Kardun
     [
         ab(
             Aim::Cone,
@@ -604,6 +613,7 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
             &[
                 sc("Damage", Hit, [80., 130., 180., 230.], 0.8, 0.),
                 st("Knockback", Knock, Distance, [160.; 4]),
+                st("Silence", Silence, Seconds, [1.0, 1.25, 1.5, 1.75]),
             ],
         ),
         ab(
@@ -616,10 +626,15 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
                 st("Delay", Delay, Seconds, [0.5; 4]),
             ],
         ),
-        dash(
-            [500.; 4],
-            40.,
-            &[st("Distance", Reach, Distance, [500.; 4])],
+        ab(
+            Aim::Point,
+            crate::sim::SHRAPNEL_RANGE,
+            300.,
+            &[
+                sc("Damage per second", ZoneRate, [25., 40., 55., 70.], 0.2, 0.),
+                st("Slow", ZoneSlow, Percent, [0.15, 0.2, 0.25, 0.3]),
+                st("Duration", ZoneTime, Seconds, [6.; 4]),
+            ],
         ),
         ab(
             Aim::Point,
@@ -631,8 +646,17 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
             ],
         ),
     ],
-    // ---- Kessa
+    // ---- Shendra
     [
+        ab(
+            Aim::Unit,
+            600.,
+            40.,
+            &[
+                sc("Damage", Hit, [100., 160., 220., 280.], 0.8, 0.),
+                st("Stun", Stun, Seconds, [1.2, 1.3, 1.4, 1.5]),
+            ],
+        ),
         ab(
             Aim::Line,
             800.,
@@ -643,14 +667,6 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
                 st("Slow duration", SlowTime, Seconds, [2.; 4]),
             ],
         ),
-        dash(
-            [450., 500., 550., 600.],
-            175.,
-            &[
-                sc("Damage", Hit, [70., 110., 150., 190.], 0.5, 0.5),
-                st("Distance", Reach, Distance, [450., 500., 550., 600.]),
-            ],
-        ),
         ab(
             Aim::SelfCast,
             0.,
@@ -658,17 +674,13 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
             &[st("Silence", Silence, Seconds, [1., 1.25, 1.5, 1.75])],
         ),
         ab(
-            Aim::Point,
-            1600.,
-            260.,
-            &[
-                sc("Damage", Hit, [180., 270., 360., 360.], 1., 0.),
-                st("Stun", Stun, Seconds, [1., 1.25, 1.5, 1.5]),
-                st("Flight", Delay, Seconds, [1.; 4]),
-            ],
+            Aim::Unit,
+            900.,
+            40.,
+            &[st("Daze", Stun, Seconds, [0.6, 0.8, 1.0, 1.0])],
         ),
     ],
-    // ---- Haldor
+    // ---- Tresdar
     [
         ab(
             Aim::Cone,
@@ -676,10 +688,15 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
             0.,
             &[sc("Damage", Hit, [60., 95., 130., 165.], 0.4, 0.7)],
         ),
-        dash(
-            [300., 350., 400., 450.],
-            40.,
-            &[st("Distance", Reach, Distance, [300., 350., 400., 450.])],
+        ab(
+            Aim::SelfCast,
+            0.,
+            0.,
+            &[
+                sc("Heal", Heal, [80., 120., 160., 200.], 0.5, 0.),
+                st("Attack speed", HasteAttack, Percent, [0.4, 0.5, 0.6, 0.7]),
+                st("Duration", Haste, Seconds, [4.; 4]),
+            ],
         ),
         passive(&[st(
             "Attack damage per notch",
@@ -688,17 +705,13 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
             [0.7, 0.95, 1.2, 1.4],
         )]),
         ab(
-            Aim::SelfCast,
-            0.,
-            0.,
-            &[
-                st("Duration", CleaveTime, Seconds, [8.; 4]),
-                st("Cleave", Cleave, Percent, [0.5, 0.65, 0.8, 0.8]),
-                st("Attack speed", HasteAttack, Percent, [0.4; 4]),
-            ],
+            Aim::Unit,
+            200.,
+            40.,
+            &[st("Duel", Taunt, Seconds, [3., 3.75, 4.5, 4.5])],
         ),
     ],
-    // ---- Yselle
+    // ---- Vitrael
     [
         ab(
             Aim::Point,
@@ -736,7 +749,7 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
             ],
         ),
     ],
-    // ---- Wenna
+    // ---- Dazelle
     [
         ab(
             Aim::Line,
@@ -759,9 +772,9 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
         ),
         ab(
             Aim::Ally,
-            1100.,
+            750.,
             40.,
-            &[st("Delay", Lift, Seconds, [0.5; 4])],
+            &[st("Can't die for", Grave, Seconds, [2.5, 3., 3.5, 4.])],
         ),
         ab(
             Aim::SelfCast,
@@ -916,7 +929,8 @@ mod tests {
                     }
                     _ => assert_eq!(sim::cast_range(h, s), None, "{what}: has no cast range"),
                 }
-                // Duskcut and Nightbound blink onto their victim, Skyfall glides
+                // Phantom Strike and Deathmark blink onto their victim, Nether Swap
+                // trades places with it: no hero has a free dash any more
                 let moves = a.aim == Aim::Dash || matches!((h, s), (4, 0) | (4, 3) | (10, 3));
                 assert_eq!(moves, sim::is_mobility(h, s), "{what}: moves the caster");
                 assert_eq!(a.reach != [0.; 4], a.aim == Aim::Dash, "{what}: dash reach");
@@ -930,7 +944,7 @@ mod tests {
     use macroquad::prelude::{vec2, Vec2};
 
     const DT: f32 = 1. / 30.;
-    /// The enemy every ability is cast at: hero row 5, made a Veyra (her frame takes
+    /// The enemy every ability is cast at: hero row 5, made a Windra (her frame takes
     /// damage unscaled) with health to spare, no attack and no thoughts of its own.
     const DUMMY: usize = 5;
     /// The ally an ally-target ability is cast on (hero row 1, on the caster's side).
@@ -998,8 +1012,14 @@ mod tests {
         amp: f32,
         /// Cleave seconds and share on the caster.
         cleave: (f32, f32),
-        /// Seconds from the cast until the ally was lifted (Beckon).
+        /// Seconds from the cast until the ally was lifted (no ability lifts an ally today).
         lift: Option<f32>,
+        /// The longest taunt and hex the dummy was put under, the longest grave
+        /// on the one who gets a buff, and whether the dummy died.
+        taunt: f32,
+        hex: f32,
+        grave: f32,
+        died: bool,
     }
 
     /// Cast hero `h`'s ability `slot` at `rank` in a quiet match, with `ap` ability power
@@ -1016,6 +1036,19 @@ mod tests {
         power: [usize; 2],
         atk: f32,
         favor: bool,
+    ) -> Seen {
+        trial_full(h, slot, rank, power, atk, favor, 1e6)
+    }
+
+    /// `trial_with`, the dummy starting at `dummy_hp` health.
+    fn trial_full(
+        h: usize,
+        slot: usize,
+        rank: usize,
+        power: [usize; 2],
+        atk: f32,
+        favor: bool,
+        dummy_hp: f32,
     ) -> Seen {
         let mut g = Game::with_seed(h, 7);
         if favor {
@@ -1089,8 +1122,10 @@ mod tests {
         let d = &mut g.units[DUMMY];
         d.kind = Kind::Hero(0);
         d.pos = c + dir * near + beside;
-        d.max_hp = 1e6;
-        d.hp = 1e6;
+        // a low-health dummy (an execute reading) gets an ordinary pool, so its
+        // regeneration stays a trickle
+        d.max_hp = if dummy_hp < 1e4 { 2000. } else { 1e6 };
+        d.hp = dummy_hp;
         d.damage = 0.;
         d.range = 1.;
         g.update_sight();
@@ -1138,6 +1173,10 @@ mod tests {
             s.mark_base = s.mark_base.max(e.mark_base);
             s.mark_amp = s.mark_amp.max(e.mark_amp);
             s.amp = s.amp.max(e.frail_amp);
+            s.taunt = s.taunt.max(e.taunt_sec);
+            s.hex = s.hex.max(e.hex);
+            s.died |= g.units[DUMMY].hp <= 0.;
+            s.grave = s.grave.max(g.inner.ex[ben].grave);
             if s.lift.is_none() && g.units[ALLY].pos.distance(ally_at) > 30. {
                 s.lift = Some(g.time - fired_at);
             }
@@ -1184,6 +1223,19 @@ mod tests {
             }
         }
         s
+    }
+
+    /// Culling Blade's threshold read off the sim: `want` when a dummy just under it
+    /// dies to the cast and one just over it lives through it (taking the blade's
+    /// damage instead); else -1. (The margin covers the dummy's regeneration
+    /// during the cast point.)
+    fn execute_reading(h: usize, slot: usize, rank: usize, want: f32) -> f32 {
+        let dies = |hp: f32| trial_full(h, slot, rank, [0, 0], 60., false, hp).died;
+        if dies(want - 5.) && !dies(want + 5.) {
+            want
+        } else {
+            -1.
+        }
     }
 
     /// A passive's value at `rank`, read off the sim: Whetted Edge's attack damage per
@@ -1299,6 +1351,10 @@ mod tests {
                             Probe::Cleave => s.cleave.1,
                             Probe::Lift => s.lift.unwrap_or(0.),
                             Probe::Edge => 0.,
+                            Probe::Taunt => s.taunt,
+                            Probe::Hex => s.hex,
+                            Probe::Grave => s.grave,
+                            Probe::Execute => execute_reading(h, slot, rank, want),
                         };
                         // timers are read a tick after they start (or land a tick apart)
                         let ok = match st.measure {
@@ -1419,7 +1475,7 @@ mod tests {
 
     /// Every number the hero sections of docs/heroes.md give per rank ("95/155/215/275")
     /// is one of that ability's kit values, and each spell line's name, mana and
-    /// cooldown ("**Q Frost Lance** (60 / 5 s)") are the sim's.
+    /// cooldown ("**Q Crystal Nova** (60 / 5 s)") are the sim's.
     #[test]
     fn docs_hero_sections_quote_the_kit() {
         let doc = std::fs::read_to_string(DOCS).unwrap().replace("\r\n", "\n");

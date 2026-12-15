@@ -89,6 +89,8 @@ pub(super) fn status_values(g: &Game) -> [f32; N_STATUS] {
         ex.ravage,
         ex.briar,
         if ex.banner { 1. } else { 0. },
+        ex.taunt_sec,
+        ex.grave,
     ]
 }
 

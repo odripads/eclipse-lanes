@@ -13,10 +13,10 @@ pub(super) const STONE_C: Color = color_u8!(178, 142, 104, 255);
 pub(super) const FROST_C: Color = color_u8!(176, 228, 255, 255);
 pub(super) const SOUL_C: Color = color_u8!(112, 236, 204, 255);
 pub(super) const SMOKE_C: Color = color_u8!(96, 84, 120, 255);
-/// Yselle's glass (as `GLASS_C` in the Godot client's defs.gd).
+/// Vitrael's glass (as `GLASS_C` in the Godot client's defs.gd).
 pub(super) const GLASS_C: Color = color_u8!(255, 168, 210, 255);
 
-/// A pane of Yselle's glass along `a`–`b`: tinted fill, leaded edges, a glint.
+/// A pane of Vitrael's glass along `a`–`b`: tinted fill, leaded edges, a glint.
 fn glass_pane(a: Vec2, b: Vec2, time: f32, fade: f32) {
     let rise = vec2(0., -46.);
     let d = b - a;
@@ -663,7 +663,7 @@ impl Match {
             }
         }
         if ex.cleave > 0. {
-            // Unbound Edge: a sweeping ember arc around the cleaving glaive
+            // Cleave: a sweeping ember arc around the cleaving glaive
             arc(
                 v.pos - vec2(0., 40.),
                 36.,
@@ -712,6 +712,10 @@ impl Match {
         let ex = &self.g.inner.ex[i];
         if ex.stun > 0. && ex.knock_t <= 0. {
             Some("STUNNED")
+        } else if ex.taunt_sec > 0. {
+            Some("TAUNTED")
+        } else if ex.hex > 0. {
+            Some("HEXED")
         } else if ex.silence > 0. {
             Some("SILENCED")
         } else if ex.root > 0. {

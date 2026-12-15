@@ -247,7 +247,7 @@ ten of the fourteen heroes. The test fails if any of these happens:
 
 - a hero's win rate leaves 35–65%, or a side's leaves 43–57%;
 - the average match leaves 25–45 minutes;
-- the cores' (Veyra, Mordren, Sable, Grimjaw, Brannoc, Haldor) median first
+- the cores' (Windra, Svardan, Mortessa, Mogrul, Kardun, Tresdar) median first
   completed item falls outside 7.5–12 minutes;
 - one completed item makes up more than 22% of all completed items held at
   the end (the second-active-item pass makes the Clearwater Charm more common).
@@ -268,20 +268,20 @@ Hex 1.9, Rift Dash 0.9 and Briar Ward 0.6.
 
 | Hero | Win % | First completed item (median) | Most often held at the end |
 | --- | ---: | ---: | --- |
-| Veyra | 53.4 | 7.9 min | Hasteweave Boots 100%, Gloamfang Saber 99%, Rushgale Striders 99%, Dawnsplitter 87% |
-| Mordren | 53.2 | 10.0 min | Galeborne Greaves 99%, Cairnstone Mantle 85%, Clearwater Charm 82%, Rampart Greaves 73% |
-| Aethra | 51.9 | 10.5 min | Sunstride Sabatons 90%, Clearwater Charm 67%, Duskglass Diadem 66%, Hearthward Lantern 48% |
-| Grothak | 48.0 | 11.7 min | Galeborne Greaves 97%, Clearwater Charm 81%, Wayglass Shard 59%, Cairnstone Mantle 40% |
-| Sable | 48.2 | 8.9 min | Hasteweave Boots 97%, Gloamfang Saber 88%, Wayglass Shard 83%, Clearwater Charm 81% |
-| Pyra | 46.1 | 7.6 min | Sunstride Sabatons 100%, Duskglass Diadem 99%, Wayglass Shard 95%, Arcflare Wand 91% |
-| Thorne | 47.1 | 11.8 min | Sunstride Sabatons 85%, Clearwater Charm 62%, Hearthward Lantern 54%, Highcrest Banner 25% |
-| Grimjaw | 52.6 | 7.0 min | Hasteweave Boots 99%, Gloamfang Saber 99%, Brightiron Cleaver 95%, Ravenous Sickle 89% |
-| Morwen | 44.0 | 9.4 min | Sunstride Sabatons 95%, Hushfall Scepter 65%, Clearwater Charm 57%, Twinlight Mirror 39% |
-| Brannoc | 43.8 | 7.5 min | Galeborne Greaves 100%, Clearwater Charm 100%, Hushfall Scepter 93%, Horizon Glaive 60% |
-| Kessa | 51.4 | 12.2 min | Hasteweave Boots 86%, Duskglass Diadem 81%, Cairnstone Mantle 71%, Wayglass Shard 58% |
-| Haldor | 59.9 | 7.6 min | Hasteweave Boots 98%, Gloamfang Saber 91%, Clearwater Charm 79%, Horizon Glaive 74% |
-| Yselle | 55.0 | 9.1 min | Sunstride Sabatons 95%, Wayglass Shard 75%, Duskglass Diadem 56%, Clearwater Charm 45% |
-| Wenna | 46.0 | 9.8 min | Sunstride Sabatons 95%, Clearwater Charm 84%, Dawnchime Censer 44%, Hearthward Lantern 32% |
+| Windra | 53.4 | 7.9 min | Hasteweave Boots 100%, Gloamfang Saber 99%, Rushgale Striders 99%, Dawnsplitter 87% |
+| Svardan | 53.2 | 10.0 min | Galeborne Greaves 99%, Cairnstone Mantle 85%, Clearwater Charm 82%, Rampart Greaves 73% |
+| Rylith | 51.9 | 10.5 min | Sunstride Sabatons 90%, Clearwater Charm 67%, Duskglass Diadem 66%, Hearthward Lantern 48% |
+| Tor | 48.0 | 11.7 min | Galeborne Greaves 97%, Clearwater Charm 81%, Wayglass Shard 59%, Cairnstone Mantle 40% |
+| Mortessa | 48.2 | 8.9 min | Hasteweave Boots 97%, Gloamfang Saber 88%, Wayglass Shard 83%, Clearwater Charm 81% |
+| Embra | 46.1 | 7.6 min | Sunstride Sabatons 100%, Duskglass Diadem 99%, Wayglass Shard 95%, Arcflare Wand 91% |
+| Sylvarch | 47.1 | 11.8 min | Sunstride Sabatons 85%, Clearwater Charm 62%, Hearthward Lantern 54%, Highcrest Banner 25% |
+| Mogrul | 52.6 | 7.0 min | Hasteweave Boots 99%, Gloamfang Saber 99%, Brightiron Cleaver 95%, Ravenous Sickle 89% |
+| Malvessa | 44.0 | 9.4 min | Sunstride Sabatons 95%, Hushfall Scepter 65%, Clearwater Charm 57%, Twinlight Mirror 39% |
+| Kardun | 43.8 | 7.5 min | Galeborne Greaves 100%, Clearwater Charm 100%, Hushfall Scepter 93%, Horizon Glaive 60% |
+| Shendra | 51.4 | 12.2 min | Hasteweave Boots 86%, Duskglass Diadem 81%, Cairnstone Mantle 71%, Wayglass Shard 58% |
+| Tresdar | 59.9 | 7.6 min | Hasteweave Boots 98%, Gloamfang Saber 91%, Clearwater Charm 79%, Horizon Glaive 74% |
+| Vitrael | 55.0 | 9.1 min | Sunstride Sabatons 95%, Wayglass Shard 75%, Duskglass Diadem 56%, Clearwater Charm 45% |
+| Dazelle | 46.0 | 9.8 min | Sunstride Sabatons 95%, Clearwater Charm 84%, Dawnchime Censer 44%, Hearthward Lantern 32% |
 
 Before these items, the integrated build (round i1 in docs/balance.md) played
 Dawn 183 / Dusk 217, 31:37 on average, with 4.0 completed items per hero and
@@ -293,16 +293,16 @@ average.
 
 | Hero | Win % | First completed item (median) | Most often held at the end |
 | --- | ---: | ---: | --- |
-| Veyra | 51.0 | 7.8 min | Hasteweave Boots 99%, Gloamfang Saber 80%, Clearwater Charm 62% |
-| Mordren | 63.5 | 8.5 min | Galeborne Greaves 98%, Cairnstone Mantle 82%, Brightiron Cleaver 42% |
-| Aethra | 42.2 | 7.8 min | Sunstride Sabatons 98%, Duskglass Diadem 75%, Hearthward Lantern 45% |
-| Grothak | 51.2 | 10.0 min | Galeborne Greaves 91%, Wayglass Shard 60%, Cairnstone Mantle 36% |
-| Sable | 58.8 | 7.5 min | Hasteweave Boots 99%, Gloamfang Saber 94%, Wayglass Shard 87% |
-| Pyra | 40.0 | 7.5 min | Sunstride Sabatons 99%, Duskglass Diadem 70%, Clearwater Charm 69% |
-| Thorne | 47.8 | 8.2 min | Sunstride Sabatons 98%, Hearthward Lantern 72%, Frostveil Halo 44% |
-| Grimjaw | 57.8 | 8.2 min | Hasteweave Boots 99%, Gloamfang Saber 84%, Wayglass Shard 66% |
-| Morwen | 45.5 | 7.7 min | Sunstride Sabatons 99%, Hushfall Scepter 62%, Clearwater Charm 40% |
-| Brannoc | 42.2 | 9.0 min | Galeborne Greaves 96%, Clearwater Charm 88%, Hushfall Scepter 52% |
+| Windra | 51.0 | 7.8 min | Hasteweave Boots 99%, Gloamfang Saber 80%, Clearwater Charm 62% |
+| Svardan | 63.5 | 8.5 min | Galeborne Greaves 98%, Cairnstone Mantle 82%, Brightiron Cleaver 42% |
+| Rylith | 42.2 | 7.8 min | Sunstride Sabatons 98%, Duskglass Diadem 75%, Hearthward Lantern 45% |
+| Tor | 51.2 | 10.0 min | Galeborne Greaves 91%, Wayglass Shard 60%, Cairnstone Mantle 36% |
+| Mortessa | 58.8 | 7.5 min | Hasteweave Boots 99%, Gloamfang Saber 94%, Wayglass Shard 87% |
+| Embra | 40.0 | 7.5 min | Sunstride Sabatons 99%, Duskglass Diadem 70%, Clearwater Charm 69% |
+| Sylvarch | 47.8 | 8.2 min | Sunstride Sabatons 98%, Hearthward Lantern 72%, Frostveil Halo 44% |
+| Mogrul | 57.8 | 8.2 min | Hasteweave Boots 99%, Gloamfang Saber 84%, Wayglass Shard 66% |
+| Malvessa | 45.5 | 7.7 min | Sunstride Sabatons 99%, Hushfall Scepter 62%, Clearwater Charm 40% |
+| Kardun | 42.2 | 9.0 min | Galeborne Greaves 96%, Clearwater Charm 88%, Hushfall Scepter 52% |
 
 - **Item mix.** Heroes hold 2.8 completed items each at the end. The most common
   is Sunstride Sabatons, at 13.9% of all of them. The late hidden-shop items are
@@ -313,8 +313,8 @@ average.
   (toggles), Cairnstone Mantle 5.7 and Frostveil Halo 2.6. Bots never run short
   of mana and buy no tea, and they don't buy Sunflare Powder.
 - **Compared with no items.** Before the item economy the spread was 45–56%.
-  Melee heroes gain the most from lifesteal and health: Mordren went from 55%
-  to 63.5%. Casters lose a little: Pyra went from 46% to 40%.
+  Melee heroes gain the most from lifesteal and health: Svardan went from 55%
+  to 63.5%. Casters lose a little: Embra went from 46% to 40%.
 
 ## The items
 
@@ -593,20 +593,20 @@ does not).
 <!-- item-builds: generated by cargo test docs_tables_are_the_sim, do not edit -->
 | Hero | Start | Early parts | Boots | Then |
 | --- | --- | --- | --- | --- |
-| Veyra | Dawnmilk Flask | Thirst Fang, Galefeather Sash | Hasteweave Boots | Gloamfang Saber, Rushgale Striders, Dawnsplitter, Horizon Glaive |
-| Mordren | Dawnmilk Flask | Cairn Belt, Duskhide Vest | Galeborne Greaves | Cairnstone Mantle, Rampart Greaves, Brightiron Cleaver, Briarhide Cuirass |
-| Aethra | Dawnmilk Flask | Astral Orb, Moondew Bead | Sunstride Sabatons | Duskglass Diadem, Hearthward Lantern, Wellspring Sabatons, Dawnchime Censer |
-| Grothak | Dawnmilk Flask | Cairn Belt, Duskhide Vest | Galeborne Greaves | Cairnstone Mantle, Wayglass Shard, Rampart Greaves, Skyrift Shard |
-| Sable | Dawnmilk Flask | Ember Blade, Galefeather Sash | Hasteweave Boots | Gloamfang Saber, Wayglass Shard, Rushgale Striders, Bloodmoon Fang |
-| Pyra | Dawnmilk Flask | Astral Orb, Moondew Bead | Sunstride Sabatons | Duskglass Diadem, Wayglass Shard, Arcflare Wand, Wellspring Sabatons |
-| Thorne | Dawnmilk Flask | Dewleaf Sprig, Duskhide Vest | Sunstride Sabatons | Hearthward Lantern, Highcrest Banner, Wellspring Sabatons, Frostveil Halo |
-| Grimjaw | Dawnmilk Flask | Thirst Fang, Cairn Belt | Hasteweave Boots | Gloamfang Saber, Brightiron Cleaver, Ravenous Sickle, Stonefall Maul |
-| Morwen | Dawnmilk Flask | Astral Orb, Moondew Bead | Sunstride Sabatons | Hushfall Scepter, Twinlight Mirror, Wyrdwood Staff, Wellspring Sabatons |
-| Brannoc | Dawnmilk Flask | Dewleaf Sprig, Cairn Belt | Galeborne Greaves | Clearwater Charm, Hushfall Scepter, Horizon Glaive, Rampart Greaves |
-| Kessa | Dawnmilk Flask | Focus Prism, Astral Orb | Hasteweave Boots | Duskglass Diadem, Wayglass Shard, Cairnstone Mantle, Arcflare Wand |
-| Haldor | Dawnmilk Flask | Thirst Fang, Quickthorn Gloves | Hasteweave Boots | Gloamfang Saber, Horizon Glaive, Rushgale Striders, Dawnsplitter |
-| Yselle | Dawnmilk Flask | Focus Prism, Starlit Torc | Sunstride Sabatons | Wayglass Shard, Duskglass Diadem, Frostveil Halo, Wellspring Sabatons |
-| Wenna | Dawnmilk Flask | Dewleaf Sprig, Moondew Bead | Sunstride Sabatons | Clearwater Charm, Dawnchime Censer, Highcrest Banner, Wellspring Sabatons |
+| Windra | Dawnmilk Flask | Thirst Fang, Galefeather Sash | Hasteweave Boots | Gloamfang Saber, Rushgale Striders, Dawnsplitter, Horizon Glaive |
+| Svardan | Dawnmilk Flask | Cairn Belt, Duskhide Vest | Galeborne Greaves | Cairnstone Mantle, Rampart Greaves, Brightiron Cleaver, Briarhide Cuirass |
+| Rylith | Dawnmilk Flask | Astral Orb, Moondew Bead | Sunstride Sabatons | Duskglass Diadem, Hearthward Lantern, Wellspring Sabatons, Dawnchime Censer |
+| Tor | Dawnmilk Flask | Cairn Belt, Duskhide Vest | Galeborne Greaves | Cairnstone Mantle, Wayglass Shard, Rampart Greaves, Skyrift Shard |
+| Mortessa | Dawnmilk Flask | Ember Blade, Galefeather Sash | Hasteweave Boots | Gloamfang Saber, Wayglass Shard, Rushgale Striders, Bloodmoon Fang |
+| Embra | Dawnmilk Flask | Astral Orb, Moondew Bead | Sunstride Sabatons | Duskglass Diadem, Wayglass Shard, Arcflare Wand, Wellspring Sabatons |
+| Sylvarch | Dawnmilk Flask | Dewleaf Sprig, Duskhide Vest | Sunstride Sabatons | Hearthward Lantern, Highcrest Banner, Wellspring Sabatons, Frostveil Halo |
+| Mogrul | Dawnmilk Flask | Thirst Fang, Cairn Belt | Hasteweave Boots | Gloamfang Saber, Brightiron Cleaver, Ravenous Sickle, Stonefall Maul |
+| Malvessa | Dawnmilk Flask | Astral Orb, Moondew Bead | Sunstride Sabatons | Hushfall Scepter, Twinlight Mirror, Wyrdwood Staff, Wellspring Sabatons |
+| Kardun | Dawnmilk Flask | Dewleaf Sprig, Cairn Belt | Galeborne Greaves | Clearwater Charm, Hushfall Scepter, Horizon Glaive, Rampart Greaves |
+| Shendra | Dawnmilk Flask | Focus Prism, Astral Orb | Hasteweave Boots | Duskglass Diadem, Wayglass Shard, Cairnstone Mantle, Arcflare Wand |
+| Tresdar | Dawnmilk Flask | Thirst Fang, Quickthorn Gloves | Hasteweave Boots | Gloamfang Saber, Horizon Glaive, Rushgale Striders, Dawnsplitter |
+| Vitrael | Dawnmilk Flask | Focus Prism, Starlit Torc | Sunstride Sabatons | Wayglass Shard, Duskglass Diadem, Frostveil Halo, Wellspring Sabatons |
+| Dazelle | Dawnmilk Flask | Dewleaf Sprig, Moondew Bead | Sunstride Sabatons | Clearwater Charm, Dawnchime Censer, Highcrest Banner, Wellspring Sabatons |
 <!-- /item-builds -->
 
 Whoever carries a team's wards (its last hero by farm priority) also keeps a

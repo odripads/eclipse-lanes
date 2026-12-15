@@ -34,10 +34,36 @@ pub const LANES: [[Vec2; 5]; 3] = [
         BASES[1],
     ],
 ];
-/// Hero names in id order (`Kind::Hero(id)`); docs/heroes.md describes each kit.
+/// Hero names in id order (`Kind::Hero(id)`), as players see them; docs/heroes.md
+/// describes each kit. Every hero is a homage to a classic 2015 arena hero.
 pub const HEROES: [&str; 14] = [
-    "Veyra", "Mordren", "Aethra", "Grothak", "Sable", "Pyra", "Thorne", "Grimjaw", "Morwen",
-    "Brannoc", "Kessa", "Haldor", "Yselle", "Wenna",
+    "Windra", "Svardan", "Rylith", "Tor", "Mortessa", "Embra", "Sylvarch", "Mogrul", "Malvessa",
+    "Kardun", "Shendra", "Tresdar", "Vitrael", "Dazelle",
+];
+/// Each hero's title, shown after its name ("Windra, the Gale Ranger").
+pub const TITLES: [&str; 14] = [
+    "the Gale Ranger",
+    "the Stormblade Knight",
+    "the Frostheart Maiden",
+    "the Living Avalanche",
+    "the Shadowstrike Assassin",
+    "the Ashen Pyromancer",
+    "the Verdant Prophet",
+    "the Crimson Berserker",
+    "the Hexbound Witch",
+    "the Siege Marksman",
+    "the Vengeful Shrike",
+    "the Dueling Commander",
+    "the Prism Disruptor",
+    "the Grave Priestess",
+];
+/// The asset key of each hero, in id order: the name its files were made under
+/// and still carry (`assets/art/<slug>.jpg`, `assets/icons/spells/<slug>.png`,
+/// `assets/sfx/voice/<slug>/`, the portraits and models by index). Never shown to
+/// players; `HEROES` is the name on screen. Keep these when renaming a hero.
+pub const HERO_SLUGS: [&str; 14] = [
+    "veyra", "mordren", "aethra", "grothak", "sable", "pyra", "thorne", "grimjaw", "morwen",
+    "brannoc", "kessa", "haldor", "yselle", "wenna",
 ];
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
@@ -100,10 +126,10 @@ pub struct Unit {
 /// | 12 | summon appears at `to` |
 /// | 13 | cone blast from `from` toward `to` (`radius` = length, 60° wide) |
 /// | 14 | smoke puff: a hero vanishes or reappears at `to` |
-/// | 15 | Nightbound strike on a unit at `to` |
+/// | 15 | Deathmark strike (or Culling Blade) on a unit at `to` |
 /// | 16 | telegraph: a delayed strike lands at `to` (`radius`) when the effect ends |
 /// | 17 | poison splash at `to` |
-/// | 18 | earth / stone shockwave at `to` (`radius`); as a zone, Stoneweight ground |
+/// | 18 | earth / stone shockwave at `to` (`radius`); as a zone, Landslide ground |
 /// | 19 | soul streak `from`→`to` (drain bolt, wraith strike) |
 /// | 20 | frost / chill burst at `to` (`radius`) |
 /// | 21 | dash or leap trail `from`→`to` |

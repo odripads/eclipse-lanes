@@ -32,8 +32,8 @@ in a row); one-off sounds and loops keep one take as `<name>.ogg`.
 - Gloamwell: `gloamwell_rise_1-2`, `gloamwell_claim_1-2`, `favor_1-2`.
 - Active items: `charm_1-2`, `wayglass_1-2`, `lantern_1-2`. Watchlight wards: `ward_plant_1-2`,
   `ward_destroy_1-2`.
-- Ultimates: `stoneweight_build_1-2`, `stoneweight_crack_1-2` (Grothak), `nightbound_bind_1-2`,
-  `nightbound_break_1-2` (Sable).
+- Ultimates: `stoneweight_build_1-2`, `stoneweight_crack_1-2` (Tor), `nightbound_bind_1-2`,
+  `nightbound_break_1-2` (Mortessa).
 - Jungle creatures: `imp_`, `lynx_`, `warden_`, `sprite_`, `drake_attack_1-3` and `_death_1-3`,
   `shaman_cast_1-3`, `shaman_death_1-3`; `camp_respawn_1-2`.
 - Combat and match: `crit_1-3`, `stun_bash_1-3`, `miss_1-3` (uphill miss), `tower_hit_1-3`,
@@ -70,10 +70,10 @@ voice (decoded when the match starts).
 
 Both clients play three counterplay cues:
 
-- Stoneweight pin build-up: a stone grind as a hero's pin count passes each third (Godot
+- Landslide pin build-up: a stone grind as a hero's pin count passes each third (Godot
   `boulder` at rate 0.55 then 0.7; 2D a growing `quake` rumble). When it pins, the pin's own
   cue plays `stoneweight_crack` over a low `quake` (rate 1.35 in Godot).
-- Nightbound bind breaking early (the bound hero got away, or Sable fell): `nightbound_break`.
+- Deathmark bind breaking early (the bound hero got away, or Mortessa fell): `nightbound_break`.
 - Gloamwell claimed: ours `gloamwell_claim` with the `favor` swell, theirs a dark `hex` (0.6)
   over `quake` (1.5). The 2D client has no playback rate, so it layers those clips unshifted.
 

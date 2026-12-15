@@ -2,13 +2,13 @@
 
 A small offline 5v5 MOBA built in Rust and Macroquad. Pick one of fourteen heroes, join four bots on Dawn, and push through Dusk's defenses. Every match fields ten of the fourteen heroes, each exactly once. A match lasts about 26 minutes in bot simulations, four in five between 20 and 32 (see docs/balance.md).
 
-![Veyra in the middle lane](docs/midlane.png)
+![Windra in the middle lane](docs/midlane.png)
 
 ## First match
 
 **Practice** is selected by default. It runs at 82% speed and reduces incoming combat damage to your hero by 40%. Enemy fountain damage is halved. Select **Change mode** for Standard at full speed.
 
-Choose **Veyra** (click a card or press 1–9, 0) and press **Enter**. Your base is in the southwest. Wait for the first wave at eight seconds, then follow it up the diagonal lane. Press **A** over the ground ahead to advance and attack nearby enemies. Aim **Q** through a line of creeps, use **W** for speed, and save **E** to escape. **R** unlocks at level six.
+Choose **Windra** (click a card or press 1–9, 0) and press **Enter**. Your base is in the southwest. Wait for the first wave at eight seconds, then follow it up the diagonal lane. Press **A** over the ground ahead to advance and attack nearby enemies. Aim **Q** through a line of creeps, use **W** for speed, and save **E** to shackle a hero who stands in front of a creep or another hero. **R** unlocks at level six.
 
 Each base stands on a high-ground plateau with a ramp down to every lane, the river runs through low ground between gentle banks, and four jungle ledges rise above the lanes, each with three wide ramps. You see only your own height or lower: high ground stays dark until one of your team stands up there or a Watchlight looks over it, and an attack from below misses one time in four. Attacking or casting down from the high ground reveals you for about a second. Buy a **Watchlight** at the shop (75 gold, from a team stock that refills one every 90 seconds), press its slot key (1–6) and click the ground within 500 to plant it: for six minutes it sees 1600 around over cliffs and trees. Enemies see it only when one of their heroes comes close, and two hits break it.
 
@@ -16,22 +16,22 @@ Break both towers in one lane to expose the enemy core. Gold diamonds mark prote
 
 | Key | Hero | Q | W | E | R |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Veyra · marksman | Galeshaft | Gale Step | Vault | Sky Barrage (channel) |
-| 2 | Mordren · vanguard | Crescent Cleave | Bulwark | Charge | Ironquake |
-| 3 | Aethra · arcanist | Frost Lance | Mending Light | Blink | Cinder Comet |
-| 4 | Grothak · initiator | Boulder Toss | Granite Skin | Tremor | Stoneweight |
-| 5 | Sable · assassin | Duskcut | Smoke Veil (invisibility) | Venom Edge | Nightbound |
-| 6 | Pyra · nuker | Fireball | Ignite | Flame Dash | Inferno |
-| 7 | Thorne · warden | Entangle | Briar Balm | Grove Sentinel (summon) | Wrath of the Grove |
-| 8 | Grimjaw · berserker | Whirlwind | Battle Fervor | Leap | Red Tempest |
-| 9 | Morwen · hexer | Soul Drain | Hex | Barrow Frost | Wraith Swarm |
-| 0 | Brannoc · artillery | Scatter Shot (knockback) | Clockwork Grenade | Rocket Boots | Big Bertha |
-| ↑1 | Kessa · ganker | Razor Feathers | Talon Dive | Shrike Cry | Skyfall |
-| ↑2 | Haldor · carry | Reaping Arc | Sidestep | Whetted Edge (passive) | Unbound Edge |
-| ↑3 | Yselle · controller | Shardburst | Glass Wall | Refraction | Glass Cage |
-| ↑4 | Wenna · support | Peal | Ward Chime | Beckon | Choir of Bells |
+| 1 | Windra · marksman | Powershot | Windrun | Shackleshot (stun) | Focus Volley (channel) |
+| 2 | Svardan · vanguard | Great Cleave | Warcry | Storm Hammer (stun) | God's Strength |
+| 3 | Rylith · frostcaller | Crystal Nova | Arcane Mend | Frostbite (root) | Glacial Comet |
+| 4 | Tor · initiator | Avalanche (stun) | Craggy Exterior | Aftershock | Landslide |
+| 5 | Mortessa · assassin | Phantom Strike (onto an enemy) | Stifling Dagger | Venom Edge | Deathmark |
+| 6 | Embra · nuker | Dragonfire | Ignite | Light Strike Array (stun) | Inferno |
+| 7 | Sylvarch · warden | Sprout (root) | Living Grove | Nature's Call (summon) | Overgrowth |
+| 8 | Mogrul · berserker | Counter Helix | Battle Fervor | Berserker's Call (taunt) | Culling Blade |
+| 9 | Malvessa · hexer | Soul Drain | Hex | Earth Spike (stun) | Wraith Swarm |
+| 0 | Kardun · sniper | Scatter Shot (knockback, silence) | Clockwork Grenade | Shrapnel | Big Bertha |
+| ↑1 | Shendra · ganker | Magic Missile (stun) | Wave of Terror | Shrike Cry | Nether Swap |
+| ↑2 | Tresdar · duelist | Overwhelming Odds | Press the Attack | Whetted Edge (passive) | Duel (taunt) |
+| ↑3 | Vitrael · controller | Shardstrike | Glass Wall | Refraction | Kinetic Field |
+| ↑4 | Dazelle · protector | Peal | Ward Chime | Hallowed Grave | Choir of Bells |
 
-The kits use stuns, roots, silences, slows, knockback, invisibility, a summon, damage over time, lifesteal, channels, auras, delayed strikes and map-wide artillery. Your active effects show as icons above the console, each sweeping round as its time runs out, and rings and icons mark them on every unit. [docs/heroes.md](docs/heroes.md) lists every number. Hover a spell to see its effect, mana cost, cooldown and reach, and its numbers at this rank and the next. Earn gold from last hits (lane creeps and jungle creatures), kills, assists, towers and passive income. You share experience with nearby allies. Every item is stocked at your fountain's main shop. Basic parts combine into 29 completed items, 18 of them with an active, including three boots upgrades that each branch into final boots of their own. The shop's shelves (Boots, Attack, Defence, Magic, Support, Consumables) lay items out as a tree from Basic to Upgrade to Final: click an item to see what it builds from and what it builds into. Purchases made away from a shop wait in your stash until your own courier brings them out: every hero, bots included, has one, and **C** sends yours. Every hero also starts with a **Lodestar Scroll** and gets another each time it dies (more cost 100 gold): press **T** and click a friendly tower or your fountain, and after a three-second channel you appear beside it. A stun, a silence or any order breaks the channel and keeps the scroll, and enemies who can see the spot watch the marker. [docs/items.md](docs/items.md) lists every item, recipe and price.
+The kits use stuns, roots, silences, hexes, taunts, duels, slows, knockback, an execute, a summon, damage over time, lifesteal, channels, auras, delayed strikes and map-wide artillery. Your active effects show as icons above the console, each sweeping round as its time runs out, and rings and icons mark them on every unit. [docs/heroes.md](docs/heroes.md) lists every number. Hover a spell to see its effect, mana cost, cooldown and reach, and its numbers at this rank and the next. Earn gold from last hits (lane creeps and jungle creatures), kills, assists, towers and passive income. You share experience with nearby allies. Every item is stocked at your fountain's main shop. Basic parts combine into 29 completed items, 18 of them with an active, including three boots upgrades that each branch into final boots of their own. The shop's shelves (Boots, Attack, Defence, Magic, Support, Consumables) lay items out as a tree from Basic to Upgrade to Final: click an item to see what it builds from and what it builds into. Purchases made away from a shop wait in your stash until your own courier brings them out: every hero, bots included, has one, and **C** sends yours. Every hero also starts with a **Lodestar Scroll** and gets another each time it dies (more cost 100 gold): press **T** and click a friendly tower or your fountain, and after a three-second channel you appear beside it. A stun, a silence or any order breaks the channel and keeps the scroll, and enemies who can see the spot watch the marker. [docs/items.md](docs/items.md) lists every item, recipe and price.
 
 ## The jungle and the Undertide
 

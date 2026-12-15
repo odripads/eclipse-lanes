@@ -30,20 +30,20 @@ const EMBLEMS: usize = 5;
 
 /// Glyph per hero and slot (Q W E R), in `HEROES` order.
 const GLYPHS: [[&str; 4]; 14] = [
-    ["arrow", "wind", "chevrons", "rain"],
-    ["crescent", "shield", "charge", "quake"],
-    ["lance", "heal", "blink", "meteor"],
+    ["arrow", "wind", "chain", "rain"],
+    ["crescent", "shield", "stun", "fist"],
+    ["lance", "heal", "frost", "meteor"],
     ["boulder", "shield", "quake", "meteor"],
-    ["blink", "smoke", "drop", "eye"],
-    ["orb", "flame", "chevrons", "ring"],
+    ["blink", "lance", "drop", "eye"],
+    ["orb", "flame", "ring", "ring"],
     ["vine", "heal", "tree", "thorns"],
-    ["whirl", "flame", "charge", "fist"],
-    ["skull", "eye", "frost", "wraiths"],
-    ["cone", "orb", "chevrons", "meteor"],
-    ["feather", "charge", "wind", "meteor"],
-    ["crescent", "blink", "chevrons", "whirl"],
+    ["whirl", "flame", "fist", "skull"],
+    ["skull", "eye", "thorns", "wraiths"],
+    ["cone", "orb", "rain", "meteor"],
+    ["stun", "feather", "silence", "blink"],
+    ["crescent", "haste", "crescent", "chain"],
     ["lance", "wall", "prism", "ring"],
-    ["cone", "shield", "blink", "bell"],
+    ["cone", "shield", "skull", "bell"],
 ];
 
 /// Item colours in `SHOP` order; the later ones cover items the sim may add.
@@ -185,13 +185,13 @@ const fn relic_status(
 
 /// Every status icon, in the order `Match::status_values` reports them (the Godot
 /// client's `Icons.STATUS` with its relics, plus the Gloamwell's Favor and the enemy's).
-pub const STATUS: [Status; 28] = [
+pub const STATUS: [Status; 30] = [
     st("Stunned", false, STUN_C, "stun", None),
     st("Silenced", false, SILENCE_C, "silence", None),
     st("Rooted", false, ROOT_C, "vine", None),
     st("Slowed", false, SLOW_C, "slow", None),
     st("Poisoned", false, POISON_C, "drop", None),
-    st("Bound", false, BLOOD_C, "chain", Some((4, 3))),
+    st("Deathmarked", false, BLOOD_C, "chain", Some((4, 3))),
     st(
         "Shielded",
         true,
@@ -200,14 +200,14 @@ pub const STATUS: [Status; 28] = [
         None,
     ),
     st("Hasted", true, GOLD, "haste", None),
-    st("Granite Skin", true, STONE_C, "plate", Some((3, 1))),
-    st("Hidden", true, SILENCE_C, "eye", Some((4, 1))),
+    st("Craggy Exterior", true, STONE_C, "plate", Some((3, 1))),
+    st("Hidden", true, SILENCE_C, "eye", None),
     st("Venom Edge", true, POISON_C, "drop", Some((4, 2))),
     st("Battle Fervor", true, BLOOD_C, "flame", Some((7, 1))),
-    st("Red Tempest", true, BLOOD_C, "fist", Some((7, 3))),
-    st("Whirlwind", true, LIGHT, "whirl", Some((7, 0))),
+    st("God's Strength", true, BLOOD_C, "fist", Some((1, 3))),
+    st("Counter Helix", true, LIGHT, "whirl", Some((7, 0))),
     st("Refracted", false, GLASS_C, "prism", Some((12, 2))),
-    st("Unbound Edge", true, EMBER_C, "crescent", Some((11, 3))),
+    st("Cleave", true, EMBER_C, "crescent", None),
     st("Whetted Edge", true, EMBER_C, "crescent", Some((11, 2))),
     st("Gloamwell's Favor", true, SHRINE_C, "orb", None),
     st(
@@ -232,6 +232,8 @@ pub const STATUS: [Status; 28] = [
         None,
     ),
     st("Highcrest Aura", true, GOLD, "shield", None),
+    st("Taunted", false, BLOOD_C, "fist", None),
+    st("Hallowed Grave", true, SHRINE_C, "skull", Some((13, 2))),
 ];
 pub const BUFF_EDGE: Color = color_u8!(196, 214, 110, 255);
 pub const DEBUFF_EDGE: Color = color_u8!(226, 64, 58, 255);
@@ -1067,7 +1069,7 @@ fn glyph(kind: &str, c: Vec2, s: f32, g: Color, soft: Color) {
             disc(p(-0.55, 0.05), s * 0.12, g);
         }
         "feather" => {
-            // Razor Feathers: one quill slanting up with a leaf-shaped vane
+            // Wave of Terror: one quill slanting up with a leaf-shaped vane
             let (a, b) = (p(-0.42, 0.42), p(0.55, -0.55));
             let n = (b - a).normalize().perp();
             let mut vane: Vec<Vec2> = (0..9)
