@@ -5313,6 +5313,13 @@ impl Game {
         }
     }
 
+    fn team_net_worth(&self, team: usize) -> usize {
+        (0..10)
+            .filter(|&i| self.units[i].team == team)
+            .map(|i| self.units[i].gold + self.worth(i))
+            .sum()
+    }
+
     fn hero_death(&mut self, v: usize, credit: Option<usize>) {
         let vp = self.units[v].pos;
         let vt = self.units[v].team;
@@ -5320,6 +5327,20 @@ impl Game {
         let now = self.time;
         let lvl = self.units[v].level;
         let streak = self.inner.ex[v].streak;
+        // A trailing team earns a bounded comeback bounty for killing into a
+        // clear net-worth lead. Read both totals before death costs and grants.
+        let (killer_comeback, assist_comeback) = if credit.is_some() {
+            let victim_nw = self.team_net_worth(vt);
+            let killer_nw = self.team_net_worth(et);
+            if victim_nw > killer_nw + 1000 {
+                let deficit = victim_nw - killer_nw - 1000;
+                ((deficit / 30).min(240), (deficit / 60).min(100))
+            } else {
+                (0, 0)
+            }
+        } else {
+            (0, 0)
+        };
         // Whetted Edge: a death dulls the glaive
         self.inner.ex[v].edge = (self.inner.ex[v].edge * EDGE_KEPT).floor();
         if v < 10 {
@@ -5359,7 +5380,7 @@ impl Game {
             } else {
                 0
             };
-            let gold = 200 + 14 * lvl + shutdown + if first { 150 } else { 0 };
+            let gold = 200 + 14 * lvl + shutdown + if first { 150 } else { 0 } + killer_comeback;
             if first {
                 self.cue(kp, Cue::FirstBlood { killer: k });
             }
@@ -5414,13 +5435,22 @@ impl Game {
                 },
             );
         }
+        let assisters = (0..10)
+            .filter(|&j| {
+                Some(j) != credit
+                    && self.units[j].team == et
+                    && self.inner.ex[v].dmg_by[j] > 0.
+                    && now - self.inner.ex[v].dmg_by[j] < 10.
+            })
+            .count();
+        let assist_share = assist_comeback / assisters.max(1);
         for j in 0..10 {
             if Some(j) != credit
                 && self.units[j].team == et
                 && self.inner.ex[v].dmg_by[j] > 0.
                 && now - self.inner.ex[v].dmg_by[j] < 10.
             {
-                self.bounty(j, 65);
+                self.bounty(j, 65 + assist_share);
             }
         }
         for j in 0..10 {
@@ -9320,6 +9350,51 @@ mod tests {
             );
         }
         assert!(close(BIND_LEASH, n[3]));
+    }
+
+    #[test]
+    fn comeback_bounty_is_zero_on_even_teams() {
+        for lead in [0, 1000] {
+            let mut g = quiet(0);
+            g.inner.first_blood = true;
+            for i in 0..10 {
+                g.units[i].gold = 1000;
+            }
+            g.units[5].gold += lead;
+            let before = g.units[0].gold;
+            g.damage(0, 5, 1e5, true);
+            assert_eq!(
+                g.units[0].gold,
+                before + 200 + 14,
+                "victim team lead {lead}"
+            );
+        }
+    }
+
+    #[test]
+    fn comeback_bounty_rewards_a_trailing_killer_and_assister() {
+        let mut g = quiet(0);
+        g.time = 100.;
+        g.inner.first_blood = true;
+        for i in 0..10 {
+            g.units[i].gold = if i < 5 { 0 } else { 20_000 };
+        }
+        g.damage(1, 5, 1., true);
+        g.damage(0, 5, 1e5, true);
+        assert_eq!(g.units[0].gold, 200 + 14 + 240);
+        assert_eq!(g.units[1].gold, 65 + 100);
+        assert_eq!(g.inner.ex[1].assists, 1);
+    }
+
+    #[test]
+    fn comeback_bounty_is_zero_when_the_victim_team_trails() {
+        let mut g = quiet(0);
+        g.inner.first_blood = true;
+        for i in 0..10 {
+            g.units[i].gold = if i < 5 { 20_000 } else { 0 };
+        }
+        g.damage(0, 5, 1e5, true);
+        assert_eq!(g.units[0].gold, 20_000 + 200 + 14);
     }
 
     #[test]
