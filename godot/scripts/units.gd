@@ -267,16 +267,26 @@ func pick(cam: Camera3D, m: Vector2, cur: PackedFloat32Array, team: int, bars: D
 				else:
 					score = 0.5 * u
 		var feet := v.global_position
-		if not cam.is_position_behind(feet):
+		var head := feet + Vector3(0, v.height * 0.9, 0)
+		var inverse := cam.global_transform.affine_inverse()
+		var local_feet := inverse * feet
+		var local_head := inverse * head
+		if -local_feet.z > cam.near and -local_head.z > cam.near:
 			var a := cam.unproject_position(feet)
-			var h := cam.unproject_position(feet + Vector3(0, v.height * 0.9, 0))
-			var px_per_m := a.distance_to(cam.unproject_position(feet + cam.global_basis.x))
+			var h := cam.unproject_position(head)
+			var side := cam.unproject_position(feet + cam.global_basis.x)
+			var px_per_m := a.distance_to(side)
+			var finite := is_finite(a.x) and is_finite(a.y) and is_finite(h.x) and is_finite(h.y) \
+				and is_finite(side.x) and is_finite(side.y) and is_finite(px_per_m) and px_per_m > 0.0
 			var rad := maxf(v.height * 0.28, 0.45) * px_per_m
 			if v.kind == Defs.K_TOWER or v.kind == Defs.K_CORE:
 				rad = 1.4 * px_per_m
-			var d := Geometry2D.get_closest_point_to_segment(m, a, h).distance_to(m)
-			if d <= rad:
-				score = minf(score, d / rad)
+			var bounds := Rect2(a, Vector2.ZERO).expand(h).grow(rad)
+			var viewport := cam.get_viewport().get_visible_rect()
+			if finite and is_finite(rad) and bounds.intersects(viewport):
+				var d := Geometry2D.get_closest_point_to_segment(m, a, h).distance_to(m)
+				if d <= rad:
+					score = minf(score, d / rad)
 		if score > 1.0:
 			continue
 		if int(cur[b + Defs.U_TEAM]) == team and flags & Defs.F_DENY == 0:

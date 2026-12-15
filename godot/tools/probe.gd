@@ -119,6 +119,9 @@ func _run() -> void:
 	_meta_ping_and_chat_wheel()
 	_hidden_pick()
 	_orders()
+	_free_movement_picker()
+	_protected_ground_orders()
+	_terrain_ray_roundtrip()
 	_aim_and_hidden_target()
 	_camera()
 	_boundary()
@@ -579,6 +582,255 @@ func _orders() -> void:
 		"a move order at (%.0f, %.0f) in the trees %.0f from the hero (walkable %s, the lane %s): given %s, ends at (%.0f, %.0f), %.0f from the click on open ground %s" % [
 			click.x, click.y, from.distance_to(click), g.walkable(click.x, click.y), g.walkable(from.x, from.y), given,
 			goal.x, goal.y, goal.distance_to(click), g.walkable(goal.x, goal.y)])
+
+# ------------------------------------------------------------------ Track 4 movement regressions
+
+func _free_movement_picker() -> void:
+	var world := _light_world()
+	root.add_child(world)
+	var view := SubViewport.new()
+	view.size = Vector2i(1920, 1080)
+	root.add_child(view)
+	var cam := Camera3D.new()
+	view.add_child(cam)
+	cam.current = true
+	cam.fov = CameraRig.FOV
+	cam.near = 0.5
+	var layer := UnitLayer.new()
+	layer.world = world
+	view.add_child(layer)
+	var tower := UnitView.new()
+	layer.add_child(tower)
+	tower.alive = true
+	tower.kind = Defs.K_TOWER
+	tower.team = 0
+	tower.height = 7.0
+	var tower_at := Vector2(1322.5, 4415.0)
+	tower.global_position = world.at(tower_at.x, tower_at.y)
+	layer.by_index.resize(16)
+	layer.by_index[15] = tower
+	var cur := PackedFloat32Array()
+	cur.resize(16 * Defs.U_STRIDE)
+	cur[Defs.U_TEAM] = 0
+	cur[Defs.U_HP] = 1000.0
+	cur[Defs.U_FLAGS] = Defs.F_ALIVE
+	var tb := 15 * Defs.U_STRIDE
+	cur[tb + Defs.U_ID] = 1015.0
+	cur[tb + Defs.U_TEAM] = 0.0
+	cur[tb + Defs.U_KIND] = Defs.K_TOWER
+	cur[tb + Defs.U_HP] = 3712.0
+	cur[tb + Defs.U_MHP] = 7500.0
+	cur[tb + Defs.U_FLAGS] = Defs.F_ALIVE | Defs.F_DENY
+	cur[tb + Defs.U_X] = tower_at.x
+	cur[tb + Defs.U_Y] = tower_at.y
+	var cases := 0
+	var bad := 0
+	var depths := ""
+	for focus: Vector2 in [Vector2(3200, 1700), Vector2(2940, 1840)]:
+		for zoom: float in [0.8, 1.0, 1.25]:
+			cam.global_transform = CameraRig.view_at(world.at(focus.x, focus.y), zoom)
+			var local_feet := cam.global_transform.affine_inverse() * tower.global_position
+			var local_head := cam.global_transform.affine_inverse() * (tower.global_position + Vector3(0, 6.3, 0))
+			if zoom == 1.0:
+				depths += " (%.0f,%.0f): %.2f/%.2f" % [focus.x, focus.y, -local_feet.z, -local_head.z]
+			var exact := Vector2(1012, 456) if focus.x == 3200.0 else Vector2(1460, 148)
+			for prefer: bool in [false, true]:
+				for m: Vector2 in [exact, Vector2(960, 540), Vector2(100, 100), Vector2(1800, 900)]:
+					cases += 1
+					var picked := layer.pick(cam, m, cur, 0, {}, prefer)
+					if picked == 15:
+						bad += 1
+	_check("picker", bad == 0,
+		"Astra off-screen deniable tower: %d/%d false picks at 2 foci x 3 zooms; depths%s" % [bad, cases, depths])
+
+	var rig := CameraRig.new()
+	rig.cam = cam
+	rig.world = world
+	view.add_child(rig)
+	var b := Battle.new()
+	b.set_process(false)
+	b.set_process_unhandled_input(false)
+	b.bridge.new_match(10, false, 7)
+	b.bridge.test_quiet()
+	b.bridge.test_hp(14, 0)
+	b.bridge.test_hp(15, 3712)
+	b.bridge.test_place(0, 3200, 1700)
+	b.cur = b.bridge.units()
+	cur[tb + Defs.U_ID] = b.cur[tb + Defs.U_ID]
+	b.units = layer
+	b.world = world
+	b.rig = rig
+	view.add_child(b)
+	var fx := Fx.new()
+	view.add_child(fx)
+	fx.setup(world, layer)
+	b.fx = fx
+	b.abilities = [{"aim": "point"}, {"aim": "dash"}, {"aim": "unit"}, {"aim": "line"}]
+	cam.global_transform = CameraRig.view_at(world.at(3200, 1700), 1.0)
+	var lane := Vector2(1012, 456)
+	b.command(lane, false)
+	var plain := b.bridge.order_kind()
+	b.command(lane, true)
+	var armed := b.bridge.order_kind()
+	var ground := rig.sim_at(lane)
+	var spell_ground := b.cast_point(lane, 1)
+	_check("picker", plain == "move" and armed == "attack_move" and spell_ground.distance_to(ground) < 0.01,
+		"empty lane RMB=%s, A-click=%s; directional spell uses terrain %s" % [plain, armed, spell_ground.distance_to(ground) < 0.01])
+
+	cam.global_transform = CameraRig.view_at(world.at(tower_at.x, tower_at.y), 1.0)
+	var chest := cam.unproject_position(tower.global_position + Vector3(0, 4.0, 0))
+	var visible_body := layer.pick(cam, chest, cur, 0, {}, false) == 15
+	var visible_foes := layer.pick(cam, chest, cur, 0, {}, true) == 15
+	var unit_aim: Vector2 = b.cast_point(chest, 2)
+	var point_aim: Vector2 = b.cast_point(chest, 0)
+	var terrain_at_chest := rig.sim_at(chest)
+	var bars := {15: Rect2(4, 500, 90, 10)}
+	var bar_pick := layer.pick(cam, Vector2(40, 505), cur, 0, bars, false)
+	var a := cam.unproject_position(tower.global_position)
+	var side := cam.unproject_position(tower.global_position + cam.global_basis.x)
+	var px_per_m := a.distance_to(side)
+	cam.global_transform.origin += cam.global_basis.x * ((a.x - 4.0) / px_per_m)
+	var edge := cam.unproject_position(tower.global_position)
+	var edge_pick := layer.pick(cam, edge, cur, 0, {}, false)
+	_check("picker", visible_body and visible_foes and bar_pick == 15 and edge_pick == 15
+			and unit_aim.distance_to(tower_at) < 0.01 and point_aim.distance_to(terrain_at_chest) < 0.01,
+		"visible body %s/%s, edge body %d, drawn bar %d; unit aim %s, point aim terrain %s" % [
+			visible_body, visible_foes, edge_pick, bar_pick, unit_aim.distance_to(tower_at) < 0.01,
+			point_aim.distance_to(terrain_at_chest) < 0.01])
+	cam.global_transform = CameraRig.view_at(world.at(tower_at.x, tower_at.y), 1.0)
+	b.command(chest, false)
+	var deny_target := int(b.bridge.units()[Defs.U_TGT])
+	_check("picker", b.bridge.order_kind() == "attack" and deny_target == 15,
+		"normal visible deny remains attack on unit %d" % deny_target)
+
+	var creep := UnitView.new()
+	layer.add_child(creep)
+	creep.alive = true
+	creep.kind = Defs.K_MELEE
+	creep.team = 1
+	creep.height = 2.0
+	layer.by_index.resize(17)
+	layer.by_index[16] = creep
+	cur.resize(17 * Defs.U_STRIDE)
+	var cb := 16 * Defs.U_STRIDE
+	cur[cb + Defs.U_TEAM] = 1.0
+	cur[cb + Defs.U_KIND] = Defs.K_MELEE
+	cur[cb + Defs.U_HP] = 420.0
+	cur[cb + Defs.U_FLAGS] = Defs.F_ALIVE
+	cam.global_transform = CameraRig.view_at(world.at(3200, 1700), 1.0)
+	var straddle_bad := 0
+	for depth: float in [cam.near - 0.05, cam.near + 0.1]:
+		creep.global_position = cam.global_transform * Vector3(0, 0, -depth)
+		for prefer: bool in [false, true]:
+			if layer.pick(cam, Vector2(960, 540), cur, 0, {}, prefer) == 16:
+				straddle_bad += 1
+	_check("picker", straddle_bad == 0,
+		"enemy creep across/behind near plane: %d false body picks" % straddle_bad)
+	view.free()
+	world.free()
+
+func _protected_ground_orders() -> void:
+	var world := _light_world()
+	root.add_child(world)
+	var layer := UnitLayer.new()
+	layer.world = world
+	root.add_child(layer)
+	var b := Battle.new()
+	b.set_process(false)
+	b.set_process_unhandled_input(false)
+	root.add_child(b)
+	b.bridge.new_match(10, false, 7)
+	b.bridge.test_quiet()
+	b.cur = b.bridge.units()
+	b.world = world
+	b.units = layer
+	var fx := Fx.new()
+	root.add_child(fx)
+	fx.setup(world, layer)
+	b.fx = fx
+	var accepted_count := 0
+	var marker_count := 0
+	var protected_count := 0
+	for i: int in [18, 23]:
+		var o := i * Defs.U_STRIDE
+		var c := Vector2(b.cur[o + Defs.U_X], b.cur[o + Defs.U_Y])
+		var direct: Dictionary = b.bridge.ground_order(c.x, c.y, false)
+		var goal: Vector2 = direct.get("goal", Vector2.INF)
+		if bool(direct.get("ok", false)) and goal.is_finite() and b.bridge.order_kind() == "move":
+			accepted_count += 1
+		b.order_at(c, false)
+		var field := Vector2(fx._click.position.x / Defs.S, fx._click.position.z / Defs.S)
+		if field.distance_to(goal) < 0.01:
+			marker_count += 1
+		b.minimap_click(c, MOUSE_BUTTON_RIGHT)
+		var mapped := Vector2(fx._click.position.x / Defs.S, fx._click.position.z / Defs.S)
+		if mapped.distance_to(goal) < 0.01:
+			marker_count += 1
+		if b.bridge.attack_unit(i, int(b.cur[o + Defs.U_ID])) == 1:
+			protected_count += 1
+	_check("ground", accepted_count == 2 and marker_count == 4 and protected_count == 2,
+		"protected inner/core ground accepted %d/2, field+map markers %d/4, explicit attacks refused %d/2" % [
+			accepted_count, marker_count, protected_count])
+	b.bridge.test_hp(0, 0)
+	var before := fx._click.position
+	var dead: Dictionary = b.bridge.ground_order(2400, 2400, false)
+	b.order_at(Vector2(2400, 2400), false)
+	_check("ground", not bool(dead.get("ok", true)) and String(dead.get("reason", "")) == "dead" and fx._click.position == before,
+		"dead player explicit rejection %s, no marker painted" % [dead])
+	b.free()
+	fx.free()
+	layer.free()
+	world.free()
+
+func _terrain_ray_roundtrip() -> void:
+	var world := _light_world()
+	root.add_child(world)
+	var view := SubViewport.new()
+	view.size = Vector2i(1920, 1080)
+	root.add_child(view)
+	var cam := Camera3D.new()
+	view.add_child(cam)
+	cam.current = true
+	cam.fov = CameraRig.FOV
+	cam.near = 0.5
+	var sites: Array[Vector2] = [
+		Vector2(720, 816), Vector2(3056, 3088),
+		Vector2(930, 2240), Vector2(2240, 930), Vector2(3773, 1027),
+		Vector2(2448, 3952), Vector2(2400, 2400), Vector2(510, 510),
+		Vector2(4290, 4290), Vector2(64, 2400),
+	]
+	var samples := 0
+	var bad := 0
+	var worst_screen := 0.0
+	var worst_height := 0.0
+	var worst_ground := 0.0
+	var detail := ""
+	for zoom: float in [0.8, 1.0, 1.25]:
+		for site: Vector2 in sites:
+			cam.global_transform = CameraRig.view_at(world.at(site.x, site.y), zoom)
+			for offset: Vector2 in [Vector2.ZERO, Vector2(12, 0), Vector2(-12, 0), Vector2(0, 12), Vector2(0, -12)]:
+				var p := site + offset
+				var original := world.at(p.x, p.y)
+				var screen := cam.unproject_position(original)
+				var hit := world.ray_ground(cam.project_ray_origin(screen), cam.project_ray_normal(screen))
+				var projected := cam.unproject_position(hit)
+				var screen_error := projected.distance_to(screen)
+				var height_error := absf(hit.y - world.height(hit.x / Defs.S, hit.z / Defs.S))
+				var ground_error := Vector2(hit.x / Defs.S, hit.z / Defs.S).distance_to(p)
+				samples += 1
+				worst_screen = maxf(worst_screen, screen_error)
+				worst_height = maxf(worst_height, height_error)
+				worst_ground = maxf(worst_ground, ground_error)
+				if not hit.is_finite() or screen_error > 1.5 or height_error > 0.03 or ground_error > 8.0:
+					bad += 1
+					if detail == "":
+						detail = "z %.2f site %s offset %s: screen %.3f, height %.4f, ground %.2f" % [
+							zoom, site, offset, screen_error, height_error, ground_error]
+	_check("rays", bad == 0,
+		"%d bank/ramp/lip/deck/rim rays at 3 zooms: %d bad; worst screen %.3f px, height %.4f m, ground %.2f sim %s" % [
+			samples, bad, worst_screen, worst_height, worst_ground, detail])
+	view.free()
+	world.free()
 
 # ------------------------------------------------------------------ 4: aim magnetism
 
@@ -1375,6 +1627,10 @@ func _select() -> void:
 	b.add_child(hud)
 	var rig := CameraRig.new()
 	rig.cam = cam
+	var world := _light_world()
+	root.add_child(world)
+	rig.world = world
+	b.world = world
 	b.rig = rig
 	b.add_child(rig)
 	var units := UnitLayer.new()
@@ -1484,6 +1740,7 @@ func _select() -> void:
 			sc + 1, unsold, kept, items[0], s0 + 1, armed, after1[0], after2[0], g0, int(hs2["gold"]), SimBridge.sell_value(0)])
 	b.queue_free()
 	view.queue_free()
+	world.queue_free()
 
 # ------------------------------------------------------------------ 5: camera framing
 
@@ -4606,12 +4863,12 @@ func _round6() -> void:
 	var gu := ground.units()
 	var enemy_at := Vector2(gu[5 * Defs.U_STRIDE + Defs.U_X], gu[5 * Defs.U_STRIDE + Defs.U_Y])
 	var enemy_id := int(gu[5 * Defs.U_STRIDE + Defs.U_ID])
-	var move: bool = ground.ground_order(enemy_at.x, enemy_at.y, false)
+	var move: Dictionary = ground.ground_order(enemy_at.x, enemy_at.y, false)
 	var move_kind := ground.order_kind()
-	var amove: bool = ground.ground_order(enemy_at.x, enemy_at.y, true)
+	var amove: Dictionary = ground.ground_order(enemy_at.x, enemy_at.y, true)
 	var amove_kind := ground.order_kind()
 	var pinned := ground.attack_unit(5, enemy_id) == 0
-	_check("round6", move and move_kind == "move" and amove and amove_kind == "attack_move" and pinned and ground.order_kind() == "attack",
+	_check("round6", bool(move.get("ok", false)) and move_kind == "move" and bool(amove.get("ok", false)) and amove_kind == "attack_move" and pinned and ground.order_kind() == "attack",
 		"#08 exact enemy-position ground orders: %s / %s; explicit unit order %s" % [move_kind, amove_kind, ground.order_kind()])
 
 	var cast := SimBridge.new()

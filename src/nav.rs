@@ -317,14 +317,19 @@ impl Grid {
         best.map_or_else(|| self.nearest_open(from), |b| b.1)
     }
 
-    /// Where a walk from `from` ordered to `p` ends: `p` itself when units can stand
-    /// there. A point in a grove, on a cliff face or past the map's rim ends on the
-    /// walker's side of it: at the last open ground on the straight line from `from`
-    /// before `p`, so a click on a cliff stops at its foot (or its lip) and a click
-    /// into the trees at their near edge, never round on their far side. Only when
-    /// open ground lies well nearer `p` and is a short walk away (past the end of a
-    /// thin line of trees, say) does the walk end there instead.
+    /// A point in a grove uses a bounded local search for a nearby forward destination;
+    /// route length breaks near-ties so a click does not collapse onto the walker's feet.
+    /// Cliff faces, the rim and other blocked ground retain the near-face rule.
     pub fn reachable_goal(&self, from: Vec2, p: Vec2) -> Vec2 {
+        self.reachable_goal_impl(from, p, true)
+    }
+
+    /// Bot routes retain the original near-edge destination rule.
+    pub fn reachable_bot_goal(&self, from: Vec2, p: Vec2) -> Vec2 {
+        self.reachable_goal_impl(from, p, false)
+    }
+
+    fn reachable_goal_impl(&self, from: Vec2, p: Vec2, foliage_search: bool) -> Vec2 {
         let p = p.clamp(Vec2::ZERO, Vec2::splat(SIZE - 0.01));
         if self.walkable(p) {
             return p;
@@ -340,13 +345,77 @@ impl Grid {
                 break;
             }
         }
-        let closest = self.nearest_open(p);
-        if closest.distance(p) + 1.5 * CELL < near.distance(p)
-            && self.path_length(from, closest) <= 1.3 * from.distance(closest) + 3. * CELL
+        if !foliage_search
+            || layout::tiers::cliff_exact(p)
+            || p.x.min(p.y).min(SIZE - p.x).min(SIZE - p.y) < RIM_CLOSED
+            || !self.tree(p)
         {
-            return closest;
+            let closest = self.nearest_open(p);
+            if closest.distance(p) + 1.5 * CELL < near.distance(p)
+                && self.path_length(from, closest) <= 1.3 * from.distance(closest) + 3. * CELL
+            {
+                return closest;
+            }
+            return near;
         }
-        near
+
+        let click_distance = from.distance(p);
+        let forward = (p - from).try_normalize().unwrap_or(Vec2::X);
+        let minimum_progress = if click_distance > 2. * CELL {
+            (0.5 * CELL).min(click_distance * 0.25)
+        } else {
+            0.
+        };
+        let mut candidates: Vec<Vec2> = Vec::new();
+        for (ci, cj) in [
+            ((p.x / CELL) as i32, (p.y / CELL) as i32),
+            ((from.x / CELL) as i32, (from.y / CELL) as i32),
+        ] {
+            for j in cj - 3..=cj + 3 {
+                for i in ci - 3..=ci + 3 {
+                    if i < 0 || j < 0 || i >= N as i32 || j >= N as i32 {
+                        continue;
+                    }
+                    if !self.open[j as usize * N + i as usize] {
+                        continue;
+                    }
+                    let lo = vec2(i as f32, j as f32) * CELL + Vec2::splat(1.);
+                    let q = p.clamp(lo, lo + Vec2::splat(CELL - 2.));
+                    let advance = (q - from).dot(forward);
+                    if advance < minimum_progress
+                        || candidates.iter().any(|c| c.distance_squared(q) < 1.)
+                    {
+                        continue;
+                    }
+                    candidates.push(q);
+                }
+            }
+        }
+        if (near - from).dot(forward) >= minimum_progress
+            && !candidates.iter().any(|c| c.distance_squared(near) < 1.)
+        {
+            candidates.push(near);
+        }
+        if candidates.is_empty() {
+            return near;
+        }
+        candidates.sort_by(|a, b| a.distance_squared(p).total_cmp(&b.distance_squared(p)));
+        let best_distance = candidates[0].distance(p);
+        let mut best: Option<(f32, f32, Vec2)> = None;
+        for q in candidates.into_iter().take(10) {
+            let d = q.distance(p);
+            if d > best_distance + 8. {
+                continue;
+            }
+            let route = self.path_length(from, q);
+            if q != near && route > 1.3 * from.distance(q) + 3. * CELL {
+                continue;
+            }
+            if best.map_or(true, |b| (route, d) < (b.0, b.1)) {
+                best = Some((route, d, q));
+            }
+        }
+        best.map_or(near, |b| b.2)
     }
 
     /// Length of the walk `path` gives from `a` to `b`.
@@ -802,6 +871,60 @@ mod tests {
         }
     }
 
+    /// Prop stamps leave every usable ramp and three central approach lanes open,
+    /// including the Dusk ledges and the six formerly obstructed river-bank cells.
+    #[test]
+    fn ramp_feet_and_river_banks_are_clear_in_both_directions() {
+        let g = grid();
+        let ramps = layout::tiers::ramps();
+        assert_eq!(ramps.len(), 18);
+        for r in ramps {
+            for k in 0..N * N {
+                let p = center(k % N, k / N);
+                let (t, w) = r.local(p);
+                if t.abs() <= r.half_len + 8. && w.abs() <= r.half_w - 4. {
+                    assert!(g.open[k], "blocked ramp cell {p:?} on {r:?}");
+                }
+            }
+            let side = vec2(-r.dir.y, r.dir.x);
+            for lane in [-CELL, 0., CELL] {
+                let a = r.c - r.dir * (r.half_len - 4.) + side * lane;
+                let b = r.c + r.dir * (r.half_len + 96.) + side * lane;
+                assert!(g.line_clear(a, b), "blocked approach {a:?} -> {b:?}");
+            }
+        }
+        for r in &ramps[12..] {
+            let top = r.c - r.dir * (r.half_len - 4.);
+            let foot = r.c + r.dir * (r.half_len + 80.);
+            for (a, b) in [(top, foot), (foot, top)] {
+                let len = g.path_length(a, b);
+                assert!(
+                    len <= a.distance(b) + 1.,
+                    "Dusk ledge detour {a:?} -> {b:?}: {len}"
+                );
+            }
+        }
+        for p in [
+            vec2(720., 816.),
+            vec2(752., 816.),
+            vec2(1392., 1520.),
+            vec2(1744., 1968.),
+            vec2(2672., 2736.),
+            vec2(3056., 3088.),
+        ] {
+            assert!(g.walkable(p), "river-bank intrusion remains at {p:?}");
+        }
+        for (a, b) in [
+            (vec2(2416., 2416.), vec2(3440., 1360.)),
+            (vec2(3440., 1360.), vec2(3952., 848.)),
+        ] {
+            for (a, b) in [(a, b), (b, a)] {
+                let ratio = g.path_length(a, b) / a.distance(b);
+                assert!(ratio < 1.2, "mid push {a:?} -> {b:?}: {ratio:.2}x");
+            }
+        }
+    }
+
     /// Every structure has open ground beside it that both fountains reach (creeps
     /// and heroes can hit it); both fountains (and so the shops round them), every
     /// ledge top and both Gloamwell spots are reachable too.
@@ -1147,6 +1270,68 @@ mod tests {
             p90 < 1.7,
             "grove clicks: p90 walk {p90:.2}x the straight line"
         );
+    }
+
+    #[test]
+    fn foliage_clicks_choose_a_forward_local_destination() {
+        let g = grid();
+        let open = vec2(2200., 2600.);
+        assert!(g.walkable(open));
+        assert_eq!(g.reachable_goal(open, open), open);
+        let from = vec2(3312., 1552.);
+        let click = vec2(3408., 1648.);
+        assert!(g.walkable(from) && !g.walkable(click) && g.tree(click));
+        let goal = g.reachable_goal(from, click);
+        assert!(g.walkable(goal));
+        assert!((goal - from).dot((click - from).normalize()) > 48.);
+        let adjacent = g.nearest_open(from + (click - from).normalize() * 80.);
+        let goal = g.reachable_goal(adjacent, click);
+        assert!(
+            goal.distance(adjacent) >= 15.,
+            "collapsed onto the start: {adjacent:?} -> {goal:?}"
+        );
+        assert!((goal - adjacent).dot((click - adjacent).normalize()) > 0.);
+
+        let near_edge = |from: Vec2, click: Vec2| {
+            let back = from - click;
+            let steps = (back.length() / 8.).ceil() as usize;
+            (1..=steps)
+                .map(|k| click + back * (k as f32 / steps as f32))
+                .find(|&q| g.walkable(q))
+                .unwrap_or(from)
+        };
+        let mut improved = 0;
+        'search: for k in 0..N * N {
+            let click = center(k % N, k / N);
+            if g.walkable(click) || !g.tree(click) || layout::tiers::cliff_exact(click) {
+                continue;
+            }
+            for n in 0..8 {
+                let from = click - Vec2::from_angle(n as f32 * std::f32::consts::FRAC_PI_4) * 200.;
+                if !g.walkable(from) {
+                    continue;
+                }
+                let near = near_edge(from, click);
+                let closest = g.nearest_open(click);
+                if closest.distance(click) + 16. >= near.distance(click)
+                    || closest.distance(click) > 3. * CELL
+                    || g.path_length(from, closest) > 1.3 * from.distance(closest) + 3. * CELL
+                {
+                    continue;
+                }
+                let goal = g.reachable_goal(from, click);
+                assert!(
+                    goal.distance(click) + 8. < near.distance(click),
+                    "ignored closer local ground: {from:?} -> {click:?}, near {near:?}, got {goal:?}"
+                );
+                assert!((goal - from).dot((click - from).normalize()) > 0.);
+                improved += 1;
+                if improved == 4 {
+                    break 'search;
+                }
+            }
+        }
+        assert_eq!(improved, 4, "not enough closer-candidate fixtures");
     }
 
     /// A walk to within reach of a point ends at the nearest such open ground: below a

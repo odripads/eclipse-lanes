@@ -843,16 +843,12 @@ func attack_unit(i: int) -> bool:
 
 func order_at(target: Vector2, attack: bool, picked := -1) -> void:
 	target = target.clamp(Vector2.ZERO, Vector2(Defs.SIZE, Defs.SIZE))
-	var mark := target
-	if not bridge.ground_order(target.x, target.y, attack):
-		hud.toast(protected_text(picked))
-		if audio:
-			audio.ui("error")
-	else:
-		# a click on trees or a cliff marks where the hero will stop: this side of them
-		mark = bridge.move_goal(target.x, target.y)
-		if audio and me_alive():
-			audio.hero_order(attack)
+	var accepted: Dictionary = bridge.ground_order(target.x, target.y, attack)
+	if not bool(accepted.get("ok", false)):
+		return
+	var mark: Vector2 = accepted["goal"]
+	if audio and me_alive():
+		audio.hero_order(attack)
 	var enemy := picked >= 0 and int(cur[picked * Defs.U_STRIDE + Defs.U_TEAM]) != int(cur[Defs.U_TEAM])
 	fx.click_marker(world.at(mark.x, mark.y), attack or enemy)
 
@@ -890,22 +886,23 @@ func ability(slot: int) -> Dictionary:
 func aim_kind(slot: int) -> String:
 	return String(ability(slot).get("aim", "self"))
 
-## Where a cast aimed at screen point `screen` goes (sim units): the centre of the unit
-## drawn under the cursor (picked in screen space, never a hidden one), else the ground.
+## Where a cast aimed at screen point `screen` goes (sim units): unit-target abilities
+## take the centre of the picked unit; ground and directional abilities use terrain.
 ## The sim's unit-target rule takes the unit nearest this point, so a creep under the
 ## cursor is hit even with a hero close by; the aim preview uses the same point.
-func cast_point(screen: Vector2) -> Vector2:
-	var i := units.pick(rig.cam, screen, cur, int(cur[Defs.U_TEAM]))
-	if i > 0:
-		var b := i * Defs.U_STRIDE
-		return Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y])
+func cast_point(screen: Vector2, slot: int) -> Vector2:
+	if aim_kind(slot) in ["unit", "ally"]:
+		var i := units.pick(rig.cam, screen, cur, int(cur[Defs.U_TEAM]))
+		if i > 0:
+			var b := i * Defs.U_STRIDE
+			return Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y])
 	return rig.sim_at(screen)
 
-## Ability `slot` aimed at screen point `screen`: SimBridge.aim_plan for cast_point(screen),
+## Ability `slot` aimed at screen point `screen`: SimBridge.aim_plan for cast_point(screen, slot),
 ## the one targeting rule for both the preview (what fx.aim draws) and the release
 ## (cast() sends the plan's point), so the spell lands where the preview shows.
 func aim_at(slot: int, screen: Vector2) -> Dictionary:
-	var at := cast_point(screen)
+	var at := cast_point(screen, slot)
 	return bridge.aim_plan(slot, at.x, at.y)
 
 ## Keys 1-6: use the item in inventory slot `s` toward the ground under screen point
@@ -1555,7 +1552,7 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 			Defs.Cue.TARGET_LOST:
 				if a == 0:
 					fx.click_marker(world.at(pos.x, pos.y), false)
-					hud.toast("Target lost    •    Moving to the last visible position")
+					hud.toast("Target lost    •    Moving to the last visible destination")
 			Defs.Cue.DENY:
 				# the bridge drops denies the player's team didn't see; keep the marker
 				# off cells in the fog all the same (fog of war)

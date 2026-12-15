@@ -467,14 +467,35 @@ pub fn passage(p: Vec2) -> bool {
         || river_soft(p) > 0.
 }
 
-/// Trees, rocks and shrubs may stand at `p`: not on a walkable ledge's top, a ramp or
-/// its approach, or a cliff face (the 3D client draws the face as bare rock).
-pub fn keep_scenery(p: Vec2) -> bool {
+/// The six river-bank cells pinched by the original tree stamps.
+pub const RIVER_BANK_CLEARINGS: [Vec2; 6] = [
+    vec2(720., 816.),
+    vec2(752., 816.),
+    vec2(1392., 1520.),
+    vec2(1744., 1968.),
+    vec2(2672., 2736.),
+    vec2(3056., 3088.),
+];
+
+/// Trees, rocks and shrubs may stand at `p`: their blocking stamp must clear every
+/// usable ramp, its 96-unit foot approach and the six pinched river-bank cells. Ledge
+/// tops and cliff faces keep their original bare margins.
+pub fn keep_scenery(p: Vec2, stamp_radius: f32) -> bool {
     let near_ramp = ramps().iter().any(|r| {
         let (t, w) = r.local(p);
-        t.abs() <= r.half_len + 40. && w.abs() <= r.half_w + 30.
+        let lo = -r.half_len - 8.;
+        let hi = r.half_len + 8. + 96.;
+        let along = if t < lo { lo - t } else { (t - hi).max(0.) };
+        let across = (w.abs() - (r.half_w - 4.)).max(0.);
+        along * along + across * across <= stamp_radius * stamp_radius
     });
-    if near_ramp || high_sd(p).abs() < FACE + 8. || low_sd(p).abs() < FACE + 4. {
+    if near_ramp
+        || RIVER_BANK_CLEARINGS
+            .iter()
+            .any(|q| p.distance(*q) <= stamp_radius)
+        || high_sd(p).abs() < FACE + 8.
+        || low_sd(p).abs() < FACE + 4.
+    {
         return false;
     }
     !ledge_plateaus().iter().any(|&k| plateau_sd(p, k) < 14.)
