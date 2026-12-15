@@ -1473,7 +1473,7 @@ func _kill_feed() -> void:
 static var _feed_re: RegEx
 var _feed_cache := {}   # kill-feed line -> [runs, total width]
 
-## A kill-feed line as runs of [text, colour, bold, width]: "Veyra (Dawn) slew Grimjaw
+## A kill-feed line as runs of [text, colour, bold, width]: "Windra (Dawn) slew Mogrul
 ## (Dusk)" shows the two names bold in their team colours around a plain "slew"; a bare
 ## "Dawn" or "Dusk" is coloured too.
 func _feed_runs(text: String) -> Array:
@@ -1936,10 +1936,11 @@ func _unit_state(u: Dictionary, kind: int, hp: float) -> Array:
 	var s: Dictionary = u["status"]
 	var parts := PackedStringArray()
 	var col := Defs.LIGHT
-	for e in [["stun", "Stunned", Defs.STUN_C], ["silence", "Silenced", Defs.SILENCE_C], ["root", "Rooted", Defs.ROOT_C],
-			["slow", "Slowed", Defs.SLOW_C], ["dot", "Poisoned", Defs.POISON_C], ["mark", "Bound", Defs.BLOOD_C],
+	for e in [["stun", "Stunned", Defs.STUN_C], ["taunt", "Taunted", Defs.TAUNT_C], ["hex", "Hexed", Defs.HEX_C],
+			["silence", "Silenced", Defs.SILENCE_C], ["root", "Rooted", Defs.ROOT_C], ["grave", "Hallowed Grave", Defs.GRAVE_C],
+			["slow", "Slowed", Defs.SLOW_C], ["dot", "Poisoned", Defs.POISON_C], ["mark", "Deathmarked", Defs.BLOOD_C],
 			["shield", "Shielded", Color8(140, 200, 255)], ["haste", "Hasted", Defs.GOLD], ["invis", "Hidden", Defs.SILENCE_C],
-			["rage", "Red Tempest", Defs.BLOOD_C], ["channel", "Channelling", Defs.LIGHT]]:
+			["rage", "God's Strength", Defs.BLOOD_C], ["channel", "Channelling", Defs.LIGHT]]:
 		if float(s.get(e[0], 0.0)) > 0.0:
 			if parts.is_empty():
 				col = e[2]
@@ -2163,7 +2164,7 @@ func _status_icon(r: Rect2, row: Array, v: float, seen: Dictionary, caption: boo
 		Ui.right(root, t, r.end.x - 2, r.end.y - 3, 13, Color.WHITE, Ui.bold(), 2)
 
 ## What an effect icon says on hover: its name, buff or debuff, and how long it has left
-## (a shield: what it still absorbs; Granite Skin: the armour it gives).
+## (a shield: what it still absorbs; Craggy Exterior: the armour it gives).
 static func status_tooltip(row: Array, v: float, status: Dictionary, at: Rect2, vp: Vector2) -> Tooltip:
 	var layout := Tooltip.new()
 	layout.set_icon("status", 40.0, 0, 0, row[0])

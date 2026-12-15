@@ -11,37 +11,37 @@ pub const TEAM: [Color; 3] = [
 ];
 /// Accent colour per hero (`HEROES` order).
 pub const ACC: [Color; 14] = [
-    color_u8!(199, 158, 255, 255), // Veyra: violet
-    GOLD,                          // Mordren: gold
-    color_u8!(103, 218, 248, 255), // Aethra: cyan
-    color_u8!(196, 154, 108, 255), // Grothak: stone
-    color_u8!(236, 104, 180, 255), // Sable: magenta
-    color_u8!(255, 128, 56, 255),  // Pyra: flame
-    color_u8!(124, 206, 104, 255), // Thorne: leaf
-    color_u8!(232, 64, 60, 255),   // Grimjaw: blood
-    color_u8!(96, 222, 190, 255),  // Morwen: spectral teal
-    color_u8!(205, 212, 224, 255), // Brannoc: steel
-    color_u8!(120, 150, 255, 255), // Kessa: storm blue
-    color_u8!(255, 176, 72, 255),  // Haldor: ember
-    color_u8!(255, 156, 204, 255), // Yselle: rose glass
-    color_u8!(250, 226, 120, 255), // Wenna: bell gold
+    color_u8!(199, 158, 255, 255), // Windra: violet
+    GOLD,                          // Svardan: gold
+    color_u8!(103, 218, 248, 255), // Rylith: cyan
+    color_u8!(196, 154, 108, 255), // Tor: stone
+    color_u8!(236, 104, 180, 255), // Mortessa: magenta
+    color_u8!(255, 128, 56, 255),  // Embra: flame
+    color_u8!(124, 206, 104, 255), // Sylvarch: leaf
+    color_u8!(232, 64, 60, 255),   // Mogrul: blood
+    color_u8!(96, 222, 190, 255),  // Malvessa: spectral teal
+    color_u8!(205, 212, 224, 255), // Kardun: steel
+    color_u8!(120, 150, 255, 255), // Shendra: storm blue
+    color_u8!(255, 176, 72, 255),  // Tresdar: ember
+    color_u8!(255, 156, 204, 255), // Vitrael: rose glass
+    color_u8!(250, 226, 120, 255), // Dazelle: bell gold
 ];
 /// One-line pitch per hero for the select screen.
 pub const PITCH: [&str; 14] = [
-    "Kite foes from a distance",
-    "Lead the charge",
-    "Control the battlefield",
-    "Stun the line and start the fight",
-    "Vanish, strike, mark for death",
-    "Burn the clumped enemy",
+    "Shackle them to a tree, then loose the arrows",
+    "Hurl the hammer and cleave the crowd",
+    "Freeze them in place and keep the lane",
+    "Toss the foe and stun the line",
+    "Strike through a foe and mark for death",
+    "Light the array and burn the stunned",
     "Root, heal and guard the grove",
-    "Grow deadlier as the fight drags on",
-    "Drain, silence and haunt",
-    "Shell them from across the map",
-    "Drop from the sky onto a lone foe",
-    "Whet the glaive and carry the late game",
+    "Call them in and cull the weak",
+    "Hex, spike and haunt",
+    "Shrapnel the lane from across the map",
+    "Missile the foe, then swap into the fight",
+    "Duel the lone hero and grow with every win",
     "Wall off the field and cage the fight",
-    "Shield, lift and save your allies",
+    "Grave the dying ally and heal the fight",
 ];
 const PICK_KEYS: [KeyCode; 10] = [
     KeyCode::Key1,
@@ -94,7 +94,7 @@ pub fn portrait(hero: usize, p: Vec2, s: f32) {
         );
     }
     match hero {
-        // Grothak: a cracked boulder
+        // Tor: a cracked boulder
         3 => {
             let pts: Vec<(f32, f32)> = (0..9)
                 .map(|k| {
@@ -117,7 +117,7 @@ pub fn portrait(hero: usize, p: Vec2, s: f32) {
             circ(-30., 30., 5., mid);
             circ(31., 27., 4., mid);
         }
-        // Sable: crossed daggers over a crescent of smoke
+        // Mortessa: crossed daggers over a crescent of smoke
         4 => {
             circ(0., 4., 25., a.with_alpha(0.22));
             circ(8., -1., 22., dark);
@@ -140,7 +140,7 @@ pub fn portrait(hero: usize, p: Vec2, s: f32) {
             }
             circ(0., 30., 3., Color::from_rgba(130, 230, 110, 255));
         }
-        // Pyra: a three-tongued flame
+        // Embra: a three-tongued flame
         5 => {
             let fire = [
                 (a, 30., 0.),
@@ -154,7 +154,7 @@ pub fn portrait(hero: usize, p: Vec2, s: f32) {
                 tri((h * 0.7, 8.), (h * 0.9, -h * 0.45), (h * 0.1, 4.), c);
             }
         }
-        // Thorne: an oak leaf over a sapling
+        // Sylvarch: an oak leaf over a sapling
         6 => {
             line((0., 32.), (0., -4.), 4., Color::from_rgba(120, 86, 52, 255));
             for k in 0..5 {
@@ -168,7 +168,7 @@ pub fn portrait(hero: usize, p: Vec2, s: f32) {
             circ(-17., 30., 4., a);
             circ(16., 31., 3., a);
         }
-        // Grimjaw: a double-bitted axe
+        // Mogrul: a double-bitted axe
         7 => {
             line(
                 (-20., 30.),
@@ -192,7 +192,7 @@ pub fn portrait(hero: usize, p: Vec2, s: f32) {
             draw_circle(head.x, head.y, 5. * s, dark);
             circ(-21., 31., 4., a);
         }
-        // Morwen: a skull under a waning moon
+        // Malvessa: a skull under a waning moon
         8 => {
             circ(0., -20., 14., a.with_alpha(0.85));
             circ(6., -24., 12., dark);
@@ -206,7 +206,7 @@ pub fn portrait(hero: usize, p: Vec2, s: f32) {
                 circ(x, 34. - (k % 2) as f32 * 4., 3., a.with_alpha(0.7));
             }
         }
-        // Brannoc: a mortar barrel on its carriage
+        // Kardun: a mortar barrel on its carriage
         _ => {
             let brass = Color::from_rgba(214, 170, 92, 255);
             let barrel = |w: f32, col: Color| line((-18., 12.), (16., -18.), w, col);

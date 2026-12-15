@@ -8,102 +8,122 @@ use macroquad::prelude::*;
 /// `HEROES` order. Effects scale with the ability's rank (see `Game::learn`);
 /// docs/heroes.md lists every number.
 pub const SPELLS: [[(&str, &str, f32, f32); 4]; 14] = [
+    // ---- Windra, the Gale Ranger
     [
         (
-            "Galeshaft",
+            "Powershot",
             "Arrow in a line that pierces every enemy",
             50.,
             6.,
         ),
         (
-            "Gale Step",
+            "Windrun",
             "+40% move and attack speed for 3 to 4.5s",
             60.,
+            16.,
+        ),
+        (
+            "Shackleshot",
+            "Stun an enemy, and the next enemy behind it",
+            80.,
             14.,
         ),
-        ("Vault", "Dash 300 to 450 toward the cursor", 40., 11.),
         (
-            "Sky Barrage",
+            "Focus Volley",
             "Channel 3s: arrows rain on an area, damage and 30% slow",
             120.,
             60.,
         ),
     ],
+    // ---- Svardan, the Stormblade Knight
     [
         (
-            "Crescent Cleave",
+            "Great Cleave",
             "Hit all nearby enemies, heal 10% of the damage",
             40.,
             6.,
         ),
-        ("Bulwark", "Absorb 120 to 330 damage for 4s", 50., 14.),
+        ("Warcry", "Absorb 120 to 330 damage for 4s", 50., 14.),
         (
-            "Charge",
-            "Dash to a point and stun enemies where you land",
-            50.,
-            12.,
+            "Storm Hammer",
+            "Hurl a hammer at an enemy: damage and a stun around it",
+            110.,
+            13.,
         ),
         (
-            "Ironquake",
-            "Quake around you: heavy damage and a long stun",
-            120.,
-            70.,
+            "God's Strength",
+            "8s: bonus damage, +15% speed, 20% less damage taken, no slows or roots",
+            100.,
+            60.,
         ),
     ],
+    // ---- Rylith, the Frostheart Maiden
     [
         (
-            "Frost Lance",
+            "Crystal Nova",
             "Blast an area: damage and 25% slow for 1.5s",
             60.,
             5.,
         ),
         (
-            "Mending Light",
+            "Arcane Mend",
             "Heal yourself and allied heroes within 500",
             70.,
             15.,
         ),
-        ("Blink", "Teleport 400 to 550 toward the cursor", 60., 13.),
         (
-            "Cinder Comet",
-            "After 0.8s a meteor crushes a wide area",
+            "Frostbite",
+            "Freeze an enemy in place, hurting it while it is held",
+            100.,
+            10.,
+        ),
+        (
+            "Glacial Comet",
+            "After 0.8s a comet crushes a wide area",
             150.,
             75.,
         ),
     ],
+    // ---- Tor, the Living Avalanche
     [
         (
-            "Boulder Toss",
+            "Avalanche",
             "Hurl a rock at an enemy: damage and 1 to 1.6s stun",
             90.,
             13.,
         ),
         (
-            "Granite Skin",
+            "Craggy Exterior",
             "+8 to 20 armour for 5s; melee attackers take damage",
             60.,
             16.,
         ),
         (
-            "Tremor",
+            "Aftershock",
             "Stomp: damage and 40% slow to enemies within 300",
             70.,
             9.,
         ),
         (
-            "Stoneweight",
+            "Landslide",
             "Heavy ground 3s: slows 20% rising to 50%, stuns after 1.5s in it",
             150.,
             80.,
         ),
     ],
+    // ---- Mortessa, the Shadowstrike Assassin
     [
-        ("Duskcut", "Blink behind an enemy and strike it", 70., 9.),
         (
-            "Smoke Veil",
-            "Shed slows, turn invisible, +25% speed; next attack ambushes",
-            60.,
-            15.,
+            "Phantom Strike",
+            "Blink behind an enemy unit and strike it (enemies only)",
+            70.,
+            9.,
+        ),
+        (
+            "Stifling Dagger",
+            "Throw a dagger at an enemy: damage and a 50% slow",
+            30.,
+            6.,
         ),
         (
             "Venom Edge",
@@ -112,15 +132,16 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 14] = [
             12.,
         ),
         (
-            "Nightbound",
-            "Strike, bind a hero 4s: hits +25-45%, step behind it past 300",
+            "Deathmark",
+            "Strike, mark a hero 4s: hits +25-45%, step behind it past 300",
             120.,
             70.,
         ),
     ],
+    // ---- Embra, the Ashen Pyromancer
     [
         (
-            "Fireball",
+            "Dragonfire",
             "Hurl a fireball that explodes in a 220 radius",
             80.,
             7.,
@@ -132,10 +153,10 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 14] = [
             12.,
         ),
         (
-            "Flame Dash",
-            "Dash 400 and leave a burning trail for 3s",
-            60.,
-            14.,
+            "Light Strike Array",
+            "After 0.5s a pillar of flame stuns an area",
+            100.,
+            10.,
         ),
         (
             "Inferno",
@@ -144,35 +165,37 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 14] = [
             70.,
         ),
     ],
+    // ---- Sylvarch, the Verdant Prophet
     [
         (
-            "Entangle",
+            "Sprout",
             "Root an enemy for 1.2 to 2.4s, damaging it while rooted",
             80.,
             11.,
         ),
         (
-            "Briar Balm",
+            "Living Grove",
             "For 5s allied heroes near you regenerate health",
             90.,
             16.,
         ),
         (
-            "Grove Sentinel",
+            "Nature's Call",
             "Summon a treant guardian that fights for 25s",
             100.,
             30.,
         ),
         (
-            "Wrath of the Grove",
+            "Overgrowth",
             "Root and damage every enemy within 600",
             150.,
             75.,
         ),
     ],
+    // ---- Mogrul, the Crimson Berserker
     [
         (
-            "Whirlwind",
+            "Counter Helix",
             "Spin for 2s cutting enemies within 250; no attacks meanwhile",
             90.,
             12.,
@@ -184,18 +207,19 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 14] = [
             14.,
         ),
         (
-            "Leap",
-            "Leap to a point and smash enemies where you land",
-            60.,
+            "Berserker's Call",
+            "Taunt enemies within 300 to attack you; gain armour",
+            80.,
             12.,
         ),
         (
-            "Red Tempest",
-            "8s: bonus damage, +15% speed, 20% less damage taken, no slows or roots",
+            "Culling Blade",
+            "Execute an enemy below the threshold, else heavy damage",
             100.,
             60.,
         ),
     ],
+    // ---- Malvessa, the Hexbound Witch
     [
         (
             "Soul Drain",
@@ -205,15 +229,15 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 14] = [
         ),
         (
             "Hex",
-            "Silence an enemy and slow it 50% for 1.5 to 3s",
-            90.,
+            "Turn an enemy into a critter: no attacks, spells or items, slowed",
+            100.,
             14.,
         ),
         (
-            "Barrow Frost",
-            "Frost an area: damage, then a 3s field that slows 40%",
-            80.,
-            10.,
+            "Earth Spike",
+            "Spikes burst down a line: damage and a stun",
+            100.,
+            12.,
         ),
         (
             "Wraith Swarm",
@@ -222,10 +246,11 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 14] = [
             70.,
         ),
     ],
+    // ---- Kardun, the Siege Marksman
     [
         (
             "Scatter Shot",
-            "Cone blast that damages and knocks enemies back",
+            "Cone blast: damage, knockback and a silence",
             70.,
             8.,
         ),
@@ -235,7 +260,12 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 14] = [
             90.,
             13.,
         ),
-        ("Rocket Boots", "Rocket 500 toward the cursor", 60., 13.),
+        (
+            "Shrapnel",
+            "Rain shrapnel on a far area for 6s: damage and a slow",
+            60.,
+            14.,
+        ),
         (
             "Big Bertha",
             "Shell a point up to 2500 away; it lands after 1.5s",
@@ -243,18 +273,19 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 14] = [
             70.,
         ),
     ],
+    // ---- Shendra, the Vengeful Shrike
     [
         (
-            "Razor Feathers",
-            "Feathers down a line: damage and a 25% slow for 2s",
-            60.,
-            8.,
+            "Magic Missile",
+            "A missile at an enemy: damage and a stun",
+            100.,
+            12.,
         ),
         (
-            "Talon Dive",
-            "Leap 450 to 600 toward the cursor; damage where she lands",
-            70.,
-            12.,
+            "Wave of Terror",
+            "A wave down a line: damage and a 25% slow for 2s",
+            60.,
+            8.,
         ),
         (
             "Shrike Cry",
@@ -263,24 +294,25 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 14] = [
             16.,
         ),
         (
-            "Skyfall",
-            "Glide up to 1600 out of reach, then land: damage and a stun",
-            130.,
-            65.,
+            "Nether Swap",
+            "Swap places with an enemy hero and daze it",
+            120.,
+            50.,
         ),
     ],
+    // ---- Tresdar, the Dueling Commander
     [
         (
-            "Reaping Arc",
+            "Overwhelming Odds",
             "Sweep a 60-degree arc: damage that grows with his attack",
             45.,
             7.,
         ),
         (
-            "Sidestep",
-            "Dash 300 to 450 toward the cursor, shedding slows",
-            50.,
-            13.,
+            "Press the Attack",
+            "Shed slows, roots and silences, heal, and attack faster",
+            80.,
+            14.,
         ),
         (
             "Whetted Edge",
@@ -289,15 +321,16 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 14] = [
             0.,
         ),
         (
-            "Unbound Edge",
-            "8s: +40% attack speed, and attacks cleave nearby enemies",
+            "Duel",
+            "Lock an enemy hero in a duel: both must fight; a win whets the glaive",
             100.,
             50.,
         ),
     ],
+    // ---- Vitrael, the Prism Disruptor
     [
         (
-            "Shardburst",
+            "Shardstrike",
             "After 0.5s glass erupts at a point: damage and a root",
             85.,
             10.,
@@ -315,12 +348,13 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 14] = [
             12.,
         ),
         (
-            "Glass Cage",
+            "Kinetic Field",
             "A ring of glass enemies cannot cross; hurts those inside",
             150.,
             80.,
         ),
     ],
+    // ---- Dazelle, the Grave Priestess
     [
         (
             "Peal",
@@ -335,10 +369,10 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 14] = [
             10.,
         ),
         (
-            "Beckon",
-            "After 0.5s an allied hero is lifted to her side",
-            90.,
-            18.,
+            "Hallowed Grave",
+            "An allied hero (or herself) cannot die for a few seconds",
+            100.,
+            24.,
         ),
         (
             "Choir of Bells",
@@ -353,37 +387,32 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 14] = [
 pub const ROLES: [&str; 14] = [
     "Marksman",
     "Vanguard",
-    "Arcanist",
+    "Frostcaller",
     "Initiator",
     "Assassin",
     "Nuker",
     "Warden",
     "Berserker",
     "Hexer",
-    "Artillery",
-    "Hunter",
+    "Sniper",
+    "Ganker",
     "Duelist",
     "Controller",
     "Protector",
 ];
 
-/// True for abilities that move the caster (dashes, blinks, leaps). Roots block them.
+/// True for abilities that move the caster. Roots block them. There are only
+/// three, and all of them are committed engages onto an enemy (never free
+/// ground dashes to run away with): Mortessa's Phantom Strike and Deathmark
+/// blink behind an enemy unit, and Shendra's Nether Swap trades places with an
+/// enemy hero. `MOBILITY_CAP` holds the roster to it.
 pub fn is_mobility(hero: usize, slot: usize) -> bool {
-    matches!(
-        (hero, slot),
-        (0, 2)
-            | (1, 2)
-            | (2, 2)
-            | (4, 0)
-            | (4, 3)
-            | (5, 2)
-            | (7, 2)
-            | (9, 2)
-            | (10, 1)
-            | (10, 3)
-            | (11, 1)
-    )
+    matches!((hero, slot), (4, 0) | (4, 3) | (10, 3))
 }
+
+/// The most heroes that may own a spell that moves them (`is_mobility`): one
+/// assassin and one initiator, both enemy-targeted only.
+pub const MOBILITY_CAP: usize = 2;
 
 /// True for passive abilities: learned like the others, never cast.
 pub fn is_passive(hero: usize, slot: usize) -> bool {
@@ -391,22 +420,19 @@ pub fn is_passive(hero: usize, slot: usize) -> bool {
 }
 
 /// True for abilities cast on an allied hero (the one nearest the aim point;
-/// Ward Chime falls back on the caster when no ally is near it).
+/// Ward Chime and Hallowed Grave fall back on the caster when no ally is near it).
 pub fn is_ally_target(hero: usize, slot: usize) -> bool {
     matches!((hero, slot), (13, 1) | (13, 2))
 }
 
-/// Ally-target abilities that fall back on the caster (Ward Chime).
+/// Ally-target abilities that fall back on the caster (Ward Chime, Hallowed Grave).
 pub fn ally_self_ok(hero: usize, slot: usize) -> bool {
-    matches!((hero, slot), (13, 1))
+    matches!((hero, slot), (13, 1) | (13, 2))
 }
 
 /// Cast range of an ally-target ability (see `is_ally_target`).
-pub fn ally_range(hero: usize, slot: usize) -> f32 {
-    match (hero, slot) {
-        (13, 2) => 1100.,
-        _ => 750.,
-    }
+pub fn ally_range(_hero: usize, _slot: usize) -> f32 {
+    750.
 }
 
 /// Where a blink, dash or the Wayglass Shard from `from` aimed at `aim` lands:
@@ -421,19 +447,31 @@ pub fn landing(from: Vec2, aim: Vec2, reach: f32) -> Vec2 {
     nav::grid().nearest_open_within(from, to, reach)
 }
 
-/// Nightbound: how far the bound hero may get from Sable before she steps
-/// behind it, the pause between steps, and the distance that snaps the bind.
+/// Deathmark: how far the marked hero may get from Mortessa before she steps
+/// behind it, the pause between steps, and the distance that snaps the mark.
 pub const BIND_LEASH: f32 = 300.;
 pub const BIND_STEP_CD: f32 = 0.5;
 pub const BIND_BREAK: f32 = 1000.;
-/// Stoneweight: seconds in the heavy ground before it pins (stuns) an enemy,
+/// Landslide: seconds in the heavy ground before it pins (stuns) an enemy,
 /// and the slow it starts and ends at.
 pub const PIN_TIME: f32 = 1.5;
 pub const PIN_SLOW: (f32, f32) = (0.2, 0.5);
-/// Skyfall: seconds Kessa glides before she lands, and its longest reach.
+/// A hero in flight (`Ex::aloft`): out of reach until it lands, striking the
+/// ground around the landing. No hero ability sends one aloft any more (the old
+/// glide was a free escape); the state and its landing remain for tests and
+/// for any future flight.
 pub const SKYFALL_TIME: f32 = 1.;
-pub const SKYFALL_RANGE: f32 = 1600.;
 pub const SKYFALL_RADIUS: f32 = 260.;
+/// Shackleshot: how far behind its victim (along the shot) a second enemy is
+/// shackled with it, and the half-angle of that cone (degrees).
+pub const SHACKLE_REACH: f32 = 400.;
+pub const SHACKLE_CONE: f32 = 26.;
+/// Storm Hammer: the stun's radius round the struck enemy.
+pub const STORM_RADIUS: f32 = 255.;
+/// Berserker's Call: its radius.
+pub const CALL_RADIUS: f32 = 300.;
+/// Duel: notches a won duel whets onto Tresdar's glaive (Whetted Edge).
+pub const DUEL_NOTCHES: f32 = 15.;
 /// Whetted Edge: notches per creep and per hero takedown, attack damage per
 /// notch at each rank, the share of the notches a death keeps, and the most the
 /// glaive holds (bots end matches with 25-150; a farming player would not stop).
@@ -442,31 +480,28 @@ pub const EDGE_HERO: f32 = 5.;
 pub const EDGE_PER_NOTCH: [f32; 4] = [0.7, 0.95, 1.2, 1.4];
 pub const EDGE_KEPT: f32 = 0.75;
 pub const EDGE_MAX: f32 = 150.;
-/// Unbound Edge: how far around the target an attack cleaves.
+/// Cleave (`Ex::cleave`): how far around the target an attack cleaves.
 pub const CLEAVE_RADIUS: f32 = 225.;
 /// Glass walls: length of Glass Wall, half thickness of every wall, and the
-/// radius and number of sides of Glass Cage.
+/// radius and number of sides of Kinetic Field.
 pub const GLASS_WALL: f32 = 600.;
 pub const GLASS_THICK: f32 = 20.;
 pub const GLASS_CAGE: f32 = 330.;
 pub const GLASS_SIDES: usize = 12;
-/// Beckon: seconds before the ally is lifted, and how far beside her it lands.
-pub const BECKON_TIME: f32 = 0.5;
-pub const BECKON_GAP: f32 = 90.;
 
 /// The counterplay state of one hero, as one side may know it (`Game::counterplay`):
-/// what a player needs to answer Stoneweight and Nightbound in a fight.
+/// what a player needs to answer Landslide and Deathmark in a fight.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Counterplay {
-    /// Stoneweight: seconds stood in enemy heavy ground so far, towards `PIN_TIME`
+    /// Landslide: seconds stood in enemy heavy ground so far, towards `PIN_TIME`
     /// (0 outside it, and once pinned).
     pub pin: f32,
-    /// Nightbound: seconds of the bind left (0 when not bound).
+    /// Deathmark: seconds of the mark left (0 when not marked).
     pub bind: f32,
     /// Steps behind it the binder has left.
     pub steps: u32,
-    /// The binder, only while the asking side can see her (else None: a hidden Sable
-    /// gives nothing away), and how far the bound hero then stands from her (the
+    /// The binder, only while the asking side can see her (else None: a hidden
+    /// Mortessa gives nothing away), and how far the bound hero then stands from her (the
     /// leash is `BIND_LEASH`).
     pub binder: Option<usize>,
     pub reach: f32,
@@ -488,19 +523,39 @@ pub fn cast_range(hero: usize, slot: usize) -> Option<f32> {
         (2, 0) | (3, 3) | (12, 0) | (12, 1) | (12, 3) => Some(800.),
         (2, 3) | (5, 0) => Some(900.),
         (5, 1) => Some(700.),
+        (5, 2) => Some(LSA_RANGE),
         (6, 2) => Some(400.),
-        (8, 2) | (9, 1) | (12, 2) => Some(750.),
+        (9, 1) | (12, 2) => Some(750.),
+        (9, 2) => Some(SHRAPNEL_RANGE),
         (9, 3) => Some(2500.),
-        (10, 3) => Some(SKYFALL_RANGE),
         _ => None,
     }
 }
 
+/// Light Strike Array and Shrapnel: cast ranges.
+pub const LSA_RANGE: f32 = 650.;
+pub const SHRAPNEL_RANGE: f32 = 1800.;
+
 /// True for abilities cast on an enemy unit (the one nearest the aim point).
+/// Such a cast needs an enemy under the cursor: aimed at empty ground it is
+/// refused (Phantom Strike can never carry Mortessa off to nowhere).
 pub fn is_unit_target(hero: usize, slot: usize) -> bool {
     matches!(
         (hero, slot),
-        (3, 0) | (4, 0) | (4, 3) | (6, 0) | (8, 0) | (8, 1)
+        (0, 2)
+            | (1, 2)
+            | (2, 2)
+            | (3, 0)
+            | (4, 0)
+            | (4, 1)
+            | (4, 3)
+            | (6, 0)
+            | (7, 3)
+            | (8, 0)
+            | (8, 1)
+            | (10, 0)
+            | (10, 3)
+            | (11, 3)
     )
 }
 
@@ -510,18 +565,18 @@ pub fn is_unit_target(hero: usize, slot: usize) -> bool {
 /// the cast without spending mana or cooldown. Every cast point is at least one
 /// tick, so a hero starts at most one spell per tick.
 pub const CAST_POINT: [[f32; 4]; 14] = [
-    [0.3, 0.1, 0.1, 0.35],
-    [0.25, 0.1, 0.2, 0.4],
-    [0.3, 0.25, 0.15, 0.35],
+    [0.3, 0.1, 0.15, 0.35],
+    [0.25, 0.1, 0.3, 0.1],
+    [0.3, 0.25, 0.3, 0.35],
     [0.3, 0.1, 0.25, 0.35],
-    [0.15, 0.1, 0.1, 0.3],
-    [0.3, 0.3, 0.1, 0.4],
+    [0.15, 0.15, 0.1, 0.3],
+    [0.3, 0.3, 0.35, 0.4],
     [0.3, 0.2, 0.3, 0.4],
-    [0.1, 0.1, 0.2, 0.1],
+    [0.1, 0.1, 0.3, 0.2],
     [0.3, 0.25, 0.3, 0.3],
-    [0.3, 0.3, 0.1, 0.5],
-    [0.2, 0.15, 0.1, 0.3],
-    [0.2, 0.1, 0.1, 0.1],
+    [0.3, 0.3, 0.3, 0.5],
+    [0.25, 0.2, 0.1, 0.3],
+    [0.2, 0.1, 0.1, 0.25],
     [0.3, 0.25, 0.25, 0.35],
     [0.3, 0.15, 0.25, 0.3],
 ];
@@ -1180,7 +1235,7 @@ pub struct Ex {
     /// Bonus attack damage, +15% move speed, immune to slows and roots, while `rage` lasts.
     pub rage: f32,
     pub rage_dmg: f32,
-    /// Spinning (Whirlwind): no basic attacks.
+    /// Spinning (Counter Helix): no basic attacks.
     pub spin: f32,
     /// Channelling ability `channel_slot` (`TP_SLOT`: a Lodestar Scroll);
     /// moving, stuns and silences end it.
@@ -1188,7 +1243,7 @@ pub struct Ex {
     pub channel_slot: usize,
     /// Heroes: a Lodestar Scroll teleport under way (its channel is `channel`).
     pub tp: Option<Teleport>,
-    /// Nightbound: while `mark` lasts, `mark_src`'s attacks on this hero deal
+    /// Deathmark: while `mark` lasts, `mark_src`'s attacks on this hero deal
     /// `mark_amp` more, and whenever it strays past `BIND_LEASH` she steps behind
     /// it and strikes for `mark_base` (`mark_steps` more times, `mark_cd` apart).
     pub mark: f32,
@@ -1197,7 +1252,7 @@ pub struct Ex {
     pub mark_amp: f32,
     pub mark_steps: u32,
     pub mark_cd: f32,
-    /// Stoneweight: seconds this unit has stood in the heavy ground so far, and
+    /// Landslide: seconds this unit has stood in the heavy ground so far, and
     /// when that last counted (stepping out starts the count over).
     pub weight: f32,
     pub weight_t: f32,
@@ -1206,7 +1261,7 @@ pub struct Ex {
     pub knock_t: f32,
     /// Longest damage-over-time effect on this unit (see `State::dots`).
     pub dot: f32,
-    /// Skyfall: seconds of flight left toward `aloft_to`. Meanwhile nothing can
+    /// Flight (no spell sends a hero aloft today): seconds left toward `aloft_to`. Meanwhile nothing can
     /// touch the hero and it cannot act; landing deals `aloft_dmg` and stuns
     /// for `aloft_stun` around `aloft_to`.
     pub aloft: f32,
@@ -1216,11 +1271,11 @@ pub struct Ex {
     /// Refraction: takes `frail_amp` more damage from everything while `frail` lasts.
     pub frail: f32,
     pub frail_amp: f32,
-    /// Unbound Edge: basic attacks cleave `cleave_pct` of their damage onto the
+    /// Cleave (no spell grants it today): basic attacks cleave `cleave_pct` of their damage onto the
     /// other enemies near the target while `cleave` lasts.
     pub cleave: f32,
     pub cleave_pct: f32,
-    /// Whetted Edge: notches on Haldor's glaive (see `EDGE_PER_NOTCH`).
+    /// Whetted Edge: notches on Tresdar's glaive (see `EDGE_PER_NOTCH`).
     pub edge: f32,
     /// Summons: the hero that owns this unit, and the sim time it expires.
     pub owner: Option<usize>,
@@ -1279,6 +1334,13 @@ pub struct Ex {
     pub ravage: f32,
     pub briar: f32,
     pub banner: bool,
+    /// Taunted (Berserker's Call, Duel): while `taunt_sec` lasts this unit walks
+    /// to `taunt_target` and attacks it whatever its orders, and can't cast, use
+    /// items or take new orders (`Game::taunted`). Ends early when the taunter falls.
+    pub taunt_sec: f32,
+    pub taunt_target: Option<(usize, usize)>,
+    /// Hallowed Grave: no damage brings this hero below 1 health while `grave` lasts.
+    pub grave: f32,
     /// Bots: a team assignment (gank, defence, push, jungle, boss) and the sim time it lapses.
     pub task: Option<(Task, f32)>,
     /// Heroes: lane role, dealt per team at the start (`deal_roles`).
@@ -1402,9 +1464,6 @@ pub struct Pending {
     pub stun: f32,
     /// Root applied to every enemy hit (0 = none).
     pub root: f32,
-    /// Beckon: the allied unit (index, id) lifted to `src`'s side on landing
-    /// (no area strike then).
-    pub carry: Option<(usize, usize)>,
     /// Ability slot that created it.
     pub slot: usize,
     /// Fx kind of the landing burst.
@@ -1451,7 +1510,7 @@ pub struct Zone {
     /// Ends when `src` stops channelling.
     pub channel: bool,
     pub single: bool,
-    /// Stoneweight: an enemy that stays inside for `PIN_TIME` is stunned for
+    /// Landslide: an enemy that stays inside for `PIN_TIME` is stunned for
     /// `pin_stun` and takes `pin_dmg` (both 0 for other zones).
     pub pin_dmg: f32,
     pub pin_stun: f32,
@@ -1570,7 +1629,7 @@ pub enum Cue {
         unit: usize,
     },
     /// A delayed or travelling ability of hero `src` (slot Q W E R) landed at the
-    /// cue position: a missile arrived, a shell fell, a Nightbound step struck.
+    /// cue position: a missile arrived, a shell fell, a Deathmark step struck.
     SpellImpact {
         src: usize,
         slot: usize,
@@ -1874,20 +1933,20 @@ const fn base(
 /// hp (+/level), attack damage (+/level), range, move speed, mana (+/level),
 /// attack period, damage-taken multiplier.
 const HERO_BASE: [Base; 14] = [
-    base(553., 87., 48., 4.5, 550., 330., 300., 35., 0.8, 1.),
-    base(620., 86., 49., 3.3, 160., 320., 260., 25., 0.9, 1.03),
+    base(530., 83., 48., 4.5, 550., 330., 300., 35., 0.8, 1.),
+    base(620., 86., 49., 3.3, 160., 320., 260., 25., 0.9, 0.95),
     base(495., 76., 40., 3., 500., 325., 420., 45., 0.9, 1.02),
-    base(700., 96., 58., 3.8, 150., 310., 280., 28., 1.05, 0.97),
+    base(700., 96., 58., 3.8, 150., 310., 280., 28., 1.05, 0.9),
     base(640., 100., 63., 5.6, 150., 350., 260., 26., 0.7, 0.95),
-    base(595., 96., 43., 3.2, 575., 320., 440., 48., 0.95, 0.94),
-    base(660., 98., 52., 3.8, 550., 320., 400., 42., 0.95, 0.84),
+    base(595., 96., 43., 3.2, 575., 320., 440., 48., 0.95, 1.04),
+    base(660., 98., 52., 3.8, 550., 320., 400., 42., 0.95, 0.8),
     base(780., 120., 70., 6.6, 155., 340., 230., 22., 0.84, 1.),
     base(580., 87., 46., 3.3, 550., 315., 420., 45., 0.95, 0.85),
     base(640., 97., 52., 4.2, 575., 305., 330., 32., 1.0, 0.92),
-    base(580., 90., 53., 5., 150., 340., 280., 28., 0.72, 0.96),
+    base(580., 90., 53., 5., 150., 340., 280., 28., 0.72, 0.88),
     base(760., 115., 66., 6.2, 175., 330., 260., 26., 0.77, 1.02),
     base(600., 92., 46., 3.2, 525., 315., 430., 46., 0.95, 0.86),
-    base(700., 100., 52., 3.8, 575., 320., 420., 44., 0.9, 0.82),
+    base(700., 100., 52., 3.8, 575., 320., 420., 44., 0.9, 0.79),
 ];
 
 fn hero_base(h: usize) -> &'static Base {
@@ -2521,7 +2580,7 @@ impl Game {
         }
     }
 
-    /// What `team` may know of hero `i`'s Stoneweight and Nightbound state: None while
+    /// What `team` may know of hero `i`'s Landslide and Deathmark state: None while
     /// `i` is hidden from `team`. The pin count is live (it grows between the heavy
     /// ground's pulses while `i` stands inside, and reads 0 outside it); the binder
     /// is named only while `team` sees her.
@@ -3013,7 +3072,7 @@ impl Game {
 
     /// Player ground order: never re-pick a unit or a pickup at the destination.
     pub fn order_ground(&mut self, p: Vec2, attack_move: bool) {
-        if !self.alive(0) {
+        if !self.alive(0) || self.taunted(0) {
             return;
         }
         self.update_sight();
@@ -3033,7 +3092,7 @@ impl Game {
     /// Player right-click: attack a clicked enemy (or a deniable ally), else move
     /// (or attack-move).
     pub fn order(&mut self, p: Vec2, attack_move: bool) {
-        if !self.alive(0) {
+        if !self.alive(0) || self.taunted(0) {
             return;
         }
         self.update_sight();
@@ -3119,6 +3178,9 @@ impl Game {
     }
 
     fn halt(&mut self, o: Order) {
+        if self.taunted(0) {
+            return;
+        }
         self.interrupt(0);
         self.cancel_cast(0);
         self.break_channel(0);
@@ -3128,8 +3190,9 @@ impl Game {
     }
 
     /// Player: cast ability `slot` aimed at `p` (a ground point; unit-target
-    /// spells take the enemy nearest to it). After a dash or blink the hero stops,
-    /// except after Duskcut, which keeps attacking its victim.
+    /// spells take the enemy nearest to it, and are refused without one). After
+    /// Nether Swap the hero stops; Phantom Strike and Deathmark keep attacking
+    /// their victim.
     ///
     /// The spell fires at the end of its cast point (`CAST_POINT`). A cast order
     /// is an explicit new order: when it is valid it replaces a cast point in
@@ -3272,7 +3335,7 @@ impl Game {
     /// Player H: walk back to the fountain. Like any move order it cancels a
     /// cast point and ends a channel.
     pub fn walk_home(&mut self) {
-        if !self.alive(0) {
+        if !self.alive(0) || self.taunted(0) {
             return;
         }
         self.cancel_cast(0);
@@ -3603,9 +3666,17 @@ impl Game {
     /// Cast range of unit-target spells: (range, heroes only).
     fn target_rule(h: usize, slot: usize) -> (f32, bool) {
         match (h, slot) {
+            (0, 2) => (750., false),
+            (1, 2) => (600., false),
+            (2, 2) => (550., false),
+            (4, 1) => (800., false),
             (4, 3) => (600., true),
             (6, 0) => (650., false),
+            (7, 3) => (200., false),
             (8, 1) => (600., false),
+            (10, 0) => (600., false),
+            (10, 3) => (900., true),
+            (11, 3) => (200., true),
             _ => (700., false),
         }
     }
@@ -3628,7 +3699,7 @@ impl Game {
     /// The allied hero that hero `i`'s ally-target ability aimed at `p` takes: the
     /// one nearest `p` (within 260 of it) and within `range` of `i`, the caster
     /// included when `self_ok`; failing that the caster itself when `self_ok`.
-    /// Heroes in flight (Skyfall) can't be chosen.
+    /// Heroes in flight (`Ex::aloft`) can't be chosen.
     fn ally_target(&self, i: usize, p: Vec2, range: f32, self_ok: bool) -> Option<usize> {
         let team = self.units[i].team;
         let pos = self.units[i].pos;
@@ -3696,6 +3767,8 @@ impl Game {
             || e.silence > 0.
             || e.knock_t > 0.
             || e.aloft > 0.
+            || e.hex > 0.
+            || self.taunted(i)
             || is_passive(h, slot)
             || (e.root > 0. && is_mobility(h, slot))
         {
@@ -3801,6 +3874,8 @@ impl Game {
         let blocked = !self.alive(i)
             || e.stun > 0.
             || e.silence > 0.
+            || e.hex > 0.
+            || self.taunted(i)
             || e.knock_t > 0.
             || (e.root > 0. && is_mobility(h, c.slot));
         // a unit-target spell needs its victim visible and roughly in reach
@@ -3873,7 +3948,6 @@ impl Game {
         let reveal_at = match ability.aim {
             crate::kit::Aim::SelfCast | crate::kit::Aim::Passive => None,
             crate::kit::Aim::Dash => Some(landing(pos, p, ability.reach[(rank - 1).min(3)])),
-            crate::kit::Aim::Point if (h, slot) == (10, 3) => Some(landing(pos, p, SKYFALL_RANGE)),
             crate::kit::Aim::Point => Some(reach(cast_range(h, slot).unwrap_or(ability.range))),
             crate::kit::Aim::Line | crate::kit::Aim::Cone => Some(pos + dir * ability.range),
             crate::kit::Aim::Unit | crate::kit::Aim::Ally => {
@@ -3884,7 +3958,7 @@ impl Game {
             self.reveal_downhill(i, at, 1 - team);
         }
         match (h, slot) {
-            // ---- Veyra
+            // ---- Windra
             (0, 0) => {
                 let end = pos + dir * 900.;
                 let d = rv([110., 170., 230., 290.]) + 0.9 * ap + 0.5 * atk;
@@ -3899,15 +3973,41 @@ impl Game {
                 self.haste(i, i * 4 + slot, rv([3., 3.5, 4., 4.5]), 0.4, 0.4);
                 self.fx(pos, pos, 60., team, 4., 2);
             }
-            (0, 2) | (2, 2) | (9, 2) => {
-                let r = match h {
-                    0 => rv([300., 350., 400., 450.]),
-                    2 => rv([400., 450., 500., 550.]),
-                    _ => 500.,
-                };
-                let to = landing(pos, p, r);
-                self.relocate(i, to, true);
-                self.fx(pos, to, 40., team, 0.3, if h == 9 { 21 } else { 3 });
+            (0, 2) => {
+                // Shackleshot: the victim, and the nearest enemy just behind it
+                // along the shot, are bound to each other (both stunned)
+                let t = rv([1.0, 1.4, 1.8, 2.2]);
+                let away = (tp - pos).try_normalize().unwrap_or(dir);
+                let cos = SHACKLE_CONE.to_radians().cos();
+                let partner = self
+                    .enemies_where(team, |g, j| {
+                        let v = g.units[j].pos - tp;
+                        let l = v.length();
+                        j != tgt
+                            && !is_struct(g.units[j].kind)
+                            && !g.hidden(j, team)
+                            && l > 1.
+                            && l <= SHACKLE_REACH + radius(g.units[j].kind)
+                            && v.dot(away) / l >= cos
+                    })
+                    .into_iter()
+                    .min_by(|&a, &b| {
+                        self.units[a]
+                            .pos
+                            .distance(tp)
+                            .total_cmp(&self.units[b].pos.distance(tp))
+                    });
+                self.fx(pos, tp, 40., team, 0.3, 3);
+                self.assist_tag(i, tgt);
+                self.stun(tgt, t);
+                self.fx(tp, tp, 40., team, 0.5, 7);
+                if let Some(j) = partner {
+                    let q = self.units[j].pos;
+                    self.assist_tag(i, j);
+                    self.stun(j, t);
+                    // the shackle between the two
+                    self.fx(tp, q, 30., team, t, 8);
+                }
             }
             (0, 3) => {
                 let c = reach(1000.);
@@ -3920,7 +4020,7 @@ impl Game {
                 z.channel = true;
                 self.fx(pos, c, 300., team, 0.4, 4);
             }
-            // ---- Mordren
+            // ---- Svardan
             (1, 0) => {
                 let d = rv([100., 155., 210., 265.]) + 0.8 * ap + 0.5 * atk;
                 let mut tot = 0.;
@@ -3937,26 +4037,19 @@ impl Game {
                 self.fx(pos, pos, 50., team, 4., 2);
             }
             (1, 2) => {
-                let to = landing(pos, p, 450.);
-                self.relocate(i, to, true);
-                let d = rv([80., 130., 180., 230.]) + 0.6 * ap;
-                let stun = rv([0.6, 0.8, 1.0, 1.2]);
-                for j in self.aoe_targets(team, to, 170.) {
-                    self.damage(i, j, d, true);
-                    self.stun(j, stun);
-                }
-                self.fx(pos, to, 170., team, 0.4, 3);
+                // Storm Hammer: a hammer flies to the enemy and stuns round it
+                self.launch(i, slot, rank, tp, target, 1000., 7);
+                self.fx(pos, tp, STORM_RADIUS, team, 0.3, 3);
             }
             (1, 3) => {
-                let d = rv([240., 360., 480., 480.]) + 1.4 * ap;
-                let stun = rv([0.85, 1.05, 1.25, 1.25]);
-                for j in self.aoe_targets(team, pos, 380.) {
-                    self.damage(i, j, d, true);
-                    self.stun(j, stun);
-                }
-                self.fx(pos, pos, 380., team, 0.8, 4);
+                let e = &mut self.inner.ex[i];
+                e.rage = 8.;
+                e.rage_dmg = rv([40., 60., 80., 80.]);
+                e.slow = 0.;
+                e.root = 0.;
+                self.fx(pos, pos, 80., team, 0.6, 4);
             }
-            // ---- Aethra
+            // ---- Rylith
             (2, 0) => {
                 let c = reach(800.);
                 let d = rv([105., 170., 235., 300.]) + 1.1 * ap;
@@ -3978,13 +4071,22 @@ impl Game {
                 }
                 self.fx(pos, pos, 500., team, 0.5, 2);
             }
+            (2, 2) => {
+                // Frostbite: frozen in place, hurt while it holds
+                let t = rv([1.2, 1.5, 1.8, 2.1]);
+                self.assist_tag(i, tgt);
+                self.root(tgt, t);
+                self.add_dot(i, tgt, rv([40., 55., 70., 85.]) + 0.2 * ap, t, 20);
+                self.fx(pos, tp, 40., team, 0.4, 3);
+                self.fx(tp, tp, 60., team, 0.5, 20);
+            }
             (2, 3) => {
                 let c = reach(900.);
                 let d = rv([280., 420., 560., 560.]) + 2. * ap;
                 self.pending(i, 3, c, 320., d, 0., 0.8, 4);
                 self.fx(pos, c, 320., team, 0.8, 4);
             }
-            // ---- Grothak
+            // ---- Tor
             (3, 0) => self.launch(i, slot, rank, tp, target, 900., 18),
             (3, 1) => {
                 let e = &mut self.inner.ex[i];
@@ -4008,21 +4110,18 @@ impl Game {
                 z.pin_stun = rv([1.5, 1.75, 2., 2.]);
                 self.fx(c, c, 400., team, 0.5, 18);
             }
-            // ---- Sable
+            // ---- Mortessa
             (4, 0) => {
+                // Phantom Strike: only ever onto an enemy unit (`is_unit_target`)
                 face = self.step_behind(i, tgt, dir);
                 let d = rv([90., 140., 190., 240.]) + 0.8 * ap + 0.6 * atk;
                 self.damage(i, tgt, d, true);
                 self.attack_on(i, tgt);
             }
             (4, 1) => {
-                let t = rv([3., 3.5, 4., 4.5]);
-                let e = &mut self.inner.ex[i];
-                e.invis = t;
-                e.ambush = rv([60., 100., 140., 180.]) + 0.5 * ap;
-                e.slow = 0.;
-                self.haste(i, i * 4 + slot, t, 0.25, 0.);
-                self.fx(pos, pos, 70., team, 0.5, 14);
+                // Stifling Dagger
+                self.launch(i, slot, rank, tp, target, 1200., 0);
+                self.fx(pos, tp, 40., team, 0.25, 2);
             }
             (4, 2) => {
                 let e = &mut self.inner.ex[i];
@@ -4045,7 +4144,7 @@ impl Game {
                 self.damage(i, tgt, d, true);
                 self.attack_on(i, tgt);
             }
-            // ---- Pyra
+            // ---- Embra
             (5, 0) => self.launch(i, slot, rank, reach(900.), None, 1100., 10),
             (5, 1) => {
                 let c = reach(700.);
@@ -4054,12 +4153,14 @@ impl Game {
                 self.fx(c, c, 250., team, 0.4, 10);
             }
             (5, 2) => {
-                let to = landing(pos, p, 400.);
-                self.relocate(i, to, true);
-                let z = self.add_zone(i, pos, 90., 3., 0.5, 10);
-                z.to = to;
-                z.dmg = 0.5 * (rv([20., 30., 40., 50.]) + 0.15 * ap);
-                self.fx(pos, to, 40., team, 0.3, 21);
+                // Light Strike Array: a ring of fire marks the spot, then a pillar
+                // of flame stuns everything still standing in it
+                let c = reach(LSA_RANGE);
+                let d = rv([75., 110., 145., 180.]) + 0.6 * ap;
+                let stun = rv([1.0, 1.2, 1.4, 1.6]);
+                self.pending(i, 2, c, 225., d, stun, 0.5, 10);
+                self.fx(pos, c, 225., team, 0.5, 3);
+                self.fx(c, c, 225., team, 0.5, 16);
             }
             (5, 3) => {
                 let d = rv([320., 470., 620., 620.]) + 1.5 * ap;
@@ -4069,7 +4170,7 @@ impl Game {
                 }
                 self.fx(pos, pos, 450., team, 0.7, 10);
             }
-            // ---- Thorne
+            // ---- Sylvarch
             (6, 0) => {
                 let t = rv([1.2, 1.6, 2., 2.4]);
                 self.assist_tag(i, tgt);
@@ -4108,7 +4209,7 @@ impl Game {
                 }
                 self.fx(pos, pos, 600., team, 0.8, 11);
             }
-            // ---- Grimjaw
+            // ---- Mogrul
             (7, 0) => {
                 self.inner.ex[i].spin = 2.;
                 let z = self.add_zone(i, pos, 250., 2., 0.25, 22);
@@ -4123,42 +4224,54 @@ impl Game {
                 self.fx(pos, pos, 60., team, 0.5, 2);
             }
             (7, 2) => {
-                let to = landing(pos, p, 550.);
-                self.relocate(i, to, true);
-                let d = rv([100., 150., 200., 250.]) + 0.5 * ap;
-                for j in self.aoe_targets(team, to, 200.) {
-                    self.damage(i, j, d, true);
+                // Berserker's Call: every enemy (not structures or Tharvok) within
+                // reach must come and hit him, and his hide hardens meanwhile
+                let t = rv([1.6, 2.0, 2.4, 2.8]);
+                for j in self.aoe_targets(team, pos, CALL_RADIUS) {
+                    self.taunt(j, i, t);
                 }
-                self.fx(pos, to, 30., team, 0.35, 21);
-                self.fx(to, to, 200., team, 0.4, 18);
+                let e = &mut self.inner.ex[i];
+                e.armor = rv([12., 16., 20., 24.]);
+                e.armor_t = t;
+                e.thorns = 0.;
+                self.fx(pos, pos, CALL_RADIUS, team, 0.5, 3);
             }
             (7, 3) => {
-                let e = &mut self.inner.ex[i];
-                e.rage = 8.;
-                e.rage_dmg = rv([40., 60., 80., 80.]);
-                e.slow = 0.;
-                e.root = 0.;
-                self.fx(pos, pos, 80., team, 0.6, 4);
+                // Culling Blade: a hero (or creep) at or below the threshold dies
+                // outright; anyone else takes the blade's damage
+                let below = rv([250., 350., 450., 450.]);
+                let d = rv([150., 250., 300., 300.]) + ap;
+                let k = self.units[tgt].kind;
+                let grave = self.inner.ex[tgt].grave > 0.;
+                if self.units[tgt].hp <= below && !grave && k != Kind::Boss {
+                    self.execute(i, tgt);
+                } else {
+                    self.damage(i, tgt, d, true);
+                }
+                self.fx(pos, tp, 60., team, 0.5, 4);
+                self.fx(tp, tp, 60., team, 0.5, 15);
             }
-            // ---- Morwen
+            // ---- Malvessa
             (8, 0) => self.launch(i, slot, rank, tp, target, 1000., 19),
             (8, 1) => {
                 let t = rv([1.5, 2., 2.5, 3.]);
                 self.assist_tag(i, tgt);
-                self.silence(tgt, t);
-                self.slow(tgt, t, 0.5);
+                self.hex(tgt, t, 0.5);
+                self.fx(pos, tp, 40., team, 0.3, 2);
                 self.fx(tp, tp, 40., team, 0.6, 9);
             }
             (8, 2) => {
-                let c = reach(750.);
-                let d = rv([75., 115., 155., 195.]) + 0.8 * ap;
-                for j in self.aoe_targets(team, c, 300.) {
+                // Earth Spike: a line of spikes stuns everything on it
+                let end = pos + dir * 800.;
+                let d = rv([80., 130., 180., 230.]) + 0.7 * ap;
+                let stun = rv([1.0, 1.25, 1.5, 1.75]);
+                for j in self.enemies_where(team, |g, j| {
+                    seg_dist(g.units[j].pos, pos, end) <= 80. + radius(g.units[j].kind)
+                }) {
                     self.damage(i, j, d, true);
-                    self.slow(j, 0.5, 0.4);
+                    self.stun(j, stun);
                 }
-                let z = self.add_zone(i, c, 300., 3., 0.25, 20);
-                z.slow = 0.4;
-                self.fx(c, c, 300., team, 0.5, 20);
+                self.fx(pos, end, 80., team, 0.45, 3);
             }
             (8, 3) => {
                 let z = self.add_zone(i, pos, 500., 6., 0.5, 19);
@@ -4166,9 +4279,10 @@ impl Game {
                 z.follow = Some(i);
                 z.single = true;
             }
-            // ---- Brannoc
+            // ---- Kardun
             (9, 0) => {
                 let d = rv([80., 130., 180., 230.]) + 0.8 * ap;
+                let hush = rv([1.0, 1.25, 1.5, 1.75]);
                 let cos = 30f32.to_radians().cos();
                 let hits = self.enemies_where(team, |g, j| {
                     let v = g.units[j].pos - pos;
@@ -4180,6 +4294,7 @@ impl Game {
                     if self.alive(j) {
                         let away = (self.units[j].pos - pos).try_normalize().unwrap_or(dir);
                         self.knock(j, away, 160.);
+                        self.silence(j, hush);
                     }
                 }
                 self.fx(pos, pos + dir * 500., 500., team, 0.35, 13);
@@ -4190,14 +4305,28 @@ impl Game {
                 self.launch(i, slot, rank, c, None, speed, 10);
                 self.fx(c, c, 220., team, 0.5, 16);
             }
+            (9, 2) => {
+                // Shrapnel: a far area peppered for 6 s
+                let c = reach(SHRAPNEL_RANGE);
+                let z = self.add_zone(i, c, 300., 6., 0.5, 23);
+                z.dmg = 0.5 * (rv([25., 40., 55., 70.]) + 0.2 * ap);
+                z.slow = rv([0.15, 0.2, 0.25, 0.3]);
+                self.fx(pos, c, 300., team, 0.4, 3);
+            }
             (9, 3) => {
                 let c = reach(2500.);
                 let d = rv([300., 450., 600., 600.]) + 1.5 * ap;
                 self.pending(i, 3, c, 300., d, 0., 1.5, 10);
                 self.fx(c, c, 300., team, 1.5, 16);
             }
-            // ---- Kessa
+            // ---- Shendra
             (10, 0) => {
+                // Magic Missile
+                self.launch(i, slot, rank, tp, target, 1250., 7);
+                self.fx(pos, tp, 40., team, 0.25, 1);
+            }
+            (10, 1) => {
+                // Wave of Terror
                 let end = pos + dir * 800.;
                 let d = rv([80., 125., 170., 215.]) + 0.7 * ap;
                 for j in self.enemies_where(team, |g, j| {
@@ -4208,18 +4337,7 @@ impl Game {
                         self.slow(j, 2., 0.25);
                     }
                 }
-                self.fx(pos, end, 55., team, 0.35, 1);
-            }
-            (10, 1) => {
-                let to = landing(pos, p, rv([450., 500., 550., 600.]));
-                self.relocate(i, to, true);
-                let d = rv([70., 110., 150., 190.]) + 0.5 * ap + 0.5 * atk;
-                for j in self.aoe_targets(team, to, 175.) {
-                    self.damage(i, j, d, true);
-                }
-                self.fx(pos, to, 30., team, 0.3, 21);
-                // from the cast point, so the clients tie the landing to the cast
-                self.fx(pos, to, 175., team, 0.35, 2);
+                self.fx(pos, end, 55., team, 0.35, 2);
             }
             (10, 2) => {
                 let t = rv([1., 1.25, 1.5, 1.75]);
@@ -4234,17 +4352,19 @@ impl Game {
                 self.fx(pos, pos, 325., team, 0.5, 3);
             }
             (10, 3) => {
-                let c = landing(pos, p, SKYFALL_RANGE);
-                let e = &mut self.inner.ex[i];
-                e.aloft = SKYFALL_TIME;
-                e.aloft_to = c;
-                e.aloft_dmg = rv([180., 270., 360., 360.]) + ap;
-                e.aloft_stun = rv([1., 1.25, 1.5, 1.5]);
-                e.plan = Plan::default();
-                self.fx(c, c, SKYFALL_RADIUS, team, SKYFALL_TIME, 16);
-                self.fx(pos, pos, 60., team, 0.4, 4);
+                // Nether Swap: she and the enemy hero trade places; it reels
+                let daze = rv([0.6, 0.8, 1.0, 1.0]);
+                self.relocate(i, tp, true);
+                self.relocate(tgt, pos, true);
+                self.interrupt(tgt);
+                self.cancel_cast(tgt);
+                self.assist_tag(i, tgt);
+                self.stun(tgt, daze);
+                face = (pos - tp).try_normalize().unwrap_or(-dir);
+                self.fx(pos, tp, 60., team, 0.5, 4);
+                self.fx(tp, pos, 30., team, 0.4, 21);
             }
-            // ---- Haldor
+            // ---- Tresdar
             (11, 0) => {
                 let d = rv([60., 95., 130., 165.]) + 0.4 * ap + 0.7 * atk;
                 let cos = 30f32.to_radians().cos();
@@ -4259,21 +4379,25 @@ impl Game {
                 self.fx(pos, pos + dir * 325., 325., team, 0.3, 13);
             }
             (11, 1) => {
-                let to = landing(pos, p, rv([300., 350., 400., 450.]));
-                self.relocate(i, to, true);
+                // Press the Attack: shed the snares, mend, and swing faster
+                let t = 4.;
+                self.heal(i, rv([80., 120., 160., 200.]) + 0.5 * ap);
+                self.haste(i, i * 4 + slot, t, 0., rv([0.4, 0.5, 0.6, 0.7]));
                 let e = &mut self.inner.ex[i];
                 e.slow = 0.;
                 e.slow_pct = 0.;
-                self.fx(pos, to, 40., team, 0.3, 21);
+                e.root = 0.;
+                e.silence = 0.;
+                self.fx(pos, pos, 60., team, 0.5, 2);
             }
             (11, 3) => {
-                self.haste(i, i * 4 + slot, 8., 0., 0.4);
-                let e = &mut self.inner.ex[i];
-                e.cleave = 8.;
-                e.cleave_pct = rv([0.5, 0.65, 0.8, 0.8]);
-                self.fx(pos, pos, 80., team, 0.6, 4);
+                // Duel: the two must fight each other until it runs out or one falls
+                let t = rv([3., 3.75, 4.5, 4.5]);
+                self.taunt(tgt, i, t);
+                self.taunt(i, tgt, t);
+                self.fx(pos, tp, 0., team, t, 4);
             }
-            // ---- Yselle
+            // ---- Vitrael
             (12, 0) => {
                 let c = reach(800.);
                 let d = rv([90., 140., 190., 240.]) + 0.8 * ap;
@@ -4320,7 +4444,7 @@ impl Game {
                 }
                 self.fx(c, c, GLASS_CAGE, team, 0.6, 24);
             }
-            // ---- Wenna
+            // ---- Dazelle
             (13, 0) => {
                 let end = pos + dir * 700.;
                 let d = rv([80., 125., 170., 215.]) + 0.8 * ap;
@@ -4345,15 +4469,11 @@ impl Game {
                 self.fx(tp, tp, 40., team, 0.6, 5);
             }
             (13, 2) => {
-                let Some(t) = target else {
-                    return false;
-                };
-                let tag = self.tag(t);
-                self.pending(i, 2, tp, 0., 0., 0., BECKON_TIME, 5);
-                if let Some(p) = self.inner.pending.last_mut() {
-                    p.carry = Some(tag);
-                }
-                self.fx(tp, tp, 60., team, BECKON_TIME, 16);
+                // Hallowed Grave: the ally can't be brought below 1 health
+                let t = rv([2.5, 3., 3.5, 4.]);
+                let e = &mut self.inner.ex[tgt];
+                e.grave = e.grave.max(t);
+                self.fx(pos, tp, 40., team, t, 3);
             }
             (13, 3) => {
                 let amount = rv([220., 340., 460., 460.]) + 1.5 * ap;
@@ -4414,6 +4534,36 @@ impl Game {
                 }
                 self.fx(at, at, 220., team, 0.5, 10);
             }
+            (1, 2) => {
+                // Storm Hammer: everything round the struck enemy reels
+                let d = rv([90., 140., 190., 240.]) + 0.7 * ap;
+                let stun = rv([1.0, 1.2, 1.4, 1.6]);
+                for j in self.aoe_targets(team, at, STORM_RADIUS) {
+                    if is_struct(self.units[j].kind) {
+                        continue;
+                    }
+                    self.damage(i, j, d, true);
+                    self.stun(j, stun);
+                }
+                self.fx(at, at, STORM_RADIUS, team, 0.5, 7);
+            }
+            (4, 1) => {
+                if let Some(t) = tgt {
+                    let d = rv([60., 95., 130., 165.]) + 0.5 * ap + 0.5 * self.attack_damage(i);
+                    self.damage(i, t, d, true);
+                    if self.alive(t) {
+                        self.slow(t, rv([1.5, 2., 2.5, 3.]), 0.5);
+                    }
+                    self.fx(at, at, 40., team, 0.4, 17);
+                }
+            }
+            (10, 0) => {
+                if let Some(t) = tgt {
+                    self.damage(i, t, rv([100., 160., 220., 280.]) + 0.8 * ap, true);
+                    self.stun(t, rv([1.2, 1.3, 1.4, 1.5]));
+                    self.fx(at, at, 40., team, 0.6, 7);
+                }
+            }
             (8, 0) => {
                 if let Some(t) = tgt {
                     let dealt = self.damage(i, t, rv([100., 160., 220., 280.]) + 0.9 * ap, true);
@@ -4460,7 +4610,7 @@ impl Game {
         }
         let now = self.time;
         let e = &mut self.inner.ex[j];
-        if e.stun <= 0. && e.root <= 0. && e.silence <= 0. {
+        if e.stun <= 0. && e.root <= 0. && e.silence <= 0. && e.taunt_sec <= 0. && e.hex <= 0. {
             e.disables += 1;
             e.washable += washable as u32;
         }
@@ -4499,6 +4649,115 @@ impl Game {
         self.note_disable(j, true);
         self.inner.ex[j].silence = self.inner.ex[j].silence.max(t);
         self.break_channel(j);
+    }
+
+    /// Hex unit `j` for `t` seconds (Malvessa's Hex, the Wyrdwood Staff): a
+    /// harmless critter that can't attack, cast or use items (a silence comes with
+    /// it) and crawls at `pct` slow. Tharvok and structures shrug it off.
+    pub(crate) fn hex(&mut self, j: usize, t: f32, pct: f32) {
+        let k = self.units[j].kind;
+        if is_struct(k) || k == Kind::Boss || !self.alive(j) || self.inner.ex[j].aloft > 0. {
+            return;
+        }
+        self.silence(j, t);
+        self.slow(j, t, pct);
+        self.interrupt(j);
+        self.cancel_cast(j);
+        let e = &mut self.inner.ex[j];
+        e.hex = e.hex.max(t);
+    }
+
+    /// Taunt unit `j` toward `src` for `t` seconds (`Ex::taunt_sec`): it drops
+    /// what it was doing (a windup, a cast point, a channel or a teleport) and must
+    /// walk to `src` and attack it. A newer taunt takes over from an older one.
+    /// Structures, wards, couriers, Tharvok and units in flight are immune.
+    pub fn taunt(&mut self, j: usize, src: usize, t: f32) {
+        let k = self.units[j].kind;
+        if is_struct(k)
+            || matches!(k, Kind::Boss | Kind::Ward | Kind::Courier)
+            || !self.alive(j)
+            || !self.alive(src)
+            || self.inner.ex[j].aloft > 0.
+        {
+            return;
+        }
+        self.note_disable(j, false);
+        self.interrupt(j);
+        self.cancel_cast(j);
+        self.break_channel(j);
+        let tag = self.tag(src);
+        let e = &mut self.inner.ex[j];
+        e.taunt_sec = t;
+        e.taunt_target = Some(tag);
+        e.target = Some(tag);
+        if j < 10 {
+            e.order = Order::Attack(tag.0, tag.1);
+            e.calm = false;
+            e.plan = Plan::default();
+        }
+        self.assist_tag(src, j);
+        let at = self.units[j].pos;
+        self.cue(at, Cue::SpellImpact { src, slot: 2 });
+    }
+
+    /// Unit `i` is held by a taunt: its taunter still stands, so it attacks
+    /// nothing else and takes no orders, casts nor items.
+    pub fn taunted(&self, i: usize) -> bool {
+        let e = &self.inner.ex[i];
+        e.taunt_sec > 0. && e.taunt_target.is_some_and(|t| self.valid(t))
+    }
+
+    /// Unit `i` under a taunt walks to its taunter and attacks it (before its
+    /// own logic, every tick). False once the taunt is over or its taunter fell.
+    fn act_taunted(&mut self, i: usize, dt: f32) -> bool {
+        if self.inner.ex[i].taunt_sec <= 0. {
+            return false;
+        }
+        let Some(t) = self.inner.ex[i]
+            .taunt_target
+            .filter(|&t| self.valid(t) && self.inner.ex[t.0].aloft <= 0.)
+        else {
+            let e = &mut self.inner.ex[i];
+            e.taunt_sec = 0.;
+            e.taunt_target = None;
+            return false;
+        };
+        let e = &mut self.inner.ex[i];
+        e.target = Some(t);
+        if i < 10 {
+            e.order = Order::Attack(t.0, t.1);
+        }
+        if self.inner.ex[i].spin > 0. {
+            // spinning can't swing: it closes in instead
+            let p = self.units[t.0].pos;
+            self.move_to(i, p, dt);
+            return true;
+        }
+        self.engage(i, t.0, dt);
+        true
+    }
+
+    /// Culling Blade: unit `v` dies to hero `i` outright (no damage roll: shields,
+    /// armour and blocks don't save it; a Tide Ember still does).
+    fn execute(&mut self, i: usize, v: usize) {
+        let now = self.time;
+        let left = self.units[v].hp;
+        if self.units[i].team != self.units[v].team && i < 10 {
+            self.inner.dealt[i] += left;
+            self.inner.ex[v].dmg_by[i] = now;
+            self.inner.ex[v].assist_by[i] = now;
+        }
+        self.inner.ex[v].shield = 0.;
+        self.inner.ex[v].hurt_at = now;
+        if v == 0 {
+            self.record_hit(
+                HEROES[self.hero_kind(i).unwrap_or(0)],
+                left,
+                self.units[i].pos,
+            );
+        }
+        self.units[v].hp = 0.;
+        self.on_death(v, i);
     }
 
     fn slow(&mut self, j: usize, t: f32, pct: f32) {
@@ -4659,7 +4918,6 @@ impl Game {
             dmg,
             stun,
             root: 0.,
-            carry: None,
             slot,
             kind,
         });
@@ -4762,6 +5020,9 @@ impl Game {
         e.ravage = 0.;
         e.briar = 0.;
         e.banner = false;
+        e.taunt_sec = 0.;
+        e.taunt_target = None;
+        e.grave = 0.;
     }
 
     fn enemies_where(&self, team: usize, f: impl Fn(&Game, usize) -> bool) -> Vec<usize> {
@@ -4809,7 +5070,7 @@ impl Game {
         }
     }
 
-    /// Stoneweight pulse: enemies inside gather weight (stepping out starts it
+    /// Landslide pulse: enemies inside gather weight (stepping out starts it
     /// over); the slow grows with it and at `PIN_TIME` the ground pins them
     /// once: a stun and the zone's damage.
     fn weigh(&mut self, z: &Zone) {
@@ -4954,7 +5215,7 @@ impl Game {
         self.inner.dots = dots;
     }
 
-    /// Skyfall flights, knockback displacement, Nightbound steps and summon expiry.
+    /// Flights, knockback displacement, Deathmark steps and summon expiry.
     fn tick_effects(&mut self, dt: f32) {
         let mut bound = vec![];
         let mut landed = vec![];
@@ -5015,7 +5276,7 @@ impl Game {
         }
     }
 
-    /// Skyfall ends: Kessa comes down at `aloft_to`, hurting and stunning the
+    /// A flight ends: the hero comes down at `aloft_to`, hurting and stunning the
     /// enemies around it.
     fn skyfall_land(&mut self, i: usize) {
         let e = &self.inner.ex[i];
@@ -5036,34 +5297,7 @@ impl Game {
         self.cue(at, Cue::SpellImpact { src: i, slot: 3 });
     }
 
-    /// Beckon lands: allied unit `c` is lifted to `src`'s side (if both still
-    /// stand), its slows washed off and whatever it was doing dropped.
-    fn beckon_land(&mut self, src: usize, c: (usize, usize)) {
-        if !self.valid(c) || !self.alive(src) || self.inner.ex[c.0].aloft > 0. {
-            return;
-        }
-        let j = c.0;
-        let team = self.units[src].team;
-        let me = self.units[src].pos;
-        let from = self.units[j].pos;
-        let away = (from - me)
-            .try_normalize()
-            .unwrap_or(self.units[src].facing);
-        let to = (me + away * BECKON_GAP).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
-        let to = nav::grid().nearest_open(to);
-        self.interrupt(j);
-        self.cancel_cast(j);
-        self.break_channel(j);
-        self.relocate(j, to, true);
-        let e = &mut self.inner.ex[j];
-        e.slow = 0.;
-        e.slow_pct = 0.;
-        self.fx(from, to, 40., team, 0.4, 21);
-        self.fx(to, to, 60., team, 0.6, 5);
-        self.cue(to, Cue::SpellImpact { src, slot: 2 });
-    }
-
-    /// Nightbound: when the bound hero strays past the leash, Sable steps behind
+    /// Deathmark: when the bound hero strays past the leash, Mortessa steps behind
     /// it and strikes (while she can move and has steps left). The bind snaps
     /// when she dies, it gets out of her side's sight, or it gets too far away.
     fn bind_step(&mut self, j: usize) {
@@ -5211,7 +5445,7 @@ impl Game {
         if self.inner.ex[tgt].rage > 0. {
             a *= 0.8;
         }
-        // armour (items, and Granite Skin while it lasts) only blunts basic attacks
+        // armour (items, and Craggy Exterior while it lasts) only blunts basic attacks
         let e = &self.inner.ex[tgt];
         let armor = if e.armor_t > 0. { e.armor } else { 0. }
             + if tgt < 10 {
@@ -5261,7 +5495,7 @@ impl Game {
         if ability && dealer.is_some() && st < 2 && self.inner.shrine.favor[st] > 0. {
             a *= 1. + FAVOR_DAMAGE;
         }
-        // Nightbound: the binder's attacks bite deeper
+        // Deathmark: the binder's attacks bite deeper
         let e = &self.inner.ex[tgt];
         if !ability && e.mark > 0. && e.mark_src == src {
             a *= 1. + e.mark_amp;
@@ -5312,7 +5546,7 @@ impl Game {
             let summoned = self.inner.ex[src].owner.is_some();
             let source = match sk {
                 Kind::Hero(h) => HEROES[h],
-                Kind::Melee if summoned => "Grove Sentinel",
+                Kind::Melee if summoned => "Treant",
                 Kind::Melee => "Melee creeps",
                 Kind::Ranged => "Ranged creeps",
                 Kind::Tower => "Tower",
@@ -5325,6 +5559,10 @@ impl Game {
             self.record_hit(source, a.min(self.units[0].hp), self.units[src].pos);
         }
         self.units[tgt].hp -= a;
+        // Hallowed Grave: the blow lands, but the hero holds on at 1 health
+        if tgt < 10 && self.inner.ex[tgt].grave > 0. && self.units[tgt].hp < 1. {
+            self.units[tgt].hp = 1.;
+        }
         let now = self.time;
         if a > 0. && src != tgt {
             self.inner.ex[tgt].hurt_at = now;
@@ -5538,6 +5776,13 @@ impl Game {
         } else {
             (0, 0)
         };
+        // Duel: the killer was locked in a duel with this hero (read before the
+        // death clears the taunts)
+        let locked = |g: &Game, a: usize, b: usize| {
+            g.inner.ex[a].taunt_sec > 0. && g.inner.ex[a].taunt_target.is_some_and(|t| t.0 == b)
+        };
+        let duel_won = credit
+            .filter(|&k| locked(self, k, v) && locked(self, v, k) && self.hero_kind(k) == Some(11));
         // Whetted Edge: a death dulls the glaive
         self.inner.ex[v].edge = (self.inner.ex[v].edge * EDGE_KEPT).floor();
         if v < 10 {
@@ -5659,6 +5904,17 @@ impl Game {
         }
         if let Some(k) = credit {
             self.whet(k, EDGE_HERO);
+            // Duel: a duellist who fells the hero locked in a duel with him
+            // whets his glaive further, and is free at once
+            if duel_won == Some(k) {
+                self.whet(k, DUEL_NOTCHES);
+                let e = &mut self.inner.ex[k];
+                e.taunt_sec = 0.;
+                e.taunt_target = None;
+                let at = self.units[k].pos;
+                self.fx(at, at, 80., self.units[k].team, 0.8, 4);
+                self.cue(at, Cue::SpellImpact { src: k, slot: 3 });
+            }
         }
         self.share_xp(et, vp, 1200., 140. + 45. * lvl as f32);
         self.inner.ex[v].dmg_by = [0.; 10];
@@ -6072,7 +6328,7 @@ impl Game {
         if ls > 0. {
             self.heal(src, dealt * ls);
         }
-        // Unbound Edge: the swing carries on into the enemies beside the target
+        // Cleave: the swing carries on into the enemies beside the target
         let e = &self.inner.ex[src];
         if e.cleave > 0. && !is_struct(self.units[tgt].kind) {
             let share = dmg * e.cleave_pct;
@@ -6264,10 +6520,6 @@ impl Game {
             if self.inner.pending[k].t <= 0. {
                 let p = self.inner.pending.swap_remove(k);
                 let team = self.units[p.src].team;
-                if let Some(c) = p.carry {
-                    self.beckon_land(p.src, c);
-                    continue;
-                }
                 for j in self.aoe_targets(team, p.pos, p.r) {
                     self.damage(p.src, j, p.dmg, true);
                     if p.stun > 0. {
@@ -6326,6 +6578,11 @@ impl Game {
                 continue;
             }
             self.inner.ex[i].ai_t -= dt;
+            if self.taunted(i) {
+                // a taunted bot has no say: it decides afresh once the taunt ends
+                self.inner.ex[i].ai_t = self.inner.ex[i].ai_t.max(0.);
+                continue;
+            }
             if self.inner.ex[i].ai_t <= 0. && budget > 0 {
                 budget -= 1;
                 #[cfg(test)]
@@ -6361,12 +6618,21 @@ impl Game {
             match self.units[i].kind {
                 Kind::Hero(_) => {
                     self.tick_cast(i, dt);
-                    if self.alive(i) && self.winner.is_none() {
+                    if self.alive(i) && self.winner.is_none() && !self.act_taunted(i, dt) {
                         self.act_hero(i, dt);
                     }
                 }
-                Kind::Melee | Kind::Ranged => self.act_minion(i, dt),
-                Kind::Neutral(_) | Kind::Boss => self.act_neutral(i, dt),
+                Kind::Melee | Kind::Ranged => {
+                    if !self.act_taunted(i, dt) {
+                        self.act_minion(i, dt)
+                    }
+                }
+                Kind::Neutral(_) => {
+                    if !self.act_taunted(i, dt) {
+                        self.act_neutral(i, dt)
+                    }
+                }
+                Kind::Boss => self.act_neutral(i, dt),
                 Kind::Ward => {}
                 Kind::Courier => self.act_courier(i, dt),
                 _ => self.act_struct(i, dt),
@@ -6464,6 +6730,11 @@ impl Game {
                 e.frail_amp = 0.;
             }
             tick(&mut e.cleave);
+            tick(&mut e.grave);
+            tick(&mut e.taunt_sec);
+            if e.taunt_sec <= 0. {
+                e.taunt_target = None;
+            }
             tick(&mut e.invis);
             if e.invis <= 0. {
                 e.ambush = 0.;
@@ -6535,6 +6806,9 @@ impl Game {
                     self.record_hit("Fountain", burn.min(self.units[0].hp), fountain(1));
                 }
                 self.units[i].hp -= burn;
+                if self.inner.ex[i].grave > 0. {
+                    self.units[i].hp = self.units[i].hp.max(1.);
+                }
                 if self.units[i].hp <= 0. {
                     self.units[i].hp = 0.;
                     let c = core_index(1 - self.units[i].team);
@@ -6565,7 +6839,7 @@ impl Game {
         let spinning = e.spin > 0.;
         let sees = |g: &Game, t: (usize, usize)| g.valid(t) && !g.hidden(t.0, team);
         if spinning {
-            // Whirlwind: no basic attacks; chase the order's target instead
+            // Counter Helix: no basic attacks; chase the order's target instead
             self.interrupt(i);
             let goal = match self.inner.ex[i].order {
                 Order::Move(p) | Order::AttackMove(p) => Some(p),
@@ -6739,7 +7013,7 @@ impl Game {
                 let stuck = target.is_none() && pos.distance(self.ground(pos, aim)) < 24.;
                 if self.in_cast_range(i, slot, p, target) || stuck {
                     self.inner.ex[i].order = match target {
-                        // Duskcut and Nightbound keep attacking their victim
+                        // Phantom Strike and Deathmark keep attacking their victim
                         Some(t) if matches!((h, slot), (4, 0) | (4, 3)) => {
                             Order::Attack(t, self.units[t].id)
                         }
@@ -8632,8 +8906,10 @@ mod tests {
         assert!(matches!(g.inner.ex[0].order, Order::Move(_)));
         g.order(p, false);
         assert!(matches!(g.inner.ex[0].order, Order::Attack(..)));
-        assert!(cast_now!(g, 2, BASES[0]));
-        assert_eq!(g.inner.ex[0].order, Order::Idle);
+        // the Wayglass Shard (the one ground escape left) drops the chase
+        g.units[0].items[WAYGLASS] = 1;
+        assert!(g.use_item_by(0, 1, BASES[0]));
+        assert!(!matches!(g.inner.ex[0].order, Order::Attack(..)));
     }
 
     #[test]
@@ -8980,7 +9256,7 @@ mod tests {
         let (mut g, _) = lab(11);
         let (foot, top) = ledge_spots();
         g.units[0].pos = top;
-        assert!(g.fire(0, 3, foot, None));
+        assert!(g.fire(0, 1, foot, None));
         assert_eq!(g.inner.ex[0].revealed, [0.; 2]);
 
         let (mut g, _) = lab(13);
@@ -9350,7 +9626,7 @@ mod tests {
 
     #[test]
     fn melee_damage_lands_at_the_attack_point() {
-        let mut g = quiet(1); // Mordren: 0.35 s attack point, melee
+        let mut g = quiet(1); // Svardan: 0.35 s attack point, melee
         let c = creep(&mut g, 1, Kind::Melee, at(1720., 1600.));
         g.inner.ex[c].stun = 1e6;
         let hp = g.units[c].hp;
@@ -9423,7 +9699,7 @@ mod tests {
 
     #[test]
     fn ranged_attacks_fly_home_and_land() {
-        let mut g = quiet(0); // Veyra: 0.3 s attack point, 1200 speed
+        let mut g = quiet(0); // Windra: 0.3 s attack point, 1200 speed
         let c = creep(&mut g, 1, Kind::Melee, at(2100., 1600.));
         g.inner.ex[c].stun = 1e6;
         let hp = g.units[c].hp;
@@ -9685,7 +9961,7 @@ mod tests {
         let desc = |h: usize, s: usize| numbers(SPELLS[h][s].1);
         let close = |a: f32, b: f32| (a - b).abs() < 1e-3;
 
-        // Mordren Q: heals the stated share of the damage dealt
+        // Svardan Q: heals the stated share of the damage dealt
         let n = desc(1, 0);
         let (mut g, e) = lab(1);
         g.units[e].pos = g.units[0].pos + vec2(150., 0.);
@@ -9699,7 +9975,7 @@ mod tests {
             "Q heals {healed} of {dealt}, says {n:?}"
         );
 
-        // Mordren W: shield from the low to the high number, lasting the stated time
+        // Svardan W: shield from the low to the high number, lasting the stated time
         let n = desc(1, 1);
         for (rank, want) in [(1, n[0]), (4, n[1])] {
             let (g, _) = fire_at_rank(1, 1, rank);
@@ -9711,7 +9987,7 @@ mod tests {
             assert!(close(g.inner.ex[0].shield_t, n[2]));
         }
 
-        // Aethra Q: the stated slow for the stated time
+        // Rylith Q: the stated slow for the stated time
         let n = desc(2, 0);
         let (g, e) = fire_at_rank(2, 0, 1);
         assert!(
@@ -9725,7 +10001,7 @@ mod tests {
             g.inner.ex[e].slow
         );
 
-        // Grimjaw W: attack speed and lifesteal from rank 1 to rank 4, for the stated time
+        // Mogrul W: attack speed and lifesteal from rank 1 to rank 4, for the stated time
         let n = desc(7, 1);
         for (rank, attack, steal) in [(1, n[0], n[2]), (4, n[1], n[3])] {
             let (g, _) = fire_at_rank(7, 1, rank);
@@ -9743,7 +10019,7 @@ mod tests {
             assert!(close(x.haste, n[4]) && close(x.frenzy, n[4]));
         }
 
-        // Grothak R: the ground lasts the stated time, slows from the low to the
+        // Tor R: the ground lasts the stated time, slows from the low to the
         // high number and pins after the stated time inside
         let n = desc(3, 3);
         let (g, _) = fire_at_rank(3, 3, 1);
@@ -9757,7 +10033,7 @@ mod tests {
         assert!(close(PIN_SLOW.0 * 100., n[1]) && close(PIN_SLOW.1 * 100., n[2]));
         assert!(close(PIN_TIME, n[3]));
 
-        // Sable R: binds for the stated time, sharpens her hits from the low to
+        // Mortessa R: binds for the stated time, sharpens her hits from the low to
         // the high share, and steps in past the stated distance
         let n = desc(4, 3);
         for (rank, want) in [(1, n[1]), (4, n[2])] {
@@ -10012,10 +10288,10 @@ mod tests {
         }
     }
 
-    // ---------------------------------------------------------------- Kessa
+    // ---------------------------------------------------------------- Shendra
 
     #[test]
-    fn razor_feathers_hit_the_line_and_slow() {
+    fn wave_of_terror_hits_the_line_and_slows() {
         let (mut g, e) = lab(10);
         let p0 = g.units[0].pos;
         let behind = creep(&mut g, 1, Kind::Melee, p0 - vec2(150., 0.));
@@ -10024,7 +10300,7 @@ mod tests {
             g.inner.ex[c].stun = 1e6;
         }
         let hp = [g.units[e].hp, g.units[behind].hp, g.units[far].hp];
-        assert!(cast_now!(g, 0, g.units[e].pos));
+        assert!(cast_now!(g, 1, g.units[e].pos));
         assert!(
             g.units[e].hp < hp[0] && g.units[far].hp < hp[2],
             "the line missed"
@@ -10038,26 +10314,8 @@ mod tests {
         // a raging berserker shrugs the slow off
         let (mut g, e) = lab(10);
         g.inner.ex[e].rage = 5.;
-        assert!(cast_now!(g, 0, g.units[e].pos));
-        assert_eq!(g.inner.ex[e].slow, 0.);
-    }
-
-    #[test]
-    fn talon_dive_leaps_and_strikes_where_she_lands() {
-        let (mut g, e) = lab(10);
-        let p0 = g.units[0].pos;
-        g.units[e].pos = p0 + vec2(400., 0.);
-        let hp = g.units[e].hp;
-        g.root(0, 1.);
-        assert!(!cast_now!(g, 1, g.units[e].pos), "dived while rooted");
-        g.inner.ex[0].root = 0.;
         assert!(cast_now!(g, 1, g.units[e].pos));
-        assert!(
-            g.units[0].pos.distance(p0) > 350.,
-            "dived {:?}",
-            g.units[0].pos
-        );
-        assert!(g.units[e].hp < hp);
+        assert_eq!(g.inner.ex[e].slow, 0.);
     }
 
     #[test]
@@ -10076,58 +10334,7 @@ mod tests {
         assert!(!cast_now!(g, 0, g.units[0].pos + vec2(300., 0.)));
     }
 
-    #[test]
-    fn skyfall_glides_out_of_reach_then_lands_and_stuns() {
-        let (mut g, e) = lab(10);
-        let p0 = g.units[0].pos;
-        let spot = p0 + vec2(550., 0.);
-        g.units[e].pos = spot;
-        g.inner.ex[e].stun = 0.;
-        g.inner.ex[e].ai_t = 1e6;
-        let ehp = g.units[e].hp;
-        g.root(0, 1.);
-        assert!(!cast_now!(g, 3, spot), "Skyfall while rooted");
-        g.inner.ex[0].root = 0.;
-        assert!(cast_now!(g, 3, spot));
-        assert!(g.inner.ex[0].aloft > 0.9);
-        // in flight: no damage, no statuses, no spells, no items
-        let hp = g.units[0].hp;
-        assert!(!g.targetable(0, 1));
-        assert_eq!(g.damage(e, 0, 500., true), 0.);
-        assert_eq!(g.damage(e, 0, 500., false), 0.);
-        g.stun(0, 2.);
-        g.root(0, 2.);
-        g.silence(0, 2.);
-        g.slow(0, 2., 0.5);
-        g.knock(0, vec2(0., 1.), 200.);
-        g.add_dot(e, 0, 100., 3., 17);
-        assert_eq!(g.units[0].hp, hp);
-        let x = &g.inner.ex[0];
-        assert!(
-            x.stun + x.root + x.silence + x.slow + x.knock_t + x.dot == 0.,
-            "{x:?}"
-        );
-        assert!(!cast_now!(g, 1, spot), "cast in flight");
-        // a missile already flying at her lands on nothing
-        steps(&mut g, 0.5);
-        let mid = g.units[0].pos;
-        assert!(
-            mid.distance(p0) > 200. && mid.distance(spot) > 200.,
-            "halfway at {mid:?}"
-        );
-        assert_eq!(g.units[e].hp, ehp, "landed early");
-        steps(&mut g, 0.6);
-        assert_eq!(g.inner.ex[0].aloft, 0.);
-        assert!(
-            g.units[0].pos.distance(spot) < 60.,
-            "landed at {:?}",
-            g.units[0].pos
-        );
-        assert!(g.units[e].hp < ehp && g.inner.ex[e].stun > 0.5);
-        assert!(g.targetable(0, 1));
-    }
-
-    // ---------------------------------------------------------------- Haldor
+    // ---------------------------------------------------------------- Tresdar
 
     #[test]
     fn reaping_arc_cuts_in_front_and_grows_with_his_attack() {
@@ -10151,22 +10358,6 @@ mod tests {
         assert!(
             (whetted - plain - want).abs() < 0.05,
             "{whetted} vs {plain} + {want}"
-        );
-    }
-
-    #[test]
-    fn sidestep_dashes_and_sheds_slows() {
-        let (mut g, _) = lab(11);
-        let p0 = g.units[0].pos;
-        g.slow(0, 3., 0.5);
-        assert!(cast_now!(g, 1, p0 - vec2(400., 0.)));
-        assert!(g.units[0].pos.distance(p0) > 250.);
-        assert_eq!((g.inner.ex[0].slow, g.inner.ex[0].slow_pct), (0., 0.));
-        let (mut g, _) = lab(11);
-        g.root(0, 1.);
-        assert!(
-            !cast_now!(g, 1, g.units[0].pos - vec2(400., 0.)),
-            "dashed while rooted"
         );
     }
 
@@ -10222,42 +10413,7 @@ mod tests {
         assert_eq!(g.inner.ex[0].edge, EDGE_MAX);
     }
 
-    #[test]
-    fn unbound_edge_cleaves_onto_enemies_near_the_target() {
-        let (mut g, e) = lab(11);
-        g.units[0].damage = 100.;
-        assert!(cast_now!(g, 3, g.units[0].pos));
-        let x = &g.inner.ex[0];
-        assert!(x.cleave > 7.9 && (x.cleave_pct - 0.5).abs() < 1e-6 && x.haste_as > 0.39);
-        let tp = g.units[e].pos;
-        let near = creep(&mut g, 1, Kind::Melee, tp + vec2(100., 0.));
-        let far = creep(&mut g, 1, Kind::Melee, tp + vec2(400., 0.));
-        let ally = creep(&mut g, 0, Kind::Melee, tp - vec2(80., 0.));
-        for c in [near, far, ally] {
-            g.inner.ex[c].stun = 1e6;
-        }
-        let (nh, fh, ah) = (g.units[near].hp, g.units[far].hp, g.units[ally].hp);
-        let tower = tower_index(1, 0, 0);
-        let th = g.units[tower].hp;
-        let id = g.units[0].id;
-        g.land(0, id, e, 100.);
-        assert!(
-            (nh - g.units[near].hp - 50.).abs() < 0.01,
-            "cleaved {}",
-            nh - g.units[near].hp
-        );
-        assert_eq!(g.units[far].hp, fh, "cleaved beyond 225");
-        assert_eq!(g.units[ally].hp, ah, "cleaved an ally");
-        assert_eq!(g.units[tower].hp, th, "cleaved a tower");
-        // it runs out
-        g.inner.ex[0].cleave = 0.01;
-        steps(&mut g, 0.1);
-        let nh = g.units[near].hp;
-        g.land(0, id, e, 100.);
-        assert_eq!(g.units[near].hp, nh, "cleaved after it ended");
-    }
-
-    // ---------------------------------------------------------------- Yselle
+    // ---------------------------------------------------------------- Vitrael
 
     #[test]
     fn shardburst_erupts_after_a_delay_and_roots() {
@@ -10268,7 +10424,7 @@ mod tests {
         assert_eq!(g.inner.ex[e].root, 0.);
         steps(&mut g, 0.6);
         assert!(g.units[e].hp < hp && g.inner.ex[e].root > 0.5);
-        // Red Tempest shrugs the root off, not the damage
+        // God's Strength shrugs the root off, not the damage
         let (mut g, e) = lab(12);
         g.inner.ex[e].rage = 5.;
         let hp = g.units[e].hp;
@@ -10278,7 +10434,7 @@ mod tests {
         assert_eq!(g.inner.ex[e].root, 0.);
     }
 
-    /// Dusk's wall (unit 5 made a Yselle) 150 east of Veyra, running north-south.
+    /// Dusk's wall (unit 5 made a Vitrael) 150 east of Windra, running north-south.
     fn dusk_wall(g: &mut Game, e: usize) -> Vec2 {
         g.units[e].kind = Kind::Hero(12);
         g.inner.ex[e].ranks = [1; 4];
@@ -10326,12 +10482,12 @@ mod tests {
         g.inner.ex[friend].ai_t = 1e6;
         g.units[friend].pos = c + vec2(100., 60.);
         g.inner.ex[friend].order = Order::Move(c + vec2(-200., 60.));
-        // a dash crosses it
-        g.inner.ex[0].ranks[2] = 4;
-        assert!(cast_now!(g, 2, g.units[0].pos + vec2(600., 0.)));
+        // a blink crosses it
+        g.units[0].items[WAYGLASS] = 1;
+        assert!(g.use_item_by(0, 1, g.units[0].pos + vec2(600., 0.)));
         assert!(
             g.units[0].pos.x > c.x + GLASS_THICK,
-            "the dash stopped at {:?}",
+            "the blink stopped at {:?}",
             g.units[0].pos
         );
         steps(&mut g, 1.5);
@@ -10434,7 +10590,7 @@ mod tests {
         );
     }
 
-    // ---------------------------------------------------------------- Wenna
+    // ---------------------------------------------------------------- Dazelle
 
     #[test]
     fn peal_hurts_shoves_and_dazes_down_the_line() {
@@ -10469,71 +10625,6 @@ mod tests {
         assert!(cast_now!(g, 1, g.units[0].pos));
         assert_eq!(g.inner.ex[0].shield, 500.);
         assert!(g.inner.ex[0].shield_t > 3.9);
-    }
-
-    #[test]
-    fn beckon_lifts_an_ally_to_her_side() {
-        let (mut g, e) = lab(13);
-        let ally = 1;
-        let far = g.units[0].pos + vec2(550., 0.);
-        g.units[ally].pos = far;
-        g.slow(ally, 5., 0.5);
-        assert!(!cast_now!(g, 2, g.units[e].pos), "beckoned an enemy");
-        assert!(cast_now!(g, 2, far));
-        steps(&mut g, 0.3);
-        assert!(g.units[ally].pos.distance(far) < 5., "lifted early");
-        steps(&mut g, 0.3);
-        let gap = g.units[ally].pos.distance(g.units[0].pos);
-        assert!(gap < BECKON_GAP + 40., "landed {gap} away");
-        assert_eq!(g.inner.ex[ally].slow, 0.);
-        // stunned allies come too (the stun stays); out of range she walks first
-        assert!(g.inner.ex[ally].stun > 1.);
-        let (mut g, _) = lab(13);
-        let farther = g.landing(g.units[0].pos + vec2(1300., 0.));
-        g.units[ally].pos = farther;
-        assert!(farther.distance(g.units[0].pos) > 1200.);
-        assert!(g.cast(2, farther));
-        assert!(matches!(
-            g.inner.ex[0].order,
-            Order::Cast {
-                slot: 2,
-                tgt: Some(_),
-                ..
-            }
-        ));
-        // she falls before it lands: the ally stays where it was
-        let (mut g, _) = lab(13);
-        g.units[ally].pos = far;
-        assert!(cast_now!(g, 2, far));
-        g.units[0].hp = 1.;
-        g.damage(6, 0, 100., false);
-        steps(&mut g, 0.7);
-        assert!(
-            g.units[ally].pos.distance(far) < 5.,
-            "lifted by a dead bellkeeper"
-        );
-    }
-
-    #[test]
-    fn beckon_landing_drops_attack_and_attack_move_orders() {
-        for attack_move in [false, true] {
-            let (mut g, enemy) = lab(13);
-            let ally = 1;
-            let far = g.units[0].pos + vec2(550., 0.);
-            g.units[ally].pos = far;
-            g.inner.ex[ally].order = if attack_move {
-                Order::AttackMove(far)
-            } else {
-                Order::Attack(enemy, g.units[enemy].id)
-            };
-            g.inner.ex[ally].target = Some(g.tag(enemy));
-            let carried = g.tag(ally);
-
-            g.beckon_land(0, carried);
-
-            assert_eq!(g.inner.ex[ally].order, g.rest_order(ally));
-            assert_eq!(g.inner.ex[ally].target, None);
-        }
     }
 
     #[test]
@@ -10941,7 +11032,7 @@ mod tests {
 
     #[test]
     fn out_of_range_casts_walk_into_range_then_go_off() {
-        // a unit-target spell: Grothak's rock at a foe 1000 away (range 700)
+        // a unit-target spell: Tor's rock at a foe 1000 away (range 700)
         let (mut g, e) = lab(3);
         let start = g.units[0].pos;
         g.units[e].pos = start + vec2(1000., 0.);
@@ -10977,7 +11068,7 @@ mod tests {
             "the hero walked into range first"
         );
 
-        // a point-target spell: Aethra's blast at a spot 1100 away (range 800) lands there
+        // a point-target spell: Rylith's blast at a spot 1100 away (range 800) lands there
         let (mut g, _) = lab(2);
         let p = g.units[0].pos + vec2(1100., 0.);
         assert!(g.cast(0, p));
@@ -11005,11 +11096,17 @@ mod tests {
         // (the hero may take a step after the spell: idling, it goes for the foe)
         assert!(cast_spot(&mut g, 0, 2.).is_some_and(|at| at.distance(start) < 20.));
 
-        // blinks and dashes don't walk: they go as far as they reach
-        let (mut g, _) = lab(0);
+        // Phantom Strike needs an enemy to land on: empty ground is refused
+        let (mut g, e) = lab(4);
         let start = g.units[0].pos;
-        assert!(g.cast(2, start + vec2(1500., 0.)));
-        assert!(g.inner.ex[0].casting.is_some() || g.units[0].cd[2] > 0.);
+        let away = start - (g.units[e].pos - start).normalize_or(vec2(1., 0.)) * 600.;
+        assert!(!g.cast(0, away), "Phantom Strike onto empty ground");
+        assert_eq!(g.units[0].cd[0], 0.);
+        // ...while on an enemy it blinks to its side
+        let ep = g.units[e].pos;
+        assert!(cast_now!(g, 0, ep));
+        assert!(g.units[0].pos.distance(g.units[e].pos) < 150.);
+        assert!(g.units[0].cd[0] > 0.);
     }
 
     #[test]
@@ -11049,7 +11146,7 @@ mod tests {
 
     #[test]
     fn hold_position_never_chases_and_stop_goes_back_to_idling() {
-        // Grothak is melee (range 150); a stunned creep stands 320 away
+        // Tor is melee (range 150); a stunned creep stands 320 away
         let mut g = quiet(3);
         let me = g.units[0].pos;
         let c = creep(&mut g, 1, Kind::Melee, me + vec2(320., 0.));
@@ -11168,7 +11265,7 @@ mod tests {
         steps(&mut g, 1.1);
         assert!(g.units[e].hp < hp, "silence must not stop attacks");
         assert!(cast_now!(g, 0, g.units[e].pos), "silence never wore off");
-        // Morwen's Hex silences its target
+        // Malvessa's Hex silences its target
         let (mut g, e) = lab(8);
         assert!(cast_now!(g, 1, g.units[e].pos));
         assert!(g.inner.ex[e].silence > 1. && g.inner.ex[e].slow > 1.);
@@ -11176,23 +11273,26 @@ mod tests {
 
     #[test]
     fn root_holds_position_and_blocks_mobility_spells() {
-        let (mut g, e) = lab(0);
+        let (mut g, e) = lab(4);
         g.root(0, 1.);
         let p0 = g.units[0].pos;
         g.order(p0 + vec2(0., 400.), false);
         steps(&mut g, 0.5);
         assert_eq!(g.units[0].pos, p0, "walked while rooted");
-        assert!(!cast_now!(g, 2, p0 + vec2(0., 400.)), "Vault while rooted");
-        assert!(cast_now!(g, 0, g.units[e].pos), "a root is not a silence");
+        assert!(
+            !cast_now!(g, 0, g.units[e].pos),
+            "Phantom Strike while rooted"
+        );
+        assert!(cast_now!(g, 1, g.units[e].pos), "a root is not a silence");
         g.order(p0 + vec2(0., 400.), false);
         steps(&mut g, 0.8);
         assert!(g.units[0].pos.distance(p0) > 50., "still rooted");
-        // Red Tempest shrugs roots off
-        let (mut g, _) = lab(7);
+        // God's Strength shrugs roots off
+        let (mut g, _) = lab(1);
         assert!(cast_now!(g, 3, g.units[0].pos));
         g.root(0, 2.);
         assert_eq!(g.inner.ex[0].root, 0.);
-        // Entangle roots its target and hurts over time
+        // Sprout roots its target and hurts over time
         let (mut g, e) = lab(6);
         assert!(cast_now!(g, 0, g.units[e].pos));
         assert!(g.inner.ex[e].root > 1.);
@@ -11233,14 +11333,17 @@ mod tests {
 
     #[test]
     fn invisibility_breaks_acquisition_until_the_ambush() {
-        // a ranged creep beside Sable shoots her unless she vanishes
+        // a ranged creep beside Mortessa shoots her unless she is invisible (no
+        // hero spell grants it any more; the mechanic stays for the sim)
         let hit = |vanish: bool| {
             let (mut g, _) = lab(4);
             let p = g.units[0].pos;
             let c = creep(&mut g, 1, Kind::Ranged, p + vec2(200., 0.));
             g.inner.ex[c].stun = 0.;
             if vanish {
-                assert!(cast_now!(g, 1, p));
+                g.inner.ex[0].invis = 4.;
+                g.inner.ex[0].ambush = 80.;
+                g.update_sight();
                 assert!(g.hidden(0, 1) && !g.hidden(0, 0));
             }
             let hp = g.units[0].hp;
@@ -11296,12 +11399,13 @@ mod tests {
             g.units[e].pos
         );
         assert!(g.units[e].pos.x < p.x + 120.);
-        // a blink aimed into a grove lands on open ground
+        // a blink (the Wayglass Shard) aimed into a grove lands on open ground
         let (mut g, _) = lab(0);
         g.units[0].pos = river;
         let tree = river + vec2(400., 0.);
         assert!(!grid.walkable(tree));
-        assert!(cast_now!(g, 2, tree));
+        g.units[0].items[WAYGLASS] = 1;
+        assert!(g.use_item_by(0, 1, tree));
         assert!(grid.walkable(g.units[0].pos));
         assert!(g.units[0].pos.distance(river) > 100.);
     }
@@ -11347,7 +11451,7 @@ mod tests {
         let total = hp - g.units[c].hp;
         assert!((110. ..=130.).contains(&total), "total {total}");
         assert!(g.inner.dots.is_empty());
-        // Venom: Sable's attacks poison
+        // Venom: Mortessa's attacks poison
         let (mut g, _) = lab(4);
         let at = g.units[0].pos + vec2(0., 120.);
         let c = creep(&mut g, 1, Kind::Melee, at);
@@ -11385,7 +11489,7 @@ mod tests {
 
     #[test]
     fn spells_fire_at_the_end_of_their_cast_point() {
-        let (mut g, e) = lab(2); // Aethra: Frost Lance, 0.3 s cast point
+        let (mut g, e) = lab(2); // Rylith: Crystal Nova, 0.3 s cast point
         g.inner.ex[e].ai_t = 1e6;
         let (mana, hp) = (g.units[0].mana, g.units[e].hp);
         let seen = g.inner.cue_seq;
@@ -11415,7 +11519,7 @@ mod tests {
 
     #[test]
     fn a_hero_casts_one_spell_at_a_time() {
-        let (mut g, e) = lab(1); // Mordren
+        let (mut g, e) = lab(1); // Svardan
         g.inner.autopilot = true;
         let tp = g.units[e].pos;
         assert!(g.cast_by(0, 0, tp));
@@ -11447,7 +11551,7 @@ mod tests {
 
     #[test]
     fn orders_and_stuns_cancel_a_cast_point_for_free() {
-        let (mut g, e) = lab(5); // Pyra: Fireball, 0.3 s
+        let (mut g, e) = lab(5); // Embra: Dragonfire, 0.3 s
         g.units[0].max_mana = g.units[0].mana;
         let mana = g.units[0].mana;
         assert!(g.cast(0, g.units[e].pos));
@@ -11472,7 +11576,7 @@ mod tests {
 
     #[test]
     fn bots_never_break_their_own_channel() {
-        let (mut g, e) = lab(0); // Veyra: Sky Barrage
+        let (mut g, e) = lab(0); // Windra: Focus Volley
         g.inner.autopilot = true;
         g.inner.ex[e].ai_t = 1e6;
         assert!(g.cast_by(0, 3, g.units[e].pos));
@@ -11674,7 +11778,7 @@ mod tests {
         steps(&mut g, 0.6);
         assert_eq!(g.counterplay(e, foe_team).unwrap().pin, 0.);
 
-        // Nightbound, as the bound side sees it
+        // Deathmark, as the bound side sees it
         let (mut g, e) = lab(4);
         let bound_team = g.units[e].team;
         g.units[e].max_hp = 8000.;
@@ -12172,10 +12276,10 @@ mod tests {
         assert!(g.units[0].pos.distance(p) < 200.);
     }
 
-    /// The critic's seed-7 reproduction: Aethra orders Frost Lance out of range (she
+    /// The critic's seed-7 reproduction: Rylith orders Crystal Nova out of range (she
     /// starts walking toward it), then steps away with the Wayglass Shard. The walk
     /// and the cast belong to the spot she left: six seconds with no input after the
-    /// step must see no movement back and no Frost Lance spent.
+    /// step must see no movement back and no Crystal Nova spent.
     #[test]
     fn wayglass_escape_drops_the_pending_cast_and_walk() {
         let mut g = Game::with_seed(2, 7);
@@ -12189,7 +12293,7 @@ mod tests {
         g.units[0].mana = g.units[0].max_mana;
         g.units[0].pos = vec2(2200., 2600.);
         g.hold();
-        assert!(g.cast(0, vec2(3150., 1650.)), "Frost Lance refused");
+        assert!(g.cast(0, vec2(3150., 1650.)), "Crystal Nova refused");
         assert!(matches!(g.inner.ex[0].order, Order::Cast { slot: 0, .. }));
         steps(&mut g, 0.2);
         assert!(g.use_item(1, vec2(1500., 3300.)), "the Shard refused");
@@ -12212,7 +12316,7 @@ mod tests {
                 g.units[0].pos.distance(landed)
             );
         }
-        assert_eq!(g.units[0].cd[0], 0., "Frost Lance went off with no input");
+        assert_eq!(g.units[0].cd[0], 0., "Crystal Nova went off with no input");
         assert!(g.units[0].mana >= mana, "mana spent with no input");
         // the next order is obeyed as usual
         g.order(landed + vec2(200., 0.), false);
@@ -12226,76 +12330,13 @@ mod tests {
     /// no chase, nothing cast. A bot's order ends too (it holds until it thinks).
     #[test]
     fn every_escape_drops_the_old_order_and_never_walks_back() {
+        // no hero carries a ground dash any more: the Wayglass Shard is the one
+        // point-targeted escape, and it must drop the old order
         let dashes: Vec<(usize, usize)> = (0..HEROES.len())
             .flat_map(|h| (0..4).map(move |s| (h, s)))
             .filter(|&(h, s)| crate::kit::ability(h, s).aim == crate::kit::Aim::Dash)
             .collect();
-        assert_eq!(dashes.len(), 8, "{dashes:?}");
-        for &(h, slot) in &dashes {
-            for pending in ["move", "cast"] {
-                let mut g = Game::with_seed(h, 7);
-                g.inner.next_wave = f32::INFINITY;
-                for i in 1..10 {
-                    g.inner.ex[i].ai_t = 1e6;
-                }
-                let start = vec2(2000., 2800.);
-                g.units[0].pos = start;
-                g.units[0].level = 15;
-                g.recompute(0);
-                g.inner.ex[0].ranks = [4, 4, 4, 3];
-                g.units[0].mana = 10_000.;
-                let other = (0..4)
-                    .find(|&s| s != slot && cast_range(h, s).is_some() && !is_unit_target(h, s));
-                let toward = vec2(3150., 1650.);
-                match (pending, other) {
-                    ("cast", Some(s)) => {
-                        let far = start
-                            + (toward - start).normalize() * (cast_range(h, s).unwrap() + 600.);
-                        assert!(g.cast(s, far), "{h} {s} refused");
-                        assert!(matches!(g.inner.ex[0].order, Order::Cast { .. }));
-                    }
-                    _ => g.order(toward, false),
-                }
-                steps(&mut g, 0.2);
-                let away = vec2(1500., 3300.);
-                let reach = crate::kit::ability(h, slot).reach[3];
-                let want = landing(g.units[0].pos, away, reach);
-                // an enemy hero within idle acquire range of the landing spot, off to
-                // the side (clear of the caster's path)
-                let foe = (5..10)
-                    .find(|&j| g.units[j].team != g.units[0].team)
-                    .unwrap();
-                let side = (away - g.units[0].pos).normalize().perp();
-                g.units[foe].pos = nav::grid().nearest_open(want + side * 400.);
-                assert!(g.units[foe].pos.distance(want) < IDLE_ACQUIRE);
-                g.inner.ex[foe].stun = 1e6;
-                let cds = g.units[0].cd;
-                assert!(g.cast(slot, away), "{} refused", SPELLS[h][slot].0);
-                steps(&mut g, CAST_POINT[h][slot] + 0.05);
-                let landed = g.units[0].pos;
-                assert!(
-                    landed.distance(want) < 0.01,
-                    "{}: landed {landed:?}, preview {want:?}",
-                    SPELLS[h][slot].0
-                );
-                for t in 0..180 {
-                    g.step(1. / 30.);
-                    assert!(
-                        g.units[0].pos.distance(landed) < 0.01,
-                        "{} after a {pending}: moved {:.1} by tick {t}",
-                        SPELLS[h][slot].0,
-                        g.units[0].pos.distance(landed)
-                    );
-                }
-                for s in (0..4).filter(|&s| s != slot) {
-                    assert_eq!(
-                        g.units[0].cd[s], cds[s],
-                        "{}: slot {s} went off with no input",
-                        SPELLS[h][slot].0
-                    );
-                }
-            }
-        }
+        assert!(dashes.is_empty(), "{dashes:?}");
         // a bot that steps away holds where it lands until its next think
         let mut g = quiet(0);
         let b = 3;
@@ -12585,7 +12626,7 @@ mod tests {
             let uses = g.inner.item_uses[slot];
             assert!(
                 !g.use_item(slot, g.units[5].pos),
-                "{} targeted Skyfall",
+                "{} targeted a hero in flight",
                 SHOP[k].0
             );
             assert!(g.item_ready(0, slot));
@@ -12692,26 +12733,26 @@ mod tests {
     #[test]
     fn haste_sources_keep_their_own_magnitudes_and_expirations() {
         for ultimate_first in [false, true] {
-            for seconds in [3., 5., 8.] {
+            for seconds in [3., 5.] {
                 let (mut g, sprint) = using(11, RUSHGALE_STRIDERS);
-                g.units[0].level = 6;
-                g.inner.ex[0].ranks[3] = 1;
+                // Press the Attack: +40% attack speed for 4 s at rank 1
+                g.inner.ex[0].ranks[1] = 1;
                 let p = g.units[0].pos;
                 let speed = g.speed(0);
                 let items = Game::item_stats(&g.units[0].items).attack_speed;
                 if ultimate_first {
-                    assert!(g.fire(0, 3, p, Some(0)));
+                    assert!(g.fire(0, 1, p, Some(0)));
                     assert!(g.use_item(sprint, p));
                 } else {
                     assert!(g.use_item(sprint, p));
-                    assert!(g.fire(0, 3, p, Some(0)));
+                    assert!(g.fire(0, 1, p, Some(0)));
                 }
                 assert_eq!(g.inner.ex[0].hastes.len(), 2);
                 assert!((g.inner.ex[0].haste_ms - SPRINT.1).abs() < 1e-5);
                 assert!((g.inner.ex[0].haste_as - 0.4).abs() < 1e-5);
                 advance(&mut g, seconds);
                 let e = &g.inner.ex[0];
-                if seconds < 8. {
+                if seconds < 4. {
                     assert!((e.haste_as - 0.4).abs() < 1e-5);
                     assert_eq!(e.haste_ms, 0.);
                     assert!((g.speed(0) - speed).abs() < 0.01);
@@ -15560,6 +15601,386 @@ mod tests {
         );
         assert!(cues(&g).contains(&Cue::PearlBreak { unit: 0 }));
         assert!(!g.use_pearl(), "none left");
+    }
+
+    // ------------------------------------------------------------ 2015 homage: disables
+
+    /// Unit `j` at `p`, awake (the lab freezes bots with a long stun) but thinking
+    /// nothing of its own.
+    fn wake(g: &mut Game, j: usize, p: Vec2) {
+        g.units[j].pos = p;
+        g.inner.ex[j].stun = 0.;
+        g.inner.ex[j].ai_t = 1e6;
+        g.update_sight();
+    }
+
+    #[test]
+    fn taunt_forces_attacks_on_the_taunter_and_blocks_casts_orders_and_items() {
+        let (mut g, e) = lab(2);
+        let p = g.units[0].pos;
+        wake(&mut g, e, p + vec2(250., 0.));
+        g.units[0].items[WAYGLASS] = 1;
+        g.taunt(0, e, 2.);
+        assert!(g.taunted(0));
+        assert!(!g.cast(0, g.units[e].pos), "cast while taunted");
+        assert!(
+            !g.use_item_by(0, 1, p + vec2(-500., 0.)),
+            "item while taunted"
+        );
+        g.order(p + vec2(-600., 0.), false);
+        g.order_ground(p + vec2(-600., 0.), false);
+        g.walk_home();
+        let tag = g.tag(e);
+        assert!(matches!(g.inner.ex[0].order, Order::Attack(a, b) if (a, b) == tag));
+        let hp = g.units[e].hp;
+        steps(&mut g, 1.5);
+        assert!(g.units[e].hp < hp, "the taunted hero never hit its taunter");
+        assert!(g.units[0].pos.x >= p.x - 1., "walked away while taunted");
+        // the taunt lapses: orders and casts work again
+        steps(&mut g, 0.7);
+        assert!(!g.taunted(0));
+        assert!(cast_now!(g, 0, g.units[e].pos));
+        // the taunter falls: the taunt ends at once
+        let (mut g, e) = lab(2);
+        let p = g.units[0].pos;
+        wake(&mut g, e, p + vec2(250., 0.));
+        g.taunt(0, e, 5.);
+        g.execute(1, e);
+        steps(&mut g, 0.1);
+        assert!(!g.taunted(0) && g.inner.ex[0].taunt_sec == 0.);
+        // structures, wards, couriers and Tharvok are immune
+        for k in [Kind::Tower, Kind::Core, Kind::Courier, Kind::Boss] {
+            if let Some(j) = (0..g.units.len()).find(|&j| g.units[j].kind == k && g.alive(j)) {
+                g.taunt(j, 0, 3.);
+                assert_eq!(g.inner.ex[j].taunt_sec, 0., "{k:?} was taunted");
+            }
+        }
+    }
+
+    #[test]
+    fn berserkers_call_taunts_every_enemy_in_reach_and_hardens_him() {
+        let (mut g, e) = lab(7);
+        let p = g.units[0].pos;
+        wake(&mut g, e, p + vec2(200., 0.));
+        wake(&mut g, 6, p + vec2(0., CALL_RADIUS + 200.));
+        assert!(cast_now!(g, 2, p));
+        assert!(g.taunted(e) && g.inner.ex[e].taunt_target == Some(g.tag(0)));
+        assert!(!g.taunted(6), "a foe out of reach was taunted");
+        assert!(g.inner.ex[0].armor_t > 1. && g.inner.ex[0].armor >= 12.);
+        let hp = g.units[0].hp;
+        steps(&mut g, 1.5);
+        assert!(g.units[0].hp < hp, "the taunted foe never swung at Mogrul");
+    }
+
+    #[test]
+    fn stun_hex_taunt_and_silence_each_cancel_a_cast_point_for_free() {
+        for how in ["stun", "hex", "taunt", "silence"] {
+            let (mut g, e) = lab(5); // Embra: Dragonfire, 0.3 s
+            g.units[0].max_mana = g.units[0].mana;
+            let mana = g.units[0].mana;
+            assert!(g.cast(0, g.units[e].pos));
+            match how {
+                "stun" => g.stun(0, 0.5),
+                "hex" => g.hex(0, 0.5, 0.5),
+                "taunt" => {
+                    let q = g.units[e].pos;
+                    wake(&mut g, e, q);
+                    g.taunt(0, e, 0.5)
+                }
+                _ => g.silence(0, 0.5),
+            }
+            steps(&mut g, 0.4);
+            assert!(g.cast_phase(0).is_none(), "{how}: still casting");
+            assert_eq!(g.units[0].mana, mana, "{how}: mana spent");
+            assert_eq!(g.units[0].cd[0], 0., "{how}: cooldown spent");
+            assert!(g.inner.missiles.is_empty(), "{how}: the fireball flew");
+        }
+    }
+
+    #[test]
+    fn hex_blocks_attacks_casts_and_items() {
+        let (mut g, e) = lab(0);
+        g.units[0].items[WAYGLASS] = 1;
+        g.hex(0, 1.5, 0.5);
+        assert!(g.inner.ex[0].hex > 0. && g.inner.ex[0].silence > 0.);
+        assert!(!cast_now!(g, 0, g.units[e].pos), "cast while hexed");
+        assert!(!g.use_item_by(0, 1, g.units[0].pos + vec2(-400., 0.)));
+        let hp = g.units[e].hp;
+        g.order(g.units[e].pos, false);
+        steps(&mut g, 1.2);
+        assert!(g.units[e].hp >= hp, "attacked while hexed");
+        // Tharvok and structures shrug it off
+        for k in [Kind::Tower, Kind::Boss] {
+            if let Some(j) = (0..g.units.len()).find(|&j| g.units[j].kind == k && g.alive(j)) {
+                g.hex(j, 3., 0.5);
+                assert_eq!(g.inner.ex[j].hex, 0., "{k:?} was hexed");
+            }
+        }
+    }
+
+    #[test]
+    fn shackleshot_binds_the_next_enemy_behind_its_victim() {
+        let (mut g, e) = lab(0);
+        let p = g.units[0].pos;
+        wake(&mut g, e, p + vec2(300., 0.));
+        wake(&mut g, 6, p + vec2(300. + SHACKLE_REACH - 60., 0.));
+        wake(&mut g, 7, p + vec2(300., SHACKLE_REACH - 60.));
+        assert!(cast_now!(g, 2, g.units[e].pos));
+        assert!(g.inner.ex[e].stun > 0.9, "the victim was not stunned");
+        assert!(g.inner.ex[6].stun > 0.9, "the enemy behind was not bound");
+        assert_eq!(g.inner.ex[7].stun, 0., "an enemy off the line was bound");
+    }
+
+    #[test]
+    fn storm_hammer_stuns_round_the_struck_enemy() {
+        let (mut g, e) = lab(1);
+        let p = g.units[0].pos;
+        wake(&mut g, e, p + vec2(400., 0.));
+        wake(&mut g, 6, p + vec2(400., STORM_RADIUS - 60.));
+        wake(&mut g, 7, p + vec2(400., STORM_RADIUS + 200.));
+        let hp = g.units[e].hp;
+        assert!(cast_now!(g, 2, g.units[e].pos));
+        steps(&mut g, 0.6);
+        assert!(g.units[e].hp < hp);
+        assert!(g.inner.ex[e].stun > 0. && g.inner.ex[6].stun > 0.);
+        assert_eq!(g.inner.ex[7].stun, 0., "stunned beyond the radius");
+    }
+
+    #[test]
+    fn frostbite_roots_and_hurts_while_it_holds() {
+        let (mut g, e) = lab(2);
+        let p = g.units[0].pos;
+        wake(&mut g, e, p + vec2(300., 0.));
+        let hp = g.units[e].hp;
+        assert!(cast_now!(g, 2, g.units[e].pos));
+        assert!(g.inner.ex[e].root > 1.);
+        assert_eq!(g.inner.ex[e].stun, 0.);
+        steps(&mut g, 1.);
+        assert!(g.units[e].hp < hp, "no frost damage");
+    }
+
+    #[test]
+    fn light_strike_array_stuns_only_after_its_delay() {
+        let (mut g, e) = lab(5);
+        let p = g.units[0].pos;
+        wake(&mut g, e, p + vec2(400., 0.));
+        assert!(cast_now!(g, 2, g.units[e].pos));
+        assert_eq!(g.inner.ex[e].stun, 0., "stunned before the pillar rose");
+        steps(&mut g, 0.6);
+        assert!(g.inner.ex[e].stun > 0.5, "the pillar never stunned");
+    }
+
+    #[test]
+    fn culling_blade_executes_below_the_threshold_but_not_through_a_grave() {
+        // below the threshold: dead outright
+        let (mut g, e) = lab(7);
+        g.units[e].hp = 200.;
+        g.inner.ex[e].shield = 500.;
+        g.inner.ex[e].shield_t = 5.;
+        assert!(cast_now!(g, 3, g.units[e].pos));
+        assert!(!g.alive(e), "not executed");
+        // above it: the blade's damage only
+        let (mut g, e) = lab(7);
+        g.units[e].hp = 1000.;
+        assert!(cast_now!(g, 3, g.units[e].pos));
+        assert!(g.alive(e) && g.units[e].hp < 1000.);
+        // a Hallowed Grave holds: hurt, never below 1
+        let (mut g, e) = lab(7);
+        g.units[e].hp = 200.;
+        g.inner.ex[e].grave = 3.;
+        assert!(cast_now!(g, 3, g.units[e].pos));
+        assert!(g.alive(e) && g.units[e].hp >= 1.);
+    }
+
+    #[test]
+    fn hallowed_grave_keeps_an_ally_at_one_health_until_it_ends() {
+        let (mut g, e) = lab(13);
+        let p = g.units[0].pos;
+        assert!(cast_now!(g, 2, p));
+        assert!(g.inner.ex[0].grave > 2.);
+        g.damage(e, 0, 1e5, true);
+        assert!(g.alive(0) && g.units[0].hp >= 1.);
+        steps(&mut g, 3.);
+        g.damage(e, 0, 1e5, true);
+        assert!(!g.alive(0), "the grave outlasted itself");
+    }
+
+    #[test]
+    fn earth_spike_stuns_everything_on_its_line() {
+        let (mut g, e) = lab(8);
+        let p = g.units[0].pos;
+        wake(&mut g, e, p + vec2(300., 0.));
+        wake(&mut g, 6, p + vec2(650., 0.));
+        wake(&mut g, 7, p + vec2(300., 300.));
+        assert!(cast_now!(g, 2, g.units[e].pos));
+        assert!(g.inner.ex[e].stun > 0.9 && g.inner.ex[6].stun > 0.9);
+        assert_eq!(g.inner.ex[7].stun, 0., "stunned off the line");
+    }
+
+    #[test]
+    fn shrapnel_peppers_a_far_area_and_slows() {
+        let (mut g, e) = lab(9);
+        let p = g.units[0].pos;
+        wake(&mut g, e, p + vec2(1200., 0.));
+        g.inner.ex[e].dusted = 10.;
+        let hp = g.units[e].hp;
+        assert!(cast_now!(g, 2, g.units[e].pos));
+        steps(&mut g, 1.5);
+        assert!(g.units[e].hp < hp, "no shrapnel damage at 1200");
+        assert!(g.inner.ex[e].slow > 0. && g.inner.ex[e].slow_pct >= 0.15);
+    }
+
+    #[test]
+    fn magic_missile_flies_then_stuns() {
+        let (mut g, e) = lab(10);
+        let p = g.units[0].pos;
+        wake(&mut g, e, p + vec2(450., 0.));
+        let hp = g.units[e].hp;
+        assert!(cast_now!(g, 0, g.units[e].pos));
+        steps(&mut g, 0.6);
+        assert!(g.units[e].hp < hp && g.inner.ex[e].stun > 0.5);
+    }
+
+    #[test]
+    fn nether_swap_trades_places_with_an_enemy_hero_only() {
+        let (mut g, e) = lab(10);
+        let p = g.units[0].pos;
+        let q = p + vec2(600., 0.);
+        wake(&mut g, e, q);
+        assert!(
+            !cast_now!(g, 3, p + vec2(0., 600.)),
+            "swapped with empty ground"
+        );
+        assert!(cast_now!(g, 3, q));
+        assert!(g.units[0].pos.distance(q) < 40., "she did not arrive");
+        assert!(g.units[e].pos.distance(p) < 40., "the foe did not go back");
+        assert!(g.inner.ex[e].stun > 0.5, "no daze");
+        // a creep is not a hero: no swap
+        let (mut g, e) = lab(10);
+        let p = g.units[0].pos;
+        g.units[e].pos = p + vec2(0., 2000.);
+        let c = creep(&mut g, 1, Kind::Melee, p + vec2(400., 0.));
+        g.update_sight();
+        assert!(!cast_now!(g, 3, g.units[c].pos));
+    }
+
+    #[test]
+    fn press_the_attack_sheds_snares_and_hastes() {
+        let (mut g, _) = lab(11);
+        let p = g.units[0].pos;
+        g.root(0, 2.);
+        g.slow(0, 2., 0.4);
+        g.units[0].hp = 0.5 * g.units[0].max_hp;
+        let hp = g.units[0].hp;
+        assert!(cast_now!(g, 1, p));
+        let e = &g.inner.ex[0];
+        assert_eq!((e.root, e.slow), (0., 0.));
+        assert!(e.haste > 0. && g.units[0].hp > hp);
+    }
+
+    #[test]
+    fn duel_locks_both_heroes_and_a_win_whets_the_glaive() {
+        let (mut g, e) = lab(11);
+        g.inner.ex[0].ranks = [1, 1, 1, 1];
+        let p = g.units[0].pos;
+        wake(&mut g, e, p + vec2(150., 0.));
+        assert!(cast_now!(g, 3, g.units[e].pos));
+        assert!(g.taunted(0) && g.taunted(e));
+        assert_eq!(g.inner.ex[0].taunt_target, Some(g.tag(e)));
+        assert_eq!(g.inner.ex[e].taunt_target, Some(g.tag(0)));
+        // he fells it inside the duel: notches and freedom at once
+        let edge = g.inner.ex[0].edge;
+        g.units[e].hp = 1.;
+        let mut won = false;
+        for _ in 0..90 {
+            g.step(1. / 30.);
+            if !g.alive(e) {
+                won = true;
+                break;
+            }
+        }
+        assert!(won, "the duel never ended in a kill");
+        assert!(g.inner.ex[0].edge >= edge + DUEL_NOTCHES, "no duel notches");
+        assert!(!g.taunted(0) && g.inner.ex[0].taunt_sec == 0.);
+    }
+
+    #[test]
+    fn mobility_is_two_enemy_targeted_engagers_and_never_ground() {
+        let mut heroes = Vec::new();
+        for h in 0..HEROES.len() {
+            for s in 0..4 {
+                if is_mobility(h, s) {
+                    assert!(
+                        is_unit_target(h, s),
+                        "{} {} moves onto ground",
+                        HEROES[h],
+                        SPELLS[h][s].0
+                    );
+                    if !heroes.contains(&h) {
+                        heroes.push(h);
+                    }
+                }
+                assert!(
+                    crate::kit::ABILITIES[h][s].aim != crate::kit::Aim::Dash,
+                    "{} {} is a dash",
+                    HEROES[h],
+                    SPELLS[h][s].0
+                );
+            }
+        }
+        assert!(heroes.len() <= MOBILITY_CAP, "movers: {heroes:?}");
+        assert_eq!(SPELLS[4][0].0, "Phantom Strike");
+        assert_eq!(SPELLS[10][3].0, "Nether Swap");
+        // Phantom Strike: refused on empty ground (no cost), lands beside an enemy unit
+        let (mut g, _) = lab(4);
+        let p = g.units[0].pos;
+        assert!(!g.cast(0, p + vec2(-500., 300.)));
+        assert_eq!(g.units[0].cd[0], 0.);
+        let c = creep(&mut g, 1, Kind::Melee, p + vec2(450., 0.));
+        g.update_sight();
+        assert!(cast_now!(g, 0, g.units[c].pos));
+        assert!(g.units[0].pos.distance(g.units[c].pos) < 120.);
+    }
+
+    #[test]
+    fn hero_slugs_key_every_asset_and_never_show() {
+        use crate::contract::{HERO_SLUGS, TITLES};
+        assert_eq!(HERO_SLUGS.len(), HEROES.len());
+        assert_eq!(TITLES.len(), HEROES.len());
+        for (h, slug) in HERO_SLUGS.iter().enumerate() {
+            assert!(slug.chars().all(|c| c.is_ascii_lowercase()), "{slug}");
+            assert_eq!(
+                HERO_SLUGS.iter().filter(|s| *s == slug).count(),
+                1,
+                "{slug} twice"
+            );
+            assert_ne!(
+                HEROES[h].to_lowercase(),
+                *slug,
+                "{} shows its asset key",
+                HEROES[h]
+            );
+            assert!(TITLES[h].starts_with("the "), "{}", TITLES[h]);
+            let root = env!("CARGO_MANIFEST_DIR");
+            for f in [
+                format!("assets/art/{slug}.jpg"),
+                format!("assets/icons/spells/{slug}.png"),
+                format!("assets/sfx/voice/{slug}/spawn1.ogg"),
+            ] {
+                assert!(
+                    std::path::Path::new(root).join(&f).exists(),
+                    "{} has no {f}",
+                    HEROES[h]
+                );
+            }
+        }
+        // none of the old names is a display name any more
+        for (h, name) in HEROES.iter().enumerate() {
+            assert!(
+                !HERO_SLUGS.iter().any(|s| name.to_lowercase() == *s),
+                "hero {h} still shows an old name"
+            );
+        }
     }
 }
 

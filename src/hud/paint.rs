@@ -32,7 +32,7 @@ const SWEEP_CELL: f32 = 64.;
 
 #[derive(Default)]
 struct Paint {
-    /// Per hero, in `HEROES` order: the sheet and its greyed copy.
+    /// Per hero, in `HEROES` order (keyed by `HERO_SLUGS`): the sheet and its greyed copy.
     sheets: Vec<Option<[Texture2D; 2]>>,
     /// Per item, in `SHOP` order: its painting, when one is embedded.
     items: Vec<Option<Texture2D>>,
@@ -95,10 +95,9 @@ fn grey(img: &Image) -> Image {
 pub fn preload() {
     PAINT.with(|p| {
         let mut p = p.borrow_mut();
-        p.sheets = HEROES
+        p.sheets = HERO_SLUGS
             .iter()
-            .map(|h| {
-                let name = h.to_lowercase();
+            .map(|&name| {
                 let img = decode(SHEETS.iter().find(|s| s.0 == name)?.1)?;
                 (img.width as f32 >= CELL * 2. && img.height as f32 >= CELL * 2.)
                     .then(|| [upload(&img), upload(&grey(&img))])
@@ -373,8 +372,7 @@ mod tests {
         let fps = fingerprints();
         let mut worst = 0f32;
         let mut cells = 0;
-        for h in HEROES {
-            let name = h.to_lowercase();
+        for name in HERO_SLUGS {
             if !fps.iter().any(|f| f.0 == name) {
                 assert!(
                     !SHEETS.iter().any(|s| s.0 == name),

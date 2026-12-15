@@ -137,6 +137,7 @@ func _run() -> void:
 	_escapes()
 	_danger_info()
 	_counterplay()
+	_homage()
 	await _art()
 	_jungle()
 	_tiers()
@@ -163,7 +164,7 @@ func _casts() -> void:
 	# Spells have a cast point (wind-up), so the visual arrives on the tick the spell
 	# goes off: collect take_spawned() through the wind-up and require the cast's
 	# effect to arrive tagged with hero and slot, and each effect to arrive only once.
-	for trial in [[0, 0], [1, 0], [2, 0], [4, 1], [7, 2], [8, 2], [9, 1]]:
+	for trial in [[0, 0], [1, 0], [2, 0], [5, 2], [7, 2], [8, 2], [9, 1], [10, 1]]:
 		var h: int = trial[0]
 		var slot: int = trial[1]
 		var g := SimBridge.new()
@@ -582,7 +583,7 @@ func _orders() -> void:
 # ------------------------------------------------------------------ 4: aim magnetism
 
 func _aim_and_hidden_target() -> void:
-	# Morwen (Q: unit target, 700 reach) on autopilot, as in the critic's probe
+	# Malvessa (Q: unit target, 700 reach) on autopilot, as in the critic's probe
 	var g := SimBridge.new()
 	g.new_match(8, false, 7)
 	g.set_autopilot(true)
@@ -660,7 +661,7 @@ func _aim_and_hidden_target() -> void:
 				tie_bad += int(g.preview_target(0, hp.x, hp.y) != h)
 	# staged near ties too, so the check doesn't rest on how this seed's lanes happen to
 	# play out (a seed can go ten minutes without one): at 0:50, a Dusk hero 420 from
-	# Morwen on the mid lane with one of its creeps 40 to 110 off it, on four sides
+	# Malvessa on the mid lane with one of its creeps 40 to 110 off it, on four sides
 	var staged := 0
 	var staged_bad := 0
 	var g2 := SimBridge.new()
@@ -1509,7 +1510,7 @@ func _camera() -> void:
 	bars._hero_chan.append(0)
 	bars._layout_heroes(1.0, Vector2(1920, 1080))
 	_check("camera", bars._hero_box[0].end.y < bars._boss_box.position.y,
-		"Brannoc's plate clears Tharvok's name and bar")
+		"Kardun's plate clears Tharvok's name and bar")
 	bars.free()
 	battle.free()
 	var edge_hud := Hud.new()
@@ -1793,7 +1794,7 @@ func _aim_truth() -> void:
 						for k in range(0, cues.size(), Defs.C_STRIDE):
 							if int(cues[k]) == Defs.Cue.SPELL_IMPACT and int(cues[k + 4]) == 0 and int(cues[k + 5]) == slot:
 								spots.append(Vector2(cues[k + 2], cues[k + 3]))
-						var missile := slot == 0 and (h == 3 or h == 8)  # Boulder Toss, Soul Drain
+						var missile := slot == 0 and (h == 3 or h == 8)  # Avalanche, Soul Drain
 						if not missile:
 							for k in range(0, batch.size(), Defs.E_STRIDE):
 								if int(batch[k + 11]) == 0 and int(batch[k + 10]) == slot:
@@ -1873,10 +1874,13 @@ func _aim_truth() -> void:
 					cases["cancel"][1] += 1
 				elif fails_by["cancel"].size() < 4:
 					fails_by["cancel"].append("%s %s: started %s, effects %d, spent %s" % [name, "far" if far else "near", started, leaked, spent])
-	for kind: String in ["point", "dash", "unit"]:
+	for kind: String in ["point", "unit"]:
 		_check("preview", cases[kind][0] > 0 and cases[kind][0] == cases[kind][1],
 			"%s abilities, in and out of range: preview matched the cast in %d of %d %s" % [
 				kind, cases[kind][1], cases[kind][0], fails_by[kind]])
+	# mobility is cut to two enemy-targeted engages: no ground dash is left to preview
+	_check("preview", cases["dash"][0] == 0,
+		"dash abilities left in the roster: %d (Phantom Strike and Nether Swap target enemies)" % cases["dash"][0])
 	_check("preview", cases["cancel"][0] > 0 and cases["cancel"][0] == cases["cancel"][1],
 		"cancelled casts (a new order while walking, stop in the cast point): %d of %d spent nothing and landed nowhere %s" % [
 			cases["cancel"][1], cases["cancel"][0], fails_by["cancel"]])
@@ -1885,7 +1889,7 @@ func _aim_truth() -> void:
 	layer.free()
 	world.free()
 
-## The same rule through the client's input path: Aethra's Frost Lance armed, a
+## The same rule through the client's input path: Rylith's Crystal Nova armed, a
 ## right-click cancels it (nothing cast); armed again and released on a ground point 1150
 ## units away, it lands where Battle.aim_at's preview said.
 func _aim_battle(world: World, fx: Fx, layer: UnitLayer) -> void:
@@ -1938,7 +1942,7 @@ func _aim_battle(world: World, fx: Fx, layer: UnitLayer) -> void:
 		b.bridge.tick()
 	var cd: PackedFloat32Array = b.bridge.hero_state(0)["cd"]
 	_check("preview", b.aim_slot == -1 and cd[0] == 0.0 and b.bridge.take_spawned().is_empty(),
-		"Battle: Frost Lance armed, right-click cancels: aim %d, cooldown %.1f" % [b.aim_slot, cd[0]])
+		"Battle: Crystal Nova armed, right-click cancels: aim %d, cooldown %.1f" % [b.aim_slot, cd[0]])
 	# P1 #15: quick-cast release over blocking UI (shop, inventory, minimap) cancels instead of casting behind it;
 	# right-click on minimap with armed aim cancels without moving; Alt+click on minimap while armed does not ping.
 	var vp15 := Vector2(1920, 1080)
@@ -1994,14 +1998,14 @@ func _aim_battle(world: World, fx: Fx, layer: UnitLayer) -> void:
 			break
 	var dest: Vector2 = plan["dest"]
 	_check("preview", bool(plan["walk"]) and dest.distance_to(target) < 6.0 and landed.distance_to(dest) < 1.0,
-		"Battle: Frost Lance released on a spot %.0f away (range 800): preview %.0f away, walks %s, landed %.1f from it" % [
+		"Battle: Crystal Nova released on a spot %.0f away (range 800): preview %.0f away, walks %s, landed %.1f from it" % [
 			me.distance_to(target), me.distance_to(dest), plan["walk"], landed.distance_to(dest)])
 	b.free()
 	view.free()
 
 # ------------------------------------------------------------------ round 3: deny picks
 
-## Round 3, P0 2, the critic's sample: Morwen (seed 7) on autopilot for 10 minutes, read
+## Round 3, P0 2, the critic's sample: Malvessa (seed 7) on autopilot for 10 minutes, read
 ## twice a second with the camera following her. Every creep, deniable ally and enemy
 ## hero in her attack reach gets the client's real view (UnitLayer.update: pooled, dressed
 ## models and their heights), and a click on its projected chest, and on the centre of the
@@ -2589,7 +2593,7 @@ func _icons() -> void:
 	var missing := PackedStringArray()
 	var glyphs_only := PackedStringArray()
 	for h in Defs.HEROES.size():
-		if prints and not prints.has(Defs.HEROES[h].to_lower()):
+		if prints and not prints.has(Defs.slug(h)):
 			var glyphs: Array = Defs.SPELL_GLYPHS[h] if h < Defs.SPELL_GLYPHS.size() else []
 			var drawn := glyphs.size() == 4
 			for g in glyphs:
@@ -2619,7 +2623,7 @@ func _icons() -> void:
 	var worst := 0.0
 	var pairs := 0
 	for h in Defs.HEROES.size():
-		var name := Defs.HEROES[h].to_lower()
+		var name := Defs.slug(h)
 		if prints and not prints.has(name):
 			continue
 		var img := Image.load_from_file(Icons.DIR + "spells/%s.png" % name)
@@ -2850,9 +2854,9 @@ func _numbers() -> void:
 	_check("numbers", bad.is_empty() and rows_checked > 300 and casts_checked == casts_wanted and casts_wanted >= 40,
 		"%d tooltip numbers at every rank (with %d AP and %d%% cooldown reduction) and %d cast cooldowns match the sim%s" % [
 			rows_checked, roundi(ap_seen), roundi(cdr_seen * 100.0), casts_checked, "" if bad.is_empty() else ": " + "; ".join(bad.slice(0, 6))])
-	# the console's DMG: Grimjaw's Red Tempest adds its bonus damage
+	# the console's DMG: Svardan's God's Strength adds its bonus damage
 	var gj := SimBridge.new()
-	gj.new_match(7, false, 7)
+	gj.new_match(1, false, 7)
 	gj.test_quiet()
 	gj.test_ready(3, 1)
 	var before: Dictionary = gj.hero_state(0)
@@ -2862,10 +2866,10 @@ func _numbers() -> void:
 	var after: Dictionary = gj.hero_state(0)
 	var c0: Array = Hud.stat_cells(before)[0]
 	var c1: Array = Hud.stat_cells(after)[0]
-	var bonus := float(SimBridge.ability(7, 3)["stats"][0][2][0])
+	var bonus := float(SimBridge.ability(1, 3)["stats"][0][2][0])
 	_check("numbers", c0[1] == "%d" % roundi(float(before["damage_base"])) and c1[1] == "%d" % roundi(float(after["damage_base"]) + bonus)
 			and c1[2] == Hud.BUFFED,
-		"console DMG: %s before Red Tempest, %s during it (base %d + %d bonus, shown green %s)" % [
+		"console DMG: %s before God's Strength, %s during it (base %d + %d bonus, shown green %s)" % [
 			c0[1], c1[1], roundi(float(after["damage_base"])), roundi(bonus), c1[2] == Hud.BUFFED])
 
 # ------------------------------------------------------------------ round 3: announcer
@@ -3720,11 +3724,11 @@ func _tiers() -> void:
 
 # ------------------------------------------------------------------ round 4: escapes
 
-## Round 4, P0-1 and P0-2. The critic's seed-7 retreat: Aethra orders Frost Lance out
+## Round 4, P0-1 and P0-2. The critic's seed-7 retreat: Rylith orders Crystal Nova out
 ## of range, then steps away with the Wayglass Shard; six seconds without input must see
-## no walk back and no Frost Lance spent. Then the critic's Blink sweep (29 midlane
-## origins x 72 aims, 900 out) at every rank, and the Shard (item_landing): no preview
-## past the reach, and a real cast or step lands on the preview.
+## no walk back and no Crystal Nova spent. Then the critic's sweep (29 midlane origins x
+## 72 aims, 900 out) for the Shard (item_landing; no hero spell blinks to the ground any
+## more): no preview past the reach, and a real step lands on the preview.
 static func _hero_at(g: SimBridge) -> Vector2:
 	var a := g.units()
 	return Vector2(a[Defs.U_X], a[Defs.U_Y])
@@ -3752,10 +3756,11 @@ func _escapes() -> void:
 		drift = maxf(drift, _hero_at(g).distance_to(landed))
 	var qcd := float((g.hero_state(0)["cd"] as Array)[0])
 	_check("escape", queued and stepped and drift < 0.01 and qcd == 0.0,
-		"seed 7: Frost Lance queued %s, Shard step %s to (%.0f, %.0f); 6 s without input: moved %.2f, Q cooldown %.2f" % [
+		"seed 7: Crystal Nova queued %s, Shard step %s to (%.0f, %.0f); 6 s without input: moved %.2f, Q cooldown %.2f" % [
 			queued, stepped, landed.x, landed.y, drift, qcd])
-	# the Blink sweep, ranks 1-4, and the Shard: preview never past the reach
-	var reaches := SimBridge.ability(2, 2)["reach"] as PackedFloat32Array
+	# the Shard sweep (no hero spell blinks to the ground any more): preview never past
+	# the reach, and a real step lands on the preview
+	var reach := 550.0
 	var worst := 0.0
 	var over := 0
 	var n := 0
@@ -3763,63 +3768,56 @@ func _escapes() -> void:
 	var tried := 0
 	var unsettled := 0
 	var lines := []
-	for rank in [1, 2, 3, 4, 5]:
-		var shard: bool = rank == 5
-		var reach := 550.0 if shard else reaches[rank - 1]
-		g = _escape_match()
-		if not shard:
-			g.test_ready(2, rank)
-		for x in range(1000, 3850, 100):
-			var origin := Vector2(x, 4800 - x)
-			g.test_place(0, origin.x, origin.y)
-			if origin.distance_to(g.item_landing(origin.x, origin.y)) > 0.1:
-				continue
-			for i in 72:
-				var aim := origin + Vector2.RIGHT.rotated(TAU * i / 72.0) * 900.0
-				var dest: Vector2 = g.item_landing(aim.x, aim.y) if shard else g.aim_plan(2, aim.x, aim.y)["dest"]
-				var d := origin.distance_to(dest)
-				n += 1
-				worst = maxf(worst, d - reach)
-				if d > reach + 0.01:
-					over += 1
-				# every sixth aim: really cast (or step) and compare. Let the hero settle
-				# first (an origin on a tower's footprint is shoved off it), then preview
-				# from where it stands and cast at once.
-				if i % 6 == 0:
-					var ok := false
-					g.test_place(0, origin.x, origin.y)
-					var rest := _hero_at(g)
-					for t in 60:
-						g.fast_forward(1)
-						var now := _hero_at(g)
-						if now == rest:
-							break
-						rest = now
+	g = _escape_match()
+	for x in range(1000, 3850, 100):
+		var origin := Vector2(x, 4800 - x)
+		g.test_place(0, origin.x, origin.y)
+		if origin.distance_to(g.item_landing(origin.x, origin.y)) > 0.1:
+			continue
+		for i in 72:
+			var aim := origin + Vector2.RIGHT.rotated(TAU * i / 72.0) * 900.0
+			var dest: Vector2 = g.item_landing(aim.x, aim.y)
+			var d := origin.distance_to(dest)
+			n += 1
+			worst = maxf(worst, d - reach)
+			if d > reach + 0.01:
+				over += 1
+			# every sixth aim: really step and compare. Let the hero settle first (an
+			# origin on a tower's footprint is shoved off it), then preview from where
+			# it stands and step at once.
+			if i % 6 == 0:
+				g.test_place(0, origin.x, origin.y)
+				var rest := _hero_at(g)
+				for t in 60:
 					g.fast_forward(1)
-					if _hero_at(g) != rest:
-						unsettled += 1
-						continue
-					tried += 1
-					g.test_cooldowns_clear()
-					if shard:
-						dest = g.item_landing(aim.x, aim.y)
-						ok = g.use_item(1, aim.x, aim.y)
-					else:
-						g.test_ready(2, rank)
-						dest = g.aim_plan(2, aim.x, aim.y)["dest"]
-						ok = g.cast(2, aim.x, aim.y)
-						for t in 5:
-							g.tick()
-					var at := _hero_at(g)
-					if not ok or at.distance_to(dest) > 0.5:
-						mismatched += 1
-						if lines.size() < 3:
-							lines.append("%s r%d (%.0f, %.0f)->(%.0f, %.0f): preview (%.0f, %.0f) landed (%.0f, %.0f)" % [
-								"Shard" if shard else "Blink", mini(rank, 4), origin.x, origin.y, aim.x, aim.y, dest.x, dest.y, at.x, at.y])
-					g.test_place(0, origin.x, origin.y)
-	_check("escape", n > 8000 and over == 0 and mismatched == 0 and tried > 1500,
-		"Blink ranks 1-4 and the Shard, %d midlane aims 900 out: %d previews past reach (worst %+.3f), %d of %d casts from rest off their preview (%d skipped: hero still shoved) %s" % [
+					var now := _hero_at(g)
+					if now == rest:
+						break
+					rest = now
+				g.fast_forward(1)
+				if _hero_at(g) != rest:
+					unsettled += 1
+					continue
+				tried += 1
+				g.test_cooldowns_clear()
+				dest = g.item_landing(aim.x, aim.y)
+				var ok := g.use_item(1, aim.x, aim.y)
+				var at := _hero_at(g)
+				if not ok or at.distance_to(dest) > 0.5:
+					mismatched += 1
+					if lines.size() < 3:
+						lines.append("Shard (%.0f, %.0f)->(%.0f, %.0f): preview (%.0f, %.0f) landed (%.0f, %.0f)" % [
+							origin.x, origin.y, aim.x, aim.y, dest.x, dest.y, at.x, at.y])
+				g.test_place(0, origin.x, origin.y)
+	_check("escape", n > 1600 and over == 0 and mismatched == 0 and tried > 300,
+		"the Shard, %d midlane aims 900 out: %d previews past reach (worst %+.3f), %d of %d steps from rest off their preview (%d skipped: hero still shoved) %s" % [
 			n, over, worst, mismatched, tried, unsettled, lines])
+	# Rylith's E is Frostbite now: it targets a foe, it never moves her
+	g = _escape_match()
+	g.test_place(0, 2200.0, 2600.0)
+	var frost: Dictionary = g.aim_plan(2, 2600.0, 2300.0)
+	_check("escape", String(frost["aim"]) == "unit" and SimBridge.spells(2)[2][0] == "Frostbite",
+		"Rylith's E is %s, aimed at a %s (no ground blink left in her kit)" % [SimBridge.spells(2)[2][0], frost["aim"]])
 
 # ------------------------------------------------------------------ round 4: danger and damage info
 
@@ -3910,10 +3908,10 @@ func _danger_info() -> void:
 	for run in drawn.runs:
 		texts.append(String(run.text).strip_edges())
 	var tip_bad := PackedStringArray()
-	_tooltip_bounds(drawn, vp1, "Frost Lance with Favor", tip_bad)
+	_tooltip_bounds(drawn, vp1, "Crystal Nova with Favor", tip_bad)
 	var drawn_ok: bool = int(tip["lead"]) == int(before["lead"]) and texts.has("Damage") and texts.has("with Favor") \
 		and tip_bad.is_empty()
-	_check("danger", fav_ok and drawn_ok, "Frost Lance with %.0f s of Favor: %s (one more row than without: %d -> %d); drawn: %d aim rows in the header, Damage and with Favor in the body%s" % [
+	_check("danger", fav_ok and drawn_ok, "Crystal Nova with %.0f s of Favor: %s (one more row than without: %d -> %d); drawn: %d aim rows in the header, Damage and with Favor in the body%s" % [
 		float(n["favor"]), ", ".join(shown), (before["rows"] as Array).size(), rows.size(), int(tip["lead"]),
 		"" if tip_bad.is_empty() else ": " + "; ".join(tip_bad)])
 	# the shrine meter: claiming, contested, a hidden enemy, the reward
@@ -3931,8 +3929,7 @@ func _danger_info() -> void:
 	g.fast_forward(2)
 	var contested := Overlay.shrine_text(g.shrine())
 	var c_flag := bool(g.shrine()["contested"])
-	# the same enemy, invisible (Sable's Smoke Veil, hero 4 of Dusk if dealt, else any
-	# enemy hidden by moving it out of sight): it must not show as a contest
+	# the same enemy, out of sight (moved far off): it must not show as a contest
 	g.test_place(foe, at.x + 1400.0, at.y + 1400.0)
 	g.fast_forward(2)
 	var away := g.shrine()
@@ -3941,12 +3938,12 @@ func _danger_info() -> void:
 		"Gloamwell meter: '%s' / '%s'; an enemy steps in: '%s' (contested %s); it leaves: contested %s" % [
 			claiming[0], claiming[1], contested[0], c_flag, away["contested"]])
 
-## Round 4, P1-6. Stoneweight's count and Nightbound's leash, as Dawn may know them.
+## Round 4, P1-6. Landslide's count and Deathmark's leash, as Dawn may know them.
 ##   pin     the foe's pin strip fills without falling back towards the pin and leaves
 ##           the moment it pins
 ##   shield  a shield has a strip of its own, shown at full health
-##   leash   our Sable's bind shows its ring round her and the step pips on the foe
-##   hidden  an enemy Sable binding the player: seen, her ring and tether show; hidden,
+##   leash   our Mortessa's bind shows its ring round her and the step pips on the foe
+##   hidden  an enemy Mortessa binding the player: seen, her ring and tether show; hidden,
 ##           no binder, no ring, and standing in the Gloamwell she is no contest
 ##   glow    at most three status looks show on one hero, the most urgent first
 func _counterplay() -> void:
@@ -3959,7 +3956,7 @@ func _counterplay() -> void:
 	root.add_child(fx)
 	fx.setup(world, layer)
 	var foe := 5
-	# Stoneweight (Grothak's R) under a rooted enemy hero
+	# Landslide (Tor's R) under a rooted enemy hero
 	var b := _still_battle(3, 7)
 	var g := b.bridge
 	var ov := Overlay.new()
@@ -3992,7 +3989,7 @@ func _counterplay() -> void:
 	var after := ov.pin_frac(foe)
 	var gone := not ov.hero_strips(foe).has("pin")
 	_check("counterplay", cast and pinned and strip and not fell and peak > 0.8 and rose > 20 and after == 0.0 and gone,
-		"Stoneweight: cast %s, pinned %s; strip shown %s, rose %d times to %.2f of %.1f s, fell back %s; after the pin %.2f, strip gone %s" % [
+		"Landslide: cast %s, pinned %s; strip shown %s, rose %d times to %.2f of %.1f s, fell back %s; after the pin %.2f, strip gone %s" % [
 			cast, pinned, strip, rose, peak, SimBridge.pin_time(), fell, after, gone])
 	# a shield gets its own strip, at full health too
 	g.test_hp(0, b.cur[Defs.U_MHP])
@@ -4001,7 +3998,7 @@ func _counterplay() -> void:
 	var full := b.cur[Defs.U_HP] >= b.cur[Defs.U_MHP] - 0.5
 	var sh := ov.hero_strips(0)
 	_check("counterplay", full and sh.has("shield"), "a 120 shield at full health (%s): strips %s" % [full, sh])
-	# our Sable binds a foe: ring round her, pips on the foe
+	# our Mortessa binds a foe: ring round her, pips on the foe
 	b = _still_battle(4, 7)
 	g = b.bridge
 	ov.battle = b
@@ -4020,8 +4017,8 @@ func _counterplay() -> void:
 	var o := foe * SimBridge.COUNTER_STRIDE
 	var ours := [b.counter[o + 1], int(b.counter[o + 2]), int(b.counter[o + 3]), ov.bind_steps(foe), fx.binds_shown()]
 	_check("counterplay", bound and ours[0] > 0.0 and ours[1] == 3 and ours[2] == 0 and ours[3] == 3 and ours[4] == 1,
-		"our Sable binds unit %d: %.1f s left, %d steps, binder %d, pips %d, leash rings %d" % ([foe] + ours))
-	# an enemy Sable binds the player
+		"our Mortessa binds unit %d: %.1f s left, %d steps, binder %d, pips %d, leash rings %d" % ([foe] + ours))
+	# an enemy Mortessa binds the player
 	var seed := -1
 	var sable := -1
 	for sd in range(1, 80):
@@ -4034,7 +4031,7 @@ func _counterplay() -> void:
 		if sable >= 0:
 			break
 	if sable < 0:
-		_check("counterplay", false, "no seed in 1-79 deals Dusk a Sable")
+		_check("counterplay", false, "no seed in 1-79 deals Dusk a Mortessa")
 		ov.free()
 		return
 	b = _still_battle(0, seed)
@@ -4062,7 +4059,7 @@ func _counterplay() -> void:
 	var hid := [b.counter[1], int(b.counter[3]), b.counter[4], fx.binds_shown(), srow[5]]
 	_check("counterplay", by_foe and seen[0] > 0.0 and seen[2] == sable and seen[3] > 0.0 and seen[4] == 1
 			and hid_flag and hid[0] > 0.0 and hid[1] == -1 and hid[2] == 0.0 and hid[3] == 0 and hid[4] == 0.0,
-		"Dusk's Sable (unit %d, seed %d) binds the player: seen %.1f s, %d steps, binder %d at %.0f, rings %d; hidden (%s): %.1f s, binder %d at %.0f, rings %d, her row valid %.0f" % ([sable, seed] + seen + [hid_flag] + hid))
+		"Dusk's Mortessa (unit %d, seed %d) binds the player: seen %.1f s, %d steps, binder %d at %.0f, rings %d; hidden (%s): %.1f s, binder %d at %.0f, rings %d, her row valid %.0f" % ([sable, seed] + seen + [hid_flag] + hid))
 	# hidden in the Gloamwell: no contest
 	g.fast_forward(30 * 121)
 	var shr := g.shrine()
@@ -4074,7 +4071,7 @@ func _counterplay() -> void:
 	g.test_status(sable, "invis", 3.0)
 	var hid_contest := bool(g.shrine()["contested"])
 	_check("counterplay", vis_contest and not hid_contest,
-		"the Sable 120 from the Gloamwell's heart: seen, contested %s; hidden, contested %s" % [vis_contest, hid_contest])
+		"the Mortessa 120 from the Gloamwell's heart: seen, contested %s; hidden, contested %s" % [vis_contest, hid_contest])
 	# glow: a hero stunned, rooted, silenced, shielded and slowed shows three looks
 	g.test_status(0, "stun", 2.0)
 	g.test_status(0, "root", 2.0)
@@ -4093,6 +4090,146 @@ func _counterplay() -> void:
 		"stunned, rooted, silenced and shielded: %d looks (cap %d), stun and root shown, shield bubble left to its strip: %s" % [
 			looks, UnitView.STATUS_MAX, top])
 	ov.free()
+# ------------------------------------------------------------------ 2015 homage: names, slugs, disables
+
+const OLD_HERO_NAMES := "Veyra|Mordren|Aethra|Grothak|Sable|Pyra|Thorne|Grimjaw|Morwen|Brannoc|Kessa|Haldor|Yselle|Wenna"
+const OLD_SPELL_NAMES := ["Vault", "Charge", "Ironquake", "Blink", "Smoke Veil", "Flame Dash", "Leap",
+	"Barrow Frost", "Rocket Boots", "Talon Dive", "Skyfall", "Sidestep", "Unbound Edge", "Beckon"]
+
+## The 2015-homage roster.
+##   names   display names and titles match the sim, and so do the asset keys
+##           (HERO_SLUGS), which players never read; no old hero or spell name is left
+##   assets  each hero's splash, spell sheet and voice folder resolve through its slug
+##   badges  taunt, stun, root and hex each show their frame pill, their look on the
+##           model and their word in the inspect panel
+##   casts   a sample of the reworked disables lands on a foe; Phantom Strike refuses
+##           empty ground and steps in beside an enemy
+func _homage() -> void:
+	var names := SimBridge.hero_names()
+	var slugs := SimBridge.hero_slugs()
+	var titles := SimBridge.hero_titles()
+	var old := RegEx.create_from_string("\\b(" + OLD_HERO_NAMES + ")\\b")
+	var bad := PackedStringArray()
+	for h in Defs.HEROES.size():
+		if Defs.HEROES[h] != names[h] or Defs.TITLES[h] != titles[h] or Defs.HERO_SLUGS[h] != slugs[h] or Defs.slug(h) != slugs[h]:
+			bad.append("%d: %s/%s, %s/%s, %s/%s" % [h, Defs.HEROES[h], names[h], Defs.TITLES[h], titles[h], Defs.HERO_SLUGS[h], slugs[h]])
+		var shown := "%s, %s" % [Defs.HEROES[h], Defs.TITLES[h]]
+		for sp in SimBridge.spells(h):
+			shown += " | %s: %s" % [sp[0], sp[1]]
+			if OLD_SPELL_NAMES.has(String(sp[0])):
+				bad.append("%s still has %s" % [Defs.HEROES[h], sp[0]])
+		var m := old.search(shown)
+		if m:
+			bad.append("%s shows '%s'" % [Defs.HEROES[h], m.get_string()])
+		if RegEx.create_from_string("(?i)\\b" + Defs.HERO_SLUGS[h] + "\\b").search(shown):
+			bad.append("%s shows its asset key" % Defs.HEROES[h])
+	_check("homage", bad.is_empty() and names.size() == 14 and Defs.HEROES.size() == 14 and Defs.TITLES.size() == 14,
+		"%d heroes: names, titles and asset keys match the sim, none shows an old name or its key (%s, %s ... %s, %s) %s" % [
+			names.size(), Defs.HEROES[0], Defs.TITLES[0], Defs.HEROES[13], Defs.TITLES[13], bad])
+	# assets by slug, never by display name
+	var miss := PackedStringArray()
+	for h in Defs.HEROES.size():
+		var slug := Defs.slug(h)
+		var voice := Sfx.DIR + Sfx.voice_clip(h, "spawn1")
+		if Art.splash(h) != slug or not ResourceLoader.exists(Art.path(Art.splash(h))):
+			miss.append("%s splash" % Defs.HEROES[h])
+		if Icons.spell_sheet(h) == null:
+			miss.append("%s spell sheet" % Defs.HEROES[h])
+		if Sfx.VOICES[h] != slug or not (ResourceLoader.exists(voice + ".ogg") or ResourceLoader.exists(voice + ".wav")):
+			miss.append("%s voice" % Defs.HEROES[h])
+		if ResourceLoader.exists(Art.path(Defs.HEROES[h].to_lower())):
+			miss.append("%s has a splash under its display name" % Defs.HEROES[h])
+	_check("homage", miss.is_empty(), "splash, spell sheet and voice of all %d heroes found by asset key (%s -> %s.jpg, %s) %s" % [
+		Defs.HEROES.size(), Defs.HEROES[10], Art.splash(10), Sfx.voice_clip(10, "spawn1"), miss])
+	# the disable badges on an enemy hero
+	var world := _light_world()
+	root.add_child(world)
+	var layer := UnitLayer.new()
+	layer.world = world
+	root.add_child(layer)
+	var b := _still_battle(0, 7)
+	var g := b.bridge
+	var foe := 5
+	var at := Vector2(2200, 2600)
+	g.test_place(0, at.x, at.y)
+	g.test_place(foe, at.x + 250.0, at.y)
+	var rows := PackedStringArray()
+	var all_good := true
+	for want in [["taunt", 5, "Taunted"], ["stun", 0, "Stunned"], ["root", 2, "Rooted"], ["hex", 6, "Hexed"]]:
+		for k in ["taunt", "stun", "root", "hex", "silence"]:
+			g.test_status(foe, k, 0.0)
+		g.test_status(foe, want[0], 3.0)
+		b.cur = g.units()
+		layer.update(b.cur, b.cur, 1.0, 0.0)
+		var o := foe * Defs.U_STRIDE
+		var tag := Overlay._tag_of(int(b.cur[o + Defs.U_FLAGS]), int(b.cur[o + Defs.U_CC]))
+		var v := layer.view(foe)
+		if v:
+			v._status_visuals(0.0)
+		var look := v != null and v.status.has(want[0]) and (v.status[want[0]] as Node3D).visible
+		var u: Dictionary = g.unit_info(foe)
+		var word: String = b.hud._unit_state(u, Defs.K_HERO, float(u["hp"]))[0]
+		var good: bool = tag == want[1] and look and word.begins_with(want[2])
+		all_good = all_good and good
+		rows.append("%s: pill %s, look %s, panel '%s'" % [want[0], Overlay.TAGS[tag] if tag >= 0 else "none", look, word])
+	_check("homage", all_good and Defs.U_STRIDE == SimBridge.UNIT_STRIDE,
+		"badges on an enemy hero (stride %d): %s" % [SimBridge.UNIT_STRIDE, "; ".join(rows)])
+	layer.free()
+	world.free()
+	b.free()
+	# sample casts of the reworked disables, each on an enemy hero standing still
+	var casts := PackedStringArray()
+	var landed := 0
+	var trials := [[0, 2, "stun"], [1, 2, "stun"], [2, 2, "root"], [5, 2, "stun"], [7, 2, "taunt"],
+		[8, 1, "hex"], [8, 2, "stun"], [10, 0, "stun"], [11, 3, "taunt"]]
+	for tr in trials:
+		var h: int = tr[0]
+		var slot: int = tr[1]
+		var gb := SimBridge.new()
+		gb.new_match(h, false, 7)
+		gb.test_quiet()
+		var dist := 150.0 if h == 7 or h == 11 else 350.0
+		gb.test_place(0, at.x, at.y)
+		gb.test_place(foe, at.x + dist, at.y)
+		var cast := gb.test_cast(0, slot, at.x + dist, at.y)
+		var seen := -1
+		for t in 90:
+			gb.tick()
+			var cur := gb.units()
+			var o := foe * Defs.U_STRIDE
+			var fl := int(cur[o + Defs.U_FLAGS])
+			var cc := int(cur[o + Defs.U_CC])
+			var on := false
+			match String(tr[2]):
+				"stun": on = fl & Defs.F_STUN != 0
+				"root": on = fl & Defs.F_ROOT != 0
+				"taunt": on = cc & Defs.CC_TAUNT != 0
+				"hex": on = cc & Defs.CC_HEX != 0
+			if on:
+				seen = t
+				break
+		if cast and seen >= 0:
+			landed += 1
+		casts.append("%s %s%s" % [SimBridge.spells(h)[slot][0], tr[2], " after %d ticks" % seen if seen >= 0 else " never (cast %s)" % cast])
+	_check("homage", landed == trials.size(), "%d of %d disables land: %s" % [landed, trials.size(), "; ".join(casts)])
+	# Phantom Strike: enemy units only, never empty ground
+	var gp := SimBridge.new()
+	gp.new_match(4, false, 7)
+	gp.test_quiet()
+	gp.test_place(0, at.x, at.y)
+	gp.test_place(foe, at.x + 500.0, at.y)
+	var on_ground := gp.test_cast(0, 0, at.x - 400.0, at.y + 400.0)
+	for t in 20:
+		gp.tick()
+	var stayed := _hero_at(gp).distance_to(at) < 5.0
+	var struck := gp.test_cast(0, 0, at.x + 500.0, at.y)
+	for t in 30:
+		gp.tick()
+	var beside := _hero_at(gp).distance_to(Vector2(at.x + 500.0, at.y))
+	_check("homage", not on_ground and stayed and struck and beside < 150.0,
+		"Phantom Strike: on empty ground cast %s (stayed %s); on an enemy cast %s, ends %.0f from it" % [
+			on_ground, stayed, struck, beside])
+
 # ------------------------------------------------------------------ art: key art screens
 
 func _art() -> void:

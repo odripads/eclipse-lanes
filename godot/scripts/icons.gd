@@ -59,24 +59,26 @@ const STATUS := [
 	["root", "Rooted", false, Defs.ROOT_C, "vine", ""],
 	["slow", "Slowed", false, Defs.SLOW_C, "slow", ""],
 	["dot", "Poisoned", false, Defs.POISON_C, "drop", ""],
-	["mark", "Bound", false, Defs.BLOOD_C, "chain", "sable:3"],
+	["mark", "Deathmarked", false, Defs.BLOOD_C, "chain", "sable:3"],
 	["shield", "Shielded", true, Color8(140, 200, 255), "shield", ""],
 	["haste", "Hasted", true, Defs.GOLD, "haste", ""],
-	["armor_t", "Granite Skin", true, Defs.STONE_C, "plate", "grothak:1"],
-	["invis", "Hidden", true, Defs.SILENCE_C, "eye", "sable:1"],
+	["armor_t", "Craggy Exterior", true, Defs.STONE_C, "plate", "grothak:1"],
+	["invis", "Hidden", true, Defs.SILENCE_C, "eye", ""],
 	["venom", "Venom Edge", true, Defs.POISON_C, "drop", "sable:2"],
 	["frenzy", "Battle Fervor", true, Defs.BLOOD_C, "flame", "grimjaw:1"],
-	["rage", "Red Tempest", true, Defs.BLOOD_C, "fist", "grimjaw:3"],
-	["spin", "Whirlwind", true, Defs.LIGHT, "whirl", "grimjaw:0"],
+	["rage", "God's Strength", true, Defs.BLOOD_C, "fist", "mordren:3"],
+	["spin", "Counter Helix", true, Defs.LIGHT, "whirl", "grimjaw:0"],
 	["frail", "Refracted", false, Defs.GLASS_C, "prism", "yselle:2"],
-	["cleave", "Unbound Edge", true, Color8(255, 158, 77), "crescent", "haldor:3"],
+	["cleave", "Cleave", true, Color8(255, 158, 77), "crescent", ""],
 	["edge", "Whetted Edge", true, Color8(255, 196, 120), "crescent", "haldor:2"],
 	["ember", "Tide Ember", true, Defs.TIDE_C, "flame", "relic:ember"],
 	["pearl_t", "Deep Pearl", true, Defs.PEARL_C, "drop", "relic:pearl"],
 	["bloodmoon", "Blood Moon: draining 20 HP/s", true, Defs.BLOOD_C, "flame", "item:bloodmoon_fang"],
 	["block_t", "Stoneshell", true, Defs.STONE_C, "shield", "item:cairnstone_mantle"],
 	["mirror", "Twinlight Mirror", true, Defs.SOUL_C, "prism", "item:twinlight_mirror"],
-	["hex", "Hexed", false, Color8(150, 222, 110), "eye", "item:wyrdwood_staff"],
+	["hex", "Hexed", false, Color8(150, 222, 110), "eye", "morwen:1"],
+	["taunt", "Taunted", false, Defs.BLOOD_C, "fist", ""],
+	["grave", "Hallowed Grave", true, Color8(250, 226, 120), "skull", "wenna:2"],
 	["ravage", "Frenzy", true, Defs.BLOOD_C, "fist", "item:ravenous_sickle"],
 	["briar", "Briar Ward", true, Color8(120, 176, 86), "vine", "item:briarhide_cuirass"],
 	["banner", "Highcrest Aura", true, Defs.GOLD, "shield", "item:highcrest_banner"],
@@ -85,7 +87,7 @@ const BUFF_EDGE := Color8(196, 214, 110)
 const DEBUFF_EDGE := Color8(226, 64, 58)
 
 static var _loaded := false
-static var _spells := {}      # lower-case hero name -> [texture, grey texture]
+static var _spells := {}      # hero asset key (Defs.HERO_SLUGS) -> [texture, grey texture]
 static var _items := {}       # shop index -> [texture, grey texture]
 static var _ui := {}          # chrome name -> texture
 static var _tiers := PackedInt32Array()
@@ -104,14 +106,11 @@ static func load_all() -> void:
 	if _loaded:
 		return
 	_loaded = true
-	var names := PackedStringArray(Defs.HEROES)
-	for n in SimBridge.hero_names():
-		if not names.has(n):
-			names.append(n)
-	for n in names:
-		var img := _image(DIR + "spells/%s.png" % n.to_lower())
+	# sheets are filed by asset key (Defs.HERO_SLUGS), never by display name
+	for n in Defs.HERO_SLUGS:
+		var img := _image(DIR + "spells/%s.png" % n)
 		if img and img.get_width() >= CELL * 2 and img.get_height() >= CELL * 2:
-			_spells[n.to_lower()] = _pair(img)
+			_spells[n] = _pair(img)
 	var shop := SimBridge.shop()
 	for k in shop.size():
 		var img := _image(DIR + "items/%s.png" % slug(String(shop[k][0])))
@@ -159,7 +158,7 @@ static func spell_sheet(hero: int, grey := false) -> Texture2D:
 	load_all()
 	if hero < 0 or hero >= Defs.HEROES.size():
 		return null
-	var p: Array = _spells.get(Defs.HEROES[hero].to_lower(), [])
+	var p: Array = _spells.get(Defs.HERO_SLUGS[hero], [])
 	return null if p.is_empty() else p[1 if grey else 0]
 
 ## Where ability `slot` sits in a painted sheet (inset a texel so mipmaps don't pull in

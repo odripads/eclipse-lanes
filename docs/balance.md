@@ -65,7 +65,7 @@ the builds before it.
 
 ### Integrated build: fourteen heroes, items and the 2015 bots (round i1)
 
-The playable build adds four heroes (Kessa, Haldor, Yselle, Wenna), the high-ground tiers, the
+The playable build adds four heroes (Shendra, Tresdar, Vitrael, Dazelle), the high-ground tiers, the
 item economy (stash, couriers, recipe shopper, hidden shops, Watchlight wards), the bots' roles,
 difficulty levels and laning, and the round-5 fixes. On `balance_roster`'s 400 matches, with
 every bot buying its item build, each hero wins 45.3–55.8%. On 1000 fresh matches with every
@@ -83,16 +83,16 @@ before the pacing pass. Fresh seeds are 300001–301000; seeds 1–1000 were use
 
 | Hero | Original (1000) | Merged, m0 (1000) | m1, seeds 1–1000 (2000) | m1, fresh (2000) |
 | --- | --- | --- | --- | --- |
-| Veyra | 48.9 | 49.9 | 48.1 | 48.1 |
-| Mordren | 55.3 | 51.3 | 51.1 | 50.4 |
-| Aethra | 46.1 | 49.7 | 49.8 | 50.6 |
-| Grothak | 51.5 | 50.5 | 51.2 | 49.8 |
-| Sable | 57.5 | 55.7 | 51.5 | 51.8 |
-| Pyra | 48.3 | 45.5 | 49.1 | 48.0 |
-| Thorne | 48.5 | 48.5 | 50.1 | 50.8 |
-| Grimjaw | 50.7 | 50.9 | 49.0 | 49.1 |
-| Morwen | 48.3 | 51.1 | 50.8 | 50.4 |
-| Brannoc | 44.9 | 46.9 | 49.5 | 51.1 |
+| Windra | 48.9 | 49.9 | 48.1 | 48.1 |
+| Svardan | 55.3 | 51.3 | 51.1 | 50.4 |
+| Rylith | 46.1 | 49.7 | 49.8 | 50.6 |
+| Tor | 51.5 | 50.5 | 51.2 | 49.8 |
+| Mortessa | 57.5 | 55.7 | 51.5 | 51.8 |
+| Embra | 48.3 | 45.5 | 49.1 | 48.0 |
+| Sylvarch | 48.5 | 48.5 | 50.1 | 50.8 |
+| Mogrul | 50.7 | 50.9 | 49.0 | 49.1 |
+| Malvessa | 48.3 | 51.1 | 50.8 | 50.4 |
+| Kardun | 44.9 | 46.9 | 49.5 | 51.1 |
 
 Win % has a 95% interval of ±3.1 points at 1000 matches and ±2.2 at 2000 (these ten-hero runs
 fielded every hero in every match).
@@ -134,16 +134,16 @@ longer careful laning phase also halved kills by 10:00 (22 → 10).
 
 | Hero | Picks | Win % (±95%) | Mid win % | K / D / A | GPM | XPM | Dmg / min | Hero dmg / min | CS | Lvl 6 | Lvl 11 (reached) | End lvl | End worth |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Veyra | 1000 | 48.9 (±3.1) | 51.3 | 5.1 / 4.7 / 10.3 | 460 | 649 | 5224 | 1696 | 53 | 3:59 | 10:11 (99%) | 14.1 | 6017 |
-| Mordren | 1000 | 55.3 (±3.1) | 48.0 | 5.6 / 4.8 / 8.5 | 433 | 638 | 2959 | 897 | 35 | 5:13 | 10:47 (99%) | 14.0 | 5751 |
-| Aethra | 1000 | 46.1 (±3.1) | 44.6 | 4.4 / 5.6 / 10.5 | 408 | 625 | 4433 | 1608 | 36 | 4:32 | 10:49 (98%) | 13.8 | 5148 |
-| Grothak | 1000 | 51.5 (±3.1) | 46.7 | 3.5 / 5.7 / 10.9 | 370 | 618 | 2206 | 780 | 26 | 5:24 | 11:13 (96%) | 13.7 | 4601 |
-| Sable | 1000 | 57.5 (±3.1) | 56.6 | 9.6 / 3.3 / 7.6 | 553 | 657 | 2580 | 1100 | 43 | 4:54 | 10:11 (99%) | 14.3 | 7929 |
-| Pyra | 1000 | 48.3 (±3.1) | 50.5 | 4.5 / 5.7 / 10.1 | 443 | 629 | 5652 | 2018 | 54 | 4:25 | 10:48 (98%) | 13.9 | 5684 |
-| Thorne | 1000 | 48.5 (±3.1) | 55.6 | 3.3 / 5.3 / 9.7 | 354 | 631 | 1593 | 639 | 27 | 4:25 | 10:32 (98%) | 13.9 | 4199 |
-| Grimjaw | 1000 | 50.7 (±3.1) | 52.6 | 6.1 / 3.8 / 8.0 | 477 | 646 | 3565 | 1143 | 55 | 4:36 | 10:20 (100%) | 14.1 | 6587 |
-| Morwen | 1000 | 48.3 (±3.1) | 46.0 | 3.9 / 5.8 / 11.5 | 381 | 630 | 2990 | 1192 | 26 | 4:24 | 10:41 (98%) | 13.9 | 4610 |
-| Brannoc | 1000 | 44.9 (±3.1) | 48.4 | 3.6 / 4.9 / 10.6 | 395 | 627 | 3504 | 1275 | 38 | 4:30 | 11:00 (98%) | 13.8 | 5078 |
+| Windra | 1000 | 48.9 (±3.1) | 51.3 | 5.1 / 4.7 / 10.3 | 460 | 649 | 5224 | 1696 | 53 | 3:59 | 10:11 (99%) | 14.1 | 6017 |
+| Svardan | 1000 | 55.3 (±3.1) | 48.0 | 5.6 / 4.8 / 8.5 | 433 | 638 | 2959 | 897 | 35 | 5:13 | 10:47 (99%) | 14.0 | 5751 |
+| Rylith | 1000 | 46.1 (±3.1) | 44.6 | 4.4 / 5.6 / 10.5 | 408 | 625 | 4433 | 1608 | 36 | 4:32 | 10:49 (98%) | 13.8 | 5148 |
+| Tor | 1000 | 51.5 (±3.1) | 46.7 | 3.5 / 5.7 / 10.9 | 370 | 618 | 2206 | 780 | 26 | 5:24 | 11:13 (96%) | 13.7 | 4601 |
+| Mortessa | 1000 | 57.5 (±3.1) | 56.6 | 9.6 / 3.3 / 7.6 | 553 | 657 | 2580 | 1100 | 43 | 4:54 | 10:11 (99%) | 14.3 | 7929 |
+| Embra | 1000 | 48.3 (±3.1) | 50.5 | 4.5 / 5.7 / 10.1 | 443 | 629 | 5652 | 2018 | 54 | 4:25 | 10:48 (98%) | 13.9 | 5684 |
+| Sylvarch | 1000 | 48.5 (±3.1) | 55.6 | 3.3 / 5.3 / 9.7 | 354 | 631 | 1593 | 639 | 27 | 4:25 | 10:32 (98%) | 13.9 | 4199 |
+| Mogrul | 1000 | 50.7 (±3.1) | 52.6 | 6.1 / 3.8 / 8.0 | 477 | 646 | 3565 | 1143 | 55 | 4:36 | 10:20 (100%) | 14.1 | 6587 |
+| Malvessa | 1000 | 48.3 (±3.1) | 46.0 | 3.9 / 5.8 / 11.5 | 381 | 630 | 2990 | 1192 | 26 | 4:24 | 10:41 (98%) | 13.9 | 4610 |
+| Kardun | 1000 | 44.9 (±3.1) | 48.4 | 3.6 / 4.9 / 10.6 | 395 | 627 | 3504 | 1275 | 38 | 4:30 | 11:00 (98%) | 13.8 | 5078 |
 
 1000 matches, 1000 decided (0 undecided at the cap); Dawn wins 53.7%.
 
@@ -187,18 +187,18 @@ there were 22 kills by 10:00 (3 a minute all game). The causes, all numbers:
 
 **Heroes.** Two heroes sat outside 45–55% and one at its edge:
 
-- **Sable 57.5%** has the kit that secures kills and snowballs on them: the fastest attack
-  (0.68 s), the fastest legs (350), attack growth 6.2 a level (only Grimjaw's matches it), Shadow
-  Step 90–240 + 0.6 ATK every 9 s, and Nightbound's 150–300 + 0.6 ATK strike with a 4 s bind
+- **Mortessa 57.5%** has the kit that secures kills and snowballs on them: the fastest attack
+  (0.68 s), the fastest legs (350), attack growth 6.2 a level (only Mogrul's matches it), Shadow
+  Step 90–240 + 0.6 ATK every 9 s, and Deathmark's 150–300 + 0.6 ATK strike with a 4 s bind
   that adds 25–45% to her attacks and steps after a fleeing target for up to three more
   110–210 + 0.6 ATK strikes. 9.6 kills a match (next best 6.1), the top GPM (553) and net worth.
-- **Mordren 55.3%**: Crescent Cleave is the cheapest sustained area damage in the roster
+- **Svardan 55.3%**: Great Cleave is the cheapest sustained area damage in the roster
   (100–265 + 0.5 ATK in 270 for 40 mana, every 5 s), on a 640 + 86 health frame with two area
   stuns (Charge 0.6–1.2 s, Earthsplitter 1–1.5 s in 380).
-- **Brannoc 44.9%**: the slowest hero (300), the smallest caster mana pool (300 + 32) for 70 / 90
+- **Kardun 44.9%**: the slowest hero (300), the smallest caster mana pool (300 + 32) for 70 / 90
   / 150 mana spells, Scatter Shot's knockback pushes enemies out of his team's reach, and Big
   Bertha (250–500) lands 1.5 s after the call.
-- Aethra (46.1%) is the frailest frame (470 + 76) and stands 500 from her target; she dies 5.6
+- Rylith (46.1%) is the frailest frame (470 + 76) and stands 500 from her target; she dies 5.6
   times a match.
 
 Comebacks were rare once a side fell behind: the side behind on net worth at 15:00 won 21.8% of
@@ -223,7 +223,7 @@ Short pilot runs of 200 matches each picked the package; each lever's effect on 
 | experience ×1.5, towers 5000 / 7000, core 12000, tower shot 170, creep growth /800, stall from 30:00 at half the ramp, late respawns from 40:00 | 21:43 | first tower 8:01, level 6 at ~6:30 |
 | + bots group from 15:00 and guard towers until 35:00 | 25:08 | |
 | + inner towers 8500, core 16000 | 27:33 | |
-| (+ 12% hero health, 15% health growth: tried, reverted) | 26:57 | kills 3.2 → 3.0 a minute only, and it lifted the melee frames (Sable 64%) over the casters (Pyra 39%) |
+| (+ 12% hero health, 15% health growth: tried, reverted) | 26:57 | kills 3.2 → 3.0 a minute only, and it lifted the melee frames (Mortessa 64%) over the casters (Embra 39%) |
 | + kill gold 200 + 14 per level, assists 65 | 27:34 | comebacks 21.5 → 25.5% |
 | + careful laning until 8:00 | 27:52 | kills by 10:00 19 → 11 |
 | + outer / inner towers 6000 / 10000, core 22000, creep growth /1000 | 31:37 | first tower 8:36 |
@@ -235,88 +235,88 @@ creep growth 1 + t/1000; creep siege bonus from 35:00 at +50% a minute; steep re
 phase to 8:00, grouping from 15:00, towers guarded until 35:00.
 
 Longer games then favoured the melee frames, which scale with levels and items, over the
-casters, whose nukes are fixed numbers: Sable 64.2%, Mordren 60.2%, Grothak 56.4% against Pyra
-42.2%, Brannoc 44.4%, Thorne 44.6%, Aethra 45.0%, Morwen 45.4%.
+casters, whose nukes are fixed numbers: Mortessa 64.2%, Svardan 60.2%, Tor 56.4% against Embra
+42.2%, Kardun 44.4%, Sylvarch 44.6%, Rylith 45.0%, Malvessa 45.4%.
 
 ### Round 2: frames
 
-- Sable: attack growth 6.2 → 5.2, attack period 0.68 → 0.72 s, health growth 100 → 94.
-- Mordren: Crescent Cleave cooldown 5 → 6 s, health growth 86 → 80.
-- Grothak: health growth 96 → 91.
-- Pyra: health 555 → 575, growth 88 → 93. Aethra: 470 → 490, growth 76 → 80. Morwen: growth
+- Mortessa: attack growth 6.2 → 5.2, attack period 0.68 → 0.72 s, health growth 100 → 94.
+- Svardan: Great Cleave cooldown 5 → 6 s, health growth 86 → 80.
+- Tor: health growth 96 → 91.
+- Embra: health 555 → 575, growth 88 → 93. Rylith: 470 → 490, growth 76 → 80. Malvessa: growth
   87 → 91.
-- Brannoc: move speed 300 → 310, mana 300 → 330.
-- Thorne: Entangle 30/42/54/66 → 36/50/64/78 a second.
+- Kardun: move speed 300 → 310, mana 300 → 330.
+- Sylvarch: Sprout 30/42/54/66 → 36/50/64/78 a second.
 
-Sable 64 → 58%, Mordren 60 → 57%, Pyra 42 → 47%, Thorne 45 → 47%. Aethra, Morwen and Brannoc did
+Mortessa 64 → 58%, Svardan 60 → 57%, Embra 42 → 47%, Sylvarch 45 → 47%. Rylith, Malvessa and Kardun did
 not move: health and legs were not what they were missing.
 
 ### Round 3: signature spells
 
-- Sable: Nightbound strike 150/225/300 → 120/180/240, step strikes 110/160/210 → 90/130/170,
+- Mortessa: Deathmark strike 150/225/300 → 120/180/240, step strikes 110/160/210 → 90/130/170,
   attack 63 → 60. Her kills came from the bind: a fleeing target eats up to four strikes.
-- Mordren: Earthsplitter 260/390/520 → 240/360/480, stun 1/1.25/1.5 → 0.85/1.05/1.25 s.
-- Grothak: health 700 → 680, growth 91 → 88.
-- Brannoc: Scatter Shot 70–205 → 80–230, Big Bertha 250/375/500 → 300/450/600 (a 1.5 s
+- Svardan: Earthsplitter 260/390/520 → 240/360/480, stun 1/1.25/1.5 → 0.85/1.05/1.25 s.
+- Tor: health 700 → 680, growth 91 → 88.
+- Kardun: Scatter Shot 70–205 → 80–230, Big Bertha 250/375/500 → 300/450/600 (a 1.5 s
   warning should pay off when it lands).
-- Aethra: Frost Lance 95–275 → 105–300, Mending Light 65–185 → 80–215.
-- Morwen: Wraith Swarm 50/70/90 → 55/80/105 a strike, Soul Drain cooldown 7 → 6 s.
-- Thorne: Briar Balm 20–56 → 24–66 a second.
+- Rylith: Crystal Nova 95–275 → 105–300, Arcane Mend 65–185 → 80–215.
+- Malvessa: Wraith Swarm 50/70/90 → 55/80/105 a strike, Soul Drain cooldown 7 → 6 s.
+- Sylvarch: Living Grove 20–56 → 24–66 a second.
 
-Aethra 45 → 52%, Brannoc 44 → 52%, Sable 58 → 55%, Mordren 57 → 54%. Morwen fell to 41.6%: the
-faster Soul Drain (75 mana) spent the pool her Hex (90) and Wraith Swarm (150) need. Pyra,
-untouched, fell to 41.6% and Grimjaw, untouched, rose to 55.2% as the other frames weakened.
+Rylith 45 → 52%, Kardun 44 → 52%, Mortessa 58 → 55%, Svardan 57 → 54%. Malvessa fell to 41.6%: the
+faster Soul Drain (75 mana) spent the pool her Hex (90) and Wraith Swarm (150) need. Embra,
+untouched, fell to 41.6% and Mogrul, untouched, rose to 55.2% as the other frames weakened.
 
 ### Round 4: the last outliers
 
-- Pyra: health 575 → 600, growth 93 → 98; Ignite 30–75 → 35–86 a second.
-- Morwen: health 555 → 580, growth 91 → 96, mana growth 45 → 50; Soul Drain back to 7 s.
-- Grimjaw: health 780 → 760, attack growth 6.6 → 6.2.
-- Sable: attack period 0.72 → 0.74 s. Veyra: attack 50 → 52.
+- Embra: health 575 → 600, growth 93 → 98; Ignite 30–75 → 35–86 a second.
+- Malvessa: health 555 → 580, growth 91 → 96, mana growth 45 → 50; Soul Drain back to 7 s.
+- Mogrul: health 780 → 760, attack growth 6.6 → 6.2.
+- Mortessa: attack period 0.72 → 0.74 s. Windra: attack 50 → 52.
 
-Eight of ten inside 45–55%; Grimjaw stayed at 55.2% (his health and attack growth were not his
-edge) and Morwen reached only 43.0%.
+Eight of ten inside 45–55%; Mogrul stayed at 55.2% (his health and attack growth were not his
+edge) and Malvessa reached only 43.0%.
 
-### Round 5: Grimjaw's sturdiness, Morwen's damage (fresh seeds)
+### Round 5: Mogrul's sturdiness, Malvessa's damage (fresh seeds)
 
-- Grimjaw: damage taken 0.89 → 0.92, Red Tempest bonus damage 50/75/100 → 40/60/80.
-- Morwen: Soul Drain 90–255 → 100–280, Grave Chill 60–165 → 75–195.
+- Mogrul: damage taken 0.89 → 0.92, God's Strength bonus damage 50/75/100 → 40/60/80.
+- Malvessa: Soul Drain 90–255 → 100–280, Grave Chill 60–165 → 75–195.
 
-On fresh seeds every hero landed inside 46.5–53.3%: Morwen 43.0 → 47.5%, Pyra 46.4 → 50.7%,
-Grimjaw 55.2 → 46.5%. Replaying seeds 1–500 to check, Grimjaw came out at 44.2%: the
+On fresh seeds every hero landed inside 46.5–53.3%: Malvessa 43.0 → 47.5%, Embra 46.4 → 50.7%,
+Mogrul 55.2 → 46.5%. Replaying seeds 1–500 to check, Mogrul came out at 44.2%: the
 sturdiness cut overshot. The match length did not move (median 31:25 fresh, 30:41 on seeds
 1–500), and the side behind at 15:00 won 31–34% of the time.
 
-### Round 6: Grimjaw back to the middle (2000 matches)
+### Round 6: Mogrul back to the middle (2000 matches)
 
-- Grimjaw: damage taken 0.92 → 0.90.
+- Mogrul: damage taken 0.92 → 0.90.
 
-Seeds 1–1000, both sides: every hero 45.3–53.6%, Grimjaw 49.6%. Veyra (45.8%) and Brannoc
-(45.3%) sat close to the lower edge, Mordren (53.6%) close to the upper one.
+Seeds 1–1000, both sides: every hero 45.3–53.6%, Mogrul 49.6%. Windra (45.8%) and Kardun
+(45.3%) sat close to the lower edge, Svardan (53.6%) close to the upper one.
 
 ### Round 7: centring (2000 fresh matches)
 
-- Veyra: health 540 → 555, growth 85 → 88.
-- Brannoc: health 620 → 635, growth 97 → 100.
-- Mordren: health 640 → 630.
+- Windra: health 540 → 555, growth 85 → 88.
+- Kardun: health 620 → 635, growth 97 → 100.
+- Svardan: health 640 → 630.
 
 On fresh seeds (200001–201000, both sides) every hero landed inside 47.0–52.4%, and on seeds
-1–1000 inside 47.9–54.9%. Mordren is the one hero still leaning (52.0% and 54.9%, 53.5% over
-all 4000); if later rounds see him past 55%, Crescent Cleave's cooldown (6 s) is the next lever.
+1–1000 inside 47.9–54.9%. Svardan is the one hero still leaning (52.0% and 54.9%, 53.5% over
+all 4000); if later rounds see him past 55%, Great Cleave's cooldown (6 s) is the next lever.
 
 ### Merge baseline: jungle, Tharvok and cook's roster (m0)
 
 The merge kept the global pacing package above and started per-hero frames from cook's values.
 On seeds 1–500 (1000 matches), the jungle did not shorten matches: the median was 36:07, p10
 27:22 and p90 43:53. Camp bounties therefore stayed at cook's values (13/20/26/50/20/66 gold by
-creature, plus 150 last-hit gold per camp). Sable (55.7%), Pyra (45.5%) and Brannoc (46.9%) were
+creature, plus 150 last-hit gold per camp). Mortessa (55.7%), Embra (45.5%) and Kardun (46.9%) were
 the only heroes outside the 47–55% target; Dawn won 51.3%.
 
 ### Round m1: three base-stat corrections (4000 validation matches)
 
-- Sable: attack growth 6.2 → 5.6, attack period 0.68 → 0.70 s.
-- Pyra: health 575 → 595, health growth 90 → 96.
-- Brannoc: mana 300 → 330.
+- Mortessa: attack growth 6.2 → 5.6, attack period 0.68 → 0.70 s.
+- Embra: health 575 → 595, health growth 90 → 96.
+- Kardun: mana 300 → 330.
 
 Seeds 1–1000 put every hero at 48.1–51.5%, Dawn at 50.8% and the median at 36:21. The untouched
 fresh seeds 300001–301000 confirmed it: every hero at 48.0–51.8%, Dawn at 51.5% and the median at
@@ -326,45 +326,45 @@ provisional for later bot and map merges; the global pacing package is the stabl
 ### Round i1: integration nudges (fourteen heroes, items, 2015 bots)
 
 Merging the round-5 fixes on top of the shop and bot work left `balance_roster` (400 matches,
-bots on their item builds) with Grimjaw at 66.9%, outside the test's 35–65% band, and Thorne at
+bots on their item builds) with Mogrul at 66.9%, outside the test's 35–65% band, and Sylvarch at
 37.4%, outside the integration target of 42–58%. Dawn won 46.75%. Per-hero base stats moved,
 with no change to the global pacing:
 
-- Grimjaw: attack period 0.80 → 0.84 s, damage taken 92 → 100%.
-- Thorne: health 630 → 660, damage taken 90 → 84%.
-- Haldor: attack period 0.75 → 0.77 s, damage taken 95 → 99%.
-- Kessa: damage taken 94 → 96%.
-- Aethra: damage taken 95 → 97%.
-- Veyra: health 520 → 553, health growth 82 → 87.
-- Pyra: damage taken 100 → 94%.
-- Brannoc: damage taken 90 → 86%.
+- Mogrul: attack period 0.80 → 0.84 s, damage taken 92 → 100%.
+- Sylvarch: health 630 → 660, damage taken 90 → 84%.
+- Tresdar: attack period 0.75 → 0.77 s, damage taken 95 → 99%.
+- Shendra: damage taken 94 → 96%.
+- Rylith: damage taken 95 → 97%.
+- Windra: health 520 → 553, health growth 82 → 87.
+- Embra: damage taken 100 → 94%.
+- Kardun: damage taken 90 → 86%.
 
 | Win % | `balance_roster`, merged, before | `balance_roster`, round i1 | Fresh seeds, both sides (1000) |
 | --- | --- | --- | --- |
-| Veyra | 47.0 | 49.5 | 49.3 |
-| Mordren | 54.3 | 47.1 | 53.1 |
-| Aethra | 55.1 | 50.9 | 52.5 |
-| Grothak | 48.7 | 52.7 | 47.5 |
-| Sable | 48.2 | 46.8 | 48.3 |
-| Pyra | 45.4 | 48.9 | 47.5 |
-| Thorne | 37.4 | 45.3 | 44.4 |
-| Grimjaw | 66.9 | 51.2 | 57.1 |
-| Morwen | 49.5 | 52.4 | 45.8 |
-| Brannoc | 45.2 | 46.6 | 49.7 |
-| Kessa | 53.8 | 52.4 | 51.6 |
-| Haldor | 55.4 | 55.8 | 56.9 |
-| Yselle | 48.3 | 53.7 | 48.9 |
-| Wenna | 45.7 | 47.3 | 47.9 |
+| Windra | 47.0 | 49.5 | 49.3 |
+| Svardan | 54.3 | 47.1 | 53.1 |
+| Rylith | 55.1 | 50.9 | 52.5 |
+| Tor | 48.7 | 52.7 | 47.5 |
+| Mortessa | 48.2 | 46.8 | 48.3 |
+| Embra | 45.4 | 48.9 | 47.5 |
+| Sylvarch | 37.4 | 45.3 | 44.4 |
+| Mogrul | 66.9 | 51.2 | 57.1 |
+| Malvessa | 49.5 | 52.4 | 45.8 |
+| Kardun | 45.2 | 46.6 | 49.7 |
+| Shendra | 53.8 | 52.4 | 51.6 |
+| Tresdar | 55.4 | 55.8 | 56.9 |
+| Vitrael | 48.3 | 53.7 | 48.9 |
+| Dazelle | 45.7 | 47.3 | 47.9 |
 | Dawn | 46.75 | 45.75 | 47.6 |
 | Average length | 30:55 | 31:37 | 31:44 |
 
 In `balance_roster` each hero plays about 280 of the 400 matches, so a win rate has a 95%
 interval of about ±6 points, and a change anywhere moves the rest: the first round, which
-touched only Grimjaw and Thorne, took Veyra from 47.0 to 41.3% and Haldor from 55.4 to 63.2%. A
-trial of Haldor's attack period at 0.78 s put Grimjaw back at 61.0%, so it stayed at 0.77 s.
-Veyra's buff first cut her damage taken to 94%; it moved into health (the same effective health)
+touched only Mogrul and Sylvarch, took Windra from 47.0 to 41.3% and Tresdar from 55.4 to 63.2%. A
+trial of Tresdar's attack period at 0.78 s put Mogrul back at 61.0%, so it stayed at 0.77 s.
+Windra's buff first cut her damage taken to 94%; it moved into health (the same effective health)
 because the kit's tooltip and Favor tests and the tower-shot test use her as their 100% damage
-dummy. The fresh check then had Grimjaw at 58.3%, so his damage taken went from 97 to 100%; the
+dummy. The fresh check then had Mogrul at 58.3%, so his damage taken went from 97 to 100%; the
 last two columns are that final state. The fresh seeds are 400001–400500, played from both
 sides and never used for tuning.
 
@@ -419,8 +419,8 @@ push as readily as the attackers make one. What they changed is what a match is 
 fight now ends at a tower (see the "Playtest-2 report"), and with that the bots' schedule and the
 structures' health could come down without the late game turning into a stall.
 Shorter matches cost the late scalers most, as round 1 found the other way round: on the same
-1000 matches Sable fell from 46.6% on cook to 41.8%, the low end of a 41.8–55.7% spread (cook:
-45.1–55.7%), and Mordren and Aethra rose to 55.0 and 55.7%. Every hero stays well inside
+1000 matches Mortessa fell from 46.6% on cook to 41.8%, the low end of a 41.8–55.7% spread (cook:
+45.1–55.7%), and Svardan and Rylith rose to 55.0 and 55.7%. Every hero stays well inside
 `balance_roster`'s 35–65%, which passes; per-hero changes were out of scope for this round
 (recommendation 9).
 
@@ -458,16 +458,16 @@ with the 2015 bots), and Tharvok, from the jungle merge, was taken from 15:00 ah
 
 | Hero | Before | After |
 | --- | --- | --- |
-| Veyra | health 540 (+85), attack 50 | health 555 (+88), attack 52 |
-| Mordren | health 640 (+86); Crescent Cleave every 5 s; Earthsplitter 260/390/520, stun 1/1.25/1.5 s | health 630 (+80); Cleave every 6 s; Earthsplitter 240/360/480, stun 0.85/1.05/1.25 s |
-| Aethra | health 470 (+76); Frost Lance 95–275; Mending Light 65–185 | health 490 (+80); Frost Lance 105–300; Mending Light 80–215 |
-| Grothak | health 700 (+96) | health 680 (+88) |
-| Sable | health growth 100, attack 63 (+6.2), attack period 0.68 s; Nightbound 150/225/300, steps 110/160/210 | health growth 94, attack 60 (+5.2), attack period 0.74 s; Nightbound 120/180/240, steps 90/130/170 |
-| Pyra | health 555 (+88); Ignite 30–75 | health 600 (+98); Ignite 35–86 |
-| Thorne | Entangle 30–66 a second; Briar Balm 20–56 a second | Entangle 36–78; Briar Balm 24–66 |
-| Grimjaw | health 780, attack growth 6.6, damage taken 89%; Red Tempest +50/75/100 | health 760, attack growth 6.2, damage taken 90%; Red Tempest +40/60/80 |
-| Morwen | health 555 (+87), mana growth 45; Soul Drain 90–255; Grave Chill 60–165; Wraith Swarm 50/70/90 a strike | health 580 (+96), mana growth 50; Soul Drain 100–280; Grave Chill 75–195; Wraith Swarm 55/80/105 |
-| Brannoc | health 620 (+97), speed 300, mana 300; Scatter Shot 70–205; Big Bertha 250/375/500 | health 635 (+100), speed 310, mana 330; Scatter Shot 80–230; Big Bertha 300/450/600 |
+| Windra | health 540 (+85), attack 50 | health 555 (+88), attack 52 |
+| Svardan | health 640 (+86); Great Cleave every 5 s; Earthsplitter 260/390/520, stun 1/1.25/1.5 s | health 630 (+80); Cleave every 6 s; Earthsplitter 240/360/480, stun 0.85/1.05/1.25 s |
+| Rylith | health 470 (+76); Crystal Nova 95–275; Arcane Mend 65–185 | health 490 (+80); Crystal Nova 105–300; Arcane Mend 80–215 |
+| Tor | health 700 (+96) | health 680 (+88) |
+| Mortessa | health growth 100, attack 63 (+6.2), attack period 0.68 s; Deathmark 150/225/300, steps 110/160/210 | health growth 94, attack 60 (+5.2), attack period 0.74 s; Deathmark 120/180/240, steps 90/130/170 |
+| Embra | health 555 (+88); Ignite 30–75 | health 600 (+98); Ignite 35–86 |
+| Sylvarch | Sprout 30–66 a second; Living Grove 20–56 a second | Sprout 36–78; Living Grove 24–66 |
+| Mogrul | health 780, attack growth 6.6, damage taken 89%; God's Strength +50/75/100 | health 760, attack growth 6.2, damage taken 90%; God's Strength +40/60/80 |
+| Malvessa | health 555 (+87), mana growth 45; Soul Drain 90–255; Grave Chill 60–165; Wraith Swarm 50/70/90 a strike | health 580 (+96), mana growth 50; Soul Drain 100–280; Grave Chill 75–195; Wraith Swarm 55/80/105 |
+| Kardun | health 620 (+97), speed 300, mana 300; Scatter Shot 70–205; Big Bertha 250/375/500 | health 635 (+100), speed 310, mana 330; Scatter Shot 80–230; Big Bertha 300/450/600 |
 
 Tests that encoded the old balance were updated to the new numbers: the kill bounty and tower
 shot assertions in `sim.rs`, the match length windows (`matches_complete_in_target_window` 20–50
@@ -481,16 +481,16 @@ minutes.
 
 | Hero | Picks | Win % (±95%) | Mid win % | K / D / A | GPM | XPM | Dmg / min | Hero dmg / min | CS | Lvl 6 | Lvl 11 (reached) | End lvl | End worth |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Veyra | 2000 | 49.0 (±2.2) | 46.4 | 10.0 / 8.6 / 20.2 | 421 | 539 | 6021 | 2008 | 110 | 5:57 | 14:50 (100%) | 14.9 | 8544 |
-| Mordren | 2000 | 52.0 (±2.2) | 49.3 | 9.7 / 9.4 / 16.9 | 373 | 531 | 3172 | 985 | 70 | 7:38 | 16:00 (100%) | 14.7 | 7581 |
-| Aethra | 2000 | 52.0 (±2.2) | 42.7 | 8.9 / 10.3 / 20.9 | 380 | 534 | 5437 | 2006 | 78 | 6:35 | 15:44 (100%) | 14.8 | 7304 |
-| Grothak | 2000 | 52.4 (±2.2) | 56.2 | 6.3 / 11.4 / 20.7 | 324 | 523 | 2397 | 885 | 48 | 8:12 | 17:14 (100%) | 14.5 | 6029 |
-| Sable | 2000 | 50.1 (±2.2) | 50.3 | 15.4 / 7.7 / 14.7 | 442 | 533 | 2498 | 1119 | 73 | 7:43 | 15:45 (100%) | 14.7 | 9891 |
-| Pyra | 2000 | 49.3 (±2.2) | 54.5 | 9.7 / 9.4 / 20.4 | 432 | 535 | 7049 | 2648 | 125 | 6:23 | 15:29 (100%) | 14.8 | 8549 |
-| Thorne | 2000 | 48.1 (±2.2) | 42.7 | 6.0 / 10.5 / 18.1 | 312 | 532 | 1832 | 738 | 50 | 6:17 | 15:33 (100%) | 14.7 | 5422 |
-| Grimjaw | 2000 | 47.0 (±2.2) | 51.8 | 11.5 / 7.2 / 16.4 | 428 | 535 | 4120 | 1418 | 107 | 6:57 | 15:28 (100%) | 14.8 | 9547 |
-| Morwen | 2000 | 51.2 (±2.2) | 48.6 | 7.9 / 10.6 / 22.0 | 348 | 533 | 3911 | 1517 | 54 | 6:11 | 15:18 (100%) | 14.8 | 6167 |
-| Brannoc | 2000 | 49.0 (±2.2) | 56.9 | 8.0 / 8.5 / 21.6 | 380 | 534 | 4556 | 1705 | 85 | 6:32 | 16:05 (100%) | 14.8 | 7664 |
+| Windra | 2000 | 49.0 (±2.2) | 46.4 | 10.0 / 8.6 / 20.2 | 421 | 539 | 6021 | 2008 | 110 | 5:57 | 14:50 (100%) | 14.9 | 8544 |
+| Svardan | 2000 | 52.0 (±2.2) | 49.3 | 9.7 / 9.4 / 16.9 | 373 | 531 | 3172 | 985 | 70 | 7:38 | 16:00 (100%) | 14.7 | 7581 |
+| Rylith | 2000 | 52.0 (±2.2) | 42.7 | 8.9 / 10.3 / 20.9 | 380 | 534 | 5437 | 2006 | 78 | 6:35 | 15:44 (100%) | 14.8 | 7304 |
+| Tor | 2000 | 52.4 (±2.2) | 56.2 | 6.3 / 11.4 / 20.7 | 324 | 523 | 2397 | 885 | 48 | 8:12 | 17:14 (100%) | 14.5 | 6029 |
+| Mortessa | 2000 | 50.1 (±2.2) | 50.3 | 15.4 / 7.7 / 14.7 | 442 | 533 | 2498 | 1119 | 73 | 7:43 | 15:45 (100%) | 14.7 | 9891 |
+| Embra | 2000 | 49.3 (±2.2) | 54.5 | 9.7 / 9.4 / 20.4 | 432 | 535 | 7049 | 2648 | 125 | 6:23 | 15:29 (100%) | 14.8 | 8549 |
+| Sylvarch | 2000 | 48.1 (±2.2) | 42.7 | 6.0 / 10.5 / 18.1 | 312 | 532 | 1832 | 738 | 50 | 6:17 | 15:33 (100%) | 14.7 | 5422 |
+| Mogrul | 2000 | 47.0 (±2.2) | 51.8 | 11.5 / 7.2 / 16.4 | 428 | 535 | 4120 | 1418 | 107 | 6:57 | 15:28 (100%) | 14.8 | 9547 |
+| Malvessa | 2000 | 51.2 (±2.2) | 48.6 | 7.9 / 10.6 / 22.0 | 348 | 533 | 3911 | 1517 | 54 | 6:11 | 15:18 (100%) | 14.8 | 6167 |
+| Kardun | 2000 | 49.0 (±2.2) | 56.9 | 8.0 / 8.5 / 21.6 | 380 | 534 | 4556 | 1705 | 85 | 6:32 | 16:05 (100%) | 14.8 | 7664 |
 
 2000 matches, 2000 decided (0 undecided at the cap); Dawn wins 52.2%.
 
@@ -521,16 +521,16 @@ _2000 matches, seeds 200001–201000 from both sides, after round 7._
 
 | Hero | Picks | Win % (±95%) | Mid win % | K / D / A | GPM | XPM | Dmg / min | Hero dmg / min | CS | Lvl 6 | Lvl 11 (reached) | End lvl | End worth |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Veyra | 2000 | 48.1 (±2.2) | 45.2 | 9.9 / 7.4 / 20.1 | 499 | 481 | 7621 | 1779 | 244 | 6:01 | 12:42 (100%) | 15.0 | 11783 |
-| Mordren | 2000 | 50.4 (±2.2) | 45.2 | 9.4 / 9.9 / 17.7 | 388 | 480 | 3868 | 974 | 115 | 7:42 | 14:56 (100%) | 14.9 | 8724 |
-| Aethra | 2000 | 50.6 (±2.2) | 50.5 | 8.5 / 11.1 / 20.1 | 371 | 480 | 5465 | 1732 | 97 | 6:24 | 14:50 (100%) | 15.0 | 7616 |
-| Grothak | 2000 | 49.8 (±2.2) | 50.3 | 6.1 / 11.8 / 21.4 | 330 | 478 | 2813 | 861 | 76 | 7:59 | 15:58 (100%) | 14.9 | 6736 |
-| Sable | 2000 | 51.8 (±2.2) | 51.1 | 17.5 / 6.9 / 15.4 | 533 | 481 | 4680 | 1269 | 194 | 7:39 | 13:32 (100%) | 15.0 | 14112 |
-| Pyra | 2000 | 48.0 (±2.2) | 50.8 | 9.7 / 10.4 / 18.7 | 440 | 480 | 7394 | 2255 | 171 | 6:23 | 14:33 (100%) | 15.0 | 9491 |
-| Thorne | 2000 | 50.8 (±2.2) | 51.2 | 5.7 / 11.5 / 18.9 | 314 | 480 | 2185 | 725 | 68 | 6:12 | 14:52 (100%) | 15.0 | 5865 |
-| Grimjaw | 2000 | 49.1 (±2.2) | 50.0 | 12.5 / 6.0 / 16.9 | 514 | 481 | 6191 | 1464 | 232 | 6:55 | 13:09 (100%) | 15.0 | 13591 |
-| Morwen | 2000 | 50.4 (±2.2) | 46.4 | 7.2 / 11.9 / 21.3 | 336 | 480 | 3902 | 1380 | 70 | 6:02 | 14:38 (100%) | 15.0 | 6270 |
-| Brannoc | 2000 | 51.1 (±2.2) | 59.4 | 8.0 / 7.8 / 21.5 | 398 | 481 | 5297 | 1668 | 133 | 6:24 | 14:37 (100%) | 15.0 | 9334 |
+| Windra | 2000 | 48.1 (±2.2) | 45.2 | 9.9 / 7.4 / 20.1 | 499 | 481 | 7621 | 1779 | 244 | 6:01 | 12:42 (100%) | 15.0 | 11783 |
+| Svardan | 2000 | 50.4 (±2.2) | 45.2 | 9.4 / 9.9 / 17.7 | 388 | 480 | 3868 | 974 | 115 | 7:42 | 14:56 (100%) | 14.9 | 8724 |
+| Rylith | 2000 | 50.6 (±2.2) | 50.5 | 8.5 / 11.1 / 20.1 | 371 | 480 | 5465 | 1732 | 97 | 6:24 | 14:50 (100%) | 15.0 | 7616 |
+| Tor | 2000 | 49.8 (±2.2) | 50.3 | 6.1 / 11.8 / 21.4 | 330 | 478 | 2813 | 861 | 76 | 7:59 | 15:58 (100%) | 14.9 | 6736 |
+| Mortessa | 2000 | 51.8 (±2.2) | 51.1 | 17.5 / 6.9 / 15.4 | 533 | 481 | 4680 | 1269 | 194 | 7:39 | 13:32 (100%) | 15.0 | 14112 |
+| Embra | 2000 | 48.0 (±2.2) | 50.8 | 9.7 / 10.4 / 18.7 | 440 | 480 | 7394 | 2255 | 171 | 6:23 | 14:33 (100%) | 15.0 | 9491 |
+| Sylvarch | 2000 | 50.8 (±2.2) | 51.2 | 5.7 / 11.5 / 18.9 | 314 | 480 | 2185 | 725 | 68 | 6:12 | 14:52 (100%) | 15.0 | 5865 |
+| Mogrul | 2000 | 49.1 (±2.2) | 50.0 | 12.5 / 6.0 / 16.9 | 514 | 481 | 6191 | 1464 | 232 | 6:55 | 13:09 (100%) | 15.0 | 13591 |
+| Malvessa | 2000 | 50.4 (±2.2) | 46.4 | 7.2 / 11.9 / 21.3 | 336 | 480 | 3902 | 1380 | 70 | 6:02 | 14:38 (100%) | 15.0 | 6270 |
+| Kardun | 2000 | 51.1 (±2.2) | 59.4 | 8.0 / 7.8 / 21.5 | 398 | 481 | 5297 | 1668 | 133 | 6:24 | 14:37 (100%) | 15.0 | 9334 |
 
 2000 matches, 2000 decided (0 undecided at the cap); Dawn wins 51.5%.
 
@@ -560,20 +560,20 @@ _2000 matches, seeds 300001–301000 from both sides, after round m1; 2157 secon
 
 | Hero | Picks | Win % (±95%) | Mid win % | K / D / A | GPM | XPM | Dmg / min | Hero dmg / min | CS | Lvl 6 | Lvl 11 (reached) | End lvl | End worth |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Veyra | 704 | 49.3 (±3.7) | 42.6 | 6.2 / 2.8 / 10.5 | 500 | 548 | 8256 | 1432 | 269 | 6:49 | 13:25 (100%) | 15.0 | 13037 |
-| Mordren | 708 | 53.1 (±3.7) | 52.3 | 4.8 / 6.4 / 10.5 | 313 | 532 | 3016 | 636 | 78 | 8:57 | 17:24 (100%) | 14.7 | 7899 |
-| Aethra | 680 | 52.5 (±3.8) | 52.3 | 4.2 / 6.2 / 12.1 | 315 | 537 | 4762 | 1300 | 84 | 6:37 | 15:39 (100%) | 14.8 | 6879 |
-| Grothak | 676 | 47.5 (±3.8) | 43.8 | 2.7 / 7.8 / 12.0 | 278 | 525 | 2218 | 601 | 55 | 8:45 | 17:35 (99%) | 14.6 | 6209 |
-| Sable | 724 | 48.3 (±3.6) | 52.0 | 10.5 / 4.6 / 8.3 | 461 | 539 | 4212 | 906 | 174 | 6:30 | 13:42 (100%) | 14.9 | 11708 |
-| Pyra | 732 | 47.5 (±3.6) | 45.3 | 7.3 / 3.3 / 11.0 | 466 | 535 | 8519 | 1973 | 234 | 5:25 | 12:13 (100%) | 15.0 | 12560 |
-| Thorne | 716 | 44.4 (±3.6) | 42.9 | 3.0 / 5.3 / 11.2 | 267 | 536 | 1706 | 492 | 46 | 6:53 | 15:45 (100%) | 14.8 | 5715 |
-| Grimjaw | 702 | 57.1 (±3.7) | 54.1 | 6.6 / 3.2 / 8.4 | 487 | 542 | 6380 | 883 | 250 | 6:30 | 13:53 (100%) | 15.0 | 13219 |
-| Morwen | 746 | 45.8 (±3.6) | 46.3 | 3.9 / 6.2 / 12.6 | 307 | 537 | 3579 | 1024 | 77 | 6:37 | 15:30 (100%) | 14.8 | 7014 |
-| Brannoc | 688 | 49.7 (±3.7) | 57.7 | 4.3 / 3.0 / 13.1 | 364 | 536 | 4745 | 1187 | 136 | 6:35 | 14:50 (100%) | 14.9 | 9761 |
-| Kessa | 738 | 51.6 (±3.6) | 55.8 | 4.5 / 6.3 / 12.4 | 327 | 529 | 3805 | 893 | 91 | 8:38 | 17:02 (100%) | 14.7 | 8272 |
-| Haldor | 694 | 56.9 (±3.7) | 52.3 | 6.9 / 4.8 / 5.7 | 483 | 547 | 6465 | 688 | 233 | 7:20 | 15:05 (100%) | 14.9 | 11982 |
-| Yselle | 738 | 48.9 (±3.6) | 48.6 | 2.6 / 5.3 / 15.3 | 314 | 533 | 3682 | 916 | 100 | 7:20 | 16:03 (100%) | 14.8 | 7849 |
-| Wenna | 754 | 47.9 (±3.6) | 54.3 | 2.0 / 4.8 / 10.9 | 266 | 531 | 2333 | 500 | 55 | 6:57 | 16:07 (100%) | 14.8 | 6105 |
+| Windra | 704 | 49.3 (±3.7) | 42.6 | 6.2 / 2.8 / 10.5 | 500 | 548 | 8256 | 1432 | 269 | 6:49 | 13:25 (100%) | 15.0 | 13037 |
+| Svardan | 708 | 53.1 (±3.7) | 52.3 | 4.8 / 6.4 / 10.5 | 313 | 532 | 3016 | 636 | 78 | 8:57 | 17:24 (100%) | 14.7 | 7899 |
+| Rylith | 680 | 52.5 (±3.8) | 52.3 | 4.2 / 6.2 / 12.1 | 315 | 537 | 4762 | 1300 | 84 | 6:37 | 15:39 (100%) | 14.8 | 6879 |
+| Tor | 676 | 47.5 (±3.8) | 43.8 | 2.7 / 7.8 / 12.0 | 278 | 525 | 2218 | 601 | 55 | 8:45 | 17:35 (99%) | 14.6 | 6209 |
+| Mortessa | 724 | 48.3 (±3.6) | 52.0 | 10.5 / 4.6 / 8.3 | 461 | 539 | 4212 | 906 | 174 | 6:30 | 13:42 (100%) | 14.9 | 11708 |
+| Embra | 732 | 47.5 (±3.6) | 45.3 | 7.3 / 3.3 / 11.0 | 466 | 535 | 8519 | 1973 | 234 | 5:25 | 12:13 (100%) | 15.0 | 12560 |
+| Sylvarch | 716 | 44.4 (±3.6) | 42.9 | 3.0 / 5.3 / 11.2 | 267 | 536 | 1706 | 492 | 46 | 6:53 | 15:45 (100%) | 14.8 | 5715 |
+| Mogrul | 702 | 57.1 (±3.7) | 54.1 | 6.6 / 3.2 / 8.4 | 487 | 542 | 6380 | 883 | 250 | 6:30 | 13:53 (100%) | 15.0 | 13219 |
+| Malvessa | 746 | 45.8 (±3.6) | 46.3 | 3.9 / 6.2 / 12.6 | 307 | 537 | 3579 | 1024 | 77 | 6:37 | 15:30 (100%) | 14.8 | 7014 |
+| Kardun | 688 | 49.7 (±3.7) | 57.7 | 4.3 / 3.0 / 13.1 | 364 | 536 | 4745 | 1187 | 136 | 6:35 | 14:50 (100%) | 14.9 | 9761 |
+| Shendra | 738 | 51.6 (±3.6) | 55.8 | 4.5 / 6.3 / 12.4 | 327 | 529 | 3805 | 893 | 91 | 8:38 | 17:02 (100%) | 14.7 | 8272 |
+| Tresdar | 694 | 56.9 (±3.7) | 52.3 | 6.9 / 4.8 / 5.7 | 483 | 547 | 6465 | 688 | 233 | 7:20 | 15:05 (100%) | 14.9 | 11982 |
+| Vitrael | 738 | 48.9 (±3.6) | 48.6 | 2.6 / 5.3 / 15.3 | 314 | 533 | 3682 | 916 | 100 | 7:20 | 16:03 (100%) | 14.8 | 7849 |
+| Dazelle | 754 | 47.9 (±3.6) | 54.3 | 2.0 / 4.8 / 10.9 | 266 | 531 | 2333 | 500 | 55 | 6:57 | 16:07 (100%) | 14.8 | 6105 |
 
 1000 matches, 1000 decided (0 undecided at the cap); Dawn wins 47.6%.
 
@@ -618,7 +618,7 @@ next minute.
 | Two-hero edges: a structure within 60 s | 41.0% of 14458 (14.5 a match) | 50.0% of 10065 (10.1 a match) |
 | Hero kills (a minute) | 50 (1.6) | 35 (1.4) |
 | Comebacks: behind at 15:00 and won | 34.9% | 25.2% |
-| Hero win rates | 45.1 (Thorne) – 55.7% (Yselle) | 41.8 (Sable) – 55.7% (Aethra) |
+| Hero win rates | 45.1 (Sylvarch) – 55.7% (Vitrael) | 41.8 (Mortessa) – 55.7% (Rylith) |
 | Dawn wins | 44.1% | 48.2% |
 
 Team wipes are rare in bot play (61 in 1000 matches), so their rate is good to about ±10 points;
@@ -646,20 +646,20 @@ way at 30 s. `bots_take_up_pings_in_a_real_match_and_get_there` holds these rate
 
 | Hero | Picks | Win % (±95%) | Mid win % | K / D / A | GPM | XPM | Dmg / min | Hero dmg / min | CS | Lvl 6 | Lvl 11 (reached) | End lvl | End worth |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Veyra | 684 | 47.7 (±3.7) | 46.2 | 4.5 / 2.1 / 7.6 | 463 | 661 | 7003 | 1302 | 197 | 6:42 | 13:34 (99%) | 14.8 | 10267 |
-| Mordren | 762 | 55.0 (±3.5) | 55.6 | 3.9 / 4.0 / 8.3 | 317 | 612 | 2672 | 599 | 64 | 8:58 | 16:29 (97%) | 14.1 | 7222 |
-| Aethra | 720 | 55.7 (±3.6) | 57.2 | 3.6 / 4.4 / 9.4 | 317 | 623 | 4465 | 1278 | 69 | 6:35 | 15:21 (99%) | 14.3 | 6445 |
-| Grothak | 714 | 46.5 (±3.7) | 45.6 | 2.0 / 5.6 / 9.3 | 273 | 597 | 1909 | 542 | 41 | 8:50 | 16:58 (96%) | 13.8 | 5642 |
-| Sable | 710 | 41.8 (±3.6) | 39.5 | 6.7 / 3.9 / 5.7 | 407 | 625 | 3166 | 707 | 121 | 6:33 | 14:30 (98%) | 14.3 | 8866 |
-| Pyra | 698 | 49.7 (±3.7) | 46.8 | 5.1 / 2.6 / 7.8 | 431 | 646 | 7145 | 1684 | 174 | 5:25 | 12:47 (100%) | 14.8 | 10029 |
-| Thorne | 710 | 47.0 (±3.7) | 47.0 | 2.4 / 3.7 / 8.8 | 267 | 622 | 1521 | 465 | 36 | 6:58 | 15:21 (97%) | 14.2 | 5274 |
-| Grimjaw | 704 | 52.4 (±3.7) | 47.1 | 4.1 / 2.4 / 5.8 | 457 | 646 | 5163 | 707 | 186 | 6:25 | 14:11 (99%) | 14.6 | 10422 |
-| Morwen | 730 | 52.3 (±3.6) | 52.8 | 3.1 / 4.6 / 9.4 | 303 | 627 | 3163 | 961 | 58 | 6:37 | 14:59 (98%) | 14.3 | 6344 |
-| Brannoc | 720 | 49.9 (±3.7) | 52.7 | 3.3 / 2.0 / 9.4 | 360 | 638 | 4318 | 1127 | 111 | 6:31 | 14:19 (99%) | 14.6 | 8387 |
-| Kessa | 674 | 48.2 (±3.8) | 43.6 | 3.3 / 5.0 / 9.2 | 319 | 601 | 3398 | 822 | 70 | 8:40 | 16:35 (97%) | 14.0 | 7033 |
-| Haldor | 706 | 52.8 (±3.7) | 58.5 | 4.6 / 3.4 / 4.1 | 451 | 640 | 5120 | 562 | 170 | 7:18 | 15:01 (98%) | 14.3 | 9668 |
-| Yselle | 740 | 50.8 (±3.6) | 56.0 | 2.1 / 3.7 / 11.6 | 312 | 628 | 3282 | 836 | 81 | 6:55 | 14:54 (98%) | 14.4 | 6994 |
-| Wenna | 728 | 49.5 (±3.6) | 53.0 | 1.7 / 3.1 / 8.7 | 270 | 621 | 2221 | 522 | 44 | 6:56 | 15:26 (98%) | 14.2 | 5693 |
+| Windra | 684 | 47.7 (±3.7) | 46.2 | 4.5 / 2.1 / 7.6 | 463 | 661 | 7003 | 1302 | 197 | 6:42 | 13:34 (99%) | 14.8 | 10267 |
+| Svardan | 762 | 55.0 (±3.5) | 55.6 | 3.9 / 4.0 / 8.3 | 317 | 612 | 2672 | 599 | 64 | 8:58 | 16:29 (97%) | 14.1 | 7222 |
+| Rylith | 720 | 55.7 (±3.6) | 57.2 | 3.6 / 4.4 / 9.4 | 317 | 623 | 4465 | 1278 | 69 | 6:35 | 15:21 (99%) | 14.3 | 6445 |
+| Tor | 714 | 46.5 (±3.7) | 45.6 | 2.0 / 5.6 / 9.3 | 273 | 597 | 1909 | 542 | 41 | 8:50 | 16:58 (96%) | 13.8 | 5642 |
+| Mortessa | 710 | 41.8 (±3.6) | 39.5 | 6.7 / 3.9 / 5.7 | 407 | 625 | 3166 | 707 | 121 | 6:33 | 14:30 (98%) | 14.3 | 8866 |
+| Embra | 698 | 49.7 (±3.7) | 46.8 | 5.1 / 2.6 / 7.8 | 431 | 646 | 7145 | 1684 | 174 | 5:25 | 12:47 (100%) | 14.8 | 10029 |
+| Sylvarch | 710 | 47.0 (±3.7) | 47.0 | 2.4 / 3.7 / 8.8 | 267 | 622 | 1521 | 465 | 36 | 6:58 | 15:21 (97%) | 14.2 | 5274 |
+| Mogrul | 704 | 52.4 (±3.7) | 47.1 | 4.1 / 2.4 / 5.8 | 457 | 646 | 5163 | 707 | 186 | 6:25 | 14:11 (99%) | 14.6 | 10422 |
+| Malvessa | 730 | 52.3 (±3.6) | 52.8 | 3.1 / 4.6 / 9.4 | 303 | 627 | 3163 | 961 | 58 | 6:37 | 14:59 (98%) | 14.3 | 6344 |
+| Kardun | 720 | 49.9 (±3.7) | 52.7 | 3.3 / 2.0 / 9.4 | 360 | 638 | 4318 | 1127 | 111 | 6:31 | 14:19 (99%) | 14.6 | 8387 |
+| Shendra | 674 | 48.2 (±3.8) | 43.6 | 3.3 / 5.0 / 9.2 | 319 | 601 | 3398 | 822 | 70 | 8:40 | 16:35 (97%) | 14.0 | 7033 |
+| Tresdar | 706 | 52.8 (±3.7) | 58.5 | 4.6 / 3.4 / 4.1 | 451 | 640 | 5120 | 562 | 170 | 7:18 | 15:01 (98%) | 14.3 | 9668 |
+| Vitrael | 740 | 50.8 (±3.6) | 56.0 | 2.1 / 3.7 / 11.6 | 312 | 628 | 3282 | 836 | 81 | 6:55 | 14:54 (98%) | 14.4 | 6994 |
+| Dazelle | 728 | 49.5 (±3.6) | 53.0 | 1.7 / 3.1 / 8.7 | 270 | 621 | 2221 | 522 | 44 | 6:56 | 15:26 (98%) | 14.2 | 5693 |
 
 1000 matches, 1000 decided (0 undecided at the cap); Dawn wins 48.2%.
 
@@ -731,9 +731,9 @@ These need a mechanic or bot-logic change, so they are left for the owners of th
    surfaced a gap in the aim probe (it aimed at creeps hidden in the fog, which no spell may
    target); it now skips them, see commit "Probe: skip fogged creeps".
 9. **Shorter matches lean against the late scalers and the comebacks.** Round p2 changed no hero,
-   yet on the same 1000 matches Sable went from 46.6 to 41.8% and the side behind at 15:00 won
+   yet on the same 1000 matches Mortessa went from 46.6 to 41.8% and the side behind at 15:00 won
    25.2% instead of 34.9%: a 15-minute lead has less time to be undone, and the melee frames that
-   grow with levels and items get less of it. A per-hero pass for Sable and the catch-up bounty of
+   grow with levels and items get less of it. A per-hero pass for Mortessa and the catch-up bounty of
    recommendation 3 are the levers; making the bots more willing to defend would buy comebacks
    back only by lengthening matches again.
 
@@ -751,27 +751,27 @@ pays a killer bonus of `excess / 15` capped at 400 and an assist pool of `excess
 at 180, split among qualifying assisters alongside the existing 65. Equal teams and leads of
 exactly 1000 pay no comeback bonus.
 
-The retune changes damage taken as follows: Aethra 97% → 102%, Sable 103% → 95%, Brannoc
-86% → 92%, Haldor 99% → 102%, Yselle 88% → 86% and Wenna 85% → 82%. Grothak's bots build
-Cairnstone Mantle before Wayglass Shard. Veyra stays at 100% damage taken; Mordren and Kessa
+The retune changes damage taken as follows: Rylith 97% → 102%, Mortessa 103% → 95%, Kardun
+86% → 92%, Tresdar 99% → 102%, Vitrael 88% → 86% and Dazelle 85% → 82%. Tor's bots build
+Cairnstone Mantle before Wayglass Shard. Windra stays at 100% damage taken; Svardan and Shendra
 keep their p2 frames.
 
 | Hero | Picks | Win % (±95%) | Mid win % | K / D / A | GPM | XPM | Dmg / min | Hero dmg / min | CS | Lvl 6 | Lvl 11 (reached) | End lvl | End worth |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Veyra | 722 | 45.7 (±3.6) | 46.2 | 4.5 / 2.9 / 8.0 | 480 | 666 | 6901 | 1289 | 188 | 6:52 | 13:39 (99%) | 14.6 | 10418 |
-| Mordren | 682 | 57.9 (±3.7) | 57.8 | 4.3 / 3.7 / 9.4 | 342 | 628 | 2770 | 644 | 63 | 8:55 | 16:09 (96%) | 14.0 | 7908 |
-| Aethra | 740 | 55.5 (±3.6) | 60.1 | 3.3 / 5.0 / 10.0 | 325 | 628 | 4325 | 1259 | 62 | 6:42 | 15:12 (97%) | 14.0 | 6198 |
-| Grothak | 696 | 44.1 (±3.7) | 41.3 | 2.1 / 5.5 / 9.6 | 292 | 605 | 1929 | 542 | 41 | 8:49 | 16:43 (94%) | 13.7 | 6029 |
-| Sable | 696 | 50.3 (±3.7) | 51.3 | 8.3 / 3.4 / 6.9 | 471 | 647 | 3536 | 873 | 128 | 6:29 | 14:08 (99%) | 14.5 | 10019 |
-| Pyra | 714 | 51.8 (±3.7) | 48.8 | 6.1 / 3.2 / 8.6 | 476 | 662 | 7309 | 1894 | 169 | 5:26 | 12:48 (100%) | 14.7 | 10426 |
-| Thorne | 706 | 51.7 (±3.7) | 49.3 | 2.5 / 4.0 / 9.6 | 283 | 630 | 1524 | 489 | 34 | 6:57 | 15:13 (97%) | 14.1 | 5450 |
-| Grimjaw | 664 | 46.5 (±3.8) | 42.1 | 4.0 / 2.8 / 6.2 | 473 | 654 | 5137 | 687 | 181 | 6:29 | 14:07 (99%) | 14.4 | 10347 |
-| Morwen | 728 | 47.0 (±3.6) | 54.5 | 3.2 / 5.1 / 10.1 | 318 | 628 | 3141 | 979 | 55 | 6:36 | 15:09 (97%) | 14.1 | 6442 |
-| Brannoc | 694 | 50.9 (±3.7) | 50.8 | 3.3 / 2.3 / 10.2 | 373 | 647 | 4146 | 1085 | 104 | 6:39 | 14:16 (99%) | 14.5 | 8398 |
-| Kessa | 728 | 49.6 (±3.6) | 50.8 | 3.9 / 4.7 / 10.0 | 344 | 612 | 3470 | 893 | 65 | 8:33 | 16:16 (96%) | 13.9 | 7518 |
-| Haldor | 718 | 51.4 (±3.7) | 47.2 | 4.8 / 3.9 / 4.3 | 470 | 641 | 5084 | 541 | 163 | 7:33 | 15:07 (97%) | 14.1 | 9938 |
-| Yselle | 760 | 51.4 (±3.6) | 46.5 | 2.1 / 3.8 / 12.8 | 333 | 642 | 3454 | 904 | 82 | 6:32 | 14:33 (98%) | 14.3 | 7196 |
-| Wenna | 752 | 46.1 (±3.6) | 48.7 | 1.6 / 3.5 / 8.9 | 277 | 630 | 2121 | 514 | 40 | 6:57 | 15:20 (96%) | 14.1 | 5568 |
+| Windra | 722 | 45.7 (±3.6) | 46.2 | 4.5 / 2.9 / 8.0 | 480 | 666 | 6901 | 1289 | 188 | 6:52 | 13:39 (99%) | 14.6 | 10418 |
+| Svardan | 682 | 57.9 (±3.7) | 57.8 | 4.3 / 3.7 / 9.4 | 342 | 628 | 2770 | 644 | 63 | 8:55 | 16:09 (96%) | 14.0 | 7908 |
+| Rylith | 740 | 55.5 (±3.6) | 60.1 | 3.3 / 5.0 / 10.0 | 325 | 628 | 4325 | 1259 | 62 | 6:42 | 15:12 (97%) | 14.0 | 6198 |
+| Tor | 696 | 44.1 (±3.7) | 41.3 | 2.1 / 5.5 / 9.6 | 292 | 605 | 1929 | 542 | 41 | 8:49 | 16:43 (94%) | 13.7 | 6029 |
+| Mortessa | 696 | 50.3 (±3.7) | 51.3 | 8.3 / 3.4 / 6.9 | 471 | 647 | 3536 | 873 | 128 | 6:29 | 14:08 (99%) | 14.5 | 10019 |
+| Embra | 714 | 51.8 (±3.7) | 48.8 | 6.1 / 3.2 / 8.6 | 476 | 662 | 7309 | 1894 | 169 | 5:26 | 12:48 (100%) | 14.7 | 10426 |
+| Sylvarch | 706 | 51.7 (±3.7) | 49.3 | 2.5 / 4.0 / 9.6 | 283 | 630 | 1524 | 489 | 34 | 6:57 | 15:13 (97%) | 14.1 | 5450 |
+| Mogrul | 664 | 46.5 (±3.8) | 42.1 | 4.0 / 2.8 / 6.2 | 473 | 654 | 5137 | 687 | 181 | 6:29 | 14:07 (99%) | 14.4 | 10347 |
+| Malvessa | 728 | 47.0 (±3.6) | 54.5 | 3.2 / 5.1 / 10.1 | 318 | 628 | 3141 | 979 | 55 | 6:36 | 15:09 (97%) | 14.1 | 6442 |
+| Kardun | 694 | 50.9 (±3.7) | 50.8 | 3.3 / 2.3 / 10.2 | 373 | 647 | 4146 | 1085 | 104 | 6:39 | 14:16 (99%) | 14.5 | 8398 |
+| Shendra | 728 | 49.6 (±3.6) | 50.8 | 3.9 / 4.7 / 10.0 | 344 | 612 | 3470 | 893 | 65 | 8:33 | 16:16 (96%) | 13.9 | 7518 |
+| Tresdar | 718 | 51.4 (±3.7) | 47.2 | 4.8 / 3.9 / 4.3 | 470 | 641 | 5084 | 541 | 163 | 7:33 | 15:07 (97%) | 14.1 | 9938 |
+| Vitrael | 760 | 51.4 (±3.6) | 46.5 | 2.1 / 3.8 / 12.8 | 333 | 642 | 3454 | 904 | 82 | 6:32 | 14:33 (98%) | 14.3 | 7196 |
+| Dazelle | 752 | 46.1 (±3.6) | 48.7 | 1.6 / 3.5 / 8.9 | 277 | 630 | 2121 | 514 | 40 | 6:57 | 15:20 (96%) | 14.1 | 5568 |
 
 1000 matches, 1000 decided (0 undecided at the cap); Dawn wins 50.8%.
 
@@ -801,8 +801,36 @@ keep their p2 frames.
 The 25:07 median is inside the 22–27 minute target. The overall and 2000+ comeback rates
 improve, and the 5000+ rate rises from 7.5% on the same pre-retune seeds to 10.0%, but remains
 below p2's 10.9% on its different seed set. The 46–54% hero target is also not fully met:
-Veyra (45.7%) and Grothak (44.1%) are below it, while Mordren (57.9%) and Aethra (55.5%) are
+Windra (45.7%) and Tor (44.1%) are below it, while Svardan (57.9%) and Rylith (55.5%) are
 above it. These are the measured p3 results, with those four heroes and deep-deficit comebacks
 still needing a follow-up tune.
 
 _1000 matches from seed 1, every lineup played from both sides, cap 5400 s, 6 threads, 392 s wall._
+
+### Round h1: the 2015 homage roster (disables over mobility)
+
+The roster now uses its homage names and kits (`docs/heroes.md`). Ground dashes and escapes are
+gone, and only two engagers still move: Mortessa's Phantom Strike (enemy units only) and
+Shendra's Nether Swap. In their place come chained disables: Shackleshot, Storm Hammer,
+Frostbite, Light Strike Array, Berserker's Call (a taunt), Hex, Earth Spike, Magic Missile and
+Duel, plus Culling Blade's execute and Hallowed Grave.
+
+The first `balance_roster` run on the new kits failed the gate. Embra won 68.6%, because Light
+Strike Array's 2 s area stun at 225 + 0.8 AP was the strongest disable in the game. Shendra
+(39%), Tor (40%) and Svardan (42%) lost the most from the mobility cut. Two passes followed:
+
+| Hero | Before | After |
+| --- | --- | --- |
+| Embra | Light Strike Array 90/135/180/225 + 0.8 AP, stun 1.4/1.6/1.8/2 s; damage taken 94% | 75/110/145/180 + 0.6 AP, stun 1/1.2/1.4/1.6 s; damage taken 104% |
+| Windra | health 553 (+87) | health 530 (+83); damage taken stays 100% (the test dummy) |
+| Svardan | damage taken 103% | 95% |
+| Tor | damage taken 97% | 90% |
+| Shendra | damage taken 96% | 88% |
+| Sylvarch | damage taken 84% | 80% |
+| Dazelle | damage taken 82% | 79% |
+
+On the 400 matches of `balance_roster` after both passes, every hero wins 42.4–59.4% and Dawn
+wins 48.8%. Matches average 23:09 (p10 17:24, p90 28:37). Windra (59.4%) and Embra (57.1%)
+lead, and Shendra (42.4%), Tor (42.9%) and Dazelle (43.3%) trail. All five are inside the
+35–65% gate but outside the 46–54% target. Confirm them on the mirrored 1000-match
+`balance_batch` before the next nudge.

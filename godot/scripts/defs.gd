@@ -7,7 +7,7 @@ const SIZE := 4800.0
 const TICK := 1.0 / 30.0
 
 # --- unit snapshot layout (SimBridge.units(), UNIT_STRIDE floats per unit) ---
-const U_STRIDE := 32
+const U_STRIDE := 33
 const U_ID := 0
 const U_TEAM := 1
 const U_KIND := 2
@@ -43,6 +43,8 @@ const U_CHAN := 29
 const U_CHSLOT := 30
 ## Stun (or knockback) seconds left.
 const U_STUNT := 31
+## Crowd-control flags (the main flags word is full): CC_TAUNT, CC_HEX, CC_GRAVE.
+const U_CC := 32
 
 const K_HERO := 0
 const K_MELEE := 1
@@ -93,12 +95,20 @@ const F_ARMOR := 131072
 const F_VENOM := 262144
 const F_FRENZY := 524288
 const F_KNOCK := 1048576
-## Kessa's Skyfall: in the air, out of reach.
+## In the air, out of reach (no hero spell lifts a hero now; the sim keeps the state).
 const F_ALOFT := 2097152
-## Inside Yselle's Refraction: takes more damage.
+## Inside Vitrael's Refraction: takes more damage.
 const F_FRAIL := 4194304
-## Haldor's Unbound Edge: attacks cleave.
+## Attacks cleave (an item's cleave).
 const F_CLEAVE := 8388608
+
+# --- crowd-control flags (U_CC) ---
+## Taunted: Berserker's Call or a Duel forces it to attack the taunter.
+const CC_TAUNT := 1
+## Hexed: a harmless critter, no attacks, spells or items.
+const CC_HEX := 2
+## Under Hallowed Grave: cannot die.
+const CC_GRAVE := 4
 
 # --- projectiles (PROJ_STRIDE) ---
 const P_STRIDE := 10
@@ -180,6 +190,10 @@ const CHAT_SHORT: Array[String] = ["Push", "Attack", "Tharvok", "Get Back", "Def
 const CHAT_C: Array[Color] = [Color8(235, 195, 124), Color8(255, 118, 84), Color8(96, 196, 200),
 	Color8(244, 152, 94), Color8(120, 196, 255), Color8(170, 236, 220)]
 const CHAT_ACK: Array[String] = ["Pushing!", "Attacking!", "On Tharvok!", "Falling back!", "Defending!", "On my way!"]
+## Taunted (Berserker's Call, Duel), hexed and under Hallowed Grave.
+const TAUNT_C := Color8(255, 84, 52)
+const HEX_C := Color8(150, 222, 110)
+const GRAVE_C := Color8(250, 226, 120)
 ## Tharvok's river teal, the Tide Ember's flame and the Deep Pearl's sheen.
 const BOSS_C := Color8(96, 196, 200)
 const TIDE_C := Color8(255, 176, 92)
@@ -188,16 +202,25 @@ const HP_GREEN := Color8(66, 200, 92)
 const MANA_BLUE := Color8(70, 128, 230)
 
 # --- roster (docs/heroes.md); every kit is in the sim and every hero is playable ---
-const HEROES: Array[String] = ["Veyra", "Mordren", "Aethra", "Grothak", "Sable",
-	"Pyra", "Thorne", "Grimjaw", "Morwen", "Brannoc", "Kessa", "Haldor", "Yselle", "Wenna"]
-const TITLES: Array[String] = ["the Gale Marksman", "the Iron Vanguard", "the Star Arcanist",
-	"the Living Mountain", "the Veiled Blade", "the Ember Witch", "the Grove Warden",
-	"the Red Berserker", "the Grave Hexer", "the Thunder Engineer", "the Sky Talon",
-	"the Tempered Glaive", "the Glasswright", "the Bellkeeper"]
-const ROLES: Array[String] = ["Ranged · Carry", "Melee · Tank", "Ranged · Caster",
+const HEROES: Array[String] = ["Windra", "Svardan", "Rylith", "Tor", "Mortessa",
+	"Embra", "Sylvarch", "Mogrul", "Malvessa", "Kardun", "Shendra", "Tresdar", "Vitrael", "Dazelle"]
+## Stable asset keys (contract::HERO_SLUGS): models, portraits, icon sheets, splashes and
+## voices are filed under these, never under the display names above.
+const HERO_SLUGS: Array[String] = ["veyra", "mordren", "aethra", "grothak", "sable", "pyra",
+	"thorne", "grimjaw", "morwen", "brannoc", "kessa", "haldor", "yselle", "wenna"]
+const TITLES: Array[String] = ["the Gale Ranger", "the Stormblade Knight", "the Frostheart Maiden",
+	"the Living Avalanche", "the Shadowstrike Assassin", "the Ashen Pyromancer",
+	"the Verdant Prophet", "the Crimson Berserker", "the Hexbound Witch", "the Siege Marksman",
+	"the Vengeful Shrike", "the Dueling Commander", "the Prism Disruptor", "the Grave Priestess"]
+const ROLES: Array[String] = ["Ranged · Carry", "Melee · Initiator", "Ranged · Support",
 	"Melee · Initiator", "Melee · Assassin", "Ranged · Nuker", "Ranged · Support",
-	"Melee · Carry", "Ranged · Disabler", "Ranged · Artillery", "Melee · Ganker",
+	"Melee · Initiator", "Ranged · Disabler", "Ranged · Artillery", "Melee · Ganker",
 	"Melee · Carry", "Ranged · Controller", "Ranged · Support"]
+
+## The asset key for hero `h` (HERO_SLUGS), clamped into the roster.
+static func slug(h: int) -> String:
+	return HERO_SLUGS[clampi(h, 0, HERO_SLUGS.size() - 1)]
+
 const ACCENT: Array[Color] = [Color8(150, 214, 120), Color8(235, 195, 124), Color8(150, 170, 255),
 	Color8(214, 160, 92), Color8(190, 130, 230), Color8(255, 140, 70), Color8(170, 220, 110),
 	Color8(230, 90, 70), Color8(140, 230, 150), Color8(240, 190, 90), Color8(100, 220, 230),
@@ -223,20 +246,20 @@ const SPELL_COLORS := [
 
 ## Icon glyph per hero and slot (Ui.spell_icon).
 const SPELL_GLYPHS := [
-	["arrow", "wind", "chevrons", "rain"],
-	["crescent", "shield", "charge", "quake"],
-	["lance", "heal", "blink", "meteor"],
+	["arrow", "wind", "chain", "rain"],
+	["crescent", "shield", "stun", "fist"],
+	["lance", "heal", "frost", "meteor"],
 	["boulder", "shield", "quake", "meteor"],
-	["blink", "smoke", "drop", "eye"],
-	["orb", "flame", "chevrons", "ring"],
+	["blink", "lance", "drop", "eye"],
+	["orb", "flame", "ring", "ring"],
 	["vine", "heal", "tree", "thorns"],
-	["whirl", "flame", "charge", "fist"],
-	["skull", "eye", "frost", "wraiths"],
-	["cone", "orb", "chevrons", "meteor"],
-	["feather", "charge", "wind", "meteor"],
-	["crescent", "blink", "chevrons", "whirl"],
+	["whirl", "flame", "fist", "skull"],
+	["skull", "eye", "thorns", "wraiths"],
+	["cone", "orb", "rain", "meteor"],
+	["stun", "feather", "silence", "blink"],
+	["crescent", "haste", "crescent", "chain"],
 	["lance", "wall", "prism", "ring"],
-	["cone", "shield", "blink", "bell"],
+	["cone", "shield", "skull", "bell"],
 ]
 
 static func w(x: float, y: float, h: float = 0.0) -> Vector3:

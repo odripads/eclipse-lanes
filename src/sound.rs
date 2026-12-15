@@ -232,7 +232,9 @@ const TAKES: &[(&str, [&str; 2])] = &[
     ("wayglass", ["wayglass_1", "wayglass_2"]),
 ];
 
-/// The hero voices (docs/heroes.md order), 24 lines each in `VOICE_LINES` order.
+/// The hero voices (docs/heroes.md order), 24 lines each in `VOICE_LINES` order. The clips
+/// live under `assets/sfx/voice/<slug>/`, keyed by `contract::HERO_SLUGS`, not the
+/// display names.
 const VOICE_LINES: [&str; 24] = [
     "spawn1",
     "spawn2",
@@ -430,8 +432,8 @@ const BIND_SNAP: f32 = 0.2;
 /// shifts pitch).
 const CLAIM_OURS: [&str; 2] = ["gloamwell_claim", "favor"];
 const CLAIM_THEIRS: [&str; 2] = ["hex", "quake"];
-/// Stoneweight's count passing its first and second third (a rumble growing), a low layer
-/// under the pin's `stoneweight_crack`, and a Nightbound bind breaking early.
+/// Landslide's count passing its first and second third (a rumble growing), a low layer
+/// under the pin's `stoneweight_crack`, and a Deathmark bind breaking early.
 const PIN_STEP_SFX: [(&str, f32); 3] = [("", 0.), ("quake", 0.22), ("quake", 0.4)];
 const PIN_SFX: [&str; 1] = ["quake"];
 const BIND_BREAK_SFX: [&str; 1] = ["nightbound_break"];
@@ -491,18 +493,18 @@ const CAMP_HEAR_R: f32 = 1300.;
 
 /// Spell sound per hero (docs/heroes.md order) and slot Q W E R.
 const SPELL_SFX: [[&str; 4]; 14] = [
-    ["bow_shot", "dash", "dash", "arrow_rain"],
-    ["sword_hit_b", "shield", "dash", "quake"],
-    ["frost", "heal", "blink", "meteor"],
+    ["bow_shot", "dash", "bow_shot", "arrow_rain"],
+    ["sword_hit_b", "shield", "magic_cast", "roar"],
+    ["frost", "heal", "frost", "meteor"],
     ["boulder", "shield", "quake", "stoneweight_build"],
-    ["shadow_strike", "blink", "poison", "nightbound_bind"],
-    ["fire_explode", "inferno", "dash", "inferno"],
+    ["blink", "shadow_strike", "poison", "nightbound_bind"],
+    ["fire_explode", "inferno", "fire_explode", "inferno"],
     ["roots", "heal", "roots", "roots"],
-    ["whirlwind", "roar", "quake", "roar"],
-    ["magic_cast", "hex", "frost", "wraiths"],
-    ["cannon_shot", "grenade", "dash", "artillery"],
-    ["bow_shot", "dash", "roar", "quake"],
-    ["whirlwind", "dash", "sword_hit_a", "roar"],
+    ["whirlwind", "roar", "roar", "sword_hit_b"],
+    ["magic_cast", "hex", "quake", "wraiths"],
+    ["cannon_shot", "grenade", "artillery", "artillery"],
+    ["magic_cast", "whirlwind", "roar", "blink"],
+    ["whirlwind", "heal", "sword_hit_a", "roar"],
     ["frost", "shield", "magic_cast", "frost"],
     ["magic_cast", "shield", "heal", "heal"],
 ];
@@ -1531,7 +1533,7 @@ impl Audio {
                         }
                     }
                 }
-                // Grothak's Stoneweight pins (it cracks); Sable's Nightbound steps strike
+                // Tor's Landslide pins (it cracks); Mortessa's Deathmark steps strike
                 Cue::SpellImpact { src, slot: 3 } if hero(src) == Some(3) => {
                     self.play("stoneweight_crack", 0.6 * v, 0.05)
                 }
@@ -1800,10 +1802,10 @@ impl Audio {
         }
     }
 
-    /// Stoneweight and Nightbound by ear (round 4), from `Game::counterplay` (what our side
+    /// Landslide and Deathmark by ear (round 4), from `Game::counterplay` (what our side
     /// may know, so a hidden hero makes no sound): a rumble growing at each third of a
-    /// hero's pin count, a low layer under the pin's crack, Nightbound's break when a bind
-    /// breaks early (the bound hero got away, or Sable fell).
+    /// hero's pin count, a low layer under the pin's crack, Deathmark's break when a bind
+    /// breaks early (the bound hero got away, or Mortessa fell).
     fn counterplay(&self, g: &Game, listener: Vec2, team: usize) {
         for i in 0..10.min(g.units.len()) {
             let row = g.counterplay(i, team);
@@ -1864,7 +1866,7 @@ impl Audio {
         st.brawl_end = st.clock + 15.;
     }
 
-    /// Per-frame state: low health, Nightbound binds ending, the comeback, the siege
+    /// Per-frame state: low health, Deathmark binds ending, the comeback, the siege
     /// warning, music fades and the in-match music state.
     fn watch(&self, g: &Game, me: usize, heat: f32) {
         let now = get_time();
@@ -2018,6 +2020,27 @@ mod tests {
         for h in VOICE {
             for bytes in h {
                 assert_eq!(&bytes[0..4], b"OggS");
+            }
+        }
+    }
+
+    /// Each hero's bundled voice bank is the one under its asset key, so renaming a hero
+    /// never needs the clips moved.
+    #[test]
+    fn voices_are_keyed_by_hero_slug() {
+        use eclipse_lanes::contract::HERO_SLUGS;
+        assert_eq!(VOICE.len(), HERO_SLUGS.len());
+        for (h, slug) in HERO_SLUGS.iter().enumerate() {
+            for (k, line) in VOICE_LINES.iter().enumerate() {
+                let path = format!(
+                    "{}/assets/sfx/voice/{slug}/{line}.ogg",
+                    env!("CARGO_MANIFEST_DIR")
+                );
+                let disk = std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+                assert!(
+                    VOICE[h][k] == disk.as_slice(),
+                    "VOICE[{h}][{k}] is not {path}"
+                );
             }
         }
     }

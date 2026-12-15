@@ -69,7 +69,7 @@ var aim_plan := {}
 var shop_items: Array = []
 ## SimBridge.shrine() this frame (the HUD's minimap and Favor chip read it).
 var shrine := {}
-## SimBridge.counterplay() this frame: Stoneweight pin counts and Nightbound binds, as
+## SimBridge.counterplay() this frame: Landslide pin counts and Deathmark binds, as
 ## Dawn may know them (fx draws the leash, the overlay the pin and step strips).
 var counter := PackedFloat32Array()
 ## The player's own courier (SimBridge.courier(0)), refreshed with `stats`.
@@ -259,7 +259,7 @@ func _load() -> void:
 		(mesh as GeometryInstance3D).transparency = 0.65
 	var kv := names.size() + stalls.size()
 	veiled.global_position = world.at(at.x + ((kv % 8) - 3.5) * 160.0, at.y + ((kv / 8) - 2.0) * 160.0)
-	# an invisible allied hero (e.g. Sable in Smoke Veil) sets per-mesh transparency on a
+	# an invisible allied hero (the invisibility state the sim keeps) sets per-mesh transparency on a
 	# skinned, outlined hero: stage one behind the loading card so that pipeline compiles here
 	var veiled_hero_name := Models.name_for(Defs.K_HERO, hero, 0)
 	var veiled_hero := Models.instantiate(veiled_hero_name)
@@ -446,7 +446,7 @@ func _frame(dt: float) -> void:
 	_handle_spawned(bridge.take_spawned())
 	Perf.add_since("cues", tc)
 	var udt := dt if animating else 0.0
-	# gameplay timing (warning rings, Kessa's glide) keeps the sim's clock; in the ending,
+	# gameplay timing (warning rings, Shendra's glide) keeps the sim's clock; in the ending,
 	# with the sim stopped, it runs on in real time like the rest of the world
 	var gdt := sim_dt if running else udt
 	UnitView.sim_dt = gdt
@@ -1195,6 +1195,10 @@ func cast(slot: int, screen: Vector2) -> void:
 		msg = "Respawning"
 	elif block == "stunned":
 		msg = "Stunned"
+	elif block == "taunted":
+		msg = "Taunted    •    Can't cast"
+	elif block == "hexed":
+		msg = "Hexed    •    Can't cast"
 	elif block == "silenced":
 		msg = "Silenced    •    Can't cast"
 	elif block == "rooted":
@@ -1478,7 +1482,7 @@ func _update_aim() -> void:
 	aim_plan = aim_at(aim_slot, get_viewport().get_mouse_position())
 	var col: Color = Defs.SPELL_COLORS[hero][aim_slot] if hero < Defs.SPELL_COLORS.size() else Defs.GOLD
 	var v := units.view(0)
-	# Yselle's glass wall (hero 12, slot 1) previews as the wall itself
+	# Vitrael's glass wall (hero 12, slot 1) previews as the wall itself
 	var wall := Fx.GLASS_WALL if hero == 12 and aim_slot == 1 else 0.0
 	fx.aim(aim_plan, col, v.global_position if v else Vector3.INF, wall)
 

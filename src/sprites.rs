@@ -562,7 +562,7 @@ pub fn unit(g: &Game, i: usize, time: f32, cast_at: Option<f32>, look: Look) -> 
                 (2.5 - t).clamp(0., 1.)
             }
         });
-        // Skyfall: the body arcs up and over while its shadow glides to the landing
+        // In flight: the body arcs up and over while its shadow glides to the landing
         let aloft = g.inner.ex[i].aloft;
         let lift = if aloft > 0. {
             (std::f32::consts::PI * (1. - aloft / eclipse_lanes::sim::SKYFALL_TIME)).sin() * 220.
@@ -660,13 +660,13 @@ const LEGACY_LOOK: [(usize, [u8; 3], f32); 10] = [
     (0, [255, 255, 255], 1.),
     (1, [255, 255, 255], 1.),
     (2, [255, 255, 255], 1.),
-    (1, [176, 160, 140], 1.15), // Grothak: stone
-    (1, [236, 136, 220], 0.92), // Sable: magenta
-    (2, [255, 156, 96], 0.96),  // Pyra: flame
-    (2, [150, 230, 128], 1.03), // Thorne: leaf
-    (1, [255, 108, 96], 1.1),   // Grimjaw: blood
-    (2, [126, 236, 214], 0.98), // Morwen: spectral
-    (0, [178, 150, 136], 1.12), // Brannoc: gunmetal
+    (1, [176, 160, 140], 1.15), // Tor: stone
+    (1, [236, 136, 220], 0.92), // Mortessa: magenta
+    (2, [255, 156, 96], 0.96),  // Embra: flame
+    (2, [150, 230, 128], 1.03), // Sylvarch: leaf
+    (1, [255, 108, 96], 1.1),   // Mogrul: blood
+    (2, [126, 236, 214], 0.98), // Malvessa: spectral
+    (0, [178, 150, 136], 1.12), // Kardun: gunmetal
 ];
 
 fn legacy_hero(u: &Unit, hero: usize, time: f32, attack: f32) {

@@ -330,7 +330,7 @@ impl Smoke {
         }
     }
 
-    /// Every hero, both teams' creeps, Thorne's treant and the towers' scale, on
+    /// Every hero, both teams' creeps, Sylvarch's treant and the towers' scale, on
     /// the middle lane with the trees around them.
     fn report_soak(&self) {
         for (what, v) in [("frame interval", &self.soak), ("CPU work", &self.work)] {
@@ -362,7 +362,7 @@ impl Smoke {
         let c = LANES[1][1].lerp(LANES[1][2], 0.5);
         let along = (LANES[1][2] - LANES[1][1]).normalize();
         let side = along.perp();
-        // Thorne summons the treant beside the line
+        // Sylvarch summons the treant beside the line
         let thorne = hero_unit(g, 6);
         g.units[thorne].pos = c;
         g.units[thorne].mana = g.units[thorne].max_mana;

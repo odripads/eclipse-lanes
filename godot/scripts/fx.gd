@@ -40,7 +40,7 @@ var _aim_target: Decal
 ## Out of cast range: the path the hero walks before casting, and where it stops.
 var _aim_walk: Decal
 var _aim_stand: Decal
-## Nightbound, one pair per binder in sight: the leash ring round her and the tether to
+## Deathmark, one pair per binder in sight: the leash ring round her and the tether to
 ## the bound hero (`_draw_binds`).
 var _leash_rings: Array[Decal] = []
 var _tethers: Array[Decal] = []
@@ -330,13 +330,79 @@ static func mark_sigil(h: float) -> Node3D:
 	root.add_child(ring)
 	return root
 
+## Taunted: a red "!" over the head (it must go and hit its taunter) and an angry ring.
+static func taunt_sigil(h: float) -> Node3D:
+	var root := Node3D.new()
+	root.position.y = h + 0.75
+	var mat: Material = _shared("taunt_mat", func() -> Resource: return emissive(Defs.TAUNT_C, 4.0, 0.95))
+	var bar := MeshInstance3D.new()
+	bar.mesh = _shared("taunt_bar", func() -> Resource:
+		var b := BoxMesh.new()
+		b.size = Vector3(0.14, 0.46, 0.14)
+		return b)
+	bar.material_override = mat
+	bar.position.y = 0.18
+	bar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(bar)
+	var dot := MeshInstance3D.new()
+	dot.mesh = _shared("taunt_dot", func() -> Resource:
+		var b := BoxMesh.new()
+		b.size = Vector3(0.15, 0.15, 0.15)
+		return b)
+	dot.material_override = mat
+	dot.position.y = -0.18
+	dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(dot)
+	var glow := MeshInstance3D.new()
+	glow.mesh = spark_mesh(1.2, Defs.TAUNT_C)
+	root.add_child(glow)
+	var ring := decal("ring", Vector2(2.2, 2.2), Color(Defs.TAUNT_C, 0.95))
+	ring.position.y = -root.position.y
+	root.add_child(ring)
+	return root
+
+## Hexed: a green swirl of motes round a shrunken critter and a sickly ground ring.
+static func hex_swirl(h: float) -> Node3D:
+	var root := Node3D.new()
+	root.add_child(decal("ring", Vector2(1.8, 1.8), Color(Defs.HEX_C, 0.9)))
+	var p := _motes(Defs.HEX_C, 20, 0.9, 0.18, 0.7, 1.2)
+	p.position.y = 0.3
+	root.add_child(p)
+	var leaf := MeshInstance3D.new()
+	leaf.mesh = spark_mesh(0.8, Defs.HEX_C.lightened(0.2))
+	leaf.position.y = h * 0.6 + 0.4
+	root.add_child(leaf)
+	return root
+
+## Hallowed Grave: a golden halo above the head and light rising round the body (it
+## cannot die while it lasts).
+static func grave_halo(h: float) -> Node3D:
+	var root := Node3D.new()
+	var halo := MeshInstance3D.new()
+	halo.mesh = _shared("grave_torus", func() -> Resource:
+		var t := TorusMesh.new()
+		t.inner_radius = 0.34
+		t.outer_radius = 0.42
+		t.rings = 6
+		t.ring_segments = 20
+		return t)
+	halo.material_override = _shared("grave_mat", func() -> Resource: return emissive(Defs.GRAVE_C, 3.5, 0.9))
+	halo.position.y = h + 0.55
+	halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(halo)
+	root.add_child(decal("ring", Vector2(2.4, 2.4), Color(Defs.GRAVE_C, 0.85)))
+	var p := _motes(Defs.GRAVE_C, 22, 1.1, 0.16, 0.6, 2.0)
+	p.position.y = 0.2
+	root.add_child(p)
+	return root
+
 ## Poison bubbles rising off a unit (damage over time).
 static func poison_bubbles(h: float) -> Node3D:
 	var p := _motes(Defs.POISON_C, 14, 1.0, 0.18, h * 0.3, 1.0)
 	p.position.y = h * 0.45
 	return p
 
-## A red aura and embers (Red Tempest, Battle Fervor frenzy).
+## A red aura and embers (God's Strength, Battle Fervor frenzy).
 static func rage_aura(h: float, strong: bool) -> Node3D:
 	var root := Node3D.new()
 	if strong:
@@ -346,7 +412,7 @@ static func rage_aura(h: float, strong: bool) -> Node3D:
 	root.add_child(p)
 	return root
 
-## Stone plates orbiting the waist (Granite Skin armour).
+## Stone plates orbiting the waist (Craggy Exterior armour).
 static func stone_skin(h: float) -> Node3D:
 	var root := Node3D.new()
 	root.position.y = h * 0.45
@@ -381,7 +447,7 @@ static func frail_shards(h: float) -> Node3D:
 	root.add_child(p)
 	return root
 
-## Embers streaming off Haldor while Unbound Edge makes his attacks cleave.
+## Embers streaming off a hero whose attacks cleave.
 static func cleave_embers(h: float) -> Node3D:
 	var root := Node3D.new()
 	root.add_child(decal("ring", Vector2(2.6, 2.6), Color(1.0, 0.55, 0.25, 0.8)))
@@ -495,9 +561,12 @@ func warm_up(at: Vector2) -> Array:
 	for k in range(7, 25):
 		for h in [0, 5]:
 			spell(k, h % 2, at, to, 220.0, 1.4, h, k % 4)
-	# the new heroes' own looks: Skyfall's shadow, Beckon's ring, a Shardburst
-	spell(16, 0, at, to, 260.0, 1.0, 10, 3)
-	spell(16, 0, at, to, 60.0, 0.5, 13, 2)
+	# the reworked kits' own looks: Light Strike Array's ring of fire, a Storm Hammer
+	# area stun, Malvessa's hex seal, the Duel arena, a Shardstrike
+	spell(16, 0, at, to, 225.0, 0.5, 5, 2)
+	spell(7, 0, to, to, 255.0, 0.5, 1, 2)
+	spell(9, 0, to, to, 40.0, 0.6, 8, 1)
+	spell(4, 0, at, to, 0.0, 3.0, 11, 3)
 	spell(24, 0, to, to, 175.0, 0.5, 12, 0)
 	for preset in ["hit", "hit_melee", "level", "dust"]:
 		burst(preset, world.at(at.x, at.y, 1.0))
@@ -507,7 +576,7 @@ func warm_up(at: Vector2) -> Array:
 			add_child(p)
 		p.global_position = world.at(at.x, at.y, 1.5)
 		made.append(p)
-	for spec: Array in [[18, 3, 0], [10, 5, 0], [10, 9, 1], [12, 4, 3], [12, 8, 0]]:
+	for spec: Array in [[18, 3, 0], [10, 5, 0], [10, 9, 1], [12, 4, 3], [12, 8, 0], [7, 1, 2], [0, 4, 1], [7, 10, 0]]:
 		var m := _make_missile(spec[0], spec[1], spec[2])
 		m.visible = true
 		m.global_position = world.at(at.x, at.y, 1.6)
@@ -515,13 +584,13 @@ func warm_up(at: Vector2) -> Array:
 	for kind in [10, 11, 18, 19, 20, 22, 23, 24]:
 		var z := PackedFloat32Array([at.x, at.y, to.x, to.y, 220.0, 0, kind, 2.0, -1, -1, 0, 6])
 		made.append(_make_zone(z, 0))
-	# Refraction: Yselle's field (a chill-field zone drawn as rose glass)
+	# Refraction: Vitrael's field (a chill-field zone drawn as rose glass)
 	made.append(_make_zone(PackedFloat32Array([at.x, at.y, at.x, at.y, 275.0, 0, 20, 2.0, -1, -1, 0, 12]), 0))
 	var h := 2.2
 	for n: Node3D in [shield_bubble(h), stun_stars(h), haste_wisps(h), slow_frost(h), root_vines(h),
 			silence_sigil(h), channel_glow(h, Defs.GOLD), mark_sigil(h), poison_bubbles(h),
 			rage_aura(h, true), rage_aura(h, false), stone_skin(h), venom_drip(h), frail_shards(h),
-			cleave_embers(h)]:
+			cleave_embers(h), taunt_sigil(h), hex_swirl(h), grave_halo(h)]:
 		add_child(n)
 		n.global_position = world.at(at.x, at.y)
 		if n is GPUParticles3D:
@@ -1034,7 +1103,7 @@ func spell(kind: int, team: int, from: Vector2, to: Vector2, radius: float, dura
 			else:
 				burst("dust", a + Vector3(0, 0.3, 0), Color(0.65, 0.6, 0.5, 0.45), 8, 0.3)
 			return
-	if hero == -2:  # delayed landing (Cinder Comet impact)
+	if hero == -2:  # delayed landing (Glacial Comet impact)
 		_ring(b, r, Color(1.0, 0.6, 0.25), 0.7, "blast", true)
 		_ring(b, r * 1.1, Color(1.0, 0.85, 0.5), 0.8)
 		_ring(b, r * 0.9, Color(0.4, 0.25, 0.15, 0.9), 3.0, "cracks", false)
@@ -1045,52 +1114,85 @@ func spell(kind: int, team: int, from: Vector2, to: Vector2, radius: float, dura
 		return
 	var key := "%d:%d" % [hero, slot]
 	match key:
-		"0:0":  # Galeshaft
+		"0:0":  # Powershot
 			var a1 := a + Vector3(0, 1.4, 0)
 			var b1 := b + Vector3(0, 1.4, 0)
 			_mover(a1, b1, col, duration, 1.0)
 			_streak(a1, b1, col, duration + 0.25, 0.12)
 			_ring(a + (b - a) * 0.5, (b - a).length() * 0.5, Color(col, 0.0), 0.01)
-		"0:1", "1:1":  # Gale Step / Bulwark
+		"0:1", "1:1":  # Windrun / Warcry
 			_ring(a, 1.6, col, 0.5)
 			burst("level", a + Vector3(0, 0.2, 0), col, 36)
-		"0:2", "2:2":  # Vault / Blink
-			burst("hit", a + Vector3(0, 1.0, 0), col, 20)
-			burst("hit", b + Vector3(0, 1.0, 0), col, 26)
-			_streak(a + Vector3(0, 0.6, 0), b + Vector3(0, 0.6, 0), col, 0.35, 0.18)
-			if hero == 0:
-				burst("dust", a + Vector3(0, 0.3, 0), Color(0.75, 0.68, 0.55, 0.6), 12, 0.4)
-		"1:2":  # Charge
-			_streak(a + Vector3(0, 0.8, 0), b + Vector3(0, 0.8, 0), col, 0.35, 0.3)
-			_ring(b, r, col, 0.45)
-			burst("dust", b + Vector3(0, 0.3, 0), Color(0.75, 0.68, 0.55, 0.8), 30, r * 0.4)
-			_shake(b, 0.2)
-		"0:3":  # Sky Barrage: the channel's arrow rain is drawn from its zone
+		"0:2":  # Shackleshot: an arrow trailing a chain (the stun and the shackle follow)
+			_mover(a + Vector3(0, 1.4, 0), b + Vector3(0, 1.1, 0), col, maxf(duration, 0.2), 0.8)
+			_streak(a + Vector3(0, 1.35, 0), b + Vector3(0, 1.05, 0), Color(0.85, 0.85, 0.8), duration + 0.2, 0.05)
+		"1:2":  # Storm Hammer: a crackle at his hand; the hammer itself flies (missile)
+			burst("hit", a + Vector3(0, 1.6, 0), Defs.STUN_C, 18, 0.3)
+			_flash(a + Vector3(0, 1.6, 0), Color(0.6, 0.75, 1.0), 3.0, 5.0, 0.2)
+		"2:2":  # Frostbite: a shard of ice streaks to the victim and freezes it
+			_streak(a + Vector3(0, 1.2, 0), b + Vector3(0, 0.9, 0), Defs.FROST_C, 0.3, 0.1)
+			_ring(b, 1.3, Defs.FROST_C, 0.5, "blast")
+		"4:1":  # Stifling Dagger: a flick of the wrist (the dagger flies as a missile)
+			burst("hit", a + Vector3(0, 1.2, 0), col, 10, 0.2)
+		"5:2":  # Light Strike Array: sparks at her hand (the ring of fire is the telegraph)
+			burst("hit", a + Vector3(0, 1.4, 0), Defs.FIRE_C, 16, 0.3)
+		"7:2":  # Berserker's Call: a red shout ring rolling out and the ground shaking
+			_ring(a, r, Defs.TAUNT_C, 0.55, "blast")
+			_ring(a, r * 0.65, Color(1.0, 0.85, 0.7, 0.9), 0.4)
+			burst("hit_melee", a + Vector3(0, 1.4, 0), Defs.TAUNT_C, 36, 0.8)
+			_flash(a + Vector3(0, 1.8, 0), Defs.TAUNT_C, 5.0, r * 2.0, 0.4)
+			_shake(a, 0.3)
+		"7:3":  # Culling Blade: a heavy red cleave across the victim
+			_streak(a + Vector3(0, 1.6, 0), b + Vector3(0, 0.6, 0), Defs.BLOOD_C, 0.3, 0.3)
+			burst("hit_melee", b + Vector3(0, 1.0, 0), Defs.BLOOD_C, 44, 0.6)
+			_flash(b + Vector3(0, 1.2, 0), Defs.BLOOD_C, 6.0, 7.0, 0.35)
+			_shake(b, 0.3)
+		"8:1":  # Hex: a green curse flies to the victim (the seal snaps at it)
+			_streak(a + Vector3(0, 1.3, 0), b + Vector3(0, 1.0, 0), Defs.HEX_C, 0.3, 0.08)
+		"8:2":  # Earth Spike: stone spikes burst up along the line, one after another
+			_streak(a + Vector3(0, 0.25, 0), b + Vector3(0, 0.25, 0), Defs.STONE_C, 0.45, r)
+			for k in 6:
+				var q := a.lerp(b, (k + 0.5) / 6.0)
+				burst("dust", q + Vector3(0, 0.4, 0), Color(0.72, 0.62, 0.48, 0.85), 12, r * 0.6)
+				_ring(q, r * 1.2, Defs.STONE_C.lightened(0.2), 0.3 + 0.05 * k)
+			_shake(a.lerp(b, 0.5), 0.2)
+		"9:2":  # Shrapnel: a muzzle flash, then the field (its zone) peppers the ground
+			burst("hit_melee", a + Vector3(0, 1.3, 0), Color(1.0, 0.8, 0.45), 18, 0.3)
+			_ring(b, r, Color(1.0, 0.7, 0.35, 0.9), 0.5)
+		"10:0":  # Magic Missile: a flare at her claws (the bolt is the missile)
+			burst("hit", a + Vector3(0, 1.3, 0), col, 18, 0.3)
+			_flash(a + Vector3(0, 1.4, 0), col, 3.0, 5.0, 0.2)
+		"11:1":  # Press the Attack: a golden flare, the snares burning off
+			_ring(a, 1.8, col, 0.5)
+			burst("level", a + Vector3(0, 0.3, 0), Color(1.0, 0.85, 0.5), 40)
+			_flash(a + Vector3(0, 1.5, 0), Color(1.0, 0.85, 0.5), 3.0, 6.0, 0.4)
+		"13:2":  # Hallowed Grave: a beam of gold onto the ally (its halo is a status look)
+			_streak(a + Vector3(0, 1.6, 0), b + Vector3(0, 1.2, 0), Defs.GRAVE_C, 0.4, 0.1)
+			_ring(b, 1.6, Defs.GRAVE_C, 0.6)
+			burst("level", b + Vector3(0, 0.3, 0), Defs.GRAVE_C, 40)
+		"0:3":  # Focus Volley: the channel's arrow rain is drawn from its zone
 			burst("level", a + Vector3(0, 0.3, 0), col, 30)
 			_ring(b, r, col, 0.45)
-		"1:0":  # Crescent Cleave
+		"1:0":  # Great Cleave
 			_ring(a, r, col, 0.35)
 			_ring(a, r * 0.8, Color(1, 1, 1, 0.8), 0.25)
 			burst("hit_melee", a + Vector3(0, 1.0, 0), col, 30, r * 0.6)
-		"1:3":  # Ironquake
-			_ring(a, r, Color(0.45, 0.3, 0.2, 0.95), 2.6, "cracks", false)
-			_ring(a, r, col, 0.6)
-			_ring(a, r * 0.6, Color(1.0, 0.8, 0.5), 0.45)
-			for k in 3:
-				burst("dust", a + Vector3(0, 0.4, 0), Color(0.72, 0.62, 0.48, 0.8), 40, r * 0.5)
-			_flash(a + Vector3(0, 1.5, 0), Color(1.0, 0.7, 0.4), 5.0, r * 2.5, 0.5)
-			_shake(a, 0.55)
-		"2:0":  # Frost Lance
+		"1:3":  # God's Strength: a roar of red
+			_ring(a, 2.6, Defs.BLOOD_C, 0.6)
+			burst("level", a + Vector3(0, 0.3, 0), Defs.BLOOD_C, 50)
+			_flash(a + Vector3(0, 1.5, 0), Defs.BLOOD_C, 5.0, 8.0, 0.5)
+			_shake(a, 0.25)
+		"2:0":  # Crystal Nova
 			_mover(a + Vector3(0, 1.6, 0), b + Vector3(0, 0.6, 0), col, 0.15, 0.9)
 			_ring(b, r, col, 0.45, "blast")
 			_ring(b, r * 1.05, Color(0.85, 0.95, 1.0), 1.2, "area", false)
 			burst("hit_melee", b + Vector3(0, 0.6, 0), col, 40, r * 0.6)
 			_flash(b + Vector3(0, 1.5, 0), col, 4.0, r * 3.0, 0.4)
-		"2:1":  # Mending Light
+		"2:1":  # Arcane Mend
 			_ring(a, r, Color(0.55, 1.0, 0.6), 0.6)
 			burst("level", a + Vector3(0, 0.3, 0), Color(0.55, 1.0, 0.6), 50)
 			_flash(a + Vector3(0, 2, 0), Color(0.6, 1.0, 0.6), 3.0, 8.0, 0.6)
-		"2:3":  # Cinder Comet: warning circle and a meteor dropping onto it
+		"2:3":  # Glacial Comet: warning circle and a meteor dropping onto it
 			_ring(b, r, Color(1.0, 0.55, 0.25, 0.9), duration, "area", false)
 			_ring(b, r, Color(1.0, 0.8, 0.4), duration, "ring", true)
 			var m := MeshInstance3D.new()
@@ -1109,33 +1211,31 @@ func spell(kind: int, team: int, from: Vector2, to: Vector2, radius: float, dura
 			tail.explosiveness = 0.0
 			m.add_child(tail)
 			tail.emitting = true
-		"10:0":  # Razor Feathers: three saffron quills fly down the line
+		"10:1":  # Wave of Terror: three saffron quills fly down the line
 			var side := (b - a).normalized().cross(Vector3.UP) * 0.45
 			for k in 3:
 				var o := side * (k - 1)
 				_mover(a + o + Vector3(0, 1.3, 0), b + o + Vector3(0, 1.1, 0), col, duration, 0.7)
 				_streak(a + o + Vector3(0, 1.2, 0), b + o + Vector3(0, 1.0, 0), col, duration + 0.15, 0.06)
 			burst("hit", b + Vector3(0, 1.0, 0), col, 18)
-		"10:1":  # Talon Dive: she lands claws first
-			_ring(b, r, col, 0.4, "blast")
-			_ring(b, r * 0.7, Color(1, 1, 1, 0.8), 0.3)
-			burst("hit_melee", b + Vector3(0, 0.8, 0), col, 34, r * 0.4)
-			burst("dust", b + Vector3(0, 0.3, 0), Color(0.75, 0.68, 0.55, 0.8), 22, r * 0.4)
-			_shake(b, 0.15)
 		"10:2":  # Shrike Cry: two rings of sound and a violet hush
 			_ring(a, r, col, 0.45)
 			_ring(a, r * 0.75, Color(Defs.SILENCE_C, 0.9), 0.35)
 			burst("level", a + Vector3(0, 1.4, 0), Defs.SILENCE_C, 30, 0.6)
 			_flash(a + Vector3(0, 1.8, 0), col, 3.0, r * 2.0, 0.3)
-		"10:3":  # Skyfall: a beat of the wings and she is off the ground
-			_ring(a, 2.0, col, 0.45)
-			burst("dust", a + Vector3(0, 0.3, 0), Color(0.75, 0.7, 0.62, 0.8), 30, 1.0)
-			burst("level", a + Vector3(0, 0.5, 0), col, 40)
-		"11:3":  # Unbound Edge: the glaive's edge flares ember-bright
-			_ring(a, 2.4, col, 0.5)
-			burst("hit_melee", a + Vector3(0, 1.4, 0), col, 40, 0.8)
-			burst("level", a + Vector3(0, 0.3, 0), col, 36)
-			_flash(a + Vector3(0, 1.6, 0), col, 4.0, 7.0, 0.45)
+		"10:3":  # Nether Swap: two flashes of violet, one where each of them now stands
+			for q: Vector3 in [a, b]:
+				_ring(q, 1.8, col, 0.45, "blast")
+				burst("level", q + Vector3(0, 0.5, 0), col, 30)
+			_streak(a + Vector3(0, 1.0, 0), b + Vector3(0, 1.0, 0), Color(col, 0.8), 0.3, 0.12)
+			_flash(a.lerp(b, 0.5) + Vector3(0, 1.5, 0), col, 4.0, a.distance_to(b) * 0.6 + 3.0, 0.35)
+		"11:3":  # Duel: a gold arena ring round the two duellists for the duel's length
+			var mid := a.lerp(b, 0.5)
+			var rr := a.distance_to(b) * 0.5 + 1.8
+			_ring(mid, rr, Color(Defs.GOLD, 0.95), maxf(duration, 0.5), "area", false)
+			_ring(mid, rr, Color(1.0, 0.85, 0.5), 0.5, "blast")
+			burst("hit_melee", mid + Vector3(0, 1.2, 0), Defs.GOLD, 30, 0.6)
+			_flash(mid + Vector3(0, 1.8, 0), Defs.GOLD, 4.0, rr * 2.0, 0.4)
 		"13:0":  # Peal: a ringing golden wave rolls down the line
 			_streak(a + Vector3(0, 0.9, 0), b + Vector3(0, 0.9, 0), col, duration + 0.1, 0.35)
 			for k in 3:
@@ -1151,13 +1251,7 @@ func spell(kind: int, team: int, from: Vector2, to: Vector2, radius: float, dura
 			burst("level", a + Vector3(0, 0.3, 0), col, 60, 1.0)
 			_flash(a + Vector3(0, 2.5, 0), col, 5.0, r * 1.5, 0.7)
 		_:
-			# other heroes' generic bursts (Battle Fervor, Red Tempest, Bulwark-like buffs)
-			if hero == 7 and slot == 3:  # Red Tempest: a roar of red
-				_ring(a, 2.6, Defs.BLOOD_C, 0.6)
-				burst("level", a + Vector3(0, 0.3, 0), Defs.BLOOD_C, 50)
-				_flash(a + Vector3(0, 1.5, 0), Defs.BLOOD_C, 5.0, 8.0, 0.5)
-				_shake(a, 0.25)
-				return
+			# other heroes' generic bursts (Battle Fervor and other buffs)
 			if radius > 90.0:
 				_ring(b, r, col, maxf(duration, 0.4))
 				burst("hit", b + Vector3(0, 0.6, 0), col, 30, r * 0.5)
@@ -1168,9 +1262,12 @@ func spell(kind: int, team: int, from: Vector2, to: Vector2, radius: float, dura
 func _spell_kind(kind: int, team: int, a: Vector3, b: Vector3, r: float, duration: float, col: Color, hero: int, slot: int) -> void:
 	var up := Vector3(0, 1.0, 0)
 	match kind:
-		7:  # stun impact: stars and a hard spark
+		7:  # stun impact: stars and a hard spark (an area stun, e.g. Storm Hammer, rings its reach)
 			burst("hit_melee", b + up, Defs.STUN_C, 30)
 			_ring(b, 1.2, Defs.STUN_C, 0.4)
+			if r > 2.0:
+				_ring(b, r, Defs.STUN_C, 0.45, "blast")
+				_ring(b, r * 1.05, Color(0.7, 0.8, 1.0, 0.9), 0.5)
 			_flash(b + up, Defs.STUN_C, 3.0, 5.0, 0.3)
 			_shake(b, 0.12)
 		8:  # root: vines racing from the caster and bursting up at the target
@@ -1178,7 +1275,10 @@ func _spell_kind(kind: int, team: int, a: Vector3, b: Vector3, r: float, duratio
 				_streak(a + Vector3(0, 0.25, 0), b + Vector3(0, 0.25, 0), Defs.ROOT_C, 0.45, 0.12)
 			burst("hit", b + Vector3(0, 0.4, 0), Defs.ROOT_C, 26, 0.5)
 			_ring(b, 1.1, Defs.ROOT_C, 0.5)
-		9:  # hex: a violet seal snaps shut
+		9:  # silence or hex: a seal snaps shut (green for Malvessa's hex)
+			if hero == 8:
+				_ring(b, 1.6, Defs.HEX_C, 0.55, "blast")
+				burst("level", b + Vector3(0, 0.3, 0), Defs.HEX_C, 36)
 			_ring(b, 1.4, Defs.SILENCE_C, 0.5)
 			_ring(b, 0.9, Color(1, 1, 1, 0.8), 0.3)
 			burst("level", b + Vector3(0, 0.3, 0), Defs.SILENCE_C, 30)
@@ -1220,7 +1320,7 @@ func _spell_kind(kind: int, team: int, a: Vector3, b: Vector3, r: float, duratio
 			for k in 2:
 				burst("dust", b + Vector3(0, 0.4 + k * 0.6, 0), Color(Defs.SMOKE_C, 0.9), 30, 0.7)
 			burst("level", b + Vector3(0, 0.3, 0), Defs.SILENCE_C.darkened(0.2), 16)
-		15:  # Nightbound strike: Sable binds a hero, or steps behind it and cuts
+		15:  # Deathmark strike: Mortessa binds a hero, or steps behind it and cuts
 			_ring(b, 1.6, Defs.BLOOD_C, 0.4, "blast")
 			_ring(b, 2.0, Color(1.0, 0.6, 0.5), 0.45)
 			burst("hit_melee", b + up, Defs.BLOOD_C, 32, 0.5)
@@ -1229,20 +1329,15 @@ func _spell_kind(kind: int, team: int, a: Vector3, b: Vector3, r: float, duratio
 		16:  # telegraph: a strike lands at b when the effect ends (duration = delay)
 			# its rings and falling strike run on the sim's clock (`_live_sim`)
 			var n0 := _live.size()
-			if hero == 13 and slot == 2 and team != Defs.NEUTRAL:
-				# Beckon: a warm ring under the ally about to be lifted (no danger here)
-				_ring(b, maxf(r, 1.2), Color(col, 0.85), duration, "area", false)
-				burst("level", b + Vector3(0, 0.2, 0), col, 24)
-			else:
-				_ring(b, r, Color(1.0, 0.45, 0.2, 0.85), duration, "area", false)
-				var shrink := decal("ring", Vector2(r * 2.0, r * 2.0), Color(1.0, 0.8, 0.4))
-				add_child(shrink)
-				shrink.global_position = b
-				_live.append([shrink, 0.0, duration, "close_ring", r * 2.0])
-				if hero == 10 and team != Defs.NEUTRAL:  # Skyfall: Kessa herself is what falls; her shadow marks the spot
-					_ring(b, r * 0.8, Color(0.03, 0.03, 0.05, 0.55), duration, "area", false)
-				elif duration > 0.55 and team != Defs.NEUTRAL:
-					_falling(b, duration, hero, slot)
+			_ring(b, r, Color(1.0, 0.45, 0.2, 0.85), duration, "area", false)
+			var shrink := decal("ring", Vector2(r * 2.0, r * 2.0), Color(1.0, 0.8, 0.4))
+			add_child(shrink)
+			shrink.global_position = b
+			_live.append([shrink, 0.0, duration, "close_ring", r * 2.0])
+			if hero == 5 and team != Defs.NEUTRAL:  # Light Strike Array: a ring of fire
+				_ring(b, r, Color(Defs.FIRE_C, 0.9), duration, "ring", true)
+			elif duration > 0.55 and team != Defs.NEUTRAL:
+				_falling(b, duration, hero, slot)
 			_to_sim_clock(n0)
 		17:  # poison splash
 			burst("hit", b + up, Defs.POISON_C, 28, 0.4)
@@ -1404,7 +1499,7 @@ func _make_zone(z: PackedFloat32Array, b: int) -> Node3D:
 			root.add_child(decal("ring", area, Color(0.6, 1.0, 0.55, 0.9)))
 			var p := _zone_particles(Color(0.6, 1.0, 0.5), 30, 1.4, 0.3, Vector3(r * 0.7, 0.1, r * 0.7), 1.2)
 			root.add_child(p)
-		18:  # Stoneweight: cracked, heavy ground with grit sinking into it
+		18:  # Landslide: cracked, heavy ground with grit sinking into it
 			root.add_child(decal("cracks", area, Color(0.42, 0.3, 0.2, 0.95)))
 			root.add_child(decal("ring", area, Color(Defs.STONE_C.lightened(0.2), 0.9)))
 			var grit := _zone_particles(Color(Defs.STONE_C, 0.75), 28, 1.0, 0.3, Vector3(r * 0.7, 1.2, r * 0.7), 0.3)
@@ -1422,7 +1517,7 @@ func _make_zone(z: PackedFloat32Array, b: int) -> Node3D:
 				var trail := _zone_particles(Defs.SOUL_C, 8, 0.5, 0.25, Vector3(0.05, 0.05, 0.05), 0.2)
 				trail.local_coords = false
 				w.add_child(trail)
-		20:  # chill field (Yselle's Refraction: a rose prism field with rising glints)
+		20:  # chill field (Vitrael's Refraction: a rose prism field with rising glints)
 			if int(z[b + 11]) == 12:
 				root.add_child(decal("area", area, Color(Defs.GLASS_C, 0.6)))
 				root.add_child(decal("ring", area, Color(Defs.GLASS_C.lightened(0.3), 0.9)))
@@ -1630,7 +1725,54 @@ func _make_missile(kind: int, hero: int, slot: int) -> Node3D:
 			trail.explosiveness = 0.0
 			root.add_child(trail)
 			trail.emitting = true
-		_:  # soul bolt and anything else: a glowing wisp with a trail
+		7 when hero == 1:  # Storm Hammer: a spinning steel hammer crackling with blue
+			var head := MeshInstance3D.new()
+			head.mesh = _shared("hammer_head", func() -> Resource:
+				var bx := BoxMesh.new()
+				bx.size = Vector3(0.55, 0.32, 0.32)
+				return bx)
+			head.material_override = _shared("hammer_mat", func() -> Resource:
+				var m := StandardMaterial3D.new()
+				m.albedo_color = Color(0.72, 0.76, 0.85)
+				m.metallic = 0.85
+				m.roughness = 0.3
+				m.emission_enabled = true
+				m.emission = Color(0.45, 0.6, 1.0)
+				m.emission_energy_multiplier = 1.4
+				return m)
+			root.add_child(head)
+			var haft := MeshInstance3D.new()
+			haft.mesh = _shared("hammer_haft", func() -> Resource:
+				var bx := BoxMesh.new()
+				bx.size = Vector3(0.1, 0.1, 0.7)
+				return bx)
+			haft.material_override = head.material_override
+			haft.position.z = 0.4
+			root.add_child(haft)
+			var glow := MeshInstance3D.new()
+			glow.mesh = spark_mesh(1.6, Color(0.55, 0.7, 1.0))
+			root.add_child(glow)
+			root.set_meta("spin", 14.0)
+			var sparks := _particles(Color(0.6, 0.75, 1.0), 30, 0.35, 0.3)
+			sparks.one_shot = false
+			sparks.explosiveness = 0.0
+			root.add_child(sparks)
+			sparks.emitting = true
+		0 when hero == 4:  # Stifling Dagger: a thin silver blade spinning end over end
+			var blade := MeshInstance3D.new()
+			blade.mesh = _shared("dagger_mesh", func() -> Resource:
+				var bx := BoxMesh.new()
+				bx.size = Vector3(0.08, 0.04, 0.6)
+				return bx)
+			blade.material_override = _shared("dagger_mat", func() -> Resource: return emissive(Color(0.85, 0.8, 1.0), 2.5))
+			root.add_child(blade)
+			root.set_meta("spin", 20.0)
+			var wisp := _particles(col, 16, 0.3, 0.15)
+			wisp.one_shot = false
+			wisp.explosiveness = 0.0
+			root.add_child(wisp)
+			wisp.emitting = true
+		_:  # soul bolt, Magic Missile and anything else: a glowing wisp with a trail
 			var core := MeshInstance3D.new()
 			core.mesh = spark_mesh(0.9, col.lightened(0.4))
 			root.add_child(core)
@@ -1718,9 +1860,9 @@ func _draw_ranges(cur: PackedFloat32Array, show_range: bool) -> void:
 	for j in range(k, _tower_rings.size()):
 		_tower_rings[j].visible = false
 
-## Nightbound while both heroes are in sight (`SimBridge.counterplay`): a ring of the
-## leash round Sable and a tether to the bound hero, brightening as the hero nears the
-## edge, where she steps behind them. A Sable we can't see gives no row a binder, so
+## Deathmark while both heroes are in sight (`SimBridge.counterplay`): a ring of the
+## leash round Mortessa and a tether to the bound hero, brightening as the hero nears the
+## edge, where she steps behind them. A Mortessa we can't see gives no row a binder, so
 ## nothing here shows where she is.
 func _draw_binds(counter: PackedFloat32Array) -> void:
 	var k := 0
@@ -1752,7 +1894,7 @@ func _draw_binds(counter: PackedFloat32Array) -> void:
 		_leash_rings[j].visible = false
 		_tethers[j].visible = false
 
-## How many leash rings show (the probe checks a hidden Sable shows none).
+## How many leash rings show (the probe checks a hidden Mortessa shows none).
 func binds_shown() -> int:
 	var k := 0
 	for d in _leash_rings:
@@ -1764,7 +1906,7 @@ var _last_lock := -1
 func set_lock(i: int) -> void:
 	_last_lock = i
 
-## Yselle's glass wall (sim.rs GLASS_WALL, GLASS_THICK): its length across the cast and
+## Vitrael's glass wall (sim.rs GLASS_WALL, GLASS_THICK): its length across the cast and
 ## its half-thickness, in sim units.
 const GLASS_WALL := 600.0
 const GLASS_THICK := 20.0
@@ -1774,7 +1916,7 @@ const GLASS_THICK := 20.0
 ## spell really lands, the unit a unit-target spell takes, and, out of range, the walk:
 ## a pale path to the spot where the hero stops to cast, with the range ring pulsing.
 ## `hero_at` is the hero's drawn (interpolated) position; an empty plan hides it all.
-## `wall_len` > 0 draws a point spell as a wall that long (Yselle's glass wall).
+## `wall_len` > 0 draws a point spell as a wall that long (Vitrael's glass wall).
 func aim(plan: Dictionary, color: Color, hero_at := Vector3.INF, wall_len := 0.0) -> void:
 	for d in [_aim_area, _aim_line, _aim_range, _aim_cone, _aim_target, _aim_walk, _aim_stand]:
 		d.visible = false
@@ -1804,7 +1946,7 @@ func aim(plan: Dictionary, color: Color, hero_at := Vector3.INF, wall_len := 0.0
 			_aim_area.modulate = Color(color, 0.85)
 		"point", "dash":
 			if wall_len > 0.0:
-				# the wall as the sim raises it (sim.rs, Yselle's slot 1): centred where it
+				# the wall as the sim raises it (sim.rs, Vitrael's slot 1): centred where it
 				# lands, across the line from where she casts to the point aimed at
 				var src: Vector2 = plan["stand"] if walk else from
 				var along: Vector2 = (plan["at"] as Vector2) - src

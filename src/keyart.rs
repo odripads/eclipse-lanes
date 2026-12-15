@@ -6,7 +6,8 @@ use macroquad::prelude::*;
 
 const LOADING: &[u8] = include_bytes!("../assets/art/loading.jpg");
 const MENU: &[u8] = include_bytes!("../assets/art/menu.jpg");
-/// Hero splashes in `HEROES` order.
+/// Hero splashes in `HEROES` order, one file per asset key in `contract::HERO_SLUGS`
+/// (`include_bytes!` needs literal paths; the test below ties the two together).
 const SPLASH: [&[u8]; 14] = [
     include_bytes!("../assets/art/veyra.jpg"),
     include_bytes!("../assets/art/mordren.jpg"),
@@ -153,7 +154,7 @@ fn every_painting_decodes_at_1280x720_and_every_face_crop_fits() {
         SPLASH
             .iter()
             .enumerate()
-            .map(|(i, b)| (eclipse_lanes::contract::HEROES[i], *b)),
+            .map(|(i, b)| (eclipse_lanes::contract::HERO_SLUGS[i], *b)),
     ) {
         let img = decode(bytes).unwrap_or_else(|| panic!("{name} does not decode"));
         assert_eq!((img.width(), img.height()), (1280, 720), "{name}");
@@ -165,5 +166,19 @@ fn every_painting_decodes_at_1280x720_and_every_face_crop_fits() {
         assert!(
             (x as f32..(x + w) as f32).contains(&fx) && (y as f32..(y + ch) as f32).contains(&fy)
         );
+    }
+}
+
+/// Each embedded splash is the file its hero's asset key names, so the display names can
+/// change without touching the art.
+#[test]
+fn splashes_are_keyed_by_hero_slug() {
+    use eclipse_lanes::contract::{HEROES, HERO_SLUGS};
+    assert_eq!(SPLASH.len(), HERO_SLUGS.len());
+    assert_eq!(SPLASH.len(), HEROES.len());
+    for (i, slug) in HERO_SLUGS.iter().enumerate() {
+        let path = format!("{}/assets/art/{slug}.jpg", env!("CARGO_MANIFEST_DIR"));
+        let disk = std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        assert!(SPLASH[i] == disk.as_slice(), "SPLASH[{i}] is not {path}");
     }
 }

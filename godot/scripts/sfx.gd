@@ -33,31 +33,34 @@ const POOL := 28
 ## Cast sounds (Cue.CAST) by hero and slot. For spells in LANDING_SFX this is the launch,
 ## played softly (unless FULL_LAUNCH); the landing carries the weight.
 const SPELL_SFX := [
-	["bow_shot", "dash@1.2", "dash", "arrow_rain"],
-	["sword_hit_b", "shield", "dash", "quake"],
-	["frost", "heal", "blink", "magic_cast@0.8"],
+	["bow_shot", "dash@1.2", "bow_shot@0.8", "arrow_rain"],
+	["sword_hit_b", "shield", "magic_cast@0.7", "roar@0.7"],
+	["frost", "heal", "frost@0.8", "magic_cast@0.8"],
 	["dash@0.8", "shield", "quake", "stoneweight_build"],
-	["shadow_strike", "blink", "poison", "nightbound_bind"],
-	["fire_mote", "inferno@1.4", "dash", "inferno"],
+	["blink", "shadow_strike@1.3", "poison", "nightbound_bind"],
+	["fire_mote", "inferno@1.4", "fire_mote@0.8", "inferno"],
 	["roots", "heal", "roots@0.7", "whirlwind@0.75"],
-	["whirlwind", "roar", "quake@1.2", "roar@0.8"],
-	["magic_cast", "hex", "frost", "wraiths"],
+	["whirlwind", "roar", "roar@0.7", "sword_hit_b@0.7"],
+	["magic_cast", "hex", "quake@1.3", "wraiths"],
 	["cannon_shot", "cannon_shot@1.4", "fire_mote@0.7", "cannon_shot@0.7"],
-	["bow_shot@1.3", "dash@1.1", "roar@1.4", "dash@0.7"],
-	["whirlwind@1.2", "dash@1.3", "sword_hit_a", "roar@0.9"],
+	["magic_cast@1.2", "whirlwind@1.3", "roar@1.4", "blink@0.8"],
+	["whirlwind@1.2", "heal@1.2", "sword_hit_a", "roar@0.9"],
 	["frost@1.3", "shield@1.2", "magic_cast@1.3", "frost@0.8"],
 	["magic_cast@1.5", "shield@1.4", "heal@1.2", "heal@0.8"],
 ]
 ## Landing sounds of travelling and delayed spells (Cue.SPELL_IMPACT), by "hero:slot".
-## Grothak's Stoneweight cracks when it pins; each Nightbound step strikes.
-const LANDING_SFX := {"2:3": "meteor", "3:0": "boulder", "3:3": "stoneweight_crack", "4:3": "shadow_strike",
-	"5:0": "fire_explode", "8:0": "magic_hit", "9:1": "grenade", "9:3": "artillery",
-	"10:3": "quake@1.2", "12:0": "magic_hit@1.3"}
-## Allies' spells the player's hero thanks them for when hurt nearby ("hero:slot"): Mending
-## Light, Briar Balm, Ward Chime and Choir of Bells.
-const SAVE_SPELLS := ["2:1", "6:1", "13:1", "13:3"]
-## Casts with a landing that still sound in full: the ground forming, the bind taking hold.
-const FULL_LAUNCH := ["3:3", "4:3"]
+## Tor's Landslide cracks when it pins; each Deathmark step strikes; Storm Hammer and
+## Magic Missile bash as they stun; Light Strike Array bursts; a Duel won rings out.
+const LANDING_SFX := {"1:2": "stun_bash", "2:3": "meteor", "3:0": "boulder", "3:3": "stoneweight_crack",
+	"4:1": "sword_hit_b@1.3", "4:3": "shadow_strike", "5:0": "fire_explode", "5:2": "fire_explode@0.8",
+	"8:0": "magic_hit", "9:1": "grenade", "9:3": "artillery", "10:0": "stun_bash@1.2",
+	"11:3": "roar@0.8", "12:0": "magic_hit@1.3"}
+## Allies' spells the player's hero thanks them for when hurt nearby ("hero:slot"): Arcane
+## Mend, Living Grove, Ward Chime, Hallowed Grave and Choir of Bells.
+const SAVE_SPELLS := ["2:1", "6:1", "13:1", "13:2", "13:3"]
+## Casts with a landing that still sound in full: the ground forming, the bind taking hold,
+## the duel called.
+const FULL_LAUNCH := ["3:3", "4:3", "11:3"]
 ## Basic attacks: the release (ranged heroes) and the hit, by hero.
 const LAUNCH_SFX := ["bow_shot", "", "magic_cast", "", "", "fire_mote", "bow_shot", "", "magic_cast", "cannon_shot",
 	"", "", "magic_cast@1.3", "magic_cast@1.5"]
@@ -99,8 +102,8 @@ const BIND_SNAP := 0.2
 ## The Gloamwell claimed: ours its chime and the Favor swell, theirs a dark low hit.
 const CLAIM_OURS := ["gloamwell_claim", "favor"]
 const CLAIM_THEIRS := ["hex@0.6", "quake@1.5"]
-## Stoneweight's count passing its first and second third, and the pin (a low layer under
-## the stoneweight_crack the pin's SPELL_IMPACT plays); a Nightbound bind breaking early.
+## Landslide's count passing its first and second third, and the pin (a low layer under
+## the stoneweight_crack the pin's SPELL_IMPACT plays); a Deathmark bind breaking early.
 const PIN_STEP_SFX := ["", "boulder@0.55", "boulder@0.7"]
 const PIN_SFX := "quake@1.35"
 const BIND_BREAK_SFX := ["nightbound_break"]
@@ -111,14 +114,14 @@ const RANGED_CREATURES := ["shaman", "sprite", "drake"]
 ## A camp that fills with creatures in sight this close to the camera is heard filling.
 const CAMP_HEAR_R := 1300.0
 
-## The player's hero voice: assets/sfx/voice/<VOICES[hero]>/<line>.ogg, in Defs.HEROES order.
-const VOICES := ["veyra", "mordren", "aethra", "grothak", "sable", "pyra", "thorne", "grimjaw", "morwen", "brannoc",
-	"kessa", "haldor", "yselle", "wenna"]
+## The player's hero voice: assets/sfx/voice/<VOICES[hero]>/<line>.ogg, in Defs.HEROES order,
+## filed under each hero's asset key (Defs.HERO_SLUGS), never its display name.
+const VOICES := Defs.HERO_SLUGS
 const VOICE_LINES := ["spawn1", "spawn2", "move1", "move2", "attack", "kill1", "kill2", "ult1", "ult2",
 	"death", "respawn", "level", "notready", "nomana", "buy", "lowhp", "deny", "laugh", "thanks", "boss",
 	"ember", "taunt", "firstblood", "win"]
-## Lines only some heroes recorded: a line for casting Q, W and E (Kessa, Haldor, Yselle and
-## Wenna; R says "ult" for every hero). Loaded where they exist; the rest stay quiet.
+## Lines only some heroes recorded: a line for casting Q, W and E (Shendra, Tresdar, Vitrael and
+## Dazelle; R says "ult" for every hero). Loaded where they exist; the rest stay quiet.
 const CAST_LINES := ["cast_q", "cast_w", "cast_e"]
 ## Hero line categories: [lines, cooldown s, priority, chance]. A line of priority 3 or more
 ## cuts off a lower one still speaking; anything else waits its turn (is dropped). Lines of
@@ -1419,10 +1422,10 @@ func _watch_player(cur: PackedFloat32Array) -> void:
 		_lowhp_armed = false
 		_want_line("lowhp")
 
-## Stoneweight and Nightbound by ear (round 4), from `SimBridge.counterplay` (what Dawn may
+## Landslide and Deathmark by ear (round 4), from `SimBridge.counterplay` (what Dawn may
 ## know, so a hidden hero makes no sound): a stone grind, deeper at each third of a hero's
-## pin count, a low hit under the pin's crack, and Nightbound's break when a bind breaks
-## early (the bound hero got away, or Sable fell). Call once a frame with the battle's
+## pin count, a low hit under the pin's crack, and Deathmark's break when a bind breaks
+## early (the bound hero got away, or Mortessa fell). Call once a frame with the battle's
 ## `counter`.
 func counterplay(counter: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 	var st := SimBridge.COUNTER_STRIDE

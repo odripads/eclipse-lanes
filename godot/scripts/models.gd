@@ -86,7 +86,7 @@ const PLACEHOLDERS := {
 	"core_dawn": {"file": "hex/building_castle_green.gltf", "scale": 2.5, "structure": true},
 	"core_dusk": {"file": "hex/building_castle_red.gltf", "scale": 2.5, "structure": true},
 	"rubble": {"file": "hex/building_destroyed.gltf", "scale": 2.6, "structure": true},
-	# Thorne's Grove Sentinel: forge auto-loads the rigged model; sticks are only a missing-file fallback.
+	# Sylvarch's Nature's Call: forge auto-loads the rigged model; sticks are only a missing-file fallback.
 	"summon_treant": {"file": "summon_treant.glb", "procedural": "treant", "scale": 1.0},
 	# the Watchlight: built in code (`_ward`), a lantern of the team's colour on a staff
 	"ward_dawn": {"file": "", "procedural": "ward", "scale": 1.0},
@@ -103,8 +103,8 @@ const DEFAULT_CLIPS := {"idle": "Idle", "run": "Running_A", "death": "Death_A", 
 ## camera distance (classic RTS heroes are much bigger than their collision circle).
 const CHARACTER_SCALE := 1.25
 ## Forge characters are authored at true size and slimmer than the chunky placeholders, so
-## they get a bigger boost to read at RTS camera distance, capped so the tall ones (Grothak
-## 2.6 m) don't tower over the lane: total scale min(boost, cap / height). Veyra (1.76 m)
+## they get a bigger boost to read at RTS camera distance, capped so the tall ones (Tor
+## 2.6 m) don't tower over the lane: total scale min(boost, cap / height). Windra (1.76 m)
 ## stands 3.3 m, a forge creep (1.4 m) 2.2 m: heroes clearly outsize creeps at the
 ## default camera distance (33 m).
 const FORGE_HERO_BOOST := 1.85

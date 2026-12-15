@@ -75,14 +75,9 @@ enum Ai {
     Guard,
     /// Heal allied heroes within this radius.
     Heal(f32),
-    /// Dash or blink of this length: run down a fleeing kill or escape.
-    Dash(f32),
-    /// Leap to a point within range that hurts or stuns where it lands.
-    Leap(f32),
-    /// Blink onto an enemy within range.
+    /// Blink onto an enemy unit within range: offence only, never an escape
+    /// (Phantom Strike needs an enemy to land on).
     Jump(f32),
-    /// Invisibility: escape, or close in for an ambush.
-    Vanish,
     /// Summon a guardian.
     Summon,
     /// Bind a wounded hero within range (it would get away otherwise).
@@ -95,17 +90,26 @@ enum Ai {
     Cone(f32),
     /// Silence around the caster of this radius: fights and escapes, never creeps.
     Hush(f32),
-    /// Skyfall: glide within range (.0) onto a fight and stun an area of radius
-    /// (.1); a long escape when hunted.
-    Skyfall(f32, f32),
     /// Glass Wall within range: behind a fleeing hero, or between us and a chaser.
     Wall(f32),
     /// Shield an allied hero within range (or ourselves) in danger.
     Ward(f32),
-    /// Lift a caught ally within range out to us.
-    Beckon(f32),
+    /// Keep an allied hero within range (or ourselves) from dying.
+    Grave(f32),
     /// Shield and cleanse every allied hero within this radius.
     Choir(f32),
+    /// Taunt every enemy within this radius of the caster onto it: a melee
+    /// initiation, never from afar.
+    Taunt(f32),
+    /// Execute an enemy hero within range below the spell's threshold.
+    Execute(f32),
+    /// Swap places with an enemy hero within range: pull a lone one into our team.
+    Swap(f32),
+    /// Duel an enemy hero within range we should beat one on one.
+    Duel(f32),
+    /// An area of radius (.1) within (.0) that lands after a delay (a stun): on a
+    /// clump, or on a hero already held long enough for it to land (stun chains).
+    Delayed(f32, f32),
     /// A passive: nothing to cast.
     Innate,
 }
@@ -113,28 +117,33 @@ use Ai::*;
 
 /// Bot usage of each hero's Q W E R, in `HEROES` order.
 const BOT_USE: [[Ai; 4]; 14] = [
-    [Line(850.), Haste, Dash(400.), Channel(1000., 300.)],
-    [Around(270.), Guard, Leap(450.), Around(380.)],
-    [Area(800., 150.), Heal(500.), Dash(500.), Area(900., 320.)],
+    [Line(850.), Haste, Disable(750.), Channel(1000., 300.)],
+    [Around(270.), Guard, Disable(600.), Buff(400.)],
+    [Area(800., 150.), Heal(500.), Disable(550.), Area(900., 320.)],
     [Disable(700.), Guard, Around(300.), Area(800., 400.)],
-    [Jump(700.), Vanish, Buff(400.), Bind(600.)],
-    [Area(900., 220.), Area(700., 250.), Dash(400.), Around(450.)],
+    [Jump(700.), Nuke(800.), Buff(400.), Bind(600.)],
+    [
+        Area(900., 220.),
+        Area(700., 250.),
+        Delayed(LSA_RANGE, 225.),
+        Around(450.),
+    ],
     [Disable(650.), Heal(450.), Summon, Around(600.)],
-    [Spin(250.), Buff(400.), Leap(550.), Buff(500.)],
-    [Nuke(700.), Disable(600.), Area(750., 300.), Around(500.)],
+    [Spin(250.), Buff(400.), Taunt(CALL_RADIUS), Execute(200.)],
+    [Nuke(700.), Disable(600.), Disable(800.), Around(500.)],
     [
         Cone(500.),
         Area(750., 220.),
-        Dash(500.),
+        Artillery(SHRAPNEL_RANGE, 300.),
         Artillery(2500., 300.),
     ],
-    [Line(800.), Leap(550.), Hush(325.), Skyfall(SKYFALL_RANGE, SKYFALL_RADIUS)],
-    [Cone(325.), Dash(400.), Innate, Buff(400.)],
+    [Disable(600.), Line(800.), Hush(325.), Swap(900.)],
+    [Cone(325.), Guard, Innate, Duel(200.)],
     [Area(800., 175.), Wall(800.), Disable(750.), Area(800., GLASS_CAGE)],
-    [Cone(700.), Ward(750.), Beckon(1100.), Choir(700.)],
+    [Cone(700.), Ward(750.), Grave(750.), Choir(700.)],
 ];
 
-/// Pulsing areas (Veyra's and Morwen's ultimates) strike every half second.
+/// Pulsing areas (Windra's and Malvessa's ultimates) strike every half second.
 const ZONE_PULSE: f32 = 0.5;
 /// Seconds of a fight the AI counts a lasting effect for (burning ground,
 /// poison, a pulsing channel, an attack buff): about how long a hero stays in it.
@@ -144,18 +153,26 @@ const FIGHT_WINDOW: f32 = 2.;
 /// cleanse, or fewer of them with this many deaths right after a disable.
 const HELD_DOWN: (u32, u32, u32) = (3, 2, 2);
 
-/// Spells that stun, root or silence (hero, slot): a prey hit by one cannot run.
-const DISABLES: [(usize, usize); 13] = [
+/// Spells that stun, root, silence, hex or taunt (hero, slot): a prey hit by
+/// one cannot run.
+const DISABLES: [(usize, usize); 20] = [
+    (0, 2),
     (1, 2),
-    (1, 3),
+    (2, 2),
     (3, 0),
     (3, 3),
+    (5, 2),
     (6, 0),
     (6, 3),
+    (7, 2),
     (8, 1),
+    (8, 2),
+    (9, 0),
     (9, 1),
+    (10, 0),
     (10, 2),
     (10, 3),
+    (11, 3),
     (12, 0),
     (12, 3),
     (13, 0),
@@ -175,7 +192,7 @@ const BUILD: [[usize; 15]; 14] = [
     [0, 1, 0, 2, 0, 3, 0, 2, 2, 2, 3, 1, 1, 1, 3],
     [0, 1, 0, 1, 0, 3, 0, 1, 1, 2, 3, 2, 2, 2, 3],
     [0, 1, 0, 2, 0, 3, 0, 1, 1, 1, 3, 2, 2, 2, 3],
-    // Haldor whets his edge from the first creep he kills
+    // Tresdar whets his edge from the first creep he kills
     [2, 0, 2, 1, 2, 3, 2, 0, 0, 0, 3, 1, 1, 1, 3],
     [0, 1, 0, 2, 0, 3, 0, 2, 2, 2, 3, 1, 1, 1, 3],
     [0, 1, 0, 2, 1, 3, 1, 1, 0, 0, 3, 2, 2, 2, 3],
@@ -203,20 +220,20 @@ pub const ROLE_NAMES: [&str; 5] = ["carry", "mid", "offlane", "roamer", "support
 /// How well each hero fits each role, in `HEROES` and `Role` order (carry,
 /// mid, offlane, roamer, support).
 const ROLE_FIT: [[u8; 5]; 14] = [
-    [10, 7, 2, 1, 0], // Veyra: ranged carry
-    [2, 2, 9, 5, 3],  // Mordren: tank, stuns
-    [0, 5, 1, 6, 10], // Aethra: heals, slows
-    [1, 2, 8, 9, 5],  // Grothak: initiator
-    [8, 8, 4, 6, 1],  // Sable: assassin
-    [2, 10, 3, 5, 4], // Pyra: nuker
-    [0, 2, 3, 6, 10], // Thorne: roots, heals
-    [10, 4, 6, 1, 0], // Grimjaw: melee carry
-    [1, 7, 3, 7, 8],  // Morwen: disabler
-    [6, 7, 5, 4, 3],  // Brannoc: artillery
-    [5, 7, 5, 9, 2],  // Kessa: ganker, leaps and silences
-    [10, 4, 7, 1, 0], // Haldor: melee carry
-    [1, 8, 4, 7, 7],  // Yselle: controller, walls and cages
-    [0, 2, 2, 7, 10], // Wenna: shields, saves
+    [10, 7, 2, 1, 0], // Windra: ranged carry
+    [2, 2, 9, 5, 3],  // Svardan: tank, stuns
+    [0, 5, 1, 6, 10], // Rylith: heals, slows
+    [1, 2, 8, 9, 5],  // Tor: initiator
+    [8, 8, 4, 6, 1],  // Mortessa: assassin
+    [2, 10, 3, 5, 4], // Embra: nuker
+    [0, 2, 3, 6, 10], // Sylvarch: roots, heals
+    [10, 4, 6, 1, 0], // Mogrul: melee carry
+    [1, 7, 3, 7, 8],  // Malvessa: disabler
+    [6, 7, 5, 4, 3],  // Kardun: artillery
+    [5, 7, 5, 9, 2],  // Shendra: ganker, leaps and silences
+    [10, 4, 7, 1, 0], // Tresdar: melee carry
+    [1, 8, 4, 7, 7],  // Vitrael: controller, walls and cages
+    [0, 2, 2, 7, 10], // Dazelle: shields, saves
 ];
 
 impl Role {
@@ -2656,9 +2673,10 @@ impl Game {
             return None;
         }
         let enemies: Vec<usize> = (0..10).filter(|&j| self.units[j].team == et).collect();
+        // nearly every hero carries one disable now: a disabler carries two or more
         let disabler = |j: usize| {
             let eh = self.hero_kind(j).unwrap_or(0);
-            DISABLES.iter().any(|&(dh, _)| dh == eh)
+            DISABLES.iter().filter(|&&(dh, _)| dh == eh).count() >= 2
         };
         let fed = |j: usize| self.units[j].kills >= self.units[j].deaths + 4;
         let disablers = enemies.iter().filter(|&&j| disabler(j)).count();
@@ -2794,7 +2812,7 @@ impl Game {
             }
         }
         let e = &self.inner.ex[t];
-        let held = e.stun.max(e.root) > 0.5;
+        let held = self.pinned(t) > 0.5;
         let ehp = self.units[t].hp + if e.shield_t > 0. { e.shield } else { 0. };
         dmg * if hold || held { 1. } else { 0.6 } / ehp.max(1.)
     }
@@ -2898,12 +2916,11 @@ impl Game {
         let pos = self.units[i].pos;
         (0..10)
             .filter(|&t| {
-                let e = &self.inner.ex[t];
                 self.units[t].team != team
                     && self.alive(t)
                     && !self.hidden(t, team)
                     && self.units[t].pos.distance(pos) < r
-                    && e.stun.max(e.root) < 0.6
+                    && self.pinned(t) < 0.6
             })
             .max_by(|&a, &b| {
                 let score = |t: usize| {
@@ -3136,6 +3153,44 @@ impl Game {
             .count()
     }
 
+    /// Seconds hero `t` stays held in place (stunned, rooted, hexed or taunted).
+    fn pinned(&self, t: usize) -> f32 {
+        let e = &self.inner.ex[t];
+        e.stun.max(e.root).max(e.hex).max(e.taunt_sec)
+    }
+
+    /// Seconds `i` winds up before ability `slot` fires.
+    fn cast_point(&self, i: usize, slot: usize) -> f32 {
+        let h = self.hero_kind(i).unwrap_or(0);
+        CAST_POINT[h % CAST_POINT.len()][slot]
+    }
+
+    /// The visible enemy hero within `r` of `i` that ability `slot` would execute
+    /// (at or below its threshold, not under a grave), the healthiest first.
+    fn execute_target(&self, i: usize, slot: usize, r: f32) -> Option<usize> {
+        use crate::kit::Probe;
+        let rank = self.rank(i, slot);
+        let h = self.hero_kind(i)?;
+        let line = crate::kit::ability(h, slot)
+            .stats
+            .iter()
+            .find(|s| s.probe == Probe::Execute)?
+            .at(rank, self.ap(i), self.attack_damage(i));
+        let team = self.units[i].team;
+        let pos = self.units[i].pos;
+        (0..10)
+            .filter(|&j| {
+                let u = &self.units[j];
+                u.team != team
+                    && self.alive(j)
+                    && !self.hidden(j, team)
+                    && self.inner.ex[j].grave <= 0.
+                    && u.pos.distance(pos) < r
+                    && u.hp <= line
+            })
+            .max_by(|&a, &b| self.units[a].hp.total_cmp(&self.units[b].hp))
+    }
+
     /// Fight spells against hero `t`: disables on the enemy that most needs
     /// one (a channel first), areas where they catch two heroes or more (else
     /// on `t`), nukes and buffs, and the ultimate when a clump or a kill is on
@@ -3156,14 +3211,40 @@ impl Game {
             }
             let ult = slot == 3;
             let worth = !ult || clustered >= 2 || tf < 0.55 || hpf < 0.4;
-            let e = &self.inner.ex[t];
-            let held = e.stun.max(e.root) > 0.6;
+            // chain disables: the next lands as the last one wears off
+            let chain = self.cast_point(i, slot) + 0.3;
+            let held = self.pinned(t) > chain;
             let aim = match self.bot_use(i, slot) {
-                Nuke(r) | Line(r) | Jump(r) => (d < r && worth).then_some(tp),
+                Nuke(r) | Line(r) => (d < r && worth).then_some(tp),
+                // Phantom Strike lands on the enemy hero itself
+                Jump(r) => (d < r && d > range + 60. && worth).then_some(tp),
                 Disable(r) => match self.threat_target(i, r) {
-                    Some(h) if h != t => Some(self.units[h].pos),
+                    Some(h) if h != t && self.pinned(h) <= chain => Some(self.units[h].pos),
                     _ => (d < r && !held && worth).then_some(tp),
                 },
+                // a delayed stun: on a clump, or on a hero held until it lands
+                Delayed(r, rad) => match self.best_clump(i, r, rad) {
+                    Some((c, n)) if n >= 2 => Some(c),
+                    _ => {
+                        let until = self.pinned(t);
+                        (d < r && until > 0.3 && until < 0.5 + chain).then_some(tp)
+                    }
+                },
+                // walk in, then call every enemy in reach onto our armour
+                Taunt(rad) => {
+                    let n = self.heroes_near(team, pos, 0.85 * rad);
+                    (n >= 1 && d < 0.85 * rad && !held && hpf > 0.3).then_some(pos)
+                }
+                Execute(r) => self.execute_target(i, slot, r).map(|j| self.units[j].pos),
+                // pull a weakened hero into our team
+                Swap(r) => (d < r
+                    && d > 350.
+                    && tf < 0.6
+                    && hpf > 0.4
+                    && self.allies_near(team, pos, 700.) >= 2)
+                    .then_some(tp),
+                Duel(r) => (d < r && hpf > 0.5 && (tf < hpf - 0.15 || around >= 2 || tf < 0.4))
+                    .then_some(tp),
                 Area(r, rad) => match self.best_clump(i, r, rad) {
                     Some((c, n)) if n >= 2 => Some(c),
                     _ => (d < r + 0.4 * rad && worth && !(ult && held)).then_some(tp),
@@ -3180,11 +3261,6 @@ impl Game {
                 Buff(r) => (d < r && worth).then_some(tp),
                 Haste => (d < 700.).then_some(pos),
                 Guard => (hpf < 0.8 || around >= 2).then_some(pos),
-                Dash(len) => (tf < 0.35 && hpf > 0.4 && d > range + 60. && d < len + range - 50.)
-                    .then_some(tp),
-                Leap(r) => (d > 220. && d < r).then_some(tp),
-                // close in unseen on a weakened hero; otherwise keep it to escape
-                Vanish => (hpf > 0.5 && tf < 0.45 && d > 400. && d < 900.).then_some(pos),
                 Summon => (d < 900.).then_some(tp),
                 Bind(r) => (d < r && tf < 0.75).then_some(tp),
                 Channel(r, rad) => {
@@ -3200,16 +3276,6 @@ impl Game {
                 },
                 Cone(len) => (d < 0.9 * len).then_some(tp),
                 Hush(rad) => (d < 0.85 * rad).then_some(pos),
-                // glide in on a weakened hero or a clump with help on hand
-                Skyfall(r, rad) => {
-                    let help = self.allies_near(team, tp, 900.) >= 2;
-                    (d < r
-                        && d > 300.
-                        && hpf > 0.4
-                        && (tf < 0.4 || (help && (tf < 0.6 || clustered >= 2)))
-                        && self.heroes_near(team, tp, rad + 400.) <= 2 + usize::from(help))
-                        .then_some(tp)
-                }
                 // behind a hero on the run, so it can't get away
                 Wall(r) => (tf < 0.5 && d > 250. && d < r - 150.)
                     .then(|| tp + (tp - pos).normalize_or_zero() * 120.),
@@ -3224,7 +3290,7 @@ impl Game {
                     });
                     (allies >= 2 && (hurt || around >= 2)).then_some(pos)
                 }
-                Heal(_) | Ward(_) | Beckon(_) | Innate => None,
+                Heal(_) | Ward(_) | Grave(_) | Innate => None,
             };
             if let Some(p) = aim {
                 self.cast_by(i, slot, p);
@@ -3232,12 +3298,12 @@ impl Game {
         }
     }
 
-    /// Escape tools while running from `chaser`: dashes home, invisibility,
-    /// shields and disables on the chaser.
+    /// Escape tools while running from `chaser`: shields, hastes and disables on
+    /// the chaser. Heroes carry no escape blinks; Phantom Strike and Nether Swap
+    /// only ever go in.
     fn ai_escape(&mut self, i: usize, chaser: usize) {
         let pos = self.units[i].pos;
         let f = fountain(self.units[i].team);
-        let home = |len: f32| pos + (f - pos).normalize_or_zero() * len;
         let cp = self.units[chaser].pos;
         let d = pos.distance(cp);
         // a chaser on our heels: step away along the way home
@@ -3256,19 +3322,13 @@ impl Game {
             }
             let hpf = self.units[i].hp / self.units[i].max_hp;
             let aim = match self.bot_use(i, slot) {
-                // only if the landing (pulled short by trees or cliffs) gains ground
-                Dash(len) | Leap(len) => {
-                    let reach = crate::kit::ability(self.hero_kind(i).unwrap_or(0), slot).reach
-                        [self.rank(i, slot).clamp(1, 4) - 1];
-                    let reach = if reach > 0. { reach } else { len };
-                    (landing(pos, home(len), reach).distance(cp) > d + 100.).then_some(home(len))
-                }
-                Vanish | Guard | Haste => Some(pos),
-                Disable(r) => (d < r).then_some(cp),
+                Guard | Haste => Some(pos),
+                Disable(r) => (d < r && self.pinned(chaser) < 0.3).then_some(cp),
+                Taunt(rad) => (d < 0.8 * rad && hpf > 0.3).then_some(pos),
+                Grave(_) => (hpf < 0.3).then_some(pos),
                 Cone(len) => (d < 0.8 * len).then_some(cp),
                 Area(r, _) if slot < 3 => (d < r).then_some(cp),
                 Around(rad) | Hush(rad) => (d < 0.8 * rad).then_some(pos),
-                Skyfall(r, rad) => (hpf < 0.35).then(|| self.quiet_glide(i, r, rad)).flatten(),
                 // between us and the chaser
                 Wall(r) => (d < 600. && d > 120. && 0.5 * d < r).then(|| pos + (cp - pos) * 0.5),
                 // our own shield (Ward Chime takes the caster when aimed at it)
@@ -3279,24 +3339,6 @@ impl Game {
                 self.cast_by(i, slot, p);
             }
         }
-    }
-
-    /// Where Skyfall carries hero `i` away: toward its fountain, as far as `reach`
-    /// allows short of any landing (radius `rad`) that would strike a jungle camp or
-    /// Tharvok and wake them on a hero already running for its life.
-    fn quiet_glide(&self, i: usize, reach: f32, rad: f32) -> Option<Vec2> {
-        let pos = self.units[i].pos;
-        let way = (fountain(self.units[i].team) - pos).normalize_or_zero();
-        [1., 0.8, 0.6, 0.45]
-            .into_iter()
-            .map(|k| landing(pos, pos + way * reach * k, reach * k))
-            .find(|&p| {
-                !(FIRST_MINION..self.units.len()).any(|j| {
-                    is_neutral(self.units[j].kind)
-                        && self.alive(j)
-                        && self.units[j].pos.distance(p) <= rad + 150.
-                })
-            })
     }
 
     /// Spells that pay off anywhere: heals for hurt allies and long-range
@@ -3351,13 +3393,9 @@ impl Game {
                         self.cast_by(i, slot, p);
                     }
                 }
-                Beckon(r) => {
-                    // a caught ally far from us, while no enemy hero is near us
-                    let safe = self.heroes_near(team, pos, 650.) == 0;
-                    let caught = self.ally_in_danger(i, r, 0.4, 500.).filter(|&j| {
-                        j != i && self.units[j].pos.distance(pos) > 450.
-                    });
-                    if let (true, Some(j)) = (safe, caught) {
+                Grave(r) => {
+                    // the ally about to die, ourselves included
+                    if let Some(j) = self.ally_in_danger(i, r, 0.22, 700.) {
                         let p = self.units[j].pos;
                         self.cast_by(i, slot, p);
                     }
@@ -3365,31 +3403,6 @@ impl Game {
                 Choir(r) => {
                     if self.ally_in_danger(i, r, 0.3, 600.).is_some() {
                         self.cast_by(i, slot, pos);
-                    }
-                }
-                Skyfall(range, rad) => {
-                    // a gank: a weakened hero with an ally of ours already on it
-                    let hpf = self.units[i].hp / self.units[i].max_hp;
-                    let prey = (0..10).find(|&j| {
-                        let u = &self.units[j];
-                        u.team != team
-                            && u.hp > 0.
-                            && !self.hidden(j, team)
-                            && u.hp < 0.35 * u.max_hp
-                            && u.pos.distance(pos) <= range
-                            && u.pos.distance(pos) > 300.
-                            && u.pos.distance(fountain(u.team)) > 2. * FOUNTAIN_RADIUS
-                            && self.heroes_near(team, u.pos, rad + 400.) <= 2
-                            && (0..10).any(|a| {
-                                a != i
-                                    && self.units[a].team == team
-                                    && self.alive(a)
-                                    && self.units[a].pos.distance(u.pos) < 600.
-                            })
-                    });
-                    if let (true, Some(j)) = (hpf > 0.5, prey) {
-                        let p = self.units[j].pos;
-                        self.cast_by(i, slot, p);
                     }
                 }
                 _ => {}
@@ -3954,12 +3967,12 @@ mod laning_tests {
     #[test]
     fn roles_fit_the_heroes_and_face_across_the_map() {
         use Role::*;
-        // Veyra carries, Mordren offlanes, Aethra supports, Grothak roams, Sable mids
+        // Windra carries, Svardan offlanes, Rylith supports, Tor roams, Mortessa mids
         assert_eq!(
             assign_roles([0, 1, 2, 3, 4], false),
             [Carry, Offlane, Support, Roamer, Mid]
         );
-        // a player who must go mid keeps it, and Sable carries instead
+        // a player who must go mid keeps it, and Mortessa carries instead
         assert_eq!(
             assign_roles([0, 1, 2, 3, 4], true),
             [Mid, Offlane, Support, Roamer, Carry]
@@ -4084,6 +4097,10 @@ mod laning_tests {
                     .filter(|&i| g.inner.ex[i].lane == lane)
                     .collect();
                 assert_eq!(duo.len(), 2);
+                // a laner waiting to respawn has no post to keep
+                if duo.iter().any(|&i| !g.alive(i)) {
+                    continue;
+                }
                 let (a, b) = (g.lane_anchor(duo[0], lane), g.lane_anchor(duo[1], lane));
                 assert!(a.distance(b) > 150., "laners stacked: {a} {b}");
             }
@@ -4091,6 +4108,9 @@ mod laning_tests {
         // a ranged laner's post is further from the wave than a melee one's
         let mut g = g;
         let i = 1;
+        // a fresh laner (no hurt or past deaths pulling its post back)
+        g.units[i].hp = g.units[i].max_hp;
+        g.units[i].deaths = 0;
         let melee_post = {
             let r = g.units[i].range;
             g.units[i].range = 160.;
@@ -4417,14 +4437,14 @@ mod laning_tests {
         g.inner.ex[veyra].ranks = [2, 0, 1, 1];
         g.inner.ex[pyra].ranks = [1, 2, 1, 0];
         let (ap, atk) = (g.ap(veyra), g.attack_damage(veyra));
-        // a hit in full: Veyra's line at rank 2, with half her attack damage on top
+        // a hit in full: Windra's line at rank 2, with half her attack damage on top
         assert!((g.spell_hit(veyra, 0) - (170. + 0.9 * ap + 0.5 * atk)).abs() < 1e-3);
         // a spell that does no harm, and one not learned
         assert_eq!(g.spell_hit(veyra, 2), 0.);
         assert_eq!(g.spell_hit(veyra, 1), 0.);
         // a pulsing channel: the four half-second pulses of the two seconds counted
         assert!((g.spell_hit(veyra, 3) - 4. * (75. + 0.25 * ap)).abs() < 1e-3);
-        // burning ground: two seconds of Pyra's rank-2 burn (52 a second since the
+        // burning ground: two seconds of Embra's rank-2 burn (52 a second since the
         // balance pass)
         let ap = g.ap(pyra);
         assert!((g.spell_hit(pyra, 1) - 2. * (52. + 0.2 * ap)).abs() < 1e-3);
@@ -4438,26 +4458,36 @@ mod laning_tests {
             let (ap, atk) = (g.ap(0), g.attack_damage(0));
             let expected: [[f32; 4]; 14] = [
                 [290. + 0.9 * ap + 0.5 * atk, 0., 0., 4. * (145. + 0.25 * ap)],
-                [265. + 0.8 * ap + 0.5 * atk, 0., 230. + 0.6 * ap, 480. + 1.4 * ap],
-                [300. + 1.1 * ap, 0., 0., 560. + 2. * ap],
+                [
+                    265. + 0.8 * ap + 0.5 * atk,
+                    0.,
+                    240. + 0.7 * ap,
+                    80. * FIGHT_WINDOW / g.period(0),
+                ],
+                [300. + 1.1 * ap, 0., 2. * (85. + 0.2 * ap), 560. + 2. * ap],
                 [260. + 0.8 * ap, 0., 180. + 0.6 * ap, 480. + 1.2 * ap],
                 [
                     240. + 0.8 * ap + 0.6 * atk,
-                    180. + 0.5 * ap,
+                    165. + 0.5 * ap + 0.5 * atk,
                     2. * (66. + 0.1 * ap),
                     410. + ap + 1.2 * atk,
                 ],
                 [
                     275. + ap,
                     2. * (86. + 0.2 * ap),
-                    2. * (50. + 0.15 * ap),
+                    180. + 0.6 * ap,
                     620. + 1.5 * ap,
                 ],
                 [2. * (78. + 0.2 * ap), 0., 0., 460. + 1.2 * ap],
-                [2. * (220. + 0.4 * ap), 0., 250. + 0.5 * ap, 160. / g.period(0)],
-                [280. + 0.9 * ap, 0., 195. + 0.8 * ap, 4. * (105. + 0.3 * ap)],
-                [230. + 0.8 * ap, 180. + 0.7 * ap, 0., 600. + 1.5 * ap],
-                [215. + 0.7 * ap, 190. + 0.5 * ap + 0.5 * atk, 0., 360. + ap],
+                [2. * (220. + 0.4 * ap), 0., 0., 300. + ap],
+                [280. + 0.9 * ap, 0., 230. + 0.7 * ap, 4. * (105. + 0.3 * ap)],
+                [
+                    230. + 0.8 * ap,
+                    180. + 0.7 * ap,
+                    2. * (70. + 0.2 * ap),
+                    600. + 1.5 * ap,
+                ],
+                [280. + 0.8 * ap, 215. + 0.7 * ap, 0., 0.],
                 [165. + 0.4 * ap + 0.7 * atk, 0., 0., 0.],
                 [240. + 0.8 * ap, 0., 0., 350. + ap],
                 [215. + 0.8 * ap, 0., 0., 0.],
