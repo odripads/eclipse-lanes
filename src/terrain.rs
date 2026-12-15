@@ -780,9 +780,14 @@ impl PropRegistry {
         registry
     }
     fn insert(&mut self, prop: Prop) {
-        // ledge tops, ramps and cliff faces stay clear (`tiers::keep_scenery`)
+        // Match the nav stamps: trunks, rocks and filler use these same radii.
+        let stamp_radius = match prop.kind {
+            PropKind::Tree(_) => 0.7 * prop.scale,
+            PropKind::Rock => 0.9 * prop.scale,
+            _ => 0.0,
+        };
         if !matches!(prop.kind, PropKind::Landmark(_, _))
-            && !eclipse_lanes::layout::tiers::keep_scenery(prop.pos)
+            && !eclipse_lanes::layout::tiers::keep_scenery(prop.pos, stamp_radius)
         {
             return;
         }

@@ -727,21 +727,25 @@ impl SimBridge {
     }
     /// Explicit ground-only right click / A-click. The Godot client has already
     /// resolved unit and pickup targets, so this never performs a second pick.
+    /// Returns the accepted, terrain- and structure-resolved destination, or a
+    /// `dead` rejection when the player cannot receive orders.
     #[func]
-    fn ground_order(&mut self, x: f32, y: f32, attack_move: bool) -> bool {
-        let target = vec2(x, y);
+    fn ground_order(&mut self, x: f32, y: f32, attack_move: bool) -> VarDictionary {
+        let mut result = VarDictionary::new();
         let g = self.game_mut();
-        let blocked = g.units.iter().enumerate().any(|(i, v)| {
-            v.team == 1
-                && v.hp > 0.
-                && g.invulnerable(i)
-                && v.pos.distance(target) < sim::radius(v.kind) + 35.
-        });
-        if blocked {
-            return false;
+        if !g.alive(0) {
+            result.set("ok", false);
+            result.set("reason", "dead");
+            return result;
         }
         g.order_ground(Self::pt(x, y), attack_move);
-        true
+        let goal = match g.inner.ex[0].order {
+            Order::Move(p) | Order::AttackMove(p) => Vector2::new(p.x, p.y),
+            _ => Vector2::new(x, y),
+        };
+        result.set("ok", true);
+        result.set("goal", goal);
+        result
     }
     /// Right click (or A-click) on a unit the client picked on screen: attack unit `i` by
     /// its sim id, so the order goes to the unit the player clicked and not to whoever

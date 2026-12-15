@@ -204,9 +204,10 @@ fn build_fill() -> Vec<Filler> {
             {
                 continue;
             }
+            let scale = 0.8 + 0.45 * hash(gx, gy, 15);
             if structures.iter().any(|t| t.distance(p) < 260.)
                 || hash(gx, gy, 13) < 0.3
-                || !tiers::keep_scenery(p)
+                || !tiers::keep_scenery(p, 0.7 * 52. * scale)
             {
                 continue;
             }
@@ -218,7 +219,6 @@ fn build_fill() -> Vec<Filler> {
             } else {
                 0.
             };
-            let scale = 0.8 + 0.45 * hash(gx, gy, 15);
             let rot = hash(gx, gy, 16) * tau;
             out.push(Filler {
                 pos: p,

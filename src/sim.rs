@@ -1320,9 +1320,9 @@ pub struct Ex {
     pub engaged_at: f32,
     /// Bots: a pull or stack in progress: 0 walk to the camp, 1 strike it, 2 lead it away.
     pub pull_phase: u8,
-    /// The player idles in place after a blink, dash or Wayglass step: like hold
-    /// position it attacks only what is already in reach and never gives chase,
-    /// until the next order (see `relocate`).
+    /// The player idles in place after a completed move, blink, dash or Wayglass step:
+    /// like hold position they attack only what is already in reach and never give chase,
+    /// until the next order (see `relocate` and `act_hero`).
     pub calm: bool,
     /// Hero disables taken: stuns, roots and silences that landed on a free hero
     /// (one that only lengthens a disable already on it is not counted), and of
@@ -1356,6 +1356,12 @@ pub struct Plan {
     pub at: f32,
     pub corners: Vec<Vec2>,
     pub made: bool,
+    /// Order kind and target identity this route belongs to.
+    pub key: (u8, usize, usize),
+    /// Last progress sample and the earliest time a stuck replan may be forced.
+    pub progress_pos: Vec2,
+    pub progress_at: f32,
+    pub replan_after: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1503,7 +1509,8 @@ pub enum Cue {
         tgt: usize,
         cause: MissCause,
     },
-    /// Hero `src` lost its attack target; the cue is its last visible position.
+    /// Hero `src` lost its attack target; the cue is the resolved destination on the
+    /// way to its last visible position.
     TargetLost {
         src: usize,
     },
@@ -3004,7 +3011,7 @@ impl Game {
         self.update_sight();
         self.cancel_cast(0);
         self.break_channel(0);
-        let ground = self.ground(self.units[0].pos, p);
+        let ground = self.player_ground(self.units[0].pos, p);
         self.inner.ex[0].order = if attack_move {
             Order::AttackMove(ground)
         } else {
@@ -3047,7 +3054,7 @@ impl Game {
             });
         // a ground order into the trees (or onto a cliff) walks to the open ground
         // on this side of them
-        let ground = self.ground(self.units[0].pos, p);
+        let ground = self.player_ground(self.units[0].pos, p);
         // a click on an item lying on the ground (that we see) picks it up
         let drop = self.drop_at(self.units[0].team, p).map(|d| d.id);
         let o = match (hit, drop) {
@@ -3066,6 +3073,10 @@ impl Game {
     /// ground, else the open ground on the unit's side of the trees or cliff `p` is in
     /// (`nav::Grid::reachable_goal`), out of any standing tower or core.
     fn ground(&self, from: Vec2, p: Vec2) -> Vec2 {
+        self.clear_of_structures(nav::grid().reachable_goal(from, p))
+    }
+
+    fn player_ground(&self, from: Vec2, p: Vec2) -> Vec2 {
         self.clear_of_structures(nav::grid().reachable_goal(from, p))
     }
 
@@ -5007,8 +5018,31 @@ impl Game {
         let (to, dmg, stun) = (e.aloft_to, e.aloft_dmg, e.aloft_stun);
         let from = self.units[i].pos;
         let at = nav::grid().nearest_open(to);
+        let buffered = if i == 0 && !self.inner.autopilot {
+            match e.order {
+                Order::Move(_) | Order::AttackMove(_) => Some(e.order),
+                _ => None,
+            }
+        } else {
+            None
+        };
         // like a blink, the landing ends whatever she was doing before she took wing
         self.relocate(i, at, true);
+        if let Some(order) = buffered {
+            let p = match order {
+                Order::Move(p) | Order::AttackMove(p) => p,
+                _ => unreachable!(),
+            };
+            let p = self.ground(at, p);
+            let e = &mut self.inner.ex[i];
+            e.order = match order {
+                Order::Move(_) => Order::Move(p),
+                _ => Order::AttackMove(p),
+            };
+            e.target = None;
+            e.chase_last = None;
+            e.plan = Plan::default();
+        }
         let team = self.units[i].team;
         for j in self.aoe_targets(team, at, SKYFALL_RADIUS) {
             self.damage(i, j, dmg, true);
@@ -5738,24 +5772,46 @@ impl Game {
         }
     }
 
-    /// The point unit `i` should head for on its way to (within `reach` of) `p`: `p`
-    /// itself (or the open ground on this side of whatever it stands in) when the way
-    /// is clear, else the next corner of a path round the trees and cliffs. Plans are
-    /// kept while the goal stays put (it may drift a little: a chased unit) and remade
-    /// at least once a second, so a straight walk costs one line test a second and a
-    /// path search only happens when the trees are actually in the way. A corner is
-    /// skipped once the one after it is in sight (a shove from a crowd, or a corner
-    /// cut short, never sends the unit back to it).
+    /// The point unit `i` should head for on its way to (within `reach` of) `p`. Plans
+    /// are keyed to order/target transitions; corners are skipped only with a clear next
+    /// segment, and stalled movement gets a cooldown-gated fresh plan.
     fn waypoint(&mut self, i: usize, p: Vec2, reach: f32) -> Vec2 {
         let grid = nav::grid();
         let pos = self.units[i].pos;
         let now = self.time;
-        let plan = &self.inner.ex[i].plan;
+        let e = &self.inner.ex[i];
+        let human = i == 0 && !self.inner.autopilot;
+        let key = match e.order {
+            Order::Move(_) => (1, 0, 0),
+            Order::Attack(t, id) => (2, t, id),
+            Order::AttackMove(_) => {
+                let t = e.target.unwrap_or((0, 0));
+                (3, t.0, t.1)
+            }
+            Order::Cast { slot, tgt, .. } => {
+                let t = tgt.unwrap_or((0, 0));
+                (4, slot, t.0 ^ (t.1 << 1))
+            }
+            Order::Pick(id) => (5, id, 0),
+            Order::Plant(_) => (6, 0, 0),
+            _ => (0, 0, 0),
+        };
+        let plan = &e.plan;
         let drift = plan.goal.distance(p);
+        let sample_due = plan.made && now - plan.progress_at >= 0.5;
+        let mobile =
+            e.stun <= 0. && e.root <= 0. && e.channel <= 0. && e.casting.is_none() && e.aloft <= 0.;
+        let stuck = sample_due
+            && mobile
+            && pos.distance(p) > reach + 6.
+            && pos.distance(plan.progress_pos) < 3.
+            && now >= plan.replan_after;
         if !plan.made
             || now - plan.at >= 1.
             || drift > 40f32.max(0.2 * pos.distance(p))
             || plan.reach != reach
+            || plan.key != key
+            || stuck
             || plan
                 .corners
                 .first()
@@ -5763,10 +5819,21 @@ impl Game {
             || (plan.corners.is_empty() && !grid.line_clear(pos, plan.target))
             || (plan.corners.is_empty()
                 && plan.goal != p
-                && matches!(self.inner.ex[i].order, Order::Attack(..))
-                && !grid.line_clear(pos, grid.reachable_goal(pos, p)))
+                && matches!(e.order, Order::Attack(..))
+                && !grid.line_clear(
+                    pos,
+                    if human {
+                        grid.reachable_goal(pos, p)
+                    } else {
+                        grid.reachable_bot_goal(pos, p)
+                    },
+                ))
         {
-            let target = grid.reachable_goal(pos, p);
+            let target = if human {
+                grid.reachable_goal(pos, p)
+            } else {
+                grid.reachable_bot_goal(pos, p)
+            };
             let corners = if grid.line_clear(pos, target) {
                 vec![]
             } else {
@@ -5779,13 +5846,24 @@ impl Game {
                 at: now,
                 corners,
                 made: true,
+                key,
+                progress_pos: pos,
+                progress_at: now,
+                replan_after: if stuck { now + 0.75 } else { plan.replan_after },
             };
+        } else if sample_due {
+            let plan = &mut self.inner.ex[i].plan;
+            plan.progress_pos = pos;
+            plan.progress_at = now;
         }
         let plan = &mut self.inner.ex[i].plan;
-        while plan.corners.len() > 1 && pos.distance(plan.corners[0]) < 12. {
+        while plan.corners.len() > 1
+            && pos.distance(plan.corners[0]) < 12.
+            && grid.line_clear(pos, plan.corners[1])
+        {
             plan.corners.remove(0);
         }
-        if plan.corners.len() > 1 && grid.line_clear(pos, plan.corners[1]) {
+        while plan.corners.len() > 1 && grid.line_clear(pos, plan.corners[1]) {
             plan.corners.remove(0);
         }
         match plan.corners.first() {
@@ -6595,7 +6673,16 @@ impl Game {
             Order::Move(p) => {
                 self.interrupt(i);
                 if self.units[i].pos.distance(p) < 6. {
-                    self.inner.ex[i].order = self.rest_order(i);
+                    if i == 0 && !self.inner.autopilot {
+                        let e = &mut self.inner.ex[i];
+                        e.order = Order::Idle;
+                        e.calm = true;
+                        e.target = None;
+                        e.chase_last = None;
+                        e.plan = Plan::default();
+                    } else {
+                        self.inner.ex[i].order = self.rest_order(i);
+                    }
                 } else {
                     self.move_to(i, p, dt);
                 }
@@ -6614,10 +6701,10 @@ impl Game {
                         if let Some((_, _, last)) = last {
                             let from = self.units[i].pos;
                             let to = from + (last - from).clamp_length_max(600.);
-                            let to = self.ground(from, to);
+                            let to = self.player_ground(from, to);
                             self.inner.ex[i].order = Order::Move(to);
                             self.inner.ex[i].plan = Plan::default();
-                            self.cue(last, Cue::TargetLost { src: i });
+                            self.cue(to, Cue::TargetLost { src: i });
                         } else {
                             self.inner.ex[i].order = self.rest_order(i);
                         }
@@ -6628,16 +6715,37 @@ impl Game {
                 }
             }
             Order::AttackMove(p) => {
+                let player = i == 0 && !self.inner.autopilot;
+                let pos = self.units[i].pos;
+                let route = (p - pos).try_normalize().unwrap_or(self.units[i].facing);
+                let in_reach =
+                    |j: usize| pos.distance(self.units[j].pos) <= self.attack_reach(i, j);
+                let in_corridor =
+                    |j: usize| !player || in_reach(j) || (self.units[j].pos - pos).dot(route) > 0.;
                 let keep = self.inner.ex[i].target.filter(|&t| {
-                    sees(self, t) && self.targetable(t.0, team) && self.edge(i, t.0) < 650.
+                    sees(self, t)
+                        && self.targetable(t.0, team)
+                        && self.edge(i, t.0) < 650.
+                        && in_corridor(t.0)
                 });
                 let t = keep.or_else(|| {
                     if acquire {
-                        self.nearest(i, 450., |_| true).map(|j| self.tag(j))
+                        self.nearest(i, 450., |u| {
+                            !player
+                                || pos.distance(u.pos)
+                                    <= self.units[i].range
+                                        + radius(u.kind)
+                                        + radius(self.units[i].kind) * 0.5
+                                || (u.pos - pos).dot(route) > 0.
+                        })
+                        .map(|j| self.tag(j))
                     } else {
                         None
                     }
                 });
+                if self.inner.ex[i].target != t {
+                    self.inner.ex[i].plan = Plan::default();
+                }
                 self.inner.ex[i].target = t;
                 if let Some((t, _)) = t {
                     self.engage(i, t, dt);
@@ -8641,6 +8749,161 @@ mod tests {
     }
 
     #[test]
+    fn human_moves_finish_calm_and_attack_move_keeps_a_forward_corridor() {
+        let dir = vec2(1., -1.).normalize();
+        let start = vec2(2200., 2600.);
+        let destination = start + dir * 520.;
+        let mut g = quiet(10);
+        g.units[0].pos = start;
+        let rear = creep(
+            &mut g,
+            1,
+            Kind::Melee,
+            destination - dir * 280. + dir.perp() * 160.,
+        );
+        g.inner.ex[rear].stun = 1e6;
+        g.order_ground(destination, false);
+        for _ in 0..30 * 12 {
+            g.step(1. / 30.);
+            if matches!(g.inner.ex[0].order, Order::Idle) {
+                break;
+            }
+        }
+        assert!(g.units[0].pos.distance(destination) < 8.);
+        assert!(g.units[0].pos.distance(g.units[rear].pos) > 250.);
+        assert!(g.inner.ex[0].calm && g.inner.ex[0].target.is_none());
+        let arrived = g.units[0].pos;
+        steps(&mut g, 3.);
+        assert!(
+            g.units[0].pos.distance(arrived) < 0.01,
+            "plain move chased rear creep"
+        );
+        assert!(
+            g.inner.ex[0].target.is_none(),
+            "unexpected calm target {:?}, hero {:?}, rear {} at {:?}",
+            g.inner.ex[0].target,
+            g.units[0].pos,
+            rear,
+            g.units[rear].pos
+        );
+        g.stop();
+        let before = g.units[0].pos.distance(g.units[rear].pos);
+        steps(&mut g, 0.5);
+        assert!(!g.inner.ex[0].calm);
+        assert!(
+            g.units[0].pos.distance(g.units[rear].pos) < before,
+            "S did not reactivate idle"
+        );
+        g.hold();
+        g.units[rear].pos = g.units[0].pos + dir * 100.;
+        g.update_sight();
+        let held = g.units[0].pos;
+        steps(&mut g, 0.3);
+        assert_eq!(g.units[0].pos, held, "D left hold position");
+        assert_eq!(g.inner.ex[0].target, Some(g.tag(rear)));
+
+        let mut front = quiet(10);
+        front.units[0].pos = start;
+        let foe = creep(&mut front, 1, Kind::Melee, start + dir * 400.);
+        front.inner.ex[foe].stun = 1e6;
+        front.order_ground(start + dir * 900., true);
+        steps(&mut front, 0.1);
+        assert_eq!(front.inner.ex[0].target, Some(front.tag(foe)));
+        front.units[foe].pos = front.units[0].pos - dir * 320.;
+        front.update_sight();
+        let before = front.units[0].pos;
+        steps(&mut front, 0.1);
+        assert!(
+            front.inner.ex[0].target.is_none(),
+            "circling behind retained a chase"
+        );
+        assert!((front.units[0].pos - before).dot(dir) > 0.);
+
+        let mut rear_only = quiet(10);
+        rear_only.units[0].pos = start;
+        let foe = creep(&mut rear_only, 1, Kind::Melee, start - dir * 320.);
+        rear_only.inner.ex[foe].stun = 1e6;
+        rear_only.order_ground(start + dir * 900., true);
+        let before = rear_only.units[0].pos;
+        steps(&mut rear_only, 0.3);
+        assert!(rear_only.inner.ex[0].target.is_none());
+        assert!(
+            (rear_only.units[0].pos - before).dot(dir) > 0.,
+            "attack-move backed up"
+        );
+
+        rear_only.order_ground(rear_only.units[0].pos + dir * 0.1, false);
+        rear_only.step(1. / 30.);
+        assert!(matches!(rear_only.inner.ex[0].order, Order::Idle));
+        assert!(rear_only.inner.ex[0].calm && rear_only.inner.ex[0].target.is_none());
+
+        let grid = nav::grid();
+        let a = grid.nearest_open(vec2(700., 3300.));
+        let mut pair = None;
+        'detour: for reach in [200., 300., 400.] {
+            for n in 0..24 {
+                let b = grid.nearest_open(
+                    a + Vec2::from_angle(n as f32 * std::f32::consts::TAU / 24.) * reach,
+                );
+                if a.distance(b) < 430. && !grid.line_clear(a, b) {
+                    pair = Some(b);
+                    break 'detour;
+                }
+            }
+        }
+        let b = pair.expect("no short obstructed attack-move route");
+        let mut detour = quiet(10);
+        detour.units[0].pos = a;
+        detour.units[1].pos = b;
+        let foe = creep(&mut detour, 1, Kind::Melee, b);
+        detour.inner.ex[foe].stun = 1e6;
+        detour.order_ground(b + (b - a).normalize() * 300., true);
+        detour.step(1. / 30.);
+        assert_eq!(detour.inner.ex[0].target, Some(detour.tag(foe)));
+        assert!(
+            !detour.inner.ex[0].plan.corners.is_empty(),
+            "detour fixture has no corner"
+        );
+    }
+
+    #[test]
+    fn protected_structure_discs_still_accept_resolved_ground_goals() {
+        let mut g = quiet(0);
+        for s in [tower_index(1, 0, 1), core_index(1)] {
+            assert!(g.invulnerable(s));
+            let c = g.units[s].pos;
+            g.units[0].pos = nav::grid().nearest_open(c + vec2(350., 0.));
+            g.order_ground(c, false);
+            let Order::Move(goal) = g.inner.ex[0].order else {
+                panic!("protected ground click became {:?}", g.inner.ex[0].order)
+            };
+            assert!(nav::grid().walkable(goal));
+            assert!(goal.distance(c) >= body(g.units[s].kind).0 + 20.);
+            assert!(goal.distance(c) < 250.);
+        }
+    }
+
+    #[test]
+    fn skyfall_honours_a_ground_order_given_after_takeoff() {
+        let (mut g, _) = lab(10);
+        let spot = g.units[0].pos + vec2(550., 0.);
+        assert!(cast_now!(g, 3, spot));
+        let goal = spot + vec2(300., 0.);
+        g.order_ground(goal, false);
+        steps(&mut g, 1.1);
+        let Order::Move(resolved) = g.inner.ex[0].order else {
+            panic!(
+                "post-takeoff order lost at landing: {:?}",
+                g.inner.ex[0].order
+            )
+        };
+        assert!(resolved.distance(goal) < 1.);
+        let landed = g.units[0].pos;
+        steps(&mut g, 0.4);
+        assert!(g.units[0].pos.distance(landed) > 30.);
+    }
+
+    #[test]
     fn cast_walk_uses_reachable_range_stand_points_and_first_corners() {
         let grid = nav::grid();
         let (a, b) = (
@@ -8727,6 +8990,41 @@ mod tests {
     }
 
     #[test]
+    fn lost_target_marks_the_shortened_destination_and_stops_calmly() {
+        let mut g = quiet(10);
+        let from = vec2(1000., 490.);
+        let last = from + vec2(900., 0.);
+        g.units[0].pos = from;
+        g.units[1].pos = last;
+        g.units[5].pos = last;
+        g.update_sight();
+        assert!(!g.hidden(5, 0));
+        g.order(last, false);
+        g.step(1. / 30.);
+        let chase_from = g.units[0].pos;
+        g.units[5].pos = fountain(1);
+        g.inner.ex[5].invis = 5.;
+        let seq = g.inner.cue_seq;
+        g.step(1. / 30.);
+        let Order::Move(to) = g.inner.ex[0].order else {
+            panic!("lost target did not resolve to a move")
+        };
+        assert!(
+            to.distance(chase_from) <= 600.01,
+            "from {chase_from:?}, last {last:?}, resolved {to:?}, distance {}",
+            to.distance(chase_from)
+        );
+        assert!(to.distance(last) >= 250.);
+        assert!(g
+            .cues_since(seq)
+            .any(|c| c.pos == to && matches!(c.cue, Cue::TargetLost { src: 0 })));
+        steps(&mut g, 5.);
+        assert!(g.units[0].pos.distance(to) < 8.);
+        assert!(matches!(g.inner.ex[0].order, Order::Idle));
+        assert!(g.inner.ex[0].calm && g.inner.ex[0].target.is_none());
+    }
+
+    #[test]
     fn a_small_turn_behind_trees_replans_the_new_endpoint() {
         let grid = nav::grid();
         let a = grid.nearest_open(vec2(700., 3300.));
@@ -8760,6 +9058,93 @@ mod tests {
         let _ = g.waypoint(0, c, 0.);
         assert_eq!(g.inner.ex[0].plan.goal, c);
         assert!(!g.inner.ex[0].plan.corners.is_empty());
+    }
+
+    #[test]
+    fn corners_require_clear_successors_and_stuck_replans_have_a_cooldown() {
+        let grid = nav::grid();
+        let dir = vec2(1., -1.).normalize();
+        let a = vec2(2200., 2600.);
+        let b = a + dir * 400.;
+        assert!(grid.line_clear(a, b));
+        let mut g = quiet(0);
+        g.units[0].pos = a;
+        g.inner.ex[0].order = Order::Move(b);
+        let _ = g.waypoint(0, b, 0.);
+        g.inner.ex[0].plan.corners = vec![a + dir * 4., a + dir * 40., a + dir * 80., b];
+        let next = g.waypoint(0, b, 0.);
+        assert_eq!(next, b, "visible successive corners were not consumed");
+
+        let mut blocked = None;
+        'cells: for k in 0..nav::N * nav::N {
+            let p = (vec2((k % nav::N) as f32, (k / nav::N) as f32) + Vec2::splat(0.5)) * nav::CELL;
+            if !grid.open_cell(k % nav::N, k / nav::N) {
+                continue;
+            }
+            for d in [Vec2::X, Vec2::Y, -Vec2::X, -Vec2::Y] {
+                let first = p + d * 4.;
+                let second = p + d * 2. * nav::CELL;
+                if grid.walkable(first)
+                    && !grid.walkable(p + d * nav::CELL)
+                    && grid.walkable(second)
+                    && grid.line_clear(p, first)
+                {
+                    blocked = Some((p, first, second));
+                    break 'cells;
+                }
+            }
+        }
+        let (p, first, second) = blocked.expect("no blocked successor fixture");
+        g.units[0].pos = p;
+        g.inner.ex[0].order = Order::Move(b);
+        g.inner.ex[0].plan = Plan {
+            goal: b,
+            target: b,
+            at: g.time,
+            corners: vec![first, second],
+            made: true,
+            key: (1, 0, 0),
+            progress_pos: p,
+            progress_at: g.time,
+            ..Plan::default()
+        };
+        assert_eq!(
+            g.waypoint(0, b, 0.),
+            first,
+            "near corner skipped into a blocked segment"
+        );
+
+        g.units[0].pos = a;
+        g.inner.ex[0].order = Order::Move(b);
+        g.inner.ex[0].plan = Plan {
+            goal: b,
+            target: b,
+            at: g.time,
+            made: true,
+            key: (1, 0, 0),
+            progress_pos: a,
+            progress_at: g.time - 0.6,
+            ..Plan::default()
+        };
+        let _ = g.waypoint(0, b, 0.);
+        assert_eq!(g.inner.ex[0].plan.at, g.time);
+        assert_eq!(g.inner.ex[0].plan.replan_after, g.time + 0.75);
+        g.inner.ex[0].plan.at = g.time - 0.1;
+        g.inner.ex[0].plan.progress_at = g.time - 0.6;
+        let at = g.inner.ex[0].plan.at;
+        let _ = g.waypoint(0, b, 0.);
+        assert_eq!(
+            g.inner.ex[0].plan.at, at,
+            "stuck replan ignored its cooldown"
+        );
+        g.inner.ex[0].root = 1.;
+        g.walk(0, b, 0., 1. / 30.);
+        assert_eq!(g.inner.ex[0].plan.at, at, "rooted unit replanned");
+        g.inner.ex[0].root = 0.;
+        let id = g.units[5].id;
+        g.inner.ex[0].order = Order::Attack(5, id);
+        let _ = g.waypoint(0, b, 0.);
+        assert_eq!(g.inner.ex[0].plan.key, (2, 5, id));
     }
 
     #[test]
@@ -13562,6 +13947,73 @@ mod tests {
                 ratio < 1.3,
                 "{from:?} to {to:?}: walked {ratio:.2}x the straight line"
             );
+        }
+    }
+
+    #[test]
+    fn packed_allied_waves_cross_bridge_ramp_and_plinths() {
+        let mid = vec2(1., -1.).normalize();
+        let tower = tower_pos(1, 1, 0);
+        let ramp = crate::layout::tiers::ramps()[12];
+        let ramp_foot = ramp.c + ramp.dir * (ramp.half_len + 50.);
+        let ramp_top = ramp.c - ramp.dir * (ramp.half_len + 50.);
+        for (name, start, goal, destroy_plinth) in [
+            ("bridge", vec2(2200., 2600.), vec2(2600., 2200.), false),
+            ("Dusk ramp", ramp_foot, ramp_top, false),
+            (
+                "living plinth",
+                tower - mid * 280.,
+                tower + mid * 280.,
+                false,
+            ),
+            (
+                "destroyed plinth",
+                tower - mid * 280.,
+                tower + mid * 280.,
+                true,
+            ),
+        ] {
+            let mut g = quiet(0);
+            if destroy_plinth {
+                let s = tower_index(1, 1, 0);
+                g.units[s].hp = 0.;
+            }
+            let forward = (goal - start).normalize();
+            let side = forward.perp();
+            let mut wave = vec![];
+            for n in 0..8 {
+                let p = start - forward * (n / 3) as f32 * 38. + side * (n % 3) as f32 * 34.;
+                let p = nav::grid().nearest_open(p);
+                wave.push(creep(&mut g, 0, Kind::Melee, p));
+            }
+            let distance = start.distance(goal);
+            let dt = 1. / 30.;
+            let mut intended = 0.;
+            let mut resolved = 0.;
+            for _ in 0..30 * 15 {
+                let before: Vec<Vec2> = wave.iter().map(|&i| g.units[i].pos).collect();
+                for &i in &wave {
+                    let old = g.units[i].pos;
+                    g.move_to(i, goal, dt);
+                    intended += old.distance(g.units[i].pos);
+                }
+                g.separate();
+                g.unstick();
+                for (&i, old) in wave.iter().zip(before) {
+                    assert!(nav::grid().walkable(g.units[i].pos));
+                    resolved += old.distance(g.units[i].pos);
+                }
+                g.time += dt;
+            }
+            let progress: Vec<f32> = wave
+                .iter()
+                .map(|&i| (g.units[i].pos - start).dot(forward) / distance)
+                .collect();
+            assert!(
+                progress.iter().all(|&p| p > 0.75),
+                "{name}: wave did not cross: {progress:?}"
+            );
+            assert!(intended > 0. && resolved > 0.);
         }
     }
 

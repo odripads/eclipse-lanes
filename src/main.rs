@@ -529,7 +529,7 @@ impl Match {
             }
             match c.cue {
                 sim::Cue::TargetLost { src: 0 } => {
-                    news = Some("Target lost    •    Moving to the last visible position")
+                    news = Some("Target lost    •    Moving to the last visible destination")
                 }
                 sim::Cue::ShrineRise { spot } => {
                     news = Some(if spot == 0 {
