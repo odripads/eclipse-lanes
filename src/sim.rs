@@ -1099,6 +1099,12 @@ pub struct Casting {
     pub point: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MissCause {
+    Uphill,
+    Evaded,
+}
+
 /// A ranged basic attack in flight. It homes on its target and deals `damage` on arrival.
 /// If the target dies first it flies on to `target_pos` and fizzles.
 #[derive(Clone, Copy, Debug)]
@@ -1116,9 +1122,16 @@ pub struct Projectile {
     /// Units per second.
     pub speed: f32,
     pub damage: f32,
-    /// A miss (uphill, `UPHILL_MISS`, or dodged; `Game::attack_misses`): it
-    /// flies home and deals nothing.
-    pub miss: bool,
+    /// The cause fixed at release; it flies home and deals nothing.
+    pub miss: Option<MissCause>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct HasteBuff {
+    pub source: usize,
+    pub left: f32,
+    pub ms: f32,
+    pub attack: f32,
 }
 
 /// Private per-unit state, parallel to `Game::units`.
@@ -1141,10 +1154,11 @@ pub struct Ex {
     /// Slowed by `slow_pct` (0..1, the strongest active slow).
     pub slow: f32,
     pub slow_pct: f32,
-    /// Speed buff: +`haste_ms` move speed and +`haste_as` attack speed (fractions).
+    /// Strongest live speed buffs, retained for HUDs and derived stats.
     pub haste: f32,
     pub haste_ms: f32,
     pub haste_as: f32,
+    pub hastes: Vec<HasteBuff>,
     /// Absorbs damage until `shield_t` runs out.
     pub shield: f32,
     pub shield_t: f32,
@@ -1277,6 +1291,8 @@ pub struct Ex {
     pub disengage: f32,
     /// How this unit walks to its current goal round trees and cliffs (see `waypoint`).
     pub plan: Plan,
+    /// Last visible position of the unit targeted by the current attack order.
+    pub chase_last: Option<(usize, usize, Vec2)>,
     /// Sim time until which this unit is revealed to each team (it attacked or cast
     /// down from high ground: `HIGH_GROUND_REVEAL`).
     pub revealed: [f32; 2],
@@ -1338,6 +1354,12 @@ pub struct Plan {
     pub at: f32,
     pub corners: Vec<Vec2>,
     pub made: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct CastWalk {
+    pub stand: Vec2,
+    pub first: Vec2,
 }
 
 /// A bot's team assignment, set by the team planner (see `plan_team`).
@@ -1473,10 +1495,15 @@ pub enum Cue {
     },
     /// A basic attack missed: one from lower ground at a target on higher
     /// ground (`UPHILL_MISS`), or one the target dodged (evasion). Clients show
-    /// a "miss" over the target.
+    /// the preserved cause over the target.
     Miss {
         src: usize,
         tgt: usize,
+        cause: MissCause,
+    },
+    /// Hero `src` lost its attack target; the cue is its last visible position.
+    TargetLost {
+        src: usize,
     },
     /// Hero `src` began the cast point of ability `slot` (wind-up animation).
     CastStart {
@@ -1551,6 +1578,10 @@ pub enum Cue {
     ItemUse {
         src: usize,
         slot: usize,
+    },
+    BloodMoon {
+        src: usize,
+        enabled: bool,
     },
     /// Hero `src` planted a Watchlight at the cue position.
     Plant {
@@ -2435,6 +2466,15 @@ impl Game {
                     && !self.inner.sight.sees(team, u.pos)))
     }
 
+    fn legal_enemy_hero(&self, source: usize, j: usize, range: f32) -> bool {
+        j < 10
+            && self.alive(j)
+            && self.units[j].team != self.units[source].team
+            && !self.hidden(j, self.units[source].team)
+            && self.inner.ex[j].aloft <= 0.
+            && self.units[source].pos.distance(self.units[j].pos) <= range
+    }
+
     /// Enemy ward `j` is seen by `team`: in its sight, with one of its heroes
     /// within `WARD_SPOT` or one of its towers or its core within `TRUE_SIGHT`.
     fn ward_spotted(&self, j: usize, team: usize) -> bool {
@@ -2759,6 +2799,31 @@ impl Game {
         });
     }
 
+    fn self_fx(
+        &mut self,
+        unit: usize,
+        from: Vec2,
+        to: Vec2,
+        radius: f32,
+        duration: f32,
+        kind: usize,
+    ) {
+        let team = self.units[unit].team;
+        let seen = [0, 1].map(|t| {
+            t == team || ((self.sees(t, from) || self.sees(t, to)) && !self.hidden(unit, t))
+        });
+        self.effects.push(Fx {
+            from,
+            to,
+            radius,
+            team,
+            life: duration,
+            duration,
+            kind,
+            seen,
+        });
+    }
+
     /// Record a presentation cue at `pos`, noting which teams saw it happen.
     pub fn cue(&mut self, pos: Vec2, cue: Cue) {
         let seen = [0, 1].map(|t| self.cue_seen(t, pos, &cue));
@@ -2806,15 +2871,16 @@ impl Game {
             }
             Cue::Respawn { unit } => own(unit) || sees,
             Cue::ItemUse { src, .. }
+            | Cue::BloodMoon { src, .. }
             | Cue::Plant { src }
             | Cue::Crit { src, .. }
             | Cue::Bash { src, .. } => {
                 own(src) || (sees && src < self.units.len() && !self.hidden(src, team))
             }
-            Cue::Miss { src, tgt } => own(src) || own(tgt) || sees,
+            Cue::Miss { src, tgt, .. } => own(src) || own(tgt) || sees,
             // a delivery is the team's own business, and so is a ping
             Cue::Delivered { unit } => own(unit),
-            Cue::Ping { src, .. } => own(src),
+            Cue::TargetLost { src } | Cue::Ping { src, .. } => own(src),
             // a teleport's marker shows to whoever sees where it lands
             Cue::TeleportStart { src } | Cue::TeleportCancel { src } => own(src) || sees,
             Cue::Teleport { src } => {
@@ -2906,6 +2972,25 @@ impl Game {
             .min_by(|a, b| a.pos.distance(p).total_cmp(&b.pos.distance(p)))
     }
 
+    /// Player ground order: never re-pick a unit or a pickup at the destination.
+    pub fn order_ground(&mut self, p: Vec2, attack_move: bool) {
+        if !self.alive(0) {
+            return;
+        }
+        self.update_sight();
+        self.cancel_cast(0);
+        self.break_channel(0);
+        let ground = self.ground(self.units[0].pos, p);
+        self.inner.ex[0].order = if attack_move {
+            Order::AttackMove(ground)
+        } else {
+            Order::Move(ground)
+        };
+        self.inner.ex[0].target = None;
+        self.inner.ex[0].plan = Plan::default();
+        self.inner.ex[0].chase_last = None;
+    }
+
     /// Player right-click: attack a clicked enemy (or a deniable ally), else move
     /// (or attack-move).
     pub fn order(&mut self, p: Vec2, attack_move: bool) {
@@ -2949,6 +3034,8 @@ impl Game {
         };
         self.inner.ex[0].order = o;
         self.inner.ex[0].target = None;
+        self.inner.ex[0].plan = Plan::default();
+        self.inner.ex[0].chase_last = None;
     }
 
     /// Where a ground order at `p` for a unit standing at `from` ends: `p` on open
@@ -3040,6 +3127,8 @@ impl Game {
                 tgt: target.map(|t| self.tag(t)),
             };
             self.inner.ex[0].target = None;
+            self.inner.ex[0].plan = Plan::default();
+            self.inner.ex[0].chase_last = None;
             return true;
         }
         // a cast in range replaces a walk toward an earlier cast
@@ -3054,7 +3143,7 @@ impl Game {
 
     /// Player (the Watchlight's slot key, then a click): plant a Watchlight at
     /// `p`, walking until it is within `WARD_RANGE` first. Like a move order it cancels a cast point and ends a
-    /// channel. False without a Watchlight in the inventory.
+    /// channel. False without a Watchlight or while items are disabled.
     pub fn plant(&mut self, p: Vec2) -> bool {
         self.plant_by(0, p)
     }
@@ -3064,6 +3153,7 @@ impl Game {
             || !self.alive(i)
             || self.winner.is_some()
             || self.units[i].items[WATCHLIGHT] == 0
+            || self.items_disabled(i)
         {
             return false;
         }
@@ -3213,6 +3303,10 @@ impl Game {
     /// Player C: send the hero's courier out with the stash.
     pub fn courier_deliver(&mut self) -> bool {
         self.courier_deliver_by(0)
+    }
+
+    pub fn courier_delivery(&mut self) -> Delivery {
+        self.courier_delivery_by(0)
     }
 
     /// Player Shift+C: call the courier home.
@@ -3577,6 +3671,53 @@ impl Game {
 
     /// Whether hero `i` stands within `cast_range` of ability `slot`'s target (a
     /// unit, or else the point `p`). Abilities without a cast range always are.
+    fn cast_allowance(&self, i: usize, slot: usize, target: Option<usize>) -> Option<f32> {
+        let range = self.hero_kind(i).and_then(|h| cast_range(h, slot))?;
+        Some(match target {
+            Some(t) => range + radius(self.units[t].kind) + 30.,
+            None => range - 8.,
+        })
+    }
+
+    pub fn cast_walk(
+        &self,
+        i: usize,
+        slot: usize,
+        p: Vec2,
+        target: Option<usize>,
+    ) -> Option<CastWalk> {
+        let allowance = self.cast_allowance(i, slot, target)?;
+        let from = self.units[i].pos;
+        let aim = target.map_or(p, |t| self.units[t].pos);
+        if self.in_cast_range(i, slot, p, target) {
+            return Some(CastWalk {
+                stand: from,
+                first: from,
+            });
+        }
+        if target.is_none() && from.distance(self.ground(from, aim)) < 24. {
+            return Some(CastWalk {
+                stand: from,
+                first: from,
+            });
+        }
+        let goal = self.ground(from, aim);
+        let grid = nav::grid();
+        let corners = grid.path_within(from, goal, allowance);
+        let stand = if let Some(&stand) = corners.last() {
+            stand
+        } else if grid.line_clear(from, goal) {
+            let near = goal + (from - goal).normalize_or_zero() * allowance;
+            self.ground(from, near)
+        } else {
+            from
+        };
+        Some(CastWalk {
+            stand,
+            first: corners.first().copied().unwrap_or(stand),
+        })
+    }
+
     fn in_cast_range(&self, i: usize, slot: usize, p: Vec2, target: Option<usize>) -> bool {
         let Some(range) = self.hero_kind(i).and_then(|h| cast_range(h, slot)) else {
             return true;
@@ -3719,7 +3860,7 @@ impl Game {
                 self.fx(pos, end, 60., team, 0.35, 1);
             }
             (0, 1) => {
-                self.haste(i, rv([3., 3.5, 4., 4.5]), 0.4, 0.4);
+                self.haste(i, i * 4 + slot, rv([3., 3.5, 4., 4.5]), 0.4, 0.4);
                 self.fx(pos, pos, 60., team, 4., 2);
             }
             (0, 2) | (2, 2) | (9, 2) => {
@@ -3844,7 +3985,7 @@ impl Game {
                 e.invis = t;
                 e.ambush = rv([60., 100., 140., 180.]) + 0.5 * ap;
                 e.slow = 0.;
-                self.haste(i, t, 0.25, 0.);
+                self.haste(i, i * 4 + slot, t, 0.25, 0.);
                 self.fx(pos, pos, 70., team, 0.5, 14);
             }
             (4, 2) => {
@@ -3939,7 +4080,7 @@ impl Game {
                 z.follow = Some(i);
             }
             (7, 1) => {
-                self.haste(i, 5., 0., rv([0.5, 0.65, 0.8, 0.95]));
+                self.haste(i, i * 4 + slot, 5., 0., rv([0.5, 0.65, 0.8, 0.95]));
                 let e = &mut self.inner.ex[i];
                 e.frenzy = 5.;
                 e.lifesteal = rv([0.3, 0.35, 0.4, 0.45]);
@@ -4090,7 +4231,7 @@ impl Game {
                 self.fx(pos, to, 40., team, 0.3, 21);
             }
             (11, 3) => {
-                self.haste(i, 8., 0., 0.4);
+                self.haste(i, i * 4 + slot, 8., 0., 0.4);
                 let e = &mut self.inner.ex[i];
                 e.cleave = 8.;
                 e.cleave_pct = rv([0.5, 0.65, 0.8, 0.8]);
@@ -4337,11 +4478,30 @@ impl Game {
         e.slow = e.slow.max(t);
     }
 
-    fn haste(&mut self, i: usize, t: f32, ms: f32, attack: f32) {
+    fn sync_haste(e: &mut Ex) {
+        e.haste = e.hastes.iter().fold(0., |left, h| left.max(h.left));
+        e.haste_ms = e.hastes.iter().fold(0., |ms, h| ms.max(h.ms));
+        e.haste_as = e.hastes.iter().fold(0., |attack, h| attack.max(h.attack));
+    }
+
+    fn haste(&mut self, i: usize, source: usize, t: f32, ms: f32, attack: f32) {
         let e = &mut self.inner.ex[i];
-        e.haste = e.haste.max(t);
-        e.haste_ms = ms;
-        e.haste_as = attack;
+        if let Some(h) = e.hastes.iter_mut().find(|h| h.source == source) {
+            *h = HasteBuff {
+                source,
+                left: t,
+                ms,
+                attack,
+            };
+        } else {
+            e.hastes.push(HasteBuff {
+                source,
+                left: t,
+                ms,
+                attack,
+            });
+        }
+        Self::sync_haste(e);
     }
 
     /// Shove unit `j` `dist` units along `dir` over 0.25 s; it cannot act meanwhile.
@@ -4531,7 +4691,8 @@ impl Game {
         e.silence = 0.;
         e.slow = 0.;
         e.slow_pct = 0.;
-        e.haste = 0.;
+        e.hastes.clear();
+        Self::sync_haste(e);
         e.shield = 0.;
         e.shield_t = 0.;
         e.armor = 0.;
@@ -5574,6 +5735,11 @@ impl Game {
             || now - plan.at >= 1.
             || drift > 40f32.max(0.2 * pos.distance(p))
             || plan.reach != reach
+            || plan
+                .corners
+                .first()
+                .is_some_and(|&c| !grid.line_clear(pos, c))
+            || (plan.corners.is_empty() && !grid.line_clear(pos, plan.target))
         {
             let target = grid.reachable_goal(pos, p);
             let corners = if grid.line_clear(pos, target) {
@@ -5790,14 +5956,14 @@ impl Game {
         // below; one up at higher ground may miss, and evasion may dodge it
         let tteam = self.units[t].team;
         self.reveal_downhill(i, b, tteam);
-        let miss = self.attack_misses(i, t);
+        let miss = self.attack_miss_cause(i, t);
         self.cue(a, Cue::AttackRelease { src: i, tgt: t });
         let speed = attack_profile(kind).2;
         let src_id = self.units[i].id;
         if speed <= 0. {
             self.fx(a, b, 0., team, 0.12, 0);
-            if miss {
-                self.miss(i, src_id, t);
+            if let Some(cause) = miss {
+                self.miss(i, src_id, t, cause);
             } else {
                 self.land(i, src_id, t, d);
             }
@@ -5820,14 +5986,13 @@ impl Game {
         }
     }
 
-    /// A basic attack misses `tgt` (uphill, or dodged): nothing lands, the
-    /// clients show a "miss".
-    fn miss(&mut self, src: usize, src_id: usize, tgt: usize) {
+    /// A basic attack misses `tgt`: nothing lands; clients show its release cause.
+    fn miss(&mut self, src: usize, src_id: usize, tgt: usize, cause: MissCause) {
         if self.units[src].id != src_id || !self.alive(tgt) {
             return;
         }
         let at = self.units[tgt].pos;
-        self.cue(at, Cue::Miss { src, tgt });
+        self.cue(at, Cue::Miss { src, tgt, cause });
     }
 
     /// A basic attack connects with `tgt`.
@@ -5920,8 +6085,8 @@ impl Game {
             let step = p.speed * dt;
             if len <= step + 1. {
                 self.inner.projectiles.remove(k);
-                if live && p.miss {
-                    self.miss(p.src, p.src_id, p.tgt);
+                if live && p.miss.is_some() {
+                    self.miss(p.src, p.src_id, p.tgt, p.miss.unwrap());
                 } else if live {
                     self.land(p.src, p.src_id, p.tgt, p.damage);
                 }
@@ -6240,7 +6405,14 @@ impl Game {
             if e.slow <= 0. {
                 e.slow_pct = 0.;
             }
-            tick(&mut e.haste);
+            for h in &mut e.hastes {
+                h.left = (h.left - dt).max(0.);
+                if h.left < 1e-5 {
+                    h.left = 0.;
+                }
+            }
+            e.hastes.retain(|h| h.left > 0.);
+            Self::sync_haste(e);
             tick(&mut e.venom);
             tick(&mut e.frenzy);
             tick(&mut e.rage);
@@ -6376,6 +6548,11 @@ impl Game {
         if self.inner.ex[i].order != Order::Idle {
             self.inner.ex[i].calm = false;
         }
+        if let Order::Attack(t, id) = self.inner.ex[i].order {
+            if sees(self, (t, id)) {
+                self.inner.ex[i].chase_last = Some((t, id, self.units[t].pos));
+            }
+        }
         // orders aimed into the trees or a building (bots pick raw points) end
         // on open ground
         match self.inner.ex[i].order {
@@ -6403,7 +6580,24 @@ impl Game {
                     self.engage(i, t, dt);
                 } else {
                     self.interrupt(i);
-                    self.inner.ex[i].order = self.rest_order(i);
+                    let last = self.inner.ex[i]
+                        .chase_last
+                        .filter(|&(unit, unit_id, _)| unit == t && unit_id == id);
+                    if i == 0 && !self.inner.autopilot {
+                        if let Some((_, _, last)) = last {
+                            let from = self.units[i].pos;
+                            let to = from + (last - from).clamp_length_max(600.);
+                            let to = self.ground(from, to);
+                            self.inner.ex[i].order = Order::Move(to);
+                            self.inner.ex[i].plan = Plan::default();
+                            self.cue(last, Cue::TargetLost { src: i });
+                        } else {
+                            self.inner.ex[i].order = self.rest_order(i);
+                        }
+                    } else {
+                        self.inner.ex[i].order = self.rest_order(i);
+                    }
+                    self.inner.ex[i].chase_last = None;
                 }
             }
             Order::AttackMove(p) => {
@@ -6511,12 +6705,13 @@ impl Game {
                     };
                     self.begin_cast(i, slot, p, target);
                 } else {
-                    self.move_to(i, aim, dt);
+                    let reach = self.cast_allowance(i, slot, target).unwrap_or(0.);
+                    self.walk(i, aim, reach, dt);
                 }
             }
             Order::Plant(p) => {
                 self.interrupt(i);
-                if self.units[i].items[WATCHLIGHT] == 0 {
+                if self.items_disabled(i) || self.units[i].items[WATCHLIGHT] == 0 {
                     self.inner.ex[i].order = self.rest_order(i);
                 } else if self.units[i].pos.distance(p) <= WARD_RANGE
                     || self.units[i]
@@ -6524,8 +6719,7 @@ impl Game {
                         .distance(self.ground(self.units[i].pos, p))
                         < 24.
                 {
-                    let e = &self.inner.ex[i];
-                    if e.stun <= 0. && e.knock_t <= 0. {
+                    if !self.items_disabled(i) {
                         self.inner.ex[i].order = self.rest_order(i);
                         self.plant_now(i, p);
                     }
@@ -8401,6 +8595,82 @@ mod tests {
     }
 
     #[test]
+    fn ground_orders_never_repick_units_and_redirects_drop_routes() {
+        let (mut g, j) = duel(0);
+        let p = g.units[j].pos;
+        g.inner.ex[0].plan = Plan {
+            goal: p,
+            target: p,
+            made: true,
+            ..Plan::default()
+        };
+        g.order_ground(p, false);
+        assert!(matches!(g.inner.ex[0].order, Order::Move(at) if at == p));
+        assert!(!g.inner.ex[0].plan.made);
+        g.order_ground(p, true);
+        assert!(matches!(g.inner.ex[0].order, Order::AttackMove(at) if at == p));
+        g.order(p, false);
+        assert!(matches!(g.inner.ex[0].order, Order::Attack(unit, _) if unit == j));
+    }
+
+    #[test]
+    fn cast_walk_uses_reachable_range_stand_points_and_first_corners() {
+        let grid = nav::grid();
+        let (a, b) = (
+            grid.nearest_open(vec2(700., 3300.)),
+            grid.nearest_open(vec2(1500., 2600.)),
+        );
+        let mut g = quiet(12);
+        g.units[0].pos = a;
+        let route = g.cast_walk(0, 0, b, None).unwrap();
+        assert!(grid.walkable(route.stand));
+        assert!(grid.walkable(route.first));
+        assert!(grid.line_clear(a, route.first));
+        assert!(route.stand.distance(b) <= 800. - 8. + nav::CELL);
+        assert!(route.first.distance(a) < b.distance(a));
+
+        g.units[5].pos = b;
+        let moving = g.cast_walk(0, 0, b, Some(5)).unwrap();
+        let allowance = 800. + radius(g.units[5].kind) + 30.;
+        assert!(moving.stand.distance(b) <= allowance + nav::CELL);
+        g.units[5].pos = grid.nearest_open(b + vec2(150., 0.));
+        let moved = g.cast_walk(0, 0, b, Some(5)).unwrap();
+        assert_ne!(moving.stand, moved.stand);
+    }
+
+    #[test]
+    fn obstructed_straight_segments_replan_and_lost_chases_use_last_sight() {
+        let grid = nav::grid();
+        let (a, b) = (
+            grid.nearest_open(vec2(700., 3300.)),
+            grid.nearest_open(vec2(1500., 2600.)),
+        );
+        let mut g = quiet(0);
+        g.units[0].pos = a;
+        let _ = g.waypoint(0, b, 0.);
+        assert!(!g.inner.ex[0].plan.corners.is_empty());
+        g.inner.ex[0].plan.corners.clear();
+        g.inner.ex[0].plan.at = g.time;
+        let _ = g.waypoint(0, b, 0.);
+        assert!(!g.inner.ex[0].plan.corners.is_empty());
+
+        let mut g = quiet(0);
+        let last = g.units[0].pos + vec2(300., 0.);
+        g.units[5].pos = last;
+        g.update_sight();
+        g.order(last, false);
+        g.step(1. / 30.);
+        assert_eq!(g.inner.ex[0].chase_last, Some((5, g.units[5].id, last)));
+        g.units[5].pos = fountain(1);
+        g.inner.ex[5].invis = 5.;
+        g.step(1. / 30.);
+        assert!(matches!(g.inner.ex[0].order, Order::Move(to) if to == last));
+        assert!(g
+            .cues_since(0)
+            .any(|c| c.pos == last && matches!(c.cue, Cue::TargetLost { src: 0 })));
+    }
+
+    #[test]
     fn tower_warns_before_damage_and_practice_records_actual_loss() {
         let mut g = Game::new(0);
         let tower = tower_index(1, 1, 0);
@@ -8634,7 +8904,9 @@ mod tests {
             g.step(1. / 30.);
             for c in g.cues_since(seen) {
                 match c.cue {
-                    Cue::Miss { src, tgt } if shooters.contains(&src) && tgt == target => miss += 1,
+                    Cue::Miss { src, tgt, .. } if shooters.contains(&src) && tgt == target => {
+                        miss += 1
+                    }
                     Cue::AttackHit { src, tgt } if shooters.contains(&src) && tgt == target => {
                         hit += 1
                     }
@@ -8713,9 +8985,9 @@ mod tests {
             g.step(1. / 30.);
             for c in g.cues_since(seen) {
                 match c.cue {
-                    Cue::Miss { src, tgt: 0 } if src == b => his.0 += 1,
+                    Cue::Miss { src, tgt: 0, .. } if src == b => his.0 += 1,
                     Cue::AttackHit { src, tgt: 0 } if src == b => his.1 += 1,
-                    Cue::Miss { src: 0, tgt } if tgt == b => mine.0 += 1,
+                    Cue::Miss { src: 0, tgt, .. } if tgt == b => mine.0 += 1,
                     Cue::AttackHit { src: 0, tgt } if tgt == b => mine.1 += 1,
                     _ => {}
                 }
@@ -12087,6 +12359,34 @@ mod tests {
     }
 
     #[test]
+    fn hushfall_and_hex_refuse_airborne_heroes_without_cost() {
+        for k in [HUSHFALL_SCEPTER, WYRDWOOD_STAFF] {
+            let (mut g, slot) = using(0, k);
+            let p = g.units[0].pos;
+            g.units[5].kind = Kind::Hero(10);
+            g.units[5].pos = p + vec2(150., 0.);
+            g.inner.ex[5].aloft = SKYFALL_TIME;
+            g.inner.ex[5].assist_by[0] = -1.;
+            let uses = g.inner.item_uses[slot];
+            assert!(
+                !g.use_item(slot, g.units[5].pos),
+                "{} targeted Skyfall",
+                SHOP[k].0
+            );
+            assert!(g.item_ready(0, slot));
+            assert_eq!(g.inner.ex[0].item_cd[slot], 0.);
+            assert_eq!(g.inner.item_uses[slot], uses);
+            assert_eq!(g.inner.ex[5].assist_by[0], -1.);
+            assert_eq!(g.inner.ex[5].silence, 0.);
+
+            g.inner.ex[5].aloft = 0.;
+            assert!(g.use_item(slot, g.units[5].pos));
+            assert!(g.inner.ex[5].silence > 0.);
+            assert_eq!(g.inner.ex[5].assist_by[0], g.time);
+        }
+    }
+
+    #[test]
     fn frostveil_halo_hurts_and_slows_enemies_in_its_ring_only() {
         let (mut g, slot) = using(0, FROSTVEIL_HALO);
         let p = g.units[0].pos;
@@ -12172,6 +12472,43 @@ mod tests {
         let hp = g.units[0].hp;
         g.damage(5, 0, 50., true);
         assert_eq!(g.units[0].hp, hp, "the shield let a small hit through");
+    }
+
+    #[test]
+    fn haste_sources_keep_their_own_magnitudes_and_expirations() {
+        for ultimate_first in [false, true] {
+            for seconds in [3., 5., 8.] {
+                let (mut g, sprint) = using(11, RUSHGALE_STRIDERS);
+                g.units[0].level = 6;
+                g.inner.ex[0].ranks[3] = 1;
+                let p = g.units[0].pos;
+                let speed = g.speed(0);
+                let items = Game::item_stats(&g.units[0].items).attack_speed;
+                if ultimate_first {
+                    assert!(g.fire(0, 3, p, Some(0)));
+                    assert!(g.use_item(sprint, p));
+                } else {
+                    assert!(g.use_item(sprint, p));
+                    assert!(g.fire(0, 3, p, Some(0)));
+                }
+                assert_eq!(g.inner.ex[0].hastes.len(), 2);
+                assert!((g.inner.ex[0].haste_ms - SPRINT.1).abs() < 1e-5);
+                assert!((g.inner.ex[0].haste_as - 0.4).abs() < 1e-5);
+                advance(&mut g, seconds);
+                let e = &g.inner.ex[0];
+                if seconds < 8. {
+                    assert!((e.haste_as - 0.4).abs() < 1e-5);
+                    assert_eq!(e.haste_ms, 0.);
+                    assert!((g.speed(0) - speed).abs() < 0.01);
+                    let want = 1. / (1. + items + 0.4);
+                    assert!((g.haste_factor(0) - want).abs() < 0.001);
+                } else {
+                    assert!(e.hastes.is_empty());
+                    assert_eq!((e.haste, e.haste_ms, e.haste_as), (0., 0., 0.));
+                    assert!((g.speed(0) - speed).abs() < 0.01);
+                }
+            }
+        }
     }
 
     #[test]
@@ -12319,6 +12656,32 @@ mod tests {
     }
 
     #[test]
+    fn hex_refuses_watchlight_orders_and_cancels_a_walk_to_plant() {
+        let mut g = holding(0, WATCHLIGHT);
+        let p = g.units[0].pos;
+        g.inner.ex[0].hex = 2.;
+        assert!(!g.plant(p + vec2(100., 0.)));
+        assert_eq!(g.units[0].items[WATCHLIGHT], 1);
+        assert_eq!(g.inner.wards_planted[0], 0);
+
+        g.inner.ex[0].hex = 0.;
+        let far = p + vec2(WARD_RANGE + 400., 0.);
+        assert!(g.plant(far));
+        assert!(matches!(g.inner.ex[0].order, Order::Plant(_)));
+        g.inner.ex[0].hex = 2.;
+        g.step(1. / 30.);
+        assert!(!matches!(g.inner.ex[0].order, Order::Plant(_)));
+        assert_eq!(g.units[0].items[WATCHLIGHT], 1);
+        assert_eq!(g.inner.wards_planted[0], 0);
+
+        g.inner.ex[0].hex = 0.;
+        assert!(g.plant(p + vec2(100., 0.)));
+        g.step(1. / 30.);
+        assert_eq!(g.units[0].items[WATCHLIGHT], 0);
+        assert_eq!(g.inner.wards_planted[0], 1);
+    }
+
+    #[test]
     fn wyrdwood_hex_stops_attacks_spells_and_items() {
         let (mut g, slot) = using(0, WYRDWOOD_STAFF);
         let p = g.units[0].pos;
@@ -12440,6 +12803,27 @@ mod tests {
     }
 
     #[test]
+    fn bloodmoon_toggle_cues_and_flashes_distinguish_direction() {
+        let (mut g, slot) = using(0, BLOODMOON_FANG);
+        let p = g.units[0].pos;
+        assert!(g.use_item(slot, p));
+        assert!(g.inner.ex[0].blood);
+        assert_eq!(g.effects.last().unwrap().kind, 15);
+        advance(&mut g, 1.1);
+        assert!(g.use_item(slot, p));
+        assert!(!g.inner.ex[0].blood);
+        assert_eq!(g.effects.last().unwrap().kind, 20);
+        let states: Vec<bool> = g
+            .cues_since(0)
+            .filter_map(|c| match c.cue {
+                Cue::BloodMoon { src: 0, enabled } => Some(enabled),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(states, [true, false]);
+    }
+
+    #[test]
     fn bloodmoon_trades_health_for_damage_and_lifesteal_until_toggled_off() {
         let (mut g, slot) = using(1, BLOODMOON_FANG);
         let p = g.units[0].pos;
@@ -12530,6 +12914,33 @@ mod tests {
         assert!((gained - total * 10. / secs).abs() < 2., "gained {gained}");
         g.damage(tower_index(1, 0, 0), 0, 20., false);
         assert_eq!(g.inner.ex[0].tea, 0.);
+    }
+
+    #[test]
+    fn private_item_effects_follow_unit_visibility_on_lit_ground() {
+        let mut g = quiet(0);
+        let p = g.units[0].pos;
+        g.units[5].pos = p + vec2(100., 0.);
+        g.units[5].items[DAWNMILK_FLASK] = 2;
+        g.units[5].items[BLOODMOON_FANG] = 1;
+        g.inner.ex[5].stun = 0.;
+        g.inner.ex[5].invis = 30.;
+        g.update_sight();
+        assert!(g.sees(0, g.units[5].pos));
+        assert!(g.hidden(5, 0));
+
+        g.effects.clear();
+        assert!(g.use_item_by(5, active_slot(DAWNMILK_FLASK).unwrap(), g.units[5].pos));
+        let flask = g.effects.last().unwrap();
+        assert!(!flask.seen[0], "the hidden enemy's Flask was visible");
+        assert!(flask.seen[1], "the caster's ally could not see its Flask");
+
+        g.inner.ex[5].dusted = 10.;
+        assert!(!g.hidden(5, 0));
+        assert!(g.use_item_by(5, active_slot(BLOODMOON_FANG).unwrap(), g.units[5].pos));
+        let fang = g.effects.last().unwrap();
+        assert!(fang.seen[0], "the dusted enemy's Fang stayed hidden");
+        assert!(fang.seen[1]);
     }
 
     #[test]
@@ -12678,13 +13089,80 @@ mod tests {
         );
         // a miss lands nothing and the clients see it
         let (hp, id) = (g.units[foe].hp, g.units[0].id);
-        g.miss(0, id, foe);
+        g.miss(0, id, foe, MissCause::Evaded);
         assert_eq!(g.units[foe].hp, hp);
-        assert!(cues(&g).contains(&Cue::Miss { src: 0, tgt: foe }));
+        assert!(cues(&g).contains(&Cue::Miss {
+            src: 0,
+            tgt: foe,
+            cause: MissCause::Evaded,
+        }));
         // the Horizon Glaive's true strike
         g.units[0].items[HORIZON_GLAIVE] = 1;
         g.recompute(0);
         assert!((0..1000).all(|_| !g.attack_misses(0, foe)));
+    }
+
+    #[test]
+    fn projectiles_keep_the_miss_cause_fixed_at_release() {
+        let (foot, top) = ledge_spots();
+        let mut g = quiet(0);
+        g.units[0].pos = foot;
+        let target = creep(&mut g, 1, Kind::Melee, top);
+        g.inner.ex[target].stun = 1e6;
+        for _ in 0..100 {
+            g.release(0, target);
+            if g.inner
+                .projectiles
+                .last()
+                .is_some_and(|p| p.miss == Some(MissCause::Uphill))
+            {
+                break;
+            }
+            g.inner.projectiles.clear();
+        }
+        assert_eq!(
+            g.inner.projectiles.last().unwrap().miss,
+            Some(MissCause::Uphill)
+        );
+        g.units[0].pos = top;
+        g.units[target].items[WRAITHSILK_CLOAK] = 1;
+        g.fly(10.);
+        assert!(g.cues_since(0).any(|c| matches!(
+            c.cue,
+            Cue::Miss {
+                cause: MissCause::Uphill,
+                ..
+            }
+        )));
+
+        let mut g = quiet(0);
+        let target = 5;
+        g.units[target].pos = g.units[0].pos + vec2(300., 0.);
+        g.units[target].items[WRAITHSILK_CLOAK] = 1;
+        for _ in 0..100 {
+            g.release(0, target);
+            if g.inner
+                .projectiles
+                .last()
+                .is_some_and(|p| p.miss == Some(MissCause::Evaded))
+            {
+                break;
+            }
+            g.inner.projectiles.clear();
+        }
+        assert_eq!(
+            g.inner.projectiles.last().unwrap().miss,
+            Some(MissCause::Evaded)
+        );
+        g.units[target].items[WRAITHSILK_CLOAK] = 0;
+        g.fly(10.);
+        assert!(g.cues_since(0).any(|c| matches!(
+            c.cue,
+            Cue::Miss {
+                cause: MissCause::Evaded,
+                ..
+            }
+        )));
     }
 
     // ------------------------------------------------------------ walking and clicks
@@ -13149,6 +13627,62 @@ mod tests {
     }
 
     #[test]
+    fn courier_handover_clears_completed_goals_before_auto_buy_repeats() {
+        for (goal, worn) in [
+            (GALEBORNE_GREAVES, SWIFT_BOOTS),
+            (RAMPART_GREAVES, GALEBORNE_GREAVES),
+            (BRIGHTIRON_CLEAVER, EMBER_BLADE),
+        ] {
+            let mut g = quiet(0);
+            g.units[0].items[worn] = 1;
+            g.units[0].gold = 20_000;
+            assert!(g.set_goal(Some(goal)), "goal {}", SHOP[goal].0);
+            assert_eq!(g.quick_buy_state(0), QuickBuy::Waiting(goal));
+            let spent = g.ledger(0).spent;
+            let events = g.take_auto_purchases();
+            assert!(!events.is_empty() && events.len() <= ITEM_KINDS);
+            assert!(g.courier_deliver(), "dispatch {}", SHOP[goal].0);
+            for _ in 0..90 * 30 {
+                g.step(1. / 30.);
+                if g.owned(0, goal) > 0 {
+                    break;
+                }
+            }
+            assert_eq!(g.owned(0, goal), 1, "delivery {}", SHOP[goal].0);
+            assert_eq!(g.purse(0).goal, None, "live goal {}", SHOP[goal].0);
+            for _ in 0..10 * 30 {
+                g.step(1. / 30.);
+            }
+            assert_eq!(g.owned(0, goal), 1, "duplicate {}", SHOP[goal].0);
+            assert_eq!(g.ledger(0).spent, spent);
+            assert!(g.take_auto_purchases().len() <= 32);
+        }
+    }
+
+    #[test]
+    fn paid_goal_waits_with_parts_split_across_bag_stash_and_courier() {
+        let mut g = quiet(0);
+        g.units[0].items[SWIFT_BOOTS] = 1;
+        g.units[0].gold = 10_000;
+        g.set_auto_buy(false);
+        assert!(g.set_goal(Some(GALEBORNE_GREAVES)));
+        assert!(g.buy(BASTION_PLATE));
+        assert!(g.quick_buy());
+        assert!(g.courier_deliver());
+        advance(&mut g, 4.);
+        assert_eq!(g.quick_buy_state(0), QuickBuy::Waiting(GALEBORNE_GREAVES));
+        let spent = g.ledger(0).spent;
+        g.set_auto_buy(true);
+        for _ in 0..300 {
+            g.step(1. / 30.);
+        }
+        assert_eq!(g.ledger(0).spent, spent);
+        assert!(g.take_auto_purchases().is_empty());
+        assert_eq!(g.owned(0, GALEBORNE_GREAVES), 1);
+        assert_eq!(g.purse(0).goal, None);
+    }
+
+    #[test]
     fn courier_combines_a_prepaid_recipe_into_a_full_inventory() {
         let mut g = quiet(0);
         g.units[0].items[SWIFT_BOOTS] = 1;
@@ -13173,6 +13707,131 @@ mod tests {
             "an undeliverable order was queued again"
         );
         assert!(!g.courier(0).called);
+    }
+
+    #[test]
+    fn courier_combines_three_component_and_nested_recipes_into_six_slots() {
+        for reverse in [false, true] {
+            let mut g = quiet(0);
+            g.units[0].items[EMBER_BLADE] = 1;
+            for k in [
+                THIRST_FANG,
+                ASTRAL_ORB,
+                FOCUS_PRISM,
+                PENUMBRA_SILK,
+                MOONDEW_BEAD,
+            ] {
+                g.units[0].items[k] = 1;
+            }
+            let parts = if reverse {
+                [QUICKTHORN_GLOVES, CAIRN_BELT]
+            } else {
+                [CAIRN_BELT, QUICKTHORN_GLOVES]
+            };
+            for k in parts {
+                g.inner.couriers[0].carry[k] = 1;
+            }
+            g.inner.purse[0].recipes[BRIGHTIRON_CLEAVER] = 1;
+            assert_eq!(g.held(0), MAX_ITEMS);
+            g.hand_over(0);
+            assert_eq!(g.units[0].items[BRIGHTIRON_CLEAVER], 1, "reverse={reverse}");
+            assert_eq!(g.held(0), MAX_ITEMS, "reverse={reverse}");
+            assert_eq!(g.courier(0).carry[CAIRN_BELT], 0);
+            assert_eq!(g.courier(0).carry[QUICKTHORN_GLOVES], 0);
+        }
+
+        let mut g = quiet(0);
+        g.units[0].items[EMBER_BLADE] = 1;
+        for k in [
+            ASTRAL_ORB,
+            FOCUS_PRISM,
+            PENUMBRA_SILK,
+            MOONDEW_BEAD,
+            SWIFT_BOOTS,
+        ] {
+            g.units[0].items[k] = 1;
+        }
+        for k in [THIRST_FANG, CAIRN_BELT] {
+            g.inner.couriers[0].carry[k] = 1;
+        }
+        g.inner.purse[0].recipes[GLOAMFANG_SABER] = 1;
+        g.inner.purse[0].recipes[BLOODMOON_FANG] = 1;
+        g.hand_over(0);
+        assert_eq!(g.units[0].items[BLOODMOON_FANG], 1);
+        assert_eq!(g.units[0].items[GLOAMFANG_SABER], 0);
+        assert_eq!(g.held(0), MAX_ITEMS);
+    }
+
+    #[test]
+    fn second_courier_call_queues_a_return_and_fetch_for_new_stock() {
+        let mut g = quiet(0);
+        g.units[0].gold = 10_000;
+        assert!(g.buy(SWIFT_BOOTS));
+        assert_eq!(g.courier_delivery(), Delivery::Queued);
+        advance(&mut g, 4.);
+        assert_eq!(g.courier(0).carry[SWIFT_BOOTS], 1);
+        assert!(g.buy(BASTION_PLATE));
+        assert_eq!(g.courier_delivery(), Delivery::AlreadyQueued);
+        assert!(g.courier(0).refetch);
+        for _ in 0..90 * 30 {
+            g.step(1. / 30.);
+            if g.units[0].items[BASTION_PLATE] > 0 {
+                break;
+            }
+        }
+        assert_eq!(g.units[0].items[SWIFT_BOOTS], 1);
+        assert_eq!(g.units[0].items[BASTION_PLATE], 1);
+        assert!(g.courier(0).deliveries >= 2);
+        assert!(!g.courier(0).refetch);
+    }
+
+    #[test]
+    fn purchase_plans_report_real_destinations_formations_and_refusals() {
+        let mut g = quiet(0);
+        g.units[0].pos = fountain(0);
+        g.units[0].gold = 20_000;
+        for k in [
+            SWIFT_BOOTS,
+            BASTION_PLATE,
+            FOCUS_PRISM,
+            THIRST_FANG,
+            ASTRAL_ORB,
+            CAIRN_BELT,
+        ] {
+            g.units[0].items[k] = 1;
+        }
+        let plan = g.purchase_plan(0, EMBER_BLADE).unwrap();
+        assert_eq!(plan.destination, Destination::Stash);
+        assert!(!plan.pending && plan.formed.is_empty());
+        assert!(g.buy(EMBER_BLADE));
+        assert_eq!(g.purse(0).stash[EMBER_BLADE], 1);
+        g.inner.purse[0].stash[THIRST_FANG] = STASH_SLOTS;
+        assert_eq!(
+            g.purchase_plan(0, DAWNMILK_FLASK),
+            Err(PurchaseRefusal::NoSpace)
+        );
+
+        let mut g = quiet(0);
+        g.units[0].items[SWIFT_BOOTS] = 1;
+        g.units[0].gold = 10_000;
+        let plan = g.purchase_plan(0, GALEBORNE_GREAVES).unwrap();
+        assert!(plan.pending);
+        assert_eq!(plan.destination, Destination::Stash);
+        assert!(g.buy(GALEBORNE_GREAVES));
+        assert_eq!(
+            g.purchase_plan(0, GALEBORNE_GREAVES),
+            Err(PurchaseRefusal::Waiting)
+        );
+
+        let mut g = quiet(0);
+        g.units[0].pos = fountain(0);
+        g.units[0].gold = 10_000;
+        g.units[0].items[SWIFT_BOOTS] = 1;
+        g.units[0].items[BASTION_PLATE] = 1;
+        let plan = g.purchase_plan(0, GALEBORNE_GREAVES).unwrap();
+        assert_eq!(plan.formed, [GALEBORNE_GREAVES]);
+        assert_eq!(plan.destination, Destination::Bag);
+        assert!(!plan.pending);
     }
 
     #[test]

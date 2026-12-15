@@ -998,7 +998,7 @@ func _tick_entries(list: Array, dt: float) -> Array:
 
 # ------------------------------------------------------------------ spells
 
-## A newly spawned sim effect: kind, team, from/to (sim), radius, duration, hero, slot.
+## A newly spawned, visibility-approved sim effect: kind, team, from/to, radius, duration, hero, slot.
 func spell(kind: int, team: int, from: Vector2, to: Vector2, radius: float, duration: float, hero: int, slot: int) -> void:
 	var a := world.at(from.x, from.y)
 	var b := world.at(to.x, to.y)
@@ -1854,7 +1854,8 @@ func aim(plan: Dictionary, color: Color, hero_at := Vector3.INF, wall_len := 0.0
 			_aim_line.modulate = Color(color, 0.9)
 	if walk:
 		var stand: Vector2 = plan["stand"]
-		_path(_aim_walk, hero2, stand, 0.45, Color(Defs.LIGHT, 0.45 + 0.25 * pulse))
+		var first: Vector2 = plan.get("first", stand)
+		_path(_aim_walk, hero2, first, 0.45, Color(Defs.LIGHT, 0.45 + 0.25 * pulse))
 		_aim_stand.visible = true
 		_aim_stand.global_position = world.at(stand.x, stand.y)
 		_aim_stand.modulate = Color(Defs.LIGHT, 0.9)

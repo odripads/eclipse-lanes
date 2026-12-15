@@ -790,7 +790,7 @@ func attack_unit(i: int) -> bool:
 func order_at(target: Vector2, attack: bool, picked := -1) -> void:
 	target = target.clamp(Vector2.ZERO, Vector2(Defs.SIZE, Defs.SIZE))
 	var mark := target
-	if not bridge.order(target.x, target.y, attack):
+	if not bridge.ground_order(target.x, target.y, attack):
 		hud.toast(protected_text(picked))
 		if audio:
 			audio.ui("error")
@@ -945,6 +945,11 @@ func begin_ward_aim() -> void:
 		else:
 			hud.toast("No Watchlight    •    The Armory restocks in %d s" % ceili(float(info["restock"])))
 		return
+	if bool(info.get("disabled", false)):
+		if audio:
+			audio.ui("error")
+		hud.toast("Watchlight can't be planted now    •    Items are disabled")
+		return
 	disarm()
 	aim_ward = true
 
@@ -1022,7 +1027,10 @@ func plant(screen: Vector2) -> void:
 	else:
 		if audio:
 			audio.ui("error")
-		hud.toast("No Watchlight to plant")
+		if bool(bridge.ward_info().get("disabled", false)):
+			hud.toast("Watchlight can't be planted now    •    Items are disabled")
+		else:
+			hud.toast("No Watchlight to plant")
 
 func cast(slot: int, screen: Vector2) -> void:
 	aim_slot = -1
@@ -1087,42 +1095,51 @@ func learn(slot: int) -> void:
 ## A refusal says why: one owned already, no room, unavailable stock or gold.
 func buy(slot: int) -> void:
 	var reach := int(stats.get("reach", 0))
-	# the purchase as the sim plans it, from what is held before it
+	var deal: Dictionary = bridge.purchase_plan(slot)
 	var plan := Hud.buy_plan(shop_items, slot, stats)
 	if bridge.buy(slot):
 		_sim_dirty = true
 		if audio:
 			audio.ui("buy")
 			audio.hero_say("buy")
-		var after: Dictionary = bridge.hero_state(0)
-		var stashed := reach == 0 or plan.y == 1 or ((after.get("stash", PackedInt32Array()) as PackedInt32Array)[slot] > 0 \
-			and int(shop_items[slot][6]) & reach == 0)
-		hud.toast("%s    •    In the stash: C sends the courier" % shop_items[slot][0] if stashed else String(shop_items[slot][0]))
+		var names := PackedStringArray()
+		for k in deal["formed"]:
+			names.append(String(shop_items[k][0]))
+		if names.is_empty():
+			names.append(String(shop_items[slot][0]))
+		var what := ", ".join(names)
+		if bool(deal["pending"]):
+			hud.toast("%s    •    Parts and recipe paid; C combines them on delivery" % what)
+		elif String(deal["destination"]) == "stash":
+			hud.toast("%s    •    In the stash: C sends the courier" % what)
+		elif String(deal["destination"]) == "mixed":
+			hud.toast("%s    •    In your bag and stash" % what)
+		else:
+			hud.toast("%s    •    In your bag" % what)
 		return
 	if audio:
 		audio.ui("error")
 	var now := bridge.price_now(slot)
-	var counts: PackedInt32Array = stats["items"]
-	var stash: PackedInt32Array = stats.get("stash", PackedInt32Array())
-	var have := counts[slot] + (stash[slot] if slot < stash.size() else 0)
 	var ward := SimBridge.ward_item()
+	var reason := String(deal["reason"])
 	if now < 0:
-		if slot == ward and int(bridge.ward_info()["stock"]) <= 0:
+		if reason == "no_space":
+			hud.toast("Inventory and stash are full    •    Right-click an item to sell")
+		elif reason == "waiting":
+			hud.toast("%s is paid    •    C brings its parts together" % shop_items[slot][0])
+		elif slot == ward and int(bridge.ward_info()["stock"]) <= 0:
 			hud.toast("No Watchlights in stock    •    One more in %d s" % ceili(float(bridge.ward_info()["restock"])))
-		elif slot == ward:
-			hud.toast("You own all the Watchlights you may    •    Plant one with its slot key")
+		elif slot == ward or reason == "owned":
+			hud.toast("You already own the %s" % shop_items[slot][0])
 		elif int(shop_items[slot][6]) == 4 and reach & 4 == 0:
 			hud.toast("%s is sold only at the hidden shops" % shop_items[slot][0])
-		elif int(shop_items[slot][7]) >= 0 and int(shop_items[slot][3]) != 2 and have > 0:
-			hud.toast("You already own the %s" % shop_items[slot][0])
 		elif plan.x == slot:
 			hud.toast("%s is sold only at the %s" % [shop_items[slot][0], Hud.shop_places(int(shop_items[slot][6]))])
 		elif plan.x >= 0:
-			# a part only another shop sells, and the player lacks it
 			hud.toast("%s needs the %s    •    Sold only at the %s" % [shop_items[slot][0], shop_items[plan.x][0],
 				Hud.shop_places(int(shop_items[plan.x][6]))])
 		else:
-			hud.toast("Inventory and stash are full    •    Right-click an item to sell")
+			hud.toast("%s is not available here" % shop_items[slot][0])
 	else:
 		hud.toast("Not enough gold    •    %d needed" % now)
 
@@ -1189,7 +1206,11 @@ func toggle_auto_buy() -> void:
 func _drain_auto_purchases() -> void:
 	for k in bridge.take_auto_purchases():
 		if k >= 0 and k < shop_items.size():
-			_auto_toasts.append("Auto-buy: %s" % shop_items[k][0])
+			var message := "Auto-buy: %s" % shop_items[k][0]
+			_auto_toasts.erase(message)
+			_auto_toasts.append(message)
+	while _auto_toasts.size() > 8:
+		_auto_toasts.pop_front()
 	if hud != null and not _auto_toasts.is_empty() and hud._toast_t <= 0.0:
 		hud.toast(_auto_toasts.pop_front())
 		if audio:
@@ -1201,7 +1222,11 @@ func quick_buy() -> void:
 	if next < 0:
 		if audio:
 			audio.ui("error")
-		hud.toast("No quick-buy goal    •    Pick an upgrade in the shop, then Quick-buy")
+		var waiting := int(stats.get("quick_waiting", -1))
+		if waiting >= 0:
+			hud.toast("%s is paid    •    C brings its parts together" % shop_items[waiting][0])
+		else:
+			hud.toast("No quick-buy goal    •    Pick an upgrade in the shop, then Quick-buy")
 		return
 	buy(next)
 	stats = bridge.hero_state(0)
@@ -1218,18 +1243,29 @@ func courier(deliver: bool) -> void:
 		if audio:
 			audio.ui("ui_click")
 		hud.toast("Courier returning")
-	elif bridge.courier_deliver():
-		_sim_dirty = true
-		if audio:
-			audio.ui("ui_click")
-		if String(courier_state.get("errand", "")) == "dead":
-			hud.toast("The courier was slain    •    It brings your stash when it is back in %d s" % ceili(float(courier_state.get("back_in", 0.0))))
-		else:
-			hud.toast("Courier on its way with your stash")
 	else:
-		if audio:
-			audio.ui("error")
-		hud.toast("Your stash is empty" if me_alive() else "The courier waits until you respawn")
+		var result := bridge.courier_deliver_result()
+		if result == "queued" or result == "already_queued":
+			_sim_dirty = true
+			if audio:
+				audio.ui("ui_click")
+			if String(courier_state.get("errand", "")) == "dead":
+				hud.toast("The courier was slain    •    It brings your stash when it is back in %d s" % ceili(float(courier_state.get("back_in", 0.0))))
+			elif result == "already_queued":
+				var pending: Dictionary = bridge.courier(0)
+				hud.toast("Return-and-fetch queued for the new stash items" if bool(pending.get("refetch", false)) else "Courier delivery is already queued")
+			else:
+				hud.toast("Courier on its way with your stash")
+		else:
+			if audio:
+				audio.ui("error")
+			match result:
+				"no_space":
+					hud.toast("No room for the stash items    •    Sell or combine something first")
+				"unavailable":
+					hud.toast("The courier waits until you respawn")
+				_:
+					hud.toast("Your stash is empty")
 
 ## A click on the minimap at sim point `p`: shares the field's armed priority order.
 ## Right-click cancels any armed aim before issuing a move order; left-click confirms TP
@@ -1353,6 +1389,10 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 			Defs.Cue.BOUNTY:
 				if a == 0:
 					overlay.popup("+%d" % x, world.at(pos.x, pos.y, 2.6), Defs.GOLD)
+			Defs.Cue.TARGET_LOST:
+				if a == 0:
+					fx.click_marker(world.at(pos.x, pos.y), false)
+					hud.toast("Target lost    •    Moving to the last visible position")
 			Defs.Cue.DENY:
 				# the bridge drops denies the player's team didn't see; keep the marker
 				# off cells in the fog all the same (fog of war)
@@ -1397,10 +1437,12 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 			Defs.Cue.SHRINE_RISE:
 				hud.alert("The Gloamwell rises in the %s river" % ("north" if x % 2 == 0 else "south"), pos)
 			Defs.Cue.MISS:
-				# an uphill attack missed: "miss" over the target
 				var tv := units.view(x)
 				var at := tv.head() + Vector3(0, 0.3, 0) if tv and tv.alive else world.at(pos.x, pos.y, 2.4)
-				overlay.popup("miss", at, Color(0.92, 0.9, 0.86), 1.05 if a == 0 or x == 0 else 0.85)
+				var label := "miss"
+				if a == 0:
+					label = "Evaded" if int(c[b + 6]) == 1 else "Uphill miss"
+				overlay.popup(label, at, Color(0.92, 0.9, 0.86), 1.05 if a == 0 or x == 0 else 0.85)
 			Defs.Cue.PLANT:
 				if a == 0:
 					var wi := bridge.ward_info()

@@ -1295,8 +1295,10 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 			Defs.Cue.ITEM_USE:
 				# each item with a use has its own clip
 				var clips := _item_clips()
-				if x >= 0 and x < clips.size():
+				if x >= 0 and x < clips.size() and int(SimBridge.active_items()[x]) != SimBridge.bloodmoon_item():
 					play(clips[x], 0.55 * v * (1.2 if a == 0 else 1.0), 0.05, pan)
+			Defs.Cue.BLOOD_MOON:
+				play("roar" if x == 1 else "charm", 0.55 * v * (1.2 if a == 0 else 1.0), 0.05, pan)
 			Defs.Cue.MISS:
 				on_miss(pos)
 			Defs.Cue.CRIT:

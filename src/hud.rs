@@ -516,7 +516,14 @@ impl Match {
     /// N: buy the quick-buy goal's next part.
     pub fn quick_buy(&mut self, sound: impl Fn(&'static str)) {
         let Some(next) = self.g.quick_buy_next(0) else {
-            self.toast("No quick-buy goal    •    Right-click an item in the shop");
+            if let sim::QuickBuy::Waiting(k) = self.g.quick_buy_state(0) {
+                self.toast(&format!(
+                    "{} is paid    •    C brings its parts together",
+                    SHOP[k].0
+                ));
+            } else {
+                self.toast("No quick-buy goal    •    Right-click an item in the shop");
+            }
             return;
         };
         self.trade(next, false, sound);
@@ -528,22 +535,33 @@ impl Match {
             self.g.courier_return();
             sound("ui_click");
             self.toast("Courier returning");
-        } else if self.g.courier_deliver() {
-            sound("ui_click");
-            let c = self.g.courier(0);
-            if self.g.alive(c.unit) {
-                self.toast("Courier on its way with your stash");
-            } else {
-                let back = (c.back_at - self.g.time).max(0.).ceil();
-                self.toast(&format!("The courier was slain    •    It brings your stash when it is back in {back} s"));
-            }
         } else {
-            sound("error");
-            self.toast(if self.g.units[0].hp > 0. {
-                "Your stash is empty"
-            } else {
-                "The courier waits until you respawn"
-            });
+            match self.g.courier_delivery() {
+                sim::Delivery::Queued | sim::Delivery::AlreadyQueued => {
+                    sound("ui_click");
+                    let c = self.g.courier(0);
+                    if !self.g.alive(c.unit) {
+                        let back = (c.back_at - self.g.time).max(0.).ceil();
+                        self.toast(&format!("The courier was slain    •    It brings your stash when it is back in {back} s"));
+                    } else {
+                        self.toast("Courier on its way with your stash");
+                    }
+                }
+                sim::Delivery::NoSpace => {
+                    sound("error");
+                    self.toast(
+                        "No room for the stash items    •    Sell or combine something first",
+                    );
+                }
+                sim::Delivery::Empty => {
+                    sound("error");
+                    self.toast("Your stash is empty");
+                }
+                sim::Delivery::Unavailable => {
+                    sound("error");
+                    self.toast("The courier waits until you respawn");
+                }
+            }
         }
     }
 
@@ -1494,7 +1512,10 @@ impl Match {
             ),
             ("Shift + drag", "Move the camera freely"),
             ("Minimap", "Click to look, right-click to move"),
-            ("Scroll   /   Option", "Zoom   /   Show attack range"),
+            (
+                "Scroll   /   Option",
+                "Zoom / Range   •   Uphill from below: 25% miss",
+            ),
             ("M  /  F  /  Esc", "Audio  /  Fullscreen  /  Resume"),
         ]
         .iter()

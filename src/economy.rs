@@ -113,6 +113,8 @@ pub struct Courier {
     pub carry: [usize; ITEM_KINDS],
     /// Its hero asked for a delivery: it loads the stash at home and sets out.
     pub called: bool,
+    /// Return home after this load, then fetch stock bought during the trip.
+    pub refetch: bool,
     /// Sim time it comes back after being killed.
     pub back_at: f32,
     pub deliveries: usize,
@@ -219,6 +221,9 @@ struct Deal {
     inv: [usize; ITEM_KINDS],
     stash: [usize; ITEM_KINDS],
     recipes: [usize; ITEM_KINDS],
+    destination: Destination,
+    formed: Vec<usize>,
+    pending: bool,
 }
 
 struct Handover {
@@ -227,6 +232,46 @@ struct Handover {
     recipes: [usize; ITEM_KINDS],
     carry: [usize; ITEM_KINDS],
     moved: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Delivery {
+    Queued,
+    AlreadyQueued,
+    Empty,
+    NoSpace,
+    Unavailable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuickBuy {
+    None,
+    Buy(usize),
+    Waiting(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Destination {
+    Bag,
+    Stash,
+    Mixed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PurchaseRefusal {
+    Waiting,
+    NoSpace,
+    Unavailable,
+    Owned,
+    Stock,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PurchasePlan {
+    pub gold: usize,
+    pub destination: Destination,
+    pub formed: Vec<usize>,
+    pub pending: bool,
 }
 
 /// Recursively list what buying `k` takes, using what `free` already holds
@@ -382,19 +427,18 @@ impl Game {
         ITEMS[k].active.is_some() && !stacks(k) && self.owned(i, k) > 0
     }
 
-    fn deal(&self, i: usize, k: usize) -> Option<Deal> {
+    fn deal(&self, i: usize, k: usize) -> Result<Deal, PurchaseRefusal> {
         if i >= 10 || k >= ITEM_KINDS || self.winner.is_some() {
-            return None;
+            return Err(PurchaseRefusal::Unavailable);
         }
-        // one of each item with an active (consumables stack)
         if self.has_unique_active(i, k) {
-            return None;
+            return Err(PurchaseRefusal::Owned);
         }
-        // Watchlights: from the team's limited stock, `WARD_CARRY` at most
-        if k == WATCHLIGHT
-            && (self.ward_stock(self.units[i].team) == 0 || self.owned(i, k) >= WARD_CARRY)
-        {
-            return None;
+        if k == WATCHLIGHT && self.owned(i, k) >= WARD_CARRY {
+            return Err(PurchaseRefusal::Owned);
+        }
+        if k == WATCHLIGHT && self.ward_stock(self.units[i].team) == 0 {
+            return Err(PurchaseRefusal::Stock);
         }
         let reach = self.shops_in_reach(i);
         let p = &self.inner.purse[i];
@@ -403,7 +447,7 @@ impl Game {
         let mut buy = [0; ITEM_KINDS];
         let mut pay = [0; ITEM_KINDS];
         if !plan_item(k, true, reach, &mut free, &mut recipes, &mut buy, &mut pay) {
-            return None;
+            return Err(PurchaseRefusal::Unavailable);
         }
         let gold: usize = (0..ITEM_KINDS)
             .map(|c| buy[c] * ITEMS[c].cost + pay[c] * ITEMS[c].cost)
@@ -413,7 +457,6 @@ impl Game {
         let mut stash = p.stash;
         let mut recipes = p.recipes;
         for c in 0..ITEM_KINDS {
-            // in person at a shop selling it: into the inventory; else the stash
             if shop_stock(c) & reach != 0 {
                 inv[c] += buy[c];
             } else {
@@ -423,25 +466,57 @@ impl Game {
         }
         let together = reach & AT_BASE != 0;
         combine_pools(&mut inv, &mut stash, &mut recipes, together, &self.carried(i));
-        // too much in the inventory: the newest things wait in the stash
         while slots_used(&inv) > MAX_ITEMS {
             let spill = std::iter::once(k)
                 .chain((0..ITEM_KINDS).rev().filter(|&c| buy[c] > 0))
                 .find(|&c| inv[c] > before[c]);
             let Some(c) = spill else {
-                return None;
+                return Err(PurchaseRefusal::NoSpace);
             };
             inv[c] -= 1;
             stash[c] += 1;
         }
         if slots_used(&stash) > STASH_SLOTS.max(slots_used(&p.stash)) {
-            return None;
+            return Err(PurchaseRefusal::NoSpace);
         }
-        Some(Deal {
+        if inv == before && stash == p.stash && recipes == p.recipes {
+            return Err(PurchaseRefusal::Waiting);
+        }
+        let formed: Vec<usize> = (0..ITEM_KINDS)
+            .filter(|&c| {
+                ITEMS[c].category == Category::Upgrade
+                    && inv[c] + stash[c] > before[c] + p.stash[c]
+            })
+            .collect();
+        let mut bag = false;
+        let mut stashed = false;
+        for c in std::iter::once(k).chain((0..ITEM_KINDS).filter(|&c| buy[c] > 0 || pay[c] > 0)) {
+            bag |= inv[c] > before[c];
+            stashed |= stash[c] > p.stash[c];
+        }
+        let destination = match (bag, stashed) {
+            (true, true) => Destination::Mixed,
+            (false, true) => Destination::Stash,
+            _ => Destination::Bag,
+        };
+        let pending = ITEMS[k].category == Category::Upgrade && !formed.contains(&k);
+        Ok(Deal {
             gold,
             inv,
             stash,
             recipes,
+            destination,
+            formed,
+            pending,
+        })
+    }
+
+    pub fn purchase_plan(&self, i: usize, k: usize) -> Result<PurchasePlan, PurchaseRefusal> {
+        self.deal(i, k).map(|d| PurchasePlan {
+            gold: d.gold,
+            destination: d.destination,
+            formed: d.formed,
+            pending: d.pending,
         })
     }
 
@@ -449,7 +524,7 @@ impl Game {
     /// already owns (inventory and stash) and recipes it has paid for. None when
     /// it can't be bought here and now (sold elsewhere, no room, one already).
     pub fn price_now(&self, i: usize, k: usize) -> Option<usize> {
-        self.deal(i, k).map(|d| d.gold)
+        self.deal(i, k).map(|d| d.gold).ok()
     }
 
     /// What `ITEMS[k]` costs hero `i` now (see `price_now`); its full price when
@@ -462,7 +537,7 @@ impl Game {
     /// items from anywhere, into the stash), gold, and room.
     pub fn can_buy(&self, i: usize, k: usize) -> bool {
         self.deal(i, k)
-            .is_some_and(|d| d.gold <= self.units[i].gold)
+            .is_ok_and(|d| d.gold <= self.units[i].gold)
     }
 
     /// Buy `ITEMS[k]` for hero `i`: a completed item buys whatever parts and
@@ -470,7 +545,7 @@ impl Game {
     /// lands in the inventory (the stash when that is full); away from one,
     /// base-shop items go to the stash for the courier.
     pub(crate) fn buy_by(&mut self, i: usize, k: usize) -> bool {
-        let Some(d) = self.deal(i, k) else {
+        let Ok(d) = self.deal(i, k) else {
             return false;
         };
         if d.gold > self.units[i].gold {
@@ -628,11 +703,12 @@ impl Game {
         true
     }
 
-    /// The next thing the quick-buy would buy for hero `i`: the first part of
-    /// the goal it doesn't own (in recipe order), or the goal itself once only
-    /// recipes are missing. None without a goal.
-    pub fn quick_buy_next(&self, i: usize) -> Option<usize> {
-        let goal = self.inner.purse[i].goal?;
+    /// The next quick-buy action, or the completed item waiting for its split
+    /// parts and paid recipe to meet on the courier.
+    pub fn quick_buy_state(&self, i: usize) -> QuickBuy {
+        let Some(goal) = self.inner.purse[i].goal else {
+            return QuickBuy::None;
+        };
         let mut free = self.owned_pool(i);
         fn next(k: usize, top: bool, free: &mut [usize; ITEM_KINDS]) -> Option<usize> {
             if !top && free[k] > 0 {
@@ -644,7 +720,37 @@ impl Game {
             }
             ITEMS[k].parts.iter().find_map(|&p| next(p, false, free))
         }
-        Some(next(goal, true, &mut free).unwrap_or(goal))
+        let next = next(goal, true, &mut free).unwrap_or(goal);
+        if next == goal && self.deal(i, goal).is_err() {
+            let mut free = self.owned_pool(i);
+            let mut recipes = self.inner.purse[i].recipes;
+            let mut buy = [0; ITEM_KINDS];
+            let mut pay = [0; ITEM_KINDS];
+            if plan_item(
+                goal,
+                true,
+                self.shops_in_reach(i),
+                &mut free,
+                &mut recipes,
+                &mut buy,
+                &mut pay,
+            ) && buy.iter().all(|&n| n == 0)
+                && pay.iter().all(|&n| n == 0)
+            {
+                return QuickBuy::Waiting(goal);
+            }
+        }
+        QuickBuy::Buy(next)
+    }
+
+    /// The next thing the quick-buy would buy for hero `i`: the first part of
+    /// the goal it doesn't own (in recipe order), or the goal itself once only
+    /// recipes are missing. None without a goal or while awaiting delivery.
+    pub fn quick_buy_next(&self, i: usize) -> Option<usize> {
+        match self.quick_buy_state(i) {
+            QuickBuy::Buy(k) => Some(k),
+            QuickBuy::None | QuickBuy::Waiting(_) => None,
+        }
     }
 
     /// Quick-buy for hero `i`: buy the goal's next missing part (or its last
@@ -668,6 +774,12 @@ impl Game {
             };
             if !self.buy_by(0, k) {
                 break;
+            }
+            if let Some(old) = self.inner.auto_purchases.iter().rposition(|&bought| bought == k) {
+                self.inner.auto_purchases.remove(old);
+            }
+            if self.inner.auto_purchases.len() == 32 {
+                self.inner.auto_purchases.remove(0);
             }
             self.inner.auto_purchases.push(k);
         }
@@ -778,6 +890,7 @@ impl Game {
                 errand: Errand::Idle,
                 carry: [0; ITEM_KINDS],
                 called: false,
+                refetch: false,
                 back_at: 0.,
                 deliveries: 0,
                 deaths: 0,
@@ -786,15 +899,20 @@ impl Game {
     }
 
     /// Send hero `i`'s courier out with its stash (it fetches it at home first).
-    /// False with an empty stash, a dead hero, or nothing that would fit in the
-    /// hero's inventory.
-    pub(crate) fn courier_deliver_by(&mut self, i: usize) -> bool {
-        if i >= 10 || !self.alive(i) || slots_used(&self.inner.purse[i].stash) == 0 {
-            return false;
+    pub(crate) fn courier_delivery_by(&mut self, i: usize) -> Delivery {
+        if i >= 10 || !self.alive(i) {
+            return Delivery::Unavailable;
+        }
+        if slots_used(&self.inner.purse[i].stash) == 0 {
+            return Delivery::Empty;
         }
         let c = &self.inner.couriers[i];
-        if c.errand == Errand::Deliver(i) || c.called {
-            return true;
+        if c.errand == Errand::Deliver(i) {
+            self.inner.couriers[i].refetch = true;
+            return Delivery::AlreadyQueued;
+        }
+        if c.called {
+            return Delivery::AlreadyQueued;
         }
         let mut carry = [0; ITEM_KINDS];
         let mut stash = self.inner.purse[i].stash;
@@ -810,10 +928,17 @@ impl Game {
             }
         }
         if !self.hand_over_plan(i, carry, stash).moved {
-            return false;
+            return Delivery::NoSpace;
         }
         self.inner.couriers[i].called = true;
-        true
+        Delivery::Queued
+    }
+
+    pub(crate) fn courier_deliver_by(&mut self, i: usize) -> bool {
+        matches!(
+            self.courier_delivery_by(i),
+            Delivery::Queued | Delivery::AlreadyQueued
+        )
     }
 
     /// Call hero `i`'s courier home; what it carries goes back to the stash.
@@ -823,6 +948,7 @@ impl Game {
         }
         let c = &mut self.inner.couriers[i];
         c.called = false;
+        c.refetch = false;
         if matches!(c.errand, Errand::Deliver(_)) {
             c.errand = Errand::Return;
         }
@@ -886,6 +1012,11 @@ impl Game {
                 if pos.distance(home) <= 40. {
                     self.unload(h);
                     self.inner.couriers[h].errand = Errand::Idle;
+                    if self.inner.couriers[h].refetch {
+                        self.inner.couriers[h].refetch = false;
+                        self.inner.couriers[h].called = self.alive(h)
+                            && slots_used(&self.inner.purse[h].stash) > 0;
+                    }
                 } else {
                     self.courier_walk(i, home, dt);
                 }
@@ -919,45 +1050,121 @@ impl Game {
         }
     }
 
+    fn handover_attempt(&self, base: &Handover, take: [usize; ITEM_KINDS]) -> Option<Handover> {
+        if take.iter().all(|&n| n == 0) || (0..ITEM_KINDS).any(|k| take[k] > base.carry[k]) {
+            return None;
+        }
+        let mut inv = base.inv;
+        let mut stash = base.stash;
+        let mut recipes = base.recipes;
+        let mut carry = base.carry;
+        for k in 0..ITEM_KINDS {
+            inv[k] += take[k];
+            carry[k] -= take[k];
+        }
+        combine_pools(&mut inv, &mut stash, &mut recipes, false, &carry);
+        (slots_used(&inv) <= MAX_ITEMS).then_some(Handover {
+            inv,
+            stash,
+            recipes,
+            carry,
+            moved: true,
+        })
+    }
+
     fn hand_over_plan(
         &self,
         h: usize,
         carry: [usize; ITEM_KINDS],
         stash: [usize; ITEM_KINDS],
     ) -> Handover {
-        let mut inv = self.units[h].items;
-        let mut stash = stash;
-        let mut recipes = self.inner.purse[h].recipes;
-        let mut carry = carry;
-        let mut moved = false;
-        for k in 0..ITEM_KINDS {
-            while carry[k] > 0 {
-                let mut next_inv = inv;
-                let mut next_stash = stash;
-                let mut next_recipes = recipes;
-                next_inv[k] += 1;
-                combine_pools(&mut next_inv, &mut next_stash, &mut next_recipes, false, &carry);
-                if slots_used(&next_inv) > MAX_ITEMS {
-                    break;
+        let empty = Handover {
+            inv: self.units[h].items,
+            stash,
+            recipes: self.inner.purse[h].recipes,
+            carry,
+            moved: false,
+        };
+        if let Some(all) = self.handover_attempt(&empty, carry) {
+            return all;
+        }
+
+        fn recipe_cargo(
+            k: usize,
+            inv: &mut [usize; ITEM_KINDS],
+            recipes: &mut [usize; ITEM_KINDS],
+            carry: &[usize; ITEM_KINDS],
+            take: &mut [usize; ITEM_KINDS],
+        ) -> bool {
+            if ITEMS[k].category != Category::Upgrade {
+                if inv[k] > 0 {
+                    inv[k] -= 1;
+                    return true;
                 }
-                inv = next_inv;
-                stash = next_stash;
-                recipes = next_recipes;
-                carry[k] -= 1;
-                moved = true;
+                if take[k] < carry[k] {
+                    take[k] += 1;
+                    return true;
+                }
+                return false;
+            }
+            if recipes[k] == 0 {
+                return false;
+            }
+            recipes[k] -= 1;
+            ITEMS[k]
+                .parts
+                .iter()
+                .all(|&p| recipe_cargo(p, inv, recipes, carry, take))
+        }
+
+        let mut best = empty;
+        loop {
+            let mut found = None;
+            for k in (0..ITEM_KINDS).rev() {
+                if best.recipes[k] == 0 {
+                    continue;
+                }
+                let mut inv = best.inv;
+                let mut recipes = best.recipes;
+                let mut take = [0; ITEM_KINDS];
+                if recipe_cargo(k, &mut inv, &mut recipes, &best.carry, &mut take) {
+                    if let Some(plan) = self.handover_attempt(&best, take) {
+                        found = Some(plan);
+                        break;
+                    }
+                }
+            }
+            match found {
+                Some(plan) => best = plan,
+                None => break,
             }
         }
-        Handover { inv, stash, recipes, carry, moved }
+        for k in 0..ITEM_KINDS {
+            while best.carry[k] > 0 {
+                let mut take = [0; ITEM_KINDS];
+                take[k] = 1;
+                let Some(plan) = self.handover_attempt(&best, take) else {
+                    break;
+                };
+                best = plan;
+            }
+        }
+        best
     }
 
     /// Hero `h`'s courier gives it what fits in its inventory, including
     /// anything that forms immediately from the handover.
     fn hand_over(&mut self, h: usize) {
+        let goal = self.inner.purse[h].goal;
+        let had = goal.map_or(0, |g| self.owned(h, g));
         let plan = self.hand_over_plan(h, self.inner.couriers[h].carry, self.inner.purse[h].stash);
         if plan.moved {
             self.units[h].items = plan.inv;
             self.inner.purse[h].stash = plan.stash;
             self.inner.purse[h].recipes = plan.recipes;
+            if goal.is_some_and(|g| self.owned(h, g) > had) {
+                self.inner.purse[h].goal = None;
+            }
             let c = &mut self.inner.couriers[h];
             c.carry = plan.carry;
             c.deliveries += 1;
@@ -991,6 +1198,7 @@ impl Game {
         let c = &mut self.inner.couriers[h];
         c.errand = Errand::Idle;
         c.called = false;
+        c.refetch = false;
         c.back_at = self.time + COURIER_RESPAWN;
         c.deaths += 1;
         let hero = if killer < 10 {
@@ -1178,6 +1386,11 @@ impl Game {
         }
     }
 
+    pub fn items_disabled(&self, i: usize) -> bool {
+        let e = &self.inner.ex[i];
+        e.stun > 0. || e.hex > 0. || e.knock_t > 0. || e.aloft > 0.
+    }
+
     /// Hero `i` holds active `slot` (`ACTIVE_ITEMS` order) and may use it now:
     /// alive, not stunned, hexed or aloft, off cooldown, and (for the Wayglass and
     /// Skyrift Shards) not rooted. Silences don't stop items.
@@ -1191,16 +1404,13 @@ impl Game {
         let e = &self.inner.ex[i];
         let step = matches!(ITEMS[k].active, Some(Use::Blink) | Some(Use::RiftDash));
         e.item_cd[slot] <= 0.
-            && e.stun <= 0.
-            && e.hex <= 0.
-            && e.knock_t <= 0.
-            && e.aloft <= 0.
+            && !self.items_disabled(i)
             && !(step && e.root > 0. && e.rage <= 0.)
     }
 
     /// Hero `i` uses active `slot` (`ACTIVE_ITEMS` order) aimed at `p`. Items go
     /// off at once, with no cast point.
-    pub(crate) fn use_item_by(&mut self, i: usize, slot: usize, p: Vec2) -> bool {
+    pub fn use_item_by(&mut self, i: usize, slot: usize, p: Vec2) -> bool {
         if !self.item_ready(i, slot) {
             return false;
         }
@@ -1224,7 +1434,7 @@ impl Game {
                 e.slow = 0.;
                 e.slow_pct = 0.;
                 e.dot = 0.;
-                self.fx(pos, pos, 90., team, 0.6, 20);
+                self.self_fx(i, pos, pos, 90., 0.6, 20);
             }
             // step toward the point, landing on open ground within reach
             Use::Blink => {
@@ -1233,8 +1443,8 @@ impl Game {
                 self.cancel_cast(i);
                 self.break_channel(i);
                 self.relocate(i, to, true);
-                self.fx(pos, pos, 40., team, 0.4, 14);
-                self.fx(to, to, 40., team, 0.4, 14);
+                self.self_fx(i, pos, pos, 40., 0.4, 14);
+                self.self_fx(i, to, to, 40., 0.4, 14);
             }
             // shield every allied hero near
             Use::TeamShield => {
@@ -1246,10 +1456,10 @@ impl Game {
                         let e = &mut self.inner.ex[j];
                         e.shield = e.shield.max(amount);
                         e.shield_t = e.shield_t.max(t);
-                        self.fx(q, q, 40., team, 0.6, 5);
+                        self.self_fx(j, q, q, 40., 0.6, 5);
                     }
                 }
-                self.fx(pos, pos, r, team, 0.7, 11);
+                self.self_fx(i, pos, pos, r, 0.7, 11);
             }
             // heal every allied hero near
             Use::HealPulse => {
@@ -1258,10 +1468,10 @@ impl Game {
                     let q = self.units[j].pos;
                     if self.units[j].team == team && self.alive(j) && q.distance(pos) <= r {
                         self.heal(j, base + per * lvl);
-                        self.fx(q, q, 40., team, 0.6, 5);
+                        self.self_fx(j, q, q, 40., 0.6, 5);
                     }
                 }
-                self.fx(pos, pos, r, team, 0.7, 11);
+                self.self_fx(i, pos, pos, r, 0.7, 11);
             }
             // every hit taken is blocked down
             Use::Stoneshell => {
@@ -1269,18 +1479,13 @@ impl Game {
                 let e = &mut self.inner.ex[i];
                 e.block = block;
                 e.block_t = t;
-                self.fx(pos, pos, 70., team, 0.6, 18);
+                self.self_fx(i, pos, pos, 70., 0.6, 18);
             }
             // silence the enemy hero nearest the point, in reach
             Use::Silence => {
                 let (r, t) = HUSH;
                 let target = (0..10)
-                    .filter(|&j| {
-                        self.units[j].team != team
-                            && self.alive(j)
-                            && !self.hidden(j, team)
-                            && self.units[j].pos.distance(pos) <= r
-                    })
+                    .filter(|&j| self.legal_enemy_hero(i, j, r))
                     .min_by(|&a, &b| {
                         self.units[a].pos.distance(p).total_cmp(&self.units[b].pos.distance(p))
                     });
@@ -1313,28 +1518,29 @@ impl Game {
             // enemy spells hurt less and rebound on the caster
             Use::Mirror => {
                 self.inner.ex[i].mirror = TWINLIGHT.0;
-                self.fx(pos, pos, 60., team, TWINLIGHT.0, 9);
+                self.self_fx(i, pos, pos, 60., TWINLIGHT.0, 9);
             }
             // toggle: more damage and lifesteal, at a cost in health
             Use::BloodMoon => {
                 let e = &mut self.inner.ex[i];
                 e.blood = !e.blood;
-                self.fx(pos, pos, 60., team, 0.5, 15);
+                let enabled = e.blood;
+                self.self_fx(i, pos, pos, 60., 0.5, if enabled { 15 } else { 20 });
             }
             Use::Flask => {
                 self.inner.ex[i].flask = FLASK.1;
-                self.fx(pos, pos, 40., team, 0.6, 5);
+                self.self_fx(i, pos, pos, 40., 0.6, 5);
             }
             Use::Tea => {
                 self.inner.ex[i].tea = TEA.1;
-                self.fx(pos, pos, 40., team, 0.6, 11);
+                self.self_fx(i, pos, pos, 40., 0.6, 11);
             }
             // a burst of move speed, with attack speed on the final boots
             Use::Quickstep | Use::Sprint => {
                 let (t, ms, attack) = if act == Use::Quickstep { QUICKSTEP } else { SPRINT };
-                self.haste(i, t, ms, attack);
+                self.haste(i, 1000 + i * ACTIVES + slot, t, ms, attack);
                 let ahead = pos + self.units[i].facing * 160.;
-                self.fx(pos, ahead, 40., team, 0.5, 21);
+                self.self_fx(i, pos, ahead, 40., 0.5, 21);
             }
             // mana for every allied hero near
             Use::Welltap | Use::Replenish => {
@@ -1344,10 +1550,10 @@ impl Game {
                     if self.units[j].team == team && self.alive(j) && q.distance(pos) <= r {
                         let u = &mut self.units[j];
                         u.mana = (u.mana + base + per * lvl).min(u.max_mana);
-                        self.fx(q, q, 40., team, 0.6, 5);
+                        self.self_fx(j, q, q, 40., 0.6, 5);
                     }
                 }
-                self.fx(pos, pos, r, team, 0.7, 11);
+                self.self_fx(i, pos, pos, r, 0.7, 11);
             }
             // shed slows and take a shield
             Use::Steadfast | Use::Brace => {
@@ -1357,7 +1563,7 @@ impl Game {
                 e.slow_pct = 0.;
                 e.shield = e.shield.max(base + per * lvl);
                 e.shield_t = e.shield_t.max(t);
-                self.fx(pos, pos, 70., team, 0.6, 18);
+                self.self_fx(i, pos, pos, 70., 0.6, 18);
             }
             // a long step that slows the enemies where it lands
             Use::RiftDash => {
@@ -1376,7 +1582,7 @@ impl Game {
                     self.slow(j, t, pct);
                     self.assist_tag(i, j);
                 }
-                self.fx(pos, pos, 40., team, 0.4, 14);
+                self.self_fx(i, pos, pos, 40., 0.4, 14);
                 self.fx(to, to, r, team, 0.5, 24);
             }
             // move and attack speed for every allied hero near
@@ -1385,23 +1591,17 @@ impl Game {
                 for j in 0..10 {
                     let q = self.units[j].pos;
                     if self.units[j].team == team && self.alive(j) && q.distance(pos) <= r {
-                        self.haste(j, t, ms, attack);
-                        self.fx(q, q, 40., team, 0.6, 5);
+                        self.haste(j, 1000 + i * ACTIVES + slot, t, ms, attack);
+                        self.self_fx(j, q, q, 40., 0.6, 5);
                     }
                 }
-                self.fx(pos, pos, r, team, 0.7, 11);
+                self.self_fx(i, pos, pos, r, 0.7, 11);
             }
             // the enemy hero nearest the point can't attack or cast, and crawls
             Use::Hex => {
                 let (r, t, pct) = HEX;
                 let target = (0..10)
-                    .filter(|&j| {
-                        self.units[j].team != team
-                            && self.alive(j)
-                            && !self.hidden(j, team)
-                            && self.units[j].pos.distance(pos) <= r
-                            && self.inner.ex[j].aloft <= 0.
-                    })
+                    .filter(|&j| self.legal_enemy_hero(i, j, r))
                     .min_by(|&a, &b| {
                         self.units[a].pos.distance(p).total_cmp(&self.units[b].pos.distance(p))
                     });
@@ -1422,7 +1622,7 @@ impl Game {
             // attack speed and lifesteal, at a price in damage taken
             Use::Frenzy => {
                 self.inner.ex[i].ravage = FRENZY.0;
-                self.fx(pos, pos, 60., team, 0.5, 15);
+                self.self_fx(i, pos, pos, 60., 0.5, 15);
             }
             // a magic burst on the enemy nearest the point, half of it splashing
             Use::ArcBurst => {
@@ -1460,7 +1660,7 @@ impl Game {
             // basic attacks that land on you hurt their attacker
             Use::BriarWard => {
                 self.inner.ex[i].briar = BRIAR.0;
-                self.fx(pos, pos, 60., team, BRIAR.0, 8);
+                self.self_fx(i, pos, pos, 60., BRIAR.0, 8);
             }
             // reveal and slow invisible enemies near
             Use::Powder => {
@@ -1485,6 +1685,9 @@ impl Game {
         }
         self.inner.item_uses[slot] += 1;
         self.cue(pos, Cue::ItemUse { src: i, slot });
+        if act == Use::BloodMoon {
+            self.cue(pos, Cue::BloodMoon { src: i, enabled: self.inner.ex[i].blood });
+        }
         true
     }
 
@@ -1571,18 +1774,23 @@ impl Game {
     /// ground it may (`UPHILL_MISS`, denies too), and an enemy's evasion may
     /// dodge it, two independent rolls that stack multiplicatively. A true
     /// strike never misses.
-    fn attack_misses(&mut self, i: usize, t: usize) -> bool {
+    fn attack_miss_cause(&mut self, i: usize, t: usize) -> Option<MissCause> {
         if self.passive(i).true_strike {
-            return false;
+            return None;
         }
         if self.tier(i) < self.tier(t) && self.rand() < UPHILL_MISS {
-            return true;
+            return Some(MissCause::Uphill);
         }
         if self.units[i].team == self.units[t].team {
-            return false;
+            return None;
         }
         let ev = self.evasion(t);
-        ev > 0. && self.rand() < ev
+        (ev > 0. && self.rand() < ev).then_some(MissCause::Evaded)
+    }
+
+    #[cfg(test)]
+    fn attack_misses(&mut self, i: usize, t: usize) -> bool {
+        self.attack_miss_cause(i, t).is_some()
     }
 
     /// Critical strikes and bashes as hero `src`'s attack lands on `tgt`:

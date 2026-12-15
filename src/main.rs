@@ -144,6 +144,11 @@ impl Match {
         if self.g.units[0].hp <= 0. {
             return;
         }
+        let ex = &self.g.inner.ex[0];
+        if ex.channel > 0. && ex.channel_slot == sim::TP_SLOT {
+            self.toast("Teleporting    •    Any order breaks it");
+            return;
+        }
         if self.g.tp_ready(0) {
             self.ward_aim = false;
             self.tp_aim = true;
@@ -444,13 +449,13 @@ impl Match {
                 },
             });
         }
+        if is_key_pressed(KeyCode::S) {
+            self.g.stop();
+        }
+        if is_key_pressed(KeyCode::D) {
+            self.g.hold();
+        }
         if layer == Layer::World {
-            if is_key_pressed(KeyCode::S) {
-                self.g.stop();
-            }
-            if is_key_pressed(KeyCode::D) {
-                self.g.hold();
-            }
             for (i, key) in KEYS.iter().enumerate() {
                 if is_key_pressed(*key) && !ctrl {
                     if self.g.cast(i, target) {
@@ -501,9 +506,15 @@ impl Match {
                 self.toast(&format!("Level {} reached", u.level));
             }
         }
-        for k in self.g.take_auto_purchases() {
+        let purchased = self.g.take_auto_purchases();
+        if !purchased.is_empty() {
             a.ui("buy");
-            self.toast(&format!("Auto-buy: {}", sim::SHOP[k].0));
+            let names = purchased
+                .iter()
+                .map(|&k| sim::SHOP[k].0)
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.toast(&format!("Auto-buy: {names}"));
         }
         a.react(&self.g, self.cam, 0);
         let near = |p: Vec2| (p.x - self.cam.x).abs() < 1300. && (p.y - self.cam.y).abs() < 950.;
@@ -514,6 +525,9 @@ impl Match {
                 continue;
             }
             match c.cue {
+                sim::Cue::TargetLost { src: 0 } => {
+                    news = Some("Target lost    •    Moving to the last visible position")
+                }
                 sim::Cue::ShrineRise { spot } => {
                     news = Some(if spot == 0 {
                         "The Gloamwell rises in the north river"
@@ -887,7 +901,10 @@ async fn main() {
                     && is_mouse_button_pressed(MouseButton::Left)
                     && PAUSE.contains(ui.mouse))
             {
-                if s.shop {
+                if is_key_pressed(KeyCode::Escape) && (s.ward_aim || s.tp_aim) {
+                    s.ward_aim = false;
+                    s.tp_aim = false;
+                } else if s.shop {
                     s.shop = false;
                 } else {
                     s.paused = !s.paused;

@@ -2075,7 +2075,9 @@ func _status_icon(r: Rect2, row: Array, v: float, seen: Dictionary, caption: boo
 	root.draw_rect(r.grow(-2.5), Color(0, 0, 0, 0.45), false, 1.0)
 	if caption and key != "banner":
 		var t := "%d" % ceili(v)
-		if key == "edge":
+		if key == "bloodmoon":
+			t = "-20"
+		elif key == "edge":
 			t = "%d" % roundi(v)
 		elif key == "shield":
 			t = "%d" % roundi(v)
@@ -2103,6 +2105,8 @@ static func status_tooltip(row: Array, v: float, status: Dictionary, at: Rect2, 
 			what += "    •    fades in %d:%02d" % [int(v) / 60, int(v) % 60]
 		"banner":
 			what += "    •    armour and health regen while near an allied Highcrest Banner"
+		"bloodmoon":
+			what = "Enabled    •    +damage and lifesteal    •    drains 20 HP/s"
 		"hex":
 			what += "    •    no attacks, spells or items    •    %s left" % secs(snappedf(v, 0.1))
 		_:
@@ -2656,6 +2660,11 @@ func _item_slot(st: Dictionary, s: int, k: int, base: Rect2) -> void:
 	if j < 0 and k != SimBridge.ward_item():
 		Icons.draw_bevel(root, r, Icons.tier_colour(k).lightened(0.2 * lift))
 		Ui.text(root, "%d" % (s + 1), r.position + Vector2(4, 15), 13, Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
+	if k == SimBridge.bloodmoon_item() and bool(st.get("bloodmoon", false)):
+		root.draw_rect(r.grow(2), Color(Defs.BLOOD_C, 0.95), false, 2.5)
+		var on := Rect2(r.end.x - 30, r.position.y + 3, 27, 16)
+		root.draw_rect(on, Color(0.18, 0.02, 0.03, 0.94))
+		Ui.mid(root, "ON", on.get_center().x, on.end.y - 3, 10, Defs.BLOOD_C.lightened(0.35), Ui.bold())
 	# a stack's size: consumables stack in one slot (the Watchlight's shows above)
 	var stack: PackedInt32Array = st["items"]
 	if k != SimBridge.ward_item() and k < battle.shop_items.size() and int(battle.shop_items[k][3]) == 2 and stack[k] > 1:
@@ -2846,8 +2855,10 @@ func _banner() -> void:
 	root.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	Ui.mid(root, String(b[1]), cx, y + 28, 20, Color(team_col.lightened(0.3), a), Ui.bold(), 3)
 
-## Copies of each item the player owns: the inventory and the stash.
+## Copies of each item the player owns: bag, stash and courier cargo, totalled by the sim.
 static func _have(st: Dictionary) -> PackedInt32Array:
+	if st.has("owned"):
+		return (st["owned"] as PackedInt32Array).duplicate()
 	var have: PackedInt32Array = (st["items"] as PackedInt32Array).duplicate()
 	var stash: PackedInt32Array = st.get("stash", PackedInt32Array())
 	for k in mini(have.size(), stash.size()):
@@ -3183,34 +3194,44 @@ func _details(st: Dictionary, lay: Dictionary, have: PackedInt32Array, m: Vector
 		Ui.text(root, "Used up as you use it    •    Stacks in one slot", Vector2(x, float(dl["end"]) + 14), 14, Defs.SOFT)
 	# where it stands now, then the buttons
 	var gold := int(st["gold"])
-	var price := battle.bridge.price_now(k)
+	var deal: Dictionary = battle.bridge.purchase_plan(k)
+	var price := int(deal["price"])
 	var reach := int(st.get("reach", 0))
 	var sold := int(it[6])
 	var plan := buy_plan(battle.shop_items, k, st)
 	var status := ""
 	var sc := Defs.SOFT
-	if price < 0:
+	var reason := String(deal["reason"])
+	if not bool(deal["ok"]):
 		sc = MISSING_C
-		if sold == 4 and reach & 4 == 0:
-			status = "Sold only at the hidden shops"
-		elif int(it[7]) >= 0 and have[k] > 0 and int(it[3]) != 2:
-			status = "You own one already"
-		elif plan.x == k:
-			status = "Sold only at the %s" % shop_places(sold)
-		elif plan.x >= 0:
-			# a part only another shop sells, and the player lacks it
-			var part: Array = battle.shop_items[plan.x]
-			status = "Needs %s (%s)" % [part[0], shop_places(int(part[6]))]
-		else:
-			status = "No room in the inventory or the stash"
+		match reason:
+			"waiting":
+				status = "Paid    •    Waiting for the courier to bring the parts together"
+			"no_space":
+				status = "No room in the inventory or the stash"
+			"owned":
+				status = "You own one already"
+			"stock":
+				status = "None left in the team's stock"
+			_:
+				if sold == 4 and reach & 4 == 0:
+					status = "Sold only at the hidden shops"
+				elif plan.x == k:
+					status = "Sold only at the %s" % shop_places(sold)
+				elif plan.x >= 0:
+					var part: Array = battle.shop_items[plan.x]
+					status = "Needs %s (%s)" % [part[0], shop_places(int(part[6]))]
+				else:
+					status = "Not available here"
 	elif price > gold:
 		sc = MISSING_C
 		status = "Need %d more gold" % (price - gold)
-	elif reach == 0 or (int(it[3]) != 1 and sold & reach == 0):
+	elif bool(deal["pending"]):
+		status = "Parts and recipe wait in the stash    •    C combines them on delivery"
+	elif String(deal["destination"]) == "stash":
 		status = "Goes to your stash    •    C sends the courier"
-	elif plan.y == 1:
-		# bought here, some parts only the base shop sells: they wait in the stash
-		status = "Parts go to your stash    •    C sends the courier"
+	elif String(deal["destination"]) == "mixed":
+		status = "Bag and stash    •    C brings the stashed parts"
 	else:
 		sc = OWNED_C
 		status = "Lands in your bag"
@@ -3464,7 +3485,13 @@ func _satchel(st: Dictionary) -> void:
 	if goal >= 0 and next >= 0:
 		Ui.text(root, String(battle.shop_items[goal][0]), Vector2(tx, q.position.y + 18), 15, Defs.GOLD, Ui.bold())
 		var line := "Next: %s    •    %d g" % [battle.shop_items[next][0], qp] if qp >= 0 else "Next: %s    •    not sold here" % battle.shop_items[next][0]
+		if qp < 0:
+			var refusal: Dictionary = battle.bridge.purchase_plan(next)
+			line = "Next: %s    •    %s" % [battle.shop_items[next][0], "no room" if String(refusal["reason"]) == "no_space" else "waiting for parts" if String(refusal["reason"]) == "waiting" else "unavailable here"]
 		Ui.text(root, line, Vector2(tx, q.position.y + 40), 13, Defs.LIGHT if qp >= 0 and qp <= int(st["gold"]) else Defs.SOFT)
+	elif goal >= 0 and int(st.get("quick_waiting", -1)) >= 0:
+		Ui.text(root, String(battle.shop_items[goal][0]), Vector2(tx, q.position.y + 18), 15, Defs.GOLD, Ui.bold())
+		Ui.text(root, "Paid    •    C brings the parts together", Vector2(tx, q.position.y + 40), 13, Defs.SOFT)
 	else:
 		Ui.text(root, "Quick-buy", Vector2(tx, q.position.y + 18), 15, Defs.LIGHT, Ui.bold())
 		Ui.text(root, "Pick an upgrade in the shop, then Quick-buy", Vector2(tx, q.position.y + 40), 13, Defs.SOFT)
@@ -3519,6 +3546,8 @@ func _satchel(st: Dictionary) -> void:
 			if bool(cr.get("called", false)):
 				status = "Courier setting out with your stash"
 				sc = OWNED_C
+	if bool(cr.get("refetch", false)):
+		status += "    •    Refetch queued"
 	Ui.text(root, status, Vector2(r.position.x + 14, r.end.y - 56), 13, sc)
 	_button(lay["courier_go"], "Deliver    C", "courier_go", not stash.is_empty() and errand != "dead", 15)
 	_button(lay["courier_home"], "Home    Shift C", "courier_home", false, 15)
@@ -3662,7 +3691,7 @@ func _modal() -> void:
 		["Sell (Inv / Stash slot)", "Right-click inventory/stash slot at shop   •   Twice confirms"],
 		["C  /  Shift + C", "Courier: deliver stash   /   Send home"],
 		["H  /  Y  /  T  /  L", "Walk home  /  Buy back  /  Teleport (Scroll)  /  Taunt"],
-		["Tab  /  Alt", "Scoreboard (hover items; in shop Tab+click = goal)  /  Range"],
+		["Tab  /  Alt", "Scoreboard / Range    •    Attacks uphill from below: 25% miss"],
 		["Arrows, screen edge", "Pan camera   •   Middle-drag or Shift + left-drag"],
 		["F1  /  Wheel", "Centre on hero (hold to follow)   /   Zoom"],
 		["Minimap  /  Alt + click", "Left: look, Right: move   /   Ping (field or minimap)"],

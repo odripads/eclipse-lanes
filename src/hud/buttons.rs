@@ -74,6 +74,13 @@ pub(super) fn status_values(g: &Game) -> [f32; N_STATUS] {
         favor[1 - team],
         (ex.ember - g.time).max(0.),
         ex.pearl_t.max(0.),
+        if ex.blood { 1. } else { 0. },
+        ex.block_t,
+        ex.mirror,
+        ex.hex,
+        ex.ravage,
+        ex.briar,
+        if ex.banner { 1. } else { 0. },
     ]
 }
 
@@ -562,6 +569,10 @@ impl Match {
             Color::new(0., 0., 0., 0.9),
         );
         icons::item(k, r, 1.);
+        if k == sim::BLOODMOON_FANG && g.inner.ex[0].blood {
+            draw_rectangle_lines(r.x - 2., r.y - 2., r.w + 4., r.h + 4., 2., BLOOD_C);
+            ui.mid("ON", r.right() - 14., r.y + 13., 10., BLOOD_C);
+        }
         if k == sim::WATCHLIGHT {
             paint::bevel(r, icons::lighten(tc, 0.2 * lift));
             let key = Rect::new(r.x + 2., r.y + 2., 16., 16.);
