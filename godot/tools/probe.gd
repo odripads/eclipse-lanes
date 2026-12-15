@@ -1838,10 +1838,12 @@ func _deny_picks() -> void:
 					continue
 				var pick := layer.pick(cam, clicks[c], u, 0, bars)
 				if pick != i:
-					# A chest click directly covered by another unit's drawn HP bar on top
-					# of it is supposed to target that visible bar.
-					var on_drawn_bar := c == 0 and pick >= 0 and bars.has(pick) and (bars[pick] as Rect2).has_point(clicks[c])
-					if not on_drawn_bar:
+					# A chest click covered by any drawn HP bar on top, or a creep bar
+					# covered by an opaque hero frame drawn on top of it, is expected to
+					# target the unit whose visible frame covers that pixel.
+					var on_top_bar := pick >= 0 and bars.has(pick) and (bars[pick] as Rect2).has_point(clicks[c]) \
+						and (c == 0 or (i >= 10 and pick < 10))
+					if not on_top_bar:
 						wrong[j][c] += 1
 						if pick >= 0 and int(u[pick * st + Defs.U_TEAM]) != team:
 							wrong_team[j][c] += 1
