@@ -1318,6 +1318,11 @@ impl Game {
         }
     }
 
+    pub fn items_disabled(&self, i: usize) -> bool {
+        let e = &self.inner.ex[i];
+        e.stun > 0. || e.hex > 0. || e.knock_t > 0. || e.aloft > 0.
+    }
+
     /// Hero `i` holds active `slot` (`ACTIVE_ITEMS` order) and may use it now:
     /// alive, not stunned, hexed or aloft, off cooldown, and (for the Wayglass and
     /// Skyrift Shards) not rooted. Silences don't stop items.
@@ -1331,10 +1336,7 @@ impl Game {
         let e = &self.inner.ex[i];
         let step = matches!(ITEMS[k].active, Some(Use::Blink) | Some(Use::RiftDash));
         e.item_cd[slot] <= 0.
-            && e.stun <= 0.
-            && e.hex <= 0.
-            && e.knock_t <= 0.
-            && e.aloft <= 0.
+            && !self.items_disabled(i)
             && !(step && e.root > 0. && e.rage <= 0.)
     }
 
@@ -1364,7 +1366,7 @@ impl Game {
                 e.slow = 0.;
                 e.slow_pct = 0.;
                 e.dot = 0.;
-                self.fx(pos, pos, 90., team, 0.6, 20);
+                self.self_fx(i, pos, pos, 90., 0.6, 20);
             }
             // step toward the point, landing on open ground within reach
             Use::Blink => {
@@ -1373,8 +1375,8 @@ impl Game {
                 self.cancel_cast(i);
                 self.break_channel(i);
                 self.relocate(i, to, true);
-                self.fx(pos, pos, 40., team, 0.4, 14);
-                self.fx(to, to, 40., team, 0.4, 14);
+                self.self_fx(i, pos, pos, 40., 0.4, 14);
+                self.self_fx(i, to, to, 40., 0.4, 14);
             }
             // shield every allied hero near
             Use::TeamShield => {
@@ -1386,10 +1388,10 @@ impl Game {
                         let e = &mut self.inner.ex[j];
                         e.shield = e.shield.max(amount);
                         e.shield_t = e.shield_t.max(t);
-                        self.fx(q, q, 40., team, 0.6, 5);
+                        self.self_fx(j, q, q, 40., 0.6, 5);
                     }
                 }
-                self.fx(pos, pos, r, team, 0.7, 11);
+                self.self_fx(i, pos, pos, r, 0.7, 11);
             }
             // heal every allied hero near
             Use::HealPulse => {
@@ -1398,10 +1400,10 @@ impl Game {
                     let q = self.units[j].pos;
                     if self.units[j].team == team && self.alive(j) && q.distance(pos) <= r {
                         self.heal(j, base + per * lvl);
-                        self.fx(q, q, 40., team, 0.6, 5);
+                        self.self_fx(j, q, q, 40., 0.6, 5);
                     }
                 }
-                self.fx(pos, pos, r, team, 0.7, 11);
+                self.self_fx(i, pos, pos, r, 0.7, 11);
             }
             // every hit taken is blocked down
             Use::Stoneshell => {
@@ -1409,18 +1411,13 @@ impl Game {
                 let e = &mut self.inner.ex[i];
                 e.block = block;
                 e.block_t = t;
-                self.fx(pos, pos, 70., team, 0.6, 18);
+                self.self_fx(i, pos, pos, 70., 0.6, 18);
             }
             // silence the enemy hero nearest the point, in reach
             Use::Silence => {
                 let (r, t) = HUSH;
                 let target = (0..10)
-                    .filter(|&j| {
-                        self.units[j].team != team
-                            && self.alive(j)
-                            && !self.hidden(j, team)
-                            && self.units[j].pos.distance(pos) <= r
-                    })
+                    .filter(|&j| self.legal_enemy_hero(i, j, r))
                     .min_by(|&a, &b| {
                         self.units[a].pos.distance(p).total_cmp(&self.units[b].pos.distance(p))
                     });
@@ -1453,28 +1450,28 @@ impl Game {
             // enemy spells hurt less and rebound on the caster
             Use::Mirror => {
                 self.inner.ex[i].mirror = TWINLIGHT.0;
-                self.fx(pos, pos, 60., team, TWINLIGHT.0, 9);
+                self.self_fx(i, pos, pos, 60., TWINLIGHT.0, 9);
             }
             // toggle: more damage and lifesteal, at a cost in health
             Use::BloodMoon => {
                 let e = &mut self.inner.ex[i];
                 e.blood = !e.blood;
-                self.fx(pos, pos, 60., team, 0.5, 15);
+                self.self_fx(i, pos, pos, 60., 0.5, 15);
             }
             Use::Flask => {
                 self.inner.ex[i].flask = FLASK.1;
-                self.fx(pos, pos, 40., team, 0.6, 5);
+                self.self_fx(i, pos, pos, 40., 0.6, 5);
             }
             Use::Tea => {
                 self.inner.ex[i].tea = TEA.1;
-                self.fx(pos, pos, 40., team, 0.6, 11);
+                self.self_fx(i, pos, pos, 40., 0.6, 11);
             }
             // a burst of move speed, with attack speed on the final boots
             Use::Quickstep | Use::Sprint => {
                 let (t, ms, attack) = if act == Use::Quickstep { QUICKSTEP } else { SPRINT };
-                self.haste(i, t, ms, attack);
+                self.haste(i, 1000 + i * ACTIVES + slot, t, ms, attack);
                 let ahead = pos + self.units[i].facing * 160.;
-                self.fx(pos, ahead, 40., team, 0.5, 21);
+                self.self_fx(i, pos, ahead, 40., 0.5, 21);
             }
             // mana for every allied hero near
             Use::Welltap | Use::Replenish => {
@@ -1484,10 +1481,10 @@ impl Game {
                     if self.units[j].team == team && self.alive(j) && q.distance(pos) <= r {
                         let u = &mut self.units[j];
                         u.mana = (u.mana + base + per * lvl).min(u.max_mana);
-                        self.fx(q, q, 40., team, 0.6, 5);
+                        self.self_fx(j, q, q, 40., 0.6, 5);
                     }
                 }
-                self.fx(pos, pos, r, team, 0.7, 11);
+                self.self_fx(i, pos, pos, r, 0.7, 11);
             }
             // shed slows and take a shield
             Use::Steadfast | Use::Brace => {
@@ -1497,7 +1494,7 @@ impl Game {
                 e.slow_pct = 0.;
                 e.shield = e.shield.max(base + per * lvl);
                 e.shield_t = e.shield_t.max(t);
-                self.fx(pos, pos, 70., team, 0.6, 18);
+                self.self_fx(i, pos, pos, 70., 0.6, 18);
             }
             // a long step that slows the enemies where it lands
             Use::RiftDash => {
@@ -1516,7 +1513,7 @@ impl Game {
                     self.slow(j, t, pct);
                     self.assist_tag(i, j);
                 }
-                self.fx(pos, pos, 40., team, 0.4, 14);
+                self.self_fx(i, pos, pos, 40., 0.4, 14);
                 self.fx(to, to, r, team, 0.5, 24);
             }
             // move and attack speed for every allied hero near
@@ -1525,23 +1522,17 @@ impl Game {
                 for j in 0..10 {
                     let q = self.units[j].pos;
                     if self.units[j].team == team && self.alive(j) && q.distance(pos) <= r {
-                        self.haste(j, t, ms, attack);
-                        self.fx(q, q, 40., team, 0.6, 5);
+                        self.haste(j, 1000 + i * ACTIVES + slot, t, ms, attack);
+                        self.self_fx(j, q, q, 40., 0.6, 5);
                     }
                 }
-                self.fx(pos, pos, r, team, 0.7, 11);
+                self.self_fx(i, pos, pos, r, 0.7, 11);
             }
             // the enemy hero nearest the point can't attack or cast, and crawls
             Use::Hex => {
                 let (r, t, pct) = HEX;
                 let target = (0..10)
-                    .filter(|&j| {
-                        self.units[j].team != team
-                            && self.alive(j)
-                            && !self.hidden(j, team)
-                            && self.units[j].pos.distance(pos) <= r
-                            && self.inner.ex[j].aloft <= 0.
-                    })
+                    .filter(|&j| self.legal_enemy_hero(i, j, r))
                     .min_by(|&a, &b| {
                         self.units[a].pos.distance(p).total_cmp(&self.units[b].pos.distance(p))
                     });
@@ -1562,7 +1553,7 @@ impl Game {
             // attack speed and lifesteal, at a price in damage taken
             Use::Frenzy => {
                 self.inner.ex[i].ravage = FRENZY.0;
-                self.fx(pos, pos, 60., team, 0.5, 15);
+                self.self_fx(i, pos, pos, 60., 0.5, 15);
             }
             // a magic burst on the enemy nearest the point, half of it splashing
             Use::ArcBurst => {
@@ -1600,7 +1591,7 @@ impl Game {
             // basic attacks that land on you hurt their attacker
             Use::BriarWard => {
                 self.inner.ex[i].briar = BRIAR.0;
-                self.fx(pos, pos, 60., team, BRIAR.0, 8);
+                self.self_fx(i, pos, pos, 60., BRIAR.0, 8);
             }
             // reveal and slow invisible enemies near
             Use::Powder => {

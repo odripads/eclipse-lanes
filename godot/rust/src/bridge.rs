@@ -867,6 +867,7 @@ impl SimBridge {
         d.set("range", sim::WARD_RANGE);
         d.set("sight", vision::WARD_SIGHT);
         d.set("life", sim::WARD_LIFE);
+        d.set("disabled", g.items_disabled(0));
         d
     }
     /// `shop()` index of the Watchlight: its stack fills one inventory slot.

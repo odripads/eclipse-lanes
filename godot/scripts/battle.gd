@@ -945,6 +945,11 @@ func begin_ward_aim() -> void:
 		else:
 			hud.toast("No Watchlight    •    The Armory restocks in %d s" % ceili(float(info["restock"])))
 		return
+	if bool(info.get("disabled", false)):
+		if audio:
+			audio.ui("error")
+		hud.toast("Watchlight can't be planted now    •    Items are disabled")
+		return
 	disarm()
 	aim_ward = true
 
@@ -1022,7 +1027,10 @@ func plant(screen: Vector2) -> void:
 	else:
 		if audio:
 			audio.ui("error")
-		hud.toast("No Watchlight to plant")
+		if bool(bridge.ward_info().get("disabled", false)):
+			hud.toast("Watchlight can't be planted now    •    Items are disabled")
+		else:
+			hud.toast("No Watchlight to plant")
 
 func cast(slot: int, screen: Vector2) -> void:
 	aim_slot = -1

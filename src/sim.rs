@@ -1121,6 +1121,14 @@ pub struct Projectile {
     pub miss: bool,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct HasteBuff {
+    pub source: usize,
+    pub left: f32,
+    pub ms: f32,
+    pub attack: f32,
+}
+
 /// Private per-unit state, parallel to `Game::units`.
 #[derive(Clone, Debug, Default)]
 pub struct Ex {
@@ -1141,10 +1149,11 @@ pub struct Ex {
     /// Slowed by `slow_pct` (0..1, the strongest active slow).
     pub slow: f32,
     pub slow_pct: f32,
-    /// Speed buff: +`haste_ms` move speed and +`haste_as` attack speed (fractions).
+    /// Strongest live speed buffs, retained for HUDs and derived stats.
     pub haste: f32,
     pub haste_ms: f32,
     pub haste_as: f32,
+    pub hastes: Vec<HasteBuff>,
     /// Absorbs damage until `shield_t` runs out.
     pub shield: f32,
     pub shield_t: f32,
@@ -2435,6 +2444,15 @@ impl Game {
                     && !self.inner.sight.sees(team, u.pos)))
     }
 
+    fn legal_enemy_hero(&self, source: usize, j: usize, range: f32) -> bool {
+        j < 10
+            && self.alive(j)
+            && self.units[j].team != self.units[source].team
+            && !self.hidden(j, self.units[source].team)
+            && self.inner.ex[j].aloft <= 0.
+            && self.units[source].pos.distance(self.units[j].pos) <= range
+    }
+
     /// Enemy ward `j` is seen by `team`: in its sight, with one of its heroes
     /// within `WARD_SPOT` or one of its towers or its core within `TRUE_SIGHT`.
     fn ward_spotted(&self, j: usize, team: usize) -> bool {
@@ -2759,6 +2777,31 @@ impl Game {
         });
     }
 
+    fn self_fx(
+        &mut self,
+        unit: usize,
+        from: Vec2,
+        to: Vec2,
+        radius: f32,
+        duration: f32,
+        kind: usize,
+    ) {
+        let team = self.units[unit].team;
+        let seen = [0, 1].map(|t| {
+            t == team || ((self.sees(t, from) || self.sees(t, to)) && !self.hidden(unit, t))
+        });
+        self.effects.push(Fx {
+            from,
+            to,
+            radius,
+            team,
+            life: duration,
+            duration,
+            kind,
+            seen,
+        });
+    }
+
     /// Record a presentation cue at `pos`, noting which teams saw it happen.
     pub fn cue(&mut self, pos: Vec2, cue: Cue) {
         let seen = [0, 1].map(|t| self.cue_seen(t, pos, &cue));
@@ -3064,6 +3107,7 @@ impl Game {
             || !self.alive(i)
             || self.winner.is_some()
             || self.units[i].items[WATCHLIGHT] == 0
+            || self.items_disabled(i)
         {
             return false;
         }
@@ -3723,7 +3767,7 @@ impl Game {
                 self.fx(pos, end, 60., team, 0.35, 1);
             }
             (0, 1) => {
-                self.haste(i, rv([3., 3.5, 4., 4.5]), 0.4, 0.4);
+                self.haste(i, i * 4 + slot, rv([3., 3.5, 4., 4.5]), 0.4, 0.4);
                 self.fx(pos, pos, 60., team, 4., 2);
             }
             (0, 2) | (2, 2) | (9, 2) => {
@@ -3848,7 +3892,7 @@ impl Game {
                 e.invis = t;
                 e.ambush = rv([60., 100., 140., 180.]) + 0.5 * ap;
                 e.slow = 0.;
-                self.haste(i, t, 0.25, 0.);
+                self.haste(i, i * 4 + slot, t, 0.25, 0.);
                 self.fx(pos, pos, 70., team, 0.5, 14);
             }
             (4, 2) => {
@@ -3943,7 +3987,7 @@ impl Game {
                 z.follow = Some(i);
             }
             (7, 1) => {
-                self.haste(i, 5., 0., rv([0.5, 0.65, 0.8, 0.95]));
+                self.haste(i, i * 4 + slot, 5., 0., rv([0.5, 0.65, 0.8, 0.95]));
                 let e = &mut self.inner.ex[i];
                 e.frenzy = 5.;
                 e.lifesteal = rv([0.3, 0.35, 0.4, 0.45]);
@@ -4094,7 +4138,7 @@ impl Game {
                 self.fx(pos, to, 40., team, 0.3, 21);
             }
             (11, 3) => {
-                self.haste(i, 8., 0., 0.4);
+                self.haste(i, i * 4 + slot, 8., 0., 0.4);
                 let e = &mut self.inner.ex[i];
                 e.cleave = 8.;
                 e.cleave_pct = rv([0.5, 0.65, 0.8, 0.8]);
@@ -4341,11 +4385,30 @@ impl Game {
         e.slow = e.slow.max(t);
     }
 
-    fn haste(&mut self, i: usize, t: f32, ms: f32, attack: f32) {
+    fn sync_haste(e: &mut Ex) {
+        e.haste = e.hastes.iter().fold(0., |left, h| left.max(h.left));
+        e.haste_ms = e.hastes.iter().fold(0., |ms, h| ms.max(h.ms));
+        e.haste_as = e.hastes.iter().fold(0., |attack, h| attack.max(h.attack));
+    }
+
+    fn haste(&mut self, i: usize, source: usize, t: f32, ms: f32, attack: f32) {
         let e = &mut self.inner.ex[i];
-        e.haste = e.haste.max(t);
-        e.haste_ms = ms;
-        e.haste_as = attack;
+        if let Some(h) = e.hastes.iter_mut().find(|h| h.source == source) {
+            *h = HasteBuff {
+                source,
+                left: t,
+                ms,
+                attack,
+            };
+        } else {
+            e.hastes.push(HasteBuff {
+                source,
+                left: t,
+                ms,
+                attack,
+            });
+        }
+        Self::sync_haste(e);
     }
 
     /// Shove unit `j` `dist` units along `dir` over 0.25 s; it cannot act meanwhile.
@@ -4535,7 +4598,8 @@ impl Game {
         e.silence = 0.;
         e.slow = 0.;
         e.slow_pct = 0.;
-        e.haste = 0.;
+        e.hastes.clear();
+        Self::sync_haste(e);
         e.shield = 0.;
         e.shield_t = 0.;
         e.armor = 0.;
@@ -6244,7 +6308,14 @@ impl Game {
             if e.slow <= 0. {
                 e.slow_pct = 0.;
             }
-            tick(&mut e.haste);
+            for h in &mut e.hastes {
+                h.left = (h.left - dt).max(0.);
+                if h.left < 1e-5 {
+                    h.left = 0.;
+                }
+            }
+            e.hastes.retain(|h| h.left > 0.);
+            Self::sync_haste(e);
             tick(&mut e.venom);
             tick(&mut e.frenzy);
             tick(&mut e.rage);
@@ -6520,7 +6591,7 @@ impl Game {
             }
             Order::Plant(p) => {
                 self.interrupt(i);
-                if self.units[i].items[WATCHLIGHT] == 0 {
+                if self.items_disabled(i) || self.units[i].items[WATCHLIGHT] == 0 {
                     self.inner.ex[i].order = self.rest_order(i);
                 } else if self.units[i].pos.distance(p) <= WARD_RANGE
                     || self.units[i]
@@ -6528,8 +6599,7 @@ impl Game {
                         .distance(self.ground(self.units[i].pos, p))
                         < 24.
                 {
-                    let e = &self.inner.ex[i];
-                    if e.stun <= 0. && e.knock_t <= 0. {
+                    if !self.items_disabled(i) {
                         self.inner.ex[i].order = self.rest_order(i);
                         self.plant_now(i, p);
                     }
@@ -12091,6 +12161,34 @@ mod tests {
     }
 
     #[test]
+    fn hushfall_and_hex_refuse_airborne_heroes_without_cost() {
+        for k in [HUSHFALL_SCEPTER, WYRDWOOD_STAFF] {
+            let (mut g, slot) = using(0, k);
+            let p = g.units[0].pos;
+            g.units[5].kind = Kind::Hero(10);
+            g.units[5].pos = p + vec2(150., 0.);
+            g.inner.ex[5].aloft = SKYFALL_TIME;
+            g.inner.ex[5].assist_by[0] = -1.;
+            let uses = g.inner.item_uses[slot];
+            assert!(
+                !g.use_item(slot, g.units[5].pos),
+                "{} targeted Skyfall",
+                SHOP[k].0
+            );
+            assert!(g.item_ready(0, slot));
+            assert_eq!(g.inner.ex[0].item_cd[slot], 0.);
+            assert_eq!(g.inner.item_uses[slot], uses);
+            assert_eq!(g.inner.ex[5].assist_by[0], -1.);
+            assert_eq!(g.inner.ex[5].silence, 0.);
+
+            g.inner.ex[5].aloft = 0.;
+            assert!(g.use_item(slot, g.units[5].pos));
+            assert!(g.inner.ex[5].silence > 0.);
+            assert_eq!(g.inner.ex[5].assist_by[0], g.time);
+        }
+    }
+
+    #[test]
     fn frostveil_halo_hurts_and_slows_enemies_in_its_ring_only() {
         let (mut g, slot) = using(0, FROSTVEIL_HALO);
         let p = g.units[0].pos;
@@ -12176,6 +12274,43 @@ mod tests {
         let hp = g.units[0].hp;
         g.damage(5, 0, 50., true);
         assert_eq!(g.units[0].hp, hp, "the shield let a small hit through");
+    }
+
+    #[test]
+    fn haste_sources_keep_their_own_magnitudes_and_expirations() {
+        for ultimate_first in [false, true] {
+            for seconds in [3., 5., 8.] {
+                let (mut g, sprint) = using(11, RUSHGALE_STRIDERS);
+                g.units[0].level = 6;
+                g.inner.ex[0].ranks[3] = 1;
+                let p = g.units[0].pos;
+                let speed = g.speed(0);
+                let items = Game::item_stats(&g.units[0].items).attack_speed;
+                if ultimate_first {
+                    assert!(g.fire(0, 3, p, Some(0)));
+                    assert!(g.use_item(sprint, p));
+                } else {
+                    assert!(g.use_item(sprint, p));
+                    assert!(g.fire(0, 3, p, Some(0)));
+                }
+                assert_eq!(g.inner.ex[0].hastes.len(), 2);
+                assert!((g.inner.ex[0].haste_ms - SPRINT.1).abs() < 1e-5);
+                assert!((g.inner.ex[0].haste_as - 0.4).abs() < 1e-5);
+                advance(&mut g, seconds);
+                let e = &g.inner.ex[0];
+                if seconds < 8. {
+                    assert!((e.haste_as - 0.4).abs() < 1e-5);
+                    assert_eq!(e.haste_ms, 0.);
+                    assert!((g.speed(0) - speed).abs() < 0.01);
+                    let want = 1. / (1. + items + 0.4);
+                    assert!((g.haste_factor(0) - want).abs() < 0.001);
+                } else {
+                    assert!(e.hastes.is_empty());
+                    assert_eq!((e.haste, e.haste_ms, e.haste_as), (0., 0., 0.));
+                    assert!((g.speed(0) - speed).abs() < 0.01);
+                }
+            }
+        }
     }
 
     #[test]
@@ -12320,6 +12455,32 @@ mod tests {
                 assert!((e.haste - t).abs() < 0.01 && e.haste_ms == ms && e.haste_as == attack);
             }
         }
+    }
+
+    #[test]
+    fn hex_refuses_watchlight_orders_and_cancels_a_walk_to_plant() {
+        let mut g = holding(0, WATCHLIGHT);
+        let p = g.units[0].pos;
+        g.inner.ex[0].hex = 2.;
+        assert!(!g.plant(p + vec2(100., 0.)));
+        assert_eq!(g.units[0].items[WATCHLIGHT], 1);
+        assert_eq!(g.inner.wards_planted[0], 0);
+
+        g.inner.ex[0].hex = 0.;
+        let far = p + vec2(WARD_RANGE + 400., 0.);
+        assert!(g.plant(far));
+        assert!(matches!(g.inner.ex[0].order, Order::Plant(_)));
+        g.inner.ex[0].hex = 2.;
+        g.step(1. / 30.);
+        assert!(!matches!(g.inner.ex[0].order, Order::Plant(_)));
+        assert_eq!(g.units[0].items[WATCHLIGHT], 1);
+        assert_eq!(g.inner.wards_planted[0], 0);
+
+        g.inner.ex[0].hex = 0.;
+        assert!(g.plant(p + vec2(100., 0.)));
+        g.step(1. / 30.);
+        assert_eq!(g.units[0].items[WATCHLIGHT], 0);
+        assert_eq!(g.inner.wards_planted[0], 1);
     }
 
     #[test]
@@ -12534,6 +12695,33 @@ mod tests {
         assert!((gained - total * 10. / secs).abs() < 2., "gained {gained}");
         g.damage(tower_index(1, 0, 0), 0, 20., false);
         assert_eq!(g.inner.ex[0].tea, 0.);
+    }
+
+    #[test]
+    fn private_item_effects_follow_unit_visibility_on_lit_ground() {
+        let mut g = quiet(0);
+        let p = g.units[0].pos;
+        g.units[5].pos = p + vec2(100., 0.);
+        g.units[5].items[DAWNMILK_FLASK] = 2;
+        g.units[5].items[BLOODMOON_FANG] = 1;
+        g.inner.ex[5].stun = 0.;
+        g.inner.ex[5].invis = 30.;
+        g.update_sight();
+        assert!(g.sees(0, g.units[5].pos));
+        assert!(g.hidden(5, 0));
+
+        g.effects.clear();
+        assert!(g.use_item_by(5, active_slot(DAWNMILK_FLASK).unwrap(), g.units[5].pos));
+        let flask = g.effects.last().unwrap();
+        assert!(!flask.seen[0], "the hidden enemy's Flask was visible");
+        assert!(flask.seen[1], "the caster's ally could not see its Flask");
+
+        g.inner.ex[5].dusted = 10.;
+        assert!(!g.hidden(5, 0));
+        assert!(g.use_item_by(5, active_slot(BLOODMOON_FANG).unwrap(), g.units[5].pos));
+        let fang = g.effects.last().unwrap();
+        assert!(fang.seen[0], "the dusted enemy's Fang stayed hidden");
+        assert!(fang.seen[1]);
     }
 
     #[test]
