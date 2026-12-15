@@ -596,7 +596,7 @@ does not).
 | Veyra | Dawnmilk Flask | Thirst Fang, Galefeather Sash | Hasteweave Boots | Gloamfang Saber, Rushgale Striders, Dawnsplitter, Horizon Glaive |
 | Mordren | Dawnmilk Flask | Cairn Belt, Duskhide Vest | Galeborne Greaves | Cairnstone Mantle, Rampart Greaves, Brightiron Cleaver, Briarhide Cuirass |
 | Aethra | Dawnmilk Flask | Astral Orb, Moondew Bead | Sunstride Sabatons | Duskglass Diadem, Hearthward Lantern, Wellspring Sabatons, Dawnchime Censer |
-| Grothak | Dawnmilk Flask | Cairn Belt, Duskhide Vest | Galeborne Greaves | Wayglass Shard, Cairnstone Mantle, Rampart Greaves, Skyrift Shard |
+| Grothak | Dawnmilk Flask | Cairn Belt, Duskhide Vest | Galeborne Greaves | Cairnstone Mantle, Wayglass Shard, Rampart Greaves, Skyrift Shard |
 | Sable | Dawnmilk Flask | Ember Blade, Galefeather Sash | Hasteweave Boots | Gloamfang Saber, Wayglass Shard, Rushgale Striders, Bloodmoon Fang |
 | Pyra | Dawnmilk Flask | Astral Orb, Moondew Bead | Sunstride Sabatons | Duskglass Diadem, Wayglass Shard, Arcflare Wand, Wellspring Sabatons |
 | Thorne | Dawnmilk Flask | Dewleaf Sprig, Duskhide Vest | Sunstride Sabatons | Hearthward Lantern, Highcrest Banner, Wellspring Sabatons, Frostveil Halo |
