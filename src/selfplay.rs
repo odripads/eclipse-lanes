@@ -779,6 +779,197 @@ pub(crate) mod balance {
         o
     }
 
+    #[derive(Debug)]
+    struct WipeProbe {
+        seed: u64,
+        at: f32,
+        loser: usize,
+        left: usize,
+        sampled: bool,
+        converted: bool,
+        note: String,
+        no_wave: bool,
+    }
+
+    /// Replay wipes and describe the survivors two seconds later. This is a
+    /// diagnostic for objective conversion, separate from the balance report.
+    #[test]
+    #[ignore]
+    fn wipe_diagnostic() {
+        let n: usize = env("ECLIPSE_WIPE_N", 100);
+        let first: u64 = env("ECLIPSE_BALANCE_SEED", 500001);
+        let threads: usize = env("ECLIPSE_BALANCE_THREADS", 6);
+        let jobs: Vec<(u64, bool)> = (0..n).map(|k| (first + k as u64 / 2, k % 2 == 1)).collect();
+        let mut all: Vec<Vec<WipeProbe>> = std::thread::scope(|s| {
+            let hs: Vec<_> = jobs
+                .chunks(jobs.len().div_ceil(threads.max(1)))
+                .map(|chunk| {
+                    s.spawn(move || {
+                        chunk
+                            .iter()
+                            .map(|&(seed, mirror)| {
+                                let picks = if mirror {
+                                    mirrored(lineup(seed))
+                                } else {
+                                    lineup(seed)
+                                };
+                                let mut g = Game::with_lineup(picks, seed);
+                                g.inner.autopilot = true;
+                                let mut up_prev = [5usize; 2];
+                                let mut pending: Vec<WipeProbe> = vec![];
+                                let mut done = vec![];
+                                let mut seen = g.inner.cue_seq;
+                                while g.winner.is_none() && g.time < 3600. {
+                                    g.step(0.1);
+                                    let up = [0, 1].map(|t| {
+                                        (0..10)
+                                            .filter(|&i| g.units[i].team == t && g.alive(i))
+                                            .count()
+                                    });
+                                    for loser in 0..2 {
+                                        if up[loser] == 0 && up_prev[loser] > 0 {
+                                            let left = (STRUCT0..FIRST_MINION)
+                                                .filter(|&s| g.units[s].team == loser && g.alive(s))
+                                                .count();
+                                            pending.push(WipeProbe {
+                                                seed,
+                                                at: g.time,
+                                                loser,
+                                                left,
+                                                sampled: false,
+                                                converted: false,
+                                                note: String::new(),
+                                                no_wave: false,
+                                            });
+                                        }
+                                    }
+                                    up_prev = up;
+                                    for c in g.cues_since(seen) {
+                                        if let Cue::TowerFall { team } = c.cue {
+                                            for w in &mut pending {
+                                                if team == w.loser && c.time >= w.at && c.time <= w.at + 60. {
+                                                    w.converted = true;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    seen = g.inner.cue_seq;
+                                    let mut k = 0;
+                                    while k < pending.len() {
+                                        if !pending[k].sampled && g.time >= pending[k].at + 2. {
+                                            let loser = pending[k].loser;
+                                            let team = 1 - loser;
+                                            let ours: Vec<usize> = (team * 5..team * 5 + 5)
+                                                .filter(|&j| g.alive(j))
+                                                .collect();
+                                            let centre = ours
+                                                .iter()
+                                                .map(|&j| g.units[j].pos)
+                                                .sum::<Vec2>()
+                                                / ours.len().max(1) as f32;
+                                            let target = (STRUCT0..FIRST_MINION)
+                                                .filter(|&s| g.targetable(s, team))
+                                                .min_by(|&a, &b| {
+                                                    g.units[a]
+                                                        .pos
+                                                        .distance(centre)
+                                                        .total_cmp(&g.units[b].pos.distance(centre))
+                                                });
+                                            let (target_note, no_wave) = target.map_or(
+                                                ("none".to_string(), false),
+                                                |s| {
+                                                    let d = g.units[s].pos.distance(centre);
+                                                    let wave = g.wave_near(team, g.units[s].pos, 1400.);
+                                                    (
+                                                        format!(
+                                                            "#{s} {:?} hp {:.2} d {:.0}",
+                                                            g.units[s].kind,
+                                                            g.units[s].hp / g.units[s].max_hp,
+                                                            d
+                                                        ),
+                                                        !wave,
+                                                    )
+                                                },
+                                            );
+                                            let mut notes = vec![];
+                                            let mut pushes = vec![];
+                                            for &j in &ours {
+                                                let e = &g.inner.ex[j];
+                                                let task = match e.task.map(|t| t.0) {
+                                                    Some(Task::Push(s)) => {
+                                                        pushes.push(s);
+                                                        format!("Push{s}")
+                                                    }
+                                                    Some(t) => format!("{t:?}"),
+                                                    None => "Lane".into(),
+                                                };
+                                                let tp = g.tp_ready(j);
+                                                notes.push(format!(
+                                                    "{j}:{} hp {:.2}{}{}",
+                                                    task,
+                                                    g.units[j].hp / g.units[j].max_hp,
+                                                    if e.retreat { " RETREAT" } else { "" },
+                                                    if tp { " TP" } else { "" }
+                                                ));
+                                            }
+                                            pushes.sort_unstable();
+                                            pushes.dedup();
+                                            pending[k].note = format!(
+                                                "up {} left {} target {target_note} push_targets {} | {}",
+                                                ours.len(),
+                                                pending[k].left,
+                                                pushes.len(),
+                                                notes.join("; ")
+                                            );
+                                            pending[k].no_wave = no_wave;
+                                            pending[k].sampled = true;
+                                        }
+                                        if g.time >= pending[k].at + 60. {
+                                            done.push(pending.remove(k));
+                                        } else {
+                                            k += 1;
+                                        }
+                                    }
+                                }
+                                if let Some(winner) = g.winner {
+                                    for w in &mut pending {
+                                        if w.loser == 1 - winner && g.time <= w.at + 60. {
+                                            w.converted = true;
+                                        }
+                                    }
+                                }
+                                done.extend(pending);
+                                done
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
+        });
+        let mut wipes: Vec<WipeProbe> = all.drain(..).flatten().collect();
+        wipes.sort_by(|a, b| (a.seed, a.at).partial_cmp(&(b.seed, b.at)).unwrap());
+        let failed: Vec<&WipeProbe> = wipes.iter().filter(|w| !w.converted).collect();
+        eprintln!(
+            "wipe diagnostic: {} of {} converted ({:.1}%); {} failed",
+            wipes.len() - failed.len(),
+            wipes.len(),
+            100. * (wipes.len() - failed.len()) as f32 / wipes.len().max(1) as f32,
+            failed.len()
+        );
+        eprintln!(
+            "failed wipes without a wave within 1400 of the nearest target: {} of {}",
+            failed.iter().filter(|w| w.no_wave).count(),
+            failed.len()
+        );
+        for w in failed {
+            eprintln!(
+                "FAIL seed {} at {:.1} loser {}: {}",
+                w.seed, w.at, w.loser, w.note
+            );
+        }
+    }
+
     #[test]
     #[ignore]
     fn balance_batch() {

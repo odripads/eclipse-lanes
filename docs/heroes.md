@@ -464,24 +464,34 @@ more). From 4:00 (`PUSH_FROM`) a won fight turns into a push (`plan_push`): with
 up than the enemy (enemies back within 10 s count as up; one more is enough once the enemy core is
 open, and any edge once the enemy is down to two; while laning only a fight won outright, three
 enemy heroes down and two more of ours up), every bot above 45% health pushes the enemy structure
-nearest the group, outer towers first, then the high ground, then the core. A defence against
-creeps alone gives way to the push, a tower under 30% is finished at even numbers, a living hero
-holding the Tide Ember counts as one more, and the bot nearest the target pings it so the player
-sees the call. A bot takes a Lodestar Scroll to a push from anywhere when healthy and the landing
-is clear. From 10:00 (`GROUP_TIME`) the bots group on the lane their side pushes, while the carry
+nearest the group, outer towers first, then the high ground, then the core. A clean team wipe or a
+major edge over the last enemy commits even one survivor at 30% health, including just before the
+usual 4:00 start: camp work, pick-ups and cautious recalls give way, everyone rallies on one target,
+and the siege continues while no visible enemy hero is within 1600, even after the others respawn
+at a distant fountain. A defence against creeps alone gives way to the push, a tower under 30% is
+finished at even numbers, a living hero holding the Tide Ember counts as one more, and the bot
+nearest the target pings it so the player sees the call. A bot at 45% health or better takes a
+Lodestar Scroll to a push from anywhere when the landing is clear. From 10:00 (`GROUP_TIME`) the
+bots group on the lane their side pushes, while the carry
 farms the lane where an enemy wave has come deepest with no enemy hero near (`farm_lane`) until
 25:00 (`CARRY_GROUP`). After the laning, a bot with no wave of its own in its lane goes to meet
 the enemy creeps on its half (`farm_spot`), so nobody stands waiting.
 
 - *Pings.* The player's ping (Alt + left click, `Game::ping`) calls the free allied bots
-  (`answer_ping`): on or near an enemy hero in sight, converge and fight it (`Task::Rally`; a bot
-  farther than 4200 answers only with a Lodestar Scroll ready); on an enemy structure, push it (an
-  invulnerable one through the structure in front of it); on an allied tower, or near one with
-  enemy creeps about, defend it; anywhere else, gather there. A bot that is hurt (under 45%),
-  channelling, casting or running home takes the call up once free, while it lasts (8 s); a carry
-  still laning answers only calls within 3000; Easy bots skip two calls in five. The planner
-  leaves a bot on a call alone until the call ends (10 s plus the walk, at most 26 s). Bots ping
-  too, at most once per 20 s a side, to show the player the pushes they call.
+  (`answer_ping`): on or near an enemy hero in sight, converge and fight it (`Task::Rally`); on
+  Tharvok, rally on him; on an enemy structure, push it (an invulnerable one through the structure
+  in front of it); on an allied tower, or near one with enemy creeps about, defend it; anywhere
+  else, gather there. A fight farther than 4200 requires a safe Lodestar Scroll trip that saves at
+  least 1500 walking, using the same time, health, landing and tower checks as the teleport itself;
+  the call is released if that trip becomes infeasible. Distant defenders and pushers with a viable
+  scroll teleport too. A bot that is hurt (under 45%), channelling, casting or running home takes
+  the call up once free, while it lasts (8 s); a carry still laning walks only to calls within
+  3000, but answers distant structure calls and viable teleports; Easy bots skip two calls in five.
+  Each call has a sequence number: a newer correction wins even on the same tick, and no live call
+  is accepted twice. The planner leaves a bot on a call alone until it ends (10 s plus the walk,
+  at most 26 s). When the human attacks an enemy hero or Tharvok, nearby healthy bots also leave
+  camps and lane farm to join. Bots ping too, at most once per 20 s a side, to show the player the
+  pushes they call.
 
 - *River boss.* From about 15:00, from 10:00 when the team leads by four kills or two towers
   (`BOT_BOSS_AHEAD`), or earlier to contest a visible attempt, `plan_boss` reads
