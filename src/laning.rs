@@ -19,6 +19,10 @@ const BOT_BOSS_AHEAD: f32 = 600.;
 const PUSH_FROM: f32 = 240.;
 /// ...and enemy heroes back within this many seconds still count as up.
 const PUSH_SOON: f32 = 10.;
+/// A full wipe with every enemy dead at least this long is a clean push window.
+const WIPE_WINDOW: f32 = 12.;
+/// A committed siege continues while no visible enemy hero is this near it.
+const PUSH_CLEAR: f32 = 1600.;
 /// The longest bots will spend bringing Tharvok down (`Game::boss_fight_ok`).
 const BOSS_TTK: f32 = 45.;
 /// An enemy hero that could not be within this of Tharvok's pit is out of a fight
@@ -530,12 +534,10 @@ impl Game {
         self.units[i].range > 300.
     }
 
-    /// Bot `i` reads a Lodestar Scroll toward `anchor` when that saves a long
-    /// walk (see `BOT_TP`): from the fountain back to its lane, push or farm,
-    /// healthy and with no enemy hero in sight at the landing; or to an allied
-    /// tower it was sent to defend that the enemy is really pressing (two heroes
-    /// at it, or one while the tower is hurt). Never in the first minute.
-    fn bot_teleport(&mut self, i: usize, anchor: Vec2, task: Option<Task>) -> bool {
+    /// Whether bot `i` can read a Lodestar Scroll toward `anchor` for `task`.
+    /// This is side-effect free so distant ping eligibility uses the same time,
+    /// health, landing, tower and travel-savings checks as the action itself.
+    fn tp_viable(&self, i: usize, anchor: Vec2, task: Option<Task>) -> bool {
         let (after, walk, saved_min) = BOT_TP;
         if self.time < after || self.inner.ex[i].retreat || !self.tp_ready(i) {
             return false;
@@ -544,11 +546,14 @@ impl Game {
         let pos = self.units[i].pos;
         let hpf = self.units[i].hp / self.units[i].max_hp;
         let (dest, to) = self.tp_target(i, anchor);
-        if dest.is_none() || pos.distance(anchor) < walk || pos.distance(anchor) - to.distance(anchor) < saved_min {
+        if dest.is_none()
+            || pos.distance(anchor) < walk
+            || pos.distance(anchor) - to.distance(anchor) < saved_min
+        {
             return false;
         }
         let calm = self.heroes_near(team, to, 1000.) == 0;
-        let go = match task {
+        match task {
             // a defence a ping called goes whatever the raid looks like
             Some(Task::Defend(s)) => {
                 let sp = self.units[s].pos;
@@ -557,16 +562,21 @@ impl Game {
                 self.units[s].kind == Kind::Tower
                     && to.distance(sp) < 900.
                     && (raiders >= 2 || (raiders >= 1 && hurt) || self.answering(i))
-                    && hpf > 0.5
+                    && hpf >= 0.45
             }
             // to join a push (from anywhere) or a ping's call: healthy, and never
             // into the middle of the enemy
-            Some(Task::Push(_)) => hpf > 0.7 && calm,
-            Some(Task::Rally(..)) => hpf > 0.6 && self.heroes_near(team, to, 700.) == 0,
+            Some(Task::Push(_)) => hpf >= 0.45 && calm,
+            Some(Task::Rally(..)) => hpf >= 0.45 && self.heroes_near(team, to, 700.) == 0,
             None => pos.distance(fountain(team)) < 1200. && hpf > 0.8 && calm,
             _ => false,
-        };
-        go && self.teleport_by(i, anchor)
+        }
+    }
+
+    /// Bot `i` reads a Lodestar Scroll toward `anchor` when `tp_viable` says the
+    /// trip is safe and saves enough walking.
+    fn bot_teleport(&mut self, i: usize, anchor: Vec2, task: Option<Task>) -> bool {
+        self.tp_viable(i, anchor, task) && self.teleport_by(i, anchor)
     }
 
     /// Where a bot stands while laning: behind its own wave front, spaced by
@@ -774,6 +784,21 @@ impl Game {
         // a cast point or a channel holds the bot: it never cuts its own spell short
         if self.inner.ex[i].channel > 0. || self.inner.ex[i].casting.is_some() {
             return;
+        }
+        let release_call = match self.inner.ex[i].task {
+            Some((Task::Rally(at, foe), _)) if self.answering(i) => {
+                let anchor = match foe {
+                    Some(t) if self.alive(t) && !self.hidden(t, team) => self.units[t].pos,
+                    _ => at,
+                };
+                pos.distance(anchor) >= PING_FIGHT_REACH
+                    && !self.tp_viable(i, anchor, Some(Task::Rally(at, foe)))
+            }
+            _ => false,
+        };
+        if release_call {
+            self.inner.ex[i].task = None;
+            self.inner.ex[i].called = None;
         }
         self.ai_items(i);
         self.ai_support(i);
@@ -1094,6 +1119,12 @@ impl Game {
                 self.inner.ex[i].order = Order::Move(self.route(i, anchor));
                 return;
             }
+            if let Some(b) = foe.filter(|&b| {
+                self.units[b].kind == Kind::Boss && self.alive(b) && !self.hidden(b, team)
+            }) {
+                self.inner.ex[i].order = Order::Attack(b, self.units[b].id);
+                return;
+            }
             let near = self.nearest(i, 700., |u| matches!(u.kind, Kind::Hero(_)));
             if let Some(t) = near.filter(|&t| self.units[t].team == et && !self.hidden(t, team)) {
                 if danger < 1.4 * hp && self.under_enemy_tower(team, self.units[t].pos).is_none() {
@@ -1104,7 +1135,9 @@ impl Game {
                     return;
                 }
             }
-            if foe.is_some() && self.heroes_near(team, pos, 1300.) == 0 {
+            if foe.is_some_and(|t| matches!(self.units[t].kind, Kind::Hero(_)))
+                && self.heroes_near(team, pos, 1300.) == 0
+            {
                 self.inner.ex[i].task = None;
             } else {
                 self.inner.ex[i].order = Order::AttackMove(anchor);
@@ -1379,6 +1412,7 @@ impl Game {
             // a fight won outright still turns into a tower while laning
             self.plan_push(team);
             self.plan_gank(team);
+            self.plan_human_fight(team);
             return;
         }
         // Defence: the most threatened structure that a fight can still save.
@@ -1457,6 +1491,53 @@ impl Game {
         self.plan_waves(team);
         self.plan_push(team);
         self.plan_gank(team);
+        self.plan_human_fight(team);
+    }
+
+    /// A human's attack on an enemy hero or Tharvok pulls nearby healthy bots
+    /// out of camps and lane farm. Explicit pings and existing objectives keep
+    /// priority; the rally follows the target while it remains visible.
+    fn plan_human_fight(&mut self, team: usize) {
+        if team != 0 || self.inner.autopilot || !self.alive(0) {
+            return;
+        }
+        let e = &self.inner.ex[0];
+        let targeted = (match e.order {
+            Order::Attack(t, _) => Some(t),
+            Order::Cast { tgt: Some((t, _)), .. } => Some(t),
+            _ => None,
+        })
+        .or_else(|| e.casting.and_then(|c| c.tgt.map(|t| t.0)))
+        .or_else(|| e.swing.map(|s| s.tgt.0));
+        let Some(t) = targeted.filter(|&t| {
+            t < self.units.len()
+                && self.units[t].team != team
+                && matches!(self.units[t].kind, Kind::Hero(_) | Kind::Boss)
+                && self.alive(t)
+                && !self.hidden(t, team)
+        }) else {
+            return;
+        };
+        let at = self.units[t].pos;
+        let pos = self.units[0].pos;
+        for j in 1..5 {
+            let e = &self.inner.ex[j];
+            if !self.free_bot(j)
+                || self.units[j].hp < 0.45 * self.units[j].max_hp
+                || self.units[j].pos.distance(pos) > 1800.
+                || !matches!(
+                    e.task,
+                    None | Some((
+                        Task::Jungle(_) | Task::Pull { .. } | Task::Gank(_) | Task::Rally(..),
+                        _
+                    ))
+                )
+            {
+                continue;
+            }
+            self.inner.ex[j].task = Some((Task::Rally(at, Some(t)), self.time + 10.));
+            self.inner.ex[j].watch = None;
+        }
     }
 
     /// Heroes of `team` up now, or back within `soon` seconds (a respawn, or the
@@ -1482,12 +1563,23 @@ impl Game {
         )
     }
 
+    /// Every enemy is dead and none returns soon enough to contest a siege.
+    fn clean_wipe(&self, team: usize) -> bool {
+        (0..10).all(|j| {
+            self.units[j].team != 1 - team || !self.alive(j) && self.units[j].respawn >= WIPE_WINDOW
+        })
+    }
+
     /// `team` has the numbers to push (`plan_push`).
     fn push_edge(&self, team: usize) -> bool {
-        if self.time < PUSH_FROM {
-            return false;
-        }
         let (ours, theirs) = self.push_numbers(team);
+        let decisive = self.clean_wipe(team) && ours >= 1 || theirs <= 1 && ours > theirs;
+        if self.time < PUSH_FROM {
+            return decisive;
+        }
+        if decisive {
+            return true;
+        }
         if self.laning() {
             theirs <= 2 && ours >= theirs + 2
         } else {
@@ -1496,65 +1588,87 @@ impl Game {
         }
     }
 
-    /// Numbers after a won fight: every healthy bot pushes the enemy structure
-    /// nearest the group that can be hit (outer towers, then the high ground,
-    /// then the core) instead of going back to farm. It goes at a two-hero edge
-    /// (the enemies back within `PUSH_SOON` seconds count as up), at a one-hero
-    /// edge once the core is open (up on its plateau the defenders hold the high
-    /// ground, and waiting for two lets an end game drag), and at any edge once
-    /// the enemy is down to two. While laning only a fight won outright counts:
-    /// three enemy heroes down and two more of ours up. A living hero holding
-    /// the Tide Ember counts as one more. A tower already low is finished at even
-    /// numbers. The bot nearest the target pings it, so the player sees the call.
+    /// Numbers after a won fight: every healthy bot pushes one targetable enemy
+    /// structure instead of going back to farm. A clean wipe or a major edge over
+    /// the last enemy commits even a single survivor at 30% health, before the
+    /// usual push schedule. The siege continues while no visible enemy is within
+    /// `PUSH_CLEAR`, so respawns at a distant fountain do not disband it.
     fn plan_push(&mut self, team: usize) {
         let now = self.time;
-        if now < PUSH_FROM {
-            return;
-        }
         let (ours_up, theirs_up) = self.push_numbers(team);
         let edge = self.push_edge(team);
+        let current: Vec<(usize, usize)> = (STRUCT0..FIRST_MINION)
+            .filter(|&s| self.targetable(s, team))
+            .filter_map(|s| {
+                let n = (0..10)
+                    .filter(|&j| {
+                        self.units[j].team == team
+                            && self.alive(j)
+                            && matches!(self.inner.ex[j].task, Some((Task::Push(x), _)) if x == s)
+                    })
+                    .count();
+                (n > 0).then_some((s, n))
+            })
+            .collect();
         // a structure we are already on and nearly through is worth finishing
-        let finishing = (0..10).find_map(|j| match self.inner.ex[j].task {
-            Some((Task::Push(s), _))
-                if self.units[j].team == team
-                    && self.alive(s)
-                    && self.units[s].hp < 0.3 * self.units[s].max_hp
-                    && ours_up >= theirs_up =>
-            {
-                Some(s)
-            }
-            _ => None,
+        let finishing = current.iter().map(|&(s, _)| s).find(|&s| {
+            self.units[s].hp < 0.3 * self.units[s].max_hp && ours_up >= theirs_up
         });
-        if !edge && finishing.is_none() {
+        let continuing = current
+            .iter()
+            .filter(|&&(s, _)| self.heroes_near(team, self.units[s].pos, PUSH_CLEAR) == 0)
+            .max_by(|(a, an), (b, bn)| {
+                an.cmp(bn)
+                    .then_with(|| self.units[*b].hp.total_cmp(&self.units[*a].hp))
+            })
+            .map(|&(s, _)| s);
+        if !edge && finishing.is_none() && continuing.is_none() {
             return;
         }
-        // (a Tharvok attempt, an Ember pick-up or a defence against heroes under
-        // way goes on; one against creeps alone gives way to the push)
+        let committed = self.clean_wipe(team)
+            || theirs_up <= 1 && ours_up > theirs_up
+            || continuing.is_some();
+        // A defence against heroes goes on; a Tharvok attempt, an Ember pick-up,
+        // camp work and a defence against creeps alone give way to a decisive push.
         let ours: Vec<usize> = (0..10)
             .filter(|&j| {
+                let e = &self.inner.ex[j];
+                let clear = committed
+                    && self.heroes_near(team, self.units[j].pos, PUSH_CLEAR) == 0;
                 self.units[j].team == team
-                    && self.free_bot(j)
-                    && self.units[j].hp > 0.45 * self.units[j].max_hp
-                    && !match self.inner.ex[j].task {
+                    && (j != 0 || self.inner.autopilot)
+                    && self.alive(j)
+                    && !self.answering(j)
+                    && (!e.retreat || clear)
+                    && self.units[j].hp
+                        >= if committed { 0.30 } else { 0.45 } * self.units[j].max_hp
+                    && !match e.task {
                         Some((Task::Defend(s), _)) => {
                             self.heroes_near(team, self.units[s].pos, 1300.) > 0
                         }
-                        Some((Task::Boss | Task::Pick(_), _)) => true,
+                        Some((Task::Boss | Task::Pick(_), _)) => !committed,
                         _ => false,
                     }
             })
             .collect();
-        if ours.len() < 2 {
+        if ours.len() < if committed { 1 } else { 2 } {
             return;
         }
-        let goal = finishing.or_else(|| {
+        let goal = finishing.or(continuing).or_else(|| {
             let c = ours.iter().map(|&j| self.units[j].pos).sum::<Vec2>() / ours.len() as f32;
             (STRUCT0..FIRST_MINION)
                 .filter(|&s| self.targetable(s, team))
                 .min_by(|&a, &b| {
                     let d = |s: usize| {
-                        self.units[s].pos.distance(c)
-                            - if self.units[s].kind == Kind::Core { 1500. } else { 0. }
+                        let u = &self.units[s];
+                        let core = if u.kind == Kind::Core { 1500. } else { 0. };
+                        let support = if committed {
+                            (if self.wave_near(team, u.pos, 1400.) { 500. } else { 0. })
+                                + 400. * (1. - u.hp / u.max_hp)
+                        } else {
+                            0.
+                        };
+                        u.pos.distance(c) - core - support
                     };
                     d(a).total_cmp(&d(b))
                 })
@@ -1566,7 +1680,12 @@ impl Game {
             self.units[j].team == team && matches!(self.inner.ex[j].task, Some((Task::Push(x), _)) if x == s)
         });
         for &j in &ours {
-            self.inner.ex[j].task = Some((Task::Push(s), now + 8.));
+            let e = &mut self.inner.ex[j];
+            e.task = Some((Task::Push(s), now + 8.));
+            if committed {
+                e.retreat = false;
+                e.disengage = 0.;
+            }
         }
         if fresh {
             let sp = self.units[s].pos;
@@ -3813,6 +3932,7 @@ mod laning_tests {
             let mut ticks = a.think_us.clone();
             ticks.sort_by(f32::total_cmp);
             let worst = ticks[(ticks.len() - 1) * 999 / 1000];
+            eprintln!("seed {seed}: bot think p99.9 {worst:.1} µs");
             assert!(worst < 2000., "bot thinking took {worst:.0} µs in one tick");
         }
     }
@@ -4294,5 +4414,124 @@ mod laning_tests {
         // balance pass)
         let ap = g.ap(pyra);
         assert!((g.spell_hit(pyra, 1) - 2. * (52. + 0.2 * ap)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn bot_spell_estimates_cover_all_fourteen_current_kits() {
+        for h in 0..HEROES.len() {
+            let mut g = Game::with_seed(h, 7);
+            g.inner.ex[0].ranks = [4, 4, 4, 3];
+            let (ap, atk) = (g.ap(0), g.attack_damage(0));
+            let expected: [[f32; 4]; 14] = [
+                [290. + 0.9 * ap + 0.5 * atk, 0., 0., 4. * (145. + 0.25 * ap)],
+                [265. + 0.8 * ap + 0.5 * atk, 0., 230. + 0.6 * ap, 480. + 1.4 * ap],
+                [300. + 1.1 * ap, 0., 0., 560. + 2. * ap],
+                [260. + 0.8 * ap, 0., 180. + 0.6 * ap, 480. + 1.2 * ap],
+                [
+                    240. + 0.8 * ap + 0.6 * atk,
+                    180. + 0.5 * ap,
+                    2. * (66. + 0.1 * ap),
+                    410. + ap + 1.2 * atk,
+                ],
+                [
+                    275. + ap,
+                    2. * (86. + 0.2 * ap),
+                    2. * (50. + 0.15 * ap),
+                    620. + 1.5 * ap,
+                ],
+                [2. * (78. + 0.2 * ap), 0., 0., 460. + 1.2 * ap],
+                [2. * (220. + 0.4 * ap), 0., 250. + 0.5 * ap, 160. / g.period(0)],
+                [280. + 0.9 * ap, 0., 195. + 0.8 * ap, 4. * (105. + 0.3 * ap)],
+                [230. + 0.8 * ap, 180. + 0.7 * ap, 0., 600. + 1.5 * ap],
+                [215. + 0.7 * ap, 190. + 0.5 * ap + 0.5 * atk, 0., 360. + ap],
+                [165. + 0.4 * ap + 0.7 * atk, 0., 0., 0.],
+                [240. + 0.8 * ap, 0., 0., 350. + ap],
+                [215. + 0.8 * ap, 0., 0., 0.],
+            ];
+            for slot in 0..4 {
+                assert!(
+                    (g.spell_hit(0, slot) - expected[h][slot]).abs() < 1e-3,
+                    "{} slot {slot}: got {}, expected {}",
+                    HEROES[h],
+                    g.spell_hit(0, slot),
+                    expected[h][slot]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn wiped_enemy_lets_hurt_survivors_commit_to_one_safe_push() {
+        let mut g = planner_lab(PUSH_FROM - 30.);
+        let at = lane_pt(0, 1, 2);
+        for j in 0..5 {
+            g.units[j].hp = 0.;
+            g.units[j].respawn = 60.;
+        }
+        for (k, j) in [1, 2].into_iter().enumerate() {
+            g.units[j].hp = (0.40 + 0.05 * k as f32) * g.units[j].max_hp;
+            g.units[j].pos = at + vec2(100. * k as f32, 0.);
+            g.inner.ex[j].retreat = true;
+            g.inner.ex[j].task = Some((Task::Jungle(k), g.time + 30.));
+        }
+        for j in 5..10 {
+            g.units[j].hp = 0.;
+            g.units[j].respawn = 30.;
+        }
+        g.plan_push(0);
+        let target = match g.inner.ex[1].task {
+            Some((Task::Push(s), _)) => s,
+            t => panic!("40% survivor did not push: {t:?}"),
+        };
+        assert!(g.targetable(target, 0));
+        assert_eq!(g.inner.ex[2].task.map(|t| t.0), Some(Task::Push(target)));
+        assert!(!g.inner.ex[1].retreat && !g.inner.ex[2].retreat);
+        for j in [1, 2] {
+            g.ai(j);
+            assert_eq!(g.inner.ex[j].task.map(|t| t.0), Some(Task::Push(target)));
+            assert!(!g.inner.ex[j].retreat);
+        }
+        // Respawns at a distant fountain do not break the siege while the target
+        // remains clear; the same two survivors stay on the same structure.
+        for j in 5..10 {
+            g.units[j].hp = g.units[j].max_hp;
+            g.units[j].pos = fountain(1);
+            g.units[j].respawn = 0.;
+        }
+        g.update_sight();
+        g.plan_push(0);
+        assert_eq!(g.inner.ex[1].task.map(|t| t.0), Some(Task::Push(target)));
+        assert_eq!(g.inner.ex[2].task.map(|t| t.0), Some(Task::Push(target)));
+    }
+
+    #[test]
+    fn nearby_bots_join_the_human_against_heroes_and_tharvok() {
+        let mut g = planner_lab(700.);
+        g.inner.autopilot = false;
+        let at = vec2(1500., 1500.);
+        g.units[0].pos = at;
+        g.units[1].pos = at + vec2(-300., 0.);
+        g.inner.ex[1].task = Some((Task::Jungle(0), g.time + 30.));
+        g.units[6].pos = at + vec2(400., 0.);
+        g.inner.ex[6].invis = 0.;
+        g.inner.ex[6].revealed[0] = f32::INFINITY;
+        g.inner.ex[0].order = Order::Attack(6, g.units[6].id);
+        g.update_sight();
+        assert!(!g.hidden(6, 0));
+        assert!(g.free_bot(1));
+        g.plan_team(0);
+        assert_eq!(g.inner.ex[1].task.map(|t| t.0), Some(Task::Rally(at + vec2(400., 0.), Some(6))));
+
+        let boss = g.boss_unit().unwrap();
+        g.units[0].pos = BOSS_PIT + vec2(-400., 0.);
+        g.units[1].pos = BOSS_PIT + vec2(-300., 0.);
+        g.inner.ex[1].task = Some((Task::Jungle(0), g.time + 30.));
+        g.inner.ex[0].order = Order::Attack(boss, g.units[boss].id);
+        g.update_sight();
+        g.plan_team(0);
+        assert_eq!(
+            g.inner.ex[1].task.map(|t| t.0),
+            Some(Task::Rally(g.units[boss].pos, Some(boss)))
+        );
     }
 }

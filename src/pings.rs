@@ -52,6 +52,8 @@ impl PingKind {
 /// A ping on the map, seen only by its own team.
 #[derive(Clone, Copy, Debug)]
 pub struct Ping {
+    /// Monotonic sequence within this team, including same-tick corrections.
+    pub seq: usize,
     /// The hero who pinged.
     pub src: usize,
     pub team: usize,
@@ -91,6 +93,7 @@ impl Game {
         let team = self.units[i].team;
         let (kind, on) = self.ping_kind(team, p);
         let ping = Ping {
+            seq: self.inner.pings_made[team] + 1,
             src: i,
             team,
             pos: p,
@@ -127,6 +130,9 @@ impl Game {
         let edge = |j: usize| self.units[j].pos.distance(p) - radius(self.units[j].kind);
         let nearest =
             |it: &mut dyn Iterator<Item = usize>| it.min_by(|&a, &b| edge(a).total_cmp(&edge(b)));
+        if let Some(b) = self.boss_unit().filter(|&b| seen(b) && edge(b) < PING_SNAP) {
+            return (PingKind::Fight, Some(b));
+        }
         let foe_hero = nearest(&mut (0..10).filter(|&j| self.units[j].team != team && seen(j)));
         if let Some(t) = foe_hero.filter(|&t| edge(t) < PING_SNAP) {
             return (PingKind::Fight, Some(t));
@@ -197,8 +203,8 @@ impl Game {
     /// Ally bot `j` of the pinger can take up `ping`'s call now: alive, not the
     /// player, not running home or hurt (`PING_MIN_HP`), not channelling (a
     /// teleport or an ultimate is finished first), and within reach. A fight far
-    /// off is joined by a Lodestar Scroll, and only by a bot that can read one; a
-    /// carry still laning answers only calls near its lane.
+    /// off is joined only by a viable Lodestar Scroll trip; a carry still laning
+    /// walks only to nearby calls, but answers structures and viable teleports.
     fn can_answer(&self, j: usize, ping: &Ping) -> bool {
         let e = &self.inner.ex[j];
         if self.units[j].team != ping.team
@@ -214,10 +220,18 @@ impl Game {
         }
         let d = self.units[j].pos.distance(ping.pos);
         if e.role == Role::Carry && self.laning_for(j) && d > 3000. {
-            return false;
+            match ping.kind {
+                PingKind::Push | PingKind::Defend => {}
+                PingKind::Fight
+                    if self.tp_viable(j, ping.pos, Some(Task::Rally(ping.pos, None))) => {}
+                _ => return false,
+            }
         }
         match ping.kind {
-            PingKind::Fight => d < PING_FIGHT_REACH || self.tp_ready(j),
+            PingKind::Fight => {
+                d < PING_FIGHT_REACH
+                    || self.tp_viable(j, ping.pos, Some(Task::Rally(ping.pos, None)))
+            }
             _ => true,
         }
     }
@@ -241,10 +255,10 @@ impl Game {
             if self.answering(j) && self.inner.ex[j].task.map(|t| t.0) == Some(task) {
                 continue;
             }
-            if self.inner.ex[j].answered == Some(ping.time) {
+            if self.inner.ex[j].answered.is_some_and(|seq| seq >= ping.seq as f32) {
                 continue;
             }
-            self.inner.ex[j].answered = Some(ping.time);
+            self.inner.ex[j].answered = Some(ping.seq as f32);
             if self.difficulty_of(j) == Difficulty::Easy && self.rand() < 0.4 {
                 continue;
             }
@@ -266,6 +280,7 @@ impl Game {
             .inner
             .pings
             .iter()
+            .rev()
             .filter(|q| q.team == team && q.call && now - q.time < PING_CALL)
             .copied()
             .collect();
@@ -432,6 +447,100 @@ pub(crate) mod ping_tests {
         assert!((5..10).all(|j| !g.answering(j)));
     }
 
+    #[test]
+    fn newest_live_ping_wins_and_no_call_is_answered_twice() {
+        let mut g = lab();
+        g.inner.ex[1].stun = 0.;
+        g.units[1].pos = SPOT;
+        for j in 2..5 {
+            g.inner.ex[j].retreat = true;
+        }
+        let first = SPOT + vec2(250., 0.);
+        let correction = SPOT + vec2(-250., 0.);
+        assert_eq!(g.ping(first), Some(PingKind::Gather));
+        assert_eq!(g.inner.ping_answers[0], 1);
+        assert_eq!(g.ping(correction), Some(PingKind::Gather));
+        assert_eq!(g.inner.ping_answers[0], 2, "same-tick correction was ignored");
+        for _ in 0..4 {
+            g.answer_pings(0);
+            assert_eq!(g.inner.ping_answers[0], 2, "a live call was re-accepted");
+            assert_eq!(
+                g.inner.ex[1].task.map(|t| t.0),
+                Some(Task::Rally(correction, None))
+            );
+        }
+    }
+
+    #[test]
+    fn distant_fight_calls_require_a_viable_teleport_and_release_when_it_changes() {
+        let mut g = lab();
+        g.inner.ex[1].stun = 0.;
+        g.units[1].pos = fountain(0);
+        g.units[0].pos = fountain(1) + vec2(-300., 0.);
+        g.update_sight();
+        let p = g.units[6].pos;
+        assert!(g.units[1].pos.distance(p) > PING_FIGHT_REACH);
+        assert_eq!(g.ping(p), Some(PingKind::Fight));
+        assert!(!g.answering(1), "accepted a distant call before 60 seconds");
+
+        g.time = 120.;
+        assert!(g.tp_viable(1, p, Some(Task::Rally(p, Some(6)))));
+        assert_eq!(g.ping(p), Some(PingKind::Fight));
+        assert!(g.answering(1), "a safe, worthwhile teleport was refused");
+        g.units[1].hp = 0.30 * g.units[1].max_hp;
+        g.ai(1);
+        assert_eq!(g.inner.ex[1].task, None, "kept a distant call without a viable TP");
+        assert_eq!(g.inner.ex[1].called, None);
+
+        g.units[1].hp = g.units[1].max_hp;
+        let (_, landing) = g.tp_target(1, p);
+        g.units[5].pos = landing;
+        g.update_sight();
+        assert!(!g.tp_viable(1, p, Some(Task::Rally(p, Some(6)))));
+        assert_eq!(g.ping(p), Some(PingKind::Fight));
+        assert!(!g.answering(1), "accepted a fight call with an unsafe landing");
+    }
+
+    #[test]
+    fn a_human_defence_ping_teleports_a_distant_healthy_bot() {
+        let mut g = lab();
+        g.time = 120.;
+        g.inner.ex[1].stun = 0.;
+        g.units[1].pos = fountain(1);
+        for j in 5..10 {
+            g.units[j].hp = 0.;
+            g.units[j].respawn = 60.;
+        }
+        let tower = tower_index(0, 0, 0);
+        let p = tower_pos(0, 0, 0);
+        assert_eq!(g.ping(p), Some(PingKind::Defend));
+        assert_eq!(g.inner.ex[1].task.map(|t| t.0), Some(Task::Defend(tower)));
+        let anchor = p + (fountain(0) - p).normalize_or_zero() * 250.;
+        assert!(g.tp_viable(1, anchor, Some(Task::Defend(tower))));
+        g.ai(1);
+        assert!(g.inner.ex[1].tp.is_some(), "the defender did not start its scroll");
+        assert!(g.inner.ex[1].channel > 0.);
+    }
+
+    #[test]
+    fn a_human_tharvok_ping_pulls_a_camping_bot_to_the_boss() {
+        let mut g = lab();
+        let boss = g.boss_unit().unwrap();
+        g.inner.ex[1].stun = 0.;
+        g.units[0].pos = BOSS_PIT + vec2(-500., 0.);
+        g.units[1].pos = BOSS_PIT + vec2(-400., 0.);
+        g.inner.ex[1].task = Some((Task::Jungle(0), g.time + 30.));
+        g.update_sight();
+        assert_eq!(g.ping_kind(0, BOSS_PIT), (PingKind::Fight, Some(boss)));
+        assert_eq!(g.ping(BOSS_PIT), Some(PingKind::Fight));
+        assert_eq!(
+            g.inner.ex[1].task.map(|t| t.0),
+            Some(Task::Rally(BOSS_PIT, Some(boss)))
+        );
+        g.ai(1);
+        assert!(matches!(g.inner.ex[1].order, Order::Attack(t, _) if t == boss));
+    }
+
     /// A wipe turns into an objective: within two seconds Dawn's bots are on a
     /// push (or on Tharvok, when his pit is nearer than any structure they can
     /// hit), and within a minute most such wipes cost Dusk a structure or Tharvok.
@@ -563,6 +672,7 @@ pub(crate) mod ping_tests {
         let p = g.units[target].pos;
         let (kind, on) = g.ping_kind(0, p);
         let probe = Ping {
+            seq: g.inner.pings_made[0] + 1,
             src: 0,
             team: 0,
             pos: p,
