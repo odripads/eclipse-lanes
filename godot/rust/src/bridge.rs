@@ -1624,7 +1624,13 @@ impl SimBridge {
         d.set("auto_buy", p.auto_buy);
         let next = g.quick_buy_next(i);
         d.set("quick_next", next.map_or(-1, |k| k as i64));
-        d.set("quick_price", next.and_then(|k| g.price_now(i, k)).map_or(-1, |c| c as i64));
+        d.set("quick_price", g.quick_buy_price(i).map_or(-1, |c| c as i64));
+        d.set(
+            "quick_forms",
+            g.quick_buy_completion(i)
+                .and(p.goal)
+                .map_or(-1, |k| k as i64),
+        );
         d.set(
             "quick_waiting",
             match g.quick_buy_state(i) {

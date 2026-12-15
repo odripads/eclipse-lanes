@@ -1113,21 +1113,32 @@ func buy(slot: int, announce := -1) -> void:
 	var reach := int(stats.get("reach", 0))
 	var deal: Dictionary = bridge.purchase_plan(slot)
 	var plan := Hud.buy_plan(shop_items, slot, stats)
+	var before_have := Hud._have(stats) if announce >= 0 and stats.has("items") else PackedInt32Array()
+	var before_bag := (stats["items"] as PackedInt32Array).duplicate() if announce >= 0 and stats.has("items") else PackedInt32Array()
 	if bridge.buy(slot):
 		_sim_dirty = true
 		if audio:
 			audio.ui("buy")
 			audio.hero_say("buy")
+		var after := bridge.hero_state(0)
+		var after_have := Hud._have(after) if announce >= 0 and after.has("items") else PackedInt32Array()
+		var after_bag := (after["items"] as PackedInt32Array) if announce >= 0 and after.has("items") else PackedInt32Array()
+		var announced_formed := announce >= 0 and announce < after_have.size() and announce < before_have.size() \
+			and after_have[announce] > before_have[announce]
+		var announced_waiting := announce >= 0 and int(after.get("quick_waiting", -1)) == announce
 		var names := PackedStringArray()
 		for k in deal["formed"]:
 			names.append(String(shop_items[k][0]))
-		if announce >= 0:
+		if announced_formed or announced_waiting:
 			names = PackedStringArray([String(shop_items[announce][0])])
 		elif names.is_empty():
 			names.append(String(shop_items[slot][0]))
 		var what := ", ".join(names)
-		if bool(deal["pending"]):
+		if announced_waiting or bool(deal["pending"]):
 			hud.toast("%s    •    Parts and recipe paid; C combines them on delivery" % what)
+		elif announced_formed:
+			var in_bag := announce < after_bag.size() and announce < before_bag.size() and after_bag[announce] > before_bag[announce]
+			hud.toast("%s    •    %s" % [what, "In your bag" if in_bag else "In the stash: C sends the courier"])
 		elif String(deal["destination"]) == "stash":
 			hud.toast("%s    •    In the stash: C sends the courier" % what)
 		elif String(deal["destination"]) == "mixed":

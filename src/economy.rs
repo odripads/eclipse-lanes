@@ -893,12 +893,20 @@ impl Game {
             let Some(k) = self.quick_buy_next(0) else {
                 break;
             };
-            let completed = self.quick_buy_completion(0).and_then(|_| self.inner.purse[0].goal);
+            let goal_before = self.inner.purse[0].goal;
+            let had_goal = goal_before.map_or(0, |g| self.owned(0, g));
             if !self.buy_by(0, k) {
                 break;
             }
-            let event = completed.unwrap_or(k);
-            if let Some(old) = self.inner.auto_purchases.iter().rposition(|&bought| bought == event) {
+            let event = goal_before
+                .filter(|&g| self.owned(0, g) > had_goal)
+                .unwrap_or(k);
+            if let Some(old) = self
+                .inner
+                .auto_purchases
+                .iter()
+                .rposition(|&bought| bought == event)
+            {
                 self.inner.auto_purchases.remove(old);
             }
             if self.inner.auto_purchases.len() == 32 {
