@@ -272,7 +272,18 @@ func minimap_under_mouse() -> Vector2:
 	return Vector2.INF
 
 func blocks_edge_pan() -> bool:
-	return mouse_over_ui()
+	if root == null:
+		return modal()
+	return blocks_edge_pan_at(root.get_local_mouse_position())
+
+## Reserve the topmost strip (CameraRig.TOP_EDGE_OVERRIDE) for north edge-pan outside
+## modal screens and active drags so the top bar never creates a wide dead zone.
+func blocks_edge_pan_at(m: Vector2) -> bool:
+	if modal() or _drag_map:
+		return true
+	if m.y >= 0.0 and m.y < CameraRig.TOP_EDGE_OVERRIDE and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		return false
+	return mouse_over_ui_at(m)
 
 # ------------------------------------------------------------------ input
 

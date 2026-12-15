@@ -15,12 +15,16 @@ const FOV := 50.0
 const DIST := 33.0
 const ZMIN := 0.8
 const ZMAX := 1.25
-## The follow focus sits this far south of the hero (sim units at zoom 1).
+## The follow focus sits this far south of the hero (sim units at zoom 1), and further
+## south at minimum zoom so a target 650 south still clears the bottom console.
 const FOLLOW_OFFSET := 200.0
+const FOLLOW_OFFSET_CLOSE := 270.0
 ## Scenic ground the viewport may show beyond the playable square, in sim units.
 const CAMERA_MARGIN := 120.0
 const PAN_SPEED := 1350.0        # sim units per second at zoom 1
 const EDGE := 10.0               # px from the window border that pans
+## Topmost strip reserved for north edge-pan over the top bar (outside modals/drags).
+const TOP_EDGE_OVERRIDE := 4.0
 const EDGE_PAN_DEFAULT := true
 
 var cam: Camera3D
@@ -164,7 +168,8 @@ func _follow_point(hero: Vector2) -> Vector2:
 	return follow_point(hero, zoom)
 
 static func follow_point(hero: Vector2, z: float) -> Vector2:
-	return hero + Vector2(0, FOLLOW_OFFSET * z)
+	var off := lerpf(FOLLOW_OFFSET_CLOSE, FOLLOW_OFFSET, clampf(inverse_lerp(ZMIN, 1.0, z), 0.0, 1.0)) if z < 1.0 else FOLLOW_OFFSET * z
+	return hero + Vector2(0, off)
 
 ## Screen-corner rays intersected with the focus plane, as a rectangle relative to the
 ## focus in sim units. Unlike a fixed focus clamp this accounts for zoom and aspect ratio.

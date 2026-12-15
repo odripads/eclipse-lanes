@@ -1238,7 +1238,20 @@ func _camera() -> void:
 		"Brannoc's plate clears Tharvok's name and bar")
 	bars.free()
 	battle.free()
-	for size: Vector2i in [Vector2i(1920, 1080), Vector2i(1920, 1200)]:
+	var edge_hud := Hud.new()
+	edge_hud.rects = {"topbar": Hud.top_rect(Vector2(1920, 1080))}
+	var top_free := not edge_hud.blocks_edge_pan_at(Vector2(960, 2.0))
+	var top_body := edge_hud.blocks_edge_pan_at(Vector2(960, 24.0))
+	edge_hud._pause = true
+	var top_modal := edge_hud.blocks_edge_pan_at(Vector2(960, 2.0))
+	edge_hud._pause = false
+	edge_hud._drag_map = true
+	var top_drag := edge_hud.blocks_edge_pan_at(Vector2(960, 2.0))
+	edge_hud.free()
+	_check("camera", top_free and top_body and top_modal and top_drag,
+		"topmost 4 px strip over clock bar allows north edge-pan %s (body blocks %s, modal blocks %s, active drag blocks %s)" % [
+			top_free, top_body, top_modal, top_drag])
+	for size: Vector2i in [Vector2i(1920, 1080), Vector2i(1920, 1200), Vector2i(1920, 1248)]:
 		var view := SubViewport.new()
 		view.size = size
 		root.add_child(view)
@@ -1274,10 +1287,7 @@ func _camera() -> void:
 			var south := cam.unproject_position(Defs.w(hero.x, hero.y + 650))
 			var line := "%dx%d zoom %.2f: hero y %.0f, 650 north y %.0f, 650 south y %.0f (console top %.0f); tightest of 32 directions %s, %.0f px clear" % [
 				size.x, size.y, z, hs.y, north.y, south.y, Hud.console_rect(vp).position.y, worst_dir, worst]
-			if z < 1.0:
-				print("PROBE camera info  " + line)
-			else:
-				_check("camera", worst > 0.0, line)
+			_check("camera", worst > 0.0, line)
 		var rig := CameraRig.new()
 		view.add_child(rig)
 		rig.cam = cam
