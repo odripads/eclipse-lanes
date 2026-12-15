@@ -29,6 +29,13 @@ var _pings: Array = []        # [sim pos, age, colour]
 var _alert := ""
 var _alert_t := 0.0
 var _alert_c: Color = Defs.TEAM[1]
+## Allied bot response pill shown above ping/chat alerts (never overwrites `_alert`).
+var _rally_ack := ""
+var _rally_ack_t := 0.0
+var _rally_ack_n := 0
+var _rally_retreat := false
+## Team-only radial chat-wheel log: [sim_time, text, call_idx].
+var _chat_feed: Array = []
 var _flash := [0.0, 0.0, 0.0, 0.0]
 var _shop := false
 var _pause := false
@@ -184,13 +191,13 @@ func alert(s: String, at: Vector2) -> void:
 	if battle and battle.audio:
 		battle.audio.ping()
 
-## A ping by the player's team at sim point `at` (Alt + click, or a bot telling what it
+## A ping by the player's team at sim point `at` (Alt/Meta + click, or a bot telling what it
 ## goes to do): rings on the minimap read from battle.pings (sim age/lifetime), the ping
 ## chime plays, bots name who calls for what, and the player gets a brief confirmation of
 ## the resolved intent and target.
-func team_ping(at: Vector2, kind: int, src: int, who: String, target := PackedInt32Array()) -> void:
+func team_ping(at: Vector2, kind: int, src: int, who: String, target := PackedInt32Array(), silent_sound := false) -> void:
 	var k := clampi(kind, 0, 3)
-	if battle and battle.audio:
+	if not silent_sound and battle and battle.audio:
 		battle.audio.ping()
 	if src != 0:
 		_alert = "%s %s" % [who, Defs.PING_SAY[k]]
@@ -200,6 +207,31 @@ func team_ping(at: Vector2, kind: int, src: int, who: String, target := PackedIn
 		_alert = _ping_call_text(at, k, target)
 		_alert_t = 2.0
 		_alert_c = Defs.PING_C[k]
+
+## Show clear allied bot acknowledgment feedback after a player ping or chat-wheel directive.
+func rally_ack(count: int, names: PackedStringArray, retreating := false) -> void:
+	_rally_ack_n = count
+	_rally_retreat = retreating
+	_rally_ack_t = 2.8
+	if count <= 0:
+		_rally_ack = "No allies free to respond"
+	elif retreating:
+		_rally_ack = "%s falling back" % names[0] if count == 1 else "%d allies falling back  ·  %s" % [count, ", ".join(names)]
+	else:
+		_rally_ack = "%s responding" % names[0] if count == 1 else "%d allies responding  ·  %s" % [count, ", ".join(names)]
+
+## Append a team-only `[Allies] <Hero>: <Call>` chat-wheel callout to the HUD chat log.
+func team_chat(call: int, src: int, who: String) -> void:
+	var k := clampi(call, 0, Defs.CHAT_LABEL.size() - 1)
+	var t := battle.bridge.time() if (battle != null and battle.bridge != null and battle.bridge.has_match()) else 0.0
+	var line := "[Allies] %s: %s" % [who, Defs.CHAT_LABEL[k]]
+	_chat_feed.append([t, line, k])
+	while _chat_feed.size() > 5:
+		_chat_feed.pop_front()
+	if src != 0:
+		_alert = line
+		_alert_t = 3.0
+		_alert_c = Defs.CHAT_C[k]
 
 ## Concise confirmation of a player ping's resolved call and visible target (zero fog leak).
 func _ping_call_text(at: Vector2, k: int, target := PackedInt32Array()) -> String:
@@ -348,7 +380,7 @@ func mouse_over_ui() -> bool:
 	return mouse_over_ui_at(root.get_local_mouse_position())
 
 func mouse_over_ui_at(m: Vector2) -> bool:
-	if modal():
+	if modal() or (battle != null and battle.chat_wheel_open):
 		return true
 	for k in rects:
 		if (rects[k] as Rect2).has_point(m):
@@ -371,7 +403,7 @@ func blocks_edge_pan() -> bool:
 ## Reserve the topmost strip (CameraRig.TOP_EDGE_OVERRIDE) for north edge-pan outside
 ## modal screens and active drags so the top bar never creates a wide dead zone.
 func blocks_edge_pan_at(m: Vector2) -> bool:
-	if modal() or _drag_map:
+	if modal() or _drag_map or (battle != null and battle.chat_wheel_open):
 		return true
 	if m.y >= 0.0 and m.y < CameraRig.TOP_EDGE_OVERRIDE and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		return false
@@ -382,6 +414,25 @@ func blocks_edge_pan_at(m: Vector2) -> bool:
 func _input(e: InputEvent) -> void:
 	if battle == null or not battle.input_enabled or battle.loading:
 		return
+	if battle.chat_wheel_open:
+		if e is InputEventMouseMotion:
+			var mm := e as InputEventMouseMotion
+			var lm := (root.make_input_local(mm) as InputEventMouseMotion).position if root != null else mm.position
+			battle.update_chat_wheel_mouse(lm)
+			get_viewport().set_input_as_handled()
+			return
+		if e is InputEventMouseButton:
+			var wmb := e as InputEventMouseButton
+			get_viewport().set_input_as_handled()
+			if not wmb.pressed:
+				return
+			if wmb.button_index == MOUSE_BUTTON_LEFT:
+				var lm := (root.make_input_local(wmb) as InputEventMouseButton).position if root != null else wmb.position
+				battle.update_chat_wheel_mouse(lm)
+				battle.confirm_chat_wheel()
+			elif wmb.button_index == MOUSE_BUTTON_RIGHT:
+				battle.close_chat_wheel()
+			return
 	if e is InputEventMouseMotion and _drag_map:
 		if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 			var p := _map_point(root.get_local_mouse_position())
@@ -481,8 +532,8 @@ func _input(e: InputEvent) -> void:
 		return
 	if hit == "minimap":
 		var p := _map_point(m)
-		if left and mb.alt_pressed and not (battle.aim_tp or battle.aim_ward or battle.aim_slot >= 0):
-			# Idle Alt + left-click pings; armed clicks follow the same route as unmodified ones.
+		if left and (mb.alt_pressed or mb.meta_pressed) and not (battle.aim_tp or battle.aim_ward or battle.aim_slot >= 0):
+			# Idle Alt/Meta + left-click pings; armed clicks follow the same route as unmodified ones.
 			battle.ping(p)
 			return
 		if right:
@@ -1094,6 +1145,7 @@ func _process(dt: float) -> void:
 	_t += dt
 	_toast_t -= dt
 	_alert_t -= dt
+	_rally_ack_t -= dt
 	if _end:
 		_end_t += dt
 	for k in 4:
@@ -1242,6 +1294,7 @@ func _draw_hud() -> void:
 	t = Perf.start()
 	_status_row(st)
 	_messages(st)
+	_chat_log()
 	Perf.add_since("hud/messages", t)
 	if _shop:
 		_shop_panel(st)
@@ -1255,6 +1308,8 @@ func _draw_hud() -> void:
 	_banner()
 	if battle.scoreboard and not modal():
 		_scoreboard()
+	if battle.chat_wheel_open and not modal():
+		_chat_wheel()
 	if modal():
 		_modal()
 	if _warm:
@@ -1352,6 +1407,10 @@ func _top_heroes() -> void:
 		elif i == battle.selected:
 			edge = Color.WHITE
 		root.draw_rect(r, edge, false, 2.0)
+		if i > 0 and i < 5 and cur[b + Defs.U_HP] > 0.0 and battle.ping_responders.has(i):
+			var pip := Vector2(r.position.x + 8, r.position.y + 8)
+			root.draw_circle(pip, 6.0, Color(0.02, 0.05, 0.07, 0.9))
+			root.draw_circle(pip, 4.2, Defs.GOLD)
 		if holds_ember(i):
 			ember_mark(Vector2(r.end.x - 7, r.position.y + 7), 7.0)
 
@@ -2815,6 +2874,14 @@ func _favor_chip(st: Dictionary, r: Rect2) -> bool:
 
 func _messages(st: Dictionary) -> void:
 	var cx := _vp.x * 0.5
+	if _rally_ack_t > 0.0 and _rally_ack != "":
+		var ra := clampf(_rally_ack_t * 2.5, 0.0, 1.0)
+		var rw := maxf(Ui.width_of(_rally_ack, 15, Ui.bold()) + 44.0, 220.0)
+		var base := message_rect(_vp, rw, 42.0)
+		var rr := Rect2(cx - rw * 0.5, base.position.y - 36.0, rw, 28.0)
+		var border := Defs.CHAT_C[3] if _rally_retreat else (Defs.TEAM[0] if _rally_ack_n > 0 else Defs.SOFT)
+		Ui.panel(root, rr, Color(Defs.INK, 0.92 * ra), Color(border, 0.85 * ra), 5, 1, false)
+		Ui.mid(root, _rally_ack, cx, rr.end.y - 8, 15, Color(border.lightened(0.28), ra), Ui.bold())
 	var w := _warning(st)
 	if w != "":
 		var r := message_rect(_vp, 520, 46)
@@ -2877,6 +2944,161 @@ func _banner() -> void:
 	Ui.mid(root, String(b[0]).to_upper(), 0.0, 0.0, 56, Color(Defs.GOLD, a), Ui.display(), 6)
 	root.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	Ui.mid(root, String(b[1]), cx, y + 28, 20, Color(team_col.lightened(0.3), a), Ui.bold(), 3)
+
+# ------------------------------------------------------------------ radial chat wheel & team chat
+
+const WHEEL_OUTER := 162.0
+const WHEEL_INNER := 48.0
+const WHEEL_DEADZONE := 26.0
+const WHEEL_GAP := 0.032
+
+## Clamp the radial wheel centre so all 6 wedges and labels remain fully on screen.
+static func clamp_wheel_center(p: Vector2, vp: Vector2) -> Vector2:
+	var pad := WHEEL_OUTER + 42.0
+	return Vector2(clampf(p.x, pad, maxf(pad, vp.x - pad)), clampf(p.y, pad, maxf(pad, vp.y - pad)))
+
+## Which of the 6 sectors (0..5, clockwise from top) canvas point `m` aims at, or -1 in centre.
+static func wheel_sector_at(center: Vector2, m: Vector2) -> int:
+	var d := m - center
+	if d.length() < WHEEL_DEADZONE:
+		return -1
+	var step := TAU / 6.0
+	var a := fposmod(atan2(d.y, d.x) + PI * 0.5 + step * 0.5, TAU)
+	return clampi(int(floor(a / step)), 0, 5)
+
+## Canvas point inside sector `sector` (0..5) at distance `radius` from `center`.
+static func wheel_sector_center(center: Vector2, sector: int, radius := 108.0) -> Vector2:
+	var a := -PI * 0.5 + float(clampi(sector, 0, 5)) * (TAU / 6.0)
+	return center + Vector2(cos(a), sin(a)) * radius
+
+## Team-only `[Allies] <Hero>: <Call>` chat lines above the minimap / inspect panel.
+func _chat_log() -> void:
+	if _chat_feed.is_empty():
+		return
+	var now := battle.bridge.time() if (battle != null and battle.bridge != null and battle.bridge.has_match()) else 0.0
+	var base_y := inspect_rect(_vp).position.y - 12.0 if battle.selected >= 0 else map_rect(_vp).position.y - 16.0
+	var x := 14.0
+	var y := base_y
+	var shown := 0
+	for idx in range(_chat_feed.size() - 1, -1, -1):
+		var row: Array = _chat_feed[idx]
+		var age := now - float(row[0])
+		if age > 8.0 or shown >= 4:
+			continue
+		var a := 1.0 - smoothstep(6.8, 8.0, age)
+		var text := String(row[1])
+		var col: Color = Defs.CHAT_C[clampi(int(row[2]), 0, Defs.CHAT_C.size() - 1)]
+		var w := clampf(Ui.width_of(text, 15, Ui.bold()) + 28.0, 210.0, 390.0)
+		var r := Rect2(x, y - 30.0, w, 28.0)
+		Ui.panel(root, r, Color(Defs.INK, 0.90 * a), Color(col, 0.72 * a), 4, 1, false)
+		root.draw_rect(Rect2(r.position.x + 1.0, r.position.y + 1.0, 4.0, r.size.y - 2.0), Color(col, a))
+		Ui.text(root, text, Vector2(r.position.x + 12.0, r.end.y - 8.0), 15, Color(Defs.LIGHT, a), Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
+		y -= 33.0
+		shown += 1
+
+## Painted 6-option radial chat wheel (`Y` hotkey).
+func _chat_wheel() -> void:
+	var c := battle.chat_wheel_center
+	var hot := battle.chat_wheel_sector
+	rects["chat_wheel"] = Rect2(c - Vector2.ONE * (WHEEL_OUTER + 18.0), Vector2.ONE * (WHEEL_OUTER + 18.0) * 2.0)
+	# soft dark halo so the wheel reads clearly over bright terrain or spell VFX
+	root.draw_circle(c, WHEEL_OUTER + 18.0, Color(0.02, 0.04, 0.06, 0.58))
+	root.draw_arc(c, WHEEL_OUTER + 14.0, 0.0, TAU, 64, Color(Defs.GOLD, 0.25), 1.5, true)
+	var step := TAU / 6.0
+	for k in 6:
+		var mid := -PI * 0.5 + float(k) * step
+		var a0 := mid - step * 0.5 + WHEEL_GAP
+		var a1 := mid + step * 0.5 - WHEEL_GAP
+		var is_hot := k == hot
+		var col: Color = Defs.CHAT_C[k]
+		var r_in := WHEEL_INNER + (2.0 if is_hot else 0.0)
+		var r_out := WHEEL_OUTER + (10.0 if is_hot else 0.0)
+		var fill := Color(col.darkened(0.42), 0.94) if is_hot else Color(Defs.INK, 0.90)
+		var border := col.lightened(0.22) if is_hot else Color(Defs.GOLD, 0.45)
+		_draw_wheel_wedge(c, r_in, r_out, a0, a1, fill, border, 2.8 if is_hot else 1.4)
+		var mid_r := (r_in + r_out) * 0.5
+		var pos := c + Vector2(cos(mid), sin(mid)) * mid_r
+		_draw_wheel_icon(pos + Vector2(0, -11), k, Color.WHITE if is_hot else col, 1.15 if is_hot else 0.95)
+		Ui.mid(root, Defs.CHAT_SHORT[k], pos.x, pos.y + 20.0, 15 if is_hot else 14,
+			Color.WHITE if is_hot else Defs.LIGHT, Ui.bold(), 3)
+	# centre medallion & directional pointer
+	var hub_col: Color = Defs.CHAT_C[hot] if hot >= 0 else Defs.GOLD
+	root.draw_circle(c, WHEEL_INNER - 3.0, Color(Defs.INK, 0.97))
+	root.draw_arc(c, WHEEL_INNER - 3.0, 0.0, TAU, 40, hub_col, 2.2, true)
+	if hot >= 0:
+		var aim_a := -PI * 0.5 + float(hot) * step
+		var dir := Vector2(cos(aim_a), sin(aim_a))
+		var perp := Vector2(-dir.y, dir.x)
+		var tip := c + dir * (WHEEL_INNER + 6.0)
+		var base_l := c + dir * (WHEEL_INNER - 7.0) + perp * 7.0
+		var base_r := c + dir * (WHEEL_INNER - 7.0) - perp * 7.0
+		root.draw_colored_polygon(PackedVector2Array([tip, base_l, base_r]), hub_col.lightened(0.15))
+		Ui.mid(root, Defs.CHAT_SHORT[hot], c.x, c.y + 5.0, 13, Color.WHITE, Ui.bold(), 2)
+	else:
+		Ui.mid(root, "CANCEL", c.x, c.y + 5.0, 12, Defs.SOFT, Ui.bold())
+
+func _draw_wheel_wedge(c: Vector2, r_in: float, r_out: float, a0: float, a1: float, fill: Color, border: Color, bw: float) -> void:
+	const SEGS := 14
+	var pts := PackedVector2Array()
+	for i in SEGS + 1:
+		var a := lerpf(a0, a1, float(i) / float(SEGS))
+		pts.append(c + Vector2(cos(a), sin(a)) * r_out)
+	for i in range(SEGS, -1, -1):
+		var a := lerpf(a0, a1, float(i) / float(SEGS))
+		pts.append(c + Vector2(cos(a), sin(a)) * r_in)
+	root.draw_colored_polygon(pts, fill)
+	root.draw_arc(c, r_out, a0, a1, SEGS, border, bw, true)
+	root.draw_arc(c, r_in, a0, a1, SEGS, Color(border, 0.7), 1.4, true)
+	root.draw_line(c + Vector2(cos(a0), sin(a0)) * r_in, c + Vector2(cos(a0), sin(a0)) * r_out, Color(border, 0.75), 1.4, true)
+	root.draw_line(c + Vector2(cos(a1), sin(a1)) * r_in, c + Vector2(cos(a1), sin(a1)) * r_out, Color(border, 0.75), 1.4, true)
+
+func _draw_wheel_icon(at: Vector2, sector: int, col: Color, s := 1.0) -> void:
+	var w := 2.4 * s
+	match sector:
+		0: # Push!: double forward chevrons + tower base
+			for dy: float in [-6.0, 1.0]:
+				var y := at.y + dy * s
+				root.draw_polyline(PackedVector2Array([
+					Vector2(at.x - 9.0 * s, y + 5.0 * s),
+					Vector2(at.x, y - 4.0 * s),
+					Vector2(at.x + 9.0 * s, y + 5.0 * s),
+				]), col, w, true)
+			root.draw_line(Vector2(at.x - 8.0 * s, at.y + 10.0 * s), Vector2(at.x + 8.0 * s, at.y + 10.0 * s), col, w, true)
+		1: # Attack!: crossed blades
+			root.draw_line(at + Vector2(-9, -9) * s, at + Vector2(9, 9) * s, col, w, true)
+			root.draw_line(at + Vector2(9, -9) * s, at + Vector2(-9, 9) * s, col, w, true)
+			root.draw_line(at + Vector2(-9, 3) * s, at + Vector2(-3, 9) * s, col, w, true)
+			root.draw_line(at + Vector2(9, 3) * s, at + Vector2(3, 9) * s, col, w, true)
+		2: # Take Tharvok!: horned river crest + eye diamond
+			root.draw_polyline(PackedVector2Array([
+				at + Vector2(-11, -8) * s, at + Vector2(-6, 1) * s, at + Vector2(0, -3) * s,
+				at + Vector2(6, 1) * s, at + Vector2(11, -8) * s,
+			]), col, w, true)
+			root.draw_colored_polygon(PackedVector2Array([
+				at + Vector2(0, 1) * s, at + Vector2(5, 6) * s, at + Vector2(0, 11) * s, at + Vector2(-5, 6) * s,
+			]), col)
+		3: # Get Back!: double retreat chevrons + stop bar
+			for dy: float in [-5.0, 2.0]:
+				var y := at.y + dy * s
+				root.draw_polyline(PackedVector2Array([
+					Vector2(at.x - 9.0 * s, y - 4.0 * s),
+					Vector2(at.x, y + 5.0 * s),
+					Vector2(at.x + 9.0 * s, y - 4.0 * s),
+				]), col, w, true)
+			root.draw_line(Vector2(at.x - 8.0 * s, at.y - 10.0 * s), Vector2(at.x + 8.0 * s, at.y - 10.0 * s), col, w, true)
+		4: # Defend!: heraldic shield
+			var sh := PackedVector2Array([
+				at + Vector2(0, -10) * s, at + Vector2(9, -6) * s, at + Vector2(7, 4) * s,
+				at + Vector2(0, 11) * s, at + Vector2(-7, 4) * s, at + Vector2(-9, -6) * s,
+				at + Vector2(0, -10) * s,
+			])
+			root.draw_polyline(sh, col, w, true)
+			root.draw_line(at + Vector2(0, -6) * s, at + Vector2(0, 7) * s, col, w * 0.8, true)
+		5: # Group Up!: rally ring + 3 converging allies
+			root.draw_arc(at, 4.5 * s, 0.0, TAU, 16, col, w, true)
+			for a: float in [-PI * 0.5, PI / 6.0, 5.0 * PI / 6.0]:
+				var p := at + Vector2(cos(a), sin(a)) * 11.0 * s
+				root.draw_circle(p, 2.8 * s, col)
 
 ## Copies of each item the player owns: bag, stash and courier cargo, totalled by the sim.
 static func _have(st: Dictionary) -> PackedInt32Array:
@@ -3719,11 +3941,11 @@ func _modal() -> void:
 		["1 – 6  (Inventory)", "Use item in slot   •   Watchlight: click   •   Scroll: like T"],
 		["Sell (Inv / Stash slot)", "Right-click inventory/stash slot at shop   •   Twice confirms"],
 		["C  /  Shift + C", "Courier: deliver stash   /   Send home"],
-		["H  /  Y  /  T  /  L", "Walk home  /  Buy back  /  Teleport (Scroll)  /  Taunt"],
+		["H  /  Y  /  T  /  L", "Walk home  /  Chat wheel  /  Teleport (Scroll)  /  Taunt"],
 		["Tab  /  Alt", "Scoreboard / Range    •    Attacks uphill from below: 25% miss"],
 		["Arrows, screen edge", "Pan camera   •   Middle-drag or Shift + left-drag"],
 		["F1  /  Wheel", "Centre on hero (hold to follow)   /   Zoom"],
-		["Minimap  /  Alt + click", "Left: look, Right: move   /   Ping (field or minimap)"],
+		["Minimap  /  Alt+click", "Left: look, Right: move   /   Ping (Alt or Cmd + click)"],
 		["M  /  F  /  Esc", "Audio   /   Fullscreen   /   Close or resume"],
 	]
 	# 24 px rows (baselines): 15 rows fit cleanly above the Resume button
@@ -3769,7 +3991,7 @@ func _economy(st: Dictionary) -> void:
 		var cd := float(st["buyback_cd"])
 		var cost := int(st["buyback_cost"])
 		var ok := bool(st["can_buyback"])
-		var msg := "Buy back now    •    Click or Y    •    %d gold" % cost
+		var msg := "Buy back now    •    Click    •    %d gold" % cost
 		if cd > 0.0:
 			msg = "Buyback ready in %ds" % ceili(cd)
 		elif int(st["gold"]) < cost:

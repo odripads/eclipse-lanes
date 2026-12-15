@@ -86,6 +86,14 @@ var pings := PackedFloat32Array()
 var _ping_marks: Array[Node3D] = []
 var _ping_mats: Array[StandardMaterial3D] = []
 var ping_life := 4.0
+## Allied bot indices currently answering a ping or chat-wheel call.
+var ping_responders := PackedInt32Array()
+## `Y` radial chat wheel state (open while Y is held, or clicked; Esc/right-click cancels).
+var chat_wheel_open := false
+var chat_wheel_center := Vector2.ZERO
+var chat_wheel_mouse := Vector2.ZERO
+var chat_wheel_sector := -1
+var _chat_wheel_sim := Vector2.ZERO
 var _shrine_mark: Node3D
 var _shrine_mat: StandardMaterial3D
 ## SimBridge.jungle() this frame: camps, Tharvok's pit and what Dawn knows of him, the
@@ -426,6 +434,7 @@ func _frame(dt: float) -> void:
 		counter = bridge.counterplay()
 		proj = bridge.projectiles()
 		pings = bridge.pings()
+		ping_responders = bridge.ping_answering()
 		# (in the ending no cast is under way: the sim stopped mid wind-up)
 		units.cast_phases = bridge.cast_phases() if finale_t < 0.0 else PackedFloat32Array()
 	jungle_marks.update(dt if animating else 0.0, jungle["drops"])
@@ -464,7 +473,7 @@ func _frame(dt: float) -> void:
 	if lock >= 0 and last_lock < 0 and audio:
 		audio.ui("alarm")
 	last_lock = lock
-	var show_range := Input.is_key_pressed(KEY_ALT) and input_enabled
+	var show_range := (Input.is_key_pressed(KEY_ALT) or Input.is_key_pressed(KEY_META)) and input_enabled
 	var tf := Perf.start()
 	fx.update(udt, proj, alpha, cur, bridge, show_range, counter)
 	Perf.add_since("fx", tf)
@@ -501,6 +510,7 @@ func _begin_finale() -> void:
 	aim_ward = false
 	aim_tp = false
 	attack_armed = false
+	close_chat_wheel()
 	select(-1)
 	if paused:
 		set_paused(false)
@@ -547,8 +557,26 @@ func _hover_index() -> int:
 func _unhandled_input(e: InputEvent) -> void:
 	if not input_enabled or loading:
 		return
+	if e is InputEventMouseMotion:
+		if chat_wheel_open:
+			var mm := e as InputEventMouseMotion
+			var m := (hud.root.make_input_local(mm) as InputEventMouseMotion).position if hud and hud.root else mm.position
+			update_chat_wheel_mouse(m)
+			get_viewport().set_input_as_handled()
+		return
 	if e is InputEventMouseButton:
 		var mb := e as InputEventMouseButton
+		if chat_wheel_open:
+			get_viewport().set_input_as_handled()
+			if not mb.pressed:
+				return
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				var m := (hud.root.make_input_local(mb) as InputEventMouseButton).position if hud and hud.root else mb.position
+				update_chat_wheel_mouse(m)
+				confirm_chat_wheel()
+			elif mb.button_index == MOUSE_BUTTON_RIGHT:
+				close_chat_wheel()
+			return
 		if not mb.pressed:
 			return
 		match mb.button_index:
@@ -563,10 +591,11 @@ func _unhandled_input(e: InputEvent) -> void:
 					command(mb.position, false)
 			MOUSE_BUTTON_LEFT:
 				# left click selects and inspects; with a spell armed it confirms the cast,
-				# after A it attack-moves; with Alt held it pings. Right click gives orders.
+				# after A it attack-moves; with Alt (or Meta on swapped Windows keyboards) held it pings.
+				# Right click gives orders.
 				if mb.shift_pressed:
 					return
-				if mb.alt_pressed and not (aim_tp or aim_ward or aim_slot >= 0):
+				if (mb.alt_pressed or mb.meta_pressed) and not (aim_tp or aim_ward or aim_slot >= 0):
 					ping(rig.sim_at(mb.position))
 					return
 				if aim_tp:
@@ -592,6 +621,12 @@ func _unhandled_input(e: InputEvent) -> void:
 	if not k.pressed and k.physical_keycode == KEY_F1:
 		rig.hero_key(false, _follow_target())
 		return
+	# Y releases the radial chat wheel (confirming hovered slice, or closing if in centre)
+	if not k.pressed and k.physical_keycode == KEY_Y:
+		if chat_wheel_open:
+			confirm_chat_wheel()
+			get_viewport().set_input_as_handled()
+		return
 	if hud.modal():
 		if k.pressed and not k.echo and k.physical_keycode == KEY_ESCAPE and paused and not ended:
 			set_paused(false)
@@ -603,6 +638,10 @@ func _unhandled_input(e: InputEvent) -> void:
 			release_quick_cast(slot, get_viewport().get_mouse_position())
 		return
 	if k.echo:
+		return
+	if k.physical_keycode == KEY_ESCAPE and chat_wheel_open:
+		close_chat_wheel()
+		get_viewport().set_input_as_handled()
 		return
 	var ctrl := k.ctrl_pressed or k.meta_pressed
 	if slot >= 0:
@@ -648,7 +687,8 @@ func _unhandled_input(e: InputEvent) -> void:
 		KEY_C:
 			courier(not k.shift_pressed)
 		KEY_Y:
-			try_buyback()
+			open_chat_wheel()
+			get_viewport().set_input_as_handled()
 		KEY_L:
 			# taunt: the hero laughs or taunts (a short cooldown keeps it from spamming);
 			# T reads a Lodestar Scroll (TP_KEY)
@@ -1000,17 +1040,102 @@ func _tp_refused(info: Dictionary) -> void:
 	else:
 		hud.toast("Can't teleport now    •    Stunned, silenced or in the air")
 
-## Alt + click at sim point `p` (the world or the minimap under the click): ping it for
+## Alt/Meta + click at sim point `p` (the world or the minimap under the click): ping it for
 ## the team. The allied bots answer the call (fight, push, defend or gather there, by
 ## what lies under it); the marker, chime and minimap rings follow from the sim's cue.
 func ping(p: Vector2) -> void:
-	if bridge.ping(p.x, p.y) >= 0:
+	var kind := bridge.ping(p.x, p.y)
+	if kind >= 0:
 		_sim_dirty = true
 		pings = bridge.pings()
+		ping_responders = bridge.ping_answering()
+		var ack_words := ["On my way!", "Pushing!", "Defending!", "On my way!"]
+		_show_rally_ack(bridge.last_call_responders(), ack_words[clampi(kind, 0, 3)], false)
 		return
 	if audio:
 		audio.ui("error")
 	hud.toast("Too many pings    •    Wait a moment")
+
+## Open the `Y` 6-option radial chat wheel centred near the cursor (clamped on screen).
+func open_chat_wheel(at_canvas := Vector2.INF) -> void:
+	if loading or ended or finale_t >= 0.0 or (hud != null and hud.modal()):
+		return
+	disarm()
+	var vp := hud._vp if hud != null else Vector2(1920, 1080)
+	var m := at_canvas
+	if m == Vector2.INF:
+		m = hud.root.get_local_mouse_position() if (hud != null and hud.root != null) else vp * 0.5
+	var mm := hud.minimap_under_mouse() if (hud != null and hud.root != null) else Vector2.INF
+	if mm != Vector2.INF:
+		_chat_wheel_sim = mm
+	elif rig != null and rig.world != null and rig.cam != null and (hud == null or not hud.mouse_over_ui()):
+		_chat_wheel_sim = rig.sim_at(get_viewport().get_mouse_position())
+	else:
+		_chat_wheel_sim = me_pos() if cur.size() > Defs.U_Y else Vector2(2400, 2400)
+	chat_wheel_center = Hud.clamp_wheel_center(m, vp)
+	chat_wheel_mouse = chat_wheel_center
+	chat_wheel_sector = -1
+	chat_wheel_open = true
+	if audio:
+		audio.ui("ui_click")
+
+## Track cursor aim on the radial chat wheel in HUD canvas coordinates.
+func update_chat_wheel_mouse(canvas_pos: Vector2) -> void:
+	chat_wheel_mouse = canvas_pos
+	var next := Hud.wheel_sector_at(chat_wheel_center, canvas_pos)
+	if next != chat_wheel_sector:
+		chat_wheel_sector = next
+		if next >= 0 and audio:
+			audio.ui("ui_hover")
+
+## Close the radial chat wheel without firing a directive.
+func close_chat_wheel() -> void:
+	chat_wheel_open = false
+	chat_wheel_sector = -1
+
+## Confirm the currently hovered slice (on `Y` release or left-click), then close the wheel.
+func confirm_chat_wheel() -> bool:
+	var sector := chat_wheel_sector
+	close_chat_wheel()
+	if sector >= 0:
+		return fire_chat_wheel(sector)
+	return false
+
+## Execute tactical chat-wheel directive `call` (0..5) toward `target` (or the captured spot).
+func fire_chat_wheel(call: int, target := Vector2.INF) -> bool:
+	if call < 0 or call >= Defs.CHAT_LABEL.size():
+		return false
+	var at := target
+	if at == Vector2.INF:
+		if call == 5 and me_alive():
+			at = me_pos()
+		elif _chat_wheel_sim != Vector2.ZERO:
+			at = _chat_wheel_sim
+		else:
+			at = me_pos() if cur.size() > Defs.U_Y else Vector2(2400, 2400)
+	var n := bridge.chat_wheel(call, at.x, at.y)
+	if n >= 0:
+		_sim_dirty = true
+		pings = bridge.pings()
+		ping_responders = bridge.ping_answering()
+		_show_rally_ack(bridge.last_call_responders(), Defs.CHAT_ACK[call], call == 3)
+		return true
+	if audio:
+		audio.ui("error")
+	hud.toast("Too many calls    •    Wait a moment")
+	return false
+
+## Show HUD rally count + hero names and brief world callouts over responding allied bots.
+func _show_rally_ack(responders: PackedInt32Array, world_word: String, retreating: bool) -> void:
+	var names := PackedStringArray()
+	for j in responders:
+		names.append(_hero_name(j))
+		if overlay != null and units != null:
+			var v := units.view(j)
+			if v != null and v.alive:
+				overlay.popup(world_word, v.head() + Vector3(0, 0.45, 0), Defs.TEAM[0].lightened(0.28), 1.05)
+	if hud != null:
+		hud.rally_ack(responders.size(), names, retreating)
 
 ## Read the Lodestar Scroll toward sim point `p` (the world or the minimap under a
 ## click): a 3 s channel, then the hero steps out beside the allied tower nearest `p`,
@@ -1385,6 +1510,11 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 	var n := c.size() / Defs.C_STRIDE
 	var me_team := int(cur[Defs.U_TEAM])
 	var fell: Array = []   # teams that lost a tower this batch
+	var has_chat_wheel := false
+	for k in n:
+		if int(c[k * Defs.C_STRIDE]) == Defs.Cue.CHAT_WHEEL:
+			has_chat_wheel = true
+			break
 	for k in n:
 		var b := k * Defs.C_STRIDE
 		var t := int(c[b])
@@ -1524,7 +1654,11 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 				if a == 0:
 					hud.toast("Teleport broken    •    The scroll is kept")
 			Defs.Cue.PING:
-				hud.team_ping(pos, x, a, _hero_name(a), bridge.ping_target(pos.x, pos.y, x, a))
+				hud.team_ping(pos, x, a, _hero_name(a), bridge.ping_target(pos.x, pos.y, x, a), has_chat_wheel)
+			Defs.Cue.CHAT_WHEEL:
+				hud.team_chat(x, a, _hero_name(a))
+				if audio:
+					audio.chat_wheel(x)
 	if audio:
 		var ta := Perf.start()
 		audio.react(c, cur)

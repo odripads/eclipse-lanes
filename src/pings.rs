@@ -49,6 +49,70 @@ impl PingKind {
     }
 }
 
+/// Tactical 6-option radial chat-wheel directives (`Y` hotkey).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChatCall {
+    /// 0: Rally free/pushing allies toward the lane push objective.
+    Push,
+    /// 1: Commit nearby/responding allies aggressively on enemies/area.
+    Attack,
+    /// 2: Announce & rally healthy/available allies toward Tharvok's pit.
+    Tharvok,
+    /// 3: Signal nearby allies to retreat/disengage safely.
+    GetBack,
+    /// 4: Signal allies to defend base / threatened allied structure.
+    Defend,
+    /// 5: Rally allies to converge on the player / target point.
+    GroupUp,
+}
+
+/// Client labels for the 6 radial chat-wheel options, in `ChatCall` order.
+pub const CHAT_CALLS: [&str; 6] = [
+    "Push!",
+    "Attack!",
+    "Take Tharvok!",
+    "Get Back!",
+    "Defend!",
+    "Group Up!",
+];
+
+/// Seconds a "Get Back!" call holds allied bots in safe disengage.
+pub const CHAT_GET_BACK_TIME: f32 = 5.0;
+/// Distance from the target or caller within which allies heed "Get Back!".
+pub const CHAT_GET_BACK_RANGE: f32 = 2400.;
+
+impl ChatCall {
+    pub fn from_index(idx: usize) -> Option<Self> {
+        match idx {
+            0 => Some(Self::Push),
+            1 => Some(Self::Attack),
+            2 => Some(Self::Tharvok),
+            3 => Some(Self::GetBack),
+            4 => Some(Self::Defend),
+            5 => Some(Self::GroupUp),
+            _ => None,
+        }
+    }
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
+    pub fn label(self) -> &'static str {
+        CHAT_CALLS[self.index()]
+    }
+}
+
+/// A team-only chat callout emitted by the radial chat wheel.
+#[derive(Clone, Debug)]
+pub struct ChatMessage {
+    pub time: f32,
+    pub team: usize,
+    pub src: usize,
+    pub call: ChatCall,
+    pub text: String,
+}
+
 /// A ping on the map, seen only by its own team.
 #[derive(Clone, Copy, Debug)]
 pub struct Ping {
@@ -65,6 +129,8 @@ pub struct Ping {
     /// Allied bots take up its call (a player's ping; a bot's own pings only tell
     /// the player what the bots are doing).
     pub call: bool,
+    /// True when issued by the "Take Tharvok!" directive (assigns `Task::Boss`).
+    pub boss: bool,
 }
 
 impl Game {
@@ -101,6 +167,7 @@ impl Game {
             on: on.map(|j| self.tag(j)),
             time: now,
             call,
+            boss: false,
         };
         self.inner
             .pings
@@ -115,9 +182,417 @@ impl Game {
             },
         );
         if call {
-            self.answer_ping(ping);
+            let took = self.answer_ping(ping);
+            self.inner.last_call_responders[team] = took;
         }
         Some(kind)
+    }
+
+    /// Player radial chat-wheel call (`Y` hotkey) aimed at sim point `target`.
+    /// Returns the number of allied bots that took up the directive, or `None`
+    /// when refused by the rate limit.
+    pub fn chat_wheel(&mut self, call: ChatCall, target: Vec2) -> Option<usize> {
+        self.update_sight();
+        self.chat_wheel_by(0, call, target)
+    }
+
+    /// Hero `i` issues a tactical `ChatCall` toward `target`. Emits a team-only
+    /// `[Allies] <Hero>: <Call>` message + `Cue::ChatWheel` and directs healthy,
+    /// available allied bots accordingly.
+    pub(crate) fn chat_wheel_by(
+        &mut self,
+        i: usize,
+        call: ChatCall,
+        target: Vec2,
+    ) -> Option<usize> {
+        if i >= 10 || i >= self.units.len() {
+            return None;
+        }
+        let now = self.time;
+        let log = &mut self.inner.chat_rate[i];
+        log.retain(|&t| now - t < PING_WINDOW);
+        if log.len() >= PING_BURST {
+            return None;
+        }
+        log.push(now);
+        let team = self.units[i].team;
+        let target = target.clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
+        let who = self
+            .hero_of(i)
+            .and_then(|h| HEROES.get(h).copied())
+            .unwrap_or("Ally");
+        let text = format!("[Allies] {who}: {}", call.label());
+        self.inner.chat_log.push(ChatMessage {
+            time: now,
+            team,
+            src: i,
+            call,
+            text,
+        });
+        if self.inner.chat_log.len() > 24 {
+            self.inner.chat_log.remove(0);
+        }
+
+        let structs = STRUCT0..FIRST_MINION.min(self.units.len());
+        let (ping_pos, responders) = match call {
+            ChatCall::Push => {
+                let goal = self.chat_push_target(team, target);
+                let pos = goal.map_or(target, |s| self.units[s].pos);
+                let ping = self.push_team_ping(
+                    i,
+                    team,
+                    pos,
+                    PingKind::Push,
+                    goal.map(|s| self.tag(s)),
+                    true,
+                    false,
+                );
+                (pos, self.answer_ping(ping))
+            }
+            ChatCall::Attack => {
+                let foe = self.chat_attack_target(team, i, target);
+                let pos = foe.map_or(target, |t| self.units[t].pos);
+                let ping = self.push_team_ping(
+                    i,
+                    team,
+                    pos,
+                    PingKind::Fight,
+                    foe.map(|t| self.tag(t)),
+                    true,
+                    false,
+                );
+                (pos, self.answer_ping(ping))
+            }
+            ChatCall::Tharvok => {
+                let boss = self
+                    .boss_unit()
+                    .filter(|&b| self.alive(b) && !self.hidden(b, team));
+                let pos = BOSS_PIT;
+                let ping = self.push_team_ping(
+                    i,
+                    team,
+                    pos,
+                    PingKind::Fight,
+                    boss.map(|b| self.tag(b)),
+                    true,
+                    true,
+                );
+                (pos, self.answer_ping(ping))
+            }
+            ChatCall::GetBack => {
+                let f = fountain(team);
+                let caller_pos = self.units[i].pos;
+                let mut backed = Vec::new();
+                for j in 0..10 {
+                    if self.units[j].team != team
+                        || j == i
+                        || (j == 0 && !self.inner.autopilot)
+                        || !self.alive(j)
+                    {
+                        continue;
+                    }
+                    let pos = self.units[j].pos;
+                    if pos.distance(f) <= FOUNTAIN_RADIUS + 200. {
+                        continue;
+                    }
+                    let near_call = pos.distance(target) <= CHAT_GET_BACK_RANGE
+                        || pos.distance(caller_pos) <= CHAT_GET_BACK_RANGE;
+                    let committed = matches!(
+                        self.inner.ex[j].task,
+                        Some((
+                            Task::Push(_)
+                                | Task::Rally(..)
+                                | Task::Gank(_)
+                                | Task::Boss
+                                | Task::Shrine,
+                            _
+                        ))
+                    );
+                    let in_danger = self.heroes_near(team, pos, 1200.) > 0
+                        || self.under_enemy_tower(team, pos).is_some();
+                    if !(near_call || committed || in_danger) {
+                        continue;
+                    }
+                    // Preserve active teleport home; otherwise disengage immediately.
+                    if self.inner.ex[j].tp.is_some()
+                        && self.inner.ex[j].channel > 0.
+                        && self
+                            .inner
+                            .ex[j]
+                            .tp
+                            .is_some_and(|tp| tp.to.distance(f) < pos.distance(f))
+                    {
+                        continue;
+                    }
+                    self.inner.ex[j].task = None;
+                    self.inner.ex[j].called = None;
+                    self.inner.ex[j].called_kind = None;
+                    self.inner.ex[j].disengage =
+                        self.inner.ex[j].disengage.max(now + CHAT_GET_BACK_TIME);
+                    if self.units[j].hp < 0.65 * self.units[j].max_hp {
+                        self.inner.ex[j].retreat = true;
+                    }
+                    if self.inner.ex[j].channel <= 0. && self.inner.ex[j].casting.is_none() {
+                        let away = pos + (f - pos).normalize_or_zero() * 500.;
+                        let step = self.route(j, away);
+                        self.inner.ex[j].order = Order::Move(step);
+                    }
+                    backed.push(j);
+                }
+                // Visual-only caution marker (`call: false`) so `answer_pings` never calls
+                // retreating allies back into danger.
+                let _ = self.push_team_ping(i, team, target, PingKind::Defend, None, false, false);
+                (target, backed)
+            }
+            ChatCall::Defend => {
+                let goal = self.chat_defend_target(team, target, structs);
+                let pos = goal.map_or(fountain(team), |s| self.units[s].pos);
+                let ping = self.push_team_ping(
+                    i,
+                    team,
+                    pos,
+                    PingKind::Defend,
+                    goal.map(|s| self.tag(s)),
+                    true,
+                    false,
+                );
+                (pos, self.answer_ping(ping))
+            }
+            ChatCall::GroupUp => {
+                let ping =
+                    self.push_team_ping(i, team, target, PingKind::Gather, None, true, false);
+                (target, self.answer_ping(ping))
+            }
+        };
+
+        self.inner.last_call_responders[team] = responders.clone();
+        self.cue(
+            ping_pos,
+            Cue::ChatWheel {
+                src: i,
+                call: call.index(),
+            },
+        );
+        Some(responders.len())
+    }
+
+    /// Push a ping record and emit `Cue::Ping` for `team` (used by chat-wheel calls).
+    #[allow(clippy::too_many_arguments)]
+    fn push_team_ping(
+        &mut self,
+        src: usize,
+        team: usize,
+        pos: Vec2,
+        kind: PingKind,
+        on: Option<(usize, usize)>,
+        call: bool,
+        boss: bool,
+    ) -> Ping {
+        let now = self.time;
+        let ping = Ping {
+            seq: self.inner.pings_made[team] + 1,
+            src,
+            team,
+            pos,
+            kind,
+            on,
+            time: now,
+            call,
+            boss,
+        };
+        self.inner
+            .pings
+            .retain(|q| now - q.time < PING_CALL.max(PING_LIFE));
+        self.inner.pings.push(ping);
+        self.inner.pings_made[team] += 1;
+        self.cue(
+            pos,
+            Cue::Ping {
+                src,
+                kind: kind.index(),
+            },
+        );
+        ping
+    }
+
+    /// Best targetable enemy structure for "Push!": prefers the targetable enemy
+    /// tower in the lane nearest `target` (when `target` is near a lane), else
+    /// the nearest targetable enemy structure overall.
+    fn chat_push_target(&self, team: usize, target: Vec2) -> Option<usize> {
+        let structs = STRUCT0..FIRST_MINION.min(self.units.len());
+        let targetable: Vec<usize> = structs
+            .filter(|&s| self.units[s].team != team && self.alive(s) && self.targetable(s, team))
+            .collect();
+        if targetable.is_empty() {
+            return None;
+        }
+        // Nearest lane to `target`: if within 1100 units of a lane's waypoint path,
+        // prefer pushing that lane's open enemy tower.
+        let mut best_lane = None;
+        let mut best_ld = 1100.0f32;
+        for lane in 0..3 {
+            let d = Self::lane_dist(lane, target);
+            if d < best_ld {
+                best_ld = d;
+                best_lane = Some(lane);
+            }
+        }
+        if let Some(lane) = best_lane {
+            if let Some(&s) = targetable
+                .iter()
+                .filter(|&&s| {
+                    self.units[s].kind == Kind::Tower && self.inner.ex[s].lane == lane
+                })
+                .min_by(|&&a, &&b| {
+                    self.units[a]
+                        .pos
+                        .distance(target)
+                        .total_cmp(&self.units[b].pos.distance(target))
+                })
+            {
+                return Some(s);
+            }
+        }
+        targetable.into_iter().min_by(|&a, &b| {
+            self.units[a]
+                .pos
+                .distance(target)
+                .total_cmp(&self.units[b].pos.distance(target))
+        })
+    }
+
+    /// Nearest visible alive enemy hero for "Attack!" near `target` or the caller.
+    fn chat_attack_target(&self, team: usize, src: usize, target: Vec2) -> Option<usize> {
+        let seen = |j: usize| {
+            self.units[j].team != team && self.alive(j) && !self.hidden(j, team)
+        };
+        let near_target = (0..10)
+            .filter(|&j| seen(j) && self.units[j].pos.distance(target) < PING_FIGHT)
+            .min_by(|&a, &b| {
+                self.units[a]
+                    .pos
+                    .distance(target)
+                    .total_cmp(&self.units[b].pos.distance(target))
+            });
+        if near_target.is_some() {
+            return near_target;
+        }
+        let caller_pos = self.units[src].pos;
+        let near_caller = (0..10)
+            .filter(|&j| seen(j) && self.units[j].pos.distance(caller_pos) < 1200.)
+            .min_by(|&a, &b| {
+                self.units[a]
+                    .pos
+                    .distance(caller_pos)
+                    .total_cmp(&self.units[b].pos.distance(caller_pos))
+            });
+        if near_caller.is_some() {
+            return near_caller;
+        }
+        (0..10)
+            .filter(|&j| seen(j) && self.units[j].pos.distance(target) < 1600.)
+            .min_by(|&a, &b| {
+                self.units[a]
+                    .pos
+                    .distance(target)
+                    .total_cmp(&self.units[b].pos.distance(target))
+            })
+    }
+
+    /// Allied structure for "Defend!": one right under/near `target`, else the
+    /// most threatened allied structure (enemies in sight near it), else the
+    /// allied structure nearest `target`.
+    fn chat_defend_target(
+        &self,
+        team: usize,
+        target: Vec2,
+        structs: std::ops::Range<usize>,
+    ) -> Option<usize> {
+        let ours: Vec<usize> = structs
+            .filter(|&s| self.units[s].team == team && self.alive(s))
+            .collect();
+        if ours.is_empty() {
+            return None;
+        }
+        let edge = |s: usize| self.units[s].pos.distance(target) - radius(self.units[s].kind);
+        if let Some(&s) = ours
+            .iter()
+            .filter(|&&s| edge(s) < PING_STRUCT)
+            .min_by(|&&a, &&b| edge(a).total_cmp(&edge(b)))
+        {
+            return Some(s);
+        }
+        // Threat score: enemy heroes & creeps visible within range, weighted by proximity
+        // so the tower being directly attacked wins over one further behind it.
+        let threat = |s: usize| -> f32 {
+            let sp = self.units[s].pos;
+            let mut score = 0.0f32;
+            for j in 0..10 {
+                if self.units[j].team != team && self.alive(j) && !self.hidden(j, team) {
+                    let d = self.units[j].pos.distance(sp);
+                    if d < 1300. {
+                        score += 4.0 + (1300. - d) / 1300.;
+                    }
+                }
+            }
+            for j in FIRST_MINION..self.units.len() {
+                if self.units[j].team != team
+                    && is_minion(self.units[j].kind)
+                    && self.alive(j)
+                    && !self.hidden(j, team)
+                {
+                    let d = self.units[j].pos.distance(sp);
+                    if d < 1100. {
+                        score += 1.0 + 0.25 * (1100. - d) / 1100.;
+                    }
+                }
+            }
+            if score > 0. && self.units[s].kind == Kind::Core {
+                score += 2.0;
+            }
+            score
+        };
+        if let Some(&s) = ours
+            .iter()
+            .filter(|&&s| threat(s) > 0.)
+            .max_by(|&&a, &&b| threat(a).total_cmp(&threat(b)))
+        {
+            return Some(s);
+        }
+        ours.into_iter().min_by(|&a, &b| {
+            self.units[a]
+                .pos
+                .distance(target)
+                .total_cmp(&self.units[b].pos.distance(target))
+        })
+    }
+
+    /// Distance from point `p` to lane `lane`'s polyline.
+    fn lane_dist(lane: usize, p: Vec2) -> f32 {
+        let w = LANES[lane.min(2)];
+        let mut best = f32::INFINITY;
+        for seg in w.windows(2) {
+            let a = seg[0];
+            let b = seg[1];
+            let ab = b - a;
+            let len2 = ab.length_squared().max(1.);
+            let t = ((p - a).dot(ab) / len2).clamp(0., 1.);
+            let d = p.distance(a + ab * t);
+            if d < best {
+                best = d;
+            }
+        }
+        best
+    }
+
+    /// Team-only chat-wheel callouts visible to `team`.
+    pub fn chat_log(&self, team: usize) -> impl Iterator<Item = &ChatMessage> {
+        self.inner.chat_log.iter().filter(move |m| m.team == team)
+    }
+
+    /// Allied bot indices that responded to the latest player ping or chat-wheel call.
+    pub fn last_call_responders(&self, team: usize) -> &[usize] {
+        &self.inner.last_call_responders[team.min(1)]
     }
 
     /// What a ping at `p` by `team` calls for, and the unit it calls to: an enemy
@@ -219,6 +694,9 @@ impl Game {
             return false;
         }
         let d = self.units[j].pos.distance(ping.pos);
+        if ping.boss {
+            return true;
+        }
         if e.role == Role::Carry && self.laning_for(j) && d > 3000. {
             match ping.kind {
                 PingKind::Push | PingKind::Defend => {}
@@ -237,20 +715,26 @@ impl Game {
     }
 
     /// Allied bots take up `ping`'s call: converge and fight (a rally on the
-    /// enemy hero or the spot), push or defend the structure, or gather at the
-    /// spot. Easy bots answer only some calls. A bot already on this call keeps
-    /// it; the planner leaves a bot on a call alone until it ends (`answering`).
-    fn answer_ping(&mut self, ping: Ping) {
+    /// enemy hero or the spot), push or defend the structure, take Tharvok, or
+    /// gather at the spot. Easy bots answer only some calls. A bot already on
+    /// this call keeps it; the planner leaves a bot on a call alone until it
+    /// ends (`answering`). Returns the unit indices that took or confirmed the call.
+    fn answer_ping(&mut self, ping: Ping) -> Vec<usize> {
         let now = self.time;
+        let mut took = Vec::new();
         for j in 0..10 {
             if !self.can_answer(j, &ping) {
                 continue;
             }
-            let task = match (ping.kind, ping.on) {
-                (PingKind::Push, Some((s, _))) => Task::Push(s),
-                (PingKind::Defend, Some((s, _))) => Task::Defend(s),
-                (PingKind::Fight, Some((t, _))) => Task::Rally(ping.pos, Some(t)),
-                _ => Task::Rally(ping.pos, None),
+            let task = if ping.boss {
+                Task::Boss
+            } else {
+                match (ping.kind, ping.on) {
+                    (PingKind::Push, Some((s, _))) => Task::Push(s),
+                    (PingKind::Defend, Some((s, _))) => Task::Defend(s),
+                    (PingKind::Fight, Some((t, _))) => Task::Rally(ping.pos, Some(t)),
+                    _ => Task::Rally(ping.pos, None),
+                }
             };
             if self.inner.ex[j].answered.is_some_and(|seq| seq >= ping.seq as f32) {
                 continue;
@@ -258,6 +742,7 @@ impl Game {
             self.inner.ex[j].answered = Some(ping.seq as f32);
             self.inner.ex[j].called_kind = Some(ping.kind);
             if self.answering(j) && self.inner.ex[j].task.map(|t| t.0) == Some(task) {
+                took.push(j);
                 continue;
             }
             if self.difficulty_of(j) == Difficulty::Easy && self.rand() < 0.4 {
@@ -265,12 +750,18 @@ impl Game {
             }
             // long enough to walk there (a little over a hero's pace) and fight
             let d = self.units[j].pos.distance(ping.pos);
-            let until = now + 10. + (d / 300.).min(16.);
+            let until = if ping.boss {
+                now + 18. + (d / 280.).min(20.)
+            } else {
+                now + 10. + (d / 300.).min(16.)
+            };
             self.inner.ex[j].task = Some((task, until));
             self.inner.ex[j].called = Some((task, until));
             self.inner.ex[j].watch = None;
             self.inner.ping_answers[ping.team] += 1;
+            took.push(j);
         }
+        took
     }
 
     /// Team planner: bots freed since a ping (a cast finished, a teleport landed)
@@ -290,7 +781,7 @@ impl Game {
             if ping.on.is_some_and(|t| !self.valid(t)) {
                 continue;
             }
-            self.answer_ping(ping);
+            let _ = self.answer_ping(ping);
         }
     }
 
@@ -724,6 +1215,7 @@ pub(crate) mod ping_tests {
             on: on.map(|j| g.tag(j)),
             time: g.time,
             call: true,
+            boss: false,
         };
         let eligible = (1..5).filter(|&j| g.can_answer(j, &probe)).count();
         g.ping(p)?;
@@ -766,6 +1258,142 @@ pub(crate) mod ping_tests {
             assert!(a.took * 10 >= a.eligible * 9, "case {case}: {a:?}");
             assert!(a.reached * 10 >= a.took * 6, "case {case}: {a:?}");
         }
+    }
+
+    #[test]
+    fn chat_wheel_all_six_directives_command_bots_and_respect_survival() {
+        // 1. Push!: rallies healthy bots toward the aimed lane's targetable enemy tower,
+        //    while leaving hurt / retreating bots safely out of the push.
+        let mut g = lab();
+        for j in 1..5 {
+            g.inner.ex[j].stun = 0.;
+            g.units[j].pos = SPOT + vec2(150. * j as f32, 200.);
+        }
+        g.units[1].hp = 1.0; // 1 HP bot must NOT suicidally push
+        g.inner.ex[2].retreat = true;
+        let top_outer = tower_index(1, 0, 0);
+        let n = g
+            .chat_wheel(ChatCall::Push, tower_pos(1, 0, 0) + vec2(-200., 0.))
+            .expect("Push! accepted");
+        assert_eq!(n, 2, "only the 2 healthy non-retreating bots answer Push!");
+        assert!(!g.answering(1), "1 HP bot must not answer Push!");
+        assert!(!g.answering(2), "retreating bot must not answer Push!");
+        assert_eq!(g.inner.ex[3].task.map(|t| t.0), Some(Task::Push(top_outer)));
+        assert_eq!(g.inner.ex[4].task.map(|t| t.0), Some(Task::Push(top_outer)));
+        assert_eq!(g.last_call_responders(0), &[3, 4]);
+        assert!(g
+            .chat_log(0)
+            .any(|m| m.call == ChatCall::Push && m.text.contains("[Allies]") && m.text.contains("Push!")));
+        assert_eq!(g.chat_log(1).count(), 0, "Dusk must not see Dawn's team chat");
+
+        // 2. Attack!: commits healthy nearby allies aggressively onto visible enemy hero.
+        let mut g = lab();
+        for j in 1..5 {
+            g.inner.ex[j].stun = 0.;
+            g.units[j].pos = SPOT + vec2(120. * j as f32, 0.);
+        }
+        g.units[1].hp = 1.0;
+        g.units[6].pos = SPOT + vec2(320., 80.);
+        g.update_sight();
+        let n = g
+            .chat_wheel(ChatCall::Attack, SPOT + vec2(260., 60.))
+            .expect("Attack! accepted");
+        assert_eq!(n, 3);
+        assert!(!g.answering(1), "1 HP bot must not answer Attack!");
+        for j in 2..5 {
+            assert_eq!(
+                g.inner.ex[j].task.map(|t| t.0),
+                Some(Task::Rally(g.units[6].pos, Some(6)))
+            );
+        }
+
+        // 3. Take Tharvok!: rallies healthy available allies (even far away) to Task::Boss.
+        let mut g = lab();
+        for j in 1..5 {
+            g.inner.ex[j].stun = 0.;
+            g.units[j].pos = SPOT + vec2(100. * j as f32, 0.);
+        }
+        g.units[2].hp = 0.2 * g.units[2].max_hp;
+        let n = g
+            .chat_wheel(ChatCall::Tharvok, SPOT)
+            .expect("Take Tharvok! accepted");
+        assert_eq!(n, 3);
+        assert!(!g.answering(2), "hurt bot must not walk to Tharvok");
+        for j in [1, 3, 4] {
+            assert_eq!(g.inner.ex[j].task.map(|t| t.0), Some(Task::Boss));
+            assert!(g.answering(j));
+        }
+        assert!(g.cues_since(0).any(|c| {
+            matches!(c.cue, Cue::ChatWheel { src: 0, call: 2 })
+                && c.heard_by(0) == Heard::Seen
+                && c.heard_by(1) == Heard::Hidden
+        }));
+
+        // 4. Get Back!: disengages nearby/committed allies (even Easy bots), cancels offensive tasks,
+        //    sets retreat on hurt bots, and never pushes a call-back ping.
+        let mut g = lab();
+        g.set_difficulty(0, Difficulty::Easy);
+        for j in 1..5 {
+            g.inner.ex[j].stun = 0.;
+            g.units[j].pos = SPOT + vec2(150. * j as f32, 0.);
+            g.inner.ex[j].task = Some((Task::Push(tower_index(1, 0, 0)), g.time + 20.));
+            g.inner.ex[j].called = g.inner.ex[j].task;
+        }
+        g.units[1].hp = 0.5 * g.units[1].max_hp;
+        let n = g
+            .chat_wheel(ChatCall::GetBack, SPOT)
+            .expect("Get Back! accepted");
+        assert_eq!(n, 4);
+        for j in 1..5 {
+            assert_eq!(g.inner.ex[j].task, None, "Get Back! must clear offensive task");
+            assert!(g.inner.ex[j].disengage > g.time + 4.0);
+            assert!(matches!(g.inner.ex[j].order, Order::Move(_)));
+        }
+        assert!(g.inner.ex[1].retreat, "hurt ally retreats to fountain on Get Back!");
+        // Periodic planner pass must NOT re-call retreating allies to the Get Back! ping.
+        g.answer_pings(0);
+        for j in 1..5 {
+            assert_eq!(g.inner.ex[j].task, None);
+            g.ai(j);
+            assert!(matches!(g.inner.ex[j].order, Order::Move(_)));
+        }
+
+        // 5. Defend!: prefers a threatened allied tower and assigns Task::Defend.
+        let mut g = lab();
+        for j in 1..5 {
+            g.inner.ex[j].stun = 0.;
+            g.units[j].pos = vec2(2200., 2400.) + vec2(80. * j as f32, 0.);
+        }
+        let bot_tower = tower_index(0, 2, 0);
+        g.units[6].pos = tower_pos(0, 2, 0) + vec2(250., 0.);
+        g.update_sight();
+        let n = g
+            .chat_wheel(ChatCall::Defend, vec2(2400., 2400.))
+            .expect("Defend! accepted");
+        assert_eq!(n, 4);
+        for j in 1..5 {
+            assert_eq!(g.inner.ex[j].task.map(|t| t.0), Some(Task::Defend(bot_tower)));
+        }
+
+        // 6. Group Up!: rallies allies to converge on the player / target point, and rate-limits spam.
+        let mut g = lab();
+        g.time = LANING_END + 120.;
+        for j in 1..5 {
+            g.inner.ex[j].stun = 0.;
+            g.units[j].pos = SPOT + vec2(200. * j as f32, 400.);
+        }
+        let rally_pt = vec2(2200., 2100.);
+        assert_eq!(g.chat_wheel(ChatCall::GroupUp, rally_pt), Some(4));
+        for j in 1..5 {
+            assert_eq!(
+                g.inner.ex[j].task.map(|t| t.0),
+                Some(Task::Rally(rally_pt, None))
+            );
+        }
+        // Rate limit: 3 in PING_WINDOW succeed, 4th is refused.
+        assert!(g.chat_wheel(ChatCall::GroupUp, rally_pt).is_some());
+        assert!(g.chat_wheel(ChatCall::GroupUp, rally_pt).is_some());
+        assert_eq!(g.chat_wheel(ChatCall::GroupUp, rally_pt), None);
     }
 
     /// How often Dawn's bots answer a ping across many matches: run with

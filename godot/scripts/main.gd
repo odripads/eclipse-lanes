@@ -39,6 +39,7 @@ func _rec_tag() -> void:
 	layer.add_child(_rec_label)
 
 func _process(_dt: float) -> void:
+	Recorder.poll()
 	if _rec_label == null:
 		return
 	_rec_label.visible = Recorder.active()

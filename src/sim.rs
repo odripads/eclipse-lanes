@@ -1667,6 +1667,12 @@ pub enum Cue {
         src: usize,
         kind: usize,
     },
+    /// Hero `src` fired a tactical chat-wheel directive (`call`: `ChatCall` index 0..5).
+    /// Only its own team perceives it.
+    ChatWheel {
+        src: usize,
+        call: usize,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1816,6 +1822,10 @@ pub struct State {
     pub bot_ping_t: [f32; 2],
     pub pings_made: [usize; 2],
     pub ping_answers: [usize; 2],
+    /// Rate limit, recent team chat-wheel callouts, and allied bots that responded to the latest call.
+    pub chat_rate: [Vec<f32>; 10],
+    pub chat_log: Vec<ChatMessage>,
+    pub last_call_responders: [Vec<usize>; 2],
     /// A Twinlight Mirror's rebound is being dealt (it doesn't rebound again).
     pub rebound: bool,
 }
@@ -2185,6 +2195,9 @@ impl Game {
                 bot_ping_t: [0.; 2],
                 pings_made: [0; 2],
                 ping_answers: [0; 2],
+                chat_rate: Default::default(),
+                chat_log: vec![],
+                last_call_responders: [vec![], vec![]],
                 rebound: false,
             },
         };
@@ -2904,7 +2917,9 @@ impl Game {
             }
             // a delivery is the team's own business, and so is a ping
             Cue::Delivered { unit } => own(unit),
-            Cue::TargetLost { src } | Cue::Ping { src, .. } => own(src),
+            Cue::TargetLost { src } | Cue::Ping { src, .. } | Cue::ChatWheel { src, .. } => {
+                own(src)
+            }
             // a teleport's marker shows to whoever sees where it lands
             Cue::TeleportStart { src } | Cue::TeleportCancel { src } => own(src) || sees,
             Cue::Teleport { src } => {
