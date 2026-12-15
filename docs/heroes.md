@@ -28,18 +28,18 @@ release frame marked), `cast` (spell gesture, release frame marked), `death` (fa
 | - | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 0 | Veyra | Marksman | 553 (+87) | 48 (+4.5) | 550 | 330 | 300 (+35) | 0.80 s | 0.30 / 0.40 | 1200 | 100% |
 | 1 | Mordren | Vanguard | 620 (+86) | 49 (+3.3) | 160 | 320 | 260 (+25) | 0.90 s | 0.35 / 0.35 | melee | 103% |
-| 2 | Aethra | Arcanist | 495 (+76) | 40 (+3) | 500 | 325 | 420 (+45) | 0.90 s | 0.45 / 0.35 | 900 | 97% |
+| 2 | Aethra | Arcanist | 495 (+76) | 40 (+3) | 500 | 325 | 420 (+45) | 0.90 s | 0.45 / 0.35 | 900 | 102% |
 | 3 | Grothak | Initiator | 700 (+96) | 58 (+3.8) | 150 | 310 | 280 (+28) | 1.05 s | 0.50 / 0.45 | melee | 97% |
-| 4 | Sable | Assassin | 640 (+100) | 63 (+5.6) | 150 | 350 | 260 (+26) | 0.70 s | 0.25 / 0.30 | melee | 103% |
+| 4 | Sable | Assassin | 640 (+100) | 63 (+5.6) | 150 | 350 | 260 (+26) | 0.70 s | 0.25 / 0.30 | melee | 95% |
 | 5 | Pyra | Nuker | 595 (+96) | 43 (+3.2) | 575 | 320 | 440 (+48) | 0.95 s | 0.40 / 0.45 | 1000 | 94% |
 | 6 | Thorne | Warden | 660 (+98) | 52 (+3.8) | 550 | 320 | 400 (+42) | 0.95 s | 0.40 / 0.40 | 950 | 84% |
 | 7 | Grimjaw | Berserker | 780 (+120) | 70 (+6.6) | 155 | 340 | 230 (+22) | 0.84 s | 0.35 / 0.35 | melee | 100% |
 | 8 | Morwen | Hexer | 580 (+87) | 46 (+3.3) | 550 | 315 | 420 (+45) | 0.95 s | 0.45 / 0.40 | 900 | 85% |
-| 9 | Brannoc | Artillery | 640 (+97) | 52 (+4.2) | 575 | 305 | 330 (+32) | 1.00 s | 0.45 / 0.45 | 850 | 86% |
+| 9 | Brannoc | Artillery | 640 (+97) | 52 (+4.2) | 575 | 305 | 330 (+32) | 1.00 s | 0.45 / 0.45 | 850 | 92% |
 | 10 | Kessa | Hunter | 580 (+90) | 53 (+5) | 150 | 340 | 280 (+28) | 0.72 s | 0.30 / 0.30 | melee | 96% |
-| 11 | Haldor | Duelist | 760 (+115) | 66 (+6.2) | 175 | 330 | 260 (+26) | 0.77 s | 0.35 / 0.35 | melee | 99% |
-| 12 | Yselle | Controller | 600 (+92) | 46 (+3.2) | 525 | 315 | 430 (+46) | 0.95 s | 0.45 / 0.40 | 950 | 88% |
-| 13 | Wenna | Protector | 700 (+100) | 52 (+3.8) | 575 | 320 | 420 (+44) | 0.90 s | 0.40 / 0.45 | 900 | 85% |
+| 11 | Haldor | Duelist | 760 (+115) | 66 (+6.2) | 175 | 330 | 260 (+26) | 0.77 s | 0.35 / 0.35 | melee | 102% |
+| 12 | Yselle | Controller | 600 (+92) | 46 (+3.2) | 525 | 315 | 430 (+46) | 0.95 s | 0.45 / 0.40 | 950 | 86% |
+| 13 | Wenna | Protector | 700 (+100) | 52 (+3.8) | 575 | 320 | 420 (+44) | 0.90 s | 0.40 / 0.45 | 900 | 82% |
 <!-- /base-table -->
 
 "Damage taken" is a hidden sturdiness multiplier for the melee frames. Attack point and backswing
@@ -631,11 +631,10 @@ within its radius plus 150, trying shorter glides before she gives it up (`quiet
 Self-play measurements and the tuning history are in [balance.md](balance.md): a seeded batch
 (`cargo test --release --lib balance_batch -- --ignored --nocapture`, `ECLIPSE_BALANCE_N`
 matches, every lineup played from both sides) reports per-hero win rates, K/D/A, GPM, XPM,
-damage, level timings and per-match pacing. After round p2 (the second playtest: objective
-bots and shorter matches) every hero wins 41.8–55.7% of 1000 matches with every lineup played
-from both sides, the median match lasts 26:03 (p10 19:34, p90 32:04), level 6 comes at 5:25–8:58
-and the first tower falls at 10:40. Dawn wins 48.2%. Towers have 4500 / 7500 health (outer /
-inner) and cores 18000.
+damage, level timings and per-match pacing. Round p3's 1000 mirrored matches run 44.1–57.9%
+by hero, with the median match at 25:07 (p10 18:30, p90 31:37), level 6 at 5:26–8:55 and the
+first tower at 10:08. Dawn wins 50.8%. The four outliers and the deep-deficit comeback target
+are recorded in docs/balance.md. Towers have 4500 / 7500 health (outer / inner) and cores 18000.
 
 `cargo test --release balance_roster` (400 matches of its own; `ECLIPSE_ROSTER=n` for more) is
 the regression guard: it fails if a hero leaves 35–65%, a side leaves 43–57% or the average match

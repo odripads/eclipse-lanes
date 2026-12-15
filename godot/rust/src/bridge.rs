@@ -2215,7 +2215,7 @@ impl SimBridge {
     }
 
     /// Probe set-up (never used in play): set status `what` ("invis", "stun", "root",
-    /// "silence", "shield") of unit `i` to `v` seconds (the shield: hit points).
+    /// "silence", "slow", "shield") of unit `i` to `v` seconds (the shield: hit points).
     #[func]
     fn test_status(&mut self, i: i64, what: GString, v: f32) {
         let g = self.game_mut();
@@ -2226,6 +2226,10 @@ impl SimBridge {
             "stun" => e.stun = v,
             "root" => e.root = v,
             "silence" => e.silence = v,
+            "slow" => {
+                e.slow = v;
+                e.slow_pct = if v > 0. { 0.5 } else { 0. };
+            }
             "shield" => {
                 e.shield = v;
                 e.shield_t = if v > 0. { 30. } else { 0. };
@@ -2248,6 +2252,14 @@ impl SimBridge {
         let g = self.game_mut();
         let i = (i.max(0) as usize).min(g.units.len() - 1);
         g.units[i].hp = hp.max(0.);
+    }
+
+    /// Probe set-up (never used in play): set unit `i`'s mana.
+    #[func]
+    fn test_mana(&mut self, i: i64, mana: f32) {
+        let g = self.game_mut();
+        let i = (i.max(0) as usize).min(g.units.len() - 1);
+        g.units[i].mana = mana.clamp(0., g.units[i].max_mana);
     }
 
     /// Probe set-up (never used in play): no creep waves, and every bot hero stops

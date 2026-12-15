@@ -1833,18 +1833,18 @@ const fn base(
 const HERO_BASE: [Base; 14] = [
     base(553., 87., 48., 4.5, 550., 330., 300., 35., 0.8, 1.),
     base(620., 86., 49., 3.3, 160., 320., 260., 25., 0.9, 1.03),
-    base(495., 76., 40., 3., 500., 325., 420., 45., 0.9, 0.97),
+    base(495., 76., 40., 3., 500., 325., 420., 45., 0.9, 1.02),
     base(700., 96., 58., 3.8, 150., 310., 280., 28., 1.05, 0.97),
-    base(640., 100., 63., 5.6, 150., 350., 260., 26., 0.7, 1.03),
+    base(640., 100., 63., 5.6, 150., 350., 260., 26., 0.7, 0.95),
     base(595., 96., 43., 3.2, 575., 320., 440., 48., 0.95, 0.94),
     base(660., 98., 52., 3.8, 550., 320., 400., 42., 0.95, 0.84),
     base(780., 120., 70., 6.6, 155., 340., 230., 22., 0.84, 1.),
     base(580., 87., 46., 3.3, 550., 315., 420., 45., 0.95, 0.85),
-    base(640., 97., 52., 4.2, 575., 305., 330., 32., 1.0, 0.86),
+    base(640., 97., 52., 4.2, 575., 305., 330., 32., 1.0, 0.92),
     base(580., 90., 53., 5., 150., 340., 280., 28., 0.72, 0.96),
-    base(760., 115., 66., 6.2, 175., 330., 260., 26., 0.77, 0.99),
-    base(600., 92., 46., 3.2, 525., 315., 430., 46., 0.95, 0.88),
-    base(700., 100., 52., 3.8, 575., 320., 420., 44., 0.9, 0.85),
+    base(760., 115., 66., 6.2, 175., 330., 260., 26., 0.77, 1.02),
+    base(600., 92., 46., 3.2, 525., 315., 430., 46., 0.95, 0.86),
+    base(700., 100., 52., 3.8, 575., 320., 420., 44., 0.9, 0.82),
 ];
 
 fn hero_base(h: usize) -> &'static Base {
@@ -5313,6 +5313,13 @@ impl Game {
         }
     }
 
+    fn team_net_worth(&self, team: usize) -> usize {
+        (0..10)
+            .filter(|&i| self.units[i].team == team)
+            .map(|i| self.units[i].gold + self.worth(i))
+            .sum()
+    }
+
     fn hero_death(&mut self, v: usize, credit: Option<usize>) {
         let vp = self.units[v].pos;
         let vt = self.units[v].team;
@@ -5320,6 +5327,20 @@ impl Game {
         let now = self.time;
         let lvl = self.units[v].level;
         let streak = self.inner.ex[v].streak;
+        // A trailing team earns a bounded comeback bounty for killing into a
+        // clear net-worth lead. Read both totals before death costs and grants.
+        let (killer_comeback, assist_comeback) = if credit.is_some() {
+            let victim_nw = self.team_net_worth(vt);
+            let killer_nw = self.team_net_worth(et);
+            if victim_nw > killer_nw + 1000 {
+                let deficit = victim_nw - killer_nw - 1000;
+                ((deficit / 15).min(400), (deficit / 30).min(180))
+            } else {
+                (0, 0)
+            }
+        } else {
+            (0, 0)
+        };
         // Whetted Edge: a death dulls the glaive
         self.inner.ex[v].edge = (self.inner.ex[v].edge * EDGE_KEPT).floor();
         if v < 10 {
@@ -5359,7 +5380,7 @@ impl Game {
             } else {
                 0
             };
-            let gold = 200 + 14 * lvl + shutdown + if first { 150 } else { 0 };
+            let gold = 200 + 14 * lvl + shutdown + if first { 150 } else { 0 } + killer_comeback;
             if first {
                 self.cue(kp, Cue::FirstBlood { killer: k });
             }
@@ -5414,13 +5435,22 @@ impl Game {
                 },
             );
         }
+        let assisters = (0..10)
+            .filter(|&j| {
+                Some(j) != credit
+                    && self.units[j].team == et
+                    && self.inner.ex[v].dmg_by[j] > 0.
+                    && now - self.inner.ex[v].dmg_by[j] < 10.
+            })
+            .count();
+        let assist_share = assist_comeback / assisters.max(1);
         for j in 0..10 {
             if Some(j) != credit
                 && self.units[j].team == et
                 && self.inner.ex[v].dmg_by[j] > 0.
                 && now - self.inner.ex[v].dmg_by[j] < 10.
             {
-                self.bounty(j, 65);
+                self.bounty(j, 65 + assist_share);
             }
         }
         for j in 0..10 {
@@ -9323,6 +9353,51 @@ mod tests {
     }
 
     #[test]
+    fn comeback_bounty_is_zero_on_even_teams() {
+        for lead in [0, 1000] {
+            let mut g = quiet(0);
+            g.inner.first_blood = true;
+            for i in 0..10 {
+                g.units[i].gold = 1000;
+            }
+            g.units[5].gold += lead;
+            let before = g.units[0].gold;
+            g.damage(0, 5, 1e5, true);
+            assert_eq!(
+                g.units[0].gold,
+                before + 200 + 14,
+                "victim team lead {lead}"
+            );
+        }
+    }
+
+    #[test]
+    fn comeback_bounty_rewards_a_trailing_killer_and_assister() {
+        let mut g = quiet(0);
+        g.time = 100.;
+        g.inner.first_blood = true;
+        for i in 0..10 {
+            g.units[i].gold = if i < 5 { 0 } else { 20_000 };
+        }
+        g.damage(1, 5, 1., true);
+        g.damage(0, 5, 1e5, true);
+        assert_eq!(g.units[0].gold, 200 + 14 + 400);
+        assert_eq!(g.units[1].gold, 65 + 180);
+        assert_eq!(g.inner.ex[1].assists, 1);
+    }
+
+    #[test]
+    fn comeback_bounty_is_zero_when_the_victim_team_trails() {
+        let mut g = quiet(0);
+        g.inner.first_blood = true;
+        for i in 0..10 {
+            g.units[i].gold = if i < 5 { 20_000 } else { 0 };
+        }
+        g.damage(0, 5, 1e5, true);
+        assert_eq!(g.units[0].gold, 20_000 + 200 + 14);
+    }
+
+    #[test]
     fn kills_announce_first_blood_multi_kills_and_streaks() {
         let mut g = quiet(0);
         for v in [5, 6, 7] {
@@ -12097,6 +12172,85 @@ mod tests {
         let hp = g.units[0].hp;
         g.damage(5, 0, 50., true);
         assert_eq!(g.units[0].hp, hp, "the shield let a small hit through");
+    }
+
+    #[test]
+    fn mid_tier_boots_quickstep_welltap_and_steadfast() {
+        let (mut g, slot) = using(0, HASTEWEAVE_BOOTS);
+        let p = g.units[0].pos;
+        let speed = g.speed(0);
+        assert!(g.use_item(slot, p));
+        let (t, ms, attack) = QUICKSTEP;
+        assert!((g.inner.ex[0].haste - t).abs() < 0.01);
+        assert!((g.speed(0) - speed * (1. + ms)).abs() < 0.5);
+        assert_eq!(g.inner.ex[0].haste_as, attack);
+        assert_eq!(g.inner.ex[0].item_cd[slot], 24.);
+        assert!(!g.use_item(slot, p), "Quickstep ignored its cooldown");
+        advance(&mut g, t + 0.2);
+        assert!((g.speed(0) - speed).abs() < 0.5);
+
+        let (mut g, slot) = using(0, SUNSTRIDE_SABATONS);
+        let p = g.units[0].pos;
+        let (r, base, per) = WELLTAP;
+        let (near, far, foe) = (1, 2, 5);
+        g.units[near].pos = p + vec2(r - 100., 0.);
+        g.units[far].pos = p + vec2(r + 200., 0.);
+        g.units[foe].pos = p + vec2(0., 200.);
+        for j in [0, near, far, foe] {
+            g.units[j].mana = 0.;
+        }
+        assert!(g.use_item(slot, p));
+        let mana = base + per * g.units[0].level as f32;
+        for (j, filled) in [(0, true), (near, true), (far, false), (foe, false)] {
+            let want = if filled {
+                mana.min(g.units[j].max_mana)
+            } else {
+                0.
+            };
+            assert!((g.units[j].mana - want).abs() < 0.01, "hero {j}");
+        }
+        assert_eq!(g.inner.ex[0].item_cd[slot], 48.);
+
+        let (mut g, slot) = using(0, GALEBORNE_GREAVES);
+        let p = g.units[0].pos;
+        g.inner.ex[0].slow = 3.;
+        g.inner.ex[0].slow_pct = 0.5;
+        assert!(g.use_item(slot, p));
+        let (base, per, t) = STEADFAST;
+        let e = &g.inner.ex[0];
+        assert_eq!((e.slow, e.slow_pct), (0., 0.));
+        assert!((e.shield - (base + per * g.units[0].level as f32)).abs() < 0.01);
+        assert!((e.shield_t - t).abs() < 0.01);
+        assert_eq!(e.item_cd[slot], 34.);
+        let hp = g.units[0].hp;
+        g.damage(5, 0, 50., true);
+        assert_eq!(g.units[0].hp, hp, "Steadfast let a small hit through");
+    }
+
+    #[test]
+    fn bots_use_mid_tier_boot_actives_and_keep_them_as_upgrades() {
+        for boots in [HASTEWEAVE_BOOTS, SUNSTRIDE_SABATONS, GALEBORNE_GREAVES] {
+            let (mut g, slot) = using(0, boots);
+            let p = g.units[0].pos;
+            g.units[0].hp = 0.3 * g.units[0].max_hp;
+            g.units[0].mana = 0.2 * g.units[0].max_mana;
+            g.units[5].pos = p + vec2(200., 0.);
+            g.update_sight();
+            g.ai_final_items(0);
+            assert!(
+                g.inner.ex[0].item_cd[slot] > 0.,
+                "bot did not use {}",
+                ITEMS[boots].name
+            );
+
+            let mut g = holding(0, boots);
+            g.units[0].pos = fountain(0);
+            g.units[0].items[PENUMBRA_SILK] = 5;
+            g.recompute(0);
+            assert!(g.bot_sell_spare(0));
+            assert_eq!(g.units[0].items[boots], 1);
+            assert_eq!(g.units[0].items[PENUMBRA_SILK], 4);
+        }
     }
 
     #[test]

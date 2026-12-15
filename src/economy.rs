@@ -1329,16 +1329,16 @@ impl Game {
                 self.inner.ex[i].tea = TEA.1;
                 self.fx(pos, pos, 40., team, 0.6, 11);
             }
-            // a burst of move and attack speed
-            Use::Sprint => {
-                let (t, ms, attack) = SPRINT;
+            // a burst of move speed, with attack speed on the final boots
+            Use::Quickstep | Use::Sprint => {
+                let (t, ms, attack) = if act == Use::Quickstep { QUICKSTEP } else { SPRINT };
                 self.haste(i, t, ms, attack);
                 let ahead = pos + self.units[i].facing * 160.;
                 self.fx(pos, ahead, 40., team, 0.5, 21);
             }
             // mana for every allied hero near
-            Use::Replenish => {
-                let (r, base, per) = REPLENISH;
+            Use::Welltap | Use::Replenish => {
+                let (r, base, per) = if act == Use::Welltap { WELLTAP } else { REPLENISH };
                 for j in 0..10 {
                     let q = self.units[j].pos;
                     if self.units[j].team == team && self.alive(j) && q.distance(pos) <= r {
@@ -1350,8 +1350,8 @@ impl Game {
                 self.fx(pos, pos, r, team, 0.7, 11);
             }
             // shed slows and take a shield
-            Use::Brace => {
-                let (base, per, t) = BRACE;
+            Use::Steadfast | Use::Brace => {
+                let (base, per, t) = if act == Use::Steadfast { STEADFAST } else { BRACE };
                 let e = &mut self.inner.ex[i];
                 e.slow = 0.;
                 e.slow_pct = 0.;

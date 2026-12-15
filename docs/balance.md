@@ -700,16 +700,14 @@ These need a mechanic or bot-logic change, so they are left for the owners of th
    `laning.rs` (the `kill_margin` threshold, how often idle bots look for a gank, how low a target
    must be before a chase) is the lever. The 2015 bots' laning and teamfight logic since brought
    it to 1.6 a minute (48 a match, 5 by 10:00) in the integration report.
-2. **Bot damage estimates are stale.** `SPELL_HIT` in `laning.rs`, the bots' guess of each
-   spell's damage, still has the old numbers for the spells changed here (Nightbound,
-   Earthsplitter, Red Tempest, Big Bertha, Scatter Shot, Frost Lance, Soul Drain, Grave Chill,
-   Wraith Swarm, Entangle). Bots now overrate Sable's and Mordren's ultimates and underrate
-   Brannoc's and Morwen's. Update it together with the bot work, then rerun the batch: kill
-   decisions move win rates.
-3. **A catch-up bounty for comebacks.** The side behind at 15:00 now wins 30.7% of fresh matches
-   (21.8% originally), but only 12.2% from 5000 or more behind (9.5% originally). A kill bounty
-   that grows with the victim team's net worth lead, as the 2015 games had, is the classic fix;
-   flat numbers can only shrink every bounty for both sides.
+2. **Bot damage estimates read the kit.** `spell_hit()` now reads `kit::ability` directly at
+   the learned rank, with current ability power and attack damage, instead of keeping a second
+   spell-damage table in `laning.rs`. Retunes therefore reach the bots' kill decisions at the
+   same time as the spells themselves; rerun the batch because those decisions move win rates.
+3. **A catch-up bounty for comebacks.** Round p3 adds the classic net-worth rule: once the
+   victim's team leads by more than 1000, the excess pays the killer `excess / 15` (capped at
+   400) and an assist pool of `excess / 30` (capped at 180), split among the qualifying
+   assisters alongside the existing 65. Its measured comeback rates are in the p3 report below.
 4. **The late game has no ceiling to grow into.** Heroes reach the level cap (15) around 25
    minutes and fill six item slots (≈10k net worth for the carries) around 30, so the last 10–15
    minutes of a 30–45 minute match are flat for hero power; the creep siege bonus from 35:00 is
@@ -738,3 +736,73 @@ These need a mechanic or bot-logic change, so they are left for the owners of th
    grow with levels and items get less of it. A per-hero pass for Sable and the catch-up bounty of
    recommendation 3 are the levers; making the bots more willing to defend would buy comebacks
    back only by lengthening matches again.
+
+
+### Round p3: mid-tier boot actives, comeback bounty, and 14-hero retune
+
+Hasteweave Boots gain **Quickstep** (+22% move speed for 2.5 s, 24 s cooldown), Sunstride
+Sabatons gain **Welltap** (90 + 3 per level mana to allied heroes within 600, 48 s cooldown),
+and Galeborne Greaves gain **Steadfast** (shed slows and shield 100 + 8 per level for 3 s,
+34 s cooldown). Bots use all three and retain the upgrade boots. The shop now has 25 actives.
+
+A hero kill now reads both teams' net worth before the death: gold plus inventory, stash,
+courier cargo and paid recipes. When the victim's team leads by more than 1000, the excess
+pays a killer bonus of `excess / 15` capped at 400 and an assist pool of `excess / 30` capped
+at 180, split among qualifying assisters alongside the existing 65. Equal teams and leads of
+exactly 1000 pay no comeback bonus.
+
+The retune changes damage taken as follows: Aethra 97% → 102%, Sable 103% → 95%, Brannoc
+86% → 92%, Haldor 99% → 102%, Yselle 88% → 86% and Wenna 85% → 82%. Grothak's bots build
+Cairnstone Mantle before Wayglass Shard. Veyra stays at 100% damage taken; Mordren and Kessa
+keep their p2 frames.
+
+| Hero | Picks | Win % (±95%) | Mid win % | K / D / A | GPM | XPM | Dmg / min | Hero dmg / min | CS | Lvl 6 | Lvl 11 (reached) | End lvl | End worth |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Veyra | 722 | 45.7 (±3.6) | 46.2 | 4.5 / 2.9 / 8.0 | 480 | 666 | 6901 | 1289 | 188 | 6:52 | 13:39 (99%) | 14.6 | 10418 |
+| Mordren | 682 | 57.9 (±3.7) | 57.8 | 4.3 / 3.7 / 9.4 | 342 | 628 | 2770 | 644 | 63 | 8:55 | 16:09 (96%) | 14.0 | 7908 |
+| Aethra | 740 | 55.5 (±3.6) | 60.1 | 3.3 / 5.0 / 10.0 | 325 | 628 | 4325 | 1259 | 62 | 6:42 | 15:12 (97%) | 14.0 | 6198 |
+| Grothak | 696 | 44.1 (±3.7) | 41.3 | 2.1 / 5.5 / 9.6 | 292 | 605 | 1929 | 542 | 41 | 8:49 | 16:43 (94%) | 13.7 | 6029 |
+| Sable | 696 | 50.3 (±3.7) | 51.3 | 8.3 / 3.4 / 6.9 | 471 | 647 | 3536 | 873 | 128 | 6:29 | 14:08 (99%) | 14.5 | 10019 |
+| Pyra | 714 | 51.8 (±3.7) | 48.8 | 6.1 / 3.2 / 8.6 | 476 | 662 | 7309 | 1894 | 169 | 5:26 | 12:48 (100%) | 14.7 | 10426 |
+| Thorne | 706 | 51.7 (±3.7) | 49.3 | 2.5 / 4.0 / 9.6 | 283 | 630 | 1524 | 489 | 34 | 6:57 | 15:13 (97%) | 14.1 | 5450 |
+| Grimjaw | 664 | 46.5 (±3.8) | 42.1 | 4.0 / 2.8 / 6.2 | 473 | 654 | 5137 | 687 | 181 | 6:29 | 14:07 (99%) | 14.4 | 10347 |
+| Morwen | 728 | 47.0 (±3.6) | 54.5 | 3.2 / 5.1 / 10.1 | 318 | 628 | 3141 | 979 | 55 | 6:36 | 15:09 (97%) | 14.1 | 6442 |
+| Brannoc | 694 | 50.9 (±3.7) | 50.8 | 3.3 / 2.3 / 10.2 | 373 | 647 | 4146 | 1085 | 104 | 6:39 | 14:16 (99%) | 14.5 | 8398 |
+| Kessa | 728 | 49.6 (±3.6) | 50.8 | 3.9 / 4.7 / 10.0 | 344 | 612 | 3470 | 893 | 65 | 8:33 | 16:16 (96%) | 13.9 | 7518 |
+| Haldor | 718 | 51.4 (±3.7) | 47.2 | 4.8 / 3.9 / 4.3 | 470 | 641 | 5084 | 541 | 163 | 7:33 | 15:07 (97%) | 14.1 | 9938 |
+| Yselle | 760 | 51.4 (±3.6) | 46.5 | 2.1 / 3.8 / 12.8 | 333 | 642 | 3454 | 904 | 82 | 6:32 | 14:33 (98%) | 14.3 | 7196 |
+| Wenna | 752 | 46.1 (±3.6) | 48.7 | 1.6 / 3.5 / 8.9 | 277 | 630 | 2121 | 514 | 40 | 6:57 | 15:20 (96%) | 14.1 | 5568 |
+
+1000 matches, 1000 decided (0 undecided at the cap); Dawn wins 50.8%.
+
+| Match length | min | p10 | p25 | median | mean | p75 | p90 | max |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| sim time | 13:16 | 18:30 | 21:20 | 25:07 | 25:10 | 28:35 | 31:37 | 39:07 |
+
+| Per match | median | mean | p10 | p90 |
+| --- | --- | --- | --- | --- |
+| Hero kills | 38.0 | 38.3 | 23.0 | 55.0 |
+| Kills per minute | 1.5 | 1.5 | 1.2 | 1.8 |
+| Kills by 10:00 | 5.0 | 5.3 | 3.0 | 8.0 |
+| First blood | 4:17 | 4:37 | 1:32 | 8:15 |
+| First tower | 10:08 | 9:28 | 5:30 | 13:02 |
+| First inner tower (a core opens) | 16:34 | 17:11 | 13:12 | 22:03 |
+| Net worth gap at 15:00 | 3059.0 | 3901.7 | 530.3 | 8708.3 |
+| Structures down by 10:00 | 0.0 | 0.6 | 0.0 | 2.0 |
+| Structures down by 15:00 | 3.0 | 3.2 | 1.0 | 5.0 |
+| Structures down by 20:00 | 6.0 | 6.4 | 4.0 | 8.0 |
+
+| Comebacks from 15:00 | p2 (seeds 500001–500500) | p3 baseline (seed 1) | p3 retune (seed 1) |
+| --- | ---: | ---: | ---: |
+| Any deficit | 25.2% of 997 | 25.0% of 977 | 30.6% of 992 |
+| 2000+ | 20.2% of 698 | 15.8% of 684 | 22.1% of 643 |
+| 5000+ | 10.9% of 329 | 7.5% of 362 | 10.0% of 301 |
+
+The 25:07 median is inside the 22–27 minute target. The overall and 2000+ comeback rates
+improve, and the 5000+ rate rises from 7.5% on the same pre-retune seeds to 10.0%, but remains
+below p2's 10.9% on its different seed set. The 46–54% hero target is also not fully met:
+Veyra (45.7%) and Grothak (44.1%) are below it, while Mordren (57.9%) and Aethra (55.5%) are
+above it. These are the measured p3 results, with those four heroes and deep-deficit comebacks
+still needing a follow-up tune.
+
+_1000 matches from seed 1, every lineup played from both sides, cap 5400 s, 6 threads, 392 s wall._

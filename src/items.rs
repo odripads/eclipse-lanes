@@ -154,10 +154,16 @@ pub enum Use {
     /// Lodestar Scroll: channel, then step out beside an allied tower or at the
     /// fountain (the rules are in `sim.rs`: `TP_CHANNEL`, `Game::teleport_by`).
     Teleport,
+    /// Hasteweave Boots: a short burst of move speed.
+    Quickstep,
     /// Rushgale Striders: a short burst of move and attack speed.
     Sprint,
+    /// Sunstride Sabatons: mana for you and allied heroes near.
+    Welltap,
     /// Wellspring Sabatons: mana for you and allied heroes near.
     Replenish,
+    /// Galeborne Greaves: shed slows and take a shield.
+    Steadfast,
     /// Rampart Greaves: shed slows and take a shield.
     Brace,
     /// Skyrift Shard: a longer step that slows enemies where you land.
@@ -194,8 +200,11 @@ impl Use {
             Use::Tea => "Sip",
             Use::Powder => "Reveal",
             Use::Teleport => "Teleport",
+            Use::Quickstep => "Quickstep",
             Use::Sprint => "Sprint",
+            Use::Welltap => "Welltap",
             Use::Replenish => "Replenish",
+            Use::Steadfast => "Steadfast",
             Use::Brace => "Brace",
             Use::RiftDash => "Rift Dash",
             Use::Rally => "Rally",
@@ -415,13 +424,16 @@ pub const ITEMS: [Item; ITEM_KINDS] = [
         600,
         ItemStats { mana: 250., cooldown: 0.2, power: 95., ..Z },
     ),
-    as_boots(upgrade(
-        "Galeborne Greaves",
-        "+70 move speed, +250 max health",
-        &[SWIFT_BOOTS, BASTION_PLATE],
-        550,
-        ItemStats { speed: 70., health: 250., ..Z },
-    )),
+    with_active(
+        as_boots(upgrade(
+            "Galeborne Greaves",
+            "+70 move speed, +250 max health. Use, Steadfast: shed slows and gain a 100 + 8 per level shield for 3 s (34 s cooldown)",
+            &[SWIFT_BOOTS, BASTION_PLATE],
+            550,
+            ItemStats { speed: 70., health: 250., ..Z },
+        )),
+        Use::Steadfast,
+    ),
     upgrade(
         "Gloamfang Saber",
         "+30 attack damage, +15% lifesteal",
@@ -486,20 +498,26 @@ pub const ITEMS: [Item; ITEM_KINDS] = [
         ItemStats { strength: 10., agility: 10., intelligence: 10., ..Z },
     ),
     // 25: the newer completed items
-    as_boots(upgrade(
-        "Hasteweave Boots",
-        "+60 move speed, +30% attack speed",
-        &[SWIFT_BOOTS, QUICKTHORN_GLOVES],
-        600,
-        ItemStats { speed: 60., attack_speed: 0.3, ..Z },
-    )),
-    as_boots(upgrade(
-        "Sunstride Sabatons",
-        "+60 move speed, +12 intelligence, +2.5 mana regen",
-        &[SWIFT_BOOTS, STARLIT_TORC, MOONDEW_BEAD],
-        400,
-        ItemStats { speed: 60., intelligence: 12., mana_regen: 2.5, ..Z },
-    )),
+    with_active(
+        as_boots(upgrade(
+            "Hasteweave Boots",
+            "+60 move speed, +30% attack speed. Use, Quickstep: +22% move speed for 2.5 s (24 s cooldown)",
+            &[SWIFT_BOOTS, QUICKTHORN_GLOVES],
+            600,
+            ItemStats { speed: 60., attack_speed: 0.3, ..Z },
+        )),
+        Use::Quickstep,
+    ),
+    with_active(
+        as_boots(upgrade(
+            "Sunstride Sabatons",
+            "+60 move speed, +12 intelligence, +2.5 mana regen. Use, Welltap: you and allied heroes within 600 regain 90 + 3 per level mana (48 s cooldown)",
+            &[SWIFT_BOOTS, STARLIT_TORC, MOONDEW_BEAD],
+            400,
+            ItemStats { speed: 60., intelligence: 12., mana_regen: 2.5, ..Z },
+        )),
+        Use::Welltap,
+    ),
     with_active(
         upgrade(
             "Dawnchime Censer",
@@ -811,8 +829,11 @@ const fn cooldown_of(u: Use) -> f32 {
         Use::Tea => 1.,
         Use::Powder => 1.,
         Use::Teleport => 70.,
+        Use::Quickstep => 24.,
         Use::Sprint => 20.,
+        Use::Welltap => 48.,
         Use::Replenish => 45.,
+        Use::Steadfast => 34.,
         Use::Brace => 30.,
         Use::RiftDash => 16.,
         Use::Rally => 45.,
@@ -857,10 +878,16 @@ pub const FLASK: (f32, f32) = (250., 8.);
 pub const TEA: (f32, f32) = (120., 20.);
 /// Sunflare Powder: radius, seconds, slow.
 pub const POWDER: (f32, f32, f32) = (1000., 12., 0.2);
+/// Hasteweave Boots' Quickstep: seconds, move speed and attack speed (fractions).
+pub const QUICKSTEP: (f32, f32, f32) = (2.5, 0.22, 0.);
 /// Rushgale Striders' Sprint: seconds, move speed and attack speed (fractions).
 pub const SPRINT: (f32, f32, f32) = (3., 0.35, 0.2);
+/// Sunstride Sabatons' Welltap: reach, mana = base + per level.
+pub const WELLTAP: (f32, f32, f32) = (600., 90., 3.);
 /// Wellspring Sabatons' Replenish: reach, mana = base + per level.
 pub const REPLENISH: (f32, f32, f32) = (750., 150., 5.);
+/// Galeborne Greaves' Steadfast: shield = base + per level, lasting `.2` s.
+pub const STEADFAST: (f32, f32, f32) = (100., 8., 3.);
 /// Rampart Greaves' Brace: shield = base + per level, lasting `.2` s.
 pub const BRACE: (f32, f32, f32) = (180., 14., 4.);
 /// Skyrift Shard's Rift Dash: longest step, slow radius round the landing,
@@ -940,9 +967,9 @@ pub fn item_sound(k: usize) -> &'static str {
         Some(Use::Flask) | Some(Use::Tea) => "heal",
         Some(Use::Powder) => "magic_hit",
         Some(Use::Teleport) => "magic_cast",
-        Some(Use::Sprint) => "dash",
-        Some(Use::Replenish) => "pearl",
-        Some(Use::Brace) => "shield",
+        Some(Use::Quickstep) | Some(Use::Sprint) => "dash",
+        Some(Use::Welltap) | Some(Use::Replenish) => "pearl",
+        Some(Use::Steadfast) | Some(Use::Brace) => "shield",
         Some(Use::RiftDash) => "blink",
         Some(Use::Rally) => "horn",
         Some(Use::Hex) => "hex",
@@ -1213,8 +1240,8 @@ pub const BUILDS: [[usize; 8]; 14] = [
         CAIRN_BELT,
         DUSKHIDE_VEST,
         GALEBORNE_GREAVES,
-        WAYGLASS,
         CAIRNSTONE_MANTLE,
+        WAYGLASS,
         RAMPART_GREAVES,
         SKYRIFT_SHARD,
     ],
@@ -1636,6 +1663,39 @@ mod tests {
             assert!(ITEM_COOLDOWN[n] > 0.);
             assert_eq!(active_slot(k), Some(n));
             assert!(!item_sound(k).is_empty());
+        }
+    }
+
+    #[test]
+    fn mid_tier_boot_actives_feed_their_final_upgrades() {
+        for (mid, upgrade, active, cooldown, sound) in [
+            (
+                HASTEWEAVE_BOOTS,
+                RUSHGALE_STRIDERS,
+                Use::Quickstep,
+                24.,
+                "dash",
+            ),
+            (
+                SUNSTRIDE_SABATONS,
+                WELLSPRING_SABATONS,
+                Use::Welltap,
+                48.,
+                "pearl",
+            ),
+            (
+                GALEBORNE_GREAVES,
+                RAMPART_GREAVES,
+                Use::Steadfast,
+                34.,
+                "shield",
+            ),
+        ] {
+            assert_eq!(ITEMS[mid].active, Some(active));
+            assert_eq!(ITEMS[mid].active.map(Use::name), Some(active.name()));
+            assert!(ITEMS[upgrade].parts.contains(&mid));
+            assert_eq!(ITEM_COOLDOWN[active_slot(mid).unwrap()], cooldown);
+            assert_eq!(item_sound(mid), sound);
         }
     }
 

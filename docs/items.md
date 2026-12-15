@@ -23,7 +23,7 @@ There are 50 items:
   plants it. Another is the **Lodestar Scroll**, a teleport (see below): **T**
   or its slot key aims it.
 
-Twenty-two items have an active you use with keys 1 to 6. Four have a unique
+Twenty-five items have an active you use with keys 1 to 6. Four have a unique
 passive: critical strike, bash, cleave and true strike; the Highcrest Banner
 has an aura. If you hold more than one copy, only the strongest counts.
 Lifesteal adds up across items. Evasion from several items stacks
@@ -164,8 +164,13 @@ can't be sold (the free ones would mint gold).
 - Cooldown reduction does not shorten item cooldowns.
 - A consumable uses up one charge per use.
 
-The nine actives added with the boots branches and the new finals:
+The twelve actives of the boots branches and the new finals:
 
+- **Quickstep** (Hasteweave Boots): +22% move speed for 2.5 s.
+- **Welltap** (Sunstride Sabatons): you and allied heroes within 600 regain 90
+  mana, plus 3 per level.
+- **Steadfast** (Galeborne Greaves): ends your slows and shields 100 damage,
+  plus 8 per level, for 3 s.
 - **Sprint** (Rushgale Striders): +35% move speed and +20% attack speed for 3 s.
 - **Replenish** (Wellspring Sabatons): you and allied heroes within 750 regain
   150 mana, plus 5 per level.
@@ -186,9 +191,9 @@ The nine actives added with the boots branches and the new finals:
 - **Briar Ward** (Briarhide Cuirass): for 5 s, attackers take 60% of the
   attack damage they deal you.
 
-Bots use all nine: a hurt or slowed bot braces, a fleeing one sprints or
-dashes home, a bot in a fight hexes, rallies, frenzies, bursts or wards, and a
-support refills its allies' mana.
+Bots use all twelve: a hurt or slowed bot steadies itself or braces, a fleeing
+one quicksteps, sprints or dashes home, a bot in a fight hexes, rallies,
+frenzies, bursts or wards, and a support refills its allies' mana.
 
 The passives:
 
@@ -350,10 +355,10 @@ does not).
 | Clearwater Charm | Defence | final | 900 | 350 | Dewleaf Sprig + Cairn Belt | +10 strength, +4 health regen. Use: wash off roots, silences, slows and poisons (32 s cooldown) |
 | Wayglass Shard | Magic | upgrade | 1200 | 450 | Galefeather Sash + Focus Prism | +10 agility, +150 mana, +20 move speed. Use: step up to 550 toward the point; roots block it (18 s cooldown) |
 | Hearthward Lantern | Support | final | 1200 | 400 | Bastion Plate + Starlit Torc | +250 max health, +10 intelligence. Use: you and allied heroes within 700 gain a 120 + 12 per level shield for 5 s (45 s cooldown) |
-| Sunstride Sabatons | Boots | upgrade | 1300 | 400 | Swift Boots + Starlit Torc + Moondew Bead | +60 move speed, +12 intelligence, +2.5 mana regen |
+| Sunstride Sabatons | Boots | upgrade | 1300 | 400 | Swift Boots + Starlit Torc + Moondew Bead | +60 move speed, +12 intelligence, +2.5 mana regen. Use, Welltap: you and allied heroes within 600 regain 90 + 3 per level mana (48 s cooldown) |
 | Dawnchime Censer | Support | final | 1300 | 450 | Dewleaf Sprig + Duskhide Vest + Moondew Bead | +4 health regen, +5 armour, +2.5 mana regen. Use: allied heroes within 650 heal 150 + 10 per level (45 s cooldown) |
-| Galeborne Greaves | Boots | upgrade | 1450 | 550 | Swift Boots + Bastion Plate | +70 move speed, +250 max health |
-| Hasteweave Boots | Boots | upgrade | 1450 | 600 | Swift Boots + Quickthorn Gloves | +60 move speed, +30% attack speed |
+| Galeborne Greaves | Boots | upgrade | 1450 | 550 | Swift Boots + Bastion Plate | +70 move speed, +250 max health. Use, Steadfast: shed slows and gain a 100 + 8 per level shield for 3 s (34 s cooldown) |
+| Hasteweave Boots | Boots | upgrade | 1450 | 600 | Swift Boots + Quickthorn Gloves | +60 move speed, +30% attack speed. Use, Quickstep: +22% move speed for 2.5 s (24 s cooldown) |
 | Gloamfang Saber | Attack | upgrade | 1500 | 500 | Thirst Fang + Ember Blade | +30 attack damage, +15% lifesteal |
 | Duskglass Diadem | Magic | upgrade | 1550 | 600 | Focus Prism + Astral Orb | +250 mana, -20% ability cooldowns, +95 ability power |
 | Frostveil Halo | Support | final | 1550 | 600 | Duskhide Vest + Starlit Torc + Dewleaf Sprig | +5 armour, +10 intelligence, +4 health regen. Use: a frost ring hits enemies within 600 for 120 + 5 per level and slows them 40% for 3 s (26 s cooldown) |
@@ -560,6 +565,9 @@ does not).
 | Wayglass Shard | Blink | 18 s | `wayglass` |
 | Hearthward Lantern | Team Shield | 45 s | `lantern` |
 | Cairnstone Mantle | Stoneshell | 30 s | `shield` |
+| Galeborne Greaves | Steadfast | 34 s | `shield` |
+| Hasteweave Boots | Quickstep | 24 s | `dash` |
+| Sunstride Sabatons | Welltap | 48 s | `pearl` |
 | Dawnchime Censer | Healing Chime | 45 s | `heal` |
 | Hushfall Scepter | Silence | 24 s | `hex` |
 | Frostveil Halo | Frost Ring | 26 s | `frost` |
@@ -588,7 +596,7 @@ does not).
 | Veyra | Dawnmilk Flask | Thirst Fang, Galefeather Sash | Hasteweave Boots | Gloamfang Saber, Rushgale Striders, Dawnsplitter, Horizon Glaive |
 | Mordren | Dawnmilk Flask | Cairn Belt, Duskhide Vest | Galeborne Greaves | Cairnstone Mantle, Rampart Greaves, Brightiron Cleaver, Briarhide Cuirass |
 | Aethra | Dawnmilk Flask | Astral Orb, Moondew Bead | Sunstride Sabatons | Duskglass Diadem, Hearthward Lantern, Wellspring Sabatons, Dawnchime Censer |
-| Grothak | Dawnmilk Flask | Cairn Belt, Duskhide Vest | Galeborne Greaves | Wayglass Shard, Cairnstone Mantle, Rampart Greaves, Skyrift Shard |
+| Grothak | Dawnmilk Flask | Cairn Belt, Duskhide Vest | Galeborne Greaves | Cairnstone Mantle, Wayglass Shard, Rampart Greaves, Skyrift Shard |
 | Sable | Dawnmilk Flask | Ember Blade, Galefeather Sash | Hasteweave Boots | Gloamfang Saber, Wayglass Shard, Rushgale Striders, Bloodmoon Fang |
 | Pyra | Dawnmilk Flask | Astral Orb, Moondew Bead | Sunstride Sabatons | Duskglass Diadem, Wayglass Shard, Arcflare Wand, Wellspring Sabatons |
 | Thorne | Dawnmilk Flask | Dewleaf Sprig, Duskhide Vest | Sunstride Sabatons | Hearthward Lantern, Highcrest Banner, Wellspring Sabatons, Frostveil Halo |
