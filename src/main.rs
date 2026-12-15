@@ -520,6 +520,9 @@ impl Match {
                 continue;
             }
             match c.cue {
+                sim::Cue::TargetLost { src: 0 } => {
+                    news = Some("Target lost    •    Moving to the last visible position")
+                }
                 sim::Cue::ShrineRise { spot } => {
                     news = Some(if spot == 0 {
                         "The Gloamwell rises in the north river"

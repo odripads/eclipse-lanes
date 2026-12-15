@@ -88,6 +88,7 @@ fn cue_code(c: &Cue) -> (f32, f32, f32) {
         Cue::TeleportCancel { src } => (46., src as f32, -1.),
         // a ping (a = the hero, b = its kind: 0 fight, 1 push, 2 defend, 3 gather)
         Cue::Ping { src, kind } => (47., src as f32, kind as f32),
+        Cue::TargetLost { src } => (48., src as f32, -1.),
     }
 }
 
@@ -715,6 +716,24 @@ impl SimBridge {
             return false;
         }
         g.order(Self::pt(x, y), attack_move);
+        true
+    }
+    /// Explicit ground-only right click / A-click. The Godot client has already
+    /// resolved unit and pickup targets, so this never performs a second pick.
+    #[func]
+    fn ground_order(&mut self, x: f32, y: f32, attack_move: bool) -> bool {
+        let target = vec2(x, y);
+        let g = self.game_mut();
+        let blocked = g.units.iter().enumerate().any(|(i, v)| {
+            v.team == 1
+                && v.hp > 0.
+                && g.invulnerable(i)
+                && v.pos.distance(target) < sim::radius(v.kind) + 35.
+        });
+        if blocked {
+            return false;
+        }
+        g.order_ground(Self::pt(x, y), attack_move);
         true
     }
     /// Right click (or A-click) on a unit the client picked on screen: attack unit `i` by
@@ -2148,6 +2167,13 @@ impl SimBridge {
                 }
             }
         }
+        let mut first = stand;
+        if walk {
+            if let Some(route) = g.cast_walk(0, slot, p, (target >= 0).then_some(target as usize)) {
+                stand = route.stand;
+                first = route.first;
+            }
+        }
         let blocked = e.stun > 0.
             || e.knock_t > 0.
             || e.silence > 0.
@@ -2172,6 +2198,7 @@ impl SimBridge {
         d.set("radius", a.radius);
         d.set("walk", walk);
         d.set("stand", v(stand));
+        d.set("first", v(first));
         d.set("target", target);
         d.set("ready", ready);
         d

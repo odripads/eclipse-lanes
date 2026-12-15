@@ -790,7 +790,7 @@ func attack_unit(i: int) -> bool:
 func order_at(target: Vector2, attack: bool, picked := -1) -> void:
 	target = target.clamp(Vector2.ZERO, Vector2(Defs.SIZE, Defs.SIZE))
 	var mark := target
-	if not bridge.order(target.x, target.y, attack):
+	if not bridge.ground_order(target.x, target.y, attack):
 		hud.toast(protected_text(picked))
 		if audio:
 			audio.ui("error")
@@ -1379,6 +1379,10 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 			Defs.Cue.BOUNTY:
 				if a == 0:
 					overlay.popup("+%d" % x, world.at(pos.x, pos.y, 2.6), Defs.GOLD)
+			Defs.Cue.TARGET_LOST:
+				if a == 0:
+					fx.click_marker(world.at(pos.x, pos.y), false)
+					hud.toast("Target lost    •    Moving to the last visible position")
 			Defs.Cue.DENY:
 				# the bridge drops denies the player's team didn't see; keep the marker
 				# off cells in the fog all the same (fog of war)

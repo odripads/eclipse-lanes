@@ -1286,6 +1286,8 @@ pub struct Ex {
     pub disengage: f32,
     /// How this unit walks to its current goal round trees and cliffs (see `waypoint`).
     pub plan: Plan,
+    /// Last visible position of the unit targeted by the current attack order.
+    pub chase_last: Option<(usize, usize, Vec2)>,
     /// Sim time until which this unit is revealed to each team (it attacked or cast
     /// down from high ground: `HIGH_GROUND_REVEAL`).
     pub revealed: [f32; 2],
@@ -1347,6 +1349,12 @@ pub struct Plan {
     pub at: f32,
     pub corners: Vec<Vec2>,
     pub made: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct CastWalk {
+    pub stand: Vec2,
+    pub first: Vec2,
 }
 
 /// A bot's team assignment, set by the team planner (see `plan_team`).
@@ -1486,6 +1494,10 @@ pub enum Cue {
     Miss {
         src: usize,
         tgt: usize,
+    },
+    /// Hero `src` lost its attack target; the cue is its last visible position.
+    TargetLost {
+        src: usize,
     },
     /// Hero `src` began the cast point of ability `slot` (wind-up animation).
     CastStart {
@@ -2857,7 +2869,7 @@ impl Game {
             Cue::Miss { src, tgt } => own(src) || own(tgt) || sees,
             // a delivery is the team's own business, and so is a ping
             Cue::Delivered { unit } => own(unit),
-            Cue::Ping { src, .. } => own(src),
+            Cue::TargetLost { src } | Cue::Ping { src, .. } => own(src),
             // a teleport's marker shows to whoever sees where it lands
             Cue::TeleportStart { src } | Cue::TeleportCancel { src } => own(src) || sees,
             Cue::Teleport { src } => {
@@ -2949,6 +2961,25 @@ impl Game {
             .min_by(|a, b| a.pos.distance(p).total_cmp(&b.pos.distance(p)))
     }
 
+    /// Player ground order: never re-pick a unit or a pickup at the destination.
+    pub fn order_ground(&mut self, p: Vec2, attack_move: bool) {
+        if !self.alive(0) {
+            return;
+        }
+        self.update_sight();
+        self.cancel_cast(0);
+        self.break_channel(0);
+        let ground = self.ground(self.units[0].pos, p);
+        self.inner.ex[0].order = if attack_move {
+            Order::AttackMove(ground)
+        } else {
+            Order::Move(ground)
+        };
+        self.inner.ex[0].target = None;
+        self.inner.ex[0].plan = Plan::default();
+        self.inner.ex[0].chase_last = None;
+    }
+
     /// Player right-click: attack a clicked enemy (or a deniable ally), else move
     /// (or attack-move).
     pub fn order(&mut self, p: Vec2, attack_move: bool) {
@@ -2992,6 +3023,8 @@ impl Game {
         };
         self.inner.ex[0].order = o;
         self.inner.ex[0].target = None;
+        self.inner.ex[0].plan = Plan::default();
+        self.inner.ex[0].chase_last = None;
     }
 
     /// Where a ground order at `p` for a unit standing at `from` ends: `p` on open
@@ -3083,6 +3116,8 @@ impl Game {
                 tgt: target.map(|t| self.tag(t)),
             };
             self.inner.ex[0].target = None;
+            self.inner.ex[0].plan = Plan::default();
+            self.inner.ex[0].chase_last = None;
             return true;
         }
         // a cast in range replaces a walk toward an earlier cast
@@ -3625,6 +3660,53 @@ impl Game {
 
     /// Whether hero `i` stands within `cast_range` of ability `slot`'s target (a
     /// unit, or else the point `p`). Abilities without a cast range always are.
+    fn cast_allowance(&self, i: usize, slot: usize, target: Option<usize>) -> Option<f32> {
+        let range = self.hero_kind(i).and_then(|h| cast_range(h, slot))?;
+        Some(match target {
+            Some(t) => range + radius(self.units[t].kind) + 30.,
+            None => range - 8.,
+        })
+    }
+
+    pub fn cast_walk(
+        &self,
+        i: usize,
+        slot: usize,
+        p: Vec2,
+        target: Option<usize>,
+    ) -> Option<CastWalk> {
+        let allowance = self.cast_allowance(i, slot, target)?;
+        let from = self.units[i].pos;
+        let aim = target.map_or(p, |t| self.units[t].pos);
+        if self.in_cast_range(i, slot, p, target) {
+            return Some(CastWalk {
+                stand: from,
+                first: from,
+            });
+        }
+        if target.is_none() && from.distance(self.ground(from, aim)) < 24. {
+            return Some(CastWalk {
+                stand: from,
+                first: from,
+            });
+        }
+        let goal = self.ground(from, aim);
+        let grid = nav::grid();
+        let corners = grid.path_within(from, goal, allowance);
+        let stand = if let Some(&stand) = corners.last() {
+            stand
+        } else if grid.line_clear(from, goal) {
+            let near = goal + (from - goal).normalize_or_zero() * allowance;
+            self.ground(from, near)
+        } else {
+            from
+        };
+        Some(CastWalk {
+            stand,
+            first: corners.first().copied().unwrap_or(stand),
+        })
+    }
+
     fn in_cast_range(&self, i: usize, slot: usize, p: Vec2, target: Option<usize>) -> bool {
         let Some(range) = self.hero_kind(i).and_then(|h| cast_range(h, slot)) else {
             return true;
@@ -5642,6 +5724,11 @@ impl Game {
             || now - plan.at >= 1.
             || drift > 40f32.max(0.2 * pos.distance(p))
             || plan.reach != reach
+            || plan
+                .corners
+                .first()
+                .is_some_and(|&c| !grid.line_clear(pos, c))
+            || (plan.corners.is_empty() && !grid.line_clear(pos, plan.target))
         {
             let target = grid.reachable_goal(pos, p);
             let corners = if grid.line_clear(pos, target) {
@@ -6451,6 +6538,11 @@ impl Game {
         if self.inner.ex[i].order != Order::Idle {
             self.inner.ex[i].calm = false;
         }
+        if let Order::Attack(t, id) = self.inner.ex[i].order {
+            if sees(self, (t, id)) {
+                self.inner.ex[i].chase_last = Some((t, id, self.units[t].pos));
+            }
+        }
         // orders aimed into the trees or a building (bots pick raw points) end
         // on open ground
         match self.inner.ex[i].order {
@@ -6478,7 +6570,24 @@ impl Game {
                     self.engage(i, t, dt);
                 } else {
                     self.interrupt(i);
-                    self.inner.ex[i].order = self.rest_order(i);
+                    let last = self.inner.ex[i]
+                        .chase_last
+                        .filter(|&(unit, unit_id, _)| unit == t && unit_id == id);
+                    if i == 0 && !self.inner.autopilot {
+                        if let Some((_, _, last)) = last {
+                            let from = self.units[i].pos;
+                            let to = from + (last - from).clamp_length_max(600.);
+                            let to = self.ground(from, to);
+                            self.inner.ex[i].order = Order::Move(to);
+                            self.inner.ex[i].plan = Plan::default();
+                            self.cue(last, Cue::TargetLost { src: i });
+                        } else {
+                            self.inner.ex[i].order = self.rest_order(i);
+                        }
+                    } else {
+                        self.inner.ex[i].order = self.rest_order(i);
+                    }
+                    self.inner.ex[i].chase_last = None;
                 }
             }
             Order::AttackMove(p) => {
@@ -6586,7 +6695,8 @@ impl Game {
                     };
                     self.begin_cast(i, slot, p, target);
                 } else {
-                    self.move_to(i, aim, dt);
+                    let reach = self.cast_allowance(i, slot, target).unwrap_or(0.);
+                    self.walk(i, aim, reach, dt);
                 }
             }
             Order::Plant(p) => {
@@ -8472,6 +8582,82 @@ mod tests {
         assert!(matches!(g.inner.ex[0].order, Order::Attack(..)));
         assert!(cast_now!(g, 2, BASES[0]));
         assert_eq!(g.inner.ex[0].order, Order::Idle);
+    }
+
+    #[test]
+    fn ground_orders_never_repick_units_and_redirects_drop_routes() {
+        let (mut g, j) = duel(0);
+        let p = g.units[j].pos;
+        g.inner.ex[0].plan = Plan {
+            goal: p,
+            target: p,
+            made: true,
+            ..Plan::default()
+        };
+        g.order_ground(p, false);
+        assert!(matches!(g.inner.ex[0].order, Order::Move(at) if at == p));
+        assert!(!g.inner.ex[0].plan.made);
+        g.order_ground(p, true);
+        assert!(matches!(g.inner.ex[0].order, Order::AttackMove(at) if at == p));
+        g.order(p, false);
+        assert!(matches!(g.inner.ex[0].order, Order::Attack(unit, _) if unit == j));
+    }
+
+    #[test]
+    fn cast_walk_uses_reachable_range_stand_points_and_first_corners() {
+        let grid = nav::grid();
+        let (a, b) = (
+            grid.nearest_open(vec2(700., 3300.)),
+            grid.nearest_open(vec2(1500., 2600.)),
+        );
+        let mut g = quiet(12);
+        g.units[0].pos = a;
+        let route = g.cast_walk(0, 0, b, None).unwrap();
+        assert!(grid.walkable(route.stand));
+        assert!(grid.walkable(route.first));
+        assert!(grid.line_clear(a, route.first));
+        assert!(route.stand.distance(b) <= 800. - 8. + nav::CELL);
+        assert!(route.first.distance(a) < b.distance(a));
+
+        g.units[5].pos = b;
+        let moving = g.cast_walk(0, 0, b, Some(5)).unwrap();
+        let allowance = 800. + radius(g.units[5].kind) + 30.;
+        assert!(moving.stand.distance(b) <= allowance + nav::CELL);
+        g.units[5].pos = grid.nearest_open(b + vec2(150., 0.));
+        let moved = g.cast_walk(0, 0, b, Some(5)).unwrap();
+        assert_ne!(moving.stand, moved.stand);
+    }
+
+    #[test]
+    fn obstructed_straight_segments_replan_and_lost_chases_use_last_sight() {
+        let grid = nav::grid();
+        let (a, b) = (
+            grid.nearest_open(vec2(700., 3300.)),
+            grid.nearest_open(vec2(1500., 2600.)),
+        );
+        let mut g = quiet(0);
+        g.units[0].pos = a;
+        let _ = g.waypoint(0, b, 0.);
+        assert!(!g.inner.ex[0].plan.corners.is_empty());
+        g.inner.ex[0].plan.corners.clear();
+        g.inner.ex[0].plan.at = g.time;
+        let _ = g.waypoint(0, b, 0.);
+        assert!(!g.inner.ex[0].plan.corners.is_empty());
+
+        let mut g = quiet(0);
+        let last = g.units[0].pos + vec2(300., 0.);
+        g.units[5].pos = last;
+        g.update_sight();
+        g.order(last, false);
+        g.step(1. / 30.);
+        assert_eq!(g.inner.ex[0].chase_last, Some((5, g.units[5].id, last)));
+        g.units[5].pos = fountain(1);
+        g.inner.ex[5].invis = 5.;
+        g.step(1. / 30.);
+        assert!(matches!(g.inner.ex[0].order, Order::Move(to) if to == last));
+        assert!(g
+            .cues_since(0)
+            .any(|c| c.pos == last && matches!(c.cue, Cue::TargetLost { src: 0 })));
     }
 
     #[test]
