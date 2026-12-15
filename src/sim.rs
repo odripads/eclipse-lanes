@@ -3215,6 +3215,10 @@ impl Game {
         self.courier_deliver_by(0)
     }
 
+    pub fn courier_delivery(&mut self) -> Delivery {
+        self.courier_delivery_by(0)
+    }
+
     /// Player Shift+C: call the courier home.
     pub fn courier_return(&mut self) -> bool {
         self.courier_return_by(0)
@@ -13149,6 +13153,62 @@ mod tests {
     }
 
     #[test]
+    fn courier_handover_clears_completed_goals_before_auto_buy_repeats() {
+        for (goal, worn) in [
+            (GALEBORNE_GREAVES, SWIFT_BOOTS),
+            (RAMPART_GREAVES, GALEBORNE_GREAVES),
+            (BRIGHTIRON_CLEAVER, EMBER_BLADE),
+        ] {
+            let mut g = quiet(0);
+            g.units[0].items[worn] = 1;
+            g.units[0].gold = 20_000;
+            assert!(g.set_goal(Some(goal)), "goal {}", SHOP[goal].0);
+            assert_eq!(g.quick_buy_state(0), QuickBuy::Waiting(goal));
+            let spent = g.ledger(0).spent;
+            let events = g.take_auto_purchases();
+            assert!(!events.is_empty() && events.len() <= ITEM_KINDS);
+            assert!(g.courier_deliver(), "dispatch {}", SHOP[goal].0);
+            for _ in 0..90 * 30 {
+                g.step(1. / 30.);
+                if g.owned(0, goal) > 0 {
+                    break;
+                }
+            }
+            assert_eq!(g.owned(0, goal), 1, "delivery {}", SHOP[goal].0);
+            assert_eq!(g.purse(0).goal, None, "live goal {}", SHOP[goal].0);
+            for _ in 0..10 * 30 {
+                g.step(1. / 30.);
+            }
+            assert_eq!(g.owned(0, goal), 1, "duplicate {}", SHOP[goal].0);
+            assert_eq!(g.ledger(0).spent, spent);
+            assert!(g.take_auto_purchases().len() <= 32);
+        }
+    }
+
+    #[test]
+    fn paid_goal_waits_with_parts_split_across_bag_stash_and_courier() {
+        let mut g = quiet(0);
+        g.units[0].items[SWIFT_BOOTS] = 1;
+        g.units[0].gold = 10_000;
+        g.set_auto_buy(false);
+        assert!(g.set_goal(Some(GALEBORNE_GREAVES)));
+        assert!(g.buy(BASTION_PLATE));
+        assert!(g.quick_buy());
+        assert!(g.courier_deliver());
+        advance(&mut g, 4.);
+        assert_eq!(g.quick_buy_state(0), QuickBuy::Waiting(GALEBORNE_GREAVES));
+        let spent = g.ledger(0).spent;
+        g.set_auto_buy(true);
+        for _ in 0..300 {
+            g.step(1. / 30.);
+        }
+        assert_eq!(g.ledger(0).spent, spent);
+        assert!(g.take_auto_purchases().is_empty());
+        assert_eq!(g.owned(0, GALEBORNE_GREAVES), 1);
+        assert_eq!(g.purse(0).goal, None);
+    }
+
+    #[test]
     fn courier_combines_a_prepaid_recipe_into_a_full_inventory() {
         let mut g = quiet(0);
         g.units[0].items[SWIFT_BOOTS] = 1;
@@ -13173,6 +13233,59 @@ mod tests {
             "an undeliverable order was queued again"
         );
         assert!(!g.courier(0).called);
+    }
+
+    #[test]
+    fn courier_combines_three_component_and_nested_recipes_into_six_slots() {
+        for reverse in [false, true] {
+            let mut g = quiet(0);
+            g.units[0].items[EMBER_BLADE] = 1;
+            for k in [
+                THIRST_FANG,
+                ASTRAL_ORB,
+                FOCUS_PRISM,
+                PENUMBRA_SILK,
+                MOONDEW_BEAD,
+            ] {
+                g.units[0].items[k] = 1;
+            }
+            let parts = if reverse {
+                [QUICKTHORN_GLOVES, CAIRN_BELT]
+            } else {
+                [CAIRN_BELT, QUICKTHORN_GLOVES]
+            };
+            for k in parts {
+                g.inner.couriers[0].carry[k] = 1;
+            }
+            g.inner.purse[0].recipes[BRIGHTIRON_CLEAVER] = 1;
+            assert_eq!(g.held(0), MAX_ITEMS);
+            g.hand_over(0);
+            assert_eq!(g.units[0].items[BRIGHTIRON_CLEAVER], 1, "reverse={reverse}");
+            assert_eq!(g.held(0), MAX_ITEMS, "reverse={reverse}");
+            assert_eq!(g.courier(0).carry[CAIRN_BELT], 0);
+            assert_eq!(g.courier(0).carry[QUICKTHORN_GLOVES], 0);
+        }
+
+        let mut g = quiet(0);
+        g.units[0].items[EMBER_BLADE] = 1;
+        for k in [
+            ASTRAL_ORB,
+            FOCUS_PRISM,
+            PENUMBRA_SILK,
+            MOONDEW_BEAD,
+            SWIFT_BOOTS,
+        ] {
+            g.units[0].items[k] = 1;
+        }
+        for k in [THIRST_FANG, CAIRN_BELT] {
+            g.inner.couriers[0].carry[k] = 1;
+        }
+        g.inner.purse[0].recipes[GLOAMFANG_SABER] = 1;
+        g.inner.purse[0].recipes[BLOODMOON_FANG] = 1;
+        g.hand_over(0);
+        assert_eq!(g.units[0].items[BLOODMOON_FANG], 1);
+        assert_eq!(g.units[0].items[GLOAMFANG_SABER], 0);
+        assert_eq!(g.held(0), MAX_ITEMS);
     }
 
     #[test]

@@ -229,6 +229,22 @@ struct Handover {
     moved: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Delivery {
+    Queued,
+    AlreadyQueued,
+    Empty,
+    NoSpace,
+    Unavailable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuickBuy {
+    None,
+    Buy(usize),
+    Waiting(usize),
+}
+
 /// Recursively list what buying `k` takes, using what `free` already holds
 /// (except for the top item itself, which is always a new copy). Basics are
 /// added to `buy`, recipes to `pay`. False if a part cannot be bought here.
@@ -437,6 +453,9 @@ impl Game {
         if slots_used(&stash) > STASH_SLOTS.max(slots_used(&p.stash)) {
             return None;
         }
+        if inv == before && stash == p.stash && recipes == p.recipes {
+            return None;
+        }
         Some(Deal {
             gold,
             inv,
@@ -628,11 +647,12 @@ impl Game {
         true
     }
 
-    /// The next thing the quick-buy would buy for hero `i`: the first part of
-    /// the goal it doesn't own (in recipe order), or the goal itself once only
-    /// recipes are missing. None without a goal.
-    pub fn quick_buy_next(&self, i: usize) -> Option<usize> {
-        let goal = self.inner.purse[i].goal?;
+    /// The next quick-buy action, or the completed item waiting for its split
+    /// parts and paid recipe to meet on the courier.
+    pub fn quick_buy_state(&self, i: usize) -> QuickBuy {
+        let Some(goal) = self.inner.purse[i].goal else {
+            return QuickBuy::None;
+        };
         let mut free = self.owned_pool(i);
         fn next(k: usize, top: bool, free: &mut [usize; ITEM_KINDS]) -> Option<usize> {
             if !top && free[k] > 0 {
@@ -644,7 +664,37 @@ impl Game {
             }
             ITEMS[k].parts.iter().find_map(|&p| next(p, false, free))
         }
-        Some(next(goal, true, &mut free).unwrap_or(goal))
+        let next = next(goal, true, &mut free).unwrap_or(goal);
+        if next == goal && self.deal(i, goal).is_none() {
+            let mut free = self.owned_pool(i);
+            let mut recipes = self.inner.purse[i].recipes;
+            let mut buy = [0; ITEM_KINDS];
+            let mut pay = [0; ITEM_KINDS];
+            if plan_item(
+                goal,
+                true,
+                self.shops_in_reach(i),
+                &mut free,
+                &mut recipes,
+                &mut buy,
+                &mut pay,
+            ) && buy.iter().all(|&n| n == 0)
+                && pay.iter().all(|&n| n == 0)
+            {
+                return QuickBuy::Waiting(goal);
+            }
+        }
+        QuickBuy::Buy(next)
+    }
+
+    /// The next thing the quick-buy would buy for hero `i`: the first part of
+    /// the goal it doesn't own (in recipe order), or the goal itself once only
+    /// recipes are missing. None without a goal or while awaiting delivery.
+    pub fn quick_buy_next(&self, i: usize) -> Option<usize> {
+        match self.quick_buy_state(i) {
+            QuickBuy::Buy(k) => Some(k),
+            QuickBuy::None | QuickBuy::Waiting(_) => None,
+        }
     }
 
     /// Quick-buy for hero `i`: buy the goal's next missing part (or its last
@@ -668,6 +718,12 @@ impl Game {
             };
             if !self.buy_by(0, k) {
                 break;
+            }
+            if let Some(old) = self.inner.auto_purchases.iter().rposition(|&bought| bought == k) {
+                self.inner.auto_purchases.remove(old);
+            }
+            if self.inner.auto_purchases.len() == 32 {
+                self.inner.auto_purchases.remove(0);
             }
             self.inner.auto_purchases.push(k);
         }
@@ -786,15 +842,16 @@ impl Game {
     }
 
     /// Send hero `i`'s courier out with its stash (it fetches it at home first).
-    /// False with an empty stash, a dead hero, or nothing that would fit in the
-    /// hero's inventory.
-    pub(crate) fn courier_deliver_by(&mut self, i: usize) -> bool {
-        if i >= 10 || !self.alive(i) || slots_used(&self.inner.purse[i].stash) == 0 {
-            return false;
+    pub(crate) fn courier_delivery_by(&mut self, i: usize) -> Delivery {
+        if i >= 10 || !self.alive(i) {
+            return Delivery::Unavailable;
+        }
+        if slots_used(&self.inner.purse[i].stash) == 0 {
+            return Delivery::Empty;
         }
         let c = &self.inner.couriers[i];
         if c.errand == Errand::Deliver(i) || c.called {
-            return true;
+            return Delivery::AlreadyQueued;
         }
         let mut carry = [0; ITEM_KINDS];
         let mut stash = self.inner.purse[i].stash;
@@ -810,10 +867,17 @@ impl Game {
             }
         }
         if !self.hand_over_plan(i, carry, stash).moved {
-            return false;
+            return Delivery::NoSpace;
         }
         self.inner.couriers[i].called = true;
-        true
+        Delivery::Queued
+    }
+
+    pub(crate) fn courier_deliver_by(&mut self, i: usize) -> bool {
+        matches!(
+            self.courier_delivery_by(i),
+            Delivery::Queued | Delivery::AlreadyQueued
+        )
     }
 
     /// Call hero `i`'s courier home; what it carries goes back to the stash.
@@ -919,45 +983,121 @@ impl Game {
         }
     }
 
+    fn handover_attempt(&self, base: &Handover, take: [usize; ITEM_KINDS]) -> Option<Handover> {
+        if take.iter().all(|&n| n == 0) || (0..ITEM_KINDS).any(|k| take[k] > base.carry[k]) {
+            return None;
+        }
+        let mut inv = base.inv;
+        let mut stash = base.stash;
+        let mut recipes = base.recipes;
+        let mut carry = base.carry;
+        for k in 0..ITEM_KINDS {
+            inv[k] += take[k];
+            carry[k] -= take[k];
+        }
+        combine_pools(&mut inv, &mut stash, &mut recipes, false, &carry);
+        (slots_used(&inv) <= MAX_ITEMS).then_some(Handover {
+            inv,
+            stash,
+            recipes,
+            carry,
+            moved: true,
+        })
+    }
+
     fn hand_over_plan(
         &self,
         h: usize,
         carry: [usize; ITEM_KINDS],
         stash: [usize; ITEM_KINDS],
     ) -> Handover {
-        let mut inv = self.units[h].items;
-        let mut stash = stash;
-        let mut recipes = self.inner.purse[h].recipes;
-        let mut carry = carry;
-        let mut moved = false;
-        for k in 0..ITEM_KINDS {
-            while carry[k] > 0 {
-                let mut next_inv = inv;
-                let mut next_stash = stash;
-                let mut next_recipes = recipes;
-                next_inv[k] += 1;
-                combine_pools(&mut next_inv, &mut next_stash, &mut next_recipes, false, &carry);
-                if slots_used(&next_inv) > MAX_ITEMS {
-                    break;
+        let empty = Handover {
+            inv: self.units[h].items,
+            stash,
+            recipes: self.inner.purse[h].recipes,
+            carry,
+            moved: false,
+        };
+        if let Some(all) = self.handover_attempt(&empty, carry) {
+            return all;
+        }
+
+        fn recipe_cargo(
+            k: usize,
+            inv: &mut [usize; ITEM_KINDS],
+            recipes: &mut [usize; ITEM_KINDS],
+            carry: &[usize; ITEM_KINDS],
+            take: &mut [usize; ITEM_KINDS],
+        ) -> bool {
+            if ITEMS[k].category != Category::Upgrade {
+                if inv[k] > 0 {
+                    inv[k] -= 1;
+                    return true;
                 }
-                inv = next_inv;
-                stash = next_stash;
-                recipes = next_recipes;
-                carry[k] -= 1;
-                moved = true;
+                if take[k] < carry[k] {
+                    take[k] += 1;
+                    return true;
+                }
+                return false;
+            }
+            if recipes[k] == 0 {
+                return false;
+            }
+            recipes[k] -= 1;
+            ITEMS[k]
+                .parts
+                .iter()
+                .all(|&p| recipe_cargo(p, inv, recipes, carry, take))
+        }
+
+        let mut best = empty;
+        loop {
+            let mut found = None;
+            for k in (0..ITEM_KINDS).rev() {
+                if best.recipes[k] == 0 {
+                    continue;
+                }
+                let mut inv = best.inv;
+                let mut recipes = best.recipes;
+                let mut take = [0; ITEM_KINDS];
+                if recipe_cargo(k, &mut inv, &mut recipes, &best.carry, &mut take) {
+                    if let Some(plan) = self.handover_attempt(&best, take) {
+                        found = Some(plan);
+                        break;
+                    }
+                }
+            }
+            match found {
+                Some(plan) => best = plan,
+                None => break,
             }
         }
-        Handover { inv, stash, recipes, carry, moved }
+        for k in 0..ITEM_KINDS {
+            while best.carry[k] > 0 {
+                let mut take = [0; ITEM_KINDS];
+                take[k] = 1;
+                let Some(plan) = self.handover_attempt(&best, take) else {
+                    break;
+                };
+                best = plan;
+            }
+        }
+        best
     }
 
     /// Hero `h`'s courier gives it what fits in its inventory, including
     /// anything that forms immediately from the handover.
     fn hand_over(&mut self, h: usize) {
+        let goal = self.inner.purse[h].goal;
+        let had = goal.map_or(0, |g| self.owned(h, g));
         let plan = self.hand_over_plan(h, self.inner.couriers[h].carry, self.inner.purse[h].stash);
         if plan.moved {
             self.units[h].items = plan.inv;
             self.inner.purse[h].stash = plan.stash;
             self.inner.purse[h].recipes = plan.recipes;
+            if goal.is_some_and(|g| self.owned(h, g) > had) {
+                self.inner.purse[h].goal = None;
+            }
             let c = &mut self.inner.couriers[h];
             c.carry = plan.carry;
             c.deliveries += 1;

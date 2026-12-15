@@ -1324,6 +1324,19 @@ impl SimBridge {
     fn courier_deliver(&mut self) -> bool {
         self.game_mut().courier_deliver()
     }
+    /// The courier call's explicit outcome: queued, already_queued, empty,
+    /// no_space, or unavailable.
+    #[func]
+    fn courier_deliver_result(&mut self) -> String {
+        match self.game_mut().courier_delivery() {
+            sim::Delivery::Queued => "queued",
+            sim::Delivery::AlreadyQueued => "already_queued",
+            sim::Delivery::Empty => "empty",
+            sim::Delivery::NoSpace => "no_space",
+            sim::Delivery::Unavailable => "unavailable",
+        }
+        .to_string()
+    }
     /// Shift + C: call the player's courier home.
     #[func]
     fn courier_return(&mut self) -> bool {
@@ -1507,6 +1520,13 @@ impl SimBridge {
         let next = g.quick_buy_next(i);
         d.set("quick_next", next.map_or(-1, |k| k as i64));
         d.set("quick_price", next.and_then(|k| g.price_now(i, k)).map_or(-1, |c| c as i64));
+        d.set(
+            "quick_waiting",
+            match g.quick_buy_state(i) {
+                sim::QuickBuy::Waiting(k) => k as i64,
+                _ => -1,
+            },
+        );
         // shops in reach (1 base, 2 side, 4 hidden) and net worth
         d.set("reach", g.shops_in_reach(i) as i64);
         d.set("worth", (g.worth(i) + u.gold) as i64);

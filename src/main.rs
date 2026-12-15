@@ -501,9 +501,15 @@ impl Match {
                 self.toast(&format!("Level {} reached", u.level));
             }
         }
-        for k in self.g.take_auto_purchases() {
+        let purchased = self.g.take_auto_purchases();
+        if !purchased.is_empty() {
             a.ui("buy");
-            self.toast(&format!("Auto-buy: {}", sim::SHOP[k].0));
+            let names = purchased
+                .iter()
+                .map(|&k| sim::SHOP[k].0)
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.toast(&format!("Auto-buy: {names}"));
         }
         a.react(&self.g, self.cam, 0);
         let near = |p: Vec2| (p.x - self.cam.x).abs() < 1300. && (p.y - self.cam.y).abs() < 950.;

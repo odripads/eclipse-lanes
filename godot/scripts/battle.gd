@@ -1189,7 +1189,11 @@ func toggle_auto_buy() -> void:
 func _drain_auto_purchases() -> void:
 	for k in bridge.take_auto_purchases():
 		if k >= 0 and k < shop_items.size():
-			_auto_toasts.append("Auto-buy: %s" % shop_items[k][0])
+			var message := "Auto-buy: %s" % shop_items[k][0]
+			_auto_toasts.erase(message)
+			_auto_toasts.append(message)
+	while _auto_toasts.size() > 8:
+		_auto_toasts.pop_front()
 	if hud != null and not _auto_toasts.is_empty() and hud._toast_t <= 0.0:
 		hud.toast(_auto_toasts.pop_front())
 		if audio:
@@ -1201,7 +1205,11 @@ func quick_buy() -> void:
 	if next < 0:
 		if audio:
 			audio.ui("error")
-		hud.toast("No quick-buy goal    •    Pick an upgrade in the shop, then Quick-buy")
+		var waiting := int(stats.get("quick_waiting", -1))
+		if waiting >= 0:
+			hud.toast("%s is paid    •    C brings its parts together" % shop_items[waiting][0])
+		else:
+			hud.toast("No quick-buy goal    •    Pick an upgrade in the shop, then Quick-buy")
 		return
 	buy(next)
 	stats = bridge.hero_state(0)
@@ -1218,18 +1226,28 @@ func courier(deliver: bool) -> void:
 		if audio:
 			audio.ui("ui_click")
 		hud.toast("Courier returning")
-	elif bridge.courier_deliver():
-		_sim_dirty = true
-		if audio:
-			audio.ui("ui_click")
-		if String(courier_state.get("errand", "")) == "dead":
-			hud.toast("The courier was slain    •    It brings your stash when it is back in %d s" % ceili(float(courier_state.get("back_in", 0.0))))
-		else:
-			hud.toast("Courier on its way with your stash")
 	else:
-		if audio:
-			audio.ui("error")
-		hud.toast("Your stash is empty" if me_alive() else "The courier waits until you respawn")
+		var result := bridge.courier_deliver_result()
+		if result == "queued" or result == "already_queued":
+			_sim_dirty = true
+			if audio:
+				audio.ui("ui_click")
+			if String(courier_state.get("errand", "")) == "dead":
+				hud.toast("The courier was slain    •    It brings your stash when it is back in %d s" % ceili(float(courier_state.get("back_in", 0.0))))
+			elif result == "already_queued":
+				hud.toast("Courier delivery is already queued")
+			else:
+				hud.toast("Courier on its way with your stash")
+		else:
+			if audio:
+				audio.ui("error")
+			match result:
+				"no_space":
+					hud.toast("No room for the stash items    •    Sell or combine something first")
+				"unavailable":
+					hud.toast("The courier waits until you respawn")
+				_:
+					hud.toast("Your stash is empty")
 
 ## A click on the minimap at sim point `p`: shares the field's armed priority order.
 ## Right-click cancels any armed aim before issuing a move order; left-click confirms TP
