@@ -403,7 +403,7 @@ func _small_bar(i: int, b: int, p: Vector2, kind: int, me_team: int, dt: float, 
 		if hovered:
 			canvas.draw_rect(r.grow(2.0), edge, false, 2.0)
 	else:
-		var cap := minf(CAP, h + 1.0)
+		var cap := minf(CAP, r.size.y + 1.0)
 		_frame(r.grow(2.0 if hovered else 1.0), cap, Color(0, 0, 0, 0.9), Color(edge, 0.95) if hovered else Color(0, 0, 0, 0), 2.0)
 	if ally and flags & Defs.F_DENY != 0:
 		canvas.draw_rect(r.grow(2.0), Color(1, 1, 1, 0.8), false, 1.0)

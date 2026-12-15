@@ -167,7 +167,7 @@ func ray_ground(from: Vector3, dir: Vector3) -> Vector3:
 	var t_hi := maxf(t_lo + 0.01, (RAY_H_MIN - from.y) / dir.y)
 	var horiz := Vector2(dir.x, dir.z).length()
 	var span := t_hi - t_lo
-	var steps := clampi(ceili(span * maxf(horiz, 0.2) / 0.12), 16, 160)
+	var steps := clampi(ceili(span * maxf(horiz, 0.25) / 0.04), 32, 240)
 	var dt := span / float(steps)
 	var prev_t := t_lo
 	var prev_p := from + dir * prev_t

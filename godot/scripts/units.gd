@@ -232,10 +232,10 @@ static func bar_hit_rect(r: Rect2) -> Rect2:
 ##
 ## Every unit the point touches is a candidate, lowest score wins:
 ##  - an explicit hit inside the visible drawn bar (`r.has_point(m)`): hero frames score in
-##    [0.0, 0.25] (drawn on top of creep bars and bodies), other bars in [0.26, 0.48], so
-##    clicking any visible HP strip beats overlapped bodies behind it;
-##  - a hit in the vertical padding around a thin creep bar scores in [0.52, 0.75];
-##  - its body capsule (feet to 90% height, radius ~0.28 height) scores in [0.50, 1.00]
+##    [-0.50, -0.30] (drawn on top of creep bars and bodies), other bars in [-0.25, -0.05],
+##    so clicking any visible HP strip beats overlapped bodies behind it;
+##  - a hit in the vertical padding around a thin creep bar scores in [0.0, 0.5];
+##  - its body capsule (feet to 90% height, radius ~0.28 height) scores in [0.0, 1.0]
 ##    monotonically with distance from its axis.
 ## Allies you can't attack rank behind (+0.6), so clicks in a crowd fall on enemies;
 ## allies you may deny (F_DENY) rank like enemies. With `prefer_foes` (right-click
@@ -263,9 +263,9 @@ func pick(cam: Camera3D, m: Vector2, cur: PackedFloat32Array, team: int, bars: D
 				var u := clampf(maxf(absf(m.x - c.x) / maxf(hit.size.x * 0.5, 1.0),
 					absf(m.y - c.y) / maxf(hit.size.y * 0.5, 1.0)), 0.0, 1.0)
 				if r.has_point(m):
-					score = 0.25 * u if i < 10 else 0.26 + 0.22 * u
+					score = (-0.50 + 0.20 * u) if i < 10 else (-0.25 + 0.20 * u)
 				else:
-					score = 0.52 + 0.23 * u
+					score = 0.5 * u
 		var feet := v.global_position
 		if not cam.is_position_behind(feet):
 			var a := cam.unproject_position(feet)
@@ -276,11 +276,11 @@ func pick(cam: Camera3D, m: Vector2, cur: PackedFloat32Array, team: int, bars: D
 				rad = 1.4 * px_per_m
 			var d := Geometry2D.get_closest_point_to_segment(m, a, h).distance_to(m)
 			if d <= rad:
-				score = minf(score, 0.5 + 0.5 * (d / rad))
+				score = minf(score, d / rad)
 		if score > 1.0:
 			continue
 		if int(cur[b + Defs.U_TEAM]) == team and flags & Defs.F_DENY == 0:
-			score += 1.01 if prefer_foes else 0.6
+			score += 1.6 if prefer_foes else 0.6
 		if score < best_d:
 			best_d = score
 			best = i
