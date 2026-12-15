@@ -1726,7 +1726,8 @@ func _aim_battle(world: World, fx: Fx, layer: UnitLayer) -> void:
 	alt_ev.position = mm_c
 	alt_ev.global_position = mm_c
 	hud._input(alt_ev)
-	var no_ping_armed := b.bridge.pings().is_empty() and b.aim_slot == 0
+	var no_ping_armed := b.bridge.pings().is_empty() and b.aim_slot == -1
+	b.begin_aim(0)
 	_click(hud, mm_c, MOUSE_BUTTON_RIGHT)
 	var rc_disarmed_spell := b.aim_slot == -1
 	b.aim_ward = true
