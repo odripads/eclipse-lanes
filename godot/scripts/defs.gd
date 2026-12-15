@@ -126,7 +126,9 @@ enum Cue { ATTACK_START, ATTACK_RELEASE, ATTACK_HIT, CAST, DEATH, BOUNTY, DENY, 
 	# the Lodestar Scroll (a = hero, x/y = the landing): a teleport begun, landed, broken
 	TELEPORT_START, TELEPORT, TELEPORT_CANCEL,
 	# a ping by the player's team (a = hero, b = kind: 0 fight, 1 push, 2 defend, 3 gather)
-	PING, TARGET_LOST, BLOOD_MOON }
+	PING, TARGET_LOST, BLOOD_MOON,
+	# a radial chat-wheel directive (a = hero, b = ChatCall index 0..5)
+	CHAT_WHEEL }
 # --- travelling spells (MISSILE_STRIDE): x, y, to x, to y, team, kind, hero, slot, speed, src
 const M_STRIDE := 10
 # --- lasting areas (ZONE_STRIDE): x, y, to x, to y, radius, team, kind, left, src, follow,
@@ -172,6 +174,12 @@ const PING_C: Array[Color] = [Color8(255, 118, 84), Color8(235, 195, 124), Color
 	Color8(170, 236, 220)]
 const PING_SAY: Array[String] = ["calls a fight", "calls a push", "calls a defence", "calls the team"]
 const PING_LABEL: Array[String] = ["Attack", "Push", "Defend", "Gather"]
+## Radial chat-wheel directives (`Y` hotkey, in sim::ChatCall order).
+const CHAT_LABEL: Array[String] = ["Push!", "Attack!", "Take Tharvok!", "Get Back!", "Defend!", "Group Up!"]
+const CHAT_SHORT: Array[String] = ["Push", "Attack", "Tharvok", "Get Back", "Defend", "Group Up"]
+const CHAT_C: Array[Color] = [Color8(235, 195, 124), Color8(255, 118, 84), Color8(96, 196, 200),
+	Color8(244, 152, 94), Color8(120, 196, 255), Color8(170, 236, 220)]
+const CHAT_ACK: Array[String] = ["Pushing!", "Attacking!", "On Tharvok!", "Falling back!", "Defending!", "On my way!"]
 ## Tharvok's river teal, the Tide Ember's flame and the Deep Pearl's sheen.
 const BOSS_C := Color8(96, 196, 200)
 const TIDE_C := Color8(255, 176, 92)

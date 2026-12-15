@@ -5,7 +5,8 @@ use eclipse_lanes::kit::{self, Aim, Measure};
 use eclipse_lanes::nav;
 use eclipse_lanes::items::{self, Category, ITEMS};
 use eclipse_lanes::sim::{
-    self, Cue, Difficulty, Errand, Heard, Order, DIFFICULTY_NAMES, ROLES, ROLE_NAMES, SHOP, SPELLS,
+    self, ChatCall, Cue, Difficulty, Errand, Heard, Order, CHAT_CALLS, DIFFICULTY_NAMES, ROLES,
+    ROLE_NAMES, SHOP, SPELLS,
 };
 use eclipse_lanes::vision;
 use glam::{vec2, Vec2};
@@ -90,6 +91,8 @@ fn cue_code(c: &Cue) -> (f32, f32, f32) {
         Cue::Ping { src, kind } => (47., src as f32, kind as f32),
         Cue::TargetLost { src } => (48., src as f32, -1.),
         Cue::BloodMoon { src, enabled } => (49., src as f32, if enabled { 1. } else { 0. }),
+        // radial chat wheel (a = the hero, b = ChatCall index 0..5)
+        Cue::ChatWheel { src, call } => (50., src as f32, call as f32),
     }
 }
 
@@ -1003,6 +1006,51 @@ impl SimBridge {
     #[func]
     fn ping_names() -> PackedStringArray {
         sim::PING_NAMES.iter().map(|s| GString::from(*s)).collect()
+    }
+    /// Allied bot indices that responded to the latest player ping or chat-wheel directive.
+    #[func]
+    fn last_call_responders(&self) -> PackedInt32Array {
+        self.game()
+            .last_call_responders(0)
+            .iter()
+            .map(|&j| j as i32)
+            .collect()
+    }
+    /// `Y` radial chat-wheel directive (`call`: 0 Push!, 1 Attack!, 2 Take Tharvok!,
+    /// 3 Get Back!, 4 Defend!, 5 Group Up!) aimed at sim point (x, y). Returns the
+    /// number of allied bots responding, or -1 if invalid or rate-limited.
+    #[func]
+    fn chat_wheel(&mut self, call: i64, x: f32, y: f32) -> i64 {
+        let Some(directive) = ChatCall::from_index(call.max(0) as usize) else {
+            return -1;
+        };
+        if call < 0 {
+            return -1;
+        }
+        let p = Self::pt(x, y);
+        let first = self.game().effects.len();
+        let n = self
+            .game_mut()
+            .chat_wheel(directive, p)
+            .map_or(-1, |count| count as i64);
+        self.harvest(Some(first));
+        n
+    }
+    /// Labels of the 6 radial chat-wheel options, in `chat_wheel` order.
+    #[func]
+    fn chat_wheel_names() -> PackedStringArray {
+        CHAT_CALLS.iter().map(|s| GString::from(*s)).collect()
+    }
+    /// Recent team-only chat callouts for Dawn: [[time, src, call, text], ...] oldest first.
+    #[func]
+    fn chat_messages(&self) -> VarArray {
+        let mut a = VarArray::new();
+        for m in self.game().chat_log(0) {
+            a.push(
+                &varray![m.time, m.src as i64, m.call.index() as i64, m.text.as_str()].to_variant(),
+            );
+        }
+        a
     }
     /// The Lodestar Scroll as the HUD shows it: `shop()` index (`item`), price,
     /// channel seconds, cooldown (`cooldown`, and `cd` left now), the scrolls in

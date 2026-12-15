@@ -115,6 +115,8 @@ func _run() -> void:
 	_shop()
 	_controls()
 	_pings()
+	_recorder_audio()
+	_meta_ping_and_chat_wheel()
 	_hidden_pick()
 	_orders()
 	_aim_and_hidden_target()
@@ -1107,6 +1109,241 @@ func _pings() -> void:
 	_check("pings", n_ok == 3 and refused and mm_ok and mm_rings,
 		"three pings in a moment pass (%d), a fourth is refused with a toast %s; Alt + click on the minimap pings that spot as a gathering, the camera stays %s, rings in the gather colour with label \"%s\" %s" % [
 			n_ok, refused, mm_ok, hud._alert, mm_rings])
+	b.queue_free()
+	view.queue_free()
+	world.queue_free()
+
+func _recorder_audio() -> void:
+	# Master bus AudioEffectCapture hookup + teardown without disturbing existing effects.
+	var master := AudioServer.get_bus_index(Recorder.AUDIO_BUS)
+	var before_n := AudioServer.get_bus_effect_count(master)
+	var attached := Recorder.attach_audio_capture()
+	var during_n := AudioServer.get_bus_effect_count(master)
+	var cap_ok := attached and Recorder.has_audio_capture() and during_n == before_n + 1 \
+		and AudioServer.get_bus_effect(master, during_n - 1) is AudioEffectCapture \
+		and AudioServer.is_bus_effect_enabled(master, during_n - 1)
+	# Stream synthetic stereo f32le PCM frames to a temp file and verify byte length.
+	var tmp_a := "/tmp/eclipse_probe_audio_%d.f32" % OS.get_process_id()
+	var tmp_v := "/tmp/eclipse_probe_video_%d.mp4" % OS.get_process_id()
+	var tmp_o := "/tmp/eclipse_probe_muxed_%d.mp4" % OS.get_process_id()
+	var rate := 48000
+	var n_frames := 24000  # 0.5 s stereo
+	var frames := PackedVector2Array()
+	frames.resize(n_frames)
+	for i in n_frames:
+		var s := 0.2 * sin(TAU * 440.0 * float(i) / float(rate))
+		frames[i] = Vector2(s, -s)
+	var fa := FileAccess.open(tmp_a, FileAccess.WRITE)
+	var wrote := Recorder.write_pcm_frames(fa, frames)
+	if fa != null:
+		fa.flush()
+		fa.close()
+	var pcm_size := Recorder._file_size(tmp_a)
+	Recorder.detach_audio_capture()
+	var after_n := AudioServer.get_bus_effect_count(master)
+	var detached_ok := not Recorder.has_audio_capture() and after_n == before_n
+	var trim_ok := absf(Recorder.compute_audio_trim(48000, 48000, 0.75, 0.0) - 0.25) < 0.01 \
+		and Recorder.compute_audio_trim(0, 48000, 1.0, 0.0) == 0.0
+	var mux_ok := true
+	var streams_ok := true
+	var fallback_ok := true
+	if FileAccess.file_exists(Recorder.FFMPEG):
+		var out := []
+		var mk_rc := OS.execute(Recorder.FFMPEG, ["-y", "-nostdin", "-hide_banner", "-loglevel", "error",
+			"-f", "lavfi", "-i", "color=c=navy:s=160x90:r=30:d=0.4",
+			"-c:v", "libx264", "-pix_fmt", "yuv420p", tmp_v], out, true)
+		mux_ok = mk_rc == 0 and Recorder.mux_video_and_audio(tmp_v, tmp_a, tmp_o, rate, 0.1)
+		if mux_ok and FileAccess.file_exists(Recorder.FFPROBE):
+			var pout := []
+			var prc := OS.execute(Recorder.FFPROBE, ["-v", "error", "-show_entries", "stream=codec_type,codec_name",
+				"-of", "default=noprint_wrappers=1:nokey=1", tmp_o], pout, false)
+			var txt := String(pout[0]) if not pout.is_empty() else ""
+			streams_ok = prc == 0 and txt.contains("video") and txt.contains("audio") and txt.contains("aac")
+		# Graceful fallback when audio file is missing or zero-length.
+		var empty_a := "/tmp/eclipse_probe_empty_%d.f32" % OS.get_process_id()
+		var ef := FileAccess.open(empty_a, FileAccess.WRITE)
+		if ef != null:
+			ef.close()
+		fallback_ok = not Recorder.mux_video_and_audio(tmp_v, empty_a, tmp_o + ".nope.mp4", rate, 0.0)
+		DirAccess.remove_absolute(empty_a)
+	for p in [tmp_a, tmp_v, tmp_o, tmp_o + ".nope.mp4"]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(p)
+	_check("rec_aud", cap_ok and detached_ok and wrote == n_frames and pcm_size == n_frames * 8 and trim_ok and mux_ok and streams_ok and fallback_ok,
+		"AudioEffectCapture hookup %s (effects %d->%d->%d), pcm %d frames (%d bytes), trim %s, ffmpeg mux %s (video+aac %s), zero-audio fallback %s" % [
+			cap_ok, before_n, during_n, after_n, wrote, pcm_size, trim_ok, mux_ok, streams_ok, fallback_ok])
+
+func _meta_ping_and_chat_wheel() -> void:
+	var view := SubViewport.new()
+	view.size = Vector2i(1920, 1080)
+	root.add_child(view)
+	var cam := Camera3D.new()
+	view.add_child(cam)
+	cam.current = true
+	cam.fov = CameraRig.FOV
+	var world := _light_world()
+	var b := Battle.new()
+	b.set_process(false)
+	b.set_process_unhandled_input(false)
+	b.world = world
+	b.bridge.new_match(0, false, 7)
+	b.bridge.fast_forward(60)
+	b.cur = b.bridge.units()
+	b.stats = b.bridge.hero_state(0)
+	b.spells = SimBridge.spells(0)
+	b.shop_items = SimBridge.shop()
+	b.jungle = b.bridge.jungle()
+	b.shrine = b.bridge.shrine()
+	var hud := Hud.new()
+	hud.set_process(false)
+	hud.battle = b
+	hud.root = Control.new()
+	hud.root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hud.add_child(hud.root)
+	b.hud = hud
+	b.add_child(hud)
+	var rig := CameraRig.new()
+	rig.cam = cam
+	rig.world = world
+	b.rig = rig
+	b.add_child(rig)
+	b.units = UnitLayer.new()
+	b.fx = Fx.new()
+	b.overlay = Overlay.new()
+	b.add_child(b.units)
+	b.add_child(b.fx)
+	b.add_child(b.overlay)
+	b.ping_life = SimBridge.ping_life()
+	root.add_child(b)
+	b.bridge.take_cues()
+	# 1. Windows-keyboard Meta + Left-Click on 3D world pings Dusk's mid outer tower + rally ack.
+	var tw := -1
+	for i in range(10, b.cur.size() / Defs.U_STRIDE):
+		var o := i * Defs.U_STRIDE
+		if int(b.cur[o + Defs.U_KIND]) == Defs.K_TOWER and int(b.cur[o + Defs.U_TEAM]) == 1 \
+				and int(b.cur[o + Defs.U_LANE]) == 1 and int(b.cur[o + Defs.U_TIER]) == 0:
+			tw = i
+	var tp := Vector2(b.cur[tw * Defs.U_STRIDE + Defs.U_X], b.cur[tw * Defs.U_STRIDE + Defs.U_Y])
+	rig.follow = false
+	rig.jump(tp)
+	var centre := Vector2(960, 540)
+	var under := rig.sim_at(centre)
+	var we := InputEventMouseButton.new()
+	we.button_index = MOUSE_BUTTON_LEFT
+	we.pressed = true
+	we.meta_pressed = true
+	we.position = centre
+	b._unhandled_input(we)
+	var ps := b.bridge.pings()
+	var world_meta_ok := ps.size() == 5 and Vector2(ps[0], ps[1]).distance_to(under) < 1.0 and int(ps[2]) == 1
+	var ack_ok := b.bridge.last_call_responders().size() >= 1 and hud._rally_ack_t > 0.0 and hud._rally_ack.contains("responding")
+	# 2. Windows-keyboard Meta + Left-Click on minimap pings without moving camera.
+	var vp := Vector2(1920, 1080)
+	hud._vp = vp
+	hud.rects = {"minimap": Hud.map_rect(vp)}
+	var mm: Rect2 = hud.rects["minimap"]
+	var mclick := mm.position + mm.size * Vector2(0.29, 0.44)
+	var mwant := hud._map_point(mclick)
+	var focus0 := rig.focus
+	var me := InputEventMouseButton.new()
+	me.button_index = MOUSE_BUTTON_LEFT
+	me.pressed = true
+	me.meta_pressed = true
+	me.position = mclick
+	me.global_position = mclick
+	hud._input(me)
+	ps = b.bridge.pings()
+	var last := ps.size() - 5
+	var mm_meta_ok := last >= 5 and Vector2(ps[last], ps[last + 1]).distance_to(mwant) < 1.0 \
+		and int(ps[last + 2]) == 3 and rig.focus.distance_to(focus0) < 0.5
+	# Verify Cmd/Meta + Q skill learning still works with no conflict.
+	var rank0 := b.bridge.rank(0, 0)
+	var lq := InputEventKey.new()
+	lq.physical_keycode = KEY_Q
+	lq.pressed = true
+	lq.meta_pressed = true
+	b._unhandled_input(lq)
+	var learn_ok := b.bridge.rank(0, 0) == rank0 + 1
+	_check("metapng", world_meta_ok and ack_ok and mm_meta_ok and learn_ok,
+		"Meta+LeftClick world ping %s (rally ack \"%s\" %s), minimap ping %s, Meta+Q learn %s" % [
+			world_meta_ok, hud._rally_ack, ack_ok, mm_meta_ok, learn_ok])
+
+	# 3. `Y` hotkey 6-option radial chat wheel: open, hover all 6 sectors, right-click & Esc cancel
+	#    (zero leaked move/attack orders), select via Y release AND via left-click, verify sim chat_messages.
+	b.bridge.stop()
+	b.bridge.take_cues()
+	var y_down := InputEventKey.new()
+	y_down.physical_keycode = KEY_Y
+	y_down.pressed = true
+	b._unhandled_input(y_down)
+	var open_ok := b.chat_wheel_open and b.chat_wheel_sector == -1 \
+		and hud.mouse_over_ui_at(b.chat_wheel_center) and hud.blocks_edge_pan_at(b.chat_wheel_center)
+	var hover_ok := true
+	for s in 6:
+		var pt := Hud.wheel_sector_center(b.chat_wheel_center, s)
+		var mv := InputEventMouseMotion.new()
+		mv.position = pt
+		mv.global_position = pt
+		hud._input(mv)
+		if b.chat_wheel_sector != s:
+			hover_ok = false
+	# Right-click cancels wheel cleanly without issuing any move/attack order.
+	var rc := InputEventMouseButton.new()
+	rc.button_index = MOUSE_BUTTON_RIGHT
+	rc.pressed = true
+	rc.position = Hud.wheel_sector_center(b.chat_wheel_center, 0)
+	rc.global_position = rc.position
+	hud._input(rc)
+	var rc_cancel_ok := not b.chat_wheel_open and b.bridge.order_kind() == "idle" and b.bridge.chat_messages().is_empty()
+	# Esc cancels wheel without pausing the match.
+	b._unhandled_input(y_down)
+	var esc := InputEventKey.new()
+	esc.physical_keycode = KEY_ESCAPE
+	esc.pressed = true
+	b._unhandled_input(esc)
+	var esc_cancel_ok := not b.chat_wheel_open and not b.paused and b.bridge.chat_messages().is_empty()
+	# Open with Y, hover sector 0 (Push!), release Y -> executes Push! and writes [Allies] callout.
+	b._unhandled_input(y_down)
+	var mv0 := InputEventMouseMotion.new()
+	mv0.position = Hud.wheel_sector_center(b.chat_wheel_center, 0)
+	mv0.global_position = mv0.position
+	hud._input(mv0)
+	var y_up := InputEventKey.new()
+	y_up.physical_keycode = KEY_Y
+	y_up.pressed = false
+	b._unhandled_input(y_up)
+	var cues_push := b.bridge.take_cues()
+	b._handle_cues(cues_push)
+	var msgs1 := b.bridge.chat_messages()
+	var release_ok := not b.chat_wheel_open and msgs1.size() == 1 and int(msgs1[0][2]) == 0 \
+		and String(msgs1[0][3]).contains("[Allies]") and String(msgs1[0][3]).contains("Push!") \
+		and hud._chat_feed.size() == 1 and hud._rally_ack_t > 0.0
+	# Open with Y, left-click sector 2 (Take Tharvok!) -> executes via click without world order.
+	b._unhandled_input(y_down)
+	var lc2 := InputEventMouseButton.new()
+	lc2.button_index = MOUSE_BUTTON_LEFT
+	lc2.pressed = true
+	lc2.position = Hud.wheel_sector_center(b.chat_wheel_center, 2)
+	lc2.global_position = lc2.position
+	hud._input(lc2)
+	var cues_boss := b.bridge.take_cues()
+	b._handle_cues(cues_boss)
+	var msgs2 := b.bridge.chat_messages()
+	var click_ok := not b.chat_wheel_open and msgs2.size() == 2 and int(msgs2[1][2]) == 2 \
+		and String(msgs2[1][3]).contains("Take Tharvok!") and hud._chat_feed.size() == 2
+	# Open with Y, hover sector 3 (Get Back!), release Y -> triggers disengage feedback.
+	b._unhandled_input(y_down)
+	var mv3 := InputEventMouseMotion.new()
+	mv3.position = Hud.wheel_sector_center(b.chat_wheel_center, 3)
+	mv3.global_position = mv3.position
+	hud._input(mv3)
+	b._unhandled_input(y_up)
+	b._handle_cues(b.bridge.take_cues())
+	var msgs3 := b.bridge.chat_messages()
+	var back_ok := msgs3.size() == 3 and int(msgs3[2][2]) == 3 and String(msgs3[2][3]).contains("Get Back!")
+	_check("wheel", open_ok and hover_ok and rc_cancel_ok and esc_cancel_ok and release_ok and click_ok and back_ok,
+		"Y wheel open %s, 6-sector hover %s, right-click cancel %s, Esc cancel %s, Y-release Push! %s, left-click Tharvok! %s, Get Back! %s" % [
+			open_ok, hover_ok, rc_cancel_ok, esc_cancel_ok, release_ok, click_ok, back_ok])
 	b.queue_free()
 	view.queue_free()
 	world.queue_free()

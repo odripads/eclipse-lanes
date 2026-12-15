@@ -1095,6 +1095,11 @@ func on_bash(pos: Vector2) -> void:
 func ping() -> void:
 	ui("ping")
 
+## A radial chat-wheel callout (0 Push, 1 Attack, 2 Tharvok, 3 Get Back, 4 Defend, 5 Group Up).
+func chat_wheel(call: int) -> void:
+	const CLIPS := ["ping@1.12", "ping@1.22", "ping@0.78", "ping@0.86", "ping@0.96", "ping@1.04"]
+	play(CLIPS[clampi(call, 0, CLIPS.size() - 1)], 0.42, 0.08)
+
 # ------------------------------------------------------------------ match events
 
 func _near(p: Vector2) -> float:

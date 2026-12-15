@@ -564,9 +564,9 @@ impl Game {
                     && (raiders >= 2 || (raiders >= 1 && hurt) || self.answering(i))
                     && hpf >= 0.45
             }
-            // to join a push (from anywhere) or a ping's call: healthy, and never
+            // to join a push, Tharvok call (from anywhere), or a ping's call: healthy, and never
             // into the middle of the enemy
-            Some(Task::Push(_)) => hpf >= 0.45 && calm,
+            Some(Task::Push(_)) | Some(Task::Boss) => hpf >= 0.45 && calm,
             Some(Task::Rally(..)) => hpf >= 0.45 && self.heroes_near(team, to, 700.) == 0,
             None => pos.distance(fountain(team)) < 1200. && hpf > 0.8 && calm,
             _ => false,
@@ -853,20 +853,22 @@ impl Game {
         }
         // A lost fight: the enemy heroes in sight clearly outweigh ours here, so
         // the whole side gives ground for a moment rather than feed one by one.
-        if self.difficulty_of(i).teamwork() {
-            if self.inner.ex[i].disengage <= self.time && self.fight_lost(i) {
-                self.inner.ex[i].disengage = self.time + 2.5;
-            }
-            if self.inner.ex[i].disengage > self.time {
-                if let Some(c) = self.nearest(i, 450., |u| matches!(u.kind, Kind::Hero(_))) {
-                    if hpf < 0.5 {
-                        self.ai_escape(i, c);
-                    }
+        // An explicit "Get Back!" chat-wheel call also sets `disengage` for all difficulties.
+        if self.difficulty_of(i).teamwork()
+            && self.inner.ex[i].disengage <= self.time
+            && self.fight_lost(i)
+        {
+            self.inner.ex[i].disengage = self.time + 2.5;
+        }
+        if self.inner.ex[i].disengage > self.time {
+            if let Some(c) = self.nearest(i, 450., |u| matches!(u.kind, Kind::Hero(_))) {
+                if hpf < 0.5 {
+                    self.ai_escape(i, c);
                 }
-                let away = pos + (f - pos).normalize_or_zero() * 500.;
-                self.inner.ex[i].order = Order::Move(self.route(i, away));
-                return;
             }
+            let away = pos + (f - pos).normalize_or_zero() * 500.;
+            self.inner.ex[i].order = Order::Move(self.route(i, away));
+            return;
         }
         // a part only the hidden shops sell: walk over for it
         if let Some(shop) = self.bot_errand(i) {
