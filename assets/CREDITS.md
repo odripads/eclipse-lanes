@@ -42,10 +42,7 @@ and the 2D client embeds them (`src/keyart.rs`).
 
 ## Ability icons (`icons/spells/`)
 
-Painted for Eclipse with ElevenLabs image generation (model gpt-image-2.6-sunburst) on the
-project owner's plan: one 2 x 2 sheet per hero, sliced, trimmed and downscaled by
-`godot/tools/slice_icons.gd`. The HUD chrome in `icons/ui/` (frames, cooldown mask, glows) is
-drawn from code by `godot/tools/bake_ui.gd`.
+Painted for Eclipse: the first ten heroes (`veyra` ... `brannoc`) with ElevenLabs image generation (model `gpt-image-2.6-sunburst`) on the project owner's plan, and the four newest (`kessa`, `haldor`, `yselle`, `wenna`) via Antigravity image generation; one 2 x 2 sheet per hero, sliced, trimmed and downscaled by `godot/tools/slice_icons.gd`. The HUD chrome in `icons/ui/` (frames, cooldown mask, glows) is drawn from code by `godot/tools/bake_ui.gd`.
 
 ## Fonts
 
