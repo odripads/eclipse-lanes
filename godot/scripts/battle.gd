@@ -251,6 +251,19 @@ func _load() -> void:
 		(mesh as GeometryInstance3D).transparency = 0.65
 	var kv := names.size() + stalls.size()
 	veiled.global_position = world.at(at.x + ((kv % 8) - 3.5) * 160.0, at.y + ((kv / 8) - 2.0) * 160.0)
+	# an invisible allied hero (e.g. Sable in Smoke Veil) sets per-mesh transparency on a
+	# skinned, outlined hero: stage one behind the loading card so that pipeline compiles here
+	var veiled_hero_name := Models.name_for(Defs.K_HERO, hero, 0)
+	var veiled_hero := Models.instantiate(veiled_hero_name)
+	stage.add_child(veiled_hero)
+	Models.dress(veiled_hero, veiled_hero_name, 0)
+	for mesh in veiled_hero.find_children("*", "GeometryInstance3D", true, false):
+		(mesh as GeometryInstance3D).transparency = 0.6
+	var kh := kv + 1
+	veiled_hero.global_position = world.at(at.x + ((kh % 8) - 3.5) * 160.0, at.y + ((kh / 8) - 2.0) * 160.0)
+	var hap := veiled_hero.find_child("AnimationPlayer", true, false) as AnimationPlayer
+	if hap and hap.get_animation_list().size() > 0:
+		hap.play(hap.get_animation_list()[0])
 	card.progress = 0.55
 	var made := fx.warm_up(at)
 	# the creatures' slam, mend, fire splash and bash, and Tharvok's shockwave, in ochre
