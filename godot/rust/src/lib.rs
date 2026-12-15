@@ -6,6 +6,7 @@ use godot::prelude::*;
 
 mod bridge;
 mod layout2d;
+mod macos_window;
 mod terrain;
 
 struct EclipseExtension;

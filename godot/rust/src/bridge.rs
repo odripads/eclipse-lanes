@@ -1,9 +1,9 @@
 //! `SimBridge`: owns one `Game`, steps it at the fixed 30 Hz tick and hands Godot packed
 //! snapshots (units, projectiles, effects, cues) plus every player order the 2D client has.
 use eclipse_lanes::contract::{Game, Kind, Unit, HEROES, HERO_SLUGS, SIZE, TITLES};
+use eclipse_lanes::items::{self, Category, ITEMS};
 use eclipse_lanes::kit::{self, Aim, Measure};
 use eclipse_lanes::nav;
-use eclipse_lanes::items::{self, Category, ITEMS};
 use eclipse_lanes::sim::{
     self, ChatCall, Cue, Difficulty, Errand, Heard, Order, CHAT_CALLS, DIFFICULTY_NAMES, ROLES,
     ROLE_NAMES, SHOP, SPELLS,
@@ -109,7 +109,10 @@ fn fresh_seed() -> u64 {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos() as u64);
-    nanos ^ COUNT.fetch_add(1, Ordering::Relaxed).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+    nanos
+        ^ COUNT
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15)
 }
 
 /// A simulation match exposed to GDScript.
@@ -164,8 +167,14 @@ impl SimBridge {
             };
             let (t, a, b) = cue_code(&c.cue);
             let id = match c.cue {
-                Cue::Miss { cause: sim::MissCause::Uphill, .. } => 0.,
-                Cue::Miss { cause: sim::MissCause::Evaded, .. } => 1.,
+                Cue::Miss {
+                    cause: sim::MissCause::Uphill,
+                    ..
+                } => 0.,
+                Cue::Miss {
+                    cause: sim::MissCause::Evaded,
+                    ..
+                } => 1.,
                 _ => g.units.get(a.max(0.) as usize).map_or(-1., |u| u.id as f32),
             };
             self.cues
@@ -193,7 +202,10 @@ impl SimBridge {
             let mut src = -1.;
             if e.team < 2 && (1..=4).contains(&e.kind) {
                 if let Some(&(_, s, sl, _)) = casts.iter().find(|(p, s, sl, cast)| {
-                    *cast && *sl + 1 == e.kind && p.distance(e.from) < 1. && g.units[*s].team == e.team
+                    *cast
+                        && *sl + 1 == e.kind
+                        && p.distance(e.from) < 1.
+                        && g.units[*s].team == e.team
                 }) {
                     hero = hero_of(s);
                     slot = sl as f32;
@@ -219,10 +231,10 @@ impl SimBridge {
                     .iter()
                     .filter(|(_, s, _, _)| g.units[*s].team == e.team)
                     .min_by(|a, b| {
-                    let da = a.0.distance(e.from).min(a.0.distance(e.to));
-                    let db = b.0.distance(e.from).min(b.0.distance(e.to));
-                    da.total_cmp(&db)
-                });
+                        let da = a.0.distance(e.from).min(a.0.distance(e.to));
+                        let db = b.0.distance(e.from).min(b.0.distance(e.to));
+                        da.total_cmp(&db)
+                    });
                 if let Some(&(_, s, sl, _)) = near {
                     hero = hero_of(s);
                     slot = sl as f32;
@@ -365,12 +377,20 @@ impl SimBridge {
             level_xp,
             // a summon's owner; a courier's hero (whose stash it carries)
             if u.kind == Kind::Courier {
-                g.inner.couriers.iter().find(|c| c.unit == i).map_or(-1., |c| c.hero as f32)
+                g.inner
+                    .couriers
+                    .iter()
+                    .find(|c| c.unit == i)
+                    .map_or(-1., |c| c.hero as f32)
             } else {
                 e.owner.map_or(-1., |o| o as f32)
             },
             e.channel,
-            if e.channel > 0. { e.channel_slot as f32 } else { -1. },
+            if e.channel > 0. {
+                e.channel_slot as f32
+            } else {
+                -1.
+            },
             e.stun.max(e.knock_t),
             Self::cc_flags(g, i),
         ]);
@@ -415,11 +435,7 @@ impl SimBridge {
     #[func]
     fn new_match(&mut self, hero: i64, practice: bool, seed: i64) {
         let h = hero.clamp(0, HEROES.len() as i64 - 1) as usize;
-        let seed = if seed < 0 {
-            fresh_seed()
-        } else {
-            seed as u64
-        };
+        let seed = if seed < 0 { fresh_seed() } else { seed as u64 };
         let mut g = Game::with_seed(h, seed);
         g.inner.practice = practice;
         self.seen = g.inner.cue_seq;
@@ -688,7 +704,11 @@ impl SimBridge {
         let mut out = vec![0u8; n * n * 2];
         for k in 0..n * n {
             let seen = s.cell(0, k % n, k / n);
-            out[2 * k] = if seen && high[k / 64] >> (k % 64) & 1 != 0 { 255 } else { 0 };
+            out[2 * k] = if seen && high[k / 64] >> (k % 64) & 1 != 0 {
+                255
+            } else {
+                0
+            };
             out[2 * k + 1] = if seen { 0 } else { 255 };
         }
         PackedByteArray::from(out.as_slice())
@@ -983,11 +1003,14 @@ impl SimBridge {
     #[func]
     fn ping_target(&self, x: f32, y: f32, kind: i64, src: i64) -> PackedInt32Array {
         let g = self.game();
-        let target = g.pings(0).filter(|q| {
-            q.src == src.max(0) as usize
-                && q.kind.index() == kind.clamp(0, 3) as usize
-                && q.pos.distance(Self::pt(x, y)) < 1.
-        }).last();
+        let target = g
+            .pings(0)
+            .filter(|q| {
+                q.src == src.max(0) as usize
+                    && q.kind.index() == kind.clamp(0, 3) as usize
+                    && q.pos.distance(Self::pt(x, y)) < 1.
+            })
+            .last();
         target
             .and_then(|q| q.on)
             .map(|(unit, id)| PackedInt32Array::from([unit as i32, id as i32].as_slice()))
@@ -1001,7 +1024,13 @@ impl SimBridge {
         let g = self.game();
         let mut out = Vec::new();
         for q in g.pings(0) {
-            out.extend_from_slice(&[q.pos.x, q.pos.y, q.kind.index() as f32, g.time - q.time, q.src as f32]);
+            out.extend_from_slice(&[
+                q.pos.x,
+                q.pos.y,
+                q.kind.index() as f32,
+                g.time - q.time,
+                q.src as f32,
+            ]);
         }
         PackedFloat32Array::from(out.as_slice())
     }
@@ -1009,7 +1038,10 @@ impl SimBridge {
     #[func]
     fn ping_answering(&self) -> PackedInt32Array {
         let g = self.game();
-        (1..5).filter(|&j| g.answering(j)).map(|j| j as i32).collect()
+        (1..5)
+            .filter(|&j| g.answering(j))
+            .map(|j| j as i32)
+            .collect()
     }
     /// Seconds a ping's marker shows.
     #[func]
@@ -1054,6 +1086,16 @@ impl SimBridge {
     #[func]
     fn chat_wheel_names() -> PackedStringArray {
         CHAT_CALLS.iter().map(|s| GString::from(*s)).collect()
+    }
+    /// Hides or restores the macOS Dock and menu bar during true borderless fullscreen.
+    #[func]
+    fn set_macos_fullscreen_chrome(hidden: bool) -> bool {
+        crate::macos_window::set_kiosk_chrome_hidden(hidden)
+    }
+    /// Active macOS `NSApplication.presentationOptions` bitmask (0 on non-macOS).
+    #[func]
+    fn macos_presentation_options() -> i64 {
+        crate::macos_window::presentation_options() as i64
     }
     /// Recent team-only chat callouts for Dawn: [[time, src, call, text], ...] oldest first.
     #[func]
@@ -1170,7 +1212,10 @@ impl SimBridge {
                 let p = vec2(((k % n) as f32 + 0.5) * cell, ((k / n) as f32 + 0.5) * cell);
                 // up a ramp the tier turns from mid to high half way (the sim's rule):
                 // fade it over the middle of the ramp so the fog doesn't step there
-                if let Some(r) = tiers.iter().find(|r| r.on(p) && r.upper == 2 && r.lower == 1) {
+                if let Some(r) = tiers
+                    .iter()
+                    .find(|r| r.on(p) && r.upper == 2 && r.lower == 1)
+                {
                     let (t, _) = r.local(p);
                     let up = 1. - ((t / r.half_len + 1.) * 0.5 - 0.35).clamp(0., 0.3) / 0.3;
                     return (128. + 127. * up * up * (3. - 2. * up)) as u8;
@@ -1308,11 +1353,17 @@ impl SimBridge {
     /// then the camp kinds, the boss and the ground items.
     #[func]
     fn neutral_names() -> PackedStringArray {
-        sim::NEUTRALS.iter().map(|n| GString::from(n.name)).collect()
+        sim::NEUTRALS
+            .iter()
+            .map(|n| GString::from(n.name))
+            .collect()
     }
     #[func]
     fn neutral_models() -> PackedStringArray {
-        sim::NEUTRALS.iter().map(|n| GString::from(n.model)).collect()
+        sim::NEUTRALS
+            .iter()
+            .map(|n| GString::from(n.model))
+            .collect()
     }
     #[func]
     fn camp_names() -> PackedStringArray {
@@ -1480,7 +1531,14 @@ impl SimBridge {
             "cargo",
             &PackedInt32Array::from(c.carry.iter().map(|&n| n as i32).collect::<Vec<_>>()),
         );
-        d.set("back_in", if dead { (c.back_at - g.time).max(0.) } else { 0. });
+        d.set(
+            "back_in",
+            if dead {
+                (c.back_at - g.time).max(0.)
+            } else {
+                0.
+            },
+        );
         d.set("deliveries", c.deliveries as i64);
         d.set("deaths", c.deaths as i64);
         d
@@ -1528,7 +1586,15 @@ impl SimBridge {
                         sim::Destination::Mixed => "mixed",
                     },
                 );
-                d.set("formed", &PackedInt32Array::from(plan.formed.into_iter().map(|k| k as i32).collect::<Vec<_>>()));
+                d.set(
+                    "formed",
+                    &PackedInt32Array::from(
+                        plan.formed
+                            .into_iter()
+                            .map(|k| k as i32)
+                            .collect::<Vec<_>>(),
+                    ),
+                );
                 d.set("pending", plan.pending);
                 d.set("reason", "");
             }
@@ -1567,7 +1633,8 @@ impl SimBridge {
     }
     #[func]
     fn rank(&self, unit: i64, slot: i64) -> i64 {
-        self.game().rank(unit.max(0) as usize, slot.clamp(0, 3) as usize) as i64
+        self.game()
+            .rank(unit.max(0) as usize, slot.clamp(0, 3) as usize) as i64
     }
     #[func]
     fn skill_points(&self, unit: i64) -> i64 {
@@ -1615,7 +1682,11 @@ impl SimBridge {
             d.set("dealt", dealt as i64);
         }
         // item slots 1-6 as last seen (shop index, -1 empty)
-        let slots: Vec<i32> = intel.slots.iter().map(|s| s.map_or(-1, |k| k as i32)).collect();
+        let slots: Vec<i32> = intel
+            .slots
+            .iter()
+            .map(|s| s.map_or(-1, |k| k as i32))
+            .collect();
         d.set("slots", &PackedInt32Array::from(slots));
         d
     }
@@ -1668,11 +1739,21 @@ impl SimBridge {
         let items: Vec<i32> = u.items.iter().map(|&n| n as i32).collect();
         d.set("items", &PackedInt32Array::from(items));
         // inventory slots 1-6 (shop index, -1 empty), the stash, paid recipes
-        let slots: Vec<i32> = g.item_slots(i).iter().map(|s| s.map_or(-1, |k| k as i32)).collect();
+        let slots: Vec<i32> = g
+            .item_slots(i)
+            .iter()
+            .map(|s| s.map_or(-1, |k| k as i32))
+            .collect();
         d.set("slots", &PackedInt32Array::from(slots));
         let p = g.purse(i);
-        d.set("stash", &PackedInt32Array::from(p.stash.iter().map(|&n| n as i32).collect::<Vec<_>>()));
-        d.set("recipes", &PackedInt32Array::from(p.recipes.iter().map(|&n| n as i32).collect::<Vec<_>>()));
+        d.set(
+            "stash",
+            &PackedInt32Array::from(p.stash.iter().map(|&n| n as i32).collect::<Vec<_>>()),
+        );
+        d.set(
+            "recipes",
+            &PackedInt32Array::from(p.recipes.iter().map(|&n| n as i32).collect::<Vec<_>>()),
+        );
         d.set(
             "owned",
             &PackedInt32Array::from(
@@ -1709,11 +1790,20 @@ impl SimBridge {
         d.set("item_cd", &PackedFloat32Array::from(icd));
         let icd_total = PackedFloat32Array::from(&sim::ITEM_COOLDOWN);
         d.set("item_cd_total", &icd_total);
-        let ready: Vec<i32> = (0..sim::ACTIVES).map(|s| g.item_ready(i, s) as i32).collect();
+        let ready: Vec<i32> = (0..sim::ACTIVES)
+            .map(|s| g.item_ready(i, s) as i32)
+            .collect();
         d.set("item_ready", &PackedInt32Array::from(ready));
         d.set("favor", g.inner.shrine.favor[u.team]);
         // the Tide Ember (seconds before it fades, 0 when not held) and Deep Pearls
-        d.set("ember", if e.ember > g.time { e.ember - g.time } else { 0. });
+        d.set(
+            "ember",
+            if e.ember > g.time {
+                e.ember - g.time
+            } else {
+                0.
+            },
+        );
         d.set("pearls", e.pearls as i64);
         d.set("pearl_heal", e.pearl_t.max(0.));
         d.set("pearl_ready", g.pearl_ready(i));
@@ -1740,7 +1830,10 @@ impl SimBridge {
                 + if e.blood { sim::BLOOD_MOON.1 } else { 0. },
         );
         d.set("attack_speed", Self::attack_speed(g, i));
-        d.set("armor", it.armor + if e.armor_t > 0. { e.armor } else { 0. });
+        d.set(
+            "armor",
+            it.armor + if e.armor_t > 0. { e.armor } else { 0. },
+        );
         d.set("evasion", it.evasion);
         d.set("bloodmoon", e.blood);
         // cooldown totals as the sim set them (cooldown x (1 - CDR)), for the sweeps
@@ -1818,8 +1911,15 @@ impl SimBridge {
         d.set("range", u.range);
         d.set("speed", g.speed(i));
         d.set("attack_speed", Self::attack_speed(g, i));
-        let item_armor = if i < 10 { Game::item_stats(&u.items).armor } else { 0. };
-        d.set("armor", item_armor + if e.armor_t > 0. { e.armor } else { 0. });
+        let item_armor = if i < 10 {
+            Game::item_stats(&u.items).armor
+        } else {
+            0.
+        };
+        d.set(
+            "armor",
+            item_armor + if e.armor_t > 0. { e.armor } else { 0. },
+        );
         d.set("respawn", u.respawn);
         d.set("tier", e.wp as i64);
         d.set("lane", e.lane as i64);
@@ -1832,7 +1932,11 @@ impl SimBridge {
         d.set(
             "courier_of",
             if u.kind == Kind::Courier {
-                g.inner.couriers.iter().find(|c| c.unit == i).map_or(-1, |c| c.hero as i64)
+                g.inner
+                    .couriers
+                    .iter()
+                    .find(|c| c.unit == i)
+                    .map_or(-1, |c| c.hero as i64)
             } else {
                 -1
             },
@@ -1844,7 +1948,11 @@ impl SimBridge {
                 let st = &sim::NEUTRALS[n.min(sim::NEUTRALS.len() - 1)];
                 d.set("name", st.name);
                 d.set("bounty", st.gold as i64);
-                d.set("camp", e.camp.map_or("", |c| sim::CAMP_NAMES[g.inner.camps[c].kind]));
+                d.set(
+                    "camp",
+                    e.camp
+                        .map_or("", |c| sim::CAMP_NAMES[g.inner.camps[c].kind]),
+                );
                 d.set(
                     "skill",
                     match n {
@@ -1984,12 +2092,28 @@ impl SimBridge {
                 Category::Upgrade => 1,
                 Category::Consumable => 2,
             };
-            let parts = PackedInt32Array::from(it.parts.iter().map(|&p| p as i32).collect::<Vec<_>>());
-            let recipe = if it.category == Category::Upgrade { it.cost as i64 } else { 0 };
+            let parts =
+                PackedInt32Array::from(it.parts.iter().map(|&p| p as i32).collect::<Vec<_>>());
+            let recipe = if it.category == Category::Upgrade {
+                it.cost as i64
+            } else {
+                0
+            };
             let active = items::active_slot(k).map_or(-1, |s| s as i64);
             a.push(
-                &varray![*n, *d, *c as i64, cat, &parts.to_variant(), recipe, items::shop_stock(k) as i64, active, it.boots, items::stacks(k)]
-                    .to_variant(),
+                &varray![
+                    *n,
+                    *d,
+                    *c as i64,
+                    cat,
+                    &parts.to_variant(),
+                    recipe,
+                    items::shop_stock(k) as i64,
+                    active,
+                    it.boots,
+                    items::stacks(k)
+                ]
+                .to_variant(),
             );
         }
         a
@@ -2026,13 +2150,19 @@ impl SimBridge {
     /// The shop's shelves, in tab order (`items::SHELF_NAMES`).
     #[func]
     fn shelf_names() -> PackedStringArray {
-        items::SHELF_NAMES.iter().map(|s| GString::from(*s)).collect()
+        items::SHELF_NAMES
+            .iter()
+            .map(|s| GString::from(*s))
+            .collect()
     }
     /// The items on shelf `s` (`items::SHELVES`): basics, then upgrades, then finals,
     /// each row ordered to sit under what it builds from.
     #[func]
     fn shelf_items(s: i64) -> PackedInt32Array {
-        let shelf = items::SHELVES.get(s.max(0) as usize).copied().unwrap_or(&[]);
+        let shelf = items::SHELVES
+            .get(s.max(0) as usize)
+            .copied()
+            .unwrap_or(&[]);
         PackedInt32Array::from(shelf.iter().map(|&k| k as i32).collect::<Vec<_>>())
     }
     /// The upgrade tree per item (`ITEMS` order): [shelf, tier (0 basic, 1 upgrade:
@@ -2050,7 +2180,16 @@ impl SimBridge {
             };
             let active = ITEMS[k].active.map_or("", |u| u.name());
             let passive = items::passive_name(k).unwrap_or("");
-            a.push(&varray![items::shelf(k) as i64, tier as i64, active, passive, items::brief(k)].to_variant());
+            a.push(
+                &varray![
+                    items::shelf(k) as i64,
+                    tier as i64,
+                    active,
+                    passive,
+                    items::brief(k)
+                ]
+                .to_variant(),
+            );
         }
         a
     }
@@ -2141,7 +2280,10 @@ impl SimBridge {
     /// passive (never cast).
     #[func]
     fn spell_flags(h: i64, slot: i64) -> i64 {
-        let (h, s) = (h.clamp(0, HEROES.len() as i64 - 1) as usize, slot.clamp(0, 3) as usize);
+        let (h, s) = (
+            h.clamp(0, HEROES.len() as i64 - 1) as usize,
+            slot.clamp(0, 3) as usize,
+        );
         sim::is_unit_target(h, s) as i64
             | (sim::is_mobility(h, s) as i64) << 1
             | (sim::is_ally_target(h, s) as i64) << 2
@@ -2163,7 +2305,10 @@ impl SimBridge {
     /// "flat", "s", "%" or "dist".
     #[func]
     fn ability(h: i64, slot: i64) -> VarDictionary {
-        let a = kit::ability(h.clamp(0, HEROES.len() as i64 - 1) as usize, slot.clamp(0, 3) as usize);
+        let a = kit::ability(
+            h.clamp(0, HEROES.len() as i64 - 1) as usize,
+            slot.clamp(0, 3) as usize,
+        );
         let mut d = VarDictionary::new();
         d.set("aim", Self::aim_name(a.aim));
         d.set("range", a.range);
@@ -2246,7 +2391,11 @@ impl SimBridge {
                 Measure::Distance => "dist",
             };
             let now = if rank > 0 { s.at(rank, ap, atk) } else { -1. };
-            let next = if rank < top { s.at(rank + 1, ap, atk) } else { -1. };
+            let next = if rank < top {
+                s.at(rank + 1, ap, atk)
+            } else {
+                -1.
+            };
             let mut row = VarArray::new();
             row.push(&s.label.to_variant());
             row.push(&m.to_variant());
@@ -2463,7 +2612,10 @@ impl SimBridge {
             if let Some(src) = (0..10)
                 .filter(|&j| g.units[j].team != team && g.units[j].hp > 0.)
                 .min_by(|&a, &b| {
-                    g.units[a].pos.distance(p).total_cmp(&g.units[b].pos.distance(p))
+                    g.units[a]
+                        .pos
+                        .distance(p)
+                        .total_cmp(&g.units[b].pos.distance(p))
                 })
             {
                 g.taunt(i, src, v);
@@ -2578,7 +2730,9 @@ impl SimBridge {
     /// Hero id of unit `i` (-1 for non-heroes).
     #[func]
     fn hero_of(&self, i: i64) -> i64 {
-        self.game().hero_of(i.max(0) as usize).map_or(-1, |h| h as i64)
+        self.game()
+            .hero_of(i.max(0) as usize)
+            .map_or(-1, |h| h as i64)
     }
     #[func]
     fn shop_radius() -> f32 {

@@ -267,8 +267,12 @@ func _title_press(k: String) -> void:
 				audio.toggle_mute()
 			_click_sound()
 		"screen":
-			var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
-			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
+			var p := get_parent()
+			if p and p.has_method("toggle_fullscreen"):
+				p.toggle_fullscreen()
+			else:
+				var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
 			_click_sound()
 		"record":
 			Recorder.toggle()
@@ -417,6 +421,13 @@ func _draw_title(vp: Vector2) -> void:
 	Art.say(root, said, "Enter  play     •     Up / Down  choose     •     1 – 0  pick a hero     •     F9  record     •     Esc  quit",
 		Vector2(x, vp.y - 44), 18, Defs.SOFT, null, 2)
 
+func _is_fullscreen() -> bool:
+	var p := get_parent()
+	if p and p.has_method("is_fullscreen"):
+		return p.is_fullscreen()
+	var m := DisplayServer.window_get_mode()
+	return m == DisplayServer.WINDOW_MODE_FULLSCREEN or m == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN
+
 func _title_label(k: String) -> Array:
 	match k:
 		"quality":
@@ -424,7 +435,7 @@ func _title_label(k: String) -> Array:
 		"sound":
 			return ["Sound", "Off" if audio and audio.muted else "On"]
 		"screen":
-			return ["Display", "Fullscreen" if DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN else "Windowed"]
+			return ["Display", "Fullscreen" if _is_fullscreen() else "Windowed"]
 		"record":
 			if Recorder.blocked():
 				return ["Record Screen", "Blocked (permission)"]

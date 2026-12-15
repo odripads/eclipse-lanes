@@ -23,6 +23,74 @@ var args := {}
 const LOADING_HOLD := 2.5
 
 var _rec_label: Label
+var _fullscreen := false
+var _windowed_pos := Vector2i(-1, -1)
+var _windowed_size := Vector2i(1600, 900)
+
+func is_fullscreen() -> bool:
+	if OS.get_name() == "macOS":
+		return _fullscreen
+	var m := DisplayServer.window_get_mode()
+	return m == DisplayServer.WINDOW_MODE_FULLSCREEN or m == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN
+
+func toggle_fullscreen() -> void:
+	set_fullscreen(not is_fullscreen())
+
+func _apply_fullscreen_bounds() -> void:
+	if not _fullscreen or OS.get_name() != "macOS" or DisplayServer.get_name() == "headless":
+		return
+	var scr := DisplayServer.window_get_current_screen()
+	DisplayServer.window_set_position(DisplayServer.screen_get_position(scr))
+	DisplayServer.window_set_size(DisplayServer.screen_get_size(scr))
+
+func set_fullscreen(enable: bool) -> void:
+	if DisplayServer.get_name() == "headless":
+		_fullscreen = false
+		return
+	if OS.get_name() == "macOS":
+		var scr := DisplayServer.window_get_current_screen()
+		if enable:
+			var cur_mode := DisplayServer.window_get_mode()
+			if not _fullscreen and cur_mode == DisplayServer.WINDOW_MODE_WINDOWED \
+					and not DisplayServer.window_get_flag(DisplayServer.WINDOW_FLAG_BORDERLESS):
+				var cur_size := DisplayServer.window_get_size()
+				if cur_size.x > 0 and cur_size.y > 0:
+					_windowed_pos = DisplayServer.window_get_position()
+					_windowed_size = cur_size
+			if cur_mode == DisplayServer.WINDOW_MODE_FULLSCREEN \
+					or cur_mode == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN:
+				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+			SimBridge.set_macos_fullscreen_chrome(true)
+			DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, true)
+			DisplayServer.window_set_position(DisplayServer.screen_get_position(scr))
+			DisplayServer.window_set_size(DisplayServer.screen_get_size(scr))
+			_fullscreen = true
+			_apply_fullscreen_bounds.call_deferred()
+		else:
+			SimBridge.set_macos_fullscreen_chrome(false)
+			DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, false)
+			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+			var usable := DisplayServer.screen_get_usable_rect(scr)
+			var w := Vector2i(mini(_windowed_size.x, usable.size.x), mini(_windowed_size.y, usable.size.y))
+			if w.x <= 0 or w.y <= 0:
+				w = Vector2i(mini(1600, usable.size.x), mini(900, usable.size.y))
+			var p := _windowed_pos
+			if p.x < usable.position.x or p.y < usable.position.y \
+					or p.x + w.x > usable.end.x or p.y + w.y > usable.end.y:
+				p = usable.position + (usable.size - w) / 2
+			DisplayServer.window_set_size(w)
+			DisplayServer.window_set_position(p)
+			_fullscreen = false
+		return
+	_fullscreen = enable
+	DisplayServer.window_set_mode(
+		DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN if enable else DisplayServer.WINDOW_MODE_WINDOWED)
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_IN or what == NOTIFICATION_WM_WINDOW_FOCUS_IN:
+		if _fullscreen and OS.get_name() == "macOS" and DisplayServer.get_name() != "headless":
+			SimBridge.set_macos_fullscreen_chrome(true)
+			_apply_fullscreen_bounds.call_deferred()
 
 ## A small red REC tag in the top-left corner while a recording runs (Recorder).
 func _rec_tag() -> void:
@@ -67,6 +135,9 @@ func _ready() -> void:
 		w.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
 		w.content_scale_size = Vector2i(1920, 1080)
 		DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_NO_FOCUS, true)
+	elif DisplayServer.get_name() != "headless" and not args.has("smoke") \
+			and not args.has("watch") and not args.has("windowed"):
+		set_fullscreen(true)
 	world = World.new()
 	add_child(world)
 	world.build()
@@ -192,6 +263,8 @@ func _on_leave(restart: bool, hero: int, practice: bool) -> void:
 ## freed ("material is null" at quit). Script teardown frees them, renderer still up.
 func _exit_tree() -> void:
 	Recorder.stop()
+	if OS.get_name() == "macOS" and DisplayServer.get_name() != "headless":
+		SimBridge.set_macos_fullscreen_chrome(false)
 	Models._scenes.clear()
 	Fx._spark_mats.clear()
 	Fx._tex_cache.clear()
@@ -223,8 +296,7 @@ func _unhandled_input(e: InputEvent) -> void:
 					battle.apply_quality(world.quality)
 					battle.hud.toast("Graphics: %s" % world.quality.capitalize())
 			KEY_F:
-				var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
-				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
+				toggle_fullscreen()
 			KEY_ESCAPE:
 				# hero select goes back to the title (menu.gd); Esc on the title quits
 				if battle == null and menu and menu.visible and menu.screen == Menu.Screen.TITLE:

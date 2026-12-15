@@ -4747,3 +4747,23 @@ func _round7() -> void:
 	_check("round7", outlined,
 		"#28 translucent hero warm-up uses runtime outline hulls and material overlays on %d meshes" % meshes.size())
 	model.queue_free()
+
+	_macos_fullscreen_safe()
+
+func _macos_fullscreen_safe() -> void:
+	var MainScript: Script = load("res://scripts/main.gd")
+	var m: Node = MainScript.new()
+	m.args = {"smoke": ""}
+	var stay_windowed := not bool(m.is_fullscreen())
+	m.set_fullscreen(true)
+	var headless_still_off := not bool(m.is_fullscreen())
+	m.free()
+	var restored := true
+	var opts := 0
+	if OS.get_name() == "macOS":
+		var ok: bool = SimBridge.set_macos_fullscreen_chrome(false)
+		opts = SimBridge.macos_presentation_options()
+		restored = ok and opts == 0
+	_check("display", stay_windowed and headless_still_off and restored,
+		"headless stays windowed (%s/%s) and macOS presentation chrome restores safely (opts=%d)" % [
+			stay_windowed, headless_still_off, opts])
