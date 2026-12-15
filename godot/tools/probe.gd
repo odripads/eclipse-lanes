@@ -3238,6 +3238,67 @@ func _tiers() -> void:
 				detail = "ramp %d: %.2f -> %.2f m (tiers %.2f -> %.2f), steady %s" % [k / 7, hs[0], hs[24], lo, hi, steady]
 	_check("tiers", ramps.size() == 126 and climb_bad == 0,
 		"%d ramps climb steadily from their foot to their top's tier height; %d not %s" % [ramps.size() / 7, climb_bad, detail])
+	# P1 #12: front-to-back terrain raycast hits north-facing cliff lips across all zooms
+	var w := World.new()
+	w.mg = mg
+	var rview := SubViewport.new()
+	rview.size = Vector2i(1920, 1080)
+	root.add_child(rview)
+	var rcam := Camera3D.new()
+	rview.add_child(rcam)
+	rcam.current = true
+	rcam.fov = CameraRig.FOV
+	var lips: Array[Vector2] = []
+	for k in range(0, pts.size(), 3):
+		if int(pts[k + 2]) != 2:
+			continue
+		var lx: float = pts[k]
+		var ly: float = pts[k + 1]
+		if lx < 400.0 or lx > Defs.SIZE - 400.0 or ly < 400.0 or ly > Defs.SIZE - 400.0:
+			continue
+		if mg.height(lx, ly) - mg.height(lx, ly - 70.0) > 1.3:
+			lips.append(Vector2(lx, ly))
+			if lips.size() >= 12:
+				break
+	var ray_cases := 0
+	var ray_bad := 0
+	var ray_note := ""
+	for z: float in [CameraRig.ZMIN, 1.0, CameraRig.ZMAX]:
+		for lip in lips:
+			var foc := Vector2(lip.x, lip.y + 340.0)
+			rcam.global_transform = CameraRig.view_at(w.at(foc.x, foc.y), z)
+			var base_s := rcam.unproject_position(w.at(lip.x, lip.y))
+			for dy: float in [-8.0, -3.0, 0.0, 3.0, 8.0]:
+				var sc := base_s + Vector2(0.0, dy)
+				if sc.x < 10.0 or sc.x > 1910.0 or sc.y < 10.0 or sc.y > 1070.0:
+					continue
+				var ro := rcam.project_ray_origin(sc)
+				var rd := rcam.project_ray_normal(sc)
+				var got := w.ray_ground(ro, rd)
+				# ultra-fine 0.02 m front-to-back oracle for first surface crossing
+				var t0_ref := maxf(0.0, (World.RAY_H_MAX - ro.y) / rd.y)
+				var t1_ref := maxf(t0_ref + 0.01, (World.RAY_H_MIN - ro.y) / rd.y)
+				var ref_t := t1_ref
+				var t_cur := t0_ref
+				while t_cur <= t1_ref:
+					var rp_ref := ro + rd * t_cur
+					if rp_ref.y <= mg.height(rp_ref.x / Defs.S, rp_ref.z / Defs.S):
+						ref_t = t_cur
+						break
+					t_cur += 0.02
+				var ref_p := ro + rd * ref_t
+				var got_t := (got - ro).dot(rd)
+				ray_cases += 1
+				if absf(got_t - ref_t) > 0.16 or absf(got.y - ref_p.y) > 0.12:
+					ray_bad += 1
+					if ray_note == "":
+						ray_note = "z=%.2f lip(%.0f,%.0f) dy=%.0f: got t=%.2f y=%.2f vs first-hit t=%.2f y=%.2f" % [
+							z, lip.x, lip.y, dy, got_t, got.y, ref_t, ref_p.y]
+	_check("tiers", lips.size() >= 6 and ray_cases > 100 and ray_bad == 0,
+		"cliff-lip raycast across 3 zooms (%d north-facing lips, %d rays): %d projected past first hit %s" % [
+			lips.size(), ray_cases, ray_bad, ray_note])
+	rview.free()
+	w.free()
 
 # ------------------------------------------------------------------ round 4: escapes
 
