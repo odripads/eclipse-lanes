@@ -251,9 +251,13 @@ func modal() -> bool:
 	return _pause or _end != 0
 
 func mouse_over_ui() -> bool:
+	if root == null:
+		return modal()
+	return mouse_over_ui_at(root.get_local_mouse_position())
+
+func mouse_over_ui_at(m: Vector2) -> bool:
 	if modal():
 		return true
-	var m := root.get_local_mouse_position()
 	for k in rects:
 		if (rects[k] as Rect2).has_point(m):
 			return true
@@ -374,19 +378,18 @@ func _input(e: InputEvent) -> void:
 		return
 	if hit == "minimap":
 		var p := _map_point(m)
-		if left and mb.alt_pressed and not battle.aim_tp:
-			# Alt + click: ping there for the team
-			battle.ping(p)
+		if left and mb.alt_pressed:
+			# Match field priority: Alt + left-click pings only when no spell/ward/TP is armed
+			if not (battle.aim_tp or battle.aim_ward or battle.aim_slot >= 0):
+				battle.ping(p)
 			return
-		if battle.aim_tp:
-			# an aimed Lodestar Scroll: a left click picks the tower there, a right cancels
-			if left or right:
-				battle.minimap_click(p, mb.button_index)
-		elif left and not battle.attack_armed:
-			_drag_map = true
-			battle.minimap_click(p, MOUSE_BUTTON_LEFT)
-		elif right or (left and battle.attack_armed):
+		if right:
 			battle.minimap_click(p, MOUSE_BUTTON_RIGHT)
+			return
+		if left:
+			if not battle.is_armed():
+				_drag_map = true
+			battle.minimap_click(p, MOUSE_BUTTON_LEFT)
 		return
 	if hit.begins_with("inv"):
 		if mb.button_index == MOUSE_BUTTON_RIGHT:
@@ -2691,7 +2694,9 @@ func _messages(st: Dictionary) -> void:
 			msg = "Lodestar Scroll    •    Click an allied tower or fountain (field or minimap)    •    Right-click cancels"
 	elif battle.aim_slot >= 0:
 		var spell_name: String = battle.spells[battle.aim_slot][0]
-		if bool(battle.aim_plan.get("walk", false)):
+		if mouse_over_ui():
+			msg = "%s    •    Over UI: release cancels" % spell_name
+		elif bool(battle.aim_plan.get("walk", false)):
 			msg = "%s    •    Out of range: walks into range, then casts    •    Right-click to cancel" % spell_name
 		else:
 			msg = "%s    •    Release to cast    •    Right-click to cancel" % spell_name

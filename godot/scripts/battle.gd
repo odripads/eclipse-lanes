@@ -572,8 +572,8 @@ func _unhandled_input(e: InputEvent) -> void:
 	var slot := SLOT_KEYS.find(k.physical_keycode)
 	if not k.pressed:
 		if slot >= 0 and slot == aim_slot:
-			# quick cast: the spell goes off where the cursor is when the key comes up
-			cast(slot, get_viewport().get_mouse_position())
+			# quick cast: cancel if released over blocking UI so it never casts behind it
+			release_quick_cast(slot, get_viewport().get_mouse_position())
 		return
 	if k.echo:
 		return
@@ -897,6 +897,20 @@ func _refused(k: int, j: int) -> void:
 	else:
 		hud.toast("%s can't be used now    •    Stunned, rooted or no target" % item_name)
 
+## True while any spell, Watchlight, Lodestar Scroll or attack-move is armed.
+func is_armed() -> bool:
+	return aim_slot >= 0 or aim_ward or aim_tp or attack_armed
+
+## Quick-cast key release: cancel cleanly if the cursor sits over blocking UI (shop,
+## inventory, scoreboard, minimap, console) instead of casting behind it.
+func release_quick_cast(slot: int, screen: Vector2) -> bool:
+	var ui_pt := hud.root.get_canvas_transform().affine_inverse() * screen if hud != null and hud.root != null else screen
+	if hud != null and hud.mouse_over_ui_at(ui_pt):
+		disarm()
+		return false
+	cast(slot, screen)
+	return true
+
 ## No spell, ward, teleport or attack-move armed any more.
 func disarm() -> void:
 	aim_slot = -1
@@ -1203,21 +1217,26 @@ func courier(deliver: bool) -> void:
 			audio.ui("error")
 		hud.toast("Your stash is empty" if me_alive() else "The courier waits until you respawn")
 
-## A click on the minimap at sim point `p`: right gives a move (or attack-move) order,
-## left moves the camera, or picks the teleport's tower while a Lodestar Scroll is aimed.
+## A click on the minimap at sim point `p`: shares the field's armed priority order.
+## Right-click cancels any armed aim before issuing a move order; left-click confirms TP
+## or attack-move, cancels non-minimap aims (spell/ward), or jumps the camera when idle.
 ## Middle and auxiliary mouse buttons are ignored so camera middle-drag never sends an order.
 func minimap_click(p: Vector2, button: int) -> void:
 	if button != MOUSE_BUTTON_LEFT and button != MOUSE_BUTTON_RIGHT:
 		return
-	if aim_tp and button == MOUSE_BUTTON_LEFT:
-		teleport(p)
+	if button == MOUSE_BUTTON_RIGHT:
+		if is_armed():
+			disarm()
+		else:
+			order_at(p, false)
 		return
 	if aim_tp:
+		teleport(p)
+	elif aim_ward or aim_slot >= 0:
 		disarm()
-		return
-	if button == MOUSE_BUTTON_RIGHT:
-		order_at(p, attack_armed)
+	elif attack_armed:
 		attack_armed = false
+		order_at(p, true)
 	else:
 		rig.jump(p)
 
@@ -1233,6 +1252,10 @@ func _update_aim() -> void:
 		return
 	aim_tp = false
 	if aim_ward and me_alive():
+		if hud != null and hud.mouse_over_ui():
+			aim_plan = {}
+			fx.aim({}, Color.WHITE)
+			return
 		var wp := rig.sim_at(get_viewport().get_mouse_position())
 		aim_plan = bridge.ward_plan(wp.x, wp.y)
 		var wv := units.view(0)
@@ -1241,6 +1264,10 @@ func _update_aim() -> void:
 	aim_ward = false
 	if aim_slot < 0 or not me_alive():
 		aim_slot = -1 if not me_alive() else aim_slot
+		aim_plan = {}
+		fx.aim({}, Color.WHITE)
+		return
+	if hud != null and hud.mouse_over_ui():
 		aim_plan = {}
 		fx.aim({}, Color.WHITE)
 		return

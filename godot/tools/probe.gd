@@ -1655,6 +1655,48 @@ func _aim_battle(world: World, fx: Fx, layer: UnitLayer) -> void:
 	var cd: PackedFloat32Array = b.bridge.hero_state(0)["cd"]
 	_check("preview", b.aim_slot == -1 and cd[0] == 0.0 and b.bridge.take_spawned().is_empty(),
 		"Battle: Frost Lance armed, right-click cancels: aim %d, cooldown %.1f" % [b.aim_slot, cd[0]])
+	# P1 #15: quick-cast release over blocking UI (shop, inventory, minimap) cancels instead of casting behind it;
+	# right-click on minimap with armed aim cancels without moving; Alt+click on minimap while armed does not ping.
+	var vp15 := Vector2(1920, 1080)
+	hud._vp = vp15
+	hud.rects = {
+		"shop_panel": Hud.shop_panel_rect(vp15),
+		"minimap": Hud.map_rect(vp15),
+		"inv0": Rect2(Hud.console_rect(vp15).end.x - 220, Hud.console_rect(vp15).position.y + 30, 62, 62),
+	}
+	var ui_cancel_ok := true
+	for rkey: String in ["shop_panel", "inv0", "minimap"]:
+		b.begin_aim(0)
+		var fired := b.release_quick_cast(0, (hud.rects[rkey] as Rect2).get_center())
+		ui_cancel_ok = ui_cancel_ok and not fired and b.aim_slot == -1
+	var pos0 := Vector2(b.cur[Defs.U_X], b.cur[Defs.U_Y])
+	var mm_c := (hud.rects["minimap"] as Rect2).get_center()
+	b.begin_aim(0)
+	var alt_ev := InputEventMouseButton.new()
+	alt_ev.button_index = MOUSE_BUTTON_LEFT
+	alt_ev.pressed = true
+	alt_ev.alt_pressed = true
+	alt_ev.position = mm_c
+	alt_ev.global_position = mm_c
+	hud._input(alt_ev)
+	var no_ping_armed := b.bridge.pings().is_empty() and b.aim_slot == 0
+	_click(hud, mm_c, MOUSE_BUTTON_RIGHT)
+	var rc_disarmed_spell := b.aim_slot == -1
+	b.aim_ward = true
+	_click(hud, mm_c, MOUSE_BUTTON_RIGHT)
+	var rc_disarmed_ward := not b.aim_ward
+	b.attack_armed = true
+	_click(hud, mm_c, MOUSE_BUTTON_RIGHT)
+	var rc_disarmed_atk := not b.attack_armed
+	for t in 15:
+		b.bridge.tick()
+	var u15 := b.bridge.units()
+	var stayed_put := Vector2(u15[Defs.U_X], u15[Defs.U_Y]).distance_to(pos0) < 1.0
+	var cd15: PackedFloat32Array = b.bridge.hero_state(0)["cd"]
+	_check("preview", ui_cancel_ok and no_ping_armed and rc_disarmed_spell and rc_disarmed_ward and rc_disarmed_atk and stayed_put and cd15[0] == 0.0,
+		"P1 #15 armed UI priority: quick-cast release over shop/inv/minimap cancelled %s, Alt+click armed skipped ping %s, minimap right-click disarmed spell %s/ward %s/atk %s without moving %s (cd %.1f)" % [
+			ui_cancel_ok, no_ping_armed, rc_disarmed_spell, rc_disarmed_ward, rc_disarmed_atk, stayed_put, cd15[0]])
+	hud.rects.clear()
 	b.begin_aim(0)
 	var plan := b.aim_at(0, screen)
 	click.call(MOUSE_BUTTON_LEFT)
