@@ -129,6 +129,9 @@ pub struct Fx {
     /// when either end was in its sight at that moment). Clients draw an effect
     /// only for a team that saw it.
     pub seen: [bool; 2],
+    /// Whether each team may see the origin. A visible impact can remain public
+    /// while a concealed caster's beam origin stays masked.
+    pub from_seen: [bool; 2],
 }
 pub struct Game {
     pub units: Vec<Unit>,

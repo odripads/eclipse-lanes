@@ -252,13 +252,14 @@ impl Game {
                 (PingKind::Fight, Some((t, _))) => Task::Rally(ping.pos, Some(t)),
                 _ => Task::Rally(ping.pos, None),
             };
-            if self.answering(j) && self.inner.ex[j].task.map(|t| t.0) == Some(task) {
-                continue;
-            }
             if self.inner.ex[j].answered.is_some_and(|seq| seq >= ping.seq as f32) {
                 continue;
             }
             self.inner.ex[j].answered = Some(ping.seq as f32);
+            self.inner.ex[j].called_kind = Some(ping.kind);
+            if self.answering(j) && self.inner.ex[j].task.map(|t| t.0) == Some(task) {
+                continue;
+            }
             if self.difficulty_of(j) == Difficulty::Easy && self.rand() < 0.4 {
                 continue;
             }
@@ -469,6 +470,49 @@ pub(crate) mod ping_tests {
                 Some(Task::Rally(correction, None))
             );
         }
+    }
+
+    #[test]
+    fn repeating_the_current_task_consumes_its_sequence_without_replaying_older_calls() {
+        let mut g = lab();
+        g.inner.ex[1].stun = 0.;
+        g.units[1].pos = SPOT;
+        for j in 2..5 {
+            g.inner.ex[j].retreat = true;
+        }
+        let a = SPOT + vec2(250., 0.);
+        let b = SPOT + vec2(-250., 0.);
+        assert_eq!(g.ping(a), Some(PingKind::Gather));
+        g.inner.ex[1].channel = 2.;
+        assert_eq!(g.ping(b), Some(PingKind::Gather));
+        g.inner.ex[1].channel = 0.;
+        assert_eq!(g.ping(a), Some(PingKind::Gather));
+        assert_eq!(g.inner.ex[1].answered, Some(3.));
+        g.answer_pings(0);
+        assert_eq!(g.inner.ex[1].task.map(|t| t.0), Some(Task::Rally(a, None)));
+    }
+
+    #[test]
+    fn distant_gather_calls_do_not_require_a_teleport_recheck() {
+        let mut g = lab();
+        g.inner.ex[1].stun = 0.;
+        g.inner.ex[1].role = Role::Support;
+        g.units[1].pos = SPOT;
+        for j in 2..5 {
+            g.inner.ex[j].retreat = true;
+        }
+        let p = (0..8)
+            .flat_map(|x| (0..8).map(move |y| vec2(300. + 600. * x as f32, 300. + 600. * y as f32)))
+            .find(|&p| {
+                g.units[1].pos.distance(p) >= PING_FIGHT_REACH && g.ping_kind(0, p) == (PingKind::Gather, None)
+            })
+            .unwrap();
+        assert_eq!(g.ping(p), Some(PingKind::Gather));
+        assert!(g.answering(1));
+        assert!(!g.tp_viable(1, p, Some(Task::Rally(p, None))));
+        g.ai(1);
+        assert_eq!(g.inner.ex[1].task.map(|t| t.0), Some(Task::Rally(p, None)));
+        assert!(g.answering(1));
     }
 
     #[test]

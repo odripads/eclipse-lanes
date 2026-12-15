@@ -418,9 +418,12 @@ impl Match {
             // a Watchlight's slot key aims it (a left click plants it); a Lodestar
             // Scroll's aims a teleport, as T does
             if item == Some(sim::WATCHLIGHT) {
-                if self.g.units[0].hp > 0. {
+                if self.g.units[0].hp > 0. && !self.g.items_disabled(0) {
                     self.tp_aim = false;
                     self.ward_aim = true;
+                } else if self.g.items_disabled(0) {
+                    a.ui("error");
+                    self.toast("Watchlight can't be planted now    •    Items are disabled");
                 }
                 continue;
             }
@@ -779,7 +782,7 @@ impl Match {
                 continue;
             }
             if e.kind >= 7 {
-                hud::spell_fx(e, g.time);
+                hud::spell_fx(e, g.time, 0);
                 continue;
             }
             let t = (1. - e.life / e.duration).clamp(0., 1.);
@@ -1032,4 +1035,52 @@ fn tab_in_the_shop_only_sets_goals_and_its_scoreboard_blocks_the_minimap() {
     press(&mut s, map, false, true);
     assert_eq!(orders, [(None, Vec2::splat(SIZE * 0.5))]);
     assert!(matches!(s.g.inner.ex[0].order, sim::Order::Move(_)));
+}
+
+#[test]
+fn active_item_feedback_covers_every_active_and_uses_inventory_keys() {
+    let mut m = Match::with_seed(0, false, 11);
+    assert_eq!(sim::active_slot(sim::LODESTAR), Some(15));
+    for &k in &sim::ACTIVE_ITEMS {
+        let slot = sim::active_slot(k).unwrap();
+        m.fx.press_item(slot);
+        m.fx.fail_item(slot);
+        m.g.units[0].items[k] = 1;
+        m.fx.update(0.1, &m.g, Vec2::ZERO);
+    }
+    for (slot, &k) in [
+        sim::HASTEWEAVE_BOOTS,
+        sim::SUNSTRIDE_SABATONS,
+        sim::GALEBORNE_GREAVES,
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert!(sim::active_slot(k).is_some());
+        assert_eq!(hud::item_key(k, slot), ["1", "2", "3"][slot]);
+    }
+    assert_eq!(hud::item_key(sim::LODESTAR, 5), "T");
+    assert_eq!(hud::item_key(sim::WATCHLIGHT, 3), "4");
+}
+
+#[test]
+fn ground_clicks_never_make_a_second_pick_at_the_destination() {
+    let mut m = Match::with_seed(0, false, 13);
+    let p = m.g.units[0].pos + vec2(200., 0.);
+    m.g.units[5].pos = p;
+    m.g.update_sight();
+    assert!(m.issue_order(None, p, false));
+    assert!(matches!(m.g.inner.ex[0].order, sim::Order::Move(at) if at == p));
+
+    m.pointer_press(
+        Layer::Minimap,
+        MAP.center(),
+        true,
+        |_| {},
+        |s, pick, point| {
+            assert_eq!(pick, None);
+            s.issue_order(pick, point, false);
+        },
+    );
+    assert!(matches!(m.g.inner.ex[0].order, sim::Order::Move(_)));
 }

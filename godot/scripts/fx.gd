@@ -999,8 +999,10 @@ func _tick_entries(list: Array, dt: float) -> Array:
 # ------------------------------------------------------------------ spells
 
 ## A newly spawned, visibility-approved sim effect: kind, team, from/to, radius, duration, hero, slot.
-func spell(kind: int, team: int, from: Vector2, to: Vector2, radius: float, duration: float, hero: int, slot: int) -> void:
-	var a := world.at(from.x, from.y)
+## `from_seen` masks a concealed caster's beam without hiding its public impact.
+func spell(kind: int, team: int, from: Vector2, to: Vector2, radius: float, duration: float, hero: int, slot: int, from_seen := true) -> void:
+	var origin := from if from_seen or kind != 19 else to
+	var a := world.at(origin.x, origin.y)
 	var b := world.at(to.x, to.y)
 	var r := radius * S
 	var col: Color = Defs.TEAM[team]

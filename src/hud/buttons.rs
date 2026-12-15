@@ -24,7 +24,15 @@ const ATK_C: Color = color_u8!(255, 178, 98, 255);
 const BUFFED: Color = color_u8!(130, 230, 120, 255);
 const GOLD_DEEP: Color = color_u8!(176, 132, 62, 255);
 const KEYS: [&str; 4] = ["Q", "W", "E", "R"];
-const ITEM_KEYS: [&str; 3] = ["Z", "X", "C"];
+const ITEM_KEYS: [&str; 6] = ["1", "2", "3", "4", "5", "6"];
+
+pub fn item_key(k: usize, slot: usize) -> &'static str {
+    if k == sim::LODESTAR {
+        "T"
+    } else {
+        ITEM_KEYS.get(slot).copied().unwrap_or("")
+    }
+}
 /// Rank pips and ability names under the buttons.
 const PIP_Y: f32 = 867.;
 const NAME_Y: f32 = 885.;
@@ -120,10 +128,10 @@ pub struct Feedback {
     press: [f32; 4],
     lift: [f32; 4],
     was: [f32; 4],
-    item_ready: [f32; 3],
-    item_fail: [f32; 3],
-    item_press: [f32; 3],
-    item_was: [f32; 3],
+    item_ready: [f32; sim::ACTIVES],
+    item_fail: [f32; sim::ACTIVES],
+    item_press: [f32; sim::ACTIVES],
+    item_was: [f32; sim::ACTIVES],
     slot_lift: [f32; 6],
     status_prev: [f32; N_STATUS],
     status_max: [f32; N_STATUS],
@@ -156,7 +164,7 @@ impl Feedback {
             *v = 1.;
         }
     }
-    /// Active item `slot` (Z X C) was used.
+    /// Active item `slot` (`ACTIVE_ITEMS` order) was used.
     pub fn press_item(&mut self, slot: usize) {
         if let Some(v) = self.item_press.get_mut(slot) {
             *v = 1.;
@@ -190,7 +198,7 @@ impl Feedback {
             let hot = if ability(i).contains(mouse) { 1. } else { 0. };
             self.lift[i] = ease(self.lift[i], hot, dt * 9.);
         }
-        for s in 0..3 {
+        for s in 0..sim::ACTIVES {
             let cd = g.item_cooldown(0, s);
             if self.item_was[s] > 0. && cd <= 0. {
                 self.item_ready[s] = 1.;
@@ -584,7 +592,13 @@ impl Match {
                 Color::new(0.02, 0.03, 0.04, 0.84),
             );
             draw_rectangle_lines(key.x, key.y, key.w, key.h, 1., GOLD.with_alpha(0.55));
-            ui.mid("T", key.center().x, key.bottom() - 3.5, 12., WARD_C);
+            ui.mid(
+                item_key(k, s),
+                key.center().x,
+                key.bottom() - 3.5,
+                12.,
+                WARD_C,
+            );
             let n = format!("×{}", g.units[0].items[k]);
             outlined(ui, &n, r.right() - 14., r.bottom() - 4., 14., LIGHT, false);
             return;
@@ -637,7 +651,13 @@ impl Match {
             1.,
             icons::TIER_COLS[icons::Tier::Active as usize].with_alpha(0.55),
         );
-        ui.mid(ITEM_KEYS[j], key.center().x, key.bottom() - 3.5, 12., LIGHT);
+        ui.mid(
+            item_key(k, s),
+            key.center().x,
+            key.bottom() - 3.5,
+            12.,
+            LIGHT,
+        );
         if left > 0. {
             outlined(
                 ui,
@@ -1213,7 +1233,7 @@ impl Match {
 
     /// Item `k`'s tooltip: its icon in its tier's frame, name, tier, what it gives (and
     /// does, for an active) and its resale.
-    pub(super) fn item_tip(&self, ui: &Ui, k: usize) {
+    pub(super) fn item_tip(&self, ui: &Ui, k: usize, slot: usize) {
         let (name, desc, _) = SHOP[k];
         let t = icons::tier(k);
         let tc = icons::TIER_COLS[t as usize];
@@ -1238,9 +1258,9 @@ impl Match {
             13.,
             tc,
         );
-        if let Some(s) = sim::active_slot(k) {
+        if sim::active_slot(k).is_some() {
             ui.text(
-                &format!("{} to use", ITEM_KEYS[s]),
+                &format!("{} to use", item_key(k, slot)),
                 r.right() - 84.,
                 r.y + 34.,
                 15.,

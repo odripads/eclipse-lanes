@@ -8,7 +8,7 @@ mod icons;
 mod juice;
 mod paint;
 mod spells;
-pub use buttons::Feedback;
+pub use buttons::{item_key, Feedback};
 use buttons::{relic_icon, UNAFFORD_C};
 pub use juice::Juice;
 pub use spells::spell_fx;
@@ -403,7 +403,12 @@ impl Match {
             }
         }
         self.mark = p;
-        self.g.order(p.clamp(Vec2::ZERO, Vec2::splat(SIZE)), attack);
+        let p = p.clamp(Vec2::ZERO, Vec2::splat(SIZE));
+        if pick.is_some() {
+            self.g.order(p, attack);
+        } else {
+            self.g.order_ground(p, attack);
+        }
         true
     }
 
@@ -865,7 +870,7 @@ impl Match {
             if let Some(item) = items[k] {
                 self.item_slot(ui, k, item);
                 if slot(k).contains(m) {
-                    item_tip = Some(item);
+                    item_tip = Some((k, item));
                 }
             } else {
                 self.empty_slot(k);
@@ -926,8 +931,8 @@ impl Match {
         self.channel_bar(ui);
         if let Some(i) = tooltip {
             self.spell_tip(ui, i);
-        } else if let Some(item) = item_tip {
-            self.item_tip(ui, item);
+        } else if let Some((slot, item)) = item_tip {
+            self.item_tip(ui, item, slot);
         } else if let Some((k, v, r)) = status_tip {
             self.status_tip(ui, k, v, r);
         } else if let Some((k, r)) = relic_tip {

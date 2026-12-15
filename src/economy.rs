@@ -163,6 +163,87 @@ pub fn slots_used(pool: &[usize; ITEM_KINDS]) -> usize {
         .sum()
 }
 
+fn courier_load(
+    inv: &[usize; ITEM_KINDS],
+    stash: &[usize; ITEM_KINDS],
+    paid: &[usize; ITEM_KINDS],
+    initial: &[usize; ITEM_KINDS],
+) -> ([usize; ITEM_KINDS], [usize; ITEM_KINDS]) {
+    fn required(
+        k: usize,
+        held: &mut [usize; ITEM_KINDS],
+        stash: &[usize; ITEM_KINDS],
+        recipes: &mut [usize; ITEM_KINDS],
+        take: &mut [usize; ITEM_KINDS],
+    ) -> bool {
+        if ITEMS[k].category != Category::Upgrade {
+            if held[k] > 0 {
+                held[k] -= 1;
+                return true;
+            }
+            if take[k] < stash[k] {
+                take[k] += 1;
+                return true;
+            }
+            return false;
+        }
+        if recipes[k] == 0 {
+            return false;
+        }
+        let (mut h, mut r, mut t) = (*held, *recipes, *take);
+        r[k] -= 1;
+        for &p in ITEMS[k].parts {
+            if !required(p, &mut h, stash, &mut r, &mut t) {
+                return false;
+            }
+        }
+        *held = h;
+        *recipes = r;
+        *take = t;
+        true
+    }
+
+    let mut held = sum_pools(inv, initial);
+    let mut recipes = *paid;
+    let mut take = [0; ITEM_KINDS];
+    for k in (0..ITEM_KINDS).rev() {
+        while recipes[k] > 0 {
+            let (mut h, mut r, mut t) = (held, recipes, take);
+            if !required(k, &mut h, stash, &mut r, &mut t) {
+                break;
+            }
+            (held, recipes, take) = (h, r, t);
+        }
+    }
+
+    let mut carry = *initial;
+    let mut left = *stash;
+    for k in 0..ITEM_KINDS {
+        while take[k] > 0 {
+            let mut next = carry;
+            next[k] += 1;
+            if slots_used(&next) > MAX_ITEMS {
+                break;
+            }
+            carry = next;
+            left[k] -= 1;
+            take[k] -= 1;
+        }
+    }
+    for k in 0..ITEM_KINDS {
+        while left[k] > 0 {
+            let mut next = carry;
+            next[k] += 1;
+            if slots_used(&next) > MAX_ITEMS {
+                break;
+            }
+            carry = next;
+            left[k] -= 1;
+        }
+    }
+    (carry, left)
+}
+
 /// Combine every recipe paid for whose parts are in one place: the inventory,
 /// the stash, or (`together`: the hero is at its base shop) both. Recipes made
 /// of other completed items wait for those to form first. Returns the items
@@ -753,6 +834,46 @@ impl Game {
         }
     }
 
+    /// The goal transaction when the next quick-buy step also pays every remaining
+    /// recipe and forms the goal immediately.
+    pub fn quick_buy_completion(&self, i: usize) -> Option<PurchasePlan> {
+        let goal = self.inner.purse[i].goal?;
+        let next = self.quick_buy_next(i)?;
+        let plan = self.purchase_plan(i, goal).ok()?;
+        if !plan.formed.contains(&goal) {
+            return None;
+        }
+        let mut free = self.owned_pool(i);
+        let mut recipes = self.inner.purse[i].recipes;
+        let mut buy = [0; ITEM_KINDS];
+        let mut pay = [0; ITEM_KINDS];
+        if !plan_item(
+            goal,
+            true,
+            self.shops_in_reach(i),
+            &mut free,
+            &mut recipes,
+            &mut buy,
+            &mut pay,
+        ) {
+            return None;
+        }
+        let completes = if next == goal {
+            buy.iter().all(|&n| n == 0)
+        } else {
+            buy[next] == 1 && buy.iter().sum::<usize>() == 1
+        };
+        completes.then_some(plan)
+    }
+
+    /// Gold the next quick-buy step costs, including a recipe it immediately pays.
+    pub fn quick_buy_price(&self, i: usize) -> Option<usize> {
+        if let Some(plan) = self.quick_buy_completion(i) {
+            return Some(plan.gold);
+        }
+        self.quick_buy_next(i).and_then(|k| self.price_now(i, k))
+    }
+
     /// Quick-buy for hero `i`: buy the goal's next missing part (or its last
     /// recipes). False when there is nothing affordable to buy.
     pub(crate) fn quick_buy_by(&mut self, i: usize) -> bool {
@@ -772,16 +893,18 @@ impl Game {
             let Some(k) = self.quick_buy_next(0) else {
                 break;
             };
+            let completed = self.quick_buy_completion(0).and_then(|_| self.inner.purse[0].goal);
             if !self.buy_by(0, k) {
                 break;
             }
-            if let Some(old) = self.inner.auto_purchases.iter().rposition(|&bought| bought == k) {
+            let event = completed.unwrap_or(k);
+            if let Some(old) = self.inner.auto_purchases.iter().rposition(|&bought| bought == event) {
                 self.inner.auto_purchases.remove(old);
             }
             if self.inner.auto_purchases.len() == 32 {
                 self.inner.auto_purchases.remove(0);
             }
-            self.inner.auto_purchases.push(k);
+            self.inner.auto_purchases.push(event);
         }
     }
 
@@ -914,19 +1037,12 @@ impl Game {
         if c.called {
             return Delivery::AlreadyQueued;
         }
-        let mut carry = [0; ITEM_KINDS];
-        let mut stash = self.inner.purse[i].stash;
-        for k in 0..ITEM_KINDS {
-            while stash[k] > 0 {
-                let mut next = carry;
-                next[k] += 1;
-                if slots_used(&next) > MAX_ITEMS {
-                    break;
-                }
-                carry = next;
-                stash[k] -= 1;
-            }
-        }
+        let (carry, stash) = courier_load(
+            &self.units[i].items,
+            &self.inner.purse[i].stash,
+            &self.inner.purse[i].recipes,
+            &[0; ITEM_KINDS],
+        );
         if !self.hand_over_plan(i, carry, stash).moved {
             return Delivery::NoSpace;
         }
@@ -979,20 +1095,16 @@ impl Game {
                 if !self.alive(h) || slots_used(&self.inner.purse[h].stash) == 0 {
                     return;
                 }
-                // load what fits on its back
+                // Recipe parts board first so unrelated cargo cannot strand a paid item.
+                let (carry, stash) = courier_load(
+                    &self.units[h].items,
+                    &self.inner.purse[h].stash,
+                    &self.inner.purse[h].recipes,
+                    &self.inner.couriers[h].carry,
+                );
+                self.inner.purse[h].stash = stash;
                 let c = &mut self.inner.couriers[h];
-                let stash = &mut self.inner.purse[h].stash;
-                for k in 0..ITEM_KINDS {
-                    while stash[k] > 0 {
-                        let mut next = c.carry;
-                        next[k] += 1;
-                        if slots_used(&next) > MAX_ITEMS {
-                            break;
-                        }
-                        c.carry = next;
-                        stash[k] -= 1;
-                    }
-                }
+                c.carry = carry;
                 c.errand = Errand::Deliver(h);
             }
             Errand::Deliver(_) => {
@@ -1495,7 +1607,7 @@ impl Game {
                 self.silence(j, t);
                 self.assist_tag(i, j);
                 let q = self.units[j].pos;
-                self.fx(pos, q, 0., team, 0.3, 19);
+                self.targeted_fx(i, pos, q, 0.3, 19);
                 self.fx(q, q, 50., team, t, 9);
             }
             // frost ring: hurt and slow enemies near
@@ -1616,7 +1728,7 @@ impl Game {
                 e.hex = e.hex.max(t);
                 self.assist_tag(i, j);
                 let q = self.units[j].pos;
-                self.fx(pos, q, 0., team, 0.3, 19);
+                self.targeted_fx(i, pos, q, 0.3, 19);
                 self.fx(q, q, 50., team, t, 9);
             }
             // attack speed and lifesteal, at a price in damage taken
@@ -1654,7 +1766,7 @@ impl Game {
                 for n in near {
                     self.damage(i, n, d * part, true);
                 }
-                self.fx(pos, q, 0., team, 0.3, 19);
+                self.targeted_fx(i, pos, q, 0.3, 19);
                 self.fx(q, q, splash, team, 0.5, 10);
             }
             // basic attacks that land on you hurt their attacker
