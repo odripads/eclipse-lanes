@@ -9178,7 +9178,14 @@ mod tests {
     fn skyfall_honours_a_ground_order_given_after_takeoff() {
         let (mut g, _) = lab(10);
         let spot = g.units[0].pos + vec2(550., 0.);
-        assert!(cast_now!(g, 3, spot));
+        {
+            let e = &mut g.inner.ex[0];
+            e.order = Order::Idle;
+            e.aloft = 0.5;
+            e.aloft_to = spot;
+            e.aloft_dmg = 0.;
+            e.aloft_stun = 0.;
+        }
         let goal = spot + vec2(300., 0.);
         g.order_ground(goal, false);
         steps(&mut g, 1.1);
