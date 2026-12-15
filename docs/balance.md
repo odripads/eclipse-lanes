@@ -834,3 +834,22 @@ wins 48.8%. Matches average 23:09 (p10 17:24, p90 28:37). Windra (59.4%) and Emb
 lead, and Shendra (42.4%), Tor (42.9%) and Dazelle (43.3%) trail. All five are inside the
 35–65% gate but outside the 46–54% target. Confirm them on the mirrored 1000-match
 `balance_batch` before the next nudge.
+
+### Round h2: mirrored river banks, structure pacing and outlier nudges
+
+After merging Track 4's free-movement fixes, we mirrored the six `RIVER_BANK_CLEARINGS`
+cells across the `(x, y) <-> (y, x)` diagonal in `src/tiers.rs`, raised structures to
+`5000 / 8200` (`TOWER_HP`), `20000` (`CORE_HP`) and `24:00` (`STALL_TIME`), and nudged
+eight outlier frames in `HERO_BASE` (keeping Windra's damage taken at `1.00`):
+
+- Windra `530 (+83) HP, 48 (+4.5) ATK -> 495 (+78) HP, 45 (+4.1) ATK`
+- Svardan damage taken `95% -> 87%`, Tor `700 HP -> 740 HP` and damage taken `90% -> 80%`,
+  Embra `104% -> 110%`, Sylvarch `80% -> 74%`, Malvessa `85% -> 94%`, Shendra `88% -> 81%`,
+  Vitrael `86% -> 79%`.
+
+On `balance_roster` (400 matches): `400` decided, Dawn `208` / Dusk `192` (`52.0%` Dawn),
+length avg `24:22` (`1462s`, min `13:37`, p10 `18:30`, median `24:08` (`1448s`), p90 `30:03`,
+max `39:02`), `302.4` hero disables per match (`90.1` roots and silences), and all 14 heroes
+win `38.7%–55.2%` (Windra `41.7%`, Svardan `54.0%`, Rylith `52.7%`, Tor `53.1%`, Mortessa
+`49.2%`, Embra `48.2%`, Sylvarch `52.2%`, Mogrul `48.4%`, Malvessa `50.9%`, Kardun `52.1%`,
+Shendra `55.2%`, Tresdar `50.6%`, Vitrael `53.7%`, Dazelle `38.7%`).

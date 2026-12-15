@@ -492,7 +492,7 @@ pub fn keep_scenery(p: Vec2, stamp_radius: f32) -> bool {
     if near_ramp
         || RIVER_BANK_CLEARINGS
             .iter()
-            .any(|q| p.distance(*q) <= stamp_radius)
+            .any(|q| p.distance(*q) <= stamp_radius || p.distance(vec2(q.y, q.x)) <= stamp_radius)
         || high_sd(p).abs() < FACE + 8.
         || low_sd(p).abs() < FACE + 4.
     {

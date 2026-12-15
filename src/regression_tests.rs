@@ -78,8 +78,12 @@ fn full_match_preserves_per_tick_invariants() {
                     let returned = fresh.iter().any(|c| {
                         matches!(c.cue, Cue::Respawn { unit } | Cue::EmberRevive { unit } if unit == src)
                     });
+                    let newly_spawned = src >= dead_before.len();
                     assert!(
-                        !dead_before[src] || g.units[src].id != ids_before[src] || returned,
+                        newly_spawned
+                            || !dead_before[src]
+                            || g.units[src].id != ids_before[src]
+                            || returned,
                         "dead unit {src} acted on tick {tick}: {:?}",
                         c.cue
                     );

@@ -1091,10 +1091,10 @@ pub const UPHILL_MISS: f32 = 0.25;
 /// Lane creeps deal this fraction of their attack damage to towers and cores.
 const CREEP_SIEGE: f32 = 0.35;
 /// Outer and inner towers' health, and the cores'.
-pub const TOWER_HP: [f32; 2] = [4500., 7500.];
-pub const CORE_HP: f32 = 18000.;
-/// After this many seconds (23:00) creeps deal growing bonus damage to structures.
-const STALL_TIME: f32 = 1380.;
+pub const TOWER_HP: [f32; 2] = [5000., 8200.];
+pub const CORE_HP: f32 = 20000.;
+/// After this many seconds (24:00) creeps deal growing bonus damage to structures.
+const STALL_TIME: f32 = 1440.;
 /// Respawn times start climbing steeply after this (35:00; see `hero_death`).
 const LATE_RESPAWN: f32 = 2100.;
 /// Most full bot decisions (`ai`, or a dead bot's shopping) in one tick.
@@ -1940,19 +1940,19 @@ const fn base(
 /// hp (+/level), attack damage (+/level), range, move speed, mana (+/level),
 /// attack period, damage-taken multiplier.
 const HERO_BASE: [Base; 14] = [
-    base(530., 83., 48., 4.5, 550., 330., 300., 35., 0.8, 1.),
-    base(620., 86., 49., 3.3, 160., 320., 260., 25., 0.9, 0.95),
+    base(495., 78., 45., 4.1, 550., 330., 300., 35., 0.8, 1.),
+    base(620., 86., 49., 3.3, 160., 320., 260., 25., 0.9, 0.87),
     base(495., 76., 40., 3., 500., 325., 420., 45., 0.9, 1.02),
-    base(700., 96., 58., 3.8, 150., 310., 280., 28., 1.05, 0.9),
+    base(740., 96., 58., 3.8, 150., 310., 280., 28., 1.05, 0.8),
     base(640., 100., 63., 5.6, 150., 350., 260., 26., 0.7, 0.95),
-    base(595., 96., 43., 3.2, 575., 320., 440., 48., 0.95, 1.04),
-    base(660., 98., 52., 3.8, 550., 320., 400., 42., 0.95, 0.8),
+    base(595., 96., 43., 3.2, 575., 320., 440., 48., 0.95, 1.1),
+    base(660., 98., 52., 3.8, 550., 320., 400., 42., 0.95, 0.74),
     base(780., 120., 70., 6.6, 155., 340., 230., 22., 0.84, 1.),
-    base(580., 87., 46., 3.3, 550., 315., 420., 45., 0.95, 0.85),
+    base(580., 87., 46., 3.3, 550., 315., 420., 45., 0.95, 0.94),
     base(640., 97., 52., 4.2, 575., 305., 330., 32., 1.0, 0.92),
-    base(580., 90., 53., 5., 150., 340., 280., 28., 0.72, 0.88),
+    base(580., 90., 53., 5., 150., 340., 280., 28., 0.72, 0.81),
     base(760., 115., 66., 6.2, 175., 330., 260., 26., 0.77, 1.02),
-    base(600., 92., 46., 3.2, 525., 315., 430., 46., 0.95, 0.86),
+    base(600., 92., 46., 3.2, 525., 315., 430., 46., 0.95, 0.79),
     base(700., 100., 52., 3.8, 575., 320., 420., 44., 0.9, 0.79),
 ];
 
