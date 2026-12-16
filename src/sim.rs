@@ -17205,6 +17205,42 @@ mod tests {
     }
 
     #[test]
+    fn bots_use_blink_dagger_to_initiate_on_enemies() {
+        let (mut g, slot) = using(3, BLINK_DAGGER);
+        let from = g.units[0].pos;
+        let enemy = 5;
+        g.units[enemy].pos = from + vec2(800., 0.);
+        let reach = g.units[0].range + 150.;
+        assert!(from.distance(g.units[enemy].pos) > reach);
+        g.ai_blink_at(0, enemy, 1.5);
+        assert!(g.units[0].pos.distance(g.units[enemy].pos) <= reach);
+        assert!(g.units[0].pos.distance(from) > 400.);
+        assert_eq!(g.inner.ex[0].item_cd[slot], ITEM_COOLDOWN[slot]);
+        assert_eq!(g.inner.item_uses[slot], 1);
+    }
+
+    #[test]
+    fn bots_use_blink_dagger_to_escape_when_damage_allows() {
+        let (mut g, slot) = using(0, BLINK_DAGGER);
+        let from = g.units[0].pos;
+        let chaser = 5;
+        g.units[0].hp = 0.2 * g.units[0].max_hp;
+        g.units[chaser].pos = from + vec2(250., 0.);
+        let chaser_pos = g.units[chaser].pos;
+        let before = from.distance(chaser_pos);
+        g.inner.ex[0].blink_lock = BLINK_LOCK;
+        g.ai_escape(0, chaser);
+        assert_eq!(g.units[0].pos, from, "damage-locked Blink still fired");
+        assert_eq!(g.inner.ex[0].item_cd[slot], 0.);
+
+        g.inner.ex[0].blink_lock = 0.;
+        g.ai_escape(0, chaser);
+        assert!(g.units[0].pos.distance(chaser_pos) > before + 150.);
+        assert_eq!(g.inner.ex[0].item_cd[slot], ITEM_COOLDOWN[slot]);
+        assert_eq!(g.inner.item_uses[slot], 1);
+    }
+
+    #[test]
     fn wave1_backpack_tp_and_zone_moves_preserve_stats_and_ledger() {
         let mut g = quiet(0);
         g.units[0].pos = fountain(0);
