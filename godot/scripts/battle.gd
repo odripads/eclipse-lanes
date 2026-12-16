@@ -58,6 +58,14 @@ var tp_channel := 3.0
 ## an item makes it the quick-buy goal instead (hud.gd).
 var tab_held := false
 var attack_armed := false
+## The talent key (default O) armed a pick: 1 takes the left talent of the open tier, 2
+## the right; Esc lets it be.
+var talent_armed := false
+## Talent picks waiting at the last refresh (a new one is announced once).
+var _talent_points_seen := 0
+## Who right click, attack-move, stop and hold command: 0 the hero, 1 the player's
+## controllable summons (Select Other Units, default §), 2 both (Select All Units, F2).
+var unit_mode := 0
 var input_enabled := true
 var stats := {}
 var _auto_toasts: Array[String] = []
@@ -227,6 +235,12 @@ func _load() -> void:
 		for k in [Defs.K_MELEE, Defs.K_RANGED, Defs.K_TOWER, Defs.K_CORE, Defs.K_COURIER, Defs.K_WARD]:
 			names.append([Models.name_for(k, -1, team), team])
 	names.append([Models.summon_name(6), 0])
+	# Bramgar's Spirit Bear and True Form, Vespera's Familiars (both skins), both tints
+	for team in 2:
+		names.append(["summon_bear", team])
+		names.append(["summon_familiar", team])
+		if in_match.has(14):
+			names.append([Models.name_for(Defs.K_HERO, 14, team), team, Models.BEAR_FORM_TINT])
 	names.append(["rubble", 0])
 	# the jungle's creatures and Tharvok, in their own colours
 	for n in Defs.NEUTRAL_MODELS.size():
@@ -236,7 +250,12 @@ func _load() -> void:
 	for k in names.size():
 		var m := Models.instantiate(names[k][0])
 		stage.add_child(m)
-		Models.dress(m, names[k][0], names[k][1])
+		Models.dress(m, names[k][0], names[k][1], names[k][2] if names[k].size() > 2 else Color(0, 0, 0, 0))
+		if names[k][0] == "summon_familiar" and names[k][1] == 1:
+			# the Stone Form skin compiles behind the card too
+			for mi in m.find_children("*", "MeshInstance3D", true, false):
+				if mi.has_meta("gargoyle_skin"):
+					(mi as MeshInstance3D).material_override = Models.familiar_material(true)
 		var g := Vector2((k % 8) - 3.5, (k / 8) - 2.0) * 160.0
 		m.global_position = world.at(at.x + g.x, at.y + g.y)
 		var ap := m.find_child("AnimationPlayer", true, false) as AnimationPlayer
@@ -447,6 +466,7 @@ func _frame(dt: float) -> void:
 		_sim_dirty = false
 		_last_sim_t = sim_t
 		stats = bridge.hero_state(0)
+		_announce_talent()
 		courier_state = bridge.courier(0)
 		_update_shrine()
 		jungle = bridge.jungle()
@@ -664,7 +684,31 @@ func _unhandled_input(e: InputEvent) -> void:
 		close_chat_wheel()
 		get_viewport().set_input_as_handled()
 		return
+	if talent_armed and k.physical_keycode in [KEY_1, KEY_2, KEY_ESCAPE]:
+		if k.physical_keycode == KEY_ESCAPE:
+			talent_armed = false
+		else:
+			pick_talent(0 if k.physical_keycode == KEY_1 else 1)
+		get_viewport().set_input_as_handled()
+		return
+	if Settings.matches_event("talents", k):
+		arm_talent()
+		get_viewport().set_input_as_handled()
+		return
+	if Settings.matches_event("select_other", k):
+		set_unit_mode(0 if unit_mode == 1 else 1)
+		get_viewport().set_input_as_handled()
+		return
+	if Settings.matches_event("select_all", k):
+		set_unit_mode(0 if unit_mode == 2 else 2)
+		get_viewport().set_input_as_handled()
+		return
 	var ctrl := k.ctrl_pressed or k.meta_pressed
+	# commanding the summons alone, Q is their own ability (Stone Form, the bear's recall)
+	if slot == 0 and unit_mode == 1 and not ctrl:
+		unit_specials()
+		get_viewport().set_input_as_handled()
+		return
 	if slot >= 0:
 		if ctrl:
 			learn(slot)
@@ -682,6 +726,8 @@ func _unhandled_input(e: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if Settings.matches_event("select_hero", k):
+		if unit_mode != 0:
+			set_unit_mode(0)
 		rig.hero_key(true, _follow_target())
 		get_viewport().set_input_as_handled()
 		return
@@ -696,11 +742,19 @@ func _unhandled_input(e: InputEvent) -> void:
 			attack_armed = true
 		return
 	if Settings.matches_event("stop", k):
-		bridge.stop()
+		if unit_mode != 0:
+			for u in bridge.owned_controllables(0):
+				bridge.order_unit_stop(u)
+		if unit_mode != 1:
+			bridge.stop()
 		disarm()
 		return
 	if Settings.matches_event("hold", k):
-		bridge.hold()
+		if unit_mode != 0:
+			for u in bridge.owned_controllables(0):
+				bridge.order_unit_hold(u)
+		if unit_mode != 1:
+			bridge.hold()
 		disarm()
 		return
 	if Settings.matches_event("home", k):
@@ -868,6 +922,12 @@ func toggle_shop() -> void:
 ## ground under the cursor, even over an ally's body (walking to its feet instead could
 ## turn the hero back the way it came).
 func command(screen: Vector2, attack: bool) -> void:
+	if unit_mode != 0:
+		var ordered := order_units(screen, attack)
+		if unit_mode == 1:
+			if not ordered:
+				set_unit_mode(0)
+			return
 	var i := units.pick(rig.cam, screen, cur, int(cur[Defs.U_TEAM]), units.bar_rects, true)
 	if i > 0 and attack_unit(i):
 		return
@@ -880,6 +940,102 @@ func command(screen: Vector2, attack: bool) -> void:
 			fx.click_marker(world.at(at.x, at.y), false)
 			return
 	order_at(rig.sim_at(screen), attack, i)
+
+## Right click (or attack-move) for the player's controllable summons: attack the enemy
+## clicked, else go to the ground (they keep to it until a stop). False without any.
+func order_units(screen: Vector2, attack: bool) -> bool:
+	var mine := bridge.owned_controllables(0)
+	if mine.is_empty():
+		return false
+	var me_team := int(cur[Defs.U_TEAM])
+	var i := units.pick(rig.cam, screen, cur, me_team, units.bar_rects, true)
+	var foe := i > 0 and attackable(i) and int(cur[i * Defs.U_STRIDE + Defs.U_TEAM]) != me_team
+	var at := rig.sim_at(screen).clamp(Vector2.ZERO, Vector2(Defs.SIZE, Defs.SIZE))
+	var any := false
+	for u in mine:
+		if foe:
+			any = bridge.order_unit_attack(u, i, int(cur[i * Defs.U_STRIDE + Defs.U_ID])) or any
+		else:
+			any = bridge.order_unit_ground(u, at.x, at.y, attack) or any
+	if any:
+		_sim_dirty = true
+		if foe:
+			at = Vector2(cur[i * Defs.U_STRIDE + Defs.U_X], cur[i * Defs.U_STRIDE + Defs.U_Y])
+		fx.click_marker(world.at(at.x, at.y), attack or foe)
+	return any
+
+## Q while commanding the summons: each uses its own ability (a Familiar's Stone Form,
+## the Spirit Bear's recall).
+func unit_specials() -> void:
+	var any := false
+	for u in bridge.owned_controllables(0):
+		any = bridge.unit_special(u) or any
+	if any:
+		_sim_dirty = true
+		if audio:
+			audio.ui("ui_click")
+	else:
+		hud.toast("Not ready")
+
+## Who the player's orders go to (see `unit_mode`), announced in a toast.
+func set_unit_mode(mode: int) -> void:
+	var mine := bridge.owned_controllables(0)
+	if mode != 0 and mine.is_empty():
+		unit_mode = 0
+		hud.toast("No units to command")
+		return
+	unit_mode = mode
+	disarm()
+	match mode:
+		0:
+			hud.toast("Commanding your hero")
+		1:
+			hud.toast("Commanding %d unit%s    •    Q their ability    •    %s your hero" % [
+				mine.size(), "" if mine.size() == 1 else "s", Settings.label_for("select_hero")])
+		2:
+			hud.toast("Commanding your hero and %d unit%s" % [mine.size(), "" if mine.size() == 1 else "s"])
+
+## The lowest talent tier the player may pick now (-1 when none).
+func _open_talent_tier() -> int:
+	var picks: PackedInt32Array = stats.get("talents", PackedInt32Array())
+	var level := int(stats.get("level", 1))
+	var tree: Array = SimBridge.talents(bridge.hero())
+	for tier in mini(picks.size(), tree.size()):
+		if picks[tier] == 0 and level >= int(tree[tier][2]):
+			return tier
+	return -1
+
+## The talent key: show the open tier's two talents and wait for 1 or 2.
+func arm_talent() -> void:
+	stats = bridge.hero_state(0)
+	var tier := _open_talent_tier()
+	if int(stats.get("talent_points", 0)) <= 0 or tier < 0:
+		talent_armed = false
+		hud.toast("No talent to pick    •    Talents come at levels 10, 15, 20 and 25")
+		return
+	var row: Array = SimBridge.talents(bridge.hero())[tier]
+	talent_armed = true
+	hud.toast("Talent (level %d):    [1] %s    •    [2] %s" % [int(row[2]), row[0], row[1]])
+
+func pick_talent(side: int) -> void:
+	talent_armed = false
+	var tier := _open_talent_tier()
+	if tier < 0 or not bridge.pick_talent(tier, side):
+		hud.toast("No talent to pick")
+		return
+	_sim_dirty = true
+	stats = bridge.hero_state(0)
+	_talent_points_seen = int(stats.get("talent_points", 0))
+	if audio:
+		audio.ui("ui_click")
+	hud.toast("Talent    •    %s" % String(SimBridge.talents(bridge.hero())[tier][side]))
+
+## A talent pick just came in: say which key opens it.
+func _announce_talent() -> void:
+	var n := int(stats.get("talent_points", 0))
+	if n > _talent_points_seen and hud:
+		hud.toast("Talent ready    •    press %s" % Settings.label_for("talents"))
+	_talent_points_seen = n
 
 ## Unit `i` may be attacked by the player: a visible enemy, or an ally it may deny.
 func attackable(i: int) -> bool:

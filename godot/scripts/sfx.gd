@@ -47,6 +47,8 @@ const SPELL_SFX := [
 	["whirlwind@1.2", "heal@1.2", "sword_hit_a", "roar@0.9"],
 	["frost@1.3", "shield@1.2", "magic_cast@1.3", "frost@0.8"],
 	["magic_cast@1.5", "shield@1.4", "heal@1.2", "heal@0.8"],
+	["roar@0.6", "heal@0.8", "roar@1.1", "roar@0.5"],
+	["frost@0.7", "wraiths@1.3", "shield@0.8", "quake@1.4"],
 ]
 ## Landing sounds of travelling and delayed spells (Cue.SPELL_IMPACT), by "hero:slot".
 ## Tor's Landslide cracks when it pins; each Deathmark step strikes; Storm Hammer and
@@ -54,7 +56,8 @@ const SPELL_SFX := [
 const LANDING_SFX := {"1:2": "stun_bash", "2:3": "meteor", "3:0": "boulder", "3:3": "stoneweight_crack",
 	"4:1": "sword_hit_b@1.3", "4:3": "shadow_strike", "5:0": "fire_explode", "5:2": "fire_explode@0.8",
 	"8:0": "magic_hit", "9:1": "grenade", "9:3": "artillery", "10:0": "stun_bash@1.2",
-	"11:3": "roar@0.8", "12:0": "magic_hit@1.3"}
+	"11:3": "roar@0.8", "12:0": "magic_hit@1.3",
+	"15:1": "shadow_strike@0.9"}
 ## Allies' spells the player's hero thanks them for when hurt nearby ("hero:slot"): Arcane
 ## Mend, Living Grove, Ward Chime, Hallowed Grave and Choir of Bells.
 const SAVE_SPELLS := ["2:1", "6:1", "13:1", "13:2", "13:3"]
@@ -63,9 +66,9 @@ const SAVE_SPELLS := ["2:1", "6:1", "13:1", "13:2", "13:3"]
 const FULL_LAUNCH := ["3:3", "4:3", "11:3"]
 ## Basic attacks: the release (ranged heroes) and the hit, by hero.
 const LAUNCH_SFX := ["bow_shot", "", "magic_cast", "", "", "fire_mote", "bow_shot", "", "magic_cast", "cannon_shot",
-	"", "", "magic_cast@1.3", "magic_cast@1.5"]
+	"", "", "magic_cast@1.3", "magic_cast@1.5", "magic_cast@0.8", "magic_cast@0.9"]
 const IMPACT_SFX := ["arrow_hit", "sword_hit_a", "magic_hit", "boulder", "sword_hit_b", "magic_hit", "arrow_hit", "sword_hit_a", "magic_hit@0.8", "arrow_hit@0.8",
-	"claw_hit_a", "sword_hit_b@0.85", "magic_hit@1.3", "magic_hit@1.5"]
+	"claw_hit_a", "sword_hit_b@0.85", "magic_hit@1.3", "magic_hit@1.5", "claw_hit_b", "magic_hit@0.9"]
 ## Every other clip the match can play, for preload_all().
 const OTHER_SFX := ["tower_shot", "sword_hit_a", "sword_hit_b", "claw_hit_a", "claw_hit_b", "arrow_hit",
 	"magic_hit", "hero_death", "tower_fall", "creep_death_a", "creep_death_b", "coins", "deny", "level_up",
@@ -115,8 +118,12 @@ const RANGED_CREATURES := ["shaman", "sprite", "drake"]
 const CAMP_HEAR_R := 1300.0
 
 ## The player's hero voice: assets/sfx/voice/<VOICES[hero]>/<line>.ogg, in Defs.HEROES order,
-## filed under each hero's asset key (Defs.HERO_SLUGS), never its display name.
-const VOICES := Defs.HERO_SLUGS
+## filed under each hero's asset key (Defs.HERO_SLUGS), never its display name. Bramgar and
+## Vespera have no recordings yet: they borrow Sylvarch's ("thorne") and Malvessa's ("morwen").
+const VOICES: Array[String] = ["veyra", "mordren", "aethra", "grothak", "sable", "pyra",
+	"thorne", "grimjaw", "morwen", "brannoc", "kessa", "haldor", "yselle", "wenna", "thorne", "morwen"]
+## Heroes speaking with another hero's recorded voice until their own is made.
+const BORROWED_VOICES := {14: "thorne", 15: "morwen"}
 const VOICE_LINES := ["spawn1", "spawn2", "move1", "move2", "attack", "kill1", "kill2", "ult1", "ult2",
 	"death", "respawn", "level", "notready", "nomana", "buy", "lowhp", "deny", "laugh", "thanks", "boss",
 	"ember", "taunt", "firstblood", "win"]

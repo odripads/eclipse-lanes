@@ -41,8 +41,10 @@ var last_phase := -1.0
 var hover := false
 var is_player := false
 var flags := 0
-## Crowd-control flags (Defs.U_CC): Defs.CC_TAUNT, CC_HEX, CC_GRAVE.
+## Crowd-control and summon flags (Defs.U_CC): Defs.CC_TAUNT, CC_HEX, CC_GRAVE, CC_BEAR_FORM ...
 var cc := 0
+## The form the model is dressed for: 0 its own look, 1 True Form (bear-tinted), 2 Stone Form.
+var _form := 0
 var hp_frac := 1.0
 var ground := Vector3.ZERO
 var status: Dictionary = {}
@@ -170,12 +172,13 @@ func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -
 	hero = int(row[base + Defs.U_HERO])
 	team = int(row[base + Defs.U_TEAM])
 	is_player = player
-	# summons are drawn as their owner's creature (Sylvarch's treant)
+	# summons are drawn as what they are (a Spirit Bear, a Familiar) or else as their
+	# owner's creature (Sylvarch's treant)
 	if int(row[base + Defs.U_FLAGS]) & Defs.F_SUMMON != 0:
 		summon = true
 		var owner := int(row[base + Defs.U_OWNER])
 		var oh := int(row[owner * Defs.U_STRIDE + Defs.U_HERO]) if owner >= 0 and owner * Defs.U_STRIDE < row.size() else -1
-		reg_name = Models.summon_name(oh)
+		reg_name = Models.summon_name_for(int(row[base + Defs.U_CC]), oh)
 	else:
 		reg_name = Models.name_for(kind, hero, team)
 	spec = Models.spec(reg_name)
@@ -666,7 +669,11 @@ func _apply_procedural_juice(dt: float) -> void:
 	model.rotation.x = rx
 	model.rotation.z = rz
 	if is_flying:
-		hover_bob(dt)
+		if cc & Defs.CC_STONE_FORM != 0:
+			# Stone Form: the Familiar drops and sits on the ground, still
+			model.position.y = lerpf(model.position.y, 0.0, 1.0 - exp(-14.0 * dt))
+		else:
+			hover_bob(dt)
 
 func _die() -> void:
 	dying = 0.0
@@ -928,6 +935,10 @@ func _status_more(dt: float) -> void:
 	_set_translucent(0.6 if flags & Defs.F_INVIS != 0 else 0.0)
 	# God's Strength: the knight swells; a hex shrinks & squashes (0.68x vertical) the victim
 	var want_rage := 1.18 if flags & Defs.F_RAGE != 0 else 1.0
+	# True Form: Bramgar swells into a bear-sized brute
+	if cc & Defs.CC_BEAR_FORM != 0:
+		want_rage = maxf(want_rage, 1.35)
+	_update_form()
 	var want_squash := 0.68 if cc & Defs.CC_HEX != 0 else 1.0
 	if cc & Defs.CC_HEX != 0:
 		want_rage = HEX_SCALE
@@ -947,6 +958,25 @@ func _status_more(dt: float) -> void:
 	elif _spin != 0.0:
 		_spin = 0.0
 		model.rotation.y = yaw
+
+## Re-dress the model when a form starts or ends: True Form tints a hero bear-brown, Stone
+## Form turns a Familiar's skin to pale stone.
+func _update_form() -> void:
+	var want := 0
+	if cc & Defs.CC_BEAR_FORM != 0 and kind == Defs.K_HERO:
+		want = 1
+	elif cc & Defs.CC_STONE_FORM != 0 and is_flying:
+		want = 2
+	if want == _form or model == null:
+		return
+	_form = want
+	if is_flying:
+		var mat := Models.familiar_material(want == 2)
+		for mi in model.find_children("*", "MeshInstance3D", true, false):
+			if mi.has_meta("gargoyle_skin"):
+				(mi as MeshInstance3D).material_override = mat
+	else:
+		Models.dress(model, reg_name, team, Models.BEAR_FORM_TINT if want == 1 else Color(0, 0, 0, 0))
 
 ## Status looks (created on first use, capped by priority in `_status_more`).
 func _status_visuals(dt: float) -> void:

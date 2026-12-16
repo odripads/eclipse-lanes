@@ -29,7 +29,7 @@ pub const BOSS_EMBLEM: usize = 4;
 const EMBLEMS: usize = 5;
 
 /// Glyph per hero and slot (Q W E R), in `HEROES` order.
-const GLYPHS: [[&str; 4]; 14] = [
+const GLYPHS: [[&str; 4]; 16] = [
     ["arrow", "wind", "chain", "rain"],
     ["crescent", "shield", "stun", "fist"],
     ["lance", "heal", "frost", "meteor"],
@@ -44,6 +44,8 @@ const GLYPHS: [[&str; 4]; 14] = [
     ["crescent", "haste", "crescent", "chain"],
     ["lance", "wall", "prism", "ring"],
     ["cone", "shield", "skull", "bell"],
+    ["fist", "chain", "stun", "shield"],
+    ["frost", "orb", "shield", "wraiths"],
 ];
 
 /// Item colours in `SHOP` order; the later ones cover items the sim may add.

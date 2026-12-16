@@ -293,7 +293,7 @@ macro_rules! voice {
     };
 }
 
-const VOICE: [[&[u8]; 24]; 14] = [
+const VOICE: [[&[u8]; 24]; 16] = [
     voice!("veyra"),
     voice!("mordren"),
     voice!("aethra"),
@@ -308,6 +308,9 @@ const VOICE: [[&[u8]; 24]; 14] = [
     voice!("haldor"),
     voice!("yselle"),
     voice!("wenna"),
+    // Bramgar and Vespera borrow the druid's and the hexer's voices
+    voice!("thorne"),
+    voice!("morwen"),
 ];
 
 /// Music (ElevenLabs Music, OGG Vorbis): the hero select (menu and results), the laning
@@ -492,7 +495,7 @@ const BOSS_R: f32 = 1700.;
 const CAMP_HEAR_R: f32 = 1300.;
 
 /// Spell sound per hero (docs/heroes.md order) and slot Q W E R.
-const SPELL_SFX: [[&str; 4]; 14] = [
+const SPELL_SFX: [[&str; 4]; 16] = [
     ["bow_shot", "bow_shot", "dash", "arrow_rain"],
     ["sword_hit_b", "shield", "magic_cast", "roar"],
     ["frost", "heal", "frost", "meteor"],
@@ -507,10 +510,12 @@ const SPELL_SFX: [[&str; 4]; 14] = [
     ["whirlwind", "heal", "sword_hit_a", "roar"],
     ["frost", "shield", "magic_cast", "frost"],
     ["magic_cast", "shield", "heal", "heal"],
+    ["roar", "heal", "roar", "roar"],
+    ["frost", "magic_cast", "shield", "wraiths"],
 ];
 
 /// Basic-attack launch sound for ranged heroes (None = melee, sound plays on impact).
-const LAUNCH_SFX: [Option<&str>; 14] = [
+const LAUNCH_SFX: [Option<&str>; 16] = [
     Some("bow_shot"),
     None,
     Some("magic_cast"),
@@ -525,10 +530,12 @@ const LAUNCH_SFX: [Option<&str>; 14] = [
     None,
     Some("magic_cast"),
     Some("magic_cast"),
+    None,
+    Some("magic_cast"),
 ];
 
 /// Impact sound per hero basic attack.
-const IMPACT_SFX: [&str; 14] = [
+const IMPACT_SFX: [&str; 16] = [
     "arrow_hit",
     "sword_hit_a",
     "magic_hit",
@@ -542,6 +549,8 @@ const IMPACT_SFX: [&str; 14] = [
     "claw_hit_a",
     "sword_hit_b",
     "magic_hit",
+    "magic_hit",
+    "claw_hit_a",
     "magic_hit",
 ];
 
@@ -2025,12 +2034,18 @@ mod tests {
     }
 
     /// Each hero's bundled voice bank is the one under its asset key, so renaming a hero
-    /// never needs the clips moved.
+    /// never needs the clips moved. Bramgar and Vespera, made after the renames,
+    /// borrow the druid's and the hexer's banks.
     #[test]
     fn voices_are_keyed_by_hero_slug() {
-        use eclipse_lanes::contract::HERO_SLUGS;
+        use eclipse_lanes::contract::{FIRST_NAMED_KEY, HERO_SLUGS};
         assert_eq!(VOICE.len(), HERO_SLUGS.len());
         for (h, slug) in HERO_SLUGS.iter().enumerate() {
+            let slug = if h < FIRST_NAMED_KEY {
+                slug
+            } else {
+                ["thorne", "morwen"][h - FIRST_NAMED_KEY]
+            };
             for (k, line) in VOICE_LINES.iter().enumerate() {
                 let path = format!(
                     "{}/assets/sfx/voice/{slug}/{line}.ogg",

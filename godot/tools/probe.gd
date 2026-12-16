@@ -90,6 +90,11 @@ extends SceneTree
 ##           music is wanted while he fights near the camera; jungle_tick() finds the pit,
 ##           says the wilds awaken once, hears a camp fill only in sight near the camera,
 ##           and says Tharvok is back once the team sees him
+##   wave2   level 30 (XP to max, 15 ability points, talent picks at 10/15/20/25, attribute
+##           bonuses, every tier unlocked by 30) and all 16 heroes' talent trees; the 16
+##           hero cards and Shift + 6; Bramgar and Vespera's models, voices and spells;
+##           the Spirit Bear and the Familiars as controllable units (orders, Stone Form,
+##           True Form); two human slots driven through the *_for and *_for_team calls
 
 var fails := 0
 
@@ -149,6 +154,8 @@ func _run() -> void:
 	_round7()
 	_settings_and_home()
 	_wave1()
+	_wave2()
+	_wave2_keys()
 	await _audio_assets()
 	await _audio_rules()
 	await _audio_jungle()
@@ -4394,9 +4401,10 @@ func _homage() -> void:
 		var m := old.search(shown)
 		if m:
 			bad.append("%s shows '%s'" % [Defs.HEROES[h], m.get_string()])
-		if RegEx.create_from_string("(?i)\\b" + Defs.HERO_SLUGS[h] + "\\b").search(shown):
+		# heroes made after the rename carry their own name as their key (Bramgar, Vespera)
+		if Defs.HERO_SLUGS[h] != Defs.HEROES[h].to_lower() and RegEx.create_from_string("(?i)\\b" + Defs.HERO_SLUGS[h] + "\\b").search(shown):
 			bad.append("%s shows its asset key" % Defs.HEROES[h])
-	_check("homage", bad.is_empty() and names.size() == 14 and Defs.HEROES.size() == 14 and Defs.TITLES.size() == 14,
+	_check("homage", bad.is_empty() and names.size() == 16 and Defs.HEROES.size() == 16 and Defs.TITLES.size() == 16,
 		"%d heroes: names, titles and asset keys match the sim, none shows an old name or its key (%s, %s ... %s, %s) %s" % [
 			names.size(), Defs.HEROES[0], Defs.TITLES[0], Defs.HEROES[13], Defs.TITLES[13], bad])
 	# assets by slug, never by display name
@@ -4408,9 +4416,9 @@ func _homage() -> void:
 			miss.append("%s splash" % Defs.HEROES[h])
 		if Icons.spell_sheet(h) == null:
 			miss.append("%s spell sheet" % Defs.HEROES[h])
-		if Sfx.VOICES[h] != slug or not (ResourceLoader.exists(voice + ".ogg") or ResourceLoader.exists(voice + ".wav")):
+		if (Sfx.VOICES[h] != slug and Sfx.VOICES[h] != Sfx.BORROWED_VOICES.get(h, "")) or not (ResourceLoader.exists(voice + ".ogg") or ResourceLoader.exists(voice + ".wav")):
 			miss.append("%s voice" % Defs.HEROES[h])
-		if ResourceLoader.exists(Art.path(Defs.HEROES[h].to_lower())):
+		if Defs.HEROES[h].to_lower() != slug and ResourceLoader.exists(Art.path(Defs.HEROES[h].to_lower())):
 			miss.append("%s has a splash under its display name" % Defs.HEROES[h])
 	_check("homage", miss.is_empty(), "splash, spell sheet and voice of all %d heroes found by asset key (%s -> %s.jpg, %s) %s" % [
 		Defs.HEROES.size(), Defs.HEROES[10], Art.splash(10), Sfx.voice_clip(10, "spawn1"), miss])
@@ -5039,6 +5047,222 @@ func _wave1() -> void:
 		and String(labels[11]) == "Need Wards!" and answered >= 0,
 		"second chat wheel exposes all 12 labels and Good Job returns %d responders" % answered)
 
+# ------------------------------------------------------------------ wave 2
+
+## Give hero slot `slot` exactly enough XP to reach level `lv` (no further).
+func _level_to(g: SimBridge, slot: int, lv: int) -> void:
+	for guard in 64:
+		var st := g.hero_state(slot)
+		if int(st["level"]) >= lv:
+			return
+		g.grant_xp(slot, float(st["xp_needed"]) - float(st["xp"]) + 0.5)
+
+## Unit `i`'s U_CC word (crowd control and summon flags).
+func _cc_of(g: SimBridge, i: int) -> int:
+	var u := g.units()
+	return int(u[i * Defs.U_STRIDE + Defs.U_CC]) if (i + 1) * Defs.U_STRIDE <= u.size() else 0
+
+func _pos_of(g: SimBridge, i: int) -> Vector2:
+	var u := g.units()
+	return Vector2(u[i * Defs.U_STRIDE + Defs.U_X], u[i * Defs.U_STRIDE + Defs.U_Y])
+
+func _ticks(g: SimBridge, n: int) -> void:
+	for k in n:
+		g.tick()
+
+func _wave2() -> void:
+	# --- level 30 and the talent tree
+	var g := SimBridge.new()
+	g.new_match(0, false, 7)
+	g.test_quiet()
+	var max_level := int(g.call("max_level"))
+	_level_to(g, 0, 9)
+	var at9 := g.hero_state(0)
+	var none_at9 := int(at9["talent_points"]) == 0 and not g.can_pick_talent(0, 0)
+	_level_to(g, 0, 10)
+	var at10 := g.hero_state(0)
+	var can10 := int(at10["talent_points"]) == 1 and g.can_pick_talent(0, 0)
+	var picked10 := g.pick_talent(0, 1)
+	var after10 := g.hero_state(0)
+	var t10 := after10["talents"] as PackedInt32Array
+	var twice := g.pick_talent(0, 0)
+	_check("wave2", max_level == 30 and none_at9 and can10 and picked10 and not twice and t10.size() == 4 \
+			and t10[0] == 2 and int(after10["talent_points"]) == 0,
+		"max level %d; no talent before 10 (%s); at 10 one pick (%s), the right side taken (talents %s), no second pick of a tier (%s)" % [
+			max_level, none_at9, can10, t10, twice])
+	_level_to(g, 0, 25)
+	var at25 := g.hero_state(0)
+	var pts25 := int(at25["talent_points"])
+	var picks := g.pick_talent(1, 0) and g.pick_talent(2, 1) and g.pick_talent(3, 0)
+	_level_to(g, 0, 30)
+	g.grant_xp(0, 1e7)
+	var at30 := g.hero_state(0)
+	var t30 := at30["talents"] as PackedInt32Array
+	var ranks := at30["ranks"] as PackedInt32Array
+	var spent := 0
+	for r in ranks:
+		spent += r
+	var all_open := t30.size() == 4 and t30[0] == 3 and t30[1] == 3 and t30[2] == 3 and t30[3] == 3
+	_check("wave2", pts25 == 3 and picks and int(at30["level"]) == 30 and all_open \
+			and spent + int(at30["points"]) == 15 and int(at30["bonus_attrs"]) == 21 and int(at30["talent_points"]) == 0,
+		"three picks waiting at 25 (%d), taken %s; level %d caps, talents %s (27-30 open the other sides), %d ability points in all, +%d to each attribute" % [
+			pts25, picks, at30["level"], t30, spent + int(at30["points"]), at30["bonus_attrs"]])
+	var bad := PackedStringArray()
+	for h in 16:
+		var tree: Array = g.call("talents", h)
+		if tree.size() != 4:
+			bad.append("%d: %d tiers" % [h, tree.size()])
+			continue
+		for tier in 4:
+			var row: Array = tree[tier]
+			if row.size() < 3 or String(row[0]) == "" or String(row[1]) == "" or String(row[0]) == String(row[1]) \
+					or int(row[2]) != [10, 15, 20, 25][tier]:
+				bad.append("%d tier %d: %s" % [h, tier, row])
+	var sample: Array = g.call("talents", 14)
+	_check("wave2", bad.is_empty() and SimBridge.playable_heroes() == 16,
+		"all 16 heroes have four talent tiers (two distinct labels, levels 10/15/20/25), e.g. Bramgar %s %s" % [
+			sample[0] if sample.size() > 0 else "-", bad])
+
+	# --- the roster: cards, hotkeys, models, voices, spells
+	var menu := Menu.new()
+	root.add_child(menu)
+	menu.setup(null, null)
+	menu.show_select()
+	var key := InputEventKey.new()
+	key.pressed = true
+	key.physical_keycode = KEY_6
+	key.shift_pressed = true
+	menu._select_input(key)
+	var picked_hero := menu.hero
+	var cards := menu._cards.size()
+	var splashed := not menu._no_splash.has(14) and not menu._no_splash.has(15)
+	menu.activate(false)
+	menu.queue_free()
+	_check("wave2", cards == 16 and Menu.PITCH.size() == 16 and Defs.ROLES.size() == 16 and Defs.ACCENT.size() == 16 \
+			and Defs.SPELL_COLORS.size() == 16 and Defs.SPELL_GLYPHS.size() == 16 and picked_hero == 15 and splashed,
+		"16 hero cards (pitches, roles, accents, spell colours and glyphs), Shift + 6 picks %s, Bramgar and Vespera splashes %s" % [
+			Defs.HEROES[clampi(picked_hero, 0, 15)], splashed])
+	var models_ok := true
+	var heights := {}
+	for n in ["hero14", "hero15", "summon_bear", "summon_familiar", "summon_treant"]:
+		var m := Models.instantiate(n)
+		Models.dress(m, n, 0)
+		root.add_child(m)
+		heights[n] = Portrait._bounds(m).end.y
+		models_ok = models_ok and m.get_child_count() > 0
+		m.free()
+	var skins := 0
+	var fam := Models.instantiate("summon_familiar")
+	for mi in fam.find_children("*", "MeshInstance3D", true, false):
+		if mi.has_meta("gargoyle_skin"):
+			skins += 1
+	fam.free()
+	var naming := Models.summon_name_for("bear") == "summon_bear" and Models.summon_name_for("familiar") == "summon_familiar" \
+		and Models.summon_name_for(Defs.CC_CONTROLLABLE | Defs.CC_SUMMON_BEAR, 14) == "summon_bear" \
+		and Models.summon_name_for(Defs.CC_CONTROLLABLE | Defs.CC_SUMMON_FAMILIAR, 15) == "summon_familiar" \
+		and Models.summon_name_for(0, 6) == "summon_treant" and Models.summon_name_for("", 6) == "summon_treant"
+	_check("wave2", models_ok and naming and skins >= 6 and float(heights["summon_bear"]) > float(heights["summon_treant"]) \
+			and float(heights["summon_familiar"]) < float(heights["summon_bear"]),
+		"models: hero14, hero15, Spirit Bear (%.1f m, treant %.1f m) and stone Familiar (%.1f m, %d stone-skin parts); summon_name_for picks by kind %s" % [
+			heights["summon_bear"], heights["summon_treant"], heights["summon_familiar"], skins, naming])
+	var voiced := true
+	for h in [14, 15]:
+		var clip := Sfx.DIR + Sfx.voice_clip(h, "spawn1")
+		voiced = voiced and (ResourceLoader.exists(clip + ".ogg") or ResourceLoader.exists(clip + ".wav"))
+	var sb: Array = SimBridge.spells(14)
+	var sv: Array = SimBridge.spells(15)
+	_check("wave2", voiced and Sfx.VOICES[14] == "thorne" and Sfx.VOICES[15] == "morwen" and Sfx.SPELL_SFX.size() == 16 \
+			and Sfx.LAUNCH_SFX.size() == 16 and Sfx.IMPACT_SFX.size() == 16 and sb.size() == 4 and sv.size() == 4 \
+			and String(sb[0][0]) == "Summon Spirit Bear" and String(sb[3][0]) == "True Form" \
+			and String(sv[0][0]) == "Grave Chill" and String(sv[3][0]) == "Summon Familiars",
+		"voices %s/%s resolve; Bramgar %s/%s/%s/%s, Vespera %s/%s/%s/%s" % [Sfx.VOICES[14], Sfx.VOICES[15],
+			sb[0][0], sb[1][0], sb[2][0], sb[3][0], sv[0][0], sv[1][0], sv[2][0], sv[3][0]])
+
+	# --- Bramgar: the Spirit Bear as a unit the player orders, and True Form
+	g = SimBridge.new()
+	g.new_match(14, false, 7)
+	g.test_quiet()
+	_level_to(g, 0, 6)
+	g.test_place(0, 2400, 2400)
+	var learned := g.learn(0) and g.learn(3)
+	g.test_ready(0, 1)
+	var cast_q := g.cast(0, 2450, 2400)
+	_ticks(g, 20)
+	var mine := g.owned_controllables(0)
+	var bear := mine[0] if mine.size() > 0 else -1
+	var info: Dictionary = g.unit_info(bear) if bear >= 0 else {}
+	var bear_cc := _cc_of(g, bear) if bear >= 0 else 0
+	var bear_flags := (bear_cc & Defs.CC_CONTROLLABLE) != 0 and (bear_cc & Defs.CC_SUMMON_BEAR) != 0
+	var moved := 0.0
+	var ordered := false
+	var stopped := false
+	if bear >= 0:
+		var from := _pos_of(g, bear)
+		ordered = g.order_unit_ground(bear, from.x + 500, from.y, false)
+		_ticks(g, 75)
+		moved = _pos_of(g, bear).distance_to(from)
+		stopped = g.order_unit_stop(bear)
+	_check("wave2", learned and cast_q and mine.size() == 1 and String(info.get("summon_kind", "")) == "bear" \
+			and bool(info.get("controllable", false)) and bear_flags and ordered and moved > 200.0 and stopped,
+		"Bramgar learns Q and R at 6 (%s), the Spirit Bear rises (%s, %d controllables, kind '%s', U_CC %d) and walks %.0f on its own order, then stops (%s)" % [
+			learned, cast_q, mine.size(), info.get("summon_kind", ""), bear_cc, moved, stopped])
+	g.test_ready(3, 1)
+	var cast_r := g.cast(3, _pos_of(g, 0).x, _pos_of(g, 0).y)
+	_ticks(g, 20)
+	var form := float(g.hero_state(0)["bear_form"])
+	var hero_cc := _cc_of(g, 0)
+	_check("wave2", cast_r and form > 0.0 and (hero_cc & Defs.CC_BEAR_FORM) != 0,
+		"True Form: %.1f s left, U_CC bear-form bit %d" % [form, hero_cc & Defs.CC_BEAR_FORM])
+
+	# --- Vespera: two Familiars, Stone Form
+	g = SimBridge.new()
+	g.new_match(15, false, 7)
+	g.test_quiet()
+	_level_to(g, 0, 6)
+	g.test_place(0, 2400, 2400)
+	var learned_r := g.learn(3)
+	g.test_ready(3, 1)
+	var summoned := g.cast(3, 2400, 2400)
+	_ticks(g, 20)
+	var fams := g.owned_controllables(0)
+	var f := fams[0] if fams.size() > 0 else -1
+	var fam_info: Dictionary = g.unit_info(f) if f >= 0 else {}
+	var stone := g.unit_special(f) if f >= 0 else false
+	_ticks(g, 3)
+	var stone_cd := float(g.unit_info(f).get("stone_cd", 0.0)) if f >= 0 else 0.0
+	var fam_cc := _cc_of(g, f) if f >= 0 else 0
+	_check("wave2", learned_r and summoned and fams.size() == 2 and String(fam_info.get("summon_kind", "")) == "familiar" \
+			and (fam_cc & Defs.CC_SUMMON_FAMILIAR) != 0 and stone and stone_cd > 0.0,
+		"Vespera summons %d Familiars (%s, kind '%s'); Stone Form goes off (%s), %.1f s cooldown" % [
+			fams.size(), summoned, fam_info.get("summon_kind", ""), stone, stone_cd])
+
+	# --- two human slots: the *_for orders and the per-team views
+	g = SimBridge.new()
+	g.new_match(0, false, 7)
+	g.set_match_roster(PackedInt32Array([0, 1, 2, 3, 4, 14, 6, 7, 8, 15]), 1 | 32, false, 7)
+	g.test_quiet()
+	var mask := int(g.human_mask())
+	var row5 := int(g.units()[5 * Defs.U_STRIDE + Defs.U_HERO])
+	var learned5 := g.learn_for(5, 0)
+	var start5 := _pos_of(g, 5)
+	var goal5 := start5 + (Vector2(2400, 2400) - start5).normalized() * 600.0
+	var order5 = g.ground_order_for(5, goal5.x, goal5.y, false)
+	_ticks(g, 60)
+	var walked5 := _pos_of(g, 5).distance_to(start5)
+	var cast5 := g.cast_for(5, 0, _pos_of(g, 5).x, _pos_of(g, 5).y)
+	_ticks(g, 20)
+	var bears5 := g.owned_controllables(5).size()
+	var other_bear := g.order_unit_stop_for(0, g.owned_controllables(5)[0]) if bears5 > 0 else true
+	var dusk := g.units_for_team(1)
+	var cues1 = g.cues_for_team(1)
+	var cues_ok := typeof(cues1) == TYPE_PACKED_FLOAT32_ARRAY and (cues1 as PackedFloat32Array).size() % Defs.C_STRIDE == 0
+	var single := g.units().size() >= 30 * Defs.U_STRIDE and int(g.hero_state(0)["level"]) >= 1 \
+		and bool((g.ground_order(2400, 2400, false) as Dictionary).get("ok", false))
+	_check("wave2", mask == 33 and row5 == 14 and learned5 and walked5 > 200.0 and cast5 and bears5 == 1 and not other_bear \
+			and dusk.size() > 0 and dusk.size() % Defs.U_STRIDE == 0 and cues_ok and single and order5 is Dictionary,
+		"roster with humans 0 and 5 (mask %d): slot 5 is %s, learns Q (%s), walks %.0f on ground_order_for, casts its bear (%s, %d), slot 0 can't order it (%s); Dusk's view %d floats, cues_for_team ok %s; single-player calls still work %s" % [
+			mask, Defs.HEROES[clampi(row5, 0, 15)], learned5, walked5, cast5, bears5, other_bear, dusk.size(), cues_ok, single])
+
 func _round7() -> void:
 	var g := SimBridge.new()
 	g.new_match(2, false, 7)
@@ -5187,3 +5411,79 @@ func _settings_and_home() -> void:
 	Fx._ramp_tex = null
 	UnitView._hit_flash_mat = null
 	_check("vfx_helpers", vfx_ok, "aura_rings, fortify_dome, streak_dot, hit_flash_material ready")
+
+## The new keys, sent through Battle._unhandled_input as they arrive: the talent key (O) shows
+## the open tier and 1 takes its left talent; Select Other Units (§) hands right click, S and Q
+## to Bramgar's Spirit Bear (Q recalls it); F1 gives the orders back to the hero. Set in
+## Dawn's base, where nothing strikes the bear (a struck bear can't be recalled for 3 s).
+func _wave2_keys() -> void:
+	var b := Battle.new()
+	b.set_process(false)
+	b.set_process_unhandled_input(false)
+	b.bridge.new_match(14, false, 7)
+	b.bridge.test_quiet()
+	var hud := Hud.new()
+	hud.set_process(false)
+	hud.battle = b
+	hud.root = Control.new()
+	hud.add_child(hud.root)
+	b.hud = hud
+	b.add_child(hud)
+	var world := _light_world()
+	var view := SubViewport.new()
+	view.size = Vector2i(1920, 1080)
+	root.add_child(view)
+	var cam := Camera3D.new()
+	view.add_child(cam)
+	cam.current = true
+	var rig := CameraRig.new()
+	rig.cam = cam
+	rig.world = world
+	b.rig = rig
+	b.add_child(rig)
+	root.add_child(b)
+	# a node with _process turns processing back on when it enters the tree
+	b.set_process(false)
+	b.set_process_unhandled_input(false)
+	hud.set_process(false)
+	_level_to(b.bridge, 0, 10)
+	b.stats = b.bridge.hero_state(0)
+	b.cur = b.bridge.units()
+	_key(b, Settings.key_for("talents") as Key)
+	var armed := b.talent_armed
+	_key(b, KEY_1)
+	var picked := (b.bridge.hero_state(0)["talents"] as PackedInt32Array)[0] == 1 and not b.talent_armed
+	# the bear, then the summons alone under the keys
+	b.bridge.test_place(0, 700, 4100)
+	b.bridge.learn(0)
+	b.bridge.test_ready(0, 1)
+	b.bridge.cast(0, 760, 4060)
+	_ticks(b.bridge, 20)
+	b.cur = b.bridge.units()
+	var bear := -1
+	var mine := b.bridge.owned_controllables(0)
+	if mine.size() > 0:
+		bear = mine[0]
+	_key(b, Settings.key_for("select_other") as Key)
+	var mode_units := b.unit_mode == 1
+	var hero_at := _pos_of(b.bridge, 0)
+	if bear >= 0:
+		b.bridge.order_unit_ground(bear, 1050, 3750, false)
+	_ticks(b.bridge, 45)
+	_key(b, Settings.key_for("stop") as Key)
+	var bear_free := bear >= 0 and not bool(b.bridge.unit_info(bear).get("manual", true))
+	var hero_still := _pos_of(b.bridge, 0).distance_to(hero_at) < 5.0
+	b.bridge.test_cooldowns_clear()
+	var far := _pos_of(b.bridge, bear).distance_to(_pos_of(b.bridge, 0)) if bear >= 0 else 0.0
+	_key(b, KEY_Q)
+	_ticks(b.bridge, 2)
+	var near := _pos_of(b.bridge, bear).distance_to(_pos_of(b.bridge, 0)) if bear >= 0 else 1e9
+	_key(b, KEY_F1)
+	_key_up(b, KEY_F1)
+	var back := b.unit_mode == 0
+	_check("wave2", armed and picked and bear >= 0 and mode_units and bear_free and hero_still and far > 300.0 and near < 250.0 and back,
+		"talent key arms a pick (%s), 1 takes the left talent (%s); Select Other Units commands the bear (%s): S stops it, not the hero (%s, %s), Q recalls it (%.0f -> %.0f); F1 gives the orders back (%s)" % [
+			armed, picked, mode_units, bear_free, hero_still, far, near, back])
+	b.queue_free()
+	view.queue_free()
+	world.queue_free()

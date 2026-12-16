@@ -73,6 +73,14 @@ const PLACEHOLDERS := {
 	"hero9": {"file": "rogue.glb", "scale": Vector3(1.25, 0.98, 1.25), "props": ["2H_Crossbow"], "team": ["Rogue_Cape"],
 		"attack": "2H_Ranged_Shoot", "attack_release": 0.38, "cast": "Spellcast_Shoot", "cast_release": 0.36,
 		"tint": Color(1.1, 0.95, 0.75)},
+	# Bramgar, the Wildheart Druid, and Vespera, the Gargoyle Binder: placeholders until the
+	# forge delivers hero14.glb / hero15.glb (which then replace these automatically)
+	"hero14": {"file": "barbarian.glb", "scale": 1.3, "props": ["Barbarian_Hat"], "team": ["Barbarian_Cape"],
+		"attack": "Spellcast_Shoot", "attack_release": 0.36, "cast": "Spellcast_Raise", "cast_release": 0.7,
+		"tint": Color(0.82, 0.98, 0.62)},
+	"hero15": {"file": "skeleton_mage.glb", "scale": 1.16, "props": ["Skeleton_Mage_Hat"], "team": [],
+		"attack": "Spellcast_Shoot", "attack_release": 0.36, "cast": "Spellcast_Raise", "cast_release": 0.7,
+		"tint": Color(0.55, 0.86, 0.92)},
 	"creep_dawn_melee": {"file": "knight.glb", "scale": 0.86, "props": ["1H_Sword", "Badge_Shield", "Knight_Helmet"], "team": ["Knight_Cape"],
 		"attack": "1H_Melee_Attack_Chop", "attack_release": 0.48, "tint": Color(1.05, 1.05, 1.0)},
 	"creep_dawn_ranged": {"file": "rogue.glb", "scale": 0.84, "props": ["1H_Crossbow"], "team": ["Rogue_Cape"],
@@ -88,6 +96,13 @@ const PLACEHOLDERS := {
 	"rubble": {"file": "hex/building_destroyed.gltf", "scale": 2.6, "structure": true},
 	# Sylvarch's Nature's Call: forge auto-loads the rigged model; sticks are only a missing-file fallback.
 	"summon_treant": {"file": "summon_treant.glb", "procedural": "treant", "scale": 1.0},
+	# Bramgar's Spirit Bear: a hulking, broad-shouldered brute in bark-brown, well over a
+	# treant's height, fighting with its paws
+	"summon_bear": {"file": "barbarian.glb", "scale": Vector3(1.85, 1.5, 2.0), "props": [], "team": ["Barbarian_Cape"],
+		"attack": "Unarmed_Melee_Attack_Punch_A", "attack_release": 0.55, "cast": "Unarmed_Melee_Attack_Punch_A",
+		"cast_release": 0.55, "tint": Color(0.62, 0.47, 0.3)},
+	# Vespera's Familiars: small dark stone gargoyles built in code (`_familiar`), always aloft
+	"summon_familiar": {"file": "", "procedural": "familiar", "scale": 1.0},
 	# the Watchlight: built in code (`_ward`), a lantern of the team's colour on a staff
 	"ward_dawn": {"file": "", "procedural": "ward", "scale": 1.0},
 	"ward_dusk": {"file": "", "procedural": "ward", "scale": 1.0},
@@ -144,7 +159,32 @@ static func name_for(kind: int, hero: int, team: int) -> String:
 static func summon_name(owner_hero: int) -> String:
 	if owner_hero == 6:
 		return "summon_treant"
+	if owner_hero == 14:
+		return "summon_bear"
+	if owner_hero == 15:
+		return "summon_familiar"
 	return "creep_dawn_melee"
+
+## Registry name for a summon by what it is: `what` is its U_CC word (Defs.CC_SUMMON_BEAR,
+## CC_SUMMON_FAMILIAR) or SimBridge.unit_info's "summon_kind" ("bear", "familiar",
+## "treant"); anything else falls back on the owner's creature (`summon_name`).
+static func summon_name_for(what: Variant, owner_hero := -1) -> String:
+	if what is String or what is StringName:
+		match String(what):
+			"bear": return "summon_bear"
+			"familiar": return "summon_familiar"
+			"treant": return "summon_treant"
+	elif what is int or what is float:
+		var cc := int(what)
+		if cc & Defs.CC_SUMMON_BEAR != 0:
+			return "summon_bear"
+		if cc & Defs.CC_SUMMON_FAMILIAR != 0:
+			return "summon_familiar"
+	return summon_name(owner_hero)
+
+## Tints of Bramgar's True Form (a mossy bear-brown) and a Familiar's Stone Form.
+const BEAR_FORM_TINT := Color(0.78, 0.6, 0.38)
+const STONE_FORM_TINT := Color(0.62, 0.62, 0.6)
 
 ## Resolved spec: {scene, scale: Vector3, clips: {idle, run, attack, cast, death, victory},
 ## release: {attack, cast} (seconds into the clip), props, team, tint, structure, forge}.
@@ -238,6 +278,8 @@ static func instantiate(name: String) -> Node3D:
 	var s := spec(name)
 	if s.get("procedural", "") == "treant":
 		return _treant()
+	if s.get("procedural", "") == "familiar":
+		return _familiar()
 	if s.get("procedural", "") == "ward":
 		return _ward(1 if name.ends_with("dusk") else 0)
 	if s.get("procedural", "") == "courier":
@@ -296,6 +338,72 @@ static func _treant() -> Node3D:
 		arm.position = Vector3(side * 0.45, 1.15, 0.1)
 		arm.rotation = Vector3(0.5, 0, side * 0.9)
 		root.add_child(arm)
+	return root
+
+static var _familiar_mats := {}
+
+## A Familiar's stone skin (`stone`: the pale grey of Stone Form) and its eye glow,
+## shared by every Familiar.
+static func familiar_material(stone: bool) -> StandardMaterial3D:
+	var key := "stone" if stone else "skin"
+	if not _familiar_mats.has(key):
+		var m := StandardMaterial3D.new()
+		m.albedo_color = Color(0.58, 0.58, 0.56) if stone else Color(0.18, 0.24, 0.27)
+		m.roughness = 1.0 if stone else 0.75
+		m.metallic = 0.0 if stone else 0.2
+		m.rim_enabled = true
+		m.rim = 0.35
+		_familiar_mats[key] = m
+	return _familiar_mats[key]
+
+## A Familiar, about 1.3 m: a hunched stone gargoyle (body, head, horns), two bat wings
+## and teal glowing eyes. Meshes tagged "gargoyle_skin" take the Stone Form material.
+static func _familiar() -> Node3D:
+	var root := Node3D.new()
+	var skin := familiar_material(false)
+	if not _familiar_mats.has("eye"):
+		var e := StandardMaterial3D.new()
+		e.albedo_color = Color(0.5, 1.0, 0.95)
+		e.emission_enabled = true
+		e.emission = Color(0.35, 1.0, 0.9)
+		e.emission_energy_multiplier = 3.0
+		_familiar_mats["eye"] = e
+	var add := func(mesh: Mesh, at: Vector3, rot: Vector3, mat: Material, skin_part: bool) -> MeshInstance3D:
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh
+		mi.material_override = mat
+		mi.position = at
+		mi.rotation = rot
+		if skin_part:
+			mi.set_meta("gargoyle_skin", true)
+		root.add_child(mi)
+		return mi
+	var body := CapsuleMesh.new()
+	body.radius = 0.26
+	body.height = 0.8
+	add.call(body, Vector3(0, 1.0, 0), Vector3(0.45, 0, 0), skin, true)
+	var head := SphereMesh.new()
+	head.radius = 0.2
+	head.height = 0.36
+	add.call(head, Vector3(0, 1.42, 0.22), Vector3.ZERO, skin, true)
+	for side in [-1.0, 1.0]:
+		var horn := CylinderMesh.new()
+		horn.top_radius = 0.0
+		horn.bottom_radius = 0.05
+		horn.height = 0.24
+		add.call(horn, Vector3(side * 0.11, 1.62, 0.16), Vector3(-0.4, 0, side * -0.35), skin, true)
+		var wing := BoxMesh.new()
+		wing.size = Vector3(0.78, 0.04, 0.46)
+		add.call(wing, Vector3(side * 0.55, 1.18, -0.08), Vector3(0, 0, side * 0.45), skin, true)
+		var eye := SphereMesh.new()
+		eye.radius = 0.04
+		eye.height = 0.08
+		add.call(eye, Vector3(side * 0.08, 1.46, 0.39), Vector3.ZERO, _familiar_mats["eye"], false)
+		var claw := CylinderMesh.new()
+		claw.top_radius = 0.03
+		claw.bottom_radius = 0.07
+		claw.height = 0.36
+		add.call(claw, Vector3(side * 0.14, 0.62, 0.08), Vector3(0.3, 0, 0), skin, true)
 	return root
 
 static var _ward_mats := {}
@@ -520,11 +628,13 @@ static var _dressed := {}
 ## Apply prop visibility, tint and team colour to an instanced model. A mesh is team-coloured
 ## when its node name (placeholders: the spec's "team" list; forge: "team") or, for forge
 ## models, its material's name contains that marker.
-static func dress(root: Node3D, name: String, team: int) -> void:
+static func dress(root: Node3D, name: String, team: int, tint_override := Color(0, 0, 0, 0)) -> void:
 	var s := spec(name)
 	var props: Array = s["props"]
 	var team_parts: Array = s["team"]
-	var tint: Color = s["tint"]
+	# a form's tint (True Form, Stone Form) replaces the spec's while it lasts
+	var tinted := tint_override.a > 0.0
+	var tint: Color = tint_override if tinted else s["tint"]
 	for mi in root.find_children("*", "MeshInstance3D", true, false):
 		var m := mi as MeshInstance3D
 		var nm := String(m.name)
@@ -536,11 +646,18 @@ static func dress(root: Node3D, name: String, team: int) -> void:
 			if nm.to_lower().contains(String(t).to_lower()):
 				mesh_team = true
 		for si in m.get_surface_override_material_count():
-			var base := m.get_active_material(si)
+			# dress from the source material, never an earlier dressing (a form's tint
+			# comes and goes on the same instance)
+			var src_key := "dress_src_%d" % si
+			var base: Material = m.get_meta(src_key) if m.has_meta(src_key) else m.get_active_material(si)
 			if base == null:
 				continue
+			if not m.has_meta(src_key):
+				m.set_meta(src_key, base)
 			var is_team: bool = mesh_team or (s["forge"] and base.resource_name.to_lower().contains("team"))
 			var key := "%s|%d|%d|%d" % [name, team, base.get_instance_id(), int(is_team)]
+			if tinted:
+				key += "|" + tint.to_html()
 			if not _dressed.has(key) and s["forge"]:
 				# forge textures carry their own painted look: only tint the team parts
 				var fm := base.duplicate() as Material

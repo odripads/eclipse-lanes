@@ -7,7 +7,7 @@ use macroquad::prelude::*;
 /// (name, short description, mana, cooldown) per hero and slot (Q W E R), in
 /// `HEROES` order. Effects scale with the ability's rank (see `Game::learn`);
 /// docs/heroes.md lists every number.
-pub const SPELLS: [[(&str, &str, f32, f32); 4]; 14] = [
+pub const SPELLS: [[(&str, &str, f32, f32); 4]; 16] = [
     // ---- Windra, the Gale Ranger
     [
         (
@@ -381,10 +381,64 @@ pub const SPELLS: [[(&str, &str, f32, f32); 4]; 14] = [
             60.,
         ),
     ],
+    // ---- Bramgar, the Wildheart Druid
+    [
+        (
+            "Summon Spirit Bear",
+            "Summon a lasting Spirit Bear you command; recast to recall it",
+            75.,
+            BEAR_RECALL_CD,
+        ),
+        (
+            "Spirit Link",
+            "Bramgar and his bear attack faster and share their lifesteal",
+            50.,
+            30.,
+        ),
+        (
+            "Savage Roar",
+            "Roar round Bramgar and his bear: damage, enemies flee in fear",
+            50.,
+            16.,
+        ),
+        (
+            "True Form",
+            "Become a great bear: health, armour, melee cleave, entangling claws",
+            100.,
+            100.,
+        ),
+    ],
+    // ---- Vespera, the Gargoyle Binder
+    [
+        (
+            "Grave Chill",
+            "Chill an enemy 5s: steal its move and attack speed for her familiars",
+            90.,
+            12.,
+        ),
+        (
+            "Soul Assumption",
+            "Hero damage near her stores souls; loose a bolt for 80 + 75 a soul",
+            110.,
+            4.,
+        ),
+        (
+            "Gravekeeper's Cloak",
+            "Passive: four stone layers each cut hero damage; a hit strips one",
+            0.,
+            0.,
+        ),
+        (
+            "Summon Familiars",
+            "Two lasting stone familiars you command; Stone Form stuns round them",
+            150.,
+            110.,
+        ),
+    ],
 ];
 
 /// One-word role per hero, in `HEROES` order.
-pub const ROLES: [&str; 14] = [
+pub const ROLES: [&str; 16] = [
     "Marksman",
     "Vanguard",
     "Frostcaller",
@@ -399,6 +453,8 @@ pub const ROLES: [&str; 14] = [
     "Duelist",
     "Controller",
     "Protector",
+    "Druid",
+    "Binder",
 ];
 
 /// True for abilities that move the caster. Roots block them. There are only
@@ -416,7 +472,7 @@ pub const MOBILITY_CAP: usize = 2;
 
 /// True for passive abilities: learned like the others, never cast.
 pub fn is_passive(hero: usize, slot: usize) -> bool {
-    matches!((hero, slot), (11, 2))
+    matches!((hero, slot), (11, 2) | (15, 2))
 }
 
 /// True for abilities cast on an allied hero (the one nearest the aim point;
@@ -480,6 +536,8 @@ pub const EDGE_HERO: f32 = 5.;
 pub const EDGE_PER_NOTCH: [f32; 4] = [0.7, 0.95, 1.2, 1.4];
 pub const EDGE_KEPT: f32 = 0.75;
 pub const EDGE_MAX: f32 = 150.;
+/// Tresdar, the one hero whose E is Whetted Edge.
+pub const WHETTED_EDGE_HERO: usize = 11;
 /// Cleave (`Ex::cleave`): how far around the target an attack cleaves.
 pub const CLEAVE_RADIUS: f32 = 225.;
 /// Glass walls: length of Glass Wall, half thickness of every wall, and the
@@ -556,6 +614,8 @@ pub fn is_unit_target(hero: usize, slot: usize) -> bool {
             | (10, 0)
             | (10, 3)
             | (11, 3)
+            | (15, 0)
+            | (15, 1)
     )
 }
 
@@ -564,7 +624,7 @@ pub fn is_unit_target(hero: usize, slot: usize) -> bool {
 /// meanwhile; a stun, silence, knockback or (for movement spells) a root cancels
 /// the cast without spending mana or cooldown. Every cast point is at least one
 /// tick, so a hero starts at most one spell per tick.
-pub const CAST_POINT: [[f32; 4]; 14] = [
+pub const CAST_POINT: [[f32; 4]; 16] = [
     [0.15, 0.3, 0.1, 0.35],
     [0.25, 0.1, 0.3, 0.1],
     [0.3, 0.25, 0.3, 0.35],
@@ -579,12 +639,19 @@ pub const CAST_POINT: [[f32; 4]; 14] = [
     [0.2, 0.1, 0.1, 0.25],
     [0.3, 0.25, 0.25, 0.35],
     [0.3, 0.15, 0.25, 0.3],
+    [0.3, 0.1, 0.2, 0.3],
+    [0.3, 0.3, 0.1, 0.3],
 ];
 
 // The items, their recipes, actives, passives and shops are data in
 // `items.rs`; the rules for buying, the stash, the courier and item effects
 // live in `economy.rs`.
 pub use crate::items::*;
+
+/// Talent trees, level-up rewards and the per-hero stat sum (`Game::hero_stats`).
+#[path = "talents.rs"]
+pub mod talents;
+pub use talents::{Talent, TalentEffect, TalentPair, TALENTS, TALENT_LEVELS};
 
 // ---------------------------------------------------------------- the Watchlight
 
@@ -1048,10 +1115,27 @@ pub const BUYBACK_COOLDOWN: f32 = 240.;
 /// Level at which the ultimate's first rank can be learned.
 pub const R_LEVEL: usize = 6;
 /// Hero level required for ultimate ranks 1, 2 and 3.
-pub const R_LEVELS: [usize; 3] = [6, 11, 15];
-/// Highest rank of each ability slot (Q W E R).
+pub const R_LEVELS: [usize; 3] = [6, 12, 18];
+/// Highest rank of each ability slot (Q W E R): 15 points in all.
 pub const MAX_RANK: [usize; 4] = [4, 4, 4, 3];
-pub const MAX_LEVEL: usize = 15;
+pub const MAX_LEVEL: usize = 30;
+/// Levels whose level-up grants an ability point (a hero starts with one at
+/// level 1): 2-9, 11-14, 16 and 18, fifteen in all.
+pub const POINT_LEVELS: [usize; 14] = [2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 16, 18];
+/// Levels whose level-up grants a talent pick instead (`talents::TALENT_LEVELS`).
+pub const TALENT_PICK_LEVELS: [usize; 4] = [10, 15, 20, 25];
+/// Levels whose level-up grants +`ATTR_BONUS` to each attribute.
+pub const ATTR_LEVELS: [usize; 7] = [17, 19, 21, 22, 23, 24, 26];
+pub const ATTR_BONUS: usize = 3;
+/// Levels 27, 28, 29 and 30 unlock the side of talent tier 0, 1, 2 and 3 a
+/// hero passed over: both talents of that tier then apply.
+pub const TALENT_UNLOCK_LEVELS: [usize; 4] = [27, 28, 29, 30];
+/// Heroes grow by their full per-level stats to this level, and by
+/// `LATE_GROWTH` of them per level after it.
+pub const FULL_GROWTH_LEVEL: usize = 18;
+pub const LATE_GROWTH: f32 = 0.65;
+/// The longest respawn the hero's level alone sets (before the late-game clock).
+pub const RESPAWN_CAP: f32 = 60.;
 pub const WAVE_PERIOD: f32 = 30.;
 /// Bots group up as five from this sim time (10:00); the carry joins at `CARRY_GROUP`.
 pub const GROUP_TIME: f32 = 600.;
@@ -1412,6 +1496,67 @@ pub struct Ex {
     pub called_kind: Option<PingKind>,
     /// Bots: sim time of the last ping this bot weighed (it answers each once).
     pub answered: Option<f32>,
+    // ---- level 30, talents and the micro heroes
+    /// Heroes: talent picks per tier (`talents::TALENT_LEVELS`): 0 none, 1 the
+    /// left talent, 2 the right, 3 both (levels 27-30 unlock the passed-over side).
+    pub talents: [u8; 4],
+    /// Heroes: talent picks earned and not yet spent.
+    pub talent_points: usize,
+    /// Heroes: points added to each of strength, agility and intelligence by the
+    /// attribute levels (`ATTR_LEVELS`).
+    pub bonus_attrs: usize,
+    /// Summons: what kind of summon this is. Treants, Spirit Bears and Familiars
+    /// are `controllable`: their owner's player may order them directly.
+    pub summon_kind: Option<SummonKind>,
+    pub controllable: bool,
+    /// Controllable summons: following an explicit player order (`order`)
+    /// rather than their owner, until a Stop (`Game::order_unit_stop`).
+    pub manual: bool,
+    /// Entangling Claws (Spirit Bear, Bramgar in True Form): seconds until it
+    /// can root again.
+    pub claws_cd: f32,
+    /// Familiars: Stone Form's cooldown, the drop still to fall before the slam,
+    /// the seconds of stone left, and the rank it was cast at.
+    pub stone_cd: f32,
+    pub stone_drop: f32,
+    pub stone_form: f32,
+    pub stone_rank: usize,
+    /// Vespera: soul charges stored, hero damage counted toward the next one,
+    /// and the damage of the soul bolt in flight.
+    pub soul_charges: usize,
+    pub soul_dmg: f32,
+    pub soul_bolt: f32,
+    /// Vespera: Gravekeeper's Cloak layers up, and seconds until the next returns.
+    pub cloak_layers: usize,
+    pub cloak_t: f32,
+    /// Bramgar: True Form seconds left and the health it adds.
+    pub bear_form: f32,
+    pub bear_hp: f32,
+    /// Spirit Link: seconds left, and the share of attack damage the linked pair
+    /// heal each other (Bramgar and his bear both carry it).
+    pub link: f32,
+    pub link_share: f32,
+    /// Feared (Savage Roar): flees from `fear_from` and cannot attack or cast
+    /// while `fear` lasts.
+    pub fear: f32,
+    pub fear_from: Vec2,
+    /// Grave Chill: attack speed lost (a fraction) while `chill` lasts.
+    pub chill: f32,
+    pub chill_as: f32,
+    /// Last time an enemy hero (or its summon) or a structure hurt this unit
+    /// (0: never): a Spirit Bear struck this lately can't be recalled.
+    pub struck_at: f32,
+}
+
+/// What a hero's summon is (`Ex::summon_kind`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SummonKind {
+    /// Sylvarch's Nature's Call guardian.
+    Treant,
+    /// Bramgar's Spirit Bear: lasting, melee, Entangling Claws and Demolish.
+    SpiritBear,
+    /// Vespera's stone Familiars: lasting, flying, ranged, Stone Form.
+    Familiar,
 }
 
 /// A hero death this soon after a disable landed counts as a death after a disable.
@@ -1536,7 +1681,12 @@ pub struct Zone {
     pub wall: bool,
     /// Fx kind to draw it with (see `Fx`).
     pub kind: usize,
+    /// Ability slot of `src` that made it (`NO_SLOT` for none).
+    pub slot: usize,
 }
+
+/// `Zone::slot` and `Dot::slot` of an area or a damage over time no ability made.
+pub const NO_SLOT: usize = 9;
 
 /// Damage over time on one unit: `dps` for `left` seconds, ticking every 0.5 s.
 #[derive(Clone, Copy, Debug)]
@@ -1549,6 +1699,8 @@ pub struct Dot {
     pub tick: f32,
     /// Fx kind of the effect (17 poison, 8 thorns).
     pub kind: usize,
+    /// Ability slot of `src` that applied it (`NO_SLOT` for none).
+    pub slot: usize,
 }
 
 /// Gameplay events for the presentation layer (audio, popups, announcer).
@@ -1909,6 +2061,13 @@ pub struct State {
     pub last_call_responders: [Vec<usize>; 2],
     /// A Twinlight Mirror's rebound is being dealt (it doesn't rebound again).
     pub rebound: bool,
+    /// Hero slots (bit `i` for unit `i`, 0..10) a human plays while `autopilot`
+    /// is off; the bots drive every other slot. Single player: `1` (unit 0).
+    pub human_mask: u16,
+    /// The hero and ability slot whose effect is being resolved now (a cast, a
+    /// missile, a delayed strike, a zone or a damage over time): talents that
+    /// strengthen one ability read it (`talents.rs`).
+    pub spell_ctx: Option<(usize, usize)>,
 }
 
 struct Base {
@@ -1954,7 +2113,7 @@ const fn base(
 /// Base stats per hero, in `HEROES` order:
 /// hp (+/level), attack damage (+/level), range, move speed, mana (+/level),
 /// attack period, damage-taken multiplier.
-const HERO_BASE: [Base; 14] = [
+const HERO_BASE: [Base; 16] = [
     base(495., 78., 45., 4.1, 550., 330., 300., 35., 0.8, 1.),
     base(620., 86., 49., 3.3, 160., 320., 260., 25., 0.9, 0.87),
     base(495., 76., 40., 3., 500., 325., 420., 45., 0.9, 1.02),
@@ -1969,6 +2128,8 @@ const HERO_BASE: [Base; 14] = [
     base(760., 115., 66., 6.2, 175., 330., 260., 26., 0.77, 1.02),
     base(600., 92., 46., 3.2, 525., 315., 430., 46., 0.95, 0.79),
     base(700., 100., 52., 3.8, 575., 320., 420., 44., 0.9, 0.79),
+    base(720., 98., 60., 4.8, 520., 320., 280., 28., 0.84, 0.86),
+    base(610., 88., 50., 3.6, 550., 310., 420., 45., 0.95, 0.88),
 ];
 
 fn hero_base(h: usize) -> &'static Base {
@@ -2017,7 +2178,7 @@ pub fn docs_base_table() -> String {
 }
 
 /// Basic attack timing per hero: (attack point, backswing, projectile speed).
-const HERO_ATTACK: [(f32, f32, f32); 14] = [
+const HERO_ATTACK: [(f32, f32, f32); 16] = [
     (0.3, 0.4, 1200.),
     (0.35, 0.35, 0.),
     (0.45, 0.35, 900.),
@@ -2032,6 +2193,8 @@ const HERO_ATTACK: [(f32, f32, f32); 14] = [
     (0.35, 0.35, 0.),
     (0.45, 0.4, 950.),
     (0.4, 0.45, 900.),
+    (0.4, 0.4, 1000.),
+    (0.45, 0.4, 900.),
 ];
 
 /// Basic attack timing at normal attack speed: (attack point, backswing, projectile speed).
@@ -2288,6 +2451,8 @@ impl Game {
                 chat_log: vec![],
                 last_call_responders: [vec![], vec![]],
                 rebound: false,
+                human_mask: 1,
+                spell_ctx: None,
             },
         };
         let picks = lineup(&mut g);
@@ -2427,15 +2592,17 @@ impl Game {
             self.inner.ex[i].blood = false;
         }
         let b = hero_base(h);
-        let it = Self::item_stats(&self.effective_items(i));
+        let it = self.hero_stats(i);
         let u = &mut self.units[i];
-        let l = (u.level - 1) as f32;
+        let l = Self::growth_levels(u.level);
         let old = u.max_hp;
         let oldm = u.max_mana;
-        u.max_hp = b.hp + b.hp_l * l + it.health;
+        let form = self.inner.ex[i].bear_form > 0.;
+        let form_hp = if form { self.inner.ex[i].bear_hp } else { 0. };
+        u.max_hp = b.hp + b.hp_l * l + it.health + form_hp;
         u.damage = b.dmg + b.dmg_l * l + it.damage;
         u.max_mana = b.mana + b.mana_l * l + it.mana;
-        u.range = b.range;
+        u.range = if form { TRUE_FORM_RANGE } else { b.range };
         if u.hp > 0. && old > 1. {
             u.hp = (u.hp + (u.max_hp - old).max(0.)).min(u.max_hp);
             u.mana = (u.mana + (u.max_mana - oldm).max(0.)).min(u.max_mana);
@@ -2449,14 +2616,19 @@ impl Game {
         let base = match u.kind {
             Kind::Hero(h) => {
                 hero_base(h).speed
-                    + Self::item_stats(&self.effective_items(i)).speed.min(110.)
+                    + self.hero_stats(i).speed.min(110.)
+                    + self.talent_speed(i)
                     + if self.inner.shrine.favor[u.team] > 0. {
                         FAVOR_SPEED
                     } else {
                         0.
                     }
             }
-            Kind::Melee | Kind::Ranged => 300.,
+            Kind::Melee | Kind::Ranged => match e.summon_kind {
+                Some(SummonKind::SpiritBear) => BEAR_SPEED[e.stone_rank.clamp(1, 4) - 1],
+                Some(SummonKind::Familiar) => FAMILIAR_SPEED,
+                _ => 300.,
+            },
             Kind::Neutral(n) => NEUTRALS[n % NEUTRALS.len()].speed,
             Kind::Boss => 290.,
             Kind::Courier => COURIER_SPEED,
@@ -2496,7 +2668,7 @@ impl Game {
 
     /// Current (attack point, backswing) in seconds, shortened by attack speed.
     fn swing_times(&self, i: usize) -> (f32, f32) {
-        let (p, b, _) = attack_profile(self.units[i].kind);
+        let (p, b, _) = self.unit_attack_profile(i);
         let f = self.haste_factor(i);
         (p * f, b * f)
     }
@@ -2508,13 +2680,14 @@ impl Game {
     pub fn haste_factor(&self, i: usize) -> f32 {
         let e = &self.inner.ex[i];
         let items = if i < 10 {
-            Self::item_stats(&self.effective_items(i)).attack_speed
+            self.hero_stats(i).attack_speed
         } else {
             0.
         };
         let haste = if e.haste > 0. { e.haste_as.max(0.) } else { 0. };
         let frenzy = if e.ravage > 0. { FRENZY.1 } else { 0. };
-        1. / (1. + items + haste + frenzy + e.aura.ally_attack_speed)
+        let chill = if e.chill > 0. { e.chill_as } else { 0. };
+        1. / (1. + items + haste + frenzy + e.aura.ally_attack_speed - chill).max(0.2)
     }
 
     /// Basic attack damage of unit `i`, including temporary bonuses and the
@@ -2535,7 +2708,7 @@ impl Game {
         };
         let e = &self.inner.ex[i];
         let rank = e.ranks[2];
-        if !is_passive(h, 2) || rank == 0 {
+        if h != WHETTED_EDGE_HERO || rank == 0 {
             return 0.;
         }
         e.edge * EDGE_PER_NOTCH[(rank - 1).min(3)]
@@ -2543,10 +2716,7 @@ impl Game {
 
     /// Whetted Edge: hero `i` whets its glaive by `n` notches (if it has learned it).
     fn whet(&mut self, i: usize, n: f32) {
-        if i < 10
-            && self.hero_kind(i).is_some_and(|h| is_passive(h, 2))
-            && self.inner.ex[i].ranks[2] > 0
-        {
+        if i < 10 && self.hero_kind(i) == Some(WHETTED_EDGE_HERO) && self.inner.ex[i].ranks[2] > 0 {
             let e = &mut self.inner.ex[i];
             e.edge = (e.edge + n).min(EDGE_MAX);
         }
@@ -2720,7 +2890,12 @@ impl Game {
     }
 
     fn period(&self, i: usize) -> f32 {
-        base_period(self.units[i].kind) * self.haste_factor(i)
+        let base = if self.inner.ex[i].summon_kind == Some(SummonKind::Familiar) {
+            FAMILIAR_PERIOD
+        } else {
+            base_period(self.units[i].kind)
+        };
+        base * self.haste_factor(i)
     }
 
     /// What an inventory adds up to: the items' stats summed (only the fastest
@@ -2840,8 +3015,7 @@ impl Game {
     pub fn armor(&self, i: usize) -> f32 {
         let e = &self.inner.ex[i];
         let items = if i < 10 {
-            Self::item_stats(&self.effective_items(i)).armor
-                + if e.banner { BANNER_AURA.1 } else { 0. }
+            self.hero_stats(i).armor + if e.banner { BANNER_AURA.1 } else { 0. }
         } else {
             0.
         };
@@ -2850,11 +3024,11 @@ impl Game {
 
     /// Ability power from items (and their intelligence).
     pub fn ap(&self, i: usize) -> f32 {
-        Self::item_stats(&self.effective_items(i)).power
+        self.hero_stats(i).power
     }
 
     fn cdr(&self, i: usize) -> f32 {
-        1. - Self::item_stats(&self.effective_items(i)).cooldown.min(0.4)
+        1. - self.hero_stats(i).cooldown.min(0.4)
     }
 
     pub fn alive(&self, i: usize) -> bool {
@@ -2875,7 +3049,7 @@ impl Game {
         let fortified = u.team < 2
             && self.inner.fortify_left[u.team] > 0.
             && (is_struct(u.kind) || (is_minion(u.kind) && self.inner.ex[i].owner.is_none()));
-        if fortified {
+        if fortified || self.inner.ex[i].stone_form > 0. {
             return true;
         }
         match u.kind {
@@ -3208,35 +3382,51 @@ impl Game {
 
     /// Player ground order: never re-pick a unit or a pickup at the destination.
     pub fn order_ground(&mut self, p: Vec2, attack_move: bool) {
-        if !self.alive(0) || self.taunted(0) {
+        self.order_ground_by(0, p, attack_move)
+    }
+
+    /// `order_ground` for human hero `i`.
+    pub fn order_ground_by(&mut self, i: usize, p: Vec2, attack_move: bool) {
+        if i >= 10 {
+            return;
+        }
+        if !self.alive(i) || self.taunted(i) {
             return;
         }
         self.update_sight();
-        self.cancel_cast(0);
-        self.break_channel(0);
-        let ground = self.player_ground(self.units[0].pos, p);
-        self.inner.ex[0].order = if attack_move {
+        self.cancel_cast(i);
+        self.break_channel(i);
+        let ground = self.player_ground(self.units[i].pos, p);
+        self.inner.ex[i].order = if attack_move {
             Order::AttackMove(ground)
         } else {
             Order::Move(ground)
         };
-        self.inner.ex[0].target = None;
-        self.inner.ex[0].plan = Plan::default();
-        self.inner.ex[0].chase_last = None;
+        self.inner.ex[i].target = None;
+        self.inner.ex[i].plan = Plan::default();
+        self.inner.ex[i].chase_last = None;
     }
 
     /// Player right-click: attack a clicked enemy (or a deniable ally), else move
     /// (or attack-move).
     pub fn order(&mut self, p: Vec2, attack_move: bool) {
-        if !self.alive(0) || self.taunted(0) {
+        self.order_by(0, p, attack_move)
+    }
+
+    /// `order` for human hero `i`.
+    pub fn order_by(&mut self, i: usize, p: Vec2, attack_move: bool) {
+        if i >= 10 {
+            return;
+        }
+        if !self.alive(i) || self.taunted(i) {
             return;
         }
         self.update_sight();
-        self.cancel_cast(0);
-        self.break_channel(0);
+        self.cancel_cast(i);
+        self.break_channel(i);
         let hit = (0..self.units.len())
             .filter(|&j| {
-                self.can_attack(0, j) && !self.hidden(j, 0) && {
+                self.can_attack(i, j) && !self.hidden(j, self.units[i].team) && {
                     let u = &self.units[j];
                     let height = match u.kind {
                         Kind::Hero(_) => 62.,
@@ -3257,19 +3447,19 @@ impl Game {
             });
         // a ground order into the trees (or onto a cliff) walks to the open ground
         // on this side of them
-        let ground = self.player_ground(self.units[0].pos, p);
+        let ground = self.player_ground(self.units[i].pos, p);
         // a click on an item lying on the ground (that we see) picks it up
-        let drop = self.drop_at(self.units[0].team, p).map(|d| d.id);
+        let drop = self.drop_at(self.units[i].team, p).map(|d| d.id);
         let o = match (hit, drop) {
             (Some(j), _) => Order::Attack(j, self.units[j].id),
             (None, Some(d)) if !attack_move => Order::Pick(d),
             (None, _) if attack_move => Order::AttackMove(ground),
             (None, _) => Order::Move(ground),
         };
-        self.inner.ex[0].order = o;
-        self.inner.ex[0].target = None;
-        self.inner.ex[0].plan = Plan::default();
-        self.inner.ex[0].chase_last = None;
+        self.inner.ex[i].order = o;
+        self.inner.ex[i].target = None;
+        self.inner.ex[i].plan = Plan::default();
+        self.inner.ex[i].chase_last = None;
     }
 
     /// Where a ground order at `p` for a unit standing at `from` ends: `p` on open
@@ -3308,25 +3498,35 @@ impl Game {
     /// Player S, stop: drop the order and cancel an attack windup. The hero then
     /// idles, which acquires and chases enemies that come near (`Order::Idle`).
     pub fn stop(&mut self) {
-        self.halt(Order::Idle);
+        self.halt(0, Order::Idle);
+    }
+
+    /// `stop` for human hero `i`.
+    pub fn stop_by(&mut self, i: usize) {
+        self.halt(i, Order::Idle);
+    }
+
+    /// `hold` for human hero `i`.
+    pub fn hold_by(&mut self, i: usize) {
+        self.halt(i, Order::HoldPosition);
     }
 
     /// Player D, hold position: like stop, but the hero stays put and attacks
     /// only what comes into attack range (`Order::HoldPosition`).
     pub fn hold(&mut self) {
-        self.halt(Order::HoldPosition);
+        self.halt(0, Order::HoldPosition);
     }
 
-    fn halt(&mut self, o: Order) {
-        if self.taunted(0) {
+    fn halt(&mut self, i: usize, o: Order) {
+        if i >= 10 || self.taunted(i) {
             return;
         }
-        self.interrupt(0);
-        self.cancel_cast(0);
-        self.break_channel(0);
-        self.inner.ex[0].order = o;
-        self.inner.ex[0].target = None;
-        self.inner.ex[0].calm = false;
+        self.interrupt(i);
+        self.cancel_cast(i);
+        self.break_channel(i);
+        self.inner.ex[i].order = o;
+        self.inner.ex[i].target = None;
+        self.inner.ex[i].calm = false;
     }
 
     /// Player: cast ability `slot` aimed at `p` (a ground point; unit-target
@@ -3340,46 +3540,54 @@ impl Game {
     /// changes nothing. A target or point beyond the spell's `cast_range` makes
     /// the hero walk into range first (`Order::Cast`); any new order cancels that.
     pub fn cast(&mut self, slot: usize, p: Vec2) -> bool {
+        self.cast_order_by(0, slot, p)
+    }
+
+    /// `cast` for human hero `i` (bots use `cast_by`, which never walks).
+    pub fn cast_order_by(&mut self, i: usize, slot: usize, p: Vec2) -> bool {
+        if i >= 10 {
+            return false;
+        }
         self.update_sight();
-        let Some(h) = self.cast_ready(0, slot) else {
+        let Some(h) = self.cast_ready(i, slot) else {
             return false;
         };
         let target = if is_unit_target(h, slot) {
             // the unit nearest the aim, wherever it stands: out of range it is walked to
             let (_, heroes) = Self::target_rule(h, slot);
-            let Some(t) = self.spell_target(0, p, f32::INFINITY, heroes) else {
+            let Some(t) = self.spell_target(i, p, f32::INFINITY, heroes) else {
                 return false;
             };
             Some(t)
         } else if is_ally_target(h, slot) {
-            let Some(t) = self.ally_target(0, p, f32::INFINITY, ally_self_ok(h, slot)) else {
+            let Some(t) = self.ally_target(i, p, f32::INFINITY, ally_self_ok(h, slot)) else {
                 return false;
             };
             Some(t)
         } else {
             None
         };
-        self.cancel_cast(0);
-        self.break_channel(0);
-        if !self.in_cast_range(0, slot, p, target) {
-            self.interrupt(0);
-            self.inner.ex[0].order = Order::Cast {
+        self.cancel_cast(i);
+        self.break_channel(i);
+        if !self.in_cast_range(i, slot, p, target) {
+            self.interrupt(i);
+            self.inner.ex[i].order = Order::Cast {
                 slot,
                 p,
                 tgt: target.map(|t| self.tag(t)),
             };
-            self.inner.ex[0].target = None;
-            self.inner.ex[0].plan = Plan::default();
-            self.inner.ex[0].chase_last = None;
+            self.inner.ex[i].target = None;
+            self.inner.ex[i].plan = Plan::default();
+            self.inner.ex[i].chase_last = None;
             return true;
         }
         // a cast in range replaces a walk toward an earlier cast
-        let walking = matches!(self.inner.ex[0].order, Order::Cast { .. });
+        let walking = matches!(self.inner.ex[i].order, Order::Cast { .. });
         if walking || (is_mobility(h, slot) && !matches!((h, slot), (4, 0) | (4, 3))) {
-            self.inner.ex[0].order = Order::Idle;
-            self.inner.ex[0].target = None;
+            self.inner.ex[i].order = Order::Idle;
+            self.inner.ex[i].target = None;
         }
-        self.begin_cast(0, slot, p, target);
+        self.begin_cast(i, slot, p, target);
         true
     }
 
@@ -3390,7 +3598,7 @@ impl Game {
         self.plant_by(0, p)
     }
 
-    pub(crate) fn plant_by(&mut self, i: usize, p: Vec2) -> bool {
+    pub fn plant_by(&mut self, i: usize, p: Vec2) -> bool {
         if i >= 10
             || !self.alive(i)
             || self.winner.is_some()
@@ -3475,13 +3683,18 @@ impl Game {
     /// Player H: walk back to the fountain. Like any move order it cancels a
     /// cast point and ends a channel.
     pub fn walk_home(&mut self) {
-        if !self.alive(0) || self.taunted(0) {
+        self.walk_home_by(0)
+    }
+
+    /// `walk_home` for human hero `i`.
+    pub fn walk_home_by(&mut self, i: usize) {
+        if i >= 10 || !self.alive(i) || self.taunted(i) {
             return;
         }
-        self.cancel_cast(0);
-        self.break_channel(0);
-        self.inner.ex[0].order = Order::Move(fountain(self.units[0].team));
-        self.inner.ex[0].target = None;
+        self.cancel_cast(i);
+        self.break_channel(i);
+        self.inner.ex[i].order = Order::Move(fountain(self.units[i].team));
+        self.inner.ex[i].target = None;
     }
 
     /// Hero `i`'s spell in its cast point: (slot, seconds elapsed, cast point length).
@@ -3677,7 +3890,7 @@ impl Game {
             && self.units[i].gold >= self.buyback_cost(i)
     }
 
-    fn buyback_by(&mut self, i: usize) -> bool {
+    pub fn buyback_by(&mut self, i: usize) -> bool {
         if !self.can_buyback(i) {
             return false;
         }
@@ -3697,6 +3910,7 @@ impl Game {
     /// A hero that burned the Tide Ember rises where it fell instead.
     fn revive(&mut self, i: usize) {
         let spot = self.inner.ex[i].ember_spot.take();
+        self.recompute(i);
         let u = &mut self.units[i];
         u.respawn = 0.;
         u.pos = spot.unwrap_or(fountain(u.team));
@@ -3722,8 +3936,28 @@ impl Game {
     pub fn xp(&self, i: usize) -> f32 {
         self.inner.ex[i].xp
     }
+    /// Experience to go from `level` to the next: a smooth piecewise curve,
+    /// steeper after levels 15 and 25 (it is continuous at both joins).
     pub fn xp_needed(level: usize) -> f32 {
-        180. + 140. * level as f32
+        let l = level as f32;
+        if level < 15 {
+            180. + 135. * l
+        } else if level < 25 {
+            2205. + 220. * (l - 15.)
+        } else {
+            4405. + 450. * (l - 25.)
+        }
+    }
+
+    /// Levels of stat growth a hero at `level` has: one per level to
+    /// `FULL_GROWTH_LEVEL`, then `LATE_GROWTH` per level.
+    pub fn growth_levels(level: usize) -> f32 {
+        let l = level.max(1);
+        if l <= FULL_GROWTH_LEVEL {
+            (l - 1) as f32
+        } else {
+            (FULL_GROWTH_LEVEL - 1) as f32 + LATE_GROWTH * (l - FULL_GROWTH_LEVEL) as f32
+        }
     }
 
     // ---------------------------------------------------------------- skill points
@@ -3744,7 +3978,7 @@ impl Game {
     }
 
     /// Hero level needed to take ability `slot` from rank `rank` to `rank + 1`:
-    /// Q W E ranks at levels 1/3/5/7, R at 6/11/15.
+    /// Q W E ranks at levels 1/3/5/7, R at 6/12/18.
     pub fn rank_level(slot: usize, rank: usize) -> usize {
         if slot == 3 {
             R_LEVELS[rank.min(2)]
@@ -3763,13 +3997,16 @@ impl Game {
         e.points > 0 && r < MAX_RANK[slot] && self.units[i].level >= Self::rank_level(slot, r)
     }
 
-    fn learn_by(&mut self, i: usize, slot: usize) -> bool {
+    pub fn learn_by(&mut self, i: usize, slot: usize) -> bool {
         if !self.can_learn(i, slot) {
             return false;
         }
         let e = &mut self.inner.ex[i];
         e.ranks[slot] += 1;
         e.points -= 1;
+        if e.ranks[slot] == 1 && self.units[i].kind == Kind::Hero(15) && slot == 2 {
+            e.cloak_layers = CLOAK_LAYERS;
+        }
         let at = self.units[i].pos;
         self.cue(at, Cue::Learn { unit: i, slot });
         true
@@ -3817,6 +4054,8 @@ impl Game {
             (10, 0) => (600., false),
             (10, 3) => (900., true),
             (11, 3) => (200., true),
+            (15, 0) => (650., false),
+            (15, 1) => (900., false),
             _ => (700., false),
         }
     }
@@ -3908,6 +4147,7 @@ impl Game {
             || e.knock_t > 0.
             || e.aloft > 0.
             || e.hex > 0.
+            || e.fear > 0.
             || self.taunted(i)
             || is_passive(h, slot)
             || (e.root > 0. && is_mobility(h, slot))
@@ -4015,6 +4255,7 @@ impl Game {
             || e.stun > 0.
             || e.silence > 0.
             || e.hex > 0.
+            || e.fear > 0.
             || self.taunted(i)
             || e.knock_t > 0.
             || (e.root > 0. && is_mobility(h, c.slot));
@@ -4047,7 +4288,7 @@ impl Game {
             return;
         }
         self.inner.ex[i].casting = None;
-        if self.fire(i, c.slot, c.p, c.tgt.map(|t| t.0)) && (i != 0 || self.inner.autopilot) {
+        if self.fire(i, c.slot, c.p, c.tgt.map(|t| t.0)) && !self.is_human(i) {
             // a bot picks its next move on the following tick
             self.inner.ex[i].ai_t = 0.;
         }
@@ -4065,6 +4306,27 @@ impl Game {
         if rank == 0 || u.cd[slot] > 0. || u.mana < cost || self.winner.is_some() {
             return false;
         }
+        let ctx = self.inner.spell_ctx.replace((i, slot));
+        let fired = self.fire_spell(i, h, slot, rank, cost, cool, p, target);
+        self.inner.spell_ctx = ctx;
+        fired
+    }
+
+    /// `fire`, the spell's checks passed: its effect, then its mana and cooldown.
+    #[allow(clippy::too_many_arguments)]
+    fn fire_spell(
+        &mut self,
+        i: usize,
+        h: usize,
+        slot: usize,
+        rank: usize,
+        cost: f32,
+        cool: f32,
+        p: Vec2,
+        target: Option<usize>,
+    ) -> bool {
+        let mut cool = cool;
+        let u = &self.units[i];
         let pos = u.pos;
         let team = u.team;
         let dir = (p - pos).try_normalize().unwrap_or(u.facing);
@@ -4632,12 +4894,17 @@ impl Game {
                 }
                 self.fx(pos, pos, 700., team, 0.7, 4);
             }
+            (14, _) | (15, _) => match self.fire_micro(i, h, slot, rank, p, target, ap) {
+                Some(c) => cool = c,
+                None => return false,
+            },
             _ => return false,
         }
         let cdr = self.cdr(i);
+        let less = self.talent_cooldown(i, slot);
         let u = &mut self.units[i];
         u.mana -= cost;
-        u.cd[slot] = cool * cdr;
+        u.cd[slot] = (cool * cdr - less).max(cool.min(1.));
         u.facing = face;
         self.inner.casts[i] += 1;
         self.cue(pos, Cue::Cast { src: i, slot });
@@ -4723,6 +4990,7 @@ impl Game {
                 }
                 self.fx(at, at, 220., team, 0.5, 10);
             }
+            (15, 1) => self.micro_missile_hit(&m, tgt),
             _ => {}
         }
     }
@@ -4763,6 +5031,7 @@ impl Game {
         if is_struct(k) || k == Kind::Boss || !self.alive(j) || self.inner.ex[j].aloft > 0. {
             return;
         }
+        let t = t + self.ctx_duration();
         self.note_disable(j, false);
         self.inner.ex[j].stun = self.inner.ex[j].stun.max(t);
         self.interrupt(j);
@@ -4777,6 +5046,7 @@ impl Game {
         {
             return;
         }
+        let t = t + self.ctx_duration();
         self.note_disable(j, true);
         let e = &mut self.inner.ex[j];
         e.root = e.root.max(t);
@@ -4786,6 +5056,7 @@ impl Game {
         if is_struct(self.units[j].kind) || self.inner.ex[j].aloft > 0. {
             return;
         }
+        let t = t + self.ctx_duration();
         self.note_disable(j, true);
         self.inner.ex[j].silence = self.inner.ex[j].silence.max(t);
         self.break_channel(j);
@@ -4799,12 +5070,14 @@ impl Game {
         if is_struct(k) || k == Kind::Boss || !self.alive(j) || self.inner.ex[j].aloft > 0. {
             return;
         }
+        // the silence and slow below add the talent's seconds themselves
+        let extra = self.ctx_duration();
         self.silence(j, t);
         self.slow(j, t, pct);
         self.interrupt(j);
         self.cancel_cast(j);
         let e = &mut self.inner.ex[j];
-        e.hex = e.hex.max(t);
+        e.hex = e.hex.max(t + extra);
     }
 
     /// Taunt unit `j` toward `src` for `t` seconds (`Ex::taunt_sec`): it drops
@@ -4821,6 +5094,7 @@ impl Game {
         {
             return;
         }
+        let t = t + self.ctx_duration();
         self.note_disable(j, false);
         self.interrupt(j);
         self.cancel_cast(j);
@@ -4901,6 +5175,7 @@ impl Game {
     }
 
     fn slow(&mut self, j: usize, t: f32, pct: f32) {
+        let t = t + self.ctx_duration();
         let e = &mut self.inner.ex[j];
         if is_struct(self.units[j].kind) || e.rage > 0. || e.aloft > 0. {
             return;
@@ -4920,6 +5195,7 @@ impl Game {
     }
 
     fn haste(&mut self, i: usize, source: usize, t: f32, ms: f32, attack: f32) {
+        let t = t + self.ctx_duration();
         let e = &mut self.inner.ex[i];
         if let Some(h) = e.hastes.iter_mut().find(|h| h.source == source) {
             *h = HasteBuff {
@@ -4993,6 +5269,7 @@ impl Game {
             d.dps = d.dps.max(dps);
             return;
         }
+        let slot = self.ctx_slot(src);
         self.inner.dots.push(Dot {
             src,
             tgt,
@@ -5001,6 +5278,7 @@ impl Game {
             left: t,
             tick: 0.5,
             kind,
+            slot,
         });
     }
 
@@ -5014,6 +5292,7 @@ impl Game {
         kind: usize,
     ) -> &mut Zone {
         let team = self.units[src].team;
+        let slot = self.ctx_slot(src);
         self.inner.zones.push(Zone {
             pos,
             to: pos,
@@ -5034,6 +5313,7 @@ impl Game {
             amp: 0.,
             wall: false,
             kind,
+            slot,
         });
         self.inner.zones.last_mut().unwrap()
     }
@@ -5091,9 +5371,30 @@ impl Game {
 
     /// Summon a melee guardian for hero `owner` (see `Ex::owner`).
     fn summon(&mut self, owner: usize, pos: Vec2, hp: f32, dmg: f32, life: f32) -> usize {
+        self.summon_as(owner, pos, hp, dmg, life, SummonKind::Treant)
+    }
+
+    /// Summon a unit of `kind` for hero `owner`: a melee guardian, or a ranged
+    /// Familiar; its owner's summon talents add to `hp` and `dmg`.
+    fn summon_as(
+        &mut self,
+        owner: usize,
+        pos: Vec2,
+        hp: f32,
+        dmg: f32,
+        life: f32,
+        kind: SummonKind,
+    ) -> usize {
         let team = self.units[owner].team;
-        let j = self.push(team, Kind::Melee, pos);
+        let body = if kind == SummonKind::Familiar {
+            Kind::Ranged
+        } else {
+            Kind::Melee
+        };
+        let j = self.push(team, body, pos);
         let facing = self.units[owner].facing;
+        let (more_hp, more_dmg) = self.talent_summon(owner);
+        let (hp, dmg) = (hp + more_hp, dmg + more_dmg);
         let u = &mut self.units[j];
         u.max_hp = hp;
         u.hp = hp;
@@ -5105,6 +5406,8 @@ impl Game {
         e.expire = self.time + life;
         e.lane = 1;
         e.wp = 1;
+        e.summon_kind = Some(kind);
+        e.controllable = true;
         j
     }
 
@@ -5163,6 +5466,13 @@ impl Game {
         e.taunt_sec = 0.;
         e.taunt_target = None;
         e.grave = 0.;
+        e.bear_form = 0.;
+        e.link = 0.;
+        e.fear = 0.;
+        e.chill = 0.;
+        e.chill_as = 0.;
+        e.stone_drop = 0.;
+        e.stone_form = 0.;
     }
 
     fn enemies_where(&self, team: usize, f: impl Fn(&Game, usize) -> bool) -> Vec<usize> {
@@ -5206,7 +5516,9 @@ impl Game {
             if self.winner.is_some() {
                 return;
             }
+            let ctx = self.inner.spell_ctx.replace((m.src, m.slot));
             self.missile_hit(m);
+            self.inner.spell_ctx = ctx;
         }
     }
 
@@ -5261,7 +5573,9 @@ impl Game {
             z.tick -= dt;
             if z.tick <= 1e-4 && z.left > -1e-3 && self.winner.is_none() {
                 z.tick += z.period;
+                let ctx = self.inner.spell_ctx.replace((z.src, z.slot));
                 self.pulse(z);
+                self.inner.spell_ctx = ctx;
             }
         }
         zones.retain(|z| z.left > 1e-3);
@@ -5347,7 +5661,9 @@ impl Game {
             d.tick -= dt;
             if d.tick <= 1e-4 {
                 d.tick += 0.5;
+                let ctx = self.inner.spell_ctx.replace((d.src, d.slot));
                 self.damage(d.src, d.tgt, 0.5 * d.dps, true);
+                self.inner.spell_ctx = ctx;
             }
         }
         dots.retain(|d| d.left > 1e-3);
@@ -5423,7 +5739,7 @@ impl Game {
         let (to, dmg, stun) = (e.aloft_to, e.aloft_dmg, e.aloft_stun);
         let from = self.units[i].pos;
         let at = nav::grid().nearest_open(to);
-        let buffered = if i == 0 && !self.inner.autopilot {
+        let buffered = if self.is_human(i) {
             match e.order {
                 Order::Move(_) | Order::AttackMove(_) => Some(e.order),
                 _ => None,
@@ -5516,7 +5832,7 @@ impl Game {
         }
         self.units[i].pos = to;
         let rest = self.rest_order(i);
-        let player = i == 0 && !self.inner.autopilot;
+        let player = self.is_human(i);
         let e = &mut self.inner.ex[i];
         e.plan = Plan::default();
         if drop_order {
@@ -5609,6 +5925,13 @@ impl Game {
                 self.cue(at, Cue::TowerUnderAttack { team: tt });
             }
         }
+        // Demolish: the Spirit Bear's claws tear at buildings
+        if is_struct(tk)
+            && !ability
+            && self.inner.ex[src].summon_kind == Some(SummonKind::SpiritBear)
+        {
+            a *= 1. + DEMOLISH;
+        }
         if let Kind::Hero(h) = tk {
             a *= hero_base(h).taken;
         }
@@ -5665,6 +5988,12 @@ impl Game {
         if ability && dealer.is_some() && st < 2 && self.inner.shrine.favor[st] > 0. {
             a *= 1. + FAVOR_DAMAGE;
         }
+        // a talent that strengthens the ability being resolved
+        if ability {
+            if let Some((c, slot)) = self.inner.spell_ctx.filter(|c| c.0 == src) {
+                a *= 1. + self.talent_spell_damage(c, slot);
+            }
+        }
         // Deathmark: the binder's attacks bite deeper
         let e = &self.inner.ex[tgt];
         if !ability && e.mark > 0. && e.mark_src == src {
@@ -5690,6 +6019,10 @@ impl Game {
                 rebound = Some((h, a * share));
                 a *= 1. - cut;
             }
+        }
+        // Gravekeeper's Cloak: stone layers turn an enemy hero's hits aside
+        if enemy && dealer.is_some() {
+            a = self.cloak(tgt, a);
         }
         // Stoneshell: every hit is blocked down
         let e = &self.inner.ex[tgt];
@@ -5739,6 +6072,12 @@ impl Game {
         let now = self.time;
         if a > 0. && src != tgt {
             self.inner.ex[tgt].hurt_at = now;
+            if enemy && (dealer.is_some() || is_struct(sk)) {
+                self.inner.ex[tgt].struck_at = now;
+            }
+            if tgt < 10 && enemy {
+                self.gather_souls(tgt, a);
+            }
             // a Deep Pearl's heal breaks on any hurt
             if tgt < 10 && self.inner.ex[tgt].pearl_t > 0. {
                 self.inner.ex[tgt].pearl_t = 0.;
@@ -5787,7 +6126,7 @@ impl Game {
         {
             self.inner.ex[i].xp -= Self::xp_needed(self.units[i].level);
             self.units[i].level += 1;
-            self.inner.ex[i].points += 1;
+            self.level_reward(i);
             self.recompute(i);
             let at = self.units[i].pos;
             self.cue(at, Cue::LevelUp { unit: i });
@@ -5816,6 +6155,8 @@ impl Game {
     }
 
     fn on_death(&mut self, v: usize, killer: usize) {
+        // the Spirit Bear's and the Familiars' kills are their master's (gold, last hits)
+        let killer = self.micro_killer(killer);
         let vp = self.units[v].pos;
         let vt = self.units[v].team;
         // a hero holding the Tide Ember doesn't die: it rises where it fell
@@ -5871,11 +6212,17 @@ impl Game {
                     self.bounty(killer, WARD_BOUNTY);
                 }
             }
-            Kind::Melee if self.inner.ex[v].owner.is_some() => {
+            Kind::Melee | Kind::Ranged if self.inner.ex[v].owner.is_some() => {
+                let bounty = match self.inner.ex[v].summon_kind {
+                    Some(SummonKind::SpiritBear) => BEAR_BOUNTY,
+                    Some(SummonKind::Familiar) => FAMILIAR_BOUNTY,
+                    _ => 25,
+                };
                 if hero_killer {
-                    self.bounty(killer, 25);
+                    self.bounty(killer, bounty);
                 }
                 self.share_xp(et, vp, 1000., 40.);
+                self.summon_died(v);
             }
             Kind::Melee | Kind::Ranged => {
                 if hero_killer {
@@ -5972,7 +6319,18 @@ impl Game {
         // the clock term makes a won fight worth more siege time as the game goes on,
         // and past `LATE_RESPAWN` (35 minutes) a lost fight costs much longer, so late
         // games close out
-        u.respawn = 5. + 1.6 * lvl as f32 + now / 60. + ((now - LATE_RESPAWN) / 5.).max(0.);
+        // past level 15 each level adds half as much, and the level and clock terms
+        // together never pass `RESPAWN_CAP`
+        let level_term = if lvl <= 15 {
+            1.6 * lvl as f32
+        } else {
+            24. + 0.8 * (lvl - 15) as f32
+        };
+        u.respawn =
+            (5. + level_term + now / 60.).min(RESPAWN_CAP) + ((now - LATE_RESPAWN) / 5.).max(0.);
+        let cut = self.talent_respawn(v);
+        let u = &mut self.units[v];
+        u.respawn = (u.respawn - cut).max(3.);
         // dying costs unreliable gold
         let lost = u.gold.min(30 * lvl);
         u.gold -= lost;
@@ -6109,6 +6467,20 @@ impl Game {
         }
         let s = self.speed(i) * dt;
         let pos = self.units[i].pos;
+        if self.flies(i) {
+            // Familiars fly straight over trees and cliffs
+            let d = p - pos;
+            let len = d.length();
+            if len > reach.max(1e-3) {
+                let n = d / len;
+                let to = (pos + n * (len - reach).min(s))
+                    .clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
+                let u = &mut self.units[i];
+                u.pos = to;
+                u.facing = n;
+            }
+            return;
+        }
         let p = self.waypoint(i, p, reach);
         let d = p - pos;
         let len = d.length();
@@ -6193,7 +6565,7 @@ impl Game {
         let pos = self.units[i].pos;
         let now = self.time;
         let e = &self.inner.ex[i];
-        let human = i == 0 && !self.inner.autopilot;
+        let human = self.is_human(i);
         let key = match e.order {
             Order::Move(_) => (1, 0, 0),
             Order::Attack(t, id) => (2, t, id),
@@ -6508,7 +6880,7 @@ impl Game {
         self.reveal_downhill(i, b, tteam);
         let miss = self.attack_miss_cause(i, t);
         self.cue(a, Cue::AttackRelease { src: i, tgt: t });
-        let speed = attack_profile(kind).2;
+        let speed = self.unit_attack_profile(i).2;
         let src_id = self.units[i].id;
         if speed <= 0. {
             self.fx(a, b, 0., team, 0.12, 0);
@@ -6575,7 +6947,7 @@ impl Game {
             return;
         }
         let e = &self.inner.ex[src];
-        let ls = Self::item_stats(&self.effective_items(src)).lifesteal
+        let ls = self.hero_stats(src).lifesteal
             + e.aura.ally_lifesteal
             + if e.frenzy > 0. { e.lifesteal } else { 0. }
             + if e.blood { BLOOD_MOON.1 } else { 0. }
@@ -6583,6 +6955,7 @@ impl Game {
         if ls > 0. {
             self.heal(src, dealt * ls);
         }
+        self.micro_on_hit(src, tgt, dealt);
         // Cleave: the swing carries on into the enemies beside the target
         let e = &self.inner.ex[src];
         if e.cleave > 0. && !is_struct(self.units[tgt].kind) {
@@ -6606,7 +6979,7 @@ impl Game {
             && t.thorns > 0.
             && self.alive(tgt)
             && self.alive(src)
-            && attack_profile(self.units[src].kind).2 <= 0.
+            && self.unit_attack_profile(src).2 <= 0.
         {
             let thorns = t.thorns;
             self.damage(tgt, src, thorns, true);
@@ -6670,6 +7043,7 @@ impl Game {
                 // wards and couriers have no body to shove (nor are shoved)
                 self.alive(i)
                     && self.inner.ex[i].aloft <= 0.
+                    && !self.flies(i)
                     && !matches!(self.units[i].kind, Kind::Ward | Kind::Courier)
             })
             .collect();
@@ -6726,9 +7100,10 @@ impl Game {
     /// shove from several sides at once) steps out to the nearest open ground.
     fn unstick(&mut self) {
         let grid = nav::grid();
-        for u in &mut self.units {
-            if u.hp > 0. && !is_struct(u.kind) && !grid.walkable(u.pos) {
-                u.pos = grid.nearest_open(u.pos);
+        for i in 0..self.units.len() {
+            let u = &self.units[i];
+            if u.hp > 0. && !is_struct(u.kind) && !self.flies(i) && !grid.walkable(u.pos) {
+                self.units[i].pos = grid.nearest_open(self.units[i].pos);
             }
         }
     }
@@ -6776,6 +7151,7 @@ impl Game {
             if self.inner.pending[k].t <= 0. {
                 let p = self.inner.pending.swap_remove(k);
                 let team = self.units[p.src].team;
+                let ctx = self.inner.spell_ctx.replace((p.src, p.slot));
                 for j in self.aoe_targets(team, p.pos, p.r) {
                     self.damage(p.src, j, p.dmg, true);
                     if p.stun > 0. {
@@ -6785,6 +7161,7 @@ impl Game {
                         self.root(j, p.root);
                     }
                 }
+                self.inner.spell_ctx = ctx;
                 self.fx(p.pos, p.pos, p.r, team, 0.5, p.kind);
                 self.cue(
                     p.pos,
@@ -6830,7 +7207,7 @@ impl Game {
         let mut budget = THINK_BUDGET;
         for j in 0..10 {
             let i = if reverse { (j + 5) % 10 } else { j };
-            if i == 0 && !self.inner.autopilot {
+            if self.is_human(i) {
                 continue;
             }
             self.inner.ex[i].ai_t -= dt;
@@ -6869,6 +7246,12 @@ impl Game {
                 self.units.len() - 1 - (j - FIRST_MINION)
             };
             if !self.alive(i) || self.winner.is_some() {
+                continue;
+            }
+            if self.act_feared(i, dt) {
+                if self.alive(i) && self.winner.is_none() {
+                    self.tick_swing(i, dt);
+                }
                 continue;
             }
             match self.units[i].kind {
@@ -6960,6 +7343,7 @@ impl Game {
             self.inner.fortify_cd[team] = (self.inner.fortify_cd[team] - dt).max(0.);
         }
         for i in 0..self.units.len() {
+            self.tick_micro(i, dt);
             let e = &mut self.inner.ex[i];
             e.atk_cd -= dt;
             e.retarget -= dt;
@@ -7043,7 +7427,7 @@ impl Game {
                 }
                 continue;
             }
-            let it = Self::item_stats(&self.effective_items(i));
+            let it = self.hero_stats(i);
             let (aura_hp, aura_mana) = (
                 self.inner.ex[i].aura.ally_hp_regen,
                 self.inner.ex[i].aura.ally_mana_regen,
@@ -7095,7 +7479,7 @@ impl Game {
     /// Bots (and the autopilot player) hold still when out of orders; the player
     /// idles and auto-attacks like a classic hero.
     fn rest_order(&self, i: usize) -> Order {
-        if i != 0 || self.inner.autopilot {
+        if !self.is_human(i) {
             Order::Hold
         } else {
             Order::Idle
@@ -7158,7 +7542,7 @@ impl Game {
             Order::Move(p) => {
                 self.interrupt(i);
                 if self.units[i].pos.distance(p) < 6. {
-                    if i == 0 && !self.inner.autopilot {
+                    if self.is_human(i) {
                         let e = &mut self.inner.ex[i];
                         e.order = Order::Idle;
                         e.calm = true;
@@ -7182,7 +7566,7 @@ impl Game {
                         .filter(|&(unit, unit_id, _)| unit == t && unit_id == id);
                     let disappeared =
                         self.valid((t, id)) && self.hidden(t, team) && self.inner.ex[t].aloft <= 0.;
-                    if i == 0 && !self.inner.autopilot && disappeared {
+                    if self.is_human(i) && disappeared {
                         if let Some((_, _, last)) = last {
                             let from = self.units[i].pos;
                             let to = from + (last - from).clamp_length_max(600.);
@@ -7200,7 +7584,7 @@ impl Game {
                 }
             }
             Order::AttackMove(p) => {
-                let player = i == 0 && !self.inner.autopilot;
+                let player = self.is_human(i);
                 let pos = self.units[i].pos;
                 let route = (p - pos).try_normalize().unwrap_or(self.units[i].facing);
                 let in_reach =
@@ -7249,8 +7633,7 @@ impl Game {
                 // in attack range, from where the hero stands
                 let hold = self.inner.ex[i].order == Order::HoldPosition
                     || self.inner.ex[i].calm
-                    || i != 0
-                    || self.inner.autopilot;
+                    || !self.is_human(i);
                 let range = self.units[i].range + 30.;
                 let (r, leash) = if hold {
                     (range, range)
@@ -7413,6 +7796,16 @@ impl Game {
     /// A summoned guardian: fights its owner's quarry or whatever comes close, and
     /// otherwise stays at its owner's side.
     fn act_summon(&mut self, i: usize, owner: usize, dt: f32) {
+        let e = &self.inner.ex[i];
+        if e.stone_drop > 0. || e.stone_form > 0. {
+            // a Familiar dropping or set in stone does nothing else
+            self.interrupt(i);
+            return;
+        }
+        if e.manual {
+            self.act_manual(i, dt);
+            return;
+        }
         let team = self.units[i].team;
         let home = self.units[owner].pos;
         let with_owner = self.alive(owner);
@@ -8154,7 +8547,7 @@ impl Game {
             && !self.items_disabled(i)
     }
 
-    pub(crate) fn use_pearl_by(&mut self, i: usize) -> bool {
+    pub fn use_pearl_by(&mut self, i: usize) -> bool {
         if !self.pearl_ready(i) {
             return false;
         }
@@ -8249,6 +8642,7 @@ pub(crate) mod think_clock {
 include!("laning.rs");
 include!("pings.rs");
 include!("selfplay.rs");
+include!("micro.rs");
 
 #[cfg(test)]
 mod tests {
@@ -9172,7 +9566,8 @@ mod tests {
         while g.winner.is_none() && g.time < 900. {
             g.step(1. / 30.);
             for (k, u) in g.units.iter().enumerate() {
-                if u.hp > 0. && !is_struct(u.kind) {
+                // Vespera's Familiars fly over the trees
+                if u.hp > 0. && !is_struct(u.kind) && !g.flies(k) {
                     assert!(grid.walkable(u.pos), "unit {k} in a tree at {:?}", u.pos);
                 }
             }
@@ -10515,7 +10910,7 @@ mod tests {
         }
         assert_eq!(g.skill_points(0), 4);
         assert!(g.learn(3));
-        assert!(!g.learn(3), "rank 2 of the ultimate needs level 11");
+        assert!(!g.learn(3), "rank 2 of the ultimate needs level 12");
         assert!(
             g.learn(0) && g.learn(0) && !g.learn(0),
             "Q rank 4 needs level 7"
@@ -12604,6 +12999,7 @@ mod tests {
             src: enemy,
             left: 3.,
             tick: 0.,
+            slot: NO_SLOT,
             period: 0.5,
             dmg: 10.,
             heal: 0.,
@@ -12841,6 +13237,7 @@ mod tests {
             left: 3.,
             tick: 0.,
             kind: 17,
+            slot: NO_SLOT,
         });
         let slowed = g.speed(0);
         // a silence does not stop an item
@@ -16647,7 +17044,7 @@ mod tests {
 
     #[test]
     fn hero_slugs_key_every_asset_and_never_show() {
-        use crate::contract::{HERO_SLUGS, TITLES};
+        use crate::contract::{FIRST_NAMED_KEY, HERO_SLUGS, TITLES};
         assert_eq!(HERO_SLUGS.len(), HEROES.len());
         assert_eq!(TITLES.len(), HEROES.len());
         for (h, slug) in HERO_SLUGS.iter().enumerate() {
@@ -16657,18 +17054,31 @@ mod tests {
                 1,
                 "{slug} twice"
             );
-            assert_ne!(
-                HEROES[h].to_lowercase(),
-                *slug,
-                "{} shows its asset key",
-                HEROES[h]
-            );
+            // the heroes made after the renames (Bramgar, Vespera) carry their own
+            // name as their key
+            if h < FIRST_NAMED_KEY {
+                assert_ne!(
+                    HEROES[h].to_lowercase(),
+                    *slug,
+                    "{} shows its asset key",
+                    HEROES[h]
+                );
+            } else {
+                assert_eq!(HEROES[h].to_lowercase(), *slug);
+            }
             assert!(TITLES[h].starts_with("the "), "{}", TITLES[h]);
             let root = env!("CARGO_MANIFEST_DIR");
+            // Bramgar and Vespera borrow the druid's and the hexer's voices
+            // (`sound::VOICE`, the Godot client's `Sfx.VOICES`)
+            let voice = if h < FIRST_NAMED_KEY {
+                slug
+            } else {
+                ["thorne", "morwen"][h - FIRST_NAMED_KEY]
+            };
             for f in [
                 format!("assets/art/{slug}.jpg"),
                 format!("assets/icons/spells/{slug}.png"),
-                format!("assets/sfx/voice/{slug}/spawn1.ogg"),
+                format!("assets/sfx/voice/{voice}/spawn1.ogg"),
             ] {
                 assert!(
                     std::path::Path::new(root).join(&f).exists(),
@@ -16680,7 +17090,9 @@ mod tests {
         // none of the old names is a display name any more
         for (h, name) in HEROES.iter().enumerate() {
             assert!(
-                !HERO_SLUGS.iter().any(|s| name.to_lowercase() == *s),
+                !HERO_SLUGS[..FIRST_NAMED_KEY]
+                    .iter()
+                    .any(|s| name.to_lowercase() == *s),
                 "hero {h} still shows an old name"
             );
         }
@@ -16746,6 +17158,8 @@ mod tests {
     #[test]
     fn wave1_blink_dagger_disjoints_and_locks_only_on_enemy_hero_damage() {
         let (mut g, e) = duel(0);
+        // the enemy hero hurts the player only when the test says so
+        g.inner.ex[e].stun = 1e6;
         g.units[0].items[BLINK_DAGGER] = 1;
         g.recompute(0);
         let shooter_pos = g.units[0].pos + vec2(300., 0.);

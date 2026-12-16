@@ -1,6 +1,6 @@
 # Eclipse · The Sundered Vale
 
-A small offline 5v5 MOBA built in Rust and Macroquad. Pick one of fourteen heroes, join four bots on Dawn, and push through Dusk's defenses. Every match fields ten of the fourteen heroes, each exactly once. A match lasts about 26 minutes in bot simulations, four in five between 20 and 32 (see docs/balance.md).
+A small offline 5v5 MOBA built in Rust and Macroquad. Pick one of sixteen heroes, join four bots on Dawn, and push through Dusk's defenses. Every match fields ten of the sixteen heroes, each exactly once. A match lasts about 26 minutes in bot simulations, four in five between 20 and 32 (see docs/balance.md).
 
 ![Windra in the middle lane](docs/midlane.png)
 
@@ -87,7 +87,7 @@ On macOS, `sh scripts/package-mac.sh` creates a locally signed app and ZIP under
 
 ## Scope
 
-Version 0.1 has three lanes, fourteen hero kits, 50 items (parts, recipes, actives and consumables, the Watchlight ward and the Lodestar teleport scroll among them) stocked at the base shop, a stash and a courier for every hero, three height tiers (river, lanes and jungle, base and ledge plateaus; cliffs block movement and sight, ramps cross them), fog of war (each team sees only what its heroes, creeps, couriers, buildings and wards see; groves and higher ground block sight) and rule-based bots that play every kit with only their own team's vision. Each match deals ten of the fourteen heroes, so no hero appears twice. Every hero has a forged sprite, portrait, and painted ability sheet. Groves, cliffs and deep water block movement: units path round them. It also has ten neutral camps and a river boss (see above). Online play is future work.
+Version 0.1 has three lanes, sixteen hero kits (two with controllable summons), levels to 30 with talent trees, 50 items (parts, recipes, actives and consumables, the Watchlight ward and the Lodestar teleport scroll among them) stocked at the base shop, a stash and a courier for every hero, three height tiers (river, lanes and jungle, base and ledge plateaus; cliffs block movement and sight, ramps cross them), fog of war (each team sees only what its heroes, creeps, couriers, buildings and wards see; groves and higher ground block sight) and rule-based bots that play every kit with only their own team's vision. Each match deals ten of the sixteen heroes, so no hero appears twice. Every hero has a forged sprite, portrait, and painted ability sheet. Groves, cliffs and deep water block movement: units path round them. It also has ten neutral camps and a river boss (see above). Online play is future work.
 
 The simulation runs at 30 ticks per second independently of the renderer. Units are pre-rendered 3D sprites. Sound effects, the announcer and the music were generated for the game with ElevenLabs (see [assets/sfx](assets/sfx/README.md)). See [Contributing](CONTRIBUTING.md) for the code guide and test commands.
 

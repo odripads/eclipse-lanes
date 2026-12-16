@@ -1612,6 +1612,39 @@ func spell(kind: int, team: int, from: Vector2, to: Vector2, radius: float, dura
 			_ring(a, r * 0.6, Color(1, 1, 1, 0.8), 0.5)
 			burst("level", a + Vector3(0, 0.3, 0), col, 60, 1.0)
 			_flash(a + Vector3(0, 2.5, 0), col, 5.0, r * 1.5, 0.7)
+		"14:0":  # Summon Spirit Bear: a burst of leaves where the bear rises (recall: smoke)
+			_ring(b, maxf(r, 1.6), Defs.ROOT_C, 0.6)
+			burst("level", b + Vector3(0, 0.3, 0), Color(0.55, 0.85, 0.4), 36, 0.8)
+		"14:1":  # Spirit Link: a green tether flares from Bramgar to his bear
+			_streak(a + Vector3(0, 1.4, 0), b + Vector3(0, 1.4, 0), col, maxf(duration, 0.5), 0.1)
+			_ring(a, 1.5, col, 0.5)
+			_ring(b, 1.8, col, 0.5)
+			burst("level", a + Vector3(0, 0.3, 0), col, 24)
+		"14:2":  # Savage Roar: a brown shockwave of sound rolling out
+			_ring(a, r, Color(0.8, 0.55, 0.3), 0.55, "blast")
+			_ring(a, r * 0.6, Color(1.0, 0.9, 0.7, 0.85), 0.4)
+			_shockwave(a, r, Color(0.85, 0.6, 0.35), 0.5, true)
+			burst("dust", a + Vector3(0, 0.5, 0), Color(0.7, 0.58, 0.42, 0.8), 30, r * 0.4)
+			_shake(a, 0.25)
+		"14:3":  # True Form: a bestial roar, earth and leaves heaving up around him
+			_ring(a, r, Color(0.7, 0.5, 0.28), 0.7, "blast")
+			_shockwave(a, r * 1.1, Color(0.6, 0.85, 0.35), 0.6, true)
+			burst("level", a + Vector3(0, 0.3, 0), Color(0.6, 0.85, 0.4), 50, 1.0)
+			burst("dust", a + Vector3(0, 0.5, 0), Color(0.6, 0.5, 0.35, 0.8), 30, r * 0.5)
+			_flash(a + Vector3(0, 2.0, 0), Color(0.75, 0.6, 0.35), 5.0, r * 2.0, 0.5)
+			_shake(a, 0.3)
+		"15:0":  # Grave Chill: a frost streak to the victim, stolen warmth flowing back
+			_streak(a + Vector3(0, 1.3, 0), b + Vector3(0, 1.0, 0), Defs.FROST_C, 0.35, 0.08)
+			_ring(b, 1.4, Defs.FROST_C, 0.5, "blast")
+		"15:1":  # Soul Assumption: the gathered souls flare at her hands (the bolt flies)
+			burst("hit", a + Vector3(0, 1.4, 0), Defs.SOUL_C, 24, 0.4)
+			_flash(a + Vector3(0, 1.5, 0), Defs.SOUL_C, 4.0, 6.0, 0.25)
+		"15:2":  # Gravekeeper's Cloak: stone feathers settle (passive; shown if ever sent)
+			_ring(a, 1.4, Defs.STONE_C, 0.4)
+		"15:3":  # Summon Familiars: a ring of grave-dust and teal sparks
+			_ring(a, maxf(r, 2.0), Defs.SOUL_C, 0.7)
+			burst("dust", a + Vector3(0, 0.6, 0), Color(0.4, 0.48, 0.5, 0.8), 30, 0.8)
+			burst("level", a + Vector3(0, 0.3, 0), Defs.SOUL_C, 40, 0.8)
 		_:
 			# other heroes' generic bursts (Battle Fervor and other buffs)
 			if radius > 90.0:

@@ -262,9 +262,11 @@ pub fn wild(kind: Kind) -> Option<(f32, Color)> {
     }
 }
 
-const HERO_ATLAS: [&str; 14] = [
+/// Bramgar and Vespera have no atlas of their own in this client: they wear the
+/// druid's and the hexer's.
+const HERO_ATLAS: [&str; 16] = [
     "hero0", "hero1", "hero2", "hero3", "hero4", "hero5", "hero6", "hero7", "hero8", "hero9",
-    "hero10", "hero11", "hero12", "hero13",
+    "hero10", "hero11", "hero12", "hero13", "hero6", "hero8",
 ];
 
 /// Sprite scale and height above the ground anchor, measured on the standing
@@ -284,7 +286,7 @@ pub fn size(kind: Kind, summon: bool) -> (f32, f32) {
             (
                 scale,
                 [
-                    67., 65., 71., 91., 60., 71., 69., 72., 62., 47., 66., 69., 71., 66.,
+                    67., 65., 71., 91., 60., 71., 69., 72., 62., 47., 66., 69., 71., 66., 69., 62.,
                 ][h] * scale,
             )
         }
@@ -321,7 +323,7 @@ fn atlas_name(u: &Unit, summon: bool) -> &'static str {
 }
 
 /// Where each hero's face sits in its atlas (the facing frame): centre x, top, edge.
-const FACE: [(f32, f32, f32); 14] = [
+const FACE: [(f32, f32, f32); 16] = [
     (94., 46., 52.),
     (96., 43., 56.),
     (96., 53., 54.),
@@ -336,6 +338,8 @@ const FACE: [(f32, f32, f32); 14] = [
     (96., 74., 48.),
     (96., 70., 56.),
     (96., 78., 50.),
+    (95., 62., 59.),
+    (96., 68., 53.),
 ];
 
 /// Use an actual facing camera crop of each hero, including in the tiny roster.

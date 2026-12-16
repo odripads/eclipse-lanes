@@ -116,7 +116,7 @@ enum Ai {
 use Ai::*;
 
 /// Bot usage of each hero's Q W E R, in `HEROES` order.
-const BOT_USE: [[Ai; 4]; 14] = [
+const BOT_USE: [[Ai; 4]; 16] = [
     [Disable(750.), Line(850.), Haste, Channel(1000., 300.)],
     [Around(270.), Guard, Disable(600.), Buff(400.)],
     [Area(800., 150.), Heal(500.), Disable(550.), Area(900., 320.)],
@@ -141,6 +141,8 @@ const BOT_USE: [[Ai; 4]; 14] = [
     [Cone(325.), Guard, Innate, Duel(200.)],
     [Area(800., 175.), Wall(800.), Disable(750.), Area(800., GLASS_CAGE)],
     [Cone(700.), Ward(750.), Grave(750.), Choir(700.)],
+    [Summon, Buff(500.), Around(ROAR_RADIUS), Buff(400.)],
+    [Nuke(650.), Nuke(900.), Innate, Summon],
 ];
 
 /// Pulsing areas (Windra's and Malvessa's ultimates) strike every half second.
@@ -180,7 +182,7 @@ const DISABLES: [(usize, usize); 20] = [
 
 /// Skill build per hero: the slot to raise with each point (ultimates are
 /// always taken first when available).
-const BUILD: [[usize; 15]; 14] = [
+const BUILD: [[usize; 15]; 16] = [
     [1, 0, 1, 2, 1, 3, 1, 2, 2, 2, 3, 0, 0, 0, 3],
     [0, 2, 0, 1, 0, 3, 0, 2, 2, 2, 3, 1, 1, 1, 3],
     [0, 1, 0, 2, 0, 3, 0, 1, 1, 1, 3, 2, 2, 2, 3],
@@ -196,6 +198,10 @@ const BUILD: [[usize; 15]; 14] = [
     [2, 0, 2, 1, 2, 3, 2, 0, 0, 0, 3, 1, 1, 1, 3],
     [0, 1, 0, 2, 0, 3, 0, 2, 2, 2, 3, 1, 1, 1, 3],
     [0, 1, 0, 2, 1, 3, 1, 1, 0, 0, 3, 2, 2, 2, 3],
+    // Bramgar raises his bear first
+    [0, 1, 0, 2, 0, 3, 0, 1, 1, 1, 3, 2, 2, 2, 3],
+    // Vespera banks souls, her cloak close behind
+    [1, 2, 1, 0, 1, 3, 1, 2, 2, 2, 3, 0, 0, 0, 3],
 ];
 
 /// A hero's lane role, dealt per team from its five heroes (`assign_roles`).
@@ -219,7 +225,7 @@ pub const ROLE_NAMES: [&str; 5] = ["carry", "mid", "offlane", "roamer", "support
 
 /// How well each hero fits each role, in `HEROES` and `Role` order (carry,
 /// mid, offlane, roamer, support).
-const ROLE_FIT: [[u8; 5]; 14] = [
+const ROLE_FIT: [[u8; 5]; 16] = [
     [10, 7, 2, 1, 0], // Windra: ranged carry
     [2, 2, 9, 5, 3],  // Svardan: tank, stuns
     [0, 5, 1, 6, 10], // Rylith: heals, slows
@@ -234,6 +240,8 @@ const ROLE_FIT: [[u8; 5]; 14] = [
     [10, 4, 7, 1, 0], // Tresdar: melee carry
     [1, 8, 4, 7, 7],  // Vitrael: controller, walls and cages
     [0, 2, 2, 7, 10], // Dazelle: shields, saves
+    [9, 6, 8, 3, 0],  // Bramgar: bear carry, splits lanes
+    [3, 8, 6, 7, 4],  // Vespera: Familiars, soul nukes
 ];
 
 impl Role {
@@ -797,6 +805,7 @@ impl Game {
         let mpf = self.units[i].mana / self.units[i].max_mana.max(1.);
         let early = self.laning_for(i);
         self.bot_learn(i);
+        self.bot_micro(i);
         self.bot_shop(i);
         // a cast point or a channel holds the bot: it never cuts its own spell short
         if self.inner.ex[i].channel > 0. || self.inner.ex[i].casting.is_some() {
@@ -1374,7 +1383,7 @@ impl Game {
     /// Bots the planner may move: alive, not running home, not the player, and
     /// not busy with a ping's call (`answering`).
     fn free_bot(&self, j: usize) -> bool {
-        (j != 0 || self.inner.autopilot)
+        !self.is_human(j)
             && self.alive(j)
             && !self.inner.ex[j].retreat
             && !self.answering(j)
@@ -1698,7 +1707,7 @@ impl Game {
                 let clear = committed
                     && self.heroes_near(team, self.units[j].pos, PUSH_CLEAR) == 0;
                 self.units[j].team == team
-                    && (j != 0 || self.inner.autopilot)
+                    && !self.is_human(j)
                     && self.alive(j)
                     && !self.answering(j)
                     && (!e.retreat || clear)
@@ -2023,7 +2032,7 @@ impl Game {
             _ => 0,
         };
         (0..10)
-            .filter(|&j| self.units[j].team == team && (j != 0 || self.inner.autopilot))
+            .filter(|&j| self.units[j].team == team && !self.is_human(j))
             .max_by_key(|&j| (duty(j), j))
             == Some(i)
     }
@@ -2390,7 +2399,7 @@ impl Game {
                 .filter(|&j| {
                     let dist = self.units[j].pos.distance(d.pos);
                     let homeward_core = d.item == TIDE_EMBER
-                        && (j != 0 || self.inner.autopilot)
+                        && !self.is_human(j)
                         && self.alive(j)
                         && self.inner.ex[j].role.is_core()
                         && dist < 900.;
@@ -3159,7 +3168,8 @@ impl Game {
     }
 
     fn bot_use(&self, i: usize, slot: usize) -> Ai {
-        BOT_USE[self.hero_kind(i).unwrap_or(0) % BOT_USE.len()][slot]
+        let plan = BOT_USE[self.hero_kind(i).unwrap_or(0) % BOT_USE.len()][slot];
+        self.bot_use_micro(i, slot, plan)
     }
 
     /// Ability `slot` of `i` could be cast right now (learned, cooled down, mana).
@@ -3523,7 +3533,7 @@ impl Game {
         let reach = self.attack_reach(i, j);
         let walk = (d - reach).max(0.) / self.speed(i).max(1.);
         let (point, _) = self.swing_times(i);
-        let speed = attack_profile(self.units[i].kind).2;
+        let speed = self.unit_attack_profile(i).2;
         whole_ticks(walk.max(self.inner.ex[i].atk_cd.max(0.)) + point)
             + flight_time(d.min(reach), speed)
     }
@@ -3568,7 +3578,7 @@ impl Game {
                 d *= 0.6;
             }
             let (point, _) = self.swing_times(k);
-            let speed = attack_profile(self.units[k].kind).2;
+            let speed = self.unit_attack_profile(k).2;
             let dist = self.units[k].pos.distance(jp);
             let flight = flight_time(dist, speed);
             let e = &self.inner.ex[k];
@@ -4492,12 +4502,12 @@ mod laning_tests {
     }
 
     #[test]
-    fn bot_spell_estimates_cover_all_fourteen_current_kits() {
+    fn bot_spell_estimates_cover_all_sixteen_current_kits() {
         for h in 0..HEROES.len() {
             let mut g = Game::with_seed(h, 7);
             g.inner.ex[0].ranks = [4, 4, 4, 3];
             let (ap, atk) = (g.ap(0), g.attack_damage(0));
-            let expected: [[f32; 4]; 14] = [
+            let expected: [[f32; 4]; 16] = [
                 [0., 290. + 0.9 * ap + 0.5 * atk, 0., 4. * (145. + 0.25 * ap)],
                 [
                     265. + 0.8 * ap + 0.5 * atk,
@@ -4532,6 +4542,8 @@ mod laning_tests {
                 [165. + 0.4 * ap + 0.7 * atk, 0., 0., 0.],
                 [240. + 0.8 * ap, 0., 0., 350. + ap],
                 [215. + 0.8 * ap, 0., 0., 0.],
+                [0., 0., 125. + 0.5 * ap, 0.],
+                [0., 80. + 0.6 * ap, 0., 0.],
             ];
             for slot in 0..4 {
                 assert!(

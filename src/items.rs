@@ -1324,7 +1324,7 @@ pub const BUILD_EARLY: usize = 3;
 /// consumable, two early components for the lane (each goes into a later
 /// item), the boots, then the completed items. The shop shows them; bots
 /// build them (see `bot_items.rs`).
-pub const BUILDS: [[usize; 8]; 14] = [
+pub const BUILDS: [[usize; 8]; 16] = [
     // Windra: ranged agility carry
     [
         DAWNMILK_FLASK,
@@ -1477,6 +1477,28 @@ pub const BUILDS: [[usize; 8]; 14] = [
         CLEARWATER,
         DAWNCHIME_CENSER,
         EMBERVEIL_CLOAK,
+        WELLSPRING_SABATONS,
+    ],
+    // Bramgar: melee carry, his bear splits the lanes
+    [
+        DAWNMILK_FLASK,
+        THIRST_FANG,
+        QUICKTHORN_GLOVES,
+        HASTEWEAVE_BOOTS,
+        GLOAMFANG_SABER,
+        STONEFALL_MAUL,
+        OATHBLOOD_OFFERING,
+        BRIGHTIRON_CLEAVER,
+    ],
+    // Vespera: caster, her Familiars hold the ground
+    [
+        DAWNMILK_FLASK,
+        ASTRAL_ORB,
+        MOONDEW_BEAD,
+        SUNSTRIDE_SABATONS,
+        DUSKGLASS_DIADEM,
+        TWINLIGHT_MIRROR,
+        ARCFLARE_WAND,
         WELLSPRING_SABATONS,
     ],
 ];

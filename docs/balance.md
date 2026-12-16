@@ -52,6 +52,16 @@ machine is running (the matches got twice as long during tuning). `balance_roste
 
 ## Result
 
+### Sixteen heroes, level 30 and talents (round w2)
+
+Bramgar and Vespera join the roster, heroes level to 30 with four talent tiers, and the bots pick
+their talents. On `balance_roster`'s 400 matches (seed `0xB417`) every hero wins 42.6–56.6%
+(Bramgar 42.6%, Vespera 45.7%), Dawn wins 200 of 400 and a match lasts 25:31 on average. Bramgar
+first played at 33% (a ranged carry whose bear took his last hits for nobody): the Spirit Bear's
+and the Familiars' kills now count as their master's, the bear hits for 55/70/85/100, and Bramgar
+starts with 720 health, 60 damage and a 0.84 s attack; Vespera starts with 610 health and 50
+damage. Every match fields ten of the sixteen heroes.
+
 ### Playtest 2: objective bots and shorter matches (round p2)
 
 Bots now take a structure after a won fight from 4:00, group from 10:00, let towers go from

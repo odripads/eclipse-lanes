@@ -10,7 +10,7 @@ pub const TEAM: [Color; 3] = [
     color_u8!(222, 172, 92, 255),
 ];
 /// Accent colour per hero (`HEROES` order).
-pub const ACC: [Color; 14] = [
+pub const ACC: [Color; 16] = [
     color_u8!(199, 158, 255, 255), // Windra: violet
     GOLD,                          // Svardan: gold
     color_u8!(103, 218, 248, 255), // Rylith: cyan
@@ -25,9 +25,11 @@ pub const ACC: [Color; 14] = [
     color_u8!(255, 176, 72, 255),  // Tresdar: ember
     color_u8!(255, 156, 204, 255), // Vitrael: rose glass
     color_u8!(250, 226, 120, 255), // Dazelle: bell gold
+    color_u8!(150, 230, 90, 255),  // Bramgar: spirit green
+    color_u8!(150, 120, 230, 255), // Vespera: grave violet
 ];
 /// One-line pitch per hero for the select screen.
-pub const PITCH: [&str; 14] = [
+pub const PITCH: [&str; 16] = [
     "Shackle them to a tree, then loose the arrows",
     "Hurl the hammer and cleave the crowd",
     "Freeze them in place and keep the lane",
@@ -42,6 +44,8 @@ pub const PITCH: [&str; 14] = [
     "Duel the lone hero and grow with every win",
     "Wall off the field and cage the fight",
     "Grave the dying ally and heal the fight",
+    "Send the bear down one lane and roar in the other",
+    "Steal their speed, bank their souls, drop the stone",
 ];
 const PICK_KEYS: [KeyCode; 10] = [
     KeyCode::Key1,

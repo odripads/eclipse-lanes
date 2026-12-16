@@ -8,7 +8,7 @@ const LOADING: &[u8] = include_bytes!("../assets/art/loading.jpg");
 const MENU: &[u8] = include_bytes!("../assets/art/menu.jpg");
 /// Hero splashes in `HEROES` order, one file per asset key in `contract::HERO_SLUGS`
 /// (`include_bytes!` needs literal paths; the test below ties the two together).
-const SPLASH: [&[u8]; 14] = [
+const SPLASH: [&[u8]; 16] = [
     include_bytes!("../assets/art/veyra.jpg"),
     include_bytes!("../assets/art/mordren.jpg"),
     include_bytes!("../assets/art/aethra.jpg"),
@@ -23,9 +23,11 @@ const SPLASH: [&[u8]; 14] = [
     include_bytes!("../assets/art/haldor.jpg"),
     include_bytes!("../assets/art/yselle.jpg"),
     include_bytes!("../assets/art/wenna.jpg"),
+    include_bytes!("../assets/art/bramgar.jpg"),
+    include_bytes!("../assets/art/vespera.jpg"),
 ];
 /// Each splash's face (head and shoulders), in its 1280x720 pixels.
-const FACE: [(f32, f32); 14] = [
+const FACE: [(f32, f32); 16] = [
     (1000., 170.),
     (875., 130.),
     (905., 240.),
@@ -40,6 +42,8 @@ const FACE: [(f32, f32); 14] = [
     (815., 85.),
     (905., 85.),
     (875., 185.),
+    (800., 210.),
+    (890., 150.),
 ];
 /// Card art size (1440x900 screen units): the crop is scaled to this once, on the CPU.
 pub const CARD: (u32, u32) = (220, 112);
