@@ -175,7 +175,8 @@ func update(prev: PackedFloat32Array, cur: PackedFloat32Array, alpha: float, dt:
 		v.set_hover(i == hovered, i == selected)
 		var commanded := (i == 0 and unit_mode != 1) or (unit_mode != 0 \
 			and (int(cur[b + Defs.U_CC]) & Defs.CC_CONTROLLABLE) != 0 and int(cur[b + Defs.U_OWNER]) == 0)
-		v.set_commanded(commanded)
+		if commanded != v.commanded:
+			v.set_commanded(commanded)
 	_dead_ids.clear()
 	for id in views:
 		var v: UnitView = views[id]

@@ -201,7 +201,7 @@ const WARM_FONTS := [[28, "display", 4], [19, "bold", 0], [17, "bold", 0], [15, 
 	[10, "bold", 0], [15, "body", 0], [17, "bold", 3]]
 
 func _warm_fonts() -> void:
-	var abc := "ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789 •·%+-/:!?'()–×§[]"
+	var abc := "ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789 •·%+-/:!?'()–×§[]&"
 	for w in WARM_FONTS:
 		var f: Font = Ui.display() if w[1] == "display" else (Ui.bold() if w[1] == "bold" else null)
 		Ui.text(root, abc, Vector2(0, -40), w[0], Color(1, 1, 1, 0.02), f, HORIZONTAL_ALIGNMENT_LEFT, -1, w[2])

@@ -54,6 +54,8 @@ var _aura_cache := {}
 var _aura_mask := 0
 var _aura_node: Node3D
 var _fortify_dome: Node3D
+## A tower, core or lane creep: wears the Fortify dome (fixed per view, set in setup).
+var _fortify_ok := false
 var rubble: Node3D
 var crystal: MeshInstance3D
 var crystal_mat: StandardMaterial3D
@@ -263,7 +265,8 @@ func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -
 		_structure_extras()
 	# the Fortify dome, built hidden here (creep views are pooled while loading) so a
 	# team's Fortify never builds dozens of them in one frame
-	if _fortify_eligible() and _fortify_dome == null:
+	_fortify_ok = _fortify_eligible()
+	if _fortify_ok and _fortify_dome == null:
 		_make_fortify_dome()
 	var x := row[base + Defs.U_X]
 	var y := row[base + Defs.U_Y]
@@ -1008,8 +1011,11 @@ func _update_form() -> void:
 ## Status looks (created on first use, capped by priority in `_status_more`).
 func _status_visuals(dt: float) -> void:
 	_status_more(dt)
-	_update_aura(dt)
-	_update_fortify(dt)
+	# (gated here: these run every frame for every view)
+	if kind == Defs.K_HERO:
+		_update_aura(dt)
+	if _fortify_ok:
+		_update_fortify(dt)
 	if _status_active and status.has("stun") and status["stun"].visible:
 		status["stun"].rotation.y += dt * 4.0
 	if select_ring and select_ring.visible:
@@ -1059,19 +1065,23 @@ func _make_fortify_dome() -> void:
 
 ## The golden dome shows while the sim flags the unit CC_FORTIFIED (Fortify, 5 s).
 func _update_fortify(dt: float) -> void:
-	if not _fortify_eligible():
+	if not _fortify_ok:
 		return
-	var want := alive and (cc & Defs.CC_FORTIFIED) != 0
-	if want and _fortify_dome == null:
-		_make_fortify_dome()
-	if _fortify_dome != null:
-		_fortify_dome.visible = want
-		if want:
-			Fx.tick_aura(_fortify_dome, dt)
+	if alive and (cc & Defs.CC_FORTIFIED) != 0:
+		if _fortify_dome == null:
+			_make_fortify_dome()
+		if not _fortify_dome.visible:
+			_fortify_dome.visible = true
+		Fx.tick_aura(_fortify_dome, dt)
+	elif _fortify_dome != null and _fortify_dome.visible:
+		_fortify_dome.visible = false
 
 ## Show the dashed gold selection ring on every unit currently commanded by the player
 ## (hero 0 and/or owned controllable summons depending on Battle.unit_mode).
 func set_commanded(on: bool) -> void:
+	# (only a change does anything: death, revival and parking keep the ring in step)
+	if on == commanded:
+		return
 	if on and select_ring == null:
 		select_ring = make_decal(select_texture(), _sim_rad * S * 2.0 * 2.7, Defs.GOLD * Color(1.3, 1.2, 1, 0.95))
 		add_child(select_ring)
