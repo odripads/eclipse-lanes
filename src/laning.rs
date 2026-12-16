@@ -1389,9 +1389,6 @@ impl Game {
             && !self.answering(j)
     }
 
-    /// Team planner, once a second: send bots to an allied structure under
-    /// attack, and now and then send one or two from other lanes to catch an
-    /// isolated enemy hero.
     /// Fortify a weak structure under a visible hero push, or a tower below 25%
     /// health with three enemy lane creeps in siege range.
     fn bot_fortify(&mut self, team: usize) {
@@ -1446,6 +1443,9 @@ impl Game {
         }
     }
 
+    /// Team planner, once a second: send bots to an allied structure under
+    /// attack, and now and then send one or two from other lanes to catch an
+    /// isolated enemy hero.
     fn plan_team(&mut self, team: usize) {
         let et = 1 - team;
         let now = self.time;
