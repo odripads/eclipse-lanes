@@ -5859,6 +5859,77 @@ func _wave3() -> void:
 		"rings: hero alone %s, § the bear alone %s, § again centres on it %s, F2 both %s; chips drawn %s, clicks hero %s, units %s, all %s" % [
 			ring0, ring1, centred, ring2, chips, chip_h, chip_s, chip_a])
 
+	# --- 7. a full bag: a buy lands in the backpack, carried but inactive, and the shop's
+	# purchase line and the buy's toast say so; so does a quick-buy goal formed there, bought
+	# by hand or by auto-buy
+	var home := SimBridge.fountain(0)
+	b.bridge.test_place(0, home.x, home.y)
+	b.bridge.test_gold(20000)
+	b.bridge.set_goal(-1)
+	for k in b.shop_items.size():
+		b.bridge.test_item(0, k, 0)
+	for k in (b.bridge.hero_state(0)["backpack"] as PackedInt32Array):
+		if k >= 0:
+			b.bridge.sell_backpack(k)
+	# six finished items (no boots, none stacking) fill slots 1-6
+	var fillers: Array = []
+	for k in b.shop_items.size():
+		var it: Array = b.shop_items[k]
+		if fillers.size() < 6 and int(it[3]) == 1 and not bool(it[8]) and not bool(it[9]) and Hud.builds_into(k).is_empty():
+			fillers.append(k)
+	for k in fillers:
+		b.bridge.test_item(0, k, 1)
+	var greaves := -1
+	for k in b.shop_items.size():
+		if String(b.shop_items[k][0]) == "Galeborne Greaves":
+			greaves = k
+	var first := int((b.shop_items[greaves][4] as PackedInt32Array)[0])
+	b.stats = b.bridge.hero_state(0)
+	var bag_full := fillers.size() == 6 and not (b.stats["slots"] as PackedInt32Array).has(-1)
+	var plan_dest := String(b.bridge.purchase_plan(first)["destination"])
+	if not b.shop_open:
+		b.toggle_shop()
+	hud.pick_item(first)
+	await _draw_hud_now(hud, b)
+	var line := hud._shop_status
+	var line_ok := line.begins_with("Lands in your backpack") and line.contains("inactive")
+	# (it fits the details pane even after "Owned × 2")
+	var fits := Ui.width_of("Owned × 2    •    " + line, 14) <= Hud.details_rect(Vector2(1920, 1080)).size.x - 28.0
+	b.buy(first)
+	st = b.bridge.hero_state(0)
+	var packed := (st["backpack"] as PackedInt32Array).has(first) and (st["items"] as PackedInt32Array)[first] == 0
+	var toast1 := hud._toast
+	var said1 := toast1 == "%s    •    %s" % [b.shop_items[first][0], Battle.IN_BACKPACK]
+	# the goal bought by hand (auto-buy off: setting a goal would buy it at once)
+	b.bridge.set_auto_buy(false)
+	b.bridge.set_goal(greaves)
+	b.stats = b.bridge.hero_state(0)
+	var forms := int(b.stats["quick_forms"]) == greaves
+	b.quick_buy()
+	st = b.bridge.hero_state(0)
+	var pack: PackedInt32Array = st["backpack"]
+	var formed_packed := pack.has(greaves) and not pack.has(first) and (st["items"] as PackedInt32Array)[greaves] == 0
+	var toast2 := hud._toast
+	var said2 := toast2 == "%s    •    %s" % [b.shop_items[greaves][0], Battle.IN_BACKPACK]
+	# the same goal bought by auto-buy (on by default) the moment it is set
+	b.bridge.sell_backpack(greaves)
+	b.buy(first)
+	b._auto_toasts.clear()
+	b._drain_auto_purchases()
+	b.bridge.set_auto_buy(true)
+	b.bridge.set_goal(greaves)
+	b.stats = b.bridge.hero_state(0)
+	hud._toast_t = 0.0
+	b._drain_auto_purchases()
+	var toast3 := hud._toast
+	var said3 := toast3 == "Auto-buy: %s    •    %s" % [b.shop_items[greaves][0], Battle.IN_BACKPACK] \
+		and (b.stats["backpack"] as PackedInt32Array).has(greaves)
+	if b.shop_open:
+		b.toggle_shop()
+	_check("wave3", bag_full and plan_dest == "backpack" and line_ok and fits and packed and said1 and forms and formed_packed and said2 and said3,
+		"a full bag (%s): the %s's plan says backpack (%s), the shop's line '%s' (%s, fits %s); bought, it is in the backpack %s, toast '%s' (%s); the quick-buy goal forms %s in the backpack %s, toast '%s' (%s); by auto-buy '%s' (%s)" % [
+			bag_full, b.shop_items[first][0], plan_dest, line, line_ok, fits, packed, toast1, said1, forms, formed_packed, toast2, said2, toast3, said3])
+
 	view.queue_free()
 	world.queue_free()
 	await process_frame

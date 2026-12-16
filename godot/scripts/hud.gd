@@ -64,6 +64,8 @@ var _bp_sell_t := 0.0
 ## a right-click or a double-click on an item buys, Tab + left click makes it the
 ## quick-buy goal.
 var _shop_pick := -1
+## The picked item's purchase line as last drawn (where a buy lands, or why it can't).
+var _shop_status := ""
 ## The shop's open tab: 0 Basics, 1 Upgrades, 2 Consumables.
 var _shop_tab := 0
 ## Stash slot a right click armed for selling at the base shop (-1 none), its item,
@@ -4155,6 +4157,7 @@ func _details(st: Dictionary, lay: Dictionary, have: PackedInt32Array, m: Vector
 	if k < 0 or k >= battle.shop_items.size():
 		rects.erase("shop_buy")
 		rects.erase("shop_goal")
+		_shop_status = ""
 		var lines := ["Click an item to see its upgrade tree", "Basic parts build into Upgrades, and Upgrades into Finals",
 			"Right-click or double-click buys", "Tab + click sets the goal; auto-buy is on by default",
 			"Away from shops, buys wait in the stash", "C sends your courier with your stash"]
@@ -4229,6 +4232,9 @@ func _details(st: Dictionary, lay: Dictionary, have: PackedInt32Array, m: Vector
 		status = "Goes to your stash    •    C sends the courier"
 	elif String(deal["destination"]) == "mixed":
 		status = "Bag and stash    •    C brings the stashed parts"
+	elif String(deal["destination"]) == "backpack":
+		# a full bag: carried, but without its effects or use until dragged into the bag
+		status = "Lands in your backpack (inactive: drag it to slots 1–6)"
 	else:
 		sc = OWNED_C
 		status = "Lands in your bag"
@@ -4245,6 +4251,7 @@ func _details(st: Dictionary, lay: Dictionary, have: PackedInt32Array, m: Vector
 			status = watchlight_refusal(reason, stock, int(info2["carry"]))
 	if have[k] > 0:
 		status = "Owned × %d    •    %s" % [have[k], status]
+	_shop_status = status
 	Ui.text(root, status, Vector2(x, d.end.y - 64), 14, sc)
 	var b: Rect2 = lay["shop_buy"]
 	var ok := price >= 0 and price <= gold

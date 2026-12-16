@@ -87,6 +87,9 @@ var unit_mode := 0
 var input_enabled := true
 var stats := {}
 var _auto_toasts: Array[String] = []
+## The backpack's slots as the last drain of auto-purchases saw them: a gain since then
+## is where an auto-buy went.
+var _pack_seen := PackedInt32Array()
 var spells: Array = []
 ## SimBridge.ability(hero, slot) for Q W E R: aim kind, ranges, tooltip numbers.
 var abilities: Array = []
@@ -1701,6 +1704,12 @@ func learn(slot: int) -> void:
 	else:
 		hud.toast("Rank %d needs level %d" % [rank + 1, SimBridge.rank_level(slot, rank)])
 
+## Where a bought item went, said after the item's name: the backpack's 3 slots carry
+## items without their effects or uses until a drag puts them in slots 1-6.
+const IN_BAG := "In your bag"
+const IN_BACKPACK := "In your backpack (inactive: drag it to slots 1–6)"
+const IN_STASH := "In the stash: C sends the courier"
+
 ## Buy shop item `slot`: a completed item buys whatever parts and recipes are missing.
 ## A refusal says why: one owned already, no room, unavailable stock or gold.
 func buy(slot: int, announce := -1) -> void:
@@ -1708,15 +1717,19 @@ func buy(slot: int, announce := -1) -> void:
 	var deal: Dictionary = bridge.purchase_plan(slot)
 	var plan := Hud.buy_plan(shop_items, slot, stats)
 	var before_have := Hud._have(stats) if announce >= 0 and stats.has("items") else PackedInt32Array()
-	var before_bag := (stats["items"] as PackedInt32Array).duplicate() if announce >= 0 and stats.has("items") else PackedInt32Array()
+	var before_bag: PackedInt32Array = (stats.get("items", PackedInt32Array()) as PackedInt32Array).duplicate()
+	var before_pack: PackedInt32Array = (stats.get("backpack", PackedInt32Array()) as PackedInt32Array).duplicate()
 	if bridge.buy(slot):
 		_sim_dirty = true
 		if audio:
 			audio.ui("buy")
 			audio.hero_say("buy")
 		var after := bridge.hero_state(0)
+		# (fresh now: a second buy before the next tick compares against this one)
+		stats = after
 		var after_have := Hud._have(after) if announce >= 0 and after.has("items") else PackedInt32Array()
-		var after_bag := (after["items"] as PackedInt32Array) if announce >= 0 and after.has("items") else PackedInt32Array()
+		var after_bag: PackedInt32Array = after.get("items", PackedInt32Array())
+		var after_pack: PackedInt32Array = after.get("backpack", PackedInt32Array())
 		var announced_formed := announce >= 0 and announce < after_have.size() and announce < before_have.size() \
 			and after_have[announce] > before_have[announce]
 		var announced_waiting := announce >= 0 and int(after.get("quick_waiting", -1)) == announce
@@ -1728,17 +1741,27 @@ func buy(slot: int, announce := -1) -> void:
 		elif names.is_empty():
 			names.append(String(shop_items[slot][0]))
 		var what := ", ".join(names)
+		var dest := String(deal["destination"])
 		if announced_waiting or bool(deal["pending"]):
 			hud.toast("%s    •    Parts and recipe paid; C combines them on delivery" % what)
 		elif announced_formed:
-			var in_bag := announce < after_bag.size() and announce < before_bag.size() and after_bag[announce] > before_bag[announce]
-			hud.toast("%s    •    %s" % [what, "In your bag" if in_bag else "In the stash: C sends the courier"])
-		elif String(deal["destination"]) == "stash":
-			hud.toast("%s    •    In the stash: C sends the courier" % what)
-		elif String(deal["destination"]) == "mixed":
-			hud.toast("%s    •    In your bag and stash" % what)
+			# the goal formed where its parts were: the bag, the backpack (a full bag) or the stash
+			var where := IN_STASH
+			if announce < after_bag.size() and announce < before_bag.size() and after_bag[announce] > before_bag[announce]:
+				where = IN_BAG
+			elif _backpack_gained(before_pack, after_pack, announce):
+				where = IN_BACKPACK
+			hud.toast("%s    •    %s" % [what, where])
+		elif dest == "stash":
+			hud.toast("%s    •    %s" % [what, IN_STASH])
+		elif dest == "mixed":
+			# the carried share went to the backpack when the bag gained nothing
+			var packed := _backpack_gained(before_pack, after_pack) and not _bag_gained(before_bag, after_bag)
+			hud.toast("%s    •    %s" % [what, "In your backpack (inactive) and stash" if packed else "In your bag and stash"])
+		elif dest == "backpack":
+			hud.toast("%s    •    %s" % [what, IN_BACKPACK])
 		else:
-			hud.toast("%s    •    In your bag" % what)
+			hud.toast("%s    •    %s" % [what, IN_BAG])
 		return
 	if audio:
 		audio.ui("error")
@@ -1789,6 +1812,27 @@ func sell_stash(slot: int) -> void:
 		if audio:
 			audio.ui("error")
 		hud.toast("Sell from the stash at your fountain    •    Or send it out with C")
+
+## Whether the backpack's slots (shop items, -1 empty) went from `before` to `after` by
+## gaining an item (item `k` only, if given).
+static func _backpack_gained(before: PackedInt32Array, after: PackedInt32Array, k := -1) -> bool:
+	var left := Array(before)
+	for item in after:
+		if item < 0:
+			continue
+		var at := left.find(item)
+		if at >= 0:
+			left.remove_at(at)
+		elif k < 0 or item == k:
+			return true
+	return false
+
+## Whether the bag's counts per shop item (hero_state "items") grew anywhere.
+static func _bag_gained(before: PackedInt32Array, after: PackedInt32Array) -> bool:
+	for k in mini(before.size(), after.size()):
+		if after[k] > before[k]:
+			return true
+	return false
 
 ## Sell one shop item `item` from the backpack, at any shop.
 func sell_backpack(item: int) -> bool:
@@ -1843,11 +1887,16 @@ func toggle_auto_buy() -> void:
 		audio.ui("ui_click")
 
 func _drain_auto_purchases() -> void:
+	var pack: PackedInt32Array = stats.get("backpack", PackedInt32Array())
 	for k in bridge.take_auto_purchases():
 		if k >= 0 and k < shop_items.size():
 			var message := "Auto-buy: %s" % shop_items[k][0]
+			# (a full bag: it went to the backpack, inactive until dragged into the bag)
+			if _backpack_gained(_pack_seen, pack, k):
+				message += "    •    " + IN_BACKPACK
 			_auto_toasts.erase(message)
 			_auto_toasts.append(message)
+	_pack_seen = pack
 	while _auto_toasts.size() > 8:
 		_auto_toasts.pop_front()
 	if hud != null and not _auto_toasts.is_empty() and hud._toast_t <= 0.0:
