@@ -4,7 +4,7 @@ extends Node
 ## turns player input into SimBridge orders (same controls as the 2D client) and fans the
 ## sim's cues out to units, VFX, overlay, HUD, minimap and audio.
 
-signal leave(restart: bool)
+signal leave(mode: String)
 
 const TICK := Defs.TICK
 const SLOT_KEYS := [KEY_Q, KEY_W, KEY_E, KEY_R]
@@ -147,6 +147,7 @@ func start(w: World, a: Sfx, h: int, practice: bool, seed := -1) -> void:
 	if audio:
 		audio.hero_voice = h
 	bridge.new_match(h, practice, seed)
+	bridge.set_auto_buy(Settings.get_auto_buy_default())
 	spells = SimBridge.spells(h)
 	shop_items = SimBridge.shop()
 	units = UnitLayer.new()
@@ -271,6 +272,23 @@ func _load() -> void:
 	var hap := veiled_hero.find_child("AnimationPlayer", true, false) as AnimationPlayer
 	if hap and hap.get_animation_list().size() > 0:
 		hap.play(hap.get_animation_list()[0])
+	# hit-flash overlay on both skinned and static meshes (UnitView.on_hit): warm behind loading
+	var flash_hero := Models.instantiate(veiled_hero_name)
+	stage.add_child(flash_hero)
+	Models.dress(flash_hero, veiled_hero_name, 0)
+	var hf_mat := UnitView.hit_flash_material()
+	for mi in flash_hero.find_children("*", "MeshInstance3D", true, false):
+		(mi as MeshInstance3D).material_overlay = hf_mat
+	var kf := kh + 1
+	flash_hero.global_position = world.at(at.x + ((kf % 8) - 3.5) * 160.0, at.y + ((kf / 8) - 2.0) * 160.0)
+	var fap := flash_hero.find_child("AnimationPlayer", true, false) as AnimationPlayer
+	if fap and fap.get_animation_list().size() > 0:
+		fap.play(fap.get_animation_list()[0])
+	var flash_static := MeshInstance3D.new()
+	flash_static.mesh = BoxMesh.new()
+	flash_static.material_overlay = hf_mat
+	stage.add_child(flash_static)
+	flash_static.global_position = world.at(at.x, at.y, 1.0)
 	card.progress = 0.55
 	var made := fx.warm_up(at)
 	# the creatures' slam, mend, fire splash and bash, and Tharvok's shockwave, in ochre
@@ -535,6 +553,8 @@ func _collapse_fx(big: bool) -> void:
 			Color(0.72, 0.64, 0.52, 0.85), 40, 2.5)
 	fx.burst("level", at + Vector3(randf_range(-1.0, 1.0), 1.0 + randf() * 2.5, randf_range(-1.0, 1.0)),
 		Defs.TEAM[loser].lightened(0.3), 60 if big else 24)
+	if big:
+		fx._shockwave(at, 6.2, Defs.TEAM[loser].lightened(0.25), 0.85, true)
 	rig.shake(0.6 if big else 0.12)
 
 ## `rows` with every swing and channel over (phase -1): what the views show once the sim
@@ -617,21 +637,21 @@ func _unhandled_input(e: InputEvent) -> void:
 	if not k.pressed and k.physical_keycode == KEY_TAB:
 		tab_held = false
 		scoreboard = false
-	# F1 centres on the hero, and follows it while held: its release counts anywhere
-	if not k.pressed and k.physical_keycode == KEY_F1:
+	# select_hero (default F1) centres on the hero, and follows it while held: its release counts anywhere
+	if not k.pressed and Settings.matches_event("select_hero", k):
 		rig.hero_key(false, _follow_target())
 		return
-	# Y releases the radial chat wheel (confirming hovered slice, or closing if in centre)
-	if not k.pressed and k.physical_keycode == KEY_Y:
+	# chat wheel release (default Y / U) confirms hovered slice, or closes if in centre
+	if not k.pressed and (Settings.matches_event("chat_wheel_1", k) or Settings.matches_event("chat_wheel_2", k)):
 		if chat_wheel_open:
 			confirm_chat_wheel()
 			get_viewport().set_input_as_handled()
 		return
 	if hud.modal():
-		if k.pressed and not k.echo and k.physical_keycode == KEY_ESCAPE and paused and not ended:
+		if k.pressed and not k.echo and k.physical_keycode == KEY_ESCAPE and paused and not ended and not hud.settings_open():
 			set_paused(false)
 		return
-	var slot := SLOT_KEYS.find(k.physical_keycode)
+	var slot := _skill_slot_for(k)
 	if not k.pressed:
 		if slot >= 0 and slot == aim_slot:
 			# quick cast: cancel if released over blocking UI so it never casts behind it
@@ -647,55 +667,67 @@ func _unhandled_input(e: InputEvent) -> void:
 	if slot >= 0:
 		if ctrl:
 			learn(slot)
+		elif Settings.get_quick_cast_skills() and not (aim_kind(slot) in ["passive", "self"]):
+			release_quick_cast(slot, get_viewport().get_mouse_position())
 		else:
 			begin_aim(slot)
 		get_viewport().set_input_as_handled()
 		return
-	if k.physical_keycode == TP_KEY:
-		begin_tp_aim()
+	if Settings.matches_event("tp", k):
+		if Settings.get_quick_cast_items():
+			_quick_tp(get_viewport().get_mouse_position())
+		else:
+			begin_tp_aim()
 		get_viewport().set_input_as_handled()
 		return
-	if k.physical_keycode == KEY_F1:
+	if Settings.matches_event("select_hero", k):
 		rig.hero_key(true, _follow_target())
 		get_viewport().set_input_as_handled()
 		return
-	var item_slot := SLOT_ITEM_KEYS.find(k.physical_keycode)
+	var item_slot := _item_slot_for(k)
 	if item_slot >= 0:
 		use_slot(item_slot, get_viewport().get_mouse_position())
 		get_viewport().set_input_as_handled()
 		return
+	if Settings.matches_event("attack", k):
+		if me_alive():
+			disarm()
+			attack_armed = true
+		return
+	if Settings.matches_event("stop", k):
+		bridge.stop()
+		disarm()
+		return
+	if Settings.matches_event("hold", k):
+		bridge.hold()
+		disarm()
+		return
+	if Settings.matches_event("home", k):
+		if me_alive():
+			bridge.walk_home()
+			hud.toast("Returning to base")
+		return
+	if Settings.matches_event("shop", k):
+		toggle_shop()
+		return
+	if Settings.matches_event("quick_buy", k):
+		quick_buy()
+		return
+	if Settings.matches_event("courier", k):
+		courier(not k.shift_pressed)
+		return
+	if Settings.matches_event("chat_wheel_1", k) or Settings.matches_event("chat_wheel_2", k):
+		open_chat_wheel()
+		get_viewport().set_input_as_handled()
+		return
+	if Settings.matches_event("taunt", k):
+		if audio and me_alive():
+			audio.hero_taunt()
+		return
+	if Settings.matches_event("pearl", k):
+		drink_pearl()
+		return
 	match k.physical_keycode:
-		KEY_A:
-			if me_alive():
-				disarm()
-				attack_armed = true
-		KEY_S:
-			bridge.stop()
-			disarm()
-		KEY_D:
-			bridge.hold()
-			disarm()
-		KEY_H:
-			if me_alive():
-				bridge.walk_home()
-				hud.toast("Returning to base")
-		KEY_B:
-			toggle_shop()
-		KEY_N:
-			# N buys the quick-buy goal's next part (G is the graphics quality, main.gd)
-			quick_buy()
-		KEY_C:
-			courier(not k.shift_pressed)
-		KEY_Y:
-			open_chat_wheel()
-			get_viewport().set_input_as_handled()
-		KEY_L:
-			# taunt: the hero laughs or taunts (a short cooldown keeps it from spamming);
-			# T reads a Lodestar Scroll (TP_KEY)
-			if audio and me_alive():
-				audio.hero_taunt()
-		KEY_V:
-			drink_pearl()
 		KEY_TAB:
 			# with the shop open Tab is the goal modifier (Tab + click), not the scoreboard
 			tab_held = true
@@ -709,6 +741,34 @@ func _unhandled_input(e: InputEvent) -> void:
 				select(-1)
 			elif bridge.winner() < 0:
 				set_paused(not paused)
+
+func _skill_slot_for(k: InputEventKey) -> int:
+	for i in 4:
+		if Settings.matches_event("skill_%d" % i, k):
+			return i
+	return -1
+
+func _item_slot_for(k: InputEventKey) -> int:
+	for i in 6:
+		if Settings.matches_event("item_%d" % i, k):
+			return i
+	return -1
+
+func _quick_tp(screen: Vector2) -> void:
+	if not me_alive():
+		return
+	var info := bridge.tp_info()
+	if not bool(info["ready"]) or bool(info["reading"]):
+		begin_tp_aim()
+		return
+	var mm := hud.minimap_under_mouse() if hud else Vector2.INF
+	if mm != Vector2.INF:
+		teleport(mm)
+		return
+	var ui_pt := hud.root.get_canvas_transform().affine_inverse() * screen if hud != null and hud.root != null else screen
+	if hud != null and hud.mouse_over_ui_at(ui_pt):
+		return
+	teleport(rig.sim_at(screen))
 
 ## Left click at a screen point: select the unit drawn there for the inspect panel; the
 ## ground or your own hero clears it (the console already shows your hero).
@@ -766,6 +826,12 @@ func drink_pearl() -> void:
 		if audio:
 			audio.ui("error")
 		hud.toast("The Deep Pearl isn't ready")
+
+func apply_settings() -> void:
+	if rig:
+		rig.apply_settings()
+	if world:
+		apply_quality(Settings.get_quality())
 
 func apply_quality(q: String) -> void:
 	if units:
@@ -915,10 +981,20 @@ func use_slot(s: int, screen: Vector2) -> void:
 	# a Watchlight's slot key aims it (a click plants it), a Lodestar Scroll's aims a
 	# teleport, as T does (a click picks the tower)
 	if k >= 0 and k == SimBridge.ward_item():
+		if Settings.get_quick_cast_items():
+			var wi := bridge.ward_info()
+			if me_alive() and int(wi["held"]) > 0 and not bool(wi.get("disabled", false)):
+				var ui_pt := hud.root.get_canvas_transform().affine_inverse() * screen if hud != null and hud.root != null else screen
+				if hud == null or not hud.mouse_over_ui_at(ui_pt):
+					plant(screen)
+					return
 		begin_ward_aim()
 		return
 	if k >= 0 and k == tp_item:
-		begin_tp_aim()
+		if Settings.get_quick_cast_items():
+			_quick_tp(screen)
+		else:
+			begin_tp_aim()
 		return
 	var j := int(shop_items[k][7]) if k >= 0 else -1
 	if bridge.use_slot(s, target.x, target.y):
@@ -1525,13 +1601,21 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 		match t:
 			Defs.Cue.ATTACK_RELEASE:
 				var sv := units.view(a)
-				if sv and sv.anim and sv.state == "attack" and sv.anim.is_playing():
-					var err := absf(sv.anim.current_animation_position - sv._release_time("attack"))
-					sync_err_sum += err
-					sync_err_n += 1
-					sync_err_max = maxf(sync_err_max, err)
+				if sv:
+					sv.on_attack_release()
+					if sv.anim and sv.state == "attack" and sv.anim.is_playing():
+						var err := absf(sv.anim.current_animation_position - sv._release_time("attack"))
+						sync_err_sum += err
+						sync_err_n += 1
+						sync_err_max = maxf(sync_err_max, err)
 			Defs.Cue.ATTACK_HIT:
 				_hit(a, x, pos)
+			Defs.Cue.CRIT:
+				var ctv := units.view(x)
+				if ctv and not _hidden(x):
+					var csv := units.view(a)
+					fx.hit_spark(ctv.chest(), true, Color(1.0, 0.86, 0.35), true)
+					ctv.on_hit(csv.global_position if csv else Vector3.INF)
 			Defs.Cue.CAST_START:
 				# the wind-up follows the sim's cast point (cast_phases); CAST releases it
 				var v := units.view(a)
@@ -1650,6 +1734,7 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 			Defs.Cue.TELEPORT:
 				var tv := units.view(a)
 				if tv and not _hidden(a):
+					fx.warp_rings(tv.global_position, tv.global_position, Defs.TEAM[tv.team])
 					fx.level_up(tv)
 			Defs.Cue.TELEPORT_CANCEL:
 				if a == 0:
@@ -1756,19 +1841,28 @@ func _make_tp_marks() -> void:
 		mark.add_child(beam)
 		for m: MeshInstance3D in [ring, beam]:
 			m.material_override = _tp_mats[k % 2]
+		var fill := Fx.decal("fill_disc", Vector2(r * 2.0, r * 2.0), Color(Defs.TEAM[k % 2].lightened(0.3), 0.55))
+		fill.name = "Fill"
+		mark.add_child(fill)
+		var rune := Fx.decal("rune_ring", Vector2(r * 2.3, r * 2.3), Color(Defs.TEAM[k % 2].lightened(0.4), 0.85))
+		rune.name = "Rune"
+		mark.add_child(rune)
 		mark.visible = false
 		add_child(mark)
 		_tp_marks.append(mark)
 
 ## Show a marker at each teleport Dawn sees (its own heroes' always, an enemy's where it
-## has vision of the landing): the ring tightens as the channel runs out.
+## has vision of the landing): the ring tightens, the inner fill disc grows and outer
+## rune ticks rotate as the channel runs out.
 func _update_tp_marks() -> void:
 	teleports = bridge.teleports() if finale_t < 0.0 else PackedFloat32Array()
 	if _tp_marks.is_empty():
 		return
 	var tps := teleports
 	var n := mini(tps.size() / 5, _tp_marks.size())
-	var pulse := 0.75 + 0.25 * sin(Time.get_ticks_msec() * 0.008)
+	var now_s := Time.get_ticks_msec() * 0.001
+	var pulse := 0.75 + 0.25 * sin(now_s * 8.0)
+	var base_d := 95.0 * Defs.S * 2.0
 	for team in 2:
 		_tp_mats[team].albedo_color = Color(Defs.TEAM[team].lightened(0.35), 0.7 * pulse)
 	for k in _tp_marks.size():
@@ -1779,6 +1873,7 @@ func _update_tp_marks() -> void:
 		var b := k * 5
 		var team := clampi(int(tps[b + 1]), 0, 1)
 		var left := clampf(tps[b + 4] / maxf(tp_channel, 0.1), 0.0, 1.0)
+		var prog := 1.0 - left
 		mark.visible = true
 		mark.global_position = world.at(tps[b + 2], tps[b + 3])
 		var ring := mark.get_node("Ring") as MeshInstance3D
@@ -1786,8 +1881,15 @@ func _update_tp_marks() -> void:
 		ring.scale = Vector3.ONE * (1.0 + 0.6 * left)
 		var beam := mark.get_node("Beam") as MeshInstance3D
 		beam.material_override = _tp_mats[team]
-		beam.scale = Vector3(1.0, 0.35 + 0.65 * (1.0 - left), 1.0)
+		beam.scale = Vector3(1.0, 0.35 + 0.65 * prog, 1.0)
 		beam.position.y = 3.5 * beam.scale.y
+		var fill := mark.get_node("Fill") as Decal
+		var fd := base_d * lerpf(0.12, 1.05, prog)
+		fill.size = Vector3(fd, 4.0, fd)
+		fill.modulate = Color(Defs.TEAM[team].lightened(0.25), 0.25 + 0.65 * prog)
+		var rune := mark.get_node("Rune") as Decal
+		rune.rotation.y = now_s * 1.8 + float(k)
+		rune.modulate = Color(Defs.TEAM[team].lightened(0.4), (0.65 + 0.35 * prog) * pulse)
 
 ## The pool of ping markers: a ring on the ground and a short beam each, unshaded and
 ## additive, one material per marker (its call's colour, fading with its age).
@@ -1899,6 +2001,7 @@ func _hit(src: int, tgt: int, pos: Vector2) -> void:
 		# nudge the spark towards the attacker so it reads on the near side of the body
 		at += (sv.global_position - tv.global_position).normalized() * 0.35
 	fx.hit_spark(at, melee, col)
+	tv.on_hit(sv.global_position if sv else Vector3.INF)
 	if tgt == 0 or src == 0:
 		overlay.flash_bar(tgt)
 

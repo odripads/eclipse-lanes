@@ -27,7 +27,7 @@ const PITCH: Array[String] = ["Kite foes from a distance", "Lead the charge",
 	"Drain, silence and haunt", "Shell them from across the map", "Drop from the sky onto a lone foe",
 	"Whet the glaive and carry the late game", "Wall off the field and cage the fight",
 	"Shield, lift and save your allies"]
-const TITLE_KEYS := ["play", "quality", "sound", "screen", "record", "quit"]
+const TITLE_KEYS := ["play", "settings", "quality", "sound", "screen", "record", "quit"]
 ## Seconds a new splash takes to fade in over the last one.
 const FADE := 0.35
 ## Splash crop when the window isn't 16:9: keep the hero (right of centre) and faces.
@@ -38,6 +38,7 @@ var world: World
 var audio: Sfx
 var layer: CanvasLayer
 var root: Control
+var settings_ui: SettingsUi
 var screen := Screen.TITLE
 var hero := 0
 var practice := true
@@ -74,6 +75,9 @@ func setup(w: World, a: Sfx) -> void:
 	root.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	root.draw.connect(_draw_ui)
 	layer.add_child(root)
+	settings_ui = SettingsUi.new()
+	add_child(settings_ui)
+	settings_ui.setup({"world": world, "audio": audio, "app": get_parent()})
 	Art.request(Art.MENU)
 	Art.request(Art.LOADING)
 	for h in Defs.HEROES.size():
@@ -126,6 +130,8 @@ func activate(on: bool) -> void:
 		_show(Screen.SELECT)
 		Cursors.use("point")
 	else:
+		if settings_ui and settings_ui.is_open():
+			settings_ui.close()
 		_shown = ""
 		_incoming = ""
 		_fade = 1.0
@@ -179,6 +185,8 @@ func _process(dt: float) -> void:
 	_parallax = _parallax.lerp(aim, 1.0 - exp(-1.5 * dt))
 	_step_fade(dt)
 	root.queue_redraw()
+	if settings_ui and settings_ui.is_open():
+		return
 	# a soft tick when the pointer moves onto a card or a button
 	var over := ""
 	for key in _rects:
@@ -215,7 +223,7 @@ func _step_fade(dt: float) -> void:
 # ------------------------------------------------------------------ input
 
 func _input(e: InputEvent) -> void:
-	if not visible:
+	if not visible or (settings_ui and settings_ui.is_open()):
 		return
 	if screen == Screen.TITLE:
 		_title_input(e)
@@ -258,9 +266,15 @@ func _title_press(k: String) -> void:
 		"play":
 			_click_sound()
 			show_select()
+		"settings":
+			if settings_ui:
+				settings_ui.open(0)
 		"quality":
 			if world:
-				world.set_quality("high" if world.quality == "balanced" else "balanced")
+				var next_q := "high" if world.quality == "balanced" else "balanced"
+				world.set_quality(next_q)
+				Settings.set_quality(next_q)
+				Settings.save_settings()
 			_click_sound()
 		"sound":
 			if audio:
@@ -270,9 +284,13 @@ func _title_press(k: String) -> void:
 			var p := get_parent()
 			if p and p.has_method("toggle_fullscreen"):
 				p.toggle_fullscreen()
+				Settings.fullscreen = p.is_fullscreen()
+				Settings.save_settings()
 			else:
 				var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
 				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
+				Settings.fullscreen = not full
+				Settings.save_settings()
 			_click_sound()
 		"record":
 			Recorder.toggle()
@@ -363,11 +381,12 @@ static func select_scrims(vp: Vector2) -> Array:
 ## Title buttons, top to bottom (TITLE_KEYS order).
 static func title_buttons(vp: Vector2) -> Array[Rect2]:
 	var out: Array[Rect2] = []
-	var y := clampf(vp.y * 0.39, 380.0, 520.0)
+	var sc := minf(1.0, vp.y / 860.0)
+	var y := clampf(vp.y * 0.36, 250.0, 440.0)
 	for i in TITLE_KEYS.size():
-		var h := 72.0 if i == 0 else 58.0
+		var h := (68.0 if i == 0 else 52.0) * sc
 		out.append(Rect2(120, y, 440, h))
-		y += h + (20.0 if i == 0 else 12.0)
+		y += h + (18.0 if i == 0 else 10.0) * sc
 	return out
 
 # ------------------------------------------------------------------ drawing
@@ -430,6 +449,8 @@ func _is_fullscreen() -> bool:
 
 func _title_label(k: String) -> Array:
 	match k:
+		"settings":
+			return ["Settings", "Hotkeys & Options"]
 		"quality":
 			return ["Graphics", (world.quality if world else "balanced").capitalize()]
 		"sound":
@@ -498,7 +519,7 @@ func _draw_select(vp: Vector2) -> void:
 			Icons.draw_frame(root, ic, i == 3)
 			var key := Rect2(ic.position + Vector2(2, 2), Vector2(17, 17))
 			root.draw_rect(key, Color(0.02, 0.03, 0.04, 0.84))
-			Ui.mid(root, ["Q", "W", "E", "R"][i], key.get_center().x, key.end.y - 3.5, 13, Defs.LIGHT, Ui.bold())
+			Ui.fit(root, Settings.label_for("skill_%d" % i), key.get_center().x, key.end.y - 3.5, 13, Defs.LIGHT, key.size.x - 2, Ui.bold())
 			var tx := ic.end.x + 18.0
 			var spell := String(spells[i][0])
 			Art.say(root, said, spell, Vector2(tx, y + 23), 23, Defs.LIGHT, Ui.bold(), 2)

@@ -185,8 +185,10 @@ const FIGHT_R := 1500.0
 const BOSS_R := 1700.0
 
 var muted := false
-## Music level, 0..1, times each track's own level (--music-volume).
+## Master, music and SFX/voice levels, 0..1 (Settings / --music-volume).
+var master_volume := 1.0
 var music_volume := 1.0
+var sfx_volume := 1.0
 var listener := Vector2(2400, 2400)
 ## Game clock of the match (Battle sets it every frame).
 var clock := 0.0
@@ -453,6 +455,7 @@ func duck_gain() -> float:
 func play(name: String, volume: float, gap: float, pan := 0.0, incidental := false) -> void:
 	if incidental:
 		volume *= duck_gain()
+	volume *= sfx_volume
 	if muted or volume < 0.02 or name == "":
 		return
 	var now := _now()
@@ -559,6 +562,7 @@ func enter_menu() -> void:
 ## the announcer asks for a hero).
 func menu_screen(screen: String) -> void:
 	if screen == "title":
+		_voice.erase("vo_choose_hero")
 		menu_music("menu_theme")
 	else:
 		menu_music("hero_select")
@@ -613,8 +617,22 @@ func toggle_mute() -> void:
 		_play_music("loading" if STINGERS.has(name) else name)
 	_sync_loops()
 
+func set_master_volume(v: float) -> void:
+	master_volume = clampf(v, 0.0, 1.0)
+	var idx := AudioServer.get_bus_index("Master")
+	if idx >= 0:
+		AudioServer.set_bus_volume_db(idx, linear_to_db(master_volume) if master_volume > 0.001 else -80.0)
+
 func set_music_volume(v: float) -> void:
 	music_volume = clampf(v, 0.0, 1.0)
+
+func set_sfx_volume(v: float) -> void:
+	sfx_volume = clampf(v, 0.0, 1.0)
+
+func apply_settings() -> void:
+	set_master_volume(Settings.get_master_volume())
+	set_music_volume(Settings.get_music_volume())
+	set_sfx_volume(Settings.get_sfx_volume())
 
 # ------------------------------------------------------------------ ambience
 
@@ -681,11 +699,12 @@ func _fade_ambience(dt: float) -> void:
 		var want := float(_amb_want.get(name, 0.0))
 		var lvl := move_toward(float(_amb_level.get(name, 0.0)), want, dt * 0.25)
 		_amb_level[name] = lvl
-		if lvl <= 0.005:
+		var out_lvl := lvl * sfx_volume
+		if out_lvl <= 0.005:
 			if p.playing:
 				p.stop()
 			continue
-		p.volume_db = linear_to_db(lvl)
+		p.volume_db = linear_to_db(out_lvl)
 		if not p.playing:
 			p.play()
 
@@ -938,8 +957,11 @@ func hero_say(cat: String, sure := false) -> bool:
 	var s := _stream(voice_clip(hero_voice, lines[k]))
 	if s == null:
 		return false
+	var hv := HERO_VOLUME * sfx_volume
+	if hv <= 0.005:
+		return false
 	_hero_player.stream = s
-	_hero_player.volume_db = linear_to_db(HERO_VOLUME)
+	_hero_player.volume_db = linear_to_db(hv)
 	_hero_player.play()
 	_hero_busy_until = now + s.get_length() + 0.3
 	_hero_prio = prio
@@ -1551,7 +1573,7 @@ func _process(dt: float) -> void:
 	if s == null:
 		return
 	_announcer.stream = s
-	_announcer.volume_db = linear_to_db(0.85)
+	_announcer.volume_db = linear_to_db(maxf(0.85 * sfx_volume, 0.0001))
 	_announcer.play()
 	_count("vo:" + line)
 	_voice_until = now + s.get_length() + 0.15
