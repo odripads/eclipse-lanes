@@ -373,7 +373,9 @@ impl Game {
     fn dealt_role(&self, i: usize) -> Role {
         let team = self.units[i].team;
         let heroes = [0, 1, 2, 3, 4].map(|k| self.hero_kind(team * 5 + k).unwrap_or(0));
-        assign_roles(heroes, team == 0 && !self.inner.autopilot)[i % 5]
+        // the human in a team's first slot (the single player, or an online team's
+        // first player) keeps the middle lane; the bots arrange round them
+        assign_roles(heroes, self.is_human(team * 5))[i % 5]
     }
 
     /// Deal both teams' lane roles and the lanes they start in.

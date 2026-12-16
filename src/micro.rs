@@ -116,6 +116,9 @@ impl Game {
         *self = Game::with_lineup(picks, seed);
         self.inner.practice = practice;
         self.set_human_mask(human_mask);
+        // the lanes are dealt again for the humans now in place (each team's first
+        // human seat keeps the middle lane)
+        self.deal_roles();
     }
 
     /// Human hero `i` sets (or clears) its quick-buy goal: `set_goal` for any seat.

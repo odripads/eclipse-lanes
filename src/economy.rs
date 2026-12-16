@@ -1011,7 +1011,7 @@ impl Game {
         }
     }
 
-    /// `auto_buy_player` for human hero `i` (only unit 0's buys reach the client toast).
+    /// `auto_buy_player` for human hero `i` (each seat's buys reach its client's toasts).
     fn auto_buy_for(&mut self, i: usize) {
         for _ in 0..ITEM_KINDS {
             let Some(k) = self.quick_buy_next(i) else {
@@ -1022,24 +1022,22 @@ impl Game {
             if !self.buy_by(i, k) {
                 break;
             }
-            if i != 0 {
-                continue;
-            }
             let event = goal_before
-                .filter(|&g| self.owned(0, g) > had_goal)
+                .filter(|&g| self.owned(i, g) > had_goal)
                 .unwrap_or(k);
-            if let Some(old) = self
-                .inner
-                .auto_purchases
-                .iter()
-                .rposition(|&bought| bought == event)
-            {
-                self.inner.auto_purchases.remove(old);
+            // unit 0's toasts in `auto_purchases`, another human seat's in its own list
+            let log = if i == 0 {
+                &mut self.inner.auto_purchases
+            } else {
+                &mut self.inner.seat_auto_purchases[i]
+            };
+            if let Some(old) = log.iter().rposition(|&bought| bought == event) {
+                log.remove(old);
             }
-            if self.inner.auto_purchases.len() == 32 {
-                self.inner.auto_purchases.remove(0);
+            if log.len() == 32 {
+                log.remove(0);
             }
-            self.inner.auto_purchases.push(event);
+            log.push(event);
         }
     }
 
@@ -1063,6 +1061,15 @@ impl Game {
     /// Take the player's auto-purchases since the previous client read.
     pub fn take_auto_purchases(&mut self) -> Vec<usize> {
         std::mem::take(&mut self.inner.auto_purchases)
+    }
+
+    /// `take_auto_purchases` for hero slot `i` (an online player's own seat).
+    pub fn take_auto_purchases_for(&mut self, i: usize) -> Vec<usize> {
+        if i == 0 {
+            self.take_auto_purchases()
+        } else {
+            std::mem::take(&mut self.inner.seat_auto_purchases[i.min(9)])
+        }
     }
 
     // ---------------------------------------------------------------- selling

@@ -1959,6 +1959,9 @@ pub struct ScoreIntel {
 pub struct State {
     pub practice: bool,
     pub hits: Vec<Hit>,
+    /// The death recap's log for every other human seat (`hits` is unit 0's): what
+    /// hurt hero `i` in its last eight seconds, kept while seat `i` is human.
+    pub seat_hits: [Vec<Hit>; 10],
     pub rng: u64,
     pub ex: Vec<Ex>,
     pub next_wave: f32,
@@ -2043,6 +2046,9 @@ pub struct State {
     pub purse: [Purse; 10],
     /// Player items bought by quick-buy automation, waiting for the client toast.
     pub auto_purchases: Vec<usize>,
+    /// The same for every other human seat (`auto_purchases` is unit 0's), so each
+    /// online player's client toasts its own automatic buys.
+    pub seat_auto_purchases: [Vec<usize>; 10],
     /// Each hero's own courier (`couriers[h]` serves hero `h`).
     pub couriers: Vec<Courier>,
     /// Lodestar Scroll teleports each team's heroes landed.
@@ -2375,6 +2381,7 @@ impl Game {
             inner: State {
                 practice: false,
                 hits: vec![],
+                seat_hits: Default::default(),
                 rng: seed | 1,
                 ex: vec![],
                 next_wave: 8.,
@@ -2440,6 +2447,7 @@ impl Game {
                 pull_t: [0.; 2],
                 purse: [Purse::default(); 10],
                 auto_purchases: vec![],
+                seat_auto_purchases: Default::default(),
                 couriers: vec![],
                 tp_landed: [0; 2],
                 pings: vec![],
@@ -3919,6 +3927,8 @@ impl Game {
         let (at, team) = (u.pos, u.team);
         if i == 0 {
             self.inner.hits.clear();
+        } else if i < 10 {
+            self.inner.seat_hits[i].clear();
         }
         let e = &mut self.inner.ex[i];
         e.order = Order::Idle;
@@ -5163,8 +5173,9 @@ impl Game {
         }
         self.inner.ex[v].shield = 0.;
         self.inner.ex[v].hurt_at = now;
-        if v == 0 {
+        if v == 0 || (v < 10 && self.is_human(v)) {
             self.record_hit(
+                v,
                 HEROES[self.hero_kind(i).unwrap_or(0)],
                 left,
                 self.units[i].pos,
@@ -5869,13 +5880,20 @@ impl Game {
 
     // ---------------------------------------------------------------- combat
 
-    fn record_hit(&mut self, source: &'static str, amount: f32, origin: Vec2) {
+    /// Log a blow on hero `tgt` for its death recap (unit 0's in `hits`, another
+    /// human seat's in `seat_hits`).
+    fn record_hit(&mut self, tgt: usize, source: &'static str, amount: f32, origin: Vec2) {
         if amount <= 0. {
             return;
         }
         let now = self.time;
-        self.inner.hits.retain(|hit| now - hit.time <= 8.);
-        self.inner.hits.push(Hit {
+        let log = if tgt == 0 {
+            &mut self.inner.hits
+        } else {
+            &mut self.inner.seat_hits[tgt.min(9)]
+        };
+        log.retain(|hit| now - hit.time <= 8.);
+        log.push(Hit {
             time: now,
             source,
             amount,
@@ -6048,7 +6066,7 @@ impl Game {
         if tgt < 10 && enemy && dealer.is_some() && a > 0. {
             self.inner.ex[tgt].blink_lock = BLINK_LOCK;
         }
-        if tgt == 0 {
+        if tgt == 0 || (tgt < 10 && self.is_human(tgt)) {
             let summoned = self.inner.ex[src].owner.is_some();
             let source = match sk {
                 Kind::Hero(h) => HEROES[h],
@@ -6062,7 +6080,7 @@ impl Game {
                 Kind::Boss => "Tharvok",
                 Kind::Courier => "Courier",
             };
-            self.record_hit(source, a.min(self.units[0].hp), self.units[src].pos);
+            self.record_hit(tgt, source, a.min(self.units[tgt].hp), self.units[src].pos);
         }
         self.units[tgt].hp -= a;
         // Hallowed Grave: the blow lands, but the hero holds on at 1 health
@@ -6926,7 +6944,8 @@ impl Game {
         let at = self.units[tgt].pos;
         let team = self.units[src].team;
         self.cue(at, Cue::AttackHit { src, tgt });
-        if tgt == 0 && is_struct(self.units[src].kind) {
+        // a tower's blow lands on a human's hero with a flash (every human seat online)
+        if (tgt == 0 || (tgt < 10 && self.is_human(tgt))) && is_struct(self.units[src].kind) {
             self.fx(at, at, 48., team, 0.22, 6);
         }
         // item passives: critical strikes and bashes, then cleave
@@ -7460,8 +7479,9 @@ impl Game {
                 } else {
                     400.
                 } * dt;
-                if i == 0 {
-                    self.record_hit("Fountain", burn.min(self.units[0].hp), fountain(1));
+                if i == 0 || self.is_human(i) {
+                    let foe = fountain(1 - self.units[i].team.min(1));
+                    self.record_hit(i, "Fountain", burn.min(self.units[i].hp), foe);
                 }
                 self.units[i].hp -= burn;
                 if self.inner.ex[i].grave > 0. {
@@ -7849,21 +7869,29 @@ impl Game {
     }
 
     pub fn structure_lock(&self) -> Option<usize> {
+        self.structure_lock_on(0)
+    }
+
+    /// The enemy structure locked onto hero slot `me`, if any (`structure_lock` for
+    /// any seat: an online player's own telegraph).
+    pub fn structure_lock_on(&self, me: usize) -> Option<usize> {
+        let team = self.units[me.min(9)].team;
         (STRUCT0..FIRST_MINION).find(|&i| {
-            self.units[i].team == 1
+            self.units[i].team != team
                 && self.alive(i)
-                && self.inner.ex[i].target.is_some_and(|t| t.0 == 0)
+                && self.inner.ex[i].target.is_some_and(|t| t.0 == me)
         })
     }
 
     /// Point structure `i` at `t`. A fresh lock on the player is telegraphed: the
-    /// first shot waits so a retreat can break it.
+    /// first shot waits so a retreat can break it. Every human seat gets the warning
+    /// (online, the second team's players too); the bots never need it.
     fn struct_target(&mut self, i: usize, t: Option<(usize, usize)>) {
         if self.inner.ex[i].target == t {
             return;
         }
         self.interrupt(i);
-        if t.is_some_and(|tag| tag.0 == 0) && !self.inner.autopilot {
+        if t.is_some_and(|tag| self.is_human(tag.0)) {
             let delay = if self.inner.practice { 1.15 } else { 0.65 };
             self.inner.ex[i].atk_cd = self.inner.ex[i].atk_cd.max(delay);
         }
@@ -8643,6 +8671,7 @@ include!("laning.rs");
 include!("pings.rs");
 include!("selfplay.rs");
 include!("micro.rs");
+include!("lockstep.rs");
 
 #[cfg(test)]
 mod tests {
