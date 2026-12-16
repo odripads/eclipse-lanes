@@ -4,7 +4,8 @@ extends Node
 ## `--net-test join`, play one match through the whole client (Main, Battle, Net) over
 ## localhost or any address, with the link simulator on if asked. Each gives its hero
 ## scripted orders through the calls the controls use (Battle.order_at, learn, buy, ping,
-## the courier, the chat wheel, a talent, Battle.issue for the rest), so every order
+## the courier, the chat wheel, a talent, Battle.issue for the rest, item drags and
+## backpack sales included), so every order
 ## travels as a command and comes back at its tick. The host's Net checks every 30th
 ## tick's state hash against the client's. Once the client has matched the end tick's,
 ## the host prints NETTEST KILL; the script kills the client (kill -9: no goodbye) and
@@ -27,6 +28,8 @@ var hosting := true
 var end_tick := 5400
 var rng := RandomNumberGenerator.new()
 var orders := 0
+## Item drags (between the six slots and the backpack) the sim carried out.
+var drags := 0
 var _next_order := 0
 var _next_status := 0
 var _stall_frames := 0
@@ -118,9 +121,9 @@ func _host(port: int, seconds: float) -> void:
 	if not waited:
 		_fail("the match never waited for the client after it was killed")
 		return
-	print("NETTEST OK checks=%d matched_to=%d tick=%d kill_tick=%d leave_tick=%d moved=%.0f waited=%s orders=%d delay=%d rtt=%d" % [
+	print("NETTEST OK checks=%d matched_to=%d tick=%d kill_tick=%d leave_tick=%d moved=%.0f waited=%s orders=%d drags=%d delay=%d rtt=%d" % [
 		net.hash_checks, net.hash_ticks, b.bridge.ticks(), kill_tick, leave_tick, moved, waited, orders,
-		net.delay, net.ping_ms()])
+		drags, net.delay, net.ping_ms()])
 	_quit(0)
 
 func _client_in_lobby() -> bool:
@@ -185,9 +188,9 @@ func _process(_dt: float) -> void:
 	var now := Time.get_ticks_msec()
 	if now >= _next_status:
 		_next_status = now + 10000
-		print("NETTEST STATUS tick=%d closed=%d delay=%d rtt=%d checks=%d matched_to=%d stalled=%d/%d orders=%d wait='%s'" % [
+		print("NETTEST STATUS tick=%d closed=%d delay=%d rtt=%d checks=%d matched_to=%d stalled=%d/%d orders=%d drags=%d wait='%s'" % [
 			t, net.closed, net.delay, net.ping_ms(), net.hash_checks, net.hash_ticks, _stall_frames, _frames,
-			orders, net.wait_text()])
+			orders, drags, net.wait_text()])
 
 ## One scripted order, picked at random, through the controls' own calls.
 func _order(b: Battle) -> void:
@@ -201,7 +204,7 @@ func _order(b: Battle) -> void:
 			if b.bridge.can_learn(s):
 				b.learn(s)
 				return
-	match rng.randi_range(0, 13):
+	match rng.randi_range(0, 15):
 		0, 1, 2:
 			b.order_at(me.lerp(foe_base, 0.25), true)
 		3, 4:
@@ -226,6 +229,30 @@ func _order(b: Battle) -> void:
 				b.issue(SimBridge.CMD_USE_SLOT, [rng.randi_range(0, 5), near.x, near.y])
 		12:
 			b.fire_chat_wheel(rng.randi_range(0, Defs.CHAT_LABEL.size() - 1), near)
+		13, 14:
+			# drag a held item between the six slots and the backpack, or sell one from it
+			var st := b.bridge.hero_state(Defs.me)
+			var held: PackedInt32Array = st.get("slots", PackedInt32Array())
+			var pack: PackedInt32Array = st.get("backpack", PackedInt32Array())
+			var full := func(a: PackedInt32Array) -> Array:
+				var at := []
+				for k in a.size():
+					if a[k] >= 0:
+						at.append(k)
+				return at
+			var from_held: Array = full.call(held)
+			var from_pack: Array = full.call(pack)
+			var moved := func(r: Variant) -> void:
+				if r == true:
+					drags += 1
+			if not from_pack.is_empty() and rng.randf() < 0.25:
+				b.issue(SimBridge.CMD_SELL_BACKPACK, [pack[from_pack[rng.randi_range(0, from_pack.size() - 1)]]])
+			elif not from_held.is_empty() and (from_pack.is_empty() or rng.randf() < 0.5):
+				b.issue(SimBridge.CMD_MOVE_ITEM, [0, from_held[rng.randi_range(0, from_held.size() - 1)], 1,
+					rng.randi_range(0, pack.size() - 1)], moved)
+			elif not from_pack.is_empty():
+				b.issue(SimBridge.CMD_MOVE_ITEM, [1, from_pack[rng.randi_range(0, from_pack.size() - 1)], 0,
+					rng.randi_range(0, held.size() - 1)], moved)
 		_:
 			if int(b.stats.get("talent_points", 0)) > 0:
 				b.pick_talent(rng.randi_range(0, 1))

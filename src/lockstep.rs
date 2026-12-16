@@ -44,6 +44,17 @@ pub enum Command {
     Buy { item: i32 },
     Sell { item: i32 },
     SellStash { item: i32 },
+    /// Sell one `SHOP[item]` from the backpack (at a shop in reach).
+    SellBackpack { item: i32 },
+    /// Drag an item: move or swap slot `from_idx` of zone `from_zone` with slot
+    /// `to_idx` of zone `to_zone` (0 the six active slots, 1 the backpack, 2 the
+    /// fountain stash).
+    MoveItem {
+        from_zone: i32,
+        from_idx: i32,
+        to_zone: i32,
+        to_idx: i32,
+    },
     /// Set the quick-buy goal to `SHOP[item]`; a negative `item` clears it.
     Goal { item: i32 },
     /// Automatic quick-buy purchases on or off.
@@ -124,8 +135,10 @@ pub mod cmd {
     pub const FORTIFY: u8 = 30;
     pub const LEAVE: u8 = 31;
     pub const JOIN: u8 = 32;
+    pub const SELL_BACKPACK: u8 = 33;
+    pub const MOVE_ITEM: u8 = 34;
     /// One past the last kind.
-    pub const END: u8 = 33;
+    pub const END: u8 = 35;
 }
 
 /// Little-endian reader over a byte slice; every read fails cleanly past the end.
@@ -185,6 +198,8 @@ impl Command {
             Buy { .. } => cmd::BUY,
             Sell { .. } => cmd::SELL,
             SellStash { .. } => cmd::SELL_STASH,
+            SellBackpack { .. } => cmd::SELL_BACKPACK,
+            MoveItem { .. } => cmd::MOVE_ITEM,
             Goal { .. } => cmd::GOAL,
             AutoBuy { .. } => cmd::AUTO_BUY,
             Deliver => cmd::DELIVER,
@@ -262,6 +277,13 @@ impl Command {
             cmd::BUY => Buy { item: int(0)? },
             cmd::SELL => Sell { item: int(0)? },
             cmd::SELL_STASH => SellStash { item: int(0)? },
+            cmd::SELL_BACKPACK => SellBackpack { item: int(0)? },
+            cmd::MOVE_ITEM => MoveItem {
+                from_zone: int(0)?,
+                from_idx: int(1)?,
+                to_zone: int(2)?,
+                to_idx: int(3)?,
+            },
             cmd::GOAL => Goal { item: int(0)? },
             cmd::AUTO_BUY => AutoBuy { on: flag(0)? },
             cmd::DELIVER => Deliver,
@@ -335,11 +357,22 @@ impl Command {
             | Buy { item: v }
             | Sell { item: v }
             | SellStash { item: v }
+            | SellBackpack { item: v }
             | Goal { item: v }
             | PickUp { id: v }
             | UnitStop { unit: v }
             | UnitHold { unit: v }
             | UnitSpecial { unit: v } => n(out, v),
+            MoveItem {
+                from_zone,
+                from_idx,
+                to_zone,
+                to_idx,
+            } => {
+                for v in [from_zone, from_idx, to_zone, to_idx] {
+                    n(out, v);
+                }
+            }
             AutoBuy { on } => out.push(on as u8),
             Talent { tier, side } => {
                 n(out, tier);
@@ -420,6 +453,13 @@ impl Command {
             cmd::BUY => Buy { item: w.i32()? },
             cmd::SELL => Sell { item: w.i32()? },
             cmd::SELL_STASH => SellStash { item: w.i32()? },
+            cmd::SELL_BACKPACK => SellBackpack { item: w.i32()? },
+            cmd::MOVE_ITEM => MoveItem {
+                from_zone: w.i32()?,
+                from_idx: w.i32()?,
+                to_zone: w.i32()?,
+                to_idx: w.i32()?,
+            },
             cmd::GOAL => Goal { item: w.i32()? },
             cmd::AUTO_BUY => AutoBuy { on: w.flag()? },
             cmd::DELIVER => Deliver,
@@ -656,6 +696,25 @@ impl Game {
             Buy { item: k } => Outcome::Flag(self.buy_by(i, item(k))),
             Sell { item: k } => Outcome::Flag(self.sell_by(i, item(k))),
             SellStash { item: k } => Outcome::Flag(self.sell_stash_by(i, item(k))),
+            SellBackpack { item: k } => Outcome::Flag(self.sell_backpack_by(i, item(k))),
+            MoveItem {
+                from_zone,
+                from_idx,
+                to_zone,
+                to_idx,
+            } => {
+                let at = [from_zone, from_idx, to_zone, to_idx];
+                Outcome::Flag(
+                    at.iter().all(|&v| v >= 0)
+                        && self.move_item_slot_by(
+                            i,
+                            from_zone as usize,
+                            from_idx as usize,
+                            to_zone as usize,
+                            to_idx as usize,
+                        ),
+                )
+            }
             Goal { item: k } => {
                 let goal = (k >= 0).then(|| (k as usize).min(SHOP.len() - 1));
                 Outcome::Flag(self.set_goal_for(i, goal))
@@ -907,6 +966,13 @@ mod lockstep_tests {
             Buy { item: 53 },
             Sell { item: 0 },
             SellStash { item: 12 },
+            SellBackpack { item: 41 },
+            MoveItem {
+                from_zone: 1,
+                from_idx: 2,
+                to_zone: 0,
+                to_idx: -5,
+            },
             Goal { item: -1 },
             Goal { item: 30 },
             AutoBuy { on: true },
@@ -965,6 +1031,7 @@ mod lockstep_tests {
                 | Command::Buy { item: v }
                 | Command::Sell { item: v }
                 | Command::SellStash { item: v }
+                | Command::SellBackpack { item: v }
                 | Command::Goal { item: v }
                 | Command::PickUp { id: v }
                 | Command::UnitStop { unit: v }
@@ -978,6 +1045,12 @@ mod lockstep_tests {
                 Command::UnitAttack { unit, target, id } => {
                     vec![unit as f64, target as f64, id as f64]
                 }
+                Command::MoveItem {
+                    from_zone,
+                    from_idx,
+                    to_zone,
+                    to_idx,
+                } => vec![from_zone as f64, from_idx as f64, to_zone as f64, to_idx as f64],
                 _ => vec![],
             };
             let built = Command::from_args(c.kind(), &args).expect("builds");
@@ -1024,6 +1097,93 @@ mod lockstep_tests {
         assert!(Turn::decode(&long).is_none());
         assert!(Command::decode(&[0]).is_none() && Command::decode(&[cmd::END]).is_none());
         assert!(Command::decode(&[cmd::AUTO_BUY, 2]).is_none(), "a flag is 0 or 1");
+    }
+
+    #[test]
+    fn item_drags_and_backpack_sales_run_as_commands() {
+        // the HUD's item drags and backpack sales are orders like any other: as
+        // commands (peer a) they do what the sim's calls do (peer b), and the two
+        // peers stay identical
+        let (mut a, mut b) = (online_match(99), online_match(99));
+        for g in [&mut a, &mut b] {
+            for _ in 0..30 {
+                g.step(TICK);
+            }
+            g.units[0].gold = 5000;
+        }
+        assert!(a.can_shop(0), "seat 0 starts by its fountain's shop");
+        let mut bought = vec![];
+        for k in 0..ITEM_KINDS {
+            if bought.len() == 2 {
+                break;
+            }
+            if !Game::sellable(k) || !ITEMS[k].parts.is_empty() || stacks(k) {
+                continue;
+            }
+            let buy = Command::Buy { item: k as i32 };
+            if a.apply_command(0, &buy) == Outcome::Flag(true) {
+                assert_eq!(b.apply_command(0, &buy), Outcome::Flag(true));
+                if a.item_slots(0).contains(&Some(k)) {
+                    bought.push(k);
+                }
+            }
+        }
+        assert_eq!(bought.len(), 2, "two items bought at the fountain");
+        let at = |g: &Game, k: usize| g.item_slots(0).iter().position(|&s| s == Some(k));
+        let (s0, s1) = (at(&a, bought[0]).unwrap(), at(&a, bought[1]).unwrap());
+        // swap the two active slots
+        let swap = Command::MoveItem {
+            from_zone: 0,
+            from_idx: s0 as i32,
+            to_zone: 0,
+            to_idx: s1 as i32,
+        };
+        assert_eq!(a.apply_command(0, &swap), Outcome::Flag(true));
+        assert!(b.move_item_slot_by(0, 0, s0, 0, s1));
+        assert_eq!(at(&a, bought[0]), Some(s1));
+        assert_eq!(a.item_slots(0), b.item_slots(0));
+        // the first one into the backpack, then sold from there
+        let stow = Command::MoveItem {
+            from_zone: 0,
+            from_idx: s1 as i32,
+            to_zone: 1,
+            to_idx: 0,
+        };
+        assert_eq!(a.apply_command(0, &stow), Outcome::Flag(true));
+        assert!(b.move_item_slot_by(0, 0, s1, 1, 0));
+        assert_eq!(a.backpack_slots(0)[0], Some(bought[0]));
+        let gold = a.units[0].gold;
+        let sell = Command::SellBackpack {
+            item: bought[0] as i32,
+        };
+        assert_eq!(a.apply_command(0, &sell), Outcome::Flag(true));
+        assert!(b.sell_backpack_by(0, bought[0]));
+        assert!(a.units[0].gold > gold, "the sale paid");
+        assert_eq!(a.backpack_slots(0), b.backpack_slots(0));
+        assert_eq!(a.backpack_slots(0)[0], None);
+        // refused: a negative slot, a zone that doesn't exist, a sale from an empty backpack
+        for c in [
+            Command::MoveItem {
+                from_zone: 0,
+                from_idx: -1,
+                to_zone: 1,
+                to_idx: 0,
+            },
+            Command::MoveItem {
+                from_zone: 0,
+                from_idx: 0,
+                to_zone: 7,
+                to_idx: 0,
+            },
+            sell,
+        ] {
+            assert_eq!(a.apply_command(0, &c), Outcome::Flag(false), "{c:?}");
+        }
+        for _ in 0..90 {
+            a.step(TICK);
+            b.step(TICK);
+        }
+        assert_eq!(a.state_hash(), b.state_hash());
     }
 
     #[test]

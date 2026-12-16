@@ -106,7 +106,11 @@ get through home CGNAT with Tailscale. How to play: [docs/online.md](../docs/onl
   worst round trip plus twice its jitter, 2 to 6 ticks.
 - **One order path.** `Battle.issue()` carries every order the player gives. Offline it
   applies the order at once through `SimBridge.exec_command`; online it goes to the host,
-  and the sim's answer reaches the same callback when the turn applies.
+  and the sim's answer reaches the same callback when the turn applies. A new kind of
+  order needs a command (`Command`, `cmd::*` and `Game::apply_command` in
+  `src/lockstep.rs`, plus a `SimBridge.CMD_*` constant). Calling a bridge order such as
+  `move_item_slot` straight from a script changes only the local sim, and an online
+  match then stops out of sync.
 - **Checks.** Every 30 ticks each client sends the host its `state_hash()`; a mismatch
   stops the match on every peer ("Out of Sync", `NETDESYNC` in the log). The sim's
   transcendental maths goes through `libm` (`src/dmath.rs`), so a Mac and a Windows PC

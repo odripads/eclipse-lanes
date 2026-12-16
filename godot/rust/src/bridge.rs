@@ -1730,10 +1730,8 @@ impl SimBridge {
     }
     #[func]
     fn sell_backpack_for(&mut self, seat: i64, kind_or_slot: i64) -> bool {
-        self.game_mut().sell_backpack_by(
-            Self::seat(seat),
-            kind_or_slot.clamp(0, SHOP.len() as i64 - 1) as usize,
-        )
+        let item = Self::arg(kind_or_slot);
+        Self::flag(self.run(Self::seat(seat), Command::SellBackpack { item }))
     }
     /// Move or swap active inventory, backpack and ordered stash slots.
     #[func]
@@ -1749,19 +1747,13 @@ impl SimBridge {
         to_zone: i64,
         to_idx: i64,
     ) -> bool {
-        if [from_zone, from_idx, to_zone, to_idx]
-            .iter()
-            .any(|&v| v < 0)
-        {
-            return false;
-        }
-        self.game_mut().move_item_slot_by(
-            Self::seat(seat),
-            from_zone as usize,
-            from_idx as usize,
-            to_zone as usize,
-            to_idx as usize,
-        )
+        let c = Command::MoveItem {
+            from_zone: Self::arg(from_zone),
+            from_idx: Self::arg(from_idx),
+            to_zone: Self::arg(to_zone),
+            to_idx: Self::arg(to_idx),
+        };
+        Self::flag(self.run(Self::seat(seat), c))
     }
     /// Why an active item cannot be used, or an empty string when it is ready.
     #[func]
@@ -3374,6 +3366,10 @@ impl SimBridge {
     const CMD_SELL: i32 = cmd::SELL as i32;
     #[constant]
     const CMD_SELL_STASH: i32 = cmd::SELL_STASH as i32;
+    #[constant]
+    const CMD_SELL_BACKPACK: i32 = cmd::SELL_BACKPACK as i32;
+    #[constant]
+    const CMD_MOVE_ITEM: i32 = cmd::MOVE_ITEM as i32;
     #[constant]
     const CMD_GOAL: i32 = cmd::GOAL as i32;
     #[constant]

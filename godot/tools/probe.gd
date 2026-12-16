@@ -5539,6 +5539,10 @@ static func _old_order(g: SimBridge, name: String, a: Array) -> Variant:
 			return g.learn(a[0])
 		"buy":
 			return g.buy(a[0])
+		"move_item":
+			return g.move_item_slot(a[0], a[1], a[2], a[3])
+		"sell_backpack":
+			return g.sell_backpack(a[0])
 		"ground":
 			return g.ground_order(a[0], a[1], a[2])
 		"cast":
@@ -5565,9 +5569,21 @@ func _online_routing() -> void:
 		g.new_match(14, false, 7)
 		g.test_quiet()
 		g.fast_forward(30 * 20)
+		g.test_gold(2000)
+	# the cheapest basic item the base shop sells (and buys back): bought, dragged to the
+	# backpack and sold from there
+	var basic := -1
+	var shop := SimBridge.shop()
+	for k in shop.size():
+		var row: Array = shop[k]
+		if int(row[3]) == 0 and int(row[6]) & 1 and SimBridge.sellable(k) \
+				and (basic < 0 or int(row[2]) < int(shop[basic][2])):
+			basic = k
 	var trials := [
 		["learn", SimBridge.CMD_LEARN, [0]],
-		["buy", SimBridge.CMD_BUY, [1]],
+		["buy", SimBridge.CMD_BUY, [basic]],
+		["move_item", SimBridge.CMD_MOVE_ITEM, [0, 0, 1, 0]],
+		["sell_backpack", SimBridge.CMD_SELL_BACKPACK, [basic]],
 		["ground", SimBridge.CMD_GROUND, [2600.0, 2200.0, false]],
 		["cast", SimBridge.CMD_CAST, [0, 1100.0, 3700.0]],
 		["ping", SimBridge.CMD_PING, [1300.0, 3500.0]],
@@ -5578,11 +5594,18 @@ func _online_routing() -> void:
 		["stop", SimBridge.CMD_STOP, []],
 	]
 	var bad := PackedStringArray()
+	var items := []
 	for t: Array in trials:
+		if String(t[0]) == "move_item":
+			# from the six slots' one holding the item just bought, to the backpack's first
+			var held: PackedInt32Array = cmd.hero_state(0).get("slots", PackedInt32Array())
+			t[2] = [0, maxi(held.find(basic), 0), 1, 0]
 		var want: Variant = _old_order(old, String(t[0]), t[2])
 		var got: Variant = cmd.exec_command(0, SimBridge.command_bytes(int(t[1]), t[2]))
 		if str(want) != str(got):
 			bad.append("%s: old %s, command %s" % [t[0], want, got])
+		if String(t[0]) in ["buy", "move_item", "sell_backpack"]:
+			items.append(got)
 		old.fast_forward(15)
 		cmd.fast_forward(15)
 	old.fast_forward(300)
@@ -5593,9 +5616,11 @@ func _online_routing() -> void:
 		and SimBridge.command_bytes(SimBridge.CMD_GROUND, [1.0]).is_empty() \
 		and SimBridge.command_bytes(250, []).is_empty() \
 		and SimBridge.command_bytes(SimBridge.CMD_CAST, [2, "x", 1.0]).is_empty()
-	_check("online", bad.is_empty() and same and wire_ok,
-		"%d orders as commands answer as the old calls did %s and leave the same match 10 s on (%s); a command's kind reads back, short, unknown or mistyped arguments make none (%s)" % [
-			trials.size(), " ".join(bad), same, wire_ok])
+	# the item bought goes to the backpack by drag and is sold from there
+	var drag_ok := items == [true, true, true]
+	_check("online", bad.is_empty() and same and wire_ok and drag_ok,
+		"%d orders as commands answer as the old calls did %s and leave the same match 10 s on (%s); buy, drag to the backpack and sell from it answer %s; a command's kind reads back, short, unknown or mistyped arguments make none (%s)" % [
+			trials.size(), " ".join(bad), same, items, wire_ok])
 	# Battle.issue offline: the sim answers before issue returns, one batch answer for issue_all
 	var b := _still_battle(14, 7)
 	Defs.set_me(0)
