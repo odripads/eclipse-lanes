@@ -384,7 +384,7 @@ impl Smoke {
         for team in 0..2 {
             if team == 1 {
                 if let Some(t) =
-                    (24..g.units.len()).find(|&i| g.summon_owner(i).is_some() && g.units[i].hp > 0.)
+                    (30..g.units.len()).find(|&i| g.summon_owner(i).is_some() && g.units[i].hp > 0.)
                 {
                     g.units[t].pos = slot(row);
                     g.units[t].facing = vec2(0., 1.);
@@ -392,7 +392,7 @@ impl Smoke {
                 row += 1;
             }
             for kind in [Kind::Melee, Kind::Ranged] {
-                let picks: Vec<usize> = (24..g.units.len())
+                let picks: Vec<usize> = (30..g.units.len())
                     .filter(|&i| {
                         let u = &g.units[i];
                         u.team == team
@@ -424,7 +424,7 @@ impl Smoke {
         let enemy = (0..10).find(|&i| s.g.units[i].team == 1).unwrap();
         let foot = vec2(720., 450.) + (s.g.units[enemy].pos - s.cam) / s.zoom;
         self.mouse = Some(foot - vec2(0., 40.));
-        s.selected = (24..s.g.units.len())
+        s.selected = (30..s.g.units.len())
             .find(|&i| {
                 s.g.units[i].team == 1
                     && s.g.units[i].hp > 0.

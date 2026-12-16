@@ -662,8 +662,8 @@ impl PropRegistry {
                     || camp_distance(p) < 54.0
                     || BASES.iter().any(|base| base.distance(p) < 292.0)
                     // every tower stands in a clearing wide enough to walk round its plinth
-                    || (0..12).any(|k| {
-                        crate::sim::tower_pos(k / 6, k / 2 % 3, k % 2).distance(p) < TOWER_CLEARING
+                    || (0..20).any(|k| {
+                        crate::sim::tower_pos(k / 10, k / 3 % 3, k % 3).distance(p) < TOWER_CLEARING
                     })
                     || (0..LANES.len()).any(|lane| {
                         [1, 3]

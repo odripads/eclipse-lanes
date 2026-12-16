@@ -33,7 +33,7 @@ const POOL := 28
 ## Cast sounds (Cue.CAST) by hero and slot. For spells in LANDING_SFX this is the launch,
 ## played softly (unless FULL_LAUNCH); the landing carries the weight.
 const SPELL_SFX := [
-	["bow_shot", "dash@1.2", "bow_shot@0.8", "arrow_rain"],
+	["bow_shot@0.8", "bow_shot", "dash@1.2", "arrow_rain"],
 	["sword_hit_b", "shield", "magic_cast@0.7", "roar@0.7"],
 	["frost", "heal", "frost@0.8", "magic_cast@0.8"],
 	["dash@0.8", "shield", "quake", "stoneweight_build"],

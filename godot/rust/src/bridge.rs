@@ -61,6 +61,7 @@ fn cue_code(c: &Cue) -> (f32, f32, f32) {
         Cue::Streak { killer, n } => (10., killer as f32, n as f32),
         Cue::TowerFall { team } => (11., team as f32, -1.),
         Cue::TowerUnderAttack { team } => (12., team as f32, -1.),
+        Cue::Fortify { team } => (51., team as f32, -1.),
         Cue::Victory { team } => (13., team as f32, -1.),
         Cue::Learn { unit, slot } => (14., unit as f32, slot as f32),
         Cue::Respawn { unit } => (15., unit as f32, -1.),
@@ -401,7 +402,31 @@ impl SimBridge {
     fn cc_flags(g: &Game, i: usize) -> f32 {
         let e = &g.inner.ex[i];
         let mut f = 0u32;
-        for (on, b) in [(e.taunt_sec > 0., 1), (e.hex > 0., 2), (e.grave > 0., 4)] {
+        let fortified = g.units[i].team < 2
+            && g.inner.fortify_left[g.units[i].team] > 0.
+            && (matches!(g.units[i].kind, Kind::Tower | Kind::Core)
+                || (matches!(g.units[i].kind, Kind::Melee | Kind::Ranged) && e.owner.is_none()));
+        for (on, b) in [
+            (e.taunt_sec > 0., 1),
+            (e.hex > 0., 2),
+            (e.grave > 0., 4),
+            (fortified, 8),
+        ] {
+            if on {
+                f |= b;
+            }
+        }
+        let a = e.aura;
+        for (on, b) in [
+            (a.ally_damage_pct > 0. || a.ally_lifesteal > 0., 16),
+            (a.ally_attack_speed > 0., 32),
+            (a.enemy_armor > 0., 64),
+            (a.ally_spell_resist > 0., 128),
+            (g.aura_carrier(i, sim::OATHBLOOD_OFFERING), 256),
+            (g.aura_carrier(i, sim::SOVEREIGN_CUIRASS), 512),
+            (g.aura_carrier(i, sim::EMBERVEIL_CLOAK), 1024),
+            (e.blink_lock > 0., 2048),
+        ] {
             if on {
                 f |= b;
             }
@@ -1066,9 +1091,8 @@ impl SimBridge {
             .map(|&j| j as i32)
             .collect()
     }
-    /// `Y` radial chat-wheel directive (`call`: 0 Push!, 1 Attack!, 2 Take Tharvok!,
-    /// 3 Get Back!, 4 Defend!, 5 Group Up!) aimed at sim point (x, y). Returns the
-    /// number of allied bots responding, or -1 if invalid or rate-limited.
+    /// `Y`/`U` radial chat-wheel directive (`call`: 0..11) aimed at sim point (x, y).
+    /// Returns the number of allied bots responding, or -1 if invalid or rate-limited.
     #[func]
     fn chat_wheel(&mut self, call: i64, x: f32, y: f32) -> i64 {
         let Some(directive) = ChatCall::from_index(call.max(0) as usize) else {
@@ -1086,11 +1110,36 @@ impl SimBridge {
         self.harvest(Some(first));
         n
     }
-    /// Labels of the 6 radial chat-wheel options, in `chat_wheel` order.
+    /// Labels of the 12 radial chat-wheel options, in `chat_wheel` order.
     #[func]
     fn chat_wheel_names() -> PackedStringArray {
         CHAT_CALLS.iter().map(|s| GString::from(*s)).collect()
     }
+    #[func]
+    fn chat_calls() -> PackedStringArray {
+        Self::chat_wheel_names()
+    }
+    /// Activate Dawn's five-second tower and lane-creep Fortification.
+    #[func]
+    fn fortify(&mut self) -> bool {
+        let first = self.game().effects.len();
+        let ok = self.game_mut().fortify();
+        self.harvest(Some(first));
+        ok
+    }
+
+    #[func]
+    fn fortify_state(&self) -> VarDictionary {
+        let g = self.game();
+        let mut d = VarDictionary::new();
+        d.set("left", g.inner.fortify_left[0]);
+        d.set("cd", g.inner.fortify_cd[0]);
+        d.set("enemy_left", g.inner.fortify_left[1]);
+        d.set("duration", sim::FORTIFY_DURATION);
+        d.set("cooldown", sim::FORTIFY_COOLDOWN);
+        d
+    }
+
     /// Hides or restores the macOS Dock and menu bar during true borderless fullscreen.
     #[func]
     fn set_macos_fullscreen_chrome(hidden: bool) -> bool {
@@ -1129,7 +1178,7 @@ impl SimBridge {
         d.set("channel", sim::TP_CHANNEL);
         d.set("cooldown", items::ITEM_COOLDOWN[slot]);
         d.set("cd", g.item_cooldown(0, slot));
-        d.set("held", g.units[0].items[k] as i64);
+        d.set("held", (g.purse(0).tp_scrolls + g.units[0].items[k]) as i64);
         d.set("owned", g.owned(0, k) as i64);
         d.set("cargo", g.courier(0).carry[k] as i64);
         d.set("ready", g.tp_ready(0));
@@ -1452,6 +1501,53 @@ impl SimBridge {
         self.game_mut()
             .sell_stash(slot.clamp(0, SHOP.len() as i64 - 1) as usize)
     }
+    /// Sell one `shop()[slot]` from the backpack at any shop in reach.
+    #[func]
+    fn sell_backpack(&mut self, kind_or_slot: i64) -> bool {
+        self.game_mut()
+            .sell_backpack(kind_or_slot.clamp(0, SHOP.len() as i64 - 1) as usize)
+    }
+    /// Move or swap active inventory, backpack and ordered stash slots.
+    #[func]
+    fn move_item_slot(
+        &mut self,
+        from_zone: i64,
+        from_idx: i64,
+        to_zone: i64,
+        to_idx: i64,
+    ) -> bool {
+        if [from_zone, from_idx, to_zone, to_idx].iter().any(|&v| v < 0) {
+            return false;
+        }
+        self.game_mut().move_item_slot(
+            from_zone as usize,
+            from_idx as usize,
+            to_zone as usize,
+            to_idx as usize,
+        )
+    }
+    /// Why an active item cannot be used, or an empty string when it is ready.
+    #[func]
+    fn item_refusal(&self, slot: i64) -> GString {
+        let g = self.game();
+        let Some(&k) = sim::ACTIVE_ITEMS.get(slot.max(0) as usize) else {
+            return GString::from("unavailable");
+        };
+        let reason = if k == sim::BLINK_DAGGER && g.inner.ex[0].blink_lock > 0. {
+            "blink_locked"
+        } else if g.item_cooldown(0, slot as usize) > 0. {
+            "cooldown"
+        } else if g.units[0].mana < sim::item_mana(k) {
+            "no_mana"
+        } else if k != sim::LODESTAR && g.effective_items(0)[k] == 0 {
+            "inactive"
+        } else if !g.item_ready(0, slot as usize) {
+            "disabled"
+        } else {
+            ""
+        };
+        GString::from(reason)
+    }
     /// Pay the recipe of completed item `shop()[slot]` (from anywhere).
     #[func]
     fn buy_recipe(&mut self, slot: i64) -> bool {
@@ -1586,6 +1682,7 @@ impl SimBridge {
                     "destination",
                     match plan.destination {
                         sim::Destination::Bag => "bag",
+                        sim::Destination::Backpack => "backpack",
                         sim::Destination::Stash => "stash",
                         sim::Destination::Mixed => "mixed",
                     },
@@ -1750,6 +1847,27 @@ impl SimBridge {
             .collect();
         d.set("slots", &PackedInt32Array::from(slots));
         let p = g.purse(i);
+        d.set("tp_scrolls", p.tp_scrolls as i64);
+        d.set("blink_lock", e.blink_lock);
+        d.set(
+            "backpack",
+            &PackedInt32Array::from(
+                g.backpack_slots(i)
+                    .iter()
+                    .map(|s| s.map_or(-1, |k| k as i32))
+                    .collect::<Vec<_>>(),
+            ),
+        );
+        d.set("backpack_cd", &PackedFloat32Array::from(&p.backpack_cd));
+        d.set(
+            "stash_slots",
+            &PackedInt32Array::from(
+                g.ordered_stash_slots(i)
+                    .iter()
+                    .map(|s| s.map_or(-1, |k| k as i32))
+                    .collect::<Vec<_>>(),
+            ),
+        );
         d.set(
             "stash",
             &PackedInt32Array::from(p.stash.iter().map(|&n| n as i32).collect::<Vec<_>>()),
@@ -1823,21 +1941,19 @@ impl SimBridge {
         d.set("can_shop", g.can_shop(i));
         d.set("dealt", g.inner.dealt[i]);
         // item and buff stats for the console
-        let it = Game::item_stats(&u.items);
+        let it = Game::item_stats(&g.effective_items(i));
         let cdr = it.cooldown.min(0.4);
         d.set("ap", it.power);
         d.set("cdr", cdr);
         d.set(
             "lifesteal",
             it.lifesteal
+                + e.aura.ally_lifesteal
                 + if e.frenzy > 0. { e.lifesteal } else { 0. }
                 + if e.blood { sim::BLOOD_MOON.1 } else { 0. },
         );
         d.set("attack_speed", Self::attack_speed(g, i));
-        d.set(
-            "armor",
-            it.armor + if e.armor_t > 0. { e.armor } else { 0. },
-        );
+        d.set("armor", g.armor(i));
         d.set("evasion", it.evasion);
         d.set("bloodmoon", e.blood);
         // cooldown totals as the sim set them (cooldown x (1 - CDR)), for the sweeps
@@ -1873,6 +1989,10 @@ impl SimBridge {
         st.set("bloodmoon", if e.blood { 1. } else { 0. });
         st.set("block_t", e.block_t);
         st.set("mirror", e.mirror);
+        st.set("aura_vlad", if e.aura.ally_damage_pct > 0. { 1. } else { 0. });
+        st.set("aura_cuirass", if e.aura.ally_attack_speed > 0. { 1. } else { 0. });
+        st.set("aura_cuirass_debuff", if e.aura.enemy_armor > 0. { 1. } else { 0. });
+        st.set("aura_cloak", if e.aura.ally_spell_resist > 0. { 1. } else { 0. });
         // Whetted Edge: notches on the glaive and the attack damage they add
         st.set("edge", if g.edge_damage(i) > 0. { e.edge } else { 0. });
         st.set("edge_dmg", g.edge_damage(i));
@@ -1915,15 +2035,7 @@ impl SimBridge {
         d.set("range", u.range);
         d.set("speed", g.speed(i));
         d.set("attack_speed", Self::attack_speed(g, i));
-        let item_armor = if i < 10 {
-            Game::item_stats(&u.items).armor
-        } else {
-            0.
-        };
-        d.set(
-            "armor",
-            item_armor + if e.armor_t > 0. { e.armor } else { 0. },
-        );
+        d.set("armor", g.armor(i));
         d.set("respawn", u.respawn);
         d.set("tier", e.wp as i64);
         d.set("lane", e.lane as i64);
@@ -1992,6 +2104,10 @@ impl SimBridge {
         st.set("hex", e.hex);
         st.set("taunt", e.taunt_sec);
         st.set("grave", e.grave);
+        st.set("aura_vlad", if e.aura.ally_damage_pct > 0. { 1. } else { 0. });
+        st.set("aura_cuirass", if e.aura.ally_attack_speed > 0. { 1. } else { 0. });
+        st.set("aura_cuirass_debuff", if e.aura.enemy_armor > 0. { 1. } else { 0. });
+        st.set("aura_cloak", if e.aura.ally_spell_resist > 0. { 1. } else { 0. });
         st.set("channel", e.channel);
         d.set("status", &st);
         d
@@ -2644,6 +2760,7 @@ impl SimBridge {
                 e.shield = v;
                 e.shield_t = if v > 0. { 30. } else { 0. };
             }
+            "blink_lock" => e.blink_lock = v,
             _ => {}
         }
         g.update_sight();
@@ -2691,6 +2808,16 @@ impl SimBridge {
     }
 
     /// Probe set-up (never used in play): set unit `i`'s mana.
+    /// Probe set-up: apply real sim damage and its death/cue processing.
+    #[func]
+    fn test_damage(&mut self, src: i64, tgt: i64, amount: f32, ability: bool) {
+        let src = src.max(0) as usize;
+        let tgt = tgt.max(0) as usize;
+        if src < self.game().units.len() && tgt < self.game().units.len() {
+            self.game_mut().damage(src, tgt, amount, ability);
+        }
+    }
+
     #[func]
     fn test_mana(&mut self, i: i64, mana: f32) {
         let g = self.game_mut();

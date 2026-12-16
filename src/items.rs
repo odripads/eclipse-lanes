@@ -97,6 +97,35 @@ pub const ATTRIBUTE_AGI: (f32, f32) = (0.01, 0.2);
 /// Each point of intelligence: +12 max mana, +0.06 mana per second, +1 ability power.
 pub const ATTRIBUTE_INT: (f32, f32, f32) = (12., 0.06, 1.);
 
+/// Non-stacking bonuses shared with nearby units. Each field takes the strongest
+/// active carrier's value; allied and enemy effects are computed separately.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Aura {
+    pub ally_lifesteal: f32,
+    pub ally_damage_pct: f32,
+    pub ally_mana_regen: f32,
+    pub ally_hp_regen: f32,
+    pub ally_armor: f32,
+    pub ally_attack_speed: f32,
+    pub ally_spell_resist: f32,
+    pub enemy_armor: f32,
+}
+
+impl Aura {
+    pub const NONE: Aura = Aura {
+        ally_lifesteal: 0.,
+        ally_damage_pct: 0.,
+        ally_mana_regen: 0.,
+        ally_hp_regen: 0.,
+        ally_armor: 0.,
+        ally_attack_speed: 0.,
+        ally_spell_resist: 0.,
+        enemy_armor: 0.,
+    };
+}
+
+pub const AURA_RADIUS: f32 = 900.;
+
 /// A unique passive: the strongest copy counts, copies don't add up.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Passive {
@@ -110,6 +139,7 @@ pub struct Passive {
     pub cleave: (f32, f32),
     /// Attacks can't miss: they ignore evasion (and uphill misses).
     pub true_strike: bool,
+    pub aura: Aura,
 }
 
 impl Passive {
@@ -118,6 +148,7 @@ impl Passive {
         bash: (0., 0., 0., 0.),
         cleave: (0., 0.),
         true_strike: false,
+        aura: Aura::NONE,
     };
 }
 
@@ -181,6 +212,10 @@ pub enum Use {
     ArcBurst,
     /// Briarhide Cuirass: basic attacks that hit you hurt their attacker.
     BriarWard,
+    /// Emberveil Cloak: shield nearby allied heroes and lane creeps.
+    Barrier,
+    /// Blink Dagger: a long step that disjoints attacks aimed at the caster.
+    BlinkDagger,
 }
 
 impl Use {
@@ -212,6 +247,8 @@ impl Use {
             Use::Frenzy => "Frenzy",
             Use::ArcBurst => "Arc Burst",
             Use::BriarWard => "Briar Ward",
+            Use::Barrier => "Barrier",
+            Use::BlinkDagger => "Blink Dagger",
         }
     }
 }
@@ -380,6 +417,10 @@ pub const WYRDWOOD_STAFF: usize = 46;
 pub const RAVENOUS_SICKLE: usize = 47;
 pub const ARCFLARE_WAND: usize = 48;
 pub const BRIARHIDE_CUIRASS: usize = 49;
+pub const OATHBLOOD_OFFERING: usize = 50;
+pub const SOVEREIGN_CUIRASS: usize = 51;
+pub const EMBERVEIL_CLOAK: usize = 52;
+pub const BLINK_DAGGER: usize = 53;
 
 /// Every item, by index.
 pub const ITEMS: [Item; ITEM_KINDS] = [
@@ -741,6 +782,68 @@ pub const ITEMS: [Item; ITEM_KINDS] = [
         ),
         Use::BriarWard,
     ),
+    // 50: team auras and the dedicated long blink
+    with_passive(
+        upgrade(
+            "Oathblood Offering",
+            "+2 to every attribute. Aura: allies within 900 gain 15% lifesteal, 18% attack damage, +3 armour and +2 mana regen",
+            &[THIRST_FANG, DUSKHIDE_VEST, MOONDEW_BEAD],
+            450,
+            ItemStats { strength: 2., agility: 2., intelligence: 2., ..Z },
+        ),
+        Passive {
+            aura: Aura {
+                ally_lifesteal: 0.15,
+                ally_damage_pct: 0.18,
+                ally_armor: 3.,
+                ally_mana_regen: 2.,
+                ..Aura::NONE
+            },
+            ..Passive::NONE
+        },
+    ),
+    with_passive(
+        upgrade(
+            "Sovereign Cuirass",
+            "+10 armour, +35% attack speed. Aura: allies and allied structures within 900 gain +5 armour and 25% attack speed; enemies and enemy structures within 900 lose 5 armour",
+            &[DUSKHIDE_VEST, QUICKTHORN_GLOVES, BASTION_PLATE],
+            1350,
+            ItemStats { armor: 10., attack_speed: 0.35, ..Z },
+        ),
+        Passive {
+            aura: Aura {
+                ally_armor: 5.,
+                ally_attack_speed: 0.25,
+                enemy_armor: 5.,
+                ..Aura::NONE
+            },
+            ..Passive::NONE
+        },
+    ),
+    with_active(
+        with_passive(
+            upgrade(
+                "Emberveil Cloak",
+                "+8 health regen, +250 max health, +5 armour. Aura: allies within 900 gain +4 health regen and 15% spell resistance. Use, Barrier: allied heroes and creeps within 900 gain a 260 + 12 per level shield for 8 s (50 mana, 50 s cooldown)",
+                &[DEWLEAF_SPRIG, BASTION_PLATE, MOONDEW_BEAD],
+                850,
+                ItemStats { hp_regen: 8., health: 250., armor: 5., ..Z },
+            ),
+            Passive {
+                aura: Aura {
+                    ally_hp_regen: 4.,
+                    ally_spell_resist: 0.15,
+                    ..Aura::NONE
+                },
+                ..Passive::NONE
+            },
+        ),
+        Use::Barrier,
+    ),
+    with_active(
+        basic("Blink Dagger", "Use, Blink Dagger: step up to 1200 toward the point and disjoint incoming projectiles; disabled for 3 s after taking enemy hero damage (15 s cooldown)", 2250, BASE_SIDE, ItemStats::ZERO),
+        Use::BlinkDagger,
+    ),
 ];
 
 /// Full price of `ITEMS[k]`: its own cost plus, for a completed item, every
@@ -814,6 +917,13 @@ pub fn active_slot(k: usize) -> Option<usize> {
 /// not cut by cooldown reduction.
 pub const ITEM_COOLDOWN: [f32; ACTIVES] = cooldowns();
 
+pub const fn item_mana(k: usize) -> f32 {
+    match ITEMS[k].active {
+        Some(Use::Barrier) => 50.,
+        _ => 0.,
+    }
+}
+
 const fn cooldown_of(u: Use) -> f32 {
     match u {
         Use::Cleanse => 32.,
@@ -841,6 +951,8 @@ const fn cooldown_of(u: Use) -> f32 {
         Use::Frenzy => 25.,
         Use::ArcBurst => 22.,
         Use::BriarWard => 30.,
+        Use::Barrier => 50.,
+        Use::BlinkDagger => 15.,
     }
 }
 
@@ -858,6 +970,10 @@ const fn cooldowns() -> [f32; ACTIVES] {
 
 /// Wayglass Shard: longest step.
 pub const WAYGLASS_RANGE: f32 = 550.;
+pub const BLINK_RANGE: f32 = 1200.;
+pub const BLINK_LOCK: f32 = 3.;
+/// Emberveil Barrier: base shield, shield per level and duration.
+pub const BARRIER: (f32, f32, f32) = (260., 12., 8.);
 /// Hearthward Lantern: reach, and shield = base + per level, lasting `.3` s.
 pub const HEARTHWARD_SHIELD: (f32, f32, f32, f32) = (700., 120., 12., 5.);
 /// Dawnchime Censer: reach, heal = base + per level.
@@ -913,6 +1029,8 @@ pub const BRIAR: (f32, f32) = (5., 0.6);
 pub const SELL_FRACTION: f32 = 0.5;
 /// Inventory slots, and stash slots.
 pub const MAX_ITEMS: usize = 6;
+pub const BACKPACK_SLOTS: usize = 3;
+pub const BACKPACK_CD: f32 = 6.;
 pub const STASH_SLOTS: usize = 6;
 
 /// Whether `ITEMS[k]` stacks in one slot.
@@ -976,6 +1094,8 @@ pub fn item_sound(k: usize) -> &'static str {
         Some(Use::Frenzy) => "roar",
         Some(Use::ArcBurst) => "magic_hit",
         Some(Use::BriarWard) => "roots",
+        Some(Use::Barrier) => "lantern",
+        Some(Use::BlinkDagger) => "blink",
         None => "buy",
     }
 }
@@ -1047,6 +1167,7 @@ pub const SHELVES: [&[usize]; 6] = [
         QUICKTHORN_GLOVES,
         GALEFEATHER_SASH,
         SUNFORGED_CORE,
+        BLINK_DAGGER,
         GLOAMFANG_SABER,
         BLOODMOON_FANG,
         RAVENOUS_SICKLE,
@@ -1054,6 +1175,7 @@ pub const SHELVES: [&[usize]; 6] = [
         STONEFALL_MAUL,
         HORIZON_GLAIVE,
         DAWNSPLITTER,
+        OATHBLOOD_OFFERING,
     ],
     &[
         BASTION_PLATE,
@@ -1065,6 +1187,8 @@ pub const SHELVES: [&[usize]; 6] = [
         CLEARWATER,
         TWINLIGHT_MIRROR,
         WRAITHSILK_CLOAK,
+        SOVEREIGN_CUIRASS,
+        EMBERVEIL_CLOAK,
     ],
     &[
         FOCUS_PRISM,
@@ -1114,7 +1238,7 @@ pub fn brief(k: usize) -> &'static str {
 /// The name of `ITEMS[k]`'s passive or aura, if it has one.
 pub fn passive_name(k: usize) -> Option<&'static str> {
     let p = ITEMS[k].passive;
-    if k == HIGHCREST_BANNER {
+    if k == HIGHCREST_BANNER || p.aura != Aura::NONE {
         Some("Aura")
     } else if p.crit.0 > 0. {
         Some("Critical strike")
@@ -1215,13 +1339,13 @@ pub const BUILDS: [[usize; 8]; 14] = [
     // Svardan: melee strength tank
     [
         DAWNMILK_FLASK,
-        CAIRN_BELT,
+        QUICKTHORN_GLOVES,
         DUSKHIDE_VEST,
         GALEBORNE_GREAVES,
         CAIRNSTONE_MANTLE,
         RAMPART_GREAVES,
         BRIGHTIRON_CLEAVER,
-        BRIARHIDE_CUIRASS,
+        SOVEREIGN_CUIRASS,
     ],
     // Rylith: caster support
     [
@@ -1241,7 +1365,7 @@ pub const BUILDS: [[usize; 8]; 14] = [
         DUSKHIDE_VEST,
         GALEBORNE_GREAVES,
         CAIRNSTONE_MANTLE,
-        WAYGLASS,
+        BLINK_DAGGER,
         RAMPART_GREAVES,
         SKYRIFT_SHARD,
     ],
@@ -1282,11 +1406,11 @@ pub const BUILDS: [[usize; 8]; 14] = [
     [
         DAWNMILK_FLASK,
         THIRST_FANG,
-        CAIRN_BELT,
+        DUSKHIDE_VEST,
         HASTEWEAVE_BOOTS,
         GLOAMFANG_SABER,
         BRIGHTIRON_CLEAVER,
-        RAVENOUS_SICKLE,
+        OATHBLOOD_OFFERING,
         STONEFALL_MAUL,
     ],
     // Malvessa: disabler
@@ -1348,11 +1472,11 @@ pub const BUILDS: [[usize; 8]; 14] = [
     [
         DAWNMILK_FLASK,
         DEWLEAF_SPRIG,
-        MOONDEW_BEAD,
+        BASTION_PLATE,
         SUNSTRIDE_SABATONS,
         CLEARWATER,
         DAWNCHIME_CENSER,
-        HIGHCREST_BANNER,
+        EMBERVEIL_CLOAK,
         WELLSPRING_SABATONS,
     ],
 ];
@@ -1626,8 +1750,17 @@ mod tests {
                         parts_cd += ITEMS[p].stats.cooldown;
                     }
                     sum.cooldown = parts_cd;
+                    let a = it.passive.aura;
+                    let aura_worth = a.ally_damage_pct * 5000.
+                        + a.ally_lifesteal * 3500.
+                        + a.ally_mana_regen * 100.
+                        + a.ally_hp_regen * 90.
+                        + a.ally_armor * 100.
+                        + a.ally_attack_speed * 1500.
+                        + a.ally_spell_resist * 3000.
+                        + a.enemy_armor * 100.;
                     assert!(
-                        worth(&s) >= worth(&sum),
+                        worth(&s) + aura_worth >= worth(&sum),
                         "{} gives less than its parts ({:?})",
                         it.name,
                         pairs
@@ -1715,7 +1848,11 @@ mod tests {
             }
             assert!(ITEMS[b[BUILD_EARLY]].boots);
             for &k in &b[BUILD_EARLY..] {
-                assert_eq!(ITEMS[k].category, Category::Upgrade, "{}", ITEMS[k].name);
+                assert!(
+                    ITEMS[k].category == Category::Upgrade || k == BLINK_DAGGER,
+                    "{}",
+                    ITEMS[k].name
+                );
             }
         }
     }

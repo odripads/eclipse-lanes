@@ -489,7 +489,7 @@ pub(crate) mod balance {
                 }
             }
             if m.core_open.is_none()
-                && (0..2).any(|t| (0..3).any(|l| g.units[tower_index(t, l, 1)].hp <= 0.))
+                && (0..2).any(|t| (0..3).any(|l| g.units[tower_index(t, l, 2)].hp <= 0.))
             {
                 m.core_open = Some(g.time);
             }

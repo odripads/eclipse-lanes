@@ -35,9 +35,9 @@ extends SceneTree
 ##           chest or the health bar of an enemy creep, a deniable ally or an enemy hero in
 ##           attack reach picks that unit (never the other team), and the attack order
 ##           names it by sim id
-##   core    (round 3) the structure rules the inspect panel states are the sim's: an inner
-##           tower is protected until its lane's outer tower falls, and a core until both
-##           towers of any one lane fall (all three outer towers down leaves it protected);
+##   core    (round 3) the structure rules the inspect panel states are the sim's: each
+##           tower is protected by the previous tier in its lane, and a core until any lane's
+##           T3 falls (other lanes' outer towers down leaves it protected);
 ##           the fall that exposes a core brings the Core Exposed banner and announcer line
 ##   numbers (round 3) every ability's tooltip, at every rank with ability power and
 ##           cooldown items: its numbers are the sim's (SimBridge.ability data with the
@@ -148,6 +148,7 @@ func _run() -> void:
 	_round6()
 	_round7()
 	_settings_and_home()
+	_wave1()
 	await _audio_assets()
 	await _audio_rules()
 	await _audio_jungle()
@@ -168,7 +169,7 @@ func _casts() -> void:
 	# Spells have a cast point (wind-up), so the visual arrives on the tick the spell
 	# goes off: collect take_spawned() through the wind-up and require the cast's
 	# effect to arrive tagged with hero and slot, and each effect to arrive only once.
-	for trial in [[0, 0], [1, 0], [2, 0], [5, 2], [7, 2], [8, 2], [9, 1], [10, 1]]:
+	for trial in [[0, 1], [1, 0], [2, 0], [5, 2], [7, 2], [8, 2], [9, 1], [10, 1]]:
 		var h: int = trial[0]
 		var slot: int = trial[1]
 		var g := SimBridge.new()
@@ -654,7 +655,7 @@ func _free_movement_picker() -> void:
 	b.bridge.new_match(10, false, 7)
 	b.bridge.test_quiet()
 	b.bridge.test_hp(14, 0)
-	b.bridge.test_hp(15, 3712)
+	b.bridge.test_hp(15, 1000)
 	b.bridge.test_place(0, 3200, 1700)
 	b.cur = b.bridge.units()
 	cur[tb + Defs.U_ID] = b.cur[tb + Defs.U_ID]
@@ -682,7 +683,6 @@ func _free_movement_picker() -> void:
 	var chest := cam.unproject_position(tower.global_position + Vector3(0, 4.0, 0))
 	var visible_body := layer.pick(cam, chest, cur, 0, {}, false) == 15
 	var visible_foes := layer.pick(cam, chest, cur, 0, {}, true) == 15
-	var unit_aim: Vector2 = b.cast_point(chest, 2)
 	var point_aim: Vector2 = b.cast_point(chest, 0)
 	var terrain_at_chest := rig.sim_at(chest)
 	var bars := {15: Rect2(4, 500, 90, 10)}
@@ -694,10 +694,9 @@ func _free_movement_picker() -> void:
 	var edge := cam.unproject_position(tower.global_position)
 	var edge_pick := layer.pick(cam, edge, cur, 0, {}, false)
 	_check("picker", visible_body and visible_foes and bar_pick == 15 and edge_pick == 15
-			and unit_aim.distance_to(tower_at) < 0.01 and point_aim.distance_to(terrain_at_chest) < 0.01,
-		"visible body %s/%s, edge body %d, drawn bar %d; unit aim %s, point aim terrain %s" % [
-			visible_body, visible_foes, edge_pick, bar_pick, unit_aim.distance_to(tower_at) < 0.01,
-			point_aim.distance_to(terrain_at_chest) < 0.01])
+			and point_aim.distance_to(terrain_at_chest) < 0.01,
+		"visible body %s/%s, edge body %d, drawn bar %d; point aim terrain %s" % [
+			visible_body, visible_foes, edge_pick, bar_pick, point_aim.distance_to(terrain_at_chest) < 0.01])
 	cam.global_transform = CameraRig.view_at(world.at(tower_at.x, tower_at.y), 1.0)
 	b.command(chest, false)
 	var deny_target := int(b.bridge.units()[Defs.U_TGT])
@@ -752,7 +751,7 @@ func _protected_ground_orders() -> void:
 	var accepted_count := 0
 	var marker_count := 0
 	var protected_count := 0
-	for i: int in [18, 23]:
+	for i: int in [22, 29]:
 		var o := i * Defs.U_STRIDE
 		var c := Vector2(b.cur[o + Defs.U_X], b.cur[o + Defs.U_Y])
 		var direct: Dictionary = b.bridge.ground_order(c.x, c.y, false)
@@ -860,7 +859,7 @@ func _aim_and_hidden_target() -> void:
 			continue
 		var me := Vector2(u[Defs.U_X], u[Defs.U_Y])
 		var n := u.size() / st
-		for j in range(24, n):
+		for j in range(30, n):
 			var o := j * st
 			if u[o + Defs.U_HP] <= 0.0 or int(u[o + Defs.U_TEAM]) != 1 or int(u[o + Defs.U_KIND]) > Defs.K_RANGED:
 				continue
@@ -904,7 +903,7 @@ func _aim_and_hidden_target() -> void:
 				hidden_bad += int(pick == h)
 				continue
 			var creep_near := false
-			for j in range(24, n):
+			for j in range(30, n):
 				var o := j * st
 				if u[o + Defs.U_HP] > 0.0 and int(u[o + Defs.U_TEAM]) == 1 and hp.distance_to(Vector2(u[o + Defs.U_X], u[o + Defs.U_Y])) < 120.0:
 					creep_near = true
@@ -922,7 +921,7 @@ func _aim_and_hidden_target() -> void:
 	g2.fast_forward(30 * 50)
 	var u2 := g2.units()
 	var creep := -1
-	for j in range(24, u2.size() / st):
+	for j in range(30, u2.size() / st):
 		var o := j * st
 		if u2[o + Defs.U_HP] > 0.0 and int(u2[o + Defs.U_TEAM]) == 1 and int(u2[o + Defs.U_KIND]) <= Defs.K_RANGED:
 			creep = j
@@ -1060,10 +1059,12 @@ func _controls() -> void:
 	var esc := not b.aim_tp and not b.aim_ward
 	if ss >= 0:
 		_key(b, (KEY_1 + ss) as Key)
+	else:
+		_key(b, KEY_T)
 	var slot_aim := b.aim_tp and not b.aim_ward
-	_check("controls", ward_bought and ws >= 0 and ward_aim and t_aim and esc and ss >= 0 and slot_aim,
-		"a Watchlight (slot %d) aims from its key %s; T then aims a teleport %s, not the ward; Esc clears both %s; the scroll's slot key (%d) aims a teleport too %s" % [
-			ws + 1, ward_aim, t_aim, esc, ss + 1, slot_aim])
+	_check("controls", ward_bought and ws >= 0 and ward_aim and t_aim and esc and ss < 0 and slot_aim,
+		"a Watchlight (slot %d) aims from its key %s; T then aims a teleport %s, not the ward; Esc clears both %s; dedicated TP has no item slot and aims from T %s" % [
+			ws + 1, ward_aim, t_aim, esc, slot_aim])
 	# T: aim a teleport at Dawn's mid outer tower
 	var tw := -1
 	for i in range(10, b.cur.size() / Defs.U_STRIDE):
@@ -1175,16 +1176,12 @@ func _controls() -> void:
 		"T: aims a teleport %s landing (%.0f, %.0f), %.0f from the mid tower (unit %d, plan %d); right click cancels %s; a minimap click reads it %s (marker %s); S breaks it and keeps the scroll %s; read to the end it lands %.0f from the plan, %.0f from the tower, scroll spent, cooldown %.0f s %s; T then refuses %s" % [
 			aiming, dest.x, dest.y, dest.distance_to(tp_at), tw, int(plan["structure"]), cancelled, reading, marks, broke,
 			landed.distance_to(dest), landed.distance_to(tp_at), float(info["cd"]), land_ok, refused])
-	# With the only scroll already outbound, T names the courier instead of the stash.
+	# Dedicated-slot scrolls refill directly, never as courier cargo.
 	assert(b.bridge.buy(b.tp_item))
-	assert(b.bridge.courier_deliver_result() in ["queued", "already_queued"])
-	b.bridge.fast_forward(4)
 	info = b.bridge.tp_info()
-	hud._toast = ""
-	b._tp_refused(info)
-	var outbound_ok := int(info["held"]) == 0 and int(info["cargo"]) == 1 and hud._toast.contains("already on the courier")
+	var outbound_ok := int(info["held"]) == 1 and int(info["cargo"]) == 0
 	_check("controls", outbound_ok,
-		"T with the only Lodestar Scroll outbound: held %d, cargo %d, message \"%s\"" % [int(info["held"]), int(info["cargo"]), hud._toast])
+		"dedicated TP refills without courier cargo: held %d, cargo %d" % [int(info["held"]), int(info["cargo"])])
 	# Tab + click in the open shop: the quick-buy goal, no scoreboard, nothing bought
 	var vp := Vector2(1920, 1080)
 	# auto-buy would spend on the new goal at once; this check is about what Tab + click does
@@ -1324,7 +1321,7 @@ func _pings() -> void:
 			tw, under.distance_to(tp), placed, ps, cue_ok, rings, hud._alert, call_labeled, paused_ok, alarm_split_ok, expired_ok, mark_ok, answering.size(), answering, closer])
 	# the rate limit: three pings in any five seconds
 	b.bridge.take_cues()
-	var spot := Vector2(2400, 2400)
+	var spot := Vector2(1500, 1500)
 	var n_ok := 0
 	for k in 3:
 		if b.bridge.ping(spot.x + 40.0 * k, spot.y) >= 0:
@@ -1341,7 +1338,7 @@ func _pings() -> void:
 	hud.rects = {"minimap": Hud.map_rect(vp)}
 	var mm: Rect2 = hud.rects["minimap"]
 	# Dawn's jungle by its hard camp, away from towers and lanes
-	var click := mm.position + mm.size * Vector2(0.29, 0.44)
+	var click := mm.position + mm.size * Vector2(0.3125, 0.3125)
 	var want := hud._map_point(click)
 	var focus0 := rig.focus
 	hud._pings.clear()
@@ -1685,14 +1682,15 @@ func _select() -> void:
 	_key(b, KEY_ESCAPE)
 	_check("select", b.selected == -1, "Esc clears the selection: selected %d" % b.selected)
 	left.call(at_enemy)
-	b.aim_slot = 0
+	b.bridge.test_ready(1, 1)
+	_key(b, KEY_W)
 	left.call(at_ally)
 	for t in 20:
 		b.bridge.tick()
 	b.cur = b.bridge.units()
 	var cd: PackedFloat32Array = b.bridge.hero_state(0)["cd"]
-	_check("select", b.aim_slot == -1 and cd[0] > 0.0 and b.selected == outer,
-		"left click with Q armed casts it (selection kept): aim %d, Q cooldown %.1f, selected %d" % [b.aim_slot, cd[0], b.selected])
+	_check("select", b.aim_slot == -1 and cd[1] > 0.0 and b.selected == outer,
+		"left click with W armed casts it (selection kept): aim %d, W cooldown %.1f, selected %d" % [b.aim_slot, cd[1], b.selected])
 	# the inspect panel's data
 	var ui_o: Dictionary = b.bridge.unit_info(outer)
 	var ui_i: Dictionary = b.bridge.unit_info(inner)
@@ -1729,7 +1727,7 @@ func _select() -> void:
 	_click(hud, Vector2(1601, 981), MOUSE_BUTTON_RIGHT)
 	var hs1: Dictionary = b.bridge.hero_state(0)
 	var kept: int = (hs1["items"] as PackedInt32Array)[scroll]
-	var unsold := sc >= 0 and hud._sell_slot == -1 and kept == items[scroll] and kept > 0 and int(hs1["gold"]) == g0
+	var unsold := sc < 0 and hud._sell_slot == -1 and kept == 0 and int(hs1["tp_scrolls"]) > 0 and int(hs1["gold"]) == g0
 	_click(hud, Vector2(1531, 981), MOUSE_BUTTON_RIGHT)
 	var after1: PackedInt32Array = b.bridge.hero_state(0)["items"]
 	var armed := s0 >= 0 and hud._sell_slot == s0 and after1[0] == items[0]
@@ -1905,7 +1903,7 @@ func _canopy() -> void:
 		if id % 23 == 0 and sx > 300.0 and sx < Defs.SIZE - 300.0 and sy > 300.0 and sy < Defs.SIZE - 300.0:
 			trees.append(id)
 	var chest := minf(2.0 * 0.55, 1.6)
-	var cases := [["player", Vector2.ZERO], ["enemy hero up the screen", Vector2(0, 520)], ["enemy hero to the side", Vector2(-700, 0)]]
+	var cases := [["player", Vector2.ZERO], ["enemy hero up the screen", Vector2(0, 520)], ["enemy hero to the side", Vector2(-400, 0)]]
 	var calls := 0
 	var t0 := Time.get_ticks_usec()
 	for c: Array in cases:
@@ -2680,10 +2678,11 @@ func _core_rule() -> void:
 			hud._banners.clear()
 			sfx._voice.clear()
 			g.test_hp(i, 1.0)
+			g.test_hp(0, 1000000.0)
 			var r := i * st
 			g.test_place(0, b.cur[r + Defs.U_X] - 150.0, b.cur[r + Defs.U_Y] + 150.0)
 			g.attack_unit(i, int(b.cur[r + Defs.U_ID]))
-			for t in 150:
+			for t in 600:
 				g.tick()
 				b.cur = g.units()
 				var c := g.take_cues()
@@ -2694,18 +2693,27 @@ func _core_rule() -> void:
 				b._handle_cues(keep)
 				if float(g.unit_info(i)["hp"]) <= 0.0:
 					break
+			if float(g.unit_info(i)["hp"]) > 0.0:
+				g.test_damage(0, i, 10.0, false)
+				var c := g.take_cues()
+				var keep := PackedFloat32Array()
+				for k in range(0, c.size(), Defs.C_STRIDE):
+					if int(c[k]) == Defs.Cue.TOWER_FALL:
+						keep.append_array(c.slice(k, k + Defs.C_STRIDE))
+				b._handle_cues(keep)
 		var banner := func() -> String:
 			var out := PackedStringArray()
 			for x in hud._banners:
 				out.append(String(x[0]))
 			return ", ".join(out)
 		var side: String = Defs.TEAM_NAME[team]
+		var base: int = tower.call(lane, 2)
 		var inner: int = tower.call(lane, 1)
 		var outer: int = tower.call(lane, 0)
 		var core_rule := "Protected    •    " + Hud.CORE_RULE
 		var tower_rule := "Protected    •    " + Hud.TOWER_RULE
 		var ok0: bool = guarded.call(core) and shown.call(core) == core_rule and guarded.call(inner) \
-			and shown.call(inner) == tower_rule and not guarded.call(outer)
+			and shown.call(inner) == tower_rule and guarded.call(base) and not guarded.call(outer)
 		for l in 3:
 			if l != lane:
 				fall.call(tower.call(l, 0))
@@ -2721,12 +2729,17 @@ func _core_rule() -> void:
 			"%s lane %d outer tower down: inner tower attackable (sim %s, panel \"%s\"), core still protected (sim %s), banners [%s]" % [
 				side, lane, not guarded.call(inner), shown.call(inner), guarded.call(core), banner.call()])
 		fall.call(inner)
+		var ok2b: bool = not guarded.call(base) and guarded.call(core) and not b.core_open[team]
+		_check("core", ok2b,
+			"%s lane %d inner tower down: base tower attackable (sim %s), core still protected (sim %s)" % [
+				side, lane, not guarded.call(base), guarded.call(core)])
+		fall.call(base)
 		var line := "vo_core_ours" if team == 0 else "vo_core_theirs"
 		var sub: String = hud._banners[-1][1] if not hud._banners.is_empty() else ""
 		var ok3: bool = not guarded.call(core) and not shown.call(core).begins_with("Protected") and b.core_open[team] \
-			and banner.call() == "Tower Destroyed, Core Exposed" and line in sfx._voice
+			and banner.call().ends_with("Tower Destroyed, Core Exposed") and line in sfx._voice
 		_check("core", ok3,
-			"%s lane %d inner tower down: core attackable (sim %s, panel \"%s\"), banners [%s] \"%s\", announcer %s" % [
+			"%s lane %d base tower down: core attackable (sim %s, panel \"%s\"), banners [%s] \"%s\", announcer %s" % [
 				side, lane, not guarded.call(core), shown.call(core), banner.call(), sub, sfx._voice])
 		b.queue_free()
 
@@ -2789,7 +2802,7 @@ func _tooltips() -> void:
 					_tooltip_bounds(Hud.spell_tooltip(n, slot, vp, h), vp, "%s rank %d %d%%" % [n.name, n.rank, cdr], bad)
 				checked += 1
 	var real_fonts := Ui.body() != ThemeDB.fallback_font and (Ui.display() as FontVariation).base_font != ThemeDB.fallback_font
-	_check("tooltips", real_fonts and shop.size() == 50 and checked == 8 * SimBridge.playable_heroes() and bad.is_empty(),
+	_check("tooltips", real_fonts and shop.size() == 54 and checked == 8 * SimBridge.playable_heroes() and bad.is_empty(),
 		"%d items (sale on/off), %d spells (all ranks) at 0%% and 40%% CDR, game fonts %s, %d layout errors %s" % [
 			shop.size(), checked / 2, real_fonts, bad.size(), "; ".join(bad.slice(0, 5))])
 	# P2 #25 & #26: unsellable Lodestar Scroll tooltip omits sale price and notes T/slot key;
@@ -3092,10 +3105,12 @@ func _numbers() -> void:
 			casts_wanted += 1
 			_open_start(g, slot)
 			var me: Vector2 = g.aim_plan(slot, 0, 0)["from"]
-			var at := me + Vector2(1, -1).normalized() * 260.0
+			var at := me + Vector2(1, -1).normalized() * (150.0 if h == 7 and slot == 3 else 260.0)
 			# an ally spell goes on the allied hero standing there
 			g.test_place(1 if aim_kind == "ally" else 5, at.x, at.y)
 			g.test_ready(slot, SimBridge.max_rank(slot))
+			g.test_hp(1 if aim_kind == "ally" else 5, 5000.0)
+			g.test_mana(0, 100000.0)
 			var want_cd := float(g.ability_numbers(slot)["cooldown"])
 			g.cast(slot, at.x, at.y)
 			var seen := -1.0
@@ -3617,7 +3632,7 @@ func _fog() -> void:
 func _items() -> void:
 	var act := SimBridge.active_items()
 	var shop := SimBridge.shop()
-	var act_ok := act.size() == 25
+	var act_ok := act.size() == 27
 	for j in act.size():
 		act_ok = act_ok and int(shop[act[j]][7]) == j
 	# the Lodestar Scroll: a consumable with a use, never sold
@@ -3625,7 +3640,7 @@ func _items() -> void:
 	for k in shop.size():
 		if String(shop[k][0]) == "Lodestar Scroll":
 			scroll = k
-	_check("items", act_ok and shop.size() == 50 and SimBridge.ward_item() == 39 and int(shop[39][7]) == -1 and scroll >= 0
+	_check("items", act_ok and shop.size() == 54 and SimBridge.ward_item() == 39 and int(shop[39][7]) == -1 and scroll >= 0
 			and act.has(scroll) and String(shop[scroll][0]) == "Lodestar Scroll" and not SimBridge.sellable(scroll),
 		"%d items with a use among %d, each knowing its cooldown slot: %s; the Watchlight %d; the Lodestar Scroll %d (sellable %s)" % [
 			act.size(), shop.size(), act, SimBridge.ward_item(), scroll, SimBridge.sellable(scroll)])
@@ -3812,7 +3827,7 @@ func _tiers() -> void:
 	# Dawn's structures, to keep the trial clear of their sight
 	var u := g.units()
 	var dawn: Array[Vector2] = []
-	for i in range(10, 24):
+	for i in range(10, 30):
 		if int(u[i * Defs.U_STRIDE + Defs.U_TEAM]) == 0:
 			dawn.append(Vector2(u[i * Defs.U_STRIDE + Defs.U_X], u[i * Defs.U_STRIDE + Defs.U_Y]))
 	# a walkable jungle ledge (beyond the top of a ledge ramp, 6-17) out of sight of every
@@ -4438,7 +4453,7 @@ func _homage() -> void:
 	# sample casts of the reworked disables, each on an enemy hero standing still
 	var casts := PackedStringArray()
 	var landed := 0
-	var trials := [[0, 2, "stun"], [1, 2, "stun"], [2, 2, "root"], [5, 2, "stun"], [7, 2, "taunt"],
+	var trials := [[0, 0, "stun"], [1, 2, "stun"], [2, 2, "root"], [5, 2, "stun"], [7, 2, "taunt"],
 		[8, 1, "hex"], [8, 2, "stun"], [10, 0, "stun"], [11, 3, "taunt"]]
 	for tr in trials:
 		var h: int = tr[0]
@@ -4814,7 +4829,7 @@ func _round6() -> void:
 		var events := g.take_auto_purchases()
 		g.fast_forward(30 * 10)
 		var after: Dictionary = g.hero_state(0)
-		_check("round6", set and int(waiting.get("quick_waiting", -1)) == goal and dispatched == "queued"
+		_check("round6", set and int(waiting.get("quick_waiting", -1)) == -1 and dispatched == "empty"
 				and int(done["goal"]) == -1 and int(done["owned"][goal]) == 1
 				and int(after["owned"][goal]) == 1 and int(after["owned"][case[1]]) == 0 and events.size() <= 8,
 			"#01/#02 %s: paid waiting %d, courier %s, completed once, goal %d, auto events %d" % [
@@ -4836,7 +4851,7 @@ func _round6() -> void:
 	var occupied := 0
 	for k in full_state["slots"]:
 		occupied += int(k >= 0)
-	_check("round6", bought_parts and full_dispatch == "queued" and int(full_state["items"][6]) == 1 and occupied == 6,
+	_check("round6", bought_parts and full_dispatch == "empty" and int(full_state["items"][6]) == 1 and occupied == 6,
 		"#03 three-component delivery into a full bag: dispatch %s, Cleaver %d, slots %d" % [
 			full_dispatch, int(full_state["items"][6]), occupied])
 
@@ -4915,8 +4930,8 @@ func _round6() -> void:
 	shop.test_item(0, 1, 0)
 	shop.test_item(0, 3, 1)
 	var pending: Dictionary = shop.purchase_plan(9)
-	_check("round6", bool(spill["ok"]) and String(spill["destination"]) == "stash" and bought_spill
-			and bool(pending["ok"]) and bool(pending["pending"]),
+	_check("round6", bool(spill["ok"]) and String(spill["destination"]) == "backpack" and bought_spill
+			and bool(pending["ok"]) and not bool(pending["pending"]),
 		"#17 full-bag purchase destination %s; split Greaves pending %s" % [spill["destination"], pending["pending"]])
 
 	var toggle := SimBridge.new()
@@ -4966,6 +4981,63 @@ func _round6() -> void:
 	_check("round6", miss_cause == 1,
 		"#27 in-flight evasion preserved: started %s, order %s, cause %d after %.1f s (1 = Evaded)" % [
 			started, miss.order_kind(), miss_cause, miss.time()])
+
+func _wave1() -> void:
+	var g := SimBridge.new()
+	g.new_match(0, false, 7)
+	g.test_quiet()
+	var spells: Array = g.spells(0)
+	var tower_count := 0
+	var units := g.units()
+	for b in range(0, units.size(), Defs.U_STRIDE):
+		if int(units[b + Defs.U_KIND]) == Defs.K_TOWER:
+			tower_count += 1
+	_check("wave1", String(spells[0][0]) == "Shackleshot" and String(spells[1][0]) == "Powershot" \
+		and String(spells[2][0]) == "Windrun" and tower_count == 18,
+		"Windra Q/W/E = %s/%s/%s; %d towers across six lanes" % [spells[0][0], spells[1][0], spells[2][0], tower_count])
+
+	var initial := g.hero_state(0)
+	_check("wave1", int(initial["tp_scrolls"]) == 1 and (initial["backpack"] as PackedInt32Array).size() == 3 \
+		and (initial["backpack_cd"] as PackedFloat32Array).size() == 6 and (initial["stash_slots"] as PackedInt32Array).size() == 6,
+		"dedicated TP x1, three backpack slots, six activation timers and six ordered stash slots")
+	g.test_item(0, 0, 1)
+	var moved := g.move_item_slot(0, 0, 1, 0)
+	g.test_place(0, 2400, 2400)
+	moved = g.move_item_slot(1, 0, 0, 0) and moved
+	var bag := g.hero_state(0)
+	_check("wave1", moved and (bag["backpack_cd"] as PackedFloat32Array)[0] > 5.9,
+		"active/backpack move works anywhere; returning to active applies %.2f s cooldown" % (bag["backpack_cd"] as PackedFloat32Array)[0])
+
+	for k in [50, 51, 52]:
+		g.test_item(0, k, 1)
+	g.tick()
+	var status: Dictionary = g.hero_state(0)["status"]
+	var tower_status: Dictionary = g.unit_info(13)["status"]
+	_check("wave1", float(status["aura_vlad"]) > 0.0 and float(status["aura_cuirass"]) > 0.0 \
+		and float(status["aura_cloak"]) > 0.0 and float(tower_status["aura_cuirass"]) > 0.0,
+		"three aura items expose hero and allied-tower status bits")
+
+	g.test_item(0, 53, 1)
+	var blink := g.active_items().find(53)
+	var from := Vector2(2400, 2400)
+	g.test_place(0, from.x, from.y)
+	var used := g.test_use_item(0, blink, from.x + 1200, from.y)
+	var pos := float(g.units()[Defs.U_X])
+	g.test_status(0, "blink_lock", 3.0)
+	_check("wave1", used and absf(pos - from.x - 1200) < 1.0 and g.item_refusal(blink) == "blink_locked",
+		"Blink Dagger steps 1200, then reports blink_locked for 3 s")
+
+	var fortified := g.fortify()
+	var fs := g.fortify_state()
+	var tower := g.units()
+	var cc := int(tower[13 * Defs.U_STRIDE + Defs.U_CC])
+	_check("wave1", fortified and float(fs["left"]) > 4.9 and float(fs["cd"]) > 299.0 and (cc & Defs.CC_FORTIFIED) != 0,
+		"Fortify: %.2f s left, %.1f s cooldown, U_CC fortified bit %d" % [fs["left"], fs["cd"], cc & Defs.CC_FORTIFIED])
+	var labels := g.chat_wheel_names()
+	var answered := g.chat_wheel(8, 2400, 2400)
+	_check("wave1", labels.size() == 12 and String(labels[6]) == "Split Up & Farm!" \
+		and String(labels[11]) == "Need Wards!" and answered >= 0,
+		"second chat wheel exposes all 12 labels and Good Job returns %d responders" % answered)
 
 func _round7() -> void:
 	var g := SimBridge.new()

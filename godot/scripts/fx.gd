@@ -1471,18 +1471,18 @@ func spell(kind: int, team: int, from: Vector2, to: Vector2, radius: float, dura
 		return
 	var key := "%d:%d" % [hero, slot]
 	match key:
-		"0:0":  # Powershot
+		"0:0":  # Shackleshot: an arrow trailing a chain (the stun and the shackle follow)
+			_mover(a + Vector3(0, 1.4, 0), b + Vector3(0, 1.1, 0), col, maxf(duration, 0.2), 0.8)
+			_streak(a + Vector3(0, 1.35, 0), b + Vector3(0, 1.05, 0), Color(0.85, 0.85, 0.8), duration + 0.2, 0.05)
+		"0:1":  # Powershot
 			var a1 := a + Vector3(0, 1.4, 0)
 			var b1 := b + Vector3(0, 1.4, 0)
 			_mover(a1, b1, col, duration, 1.0)
 			_streak(a1, b1, col, duration + 0.25, 0.12)
 			_ring(a + (b - a) * 0.5, (b - a).length() * 0.5, Color(col, 0.0), 0.01)
-		"0:1", "1:1":  # Windrun / Warcry
+		"0:2", "1:1":  # Windrun / Warcry
 			_ring(a, 1.6, col, 0.5)
 			burst("level", a + Vector3(0, 0.2, 0), col, 36)
-		"0:2":  # Shackleshot: an arrow trailing a chain (the stun and the shackle follow)
-			_mover(a + Vector3(0, 1.4, 0), b + Vector3(0, 1.1, 0), col, maxf(duration, 0.2), 0.8)
-			_streak(a + Vector3(0, 1.35, 0), b + Vector3(0, 1.05, 0), Color(0.85, 0.85, 0.8), duration + 0.2, 0.05)
 		"1:2":  # Storm Hammer: a crackle at his hand; the hammer itself flies (missile)
 			burst("hit", a + Vector3(0, 1.6, 0), Defs.STUN_C, 18, 0.3)
 			_flash(a + Vector3(0, 1.6, 0), Color(0.6, 0.75, 1.0), 3.0, 5.0, 0.2)
@@ -2222,7 +2222,7 @@ func _draw_ranges(cur: PackedFloat32Array, show_range: bool) -> void:
 	var k := 0
 	if me and me.alive:
 		var mp := Vector2(cur[Defs.U_X], cur[Defs.U_Y])
-		for i in range(10, mini(24, cur.size() / Defs.U_STRIDE)):
+		for i in range(10, mini(30, cur.size() / Defs.U_STRIDE)):
 			var o := i * Defs.U_STRIDE
 			if int(cur[o + Defs.U_TEAM]) != 1 or cur[o + Defs.U_HP] <= 0.0:
 				continue

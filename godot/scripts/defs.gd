@@ -109,6 +109,7 @@ const CC_TAUNT := 1
 const CC_HEX := 2
 ## Under Hallowed Grave: cannot die.
 const CC_GRAVE := 4
+const CC_FORTIFIED := 8
 
 # --- projectiles (PROJ_STRIDE) ---
 const P_STRIDE := 10
@@ -184,12 +185,17 @@ const PING_C: Array[Color] = [Color8(255, 118, 84), Color8(235, 195, 124), Color
 	Color8(170, 236, 220)]
 const PING_SAY: Array[String] = ["calls a fight", "calls a push", "calls a defence", "calls the team"]
 const PING_LABEL: Array[String] = ["Attack", "Push", "Defend", "Gather"]
-## Radial chat-wheel directives (`Y` hotkey, in sim::ChatCall order).
-const CHAT_LABEL: Array[String] = ["Push!", "Attack!", "Take Tharvok!", "Get Back!", "Defend!", "Group Up!"]
-const CHAT_SHORT: Array[String] = ["Push", "Attack", "Tharvok", "Get Back", "Defend", "Group Up"]
+## Radial chat-wheel directives (`Y` 0..5, `U` 6..11, in sim::ChatCall order).
+const CHAT_LABEL: Array[String] = ["Push!", "Attack!", "Take Tharvok!", "Get Back!", "Defend!", "Group Up!",
+	"Split Up & Farm!", "Help Me!", "Good Job!", "Missing!", "On My Way!", "Need Wards!"]
+const CHAT_SHORT: Array[String] = ["Push", "Attack", "Tharvok", "Get Back", "Defend", "Group Up",
+	"Split Farm", "Help Me", "Good Job", "Missing", "On My Way", "Need Wards"]
 const CHAT_C: Array[Color] = [Color8(235, 195, 124), Color8(255, 118, 84), Color8(96, 196, 200),
-	Color8(244, 152, 94), Color8(120, 196, 255), Color8(170, 236, 220)]
-const CHAT_ACK: Array[String] = ["Pushing!", "Attacking!", "On Tharvok!", "Falling back!", "Defending!", "On my way!"]
+	Color8(244, 152, 94), Color8(120, 196, 255), Color8(170, 236, 220), Color8(170, 220, 130),
+	Color8(255, 118, 84), Color8(235, 195, 124), Color8(244, 152, 94), Color8(120, 196, 255),
+	Color8(170, 236, 220)]
+const CHAT_ACK: Array[String] = ["Pushing!", "Attacking!", "On Tharvok!", "Falling back!", "Defending!", "On my way!",
+	"Farming!", "Helping!", "Good Job!", "Careful!", "On my way!", "Warding!"]
 ## Taunted (Berserker's Call, Duel), hexed and under Hallowed Grave.
 const TAUNT_C := Color8(255, 84, 52)
 const HEX_C := Color8(150, 222, 110)
