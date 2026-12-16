@@ -193,7 +193,12 @@ The twelve actives of the boots branches and the new finals:
 
 Bots use all twelve: a hurt or slowed bot steadies itself or braces, a fleeing
 one quicksteps, sprints or dashes home, a bot in a fight hexes, rallies,
-frenzies, bursts or wards, and a support refills its allies' mana.
+frenzies, bursts or wards, and a support refills its allies' mana. A Blink
+Dagger carries a bot onto a kill just beyond its reach, or away toward home
+when it is low and enemy hero damage has not locked the dagger. The support
+builds put Highcrest Banner on Rylith and Sylvarch and Emberveil Cloak on
+Dazelle; the offlane builds put Sovereign Cuirass on Svardan and Tor and
+Oathblood Offering on Bramgar.
 
 The passives:
 
@@ -616,8 +621,8 @@ does not).
 | --- | --- | --- | --- | --- |
 | Windra | Dawnmilk Flask | Thirst Fang, Galefeather Sash | Hasteweave Boots | Gloamfang Saber, Rushgale Striders, Dawnsplitter, Horizon Glaive |
 | Svardan | Dawnmilk Flask | Quickthorn Gloves, Duskhide Vest | Galeborne Greaves | Cairnstone Mantle, Rampart Greaves, Brightiron Cleaver, Sovereign Cuirass |
-| Rylith | Dawnmilk Flask | Astral Orb, Moondew Bead | Sunstride Sabatons | Duskglass Diadem, Hearthward Lantern, Wellspring Sabatons, Dawnchime Censer |
-| Tor | Dawnmilk Flask | Cairn Belt, Duskhide Vest | Galeborne Greaves | Cairnstone Mantle, Blink Dagger, Rampart Greaves, Skyrift Shard |
+| Rylith | Dawnmilk Flask | Astral Orb, Moondew Bead | Sunstride Sabatons | Duskglass Diadem, Highcrest Banner, Wellspring Sabatons, Dawnchime Censer |
+| Tor | Dawnmilk Flask | Cairn Belt, Duskhide Vest | Galeborne Greaves | Cairnstone Mantle, Blink Dagger, Rampart Greaves, Sovereign Cuirass |
 | Mortessa | Dawnmilk Flask | Ember Blade, Galefeather Sash | Hasteweave Boots | Gloamfang Saber, Wayglass Shard, Rushgale Striders, Bloodmoon Fang |
 | Embra | Dawnmilk Flask | Astral Orb, Moondew Bead | Sunstride Sabatons | Duskglass Diadem, Wayglass Shard, Arcflare Wand, Wellspring Sabatons |
 | Sylvarch | Dawnmilk Flask | Dewleaf Sprig, Duskhide Vest | Sunstride Sabatons | Hearthward Lantern, Highcrest Banner, Wellspring Sabatons, Frostveil Halo |

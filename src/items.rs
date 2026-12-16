@@ -1347,18 +1347,18 @@ pub const BUILDS: [[usize; 8]; 16] = [
         BRIGHTIRON_CLEAVER,
         SOVEREIGN_CUIRASS,
     ],
-    // Rylith: caster support
+    // Rylith: caster support with a team-fight aura
     [
         DAWNMILK_FLASK,
         ASTRAL_ORB,
         MOONDEW_BEAD,
         SUNSTRIDE_SABATONS,
         DUSKGLASS_DIADEM,
-        HEARTHWARD,
+        HIGHCREST_BANNER,
         WELLSPRING_SABATONS,
         DAWNCHIME_CENSER,
     ],
-    // Tor: initiator
+    // Tor: initiator with an aura for the siege
     [
         DAWNMILK_FLASK,
         CAIRN_BELT,
@@ -1367,7 +1367,7 @@ pub const BUILDS: [[usize; 8]; 16] = [
         CAIRNSTONE_MANTLE,
         BLINK_DAGGER,
         RAMPART_GREAVES,
-        SKYRIFT_SHARD,
+        SOVEREIGN_CUIRASS,
     ],
     // Mortessa: assassin
     [

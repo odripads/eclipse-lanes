@@ -11956,6 +11956,34 @@ mod tests {
     }
 
     #[test]
+    fn bots_buy_team_auras_in_support_and_offlane_builds() {
+        for (hero, role, aura) in [
+            (2, Role::Support, HIGHCREST_BANNER),
+            (6, Role::Support, HIGHCREST_BANNER),
+            (13, Role::Support, EMBERVEIL_CLOAK),
+            (1, Role::Offlane, SOVEREIGN_CUIRASS),
+            (3, Role::Offlane, SOVEREIGN_CUIRASS),
+            (14, Role::Offlane, OATHBLOOD_OFFERING),
+        ] {
+            let mut g = quiet(hero);
+            g.inner.ex[0].role = role;
+            g.units[0].pos = fountain(0);
+            g.units[0].gold = 50_000;
+            g.inner.purse[0].ledger.used_worth = 1000;
+            for _ in 0..20 {
+                g.bot_shop(0);
+            }
+            assert!(
+                g.bot_has(0, aura),
+                "{} ({role:?}) did not buy {}: {:?}",
+                HEROES[hero],
+                ITEMS[aura].name,
+                g.units[0].items
+            );
+        }
+    }
+
+    #[test]
     fn assists_credit_recent_damage_and_debuffs_but_not_the_killer() {
         let mut g = quiet(0);
         g.time = 100.;
