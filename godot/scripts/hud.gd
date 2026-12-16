@@ -1906,8 +1906,12 @@ func _fortify_button() -> void:
 		var pulse := 0.55 + 0.45 * sin(_t * 3.2)
 		Icons.draw_glow(root, r, Color(Defs.GOLD, 0.22 * pulse + (0.15 if hot else 0.0)), 1.15)
 	var bg := Color(0.22, 0.16, 0.05, 0.96) if active else (Defs.SLATE_HI if (hot and ready) else Defs.INK)
-	var border := Defs.GOLD.lightened(0.28) if active else (Color(Defs.GOLD, 0.65 + 0.35 * sin(_t * 3.2)) if ready else Color(Defs.SOFT, 0.4))
+	var border := Defs.GOLD.lightened(0.28) if active else (Defs.GOLD if ready else Color(Defs.SOFT, 0.4))
 	Ui.panel(root, r, bg, border, 6, 2 if (active or ready) else 1, false)
+	if ready:
+		# the ready pulse rides on top: a panel colour that changed every frame would build
+		# a new panel style and carving every frame (and flush Ui's carving cache)
+		root.draw_rect(r.grow(1.0), Color(Defs.GOLD.lightened(0.2), 0.2 + 0.3 * (0.5 + 0.5 * sin(_t * 3.2))), false, 1.5)
 	# ornate shield glyph
 	var sh_col := Defs.GOLD.lightened(0.3) if active else (Defs.GOLD if ready else Color(Defs.SOFT, 0.5))
 	Ui.glyph(root, "shield", c + Vector2(0, 1.0), 16.5, sh_col, Color(Defs.LIGHT, 0.65 if (active or ready) else 0.25))
@@ -2435,9 +2439,12 @@ func _talent_panel(st: Dictionary) -> void:
 			var hot := r.has_point(m)
 			var fill := Color(0.24, 0.18, 0.06, 0.96) if picked else (
 				(Color(0.2, 0.16, 0.07, 0.95) if hot else Color(0.13, 0.12, 0.08, 0.94)) if can else Color(0.06, 0.09, 0.12, 0.88))
-			var edge := Defs.GOLD.lightened(0.22) if picked else (
-				Color(Defs.GOLD, 1.0 if hot else pulse) if can else Color(Defs.SOFT, 0.25))
+			var edge := Defs.GOLD.lightened(0.22) if picked else (Defs.GOLD if can else Color(Defs.SOFT, 0.25))
 			Ui.panel(root, r, fill, edge, 5, 2 if (picked or can) else 1, false)
+			if can and not hot:
+				# a waiting pick breathes in an outline on top (a panel colour that changed
+				# every frame would carve a new panel every frame)
+				root.draw_rect(r.grow(1.5), Color(Defs.GOLD.lightened(0.2), 0.75 * pulse - 0.2), false, 1.5)
 			var label := String(entry[side])
 			if can and battle.talent_armed and tier == open_tier:
 				label = "[%d] %s" % [side + 1, label]
