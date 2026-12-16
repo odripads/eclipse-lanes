@@ -13836,6 +13836,26 @@ mod tests {
     }
 
     #[test]
+    fn mid_tier_boots_activate_from_human_inventory_slots() {
+        for boots in [HASTEWEAVE_BOOTS, SUNSTRIDE_SABATONS, GALEBORNE_GREAVES] {
+            let (mut g, active) = using(0, boots);
+            let inventory = g
+                .item_slots(0)
+                .iter()
+                .position(|&k| k == Some(boots))
+                .unwrap();
+            let p = g.units[0].pos;
+            assert!(g.use_slot_by(0, inventory, p), "{}", ITEMS[boots].name);
+            assert_eq!(g.inner.ex[0].item_cd[active], ITEM_COOLDOWN[active]);
+            assert_eq!(g.inner.item_uses[active], 1);
+            assert!(cues(&g).contains(&Cue::ItemUse {
+                src: 0,
+                slot: active
+            }));
+        }
+    }
+
+    #[test]
     fn bots_use_mid_tier_boot_actives_and_keep_them_as_upgrades() {
         for boots in [HASTEWEAVE_BOOTS, SUNSTRIDE_SABATONS, GALEBORNE_GREAVES] {
             let (mut g, slot) = using(0, boots);
