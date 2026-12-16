@@ -1494,17 +1494,21 @@ mod lockstep_tests {
         );
     }
 
-    /// The state hash every 30 s of a fixed online match (seed 20261216, scripted
+    /// The state hash at points of a fixed online match (seed 20261216, scripted
     /// humans in seats 0 and 5, bots elsewhere), as this repo's sim computes it. Every
     /// platform must compute exactly these: a Mac host and a Windows guest step the
-    /// same match only if their sims agree to the bit.
-    const GOLDEN: [(u32, u64); 6] = [
+    /// same match only if their sims agree to the bit. The window runs to 30:00, into
+    /// the late game: by then both teams have Fortified and bots carry aura items.
+    const GOLDEN: [(u32, u64); 9] = [
         (900, 0x3AC9EB8DE9CFD6E8),
         (1800, 0x42383A878C77143E),
         (5400, 0x8C148C5A6A493483),
         (9000, 0x516551FE230DD0DD),
         (18000, 0x624132D60F6A4180),
         (27000, 0x68134611C02DE002),
+        (36000, 0xCDAE8A14E56D69F4),
+        (45000, 0x3430AD37C1552AD0),
+        (54000, 0xD12E698F0B12F3F3),
     ];
 
     #[test]
