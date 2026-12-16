@@ -15416,6 +15416,35 @@ mod tests {
         }
     }
 
+    /// The quick-buy goal's recipe is paid once its parts are carried, a part in
+    /// the backpack included.
+    #[test]
+    fn the_goal_recipe_counts_a_backpacked_part() {
+        let mut g = quiet(0);
+        g.set_auto_buy(false);
+        for k in [
+            EMBER_BLADE,
+            FOCUS_PRISM,
+            THIRST_FANG,
+            ASTRAL_ORB,
+            CAIRN_BELT,
+            BASTION_PLATE,
+        ] {
+            g.units[0].items[k] = 1;
+        }
+        g.inner.purse[0].backpack_pool[SWIFT_BOOTS] = 1;
+        g.sync_slots(0);
+        g.units[0].gold = 10_000;
+        assert!(g.set_goal(Some(GALEBORNE_GREAVES)));
+        assert_eq!(
+            g.owned(0, GALEBORNE_GREAVES),
+            1,
+            "the recipe was never paid"
+        );
+        assert_eq!(g.units[0].gold, 10_000 - ITEMS[GALEBORNE_GREAVES].cost);
+        assert_eq!(g.purse(0).goal, None);
+    }
+
     #[test]
     fn the_courier_brings_the_stash_out_and_a_trip_home_empties_it() {
         let mut g = quiet(0);

@@ -910,7 +910,7 @@ impl Game {
             p.recipes[k] == 0
                 && gold >= ITEMS[k].cost
                 && !self.has_unique_active(i, k)
-                && (pool_has(&inv, parts)
+                && (pool_has(&held, parts)
                     || pool_has(&p.stash, parts)
                     || (together && pool_has(&both, parts)))
         });
