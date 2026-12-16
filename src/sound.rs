@@ -493,7 +493,7 @@ const CAMP_HEAR_R: f32 = 1300.;
 
 /// Spell sound per hero (docs/heroes.md order) and slot Q W E R.
 const SPELL_SFX: [[&str; 4]; 14] = [
-    ["bow_shot", "dash", "bow_shot", "arrow_rain"],
+    ["bow_shot", "bow_shot", "dash", "arrow_rain"],
     ["sword_hit_b", "shield", "magic_cast", "roar"],
     ["frost", "heal", "frost", "meteor"],
     ["boulder", "shield", "quake", "stoneweight_build"],

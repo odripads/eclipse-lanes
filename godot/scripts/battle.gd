@@ -93,6 +93,7 @@ var chat_wheel_open := false
 var chat_wheel_center := Vector2.ZERO
 var chat_wheel_mouse := Vector2.ZERO
 var chat_wheel_sector := -1
+var chat_wheel_offset := 0
 var _chat_wheel_sim := Vector2.ZERO
 var _shrine_mark: Node3D
 var _shrine_mat: StandardMaterial3D
@@ -621,8 +622,8 @@ func _unhandled_input(e: InputEvent) -> void:
 	if not k.pressed and k.physical_keycode == KEY_F1:
 		rig.hero_key(false, _follow_target())
 		return
-	# Y releases the radial chat wheel (confirming hovered slice, or closing if in centre)
-	if not k.pressed and k.physical_keycode == KEY_Y:
+	# Y/U releases its radial chat wheel (confirming hovered slice, or closing in centre)
+	if not k.pressed and k.physical_keycode in [KEY_Y, KEY_U]:
 		if chat_wheel_open:
 			confirm_chat_wheel()
 			get_viewport().set_input_as_handled()
@@ -688,6 +689,9 @@ func _unhandled_input(e: InputEvent) -> void:
 			courier(not k.shift_pressed)
 		KEY_Y:
 			open_chat_wheel()
+			get_viewport().set_input_as_handled()
+		KEY_U:
+			open_chat_wheel(Vector2.INF, 6)
 			get_viewport().set_input_as_handled()
 		KEY_L:
 			# taunt: the hero laughs or taunts (a short cooldown keeps it from spamming);
@@ -853,7 +857,7 @@ func order_at(target: Vector2, attack: bool, picked := -1) -> void:
 	fx.click_marker(world.at(mark.x, mark.y), attack or enemy)
 
 ## Why enemy structure `i` can't be attacked yet, as the sim rules it (Game::invulnerable):
-## an inner tower until the outer tower of its lane falls; the core until both towers of
+## each tower until the previous tier in its lane falls; the core until any lane's T3
 ## any one lane have fallen.
 func protected_text(i: int) -> String:
 	var b := i * Defs.U_STRIDE
@@ -948,6 +952,9 @@ func use_item(slot: int, screen: Vector2) -> void:
 ## Why item `k` (active index `j`, -1 for none) could not be used.
 func _refused(k: int, j: int) -> void:
 	var item_name := String(shop_items[k][0]) if k >= 0 and k < shop_items.size() else "That item"
+	if j >= 0 and bridge.item_refusal(j) == "blink_locked":
+		hud.toast("Blink Dagger is disabled for %d s after enemy hero damage" % ceili(float(stats.get("blink_lock", 0.0))))
+		return
 	var counts: PackedInt32Array = stats.get("items", PackedInt32Array())
 	var cd: PackedFloat32Array = stats.get("item_cd", PackedFloat32Array())
 	if j < 0:
@@ -1053,10 +1060,11 @@ func ping(p: Vector2) -> void:
 		audio.ui("error")
 	hud.toast("Too many pings    •    Wait a moment")
 
-## Open the `Y` 6-option radial chat wheel centred near the cursor (clamped on screen).
-func open_chat_wheel(at_canvas := Vector2.INF) -> void:
+## Open the `Y`/`U` 6-option radial chat wheel centred near the cursor.
+func open_chat_wheel(at_canvas := Vector2.INF, offset := 0) -> void:
 	if loading or ended or finale_t >= 0.0 or (hud != null and hud.modal()):
 		return
+	chat_wheel_offset = offset
 	disarm()
 	var vp := hud._vp if hud != null else Vector2(1920, 1080)
 	var m := at_canvas
@@ -1095,7 +1103,7 @@ func confirm_chat_wheel() -> bool:
 	var sector := chat_wheel_sector
 	close_chat_wheel()
 	if sector >= 0:
-		return fire_chat_wheel(sector)
+		return fire_chat_wheel(chat_wheel_offset + sector)
 	return false
 
 ## Execute tactical chat-wheel directive `call` (0..5) toward `target` (or the captured spot).
@@ -1932,8 +1940,8 @@ func _core_check(team: int) -> void:
 		return
 	core_open[team] = true
 	var mine := team == int(cur[Defs.U_TEAM])
-	var sub := "Your base lost both towers of a lane: defend the core" if mine \
-		else "%s lost both towers of a lane: their core can be attacked" % Defs.TEAM_NAME[team]
+	var sub := "Your base lost its base tower in a lane: defend the core" if mine \
+		else "%s lost a base tower in a lane: their core can be attacked" % Defs.TEAM_NAME[team]
 	hud.banner("Core Exposed", sub, 1 - team)
 	if audio:
 		audio.announce("vo_core_ours" if mine else "vo_core_theirs")

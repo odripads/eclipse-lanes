@@ -134,7 +134,9 @@ pub fn forest_fill() -> &'static [Filler] {
 fn build_fill() -> Vec<Filler> {
     let structures: Vec<Vec2> = (0..2)
         .flat_map(|t| {
-            (0..3).flat_map(move |l| (0..2).map(move |tier| crate::sim::tower_pos(t, l, tier)))
+            (0..3).flat_map(move |l| {
+                (0..crate::sim::TOWERS_PER_LANE).map(move |tier| crate::sim::tower_pos(t, l, tier))
+            })
         })
         .chain(BASES)
         .collect();

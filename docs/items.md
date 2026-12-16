@@ -330,21 +330,22 @@ does not).
 | Item | Shelf | Cost | Gives | Builds into |
 | --- | --- | ---: | --- | --- |
 | Ember Blade | Attack | 450 | +16 attack damage | Brightiron Cleaver, Gloamfang Saber, Dawnsplitter, Stonefall Maul |
-| Bastion Plate | Defence | 500 | +220 max health | Cairnstone Mantle, Galeborne Greaves, Hearthward Lantern, Stonefall Maul, Highcrest Banner |
+| Bastion Plate | Defence | 500 | +220 max health | Cairnstone Mantle, Galeborne Greaves, Hearthward Lantern, Stonefall Maul, Highcrest Banner, Sovereign Cuirass, Emberveil Cloak |
 | Focus Prism | Magic | 450 | +120 mana, -10% ability cooldowns | Duskglass Diadem, Wayglass Shard, Twinlight Mirror, Wellspring Sabatons, Wyrdwood Staff |
 | Swift Boots | Boots | 400 | +40 move speed | Galeborne Greaves, Hasteweave Boots, Sunstride Sabatons |
-| Thirst Fang | Attack | 550 | +12% lifesteal on attacks | Gloamfang Saber |
+| Thirst Fang | Attack | 550 | +12% lifesteal on attacks | Gloamfang Saber, Oathblood Offering |
 | Astral Orb | Magic | 500 | +35 ability power | Duskglass Diadem, Hushfall Scepter |
 | Cairn Belt | Defence | 300 | +8 strength | Brightiron Cleaver, Cairnstone Mantle, Clearwater Charm, Bloodmoon Fang, Stonefall Maul, Briarhide Cuirass |
 | Galefeather Sash | Attack | 300 | +8 agility | Wayglass Shard, Dawnsplitter, Wraithsilk Cloak, Rushgale Striders, Skyrift Shard |
 | Starlit Torc | Magic | 300 | +8 intelligence | Hearthward Lantern, Sunstride Sabatons, Hushfall Scepter, Frostveil Halo, Twinlight Mirror, Arcflare Wand |
-| Duskhide Vest | Defence | 400 | +4 armour | Cairnstone Mantle, Dawnchime Censer, Frostveil Halo, Twinlight Mirror, Rampart Greaves, Highcrest Banner, Briarhide Cuirass |
-| Dewleaf Sprig | Support | 250 | +3 health regen | Clearwater Charm, Dawnchime Censer, Frostveil Halo, Highcrest Banner |
-| Moondew Bead | Support | 200 | +2 mana regen | Sunstride Sabatons, Dawnchime Censer, Hushfall Scepter |
-| Quickthorn Gloves | Attack | 450 | +20% attack speed | Brightiron Cleaver, Hasteweave Boots, Horizon Glaive, Ravenous Sickle, Briarhide Cuirass |
+| Duskhide Vest | Defence | 400 | +4 armour | Cairnstone Mantle, Dawnchime Censer, Frostveil Halo, Twinlight Mirror, Rampart Greaves, Highcrest Banner, Briarhide Cuirass, Oathblood Offering, Sovereign Cuirass |
+| Dewleaf Sprig | Support | 250 | +3 health regen | Clearwater Charm, Dawnchime Censer, Frostveil Halo, Highcrest Banner, Emberveil Cloak |
+| Moondew Bead | Support | 200 | +2 mana regen | Sunstride Sabatons, Dawnchime Censer, Hushfall Scepter, Oathblood Offering, Emberveil Cloak |
+| Quickthorn Gloves | Attack | 450 | +20% attack speed | Brightiron Cleaver, Hasteweave Boots, Horizon Glaive, Ravenous Sickle, Briarhide Cuirass, Sovereign Cuirass |
 | Penumbra Silk | Defence | 900 | +15% evasion | Wraithsilk Cloak |
 | Sunforged Core | Attack | 1300 | +40 attack damage | Dawnsplitter, Horizon Glaive |
 | Eventide Heartstone | Magic | 1400 | +10 to every attribute | Starwell Orb |
+| Blink Dagger | Attack | 2250 | Use, Blink Dagger: step up to 1200 toward the point and disjoint incoming projectiles; disabled for 3 s after taking enemy hero damage (15 s cooldown) |  |
 <!-- /item-basics -->
 
 ### Completed items
@@ -363,10 +364,12 @@ does not).
 | Duskglass Diadem | Magic | upgrade | 1550 | 600 | Focus Prism + Astral Orb | +250 mana, -20% ability cooldowns, +95 ability power |
 | Frostveil Halo | Support | final | 1550 | 600 | Duskhide Vest + Starlit Torc + Dewleaf Sprig | +5 armour, +10 intelligence, +4 health regen. Use: a frost ring hits enemies within 600 for 120 + 5 per level and slows them 40% for 3 s (26 s cooldown) |
 | Highcrest Banner | Support | final | 1600 | 450 | Duskhide Vest + Dewleaf Sprig + Bastion Plate | +6 armour, +5 health regen, +250 max health. Aura: allied heroes within 900 get +3 armour and +2.5 health regen. Use, Rally: you and allied heroes within 900 gain 20% move speed and 25% attack speed for 5 s (45 s cooldown) |
+| Oathblood Offering | Attack | final | 1600 | 450 | Thirst Fang + Duskhide Vest + Moondew Bead | +2 to every attribute. Aura: allies within 900 gain 15% lifesteal, 18% attack damage, +3 armour and +2 mana regen |
 | Hushfall Scepter | Magic | upgrade | 1650 | 650 | Starlit Torc + Astral Orb + Moondew Bead | +12 intelligence, +65 ability power, +2.5 mana regen. Use: silence the enemy hero nearest the point, within 700, for 3 s (24 s cooldown) |
 | Briarhide Cuirass | Defence | final | 1700 | 550 | Duskhide Vest + Cairn Belt + Quickthorn Gloves | +7 armour, +12 strength, +20% attack speed. Use, Briar Ward: for 5 s every basic attack that hits you returns 60% of its damage to the attacker (30 s cooldown) |
 | Cairnstone Mantle | Defence | final | 1750 | 550 | Bastion Plate + Duskhide Vest + Cairn Belt | +300 max health, +4 armour, +10 strength. Use, Stoneshell: for 6 s every hit you take is 40 lower (30 s cooldown) |
 | Wraithsilk Cloak | Defence | final | 1800 | 600 | Penumbra Silk + Galefeather Sash | +25% evasion, +12 agility |
+| Emberveil Cloak | Defence | final | 1800 | 850 | Dewleaf Sprig + Bastion Plate + Moondew Bead | +8 health regen, +250 max health, +5 armour. Aura: allies within 900 gain +4 health regen and 15% spell resistance. Use, Barrier: allied heroes and creeps within 900 gain a 260 + 12 per level shield for 8 s (50 mana, 50 s cooldown) |
 | Twinlight Mirror | Defence | final | 1900 | 750 | Focus Prism + Duskhide Vest + Starlit Torc | +150 mana, -10% ability cooldowns, +5 armour, +12 intelligence. Use: for 4 s enemy spells hurt you 25% less and half their damage rebounds on the caster (35 s cooldown) |
 | Stonefall Maul | Attack | final | 1950 | 700 | Cairn Belt + Ember Blade + Bastion Plate | +25 attack damage, +12 strength, +250 max health. Bash: 20% of melee attacks (10% ranged) stun for 0.9 s and deal 50 more; 2 s between bashes |
 | Brightiron Cleaver | Attack | final | 2000 | 800 | Ember Blade + Cairn Belt + Quickthorn Gloves | +30 attack damage, +10 strength, +25% attack speed. Cleave: melee attacks hit enemies within 200 of the target for 40% |
@@ -378,6 +381,7 @@ does not).
 | Horizon Glaive | Attack | final | 2400 | 650 | Quickthorn Gloves + Sunforged Core | +45 attack damage, +35% attack speed. True strike: your attacks can't miss |
 | Arcflare Wand | Magic | final | 2450 | 600 | Duskglass Diadem + Starlit Torc | +300 mana, -20% ability cooldowns, +105 ability power, +10 intelligence. Use, Arc Burst: the enemy nearest the point, within 800, takes 140 + 8 per level + half your ability power as magic damage, and enemies within 260 of it take half that (22 s cooldown) |
 | Ravenous Sickle | Attack | final | 2500 | 550 | Gloamfang Saber + Quickthorn Gloves | +35 attack damage, +18% lifesteal, +30% attack speed. Use, Frenzy: +60% attack speed and +25% lifesteal for 5 s, but you take 15% more damage (25 s cooldown) |
+| Sovereign Cuirass | Defence | final | 2700 | 1350 | Duskhide Vest + Quickthorn Gloves + Bastion Plate | +10 armour, +35% attack speed. Aura: allies and allied structures within 900 gain +5 armour and 25% attack speed; enemies and enemy structures within 900 lose 5 armour |
 | Dawnsplitter | Attack | final | 2750 | 700 | Sunforged Core + Ember Blade + Galefeather Sash | +60 attack damage, +10 agility. Critical strike: 20% of attacks deal double damage |
 | Wyrdwood Staff | Magic | final | 2800 | 700 | Hushfall Scepter + Focus Prism | +16 intelligence, +80 ability power, +3 mana regen, +200 mana, -10% ability cooldowns. Use, Hex: the enemy hero nearest the point, within 700, can't attack or cast and is slowed 60% for 2.5 s (28 s cooldown) |
 | Starwell Orb | Magic | final | 3750 | 800 | Duskglass Diadem + Eventide Heartstone | +350 mana, -25% ability cooldowns, +110 ability power, +14 to every attribute |
@@ -446,6 +450,11 @@ does not).
   - Dewleaf Sprig (250 g)
   - Bastion Plate (500 g)
   - recipe 450 g
+- **Oathblood Offering** (1600 g in all)
+  - Thirst Fang (550 g)
+  - Duskhide Vest (400 g)
+  - Moondew Bead (200 g)
+  - recipe 450 g
 - **Hushfall Scepter** (1650 g in all)
   - Starlit Torc (300 g)
   - Astral Orb (500 g)
@@ -465,6 +474,11 @@ does not).
   - Penumbra Silk (900 g)
   - Galefeather Sash (300 g)
   - recipe 600 g
+- **Emberveil Cloak** (1800 g in all)
+  - Dewleaf Sprig (250 g)
+  - Bastion Plate (500 g)
+  - Moondew Bead (200 g)
+  - recipe 850 g
 - **Twinlight Mirror** (1900 g in all)
   - Focus Prism (450 g)
   - Duskhide Vest (400 g)
@@ -534,6 +548,11 @@ does not).
     - recipe 500 g
   - Quickthorn Gloves (450 g)
   - recipe 550 g
+- **Sovereign Cuirass** (2700 g in all)
+  - Duskhide Vest (400 g)
+  - Quickthorn Gloves (450 g)
+  - Bastion Plate (500 g)
+  - recipe 1350 g
 - **Dawnsplitter** (2750 g in all)
   - Sunforged Core (1300 g)
   - Ember Blade (450 g)
@@ -586,6 +605,8 @@ does not).
 | Ravenous Sickle | Frenzy | 25 s | `roar` |
 | Arcflare Wand | Arc Burst | 22 s | `magic_hit` |
 | Briarhide Cuirass | Briar Ward | 30 s | `roots` |
+| Emberveil Cloak | Barrier | 50 s | `lantern` |
+| Blink Dagger | Blink Dagger | 15 s | `blink` |
 <!-- /item-actives -->
 
 ### Suggested builds
@@ -594,19 +615,19 @@ does not).
 | Hero | Start | Early parts | Boots | Then |
 | --- | --- | --- | --- | --- |
 | Windra | Dawnmilk Flask | Thirst Fang, Galefeather Sash | Hasteweave Boots | Gloamfang Saber, Rushgale Striders, Dawnsplitter, Horizon Glaive |
-| Svardan | Dawnmilk Flask | Cairn Belt, Duskhide Vest | Galeborne Greaves | Cairnstone Mantle, Rampart Greaves, Brightiron Cleaver, Briarhide Cuirass |
+| Svardan | Dawnmilk Flask | Quickthorn Gloves, Duskhide Vest | Galeborne Greaves | Cairnstone Mantle, Rampart Greaves, Brightiron Cleaver, Sovereign Cuirass |
 | Rylith | Dawnmilk Flask | Astral Orb, Moondew Bead | Sunstride Sabatons | Duskglass Diadem, Hearthward Lantern, Wellspring Sabatons, Dawnchime Censer |
-| Tor | Dawnmilk Flask | Cairn Belt, Duskhide Vest | Galeborne Greaves | Cairnstone Mantle, Wayglass Shard, Rampart Greaves, Skyrift Shard |
+| Tor | Dawnmilk Flask | Cairn Belt, Duskhide Vest | Galeborne Greaves | Cairnstone Mantle, Blink Dagger, Rampart Greaves, Skyrift Shard |
 | Mortessa | Dawnmilk Flask | Ember Blade, Galefeather Sash | Hasteweave Boots | Gloamfang Saber, Wayglass Shard, Rushgale Striders, Bloodmoon Fang |
 | Embra | Dawnmilk Flask | Astral Orb, Moondew Bead | Sunstride Sabatons | Duskglass Diadem, Wayglass Shard, Arcflare Wand, Wellspring Sabatons |
 | Sylvarch | Dawnmilk Flask | Dewleaf Sprig, Duskhide Vest | Sunstride Sabatons | Hearthward Lantern, Highcrest Banner, Wellspring Sabatons, Frostveil Halo |
-| Mogrul | Dawnmilk Flask | Thirst Fang, Cairn Belt | Hasteweave Boots | Gloamfang Saber, Brightiron Cleaver, Ravenous Sickle, Stonefall Maul |
+| Mogrul | Dawnmilk Flask | Thirst Fang, Duskhide Vest | Hasteweave Boots | Gloamfang Saber, Brightiron Cleaver, Oathblood Offering, Stonefall Maul |
 | Malvessa | Dawnmilk Flask | Astral Orb, Moondew Bead | Sunstride Sabatons | Hushfall Scepter, Twinlight Mirror, Wyrdwood Staff, Wellspring Sabatons |
 | Kardun | Dawnmilk Flask | Dewleaf Sprig, Cairn Belt | Galeborne Greaves | Clearwater Charm, Hushfall Scepter, Horizon Glaive, Rampart Greaves |
 | Shendra | Dawnmilk Flask | Focus Prism, Astral Orb | Hasteweave Boots | Duskglass Diadem, Wayglass Shard, Cairnstone Mantle, Arcflare Wand |
 | Tresdar | Dawnmilk Flask | Thirst Fang, Quickthorn Gloves | Hasteweave Boots | Gloamfang Saber, Horizon Glaive, Rushgale Striders, Dawnsplitter |
 | Vitrael | Dawnmilk Flask | Focus Prism, Starlit Torc | Sunstride Sabatons | Wayglass Shard, Duskglass Diadem, Frostveil Halo, Wellspring Sabatons |
-| Dazelle | Dawnmilk Flask | Dewleaf Sprig, Moondew Bead | Sunstride Sabatons | Clearwater Charm, Dawnchime Censer, Highcrest Banner, Wellspring Sabatons |
+| Dazelle | Dawnmilk Flask | Dewleaf Sprig, Bastion Plate | Sunstride Sabatons | Clearwater Charm, Dawnchime Censer, Emberveil Cloak, Wellspring Sabatons |
 <!-- /item-builds -->
 
 Whoever carries a team's wards (its last hero by farm priority) also keeps a

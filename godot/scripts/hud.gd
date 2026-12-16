@@ -7,11 +7,10 @@ extends CanvasLayer
 ## death recap, shop, scoreboard (Tab), pause and victory/defeat screens.
 
 const SLOT_NAMES := ["Q", "W", "E", "R"]
-## The protection rules as the sim runs them (Game::invulnerable in src/sim.rs): an inner
-## tower is protected while the outer tower of its lane stands; the core while every inner
-## tower stands, so it opens once both towers of any one lane are down.
-const TOWER_RULE := "Destroy the outer tower of this lane first"
-const CORE_RULE := "Destroy both towers of any one lane first"
+## The protection rules as the sim runs them (Game::invulnerable in src/sim.rs): each
+## tower is protected by the previous tier in its lane; the core opens once any lane's T3 falls.
+const TOWER_RULE := "Destroy the previous tower in this lane first"
+const CORE_RULE := "Destroy the base tower of any one lane first"
 
 var battle: Battle
 var root: Control
@@ -1884,7 +1883,8 @@ func _unit_title(u: Dictionary, kind: int, team: int, mine: bool) -> Array:
 			var h := posmod(int(u["hero"]), Defs.HEROES.size())
 			return [Defs.HEROES[h], "Level %d    •    %s" % [int(u["level"]), "Ally" if mine else "Enemy"]]
 		Defs.K_TOWER:
-			return ["%s %s tower" % [side, "outer" if int(u["tier"]) == 0 else "inner"], "Ally" if mine else "Enemy"]
+			var tier_name: String = ["outer", "inner", "base"][clampi(int(u["tier"]), 0, 2)]
+			return ["%s %s tower" % [side, tier_name], "Ally" if mine else "Enemy"]
 		Defs.K_CORE:
 			return ["%s core" % side, "Defend it" if mine else "Destroy it to win"]
 		Defs.K_WARD:
@@ -3001,6 +3001,7 @@ func _chat_log() -> void:
 func _chat_wheel() -> void:
 	var c := battle.chat_wheel_center
 	var hot := battle.chat_wheel_sector
+	var offset := battle.chat_wheel_offset
 	rects["chat_wheel"] = Rect2(c - Vector2.ONE * (WHEEL_OUTER + 18.0), Vector2.ONE * (WHEEL_OUTER + 18.0) * 2.0)
 	# soft dark halo so the wheel reads clearly over bright terrain or spell VFX
 	root.draw_circle(c, WHEEL_OUTER + 18.0, Color(0.02, 0.04, 0.06, 0.58))
@@ -3011,7 +3012,7 @@ func _chat_wheel() -> void:
 		var a0 := mid - step * 0.5 + WHEEL_GAP
 		var a1 := mid + step * 0.5 - WHEEL_GAP
 		var is_hot := k == hot
-		var col: Color = Defs.CHAT_C[k]
+		var col: Color = Defs.CHAT_C[offset + k]
 		var r_in := WHEEL_INNER + (2.0 if is_hot else 0.0)
 		var r_out := WHEEL_OUTER + (10.0 if is_hot else 0.0)
 		var fill := Color(col.darkened(0.42), 0.94) if is_hot else Color(Defs.INK, 0.90)
@@ -3020,10 +3021,10 @@ func _chat_wheel() -> void:
 		var mid_r := (r_in + r_out) * 0.5
 		var pos := c + Vector2(cos(mid), sin(mid)) * mid_r
 		_draw_wheel_icon(pos + Vector2(0, -11), k, Color.WHITE if is_hot else col, 1.15 if is_hot else 0.95)
-		Ui.mid(root, Defs.CHAT_SHORT[k], pos.x, pos.y + 20.0, 15 if is_hot else 14,
+		Ui.mid(root, Defs.CHAT_SHORT[offset + k], pos.x, pos.y + 20.0, 15 if is_hot else 14,
 			Color.WHITE if is_hot else Defs.LIGHT, Ui.bold(), 3)
 	# centre medallion & directional pointer
-	var hub_col: Color = Defs.CHAT_C[hot] if hot >= 0 else Defs.GOLD
+	var hub_col: Color = Defs.CHAT_C[offset + hot] if hot >= 0 else Defs.GOLD
 	root.draw_circle(c, WHEEL_INNER - 3.0, Color(Defs.INK, 0.97))
 	root.draw_arc(c, WHEEL_INNER - 3.0, 0.0, TAU, 40, hub_col, 2.2, true)
 	if hot >= 0:
@@ -3034,7 +3035,7 @@ func _chat_wheel() -> void:
 		var base_l := c + dir * (WHEEL_INNER - 7.0) + perp * 7.0
 		var base_r := c + dir * (WHEEL_INNER - 7.0) - perp * 7.0
 		root.draw_colored_polygon(PackedVector2Array([tip, base_l, base_r]), hub_col.lightened(0.15))
-		Ui.mid(root, Defs.CHAT_SHORT[hot], c.x, c.y + 5.0, 13, Color.WHITE, Ui.bold(), 2)
+		Ui.mid(root, Defs.CHAT_SHORT[offset + hot], c.x, c.y + 5.0, 13, Color.WHITE, Ui.bold(), 2)
 	else:
 		Ui.mid(root, "CANCEL", c.x, c.y + 5.0, 12, Defs.SOFT, Ui.bold())
 

@@ -15,7 +15,7 @@ const TIPS: Array[String] = [
 	"Attack an enemy hero inside their tower's range and the tower locks onto you. Watch for the red line.",
 	"Attack an enemy hero and the enemy creeps near you turn on you for a couple of seconds.",
 	"A lane's inner tower can't be hurt while the outer tower in front of it stands.",
-	"The enemy core opens once both towers of any one lane have fallen.",
+	"The enemy core opens once the base tower of any one lane has fallen.",
 	"A fallen tower pays every hero on the team, and extra to the hero who lands the last hit.",
 	"Ending an enemy's killing streak pays a shutdown bounty on top of the kill.",
 	"If a tower or creep lands the final blow, the last enemy hero to hit the victim gets the kill.",

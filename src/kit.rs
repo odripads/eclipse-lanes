@@ -212,6 +212,12 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
     // ---- Windra
     [
         ab(
+            Aim::Unit,
+            750.,
+            40.,
+            &[st("Stun", Stun, Seconds, [1.0, 1.4, 1.8, 2.2])],
+        ),
+        ab(
             Aim::Line,
             900.,
             60.,
@@ -226,12 +232,6 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
                 st("Move speed", HasteMove, Percent, [0.4; 4]),
                 st("Attack speed", HasteAttack, Percent, [0.4; 4]),
             ],
-        ),
-        ab(
-            Aim::Unit,
-            750.,
-            40.,
-            &[st("Stun", Stun, Seconds, [1.0, 1.4, 1.8, 2.2])],
         ),
         ab(
             Aim::Point,
@@ -968,7 +968,7 @@ mod tests {
                     .units
                     .iter()
                     .filter(|u| matches!(u.kind, Kind::Tower | Kind::Core))
-                    .all(|u| u.pos.distance(c) > 900. && u.pos.distance(c + dir * 900.) > 900.);
+                    .all(|u| u.pos.distance(c) > 650. && u.pos.distance(c + dir * 900.) > 650.);
                 if clear && far {
                     return c;
                 }

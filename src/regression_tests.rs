@@ -325,13 +325,18 @@ fn buying_each_item_deducts_exactly_its_current_price() {
         assert_eq!(cost, expected, "unexpected current price for item {item}");
         // (every hero starts with a Lodestar Scroll)
         let before = g.units[0].items[item];
+        let scrolls = g.purse(0).tp_scrolls;
         assert!(g.buy(item), "could not buy item {item}");
         assert_eq!(
             g.units[0].gold,
             10_000 - cost,
             "wrong price for item {item}"
         );
-        assert_eq!(g.units[0].items[item], before + 1, "item {item} was not added");
+        if item == LODESTAR {
+            assert_eq!(g.purse(0).tp_scrolls, scrolls + 1);
+        } else {
+            assert_eq!(g.units[0].items[item], before + 1, "item {item} was not added");
+        }
     }
 
     let mut g = Game::with_seed(0, 5);
@@ -372,6 +377,9 @@ fn dust_reveals_invisibility_to_neutrals_without_leaking_fog() {
 
     g.inner.ex[5].invis = 10.;
     g.inner.ex[5].dusted = 10.;
+    for s in STRUCT0..FIRST_MINION {
+        g.units[s].hp = 0.;
+    }
     g.units[5].pos = BOSS_PIT;
     g.update_sight();
     assert!(g.hidden(5, 0));

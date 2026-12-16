@@ -952,7 +952,7 @@ mod tests {
             );
             assert!(reached(BASES[team], 170. + 40.), "core {team}");
             for lane in 0..3 {
-                for tier in 0..2 {
+                for tier in 0..crate::sim::TOWERS_PER_LANE {
                     let t = crate::sim::tower_pos(team, lane, tier);
                     assert!(reached(t, 110. + 40.), "tower {team}/{lane}/{tier}");
                 }

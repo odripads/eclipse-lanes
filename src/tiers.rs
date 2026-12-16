@@ -544,15 +544,17 @@ mod tests {
             assert_eq!(tier_at(crate::contract::fountain(team)), HIGH, "fountain");
             for lane in 0..3 {
                 assert_eq!(
-                    tier_at(crate::sim::tower_pos(team, lane, 1)),
+                    tier_at(crate::sim::tower_pos(team, lane, 2)),
                     HIGH,
-                    "inner tower"
+                    "base tower"
                 );
-                assert_eq!(
-                    tier_at(crate::sim::tower_pos(team, lane, 0)),
-                    MID,
-                    "outer tower"
-                );
+                for tier in 0..2 {
+                    assert_eq!(
+                        tier_at(crate::sim::tower_pos(team, lane, tier)),
+                        MID,
+                        "outer/mid tower tier {tier}"
+                    );
+                }
             }
         }
         // the river away from its bridges is low

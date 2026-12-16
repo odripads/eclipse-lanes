@@ -256,6 +256,21 @@ impl Game {
             }
         }
         if foes > 0 {
+            // Emberveil Cloak: shield a teamfight or an ally about to fall
+            let cloak = slot(EMBERVEIL_CLOAK);
+            if self.item_ready(i, cloak) {
+                let hurt = (0..10)
+                    .filter(|&j| {
+                        self.units[j].team == team
+                            && self.alive(j)
+                            && self.units[j].pos.distance(pos) <= AURA_RADIUS
+                            && self.units[j].hp < 0.65 * self.units[j].max_hp
+                    })
+                    .count();
+                if hurt >= 2 || (hurt >= 1 && foes >= 2) || hpf < 0.4 {
+                    self.use_item_by(i, cloak, pos);
+                }
+            }
             // Cairnstone Mantle
             let mantle = slot(CAIRNSTONE_MANTLE);
             if hpf < 0.7 && self.item_ready(i, mantle) {

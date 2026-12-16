@@ -49,7 +49,7 @@ impl PingKind {
     }
 }
 
-/// Tactical 6-option radial chat-wheel directives (`Y` hotkey).
+/// Tactical radial chat-wheel directives (`Y`: 0..6, `U`: 6..12).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChatCall {
     /// 0: Rally free/pushing allies toward the lane push objective.
@@ -64,16 +64,28 @@ pub enum ChatCall {
     Defend,
     /// 5: Rally allies to converge on the player / target point.
     GroupUp,
+    SplitFarm,
+    HelpMe,
+    GoodJob,
+    Missing,
+    OnMyWay,
+    NeedWards,
 }
 
-/// Client labels for the 6 radial chat-wheel options, in `ChatCall` order.
-pub const CHAT_CALLS: [&str; 6] = [
+/// Client labels for the 12 radial chat-wheel options, in `ChatCall` order.
+pub const CHAT_CALLS: [&str; 12] = [
     "Push!",
     "Attack!",
     "Take Tharvok!",
     "Get Back!",
     "Defend!",
     "Group Up!",
+    "Split Up & Farm!",
+    "Help Me!",
+    "Good Job!",
+    "Missing!",
+    "On My Way!",
+    "Need Wards!",
 ];
 
 /// Seconds a "Get Back!" call holds allied bots in safe disengage.
@@ -90,6 +102,12 @@ impl ChatCall {
             3 => Some(Self::GetBack),
             4 => Some(Self::Defend),
             5 => Some(Self::GroupUp),
+            6 => Some(Self::SplitFarm),
+            7 => Some(Self::HelpMe),
+            8 => Some(Self::GoodJob),
+            9 => Some(Self::Missing),
+            10 => Some(Self::OnMyWay),
+            11 => Some(Self::NeedWards),
             _ => None,
         }
     }
@@ -362,6 +380,135 @@ impl Game {
                 let ping =
                     self.push_team_ping(i, team, target, PingKind::Gather, None, true, false);
                 (target, self.answer_ping(ping))
+            }
+            ChatCall::SplitFarm => {
+                let mut answered = vec![];
+                for j in 0..10 {
+                    if self.units[j].team != team
+                        || j == i
+                        || (j == 0 && !self.inner.autopilot)
+                        || !self.alive(j)
+                    {
+                        continue;
+                    }
+                    let lane = (j + i) % 3;
+                    let task = if j % 2 == 0 {
+                        Task::Defend(tower_index(team, lane, 0))
+                    } else {
+                        Task::Jungle((j + i * 3) % CAMPS.len())
+                    };
+                    self.inner.ex[j].task = Some((task, now + 20.));
+                    self.inner.ex[j].called = Some((task, now + 20.));
+                    self.inner.ex[j].called_kind = Some(PingKind::Gather);
+                    answered.push(j);
+                }
+                let _ = self.push_team_ping(i, team, target, PingKind::Gather, None, false, false);
+                (target, answered)
+            }
+            ChatCall::HelpMe => {
+                let pos = self.units[i].pos;
+                let ping = self.push_team_ping(i, team, pos, PingKind::Fight, None, true, false);
+                (pos, self.answer_ping(ping))
+            }
+            ChatCall::GoodJob => {
+                let answered: Vec<usize> = (0..10)
+                    .filter(|&j| {
+                        self.units[j].team == team
+                            && j != i
+                            && (j != 0 || self.inner.autopilot)
+                            && self.alive(j)
+                    })
+                    .collect();
+                if let Some(&j) = answered.first() {
+                    let who = self.hero_of(j).map_or("Ally", |h| HEROES[h]);
+                    self.inner.chat_log.push(ChatMessage {
+                        time: now,
+                        team,
+                        src: j,
+                        call,
+                        text: format!("[Allies] {who}: Good Job!"),
+                    });
+                }
+                (target, answered)
+            }
+            ChatCall::Missing => {
+                let caller_lane = self.inner.ex[i].lane;
+                let mut answered = vec![];
+                for j in 0..10 {
+                    if self.units[j].team != team
+                        || j == i
+                        || (j == 0 && !self.inner.autopilot)
+                        || !self.alive(j)
+                        || self.inner.ex[j].lane == caller_lane
+                    {
+                        continue;
+                    }
+                    let lane = self.inner.ex[j].lane;
+                    let task = Task::Defend(tower_index(team, lane, 0));
+                    self.inner.ex[j].caution_until = now + 12.;
+                    self.inner.ex[j].task = Some((task, now + 12.));
+                    self.inner.ex[j].called = Some((task, now + 12.));
+                    self.inner.ex[j].called_kind = Some(PingKind::Defend);
+                    answered.push(j);
+                }
+                let _ = self.push_team_ping(i, team, target, PingKind::Defend, None, false, false);
+                (target, answered)
+            }
+            ChatCall::OnMyWay => {
+                let _ = self.push_team_ping(i, team, target, PingKind::Gather, None, false, false);
+                let answered: Vec<usize> = (0..10)
+                    .filter(|&j| {
+                        self.units[j].team == team
+                            && j != i
+                            && (j != 0 || self.inner.autopilot)
+                            && self.alive(j)
+                            && self.units[j].pos.distance(target) <= 1600.
+                    })
+                    .collect();
+                (target, answered)
+            }
+            ChatCall::NeedWards => {
+                let mut answered = vec![];
+                if self.ward_stock(team) > 0 || (0..10).any(|j| self.owned(j, WATCHLIGHT) > 0) {
+                    for j in 0..10 {
+                        if self.units[j].team != team
+                            || j == i
+                            || (j == 0 && !self.inner.autopilot)
+                            || !self.alive(j)
+                            || !self.ward_carrier(j)
+                        {
+                            continue;
+                        }
+                        if self.owned(j, WATCHLIGHT) == 0
+                            && self.units[j].gold >= SHOP[WATCHLIGHT].2
+                        {
+                            self.buy_by(j, WATCHLIGHT);
+                        }
+                        if self.effective_items(j)[WATCHLIGHT] > 0 {
+                            let spot = (0..WARD_SPOTS.len())
+                                .filter(|&k| now >= WARD_SPOTS[k].from && !self.ward_covered(team, k))
+                                .filter(|&k| {
+                                    !self.path_under_tower(team, self.units[j].pos, WARD_SPOTS[k].pos(team))
+                                })
+                                .min_by(|&a, &b| {
+                                    self.units[j]
+                                        .pos
+                                        .distance(WARD_SPOTS[a].pos(team))
+                                        .total_cmp(&self.units[j].pos.distance(WARD_SPOTS[b].pos(team)))
+                                });
+                            if let Some(k) = spot {
+                                let task = Task::Ward(k);
+                                self.inner.ex[j].task = Some((task, now + 30.));
+                                self.inner.ex[j].called = Some((task, now + 30.));
+                                self.inner.ex[j].called_kind = Some(PingKind::Gather);
+                            }
+                        }
+                        answered.push(j);
+                        break;
+                    }
+                }
+                let _ = self.push_team_ping(i, team, target, PingKind::Gather, None, false, false);
+                (target, answered)
             }
         };
 
@@ -822,7 +969,7 @@ pub(crate) mod ping_tests {
     }
 
     /// Open ground by the top lane, far from every structure.
-    const SPOT: Vec2 = vec2(1000., 490.);
+    const SPOT: Vec2 = vec2(1500., 1500.);
 
     #[test]
     fn pings_are_rate_limited_and_only_the_pinging_team_hears_them() {
@@ -889,13 +1036,13 @@ pub(crate) mod ping_tests {
             g.ping_kind(0, tower_pos(0, 1, 0)),
             (PingKind::Defend, Some(ours))
         );
-        let near = tower_pos(0, 1, 0) + vec2(450., -300.);
+        let near = tower_pos(0, 1, 0) + vec2(-300., 250.);
         assert_eq!(g.ping_kind(0, near), (PingKind::Gather, None));
-        let c = g.push(1, Kind::Melee, tower_pos(0, 1, 0) + vec2(300., -250.));
+        let c = g.push(1, Kind::Melee, near);
         (g.units[c].hp, g.units[c].max_hp) = (420., 420.);
         g.update_sight();
         assert!(!g.hidden(c, 0));
-        assert_eq!(g.ping_kind(0, near), (PingKind::Defend, Some(ours)));
+        assert_eq!(g.ping_kind(0, near), (PingKind::Defend, Some(tower_index(0, 1, 1))));
         // an enemy hero in sight under it or near it: a fight on that hero
         g.units[6].pos = SPOT + vec2(80., 0.);
         g.update_sight();
@@ -1368,7 +1515,7 @@ pub(crate) mod ping_tests {
         g.units[6].pos = tower_pos(0, 2, 0) + vec2(250., 0.);
         g.update_sight();
         let n = g
-            .chat_wheel(ChatCall::Defend, vec2(2400., 2400.))
+            .chat_wheel(ChatCall::Defend, tower_pos(0, 2, 0))
             .expect("Defend! accepted");
         assert_eq!(n, 4);
         for j in 1..5 {

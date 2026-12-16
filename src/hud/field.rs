@@ -473,7 +473,7 @@ impl Match {
                 ui.mid("DENY", ui.mouse.x, ui.mouse.y - 16., 16., GOLD);
             } else if u.kind == Kind::Core && self.g.invulnerable(i) {
                 ui.mid(
-                    "Destroy any inner tower to expose this core",
+                    "Destroy any base tower to expose this core",
                     720.,
                     144.,
                     18.,
