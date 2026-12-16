@@ -15327,6 +15327,55 @@ mod tests {
         }
     }
 
+    /// An item completed in a full bag takes the slot its part leaves, before a
+    /// cheaper part from the backpack: bought at the fountain, or formed from a
+    /// courier delivery in lane.
+    #[test]
+    fn a_completed_item_takes_a_free_slot_before_a_backpacked_part() {
+        for courier in [false, true] {
+            let mut g = quiet(0);
+            g.set_auto_buy(false);
+            for k in [
+                EMBER_BLADE,
+                BASTION_PLATE,
+                SWIFT_BOOTS,
+                THIRST_FANG,
+                ASTRAL_ORB,
+                PENUMBRA_SILK,
+            ] {
+                g.units[0].items[k] = 1;
+            }
+            g.inner.purse[0].backpack_pool[FOCUS_PRISM] = 1;
+            g.sync_slots(0);
+            g.recompute(0);
+            g.units[0].gold = 10_000;
+            if courier {
+                g.inner.couriers[0].carry[CAIRN_BELT] = 1;
+                g.inner.couriers[0].carry[QUICKTHORN_GLOVES] = 1;
+                assert!(g.buy_recipe(BRIGHTIRON_CLEAVER));
+                g.hand_over(0);
+            } else {
+                // the held Blade, a new Belt and Gloves, and the recipe
+                g.units[0].pos = fountain(0);
+                assert!(g.buy(BRIGHTIRON_CLEAVER));
+            }
+            assert_eq!(
+                g.units[0].items[BRIGHTIRON_CLEAVER], 1,
+                "courier={courier}: the new Cleaver went to the backpack"
+            );
+            assert_eq!(
+                g.purse(0).backpack_pool[FOCUS_PRISM],
+                1,
+                "courier={courier}"
+            );
+            assert_eq!(
+                g.effective_items(0)[BRIGHTIRON_CLEAVER],
+                1,
+                "courier={courier}"
+            );
+        }
+    }
+
     #[test]
     fn the_courier_brings_the_stash_out_and_a_trip_home_empties_it() {
         let mut g = quiet(0);

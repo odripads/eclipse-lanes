@@ -205,10 +205,35 @@ fn ordered_slots<const N: usize>(
     out
 }
 
+/// Item kinds, the dearest first (equal prices in index order): the order free
+/// active slots are handed out in (`split_carried`), so an item just completed
+/// takes the slot its part left before a cheap part waiting in the backpack.
+const BY_WORTH: [usize; ITEM_KINDS] = {
+    let mut order = [0; ITEM_KINDS];
+    let mut i = 0;
+    while i < ITEM_KINDS {
+        order[i] = i;
+        i += 1;
+    }
+    // a stable insertion sort by full price
+    let mut i = 1;
+    while i < ITEM_KINDS {
+        let mut j = i;
+        while j > 0 && full_cost(order[j - 1]) < full_cost(order[j]) {
+            let k = order[j];
+            order[j] = order[j - 1];
+            order[j - 1] = k;
+            j -= 1;
+        }
+        i += 1;
+    }
+    order
+};
+
 /// Split active and backpack counts after recipes, keeping existing active items
 /// active whenever possible (a consumable stack keeps a slot only if it had
-/// one, so a new one never benches an item). The combined pool fits in at most
-/// nine slots.
+/// one, so a new one never benches an item); free active slots then go to the
+/// dearest items (`BY_WORTH`). The combined pool fits in at most nine slots.
 fn split_carried(
     combined: [usize; ITEM_KINDS],
     preferred: [usize; ITEM_KINDS],
@@ -234,7 +259,7 @@ fn split_carried(
             left[k] -= 1;
         }
     }
-    for k in 0..ITEM_KINDS {
+    for k in BY_WORTH {
         while left[k] > 0 {
             let mut next = active;
             next[k] += 1;
