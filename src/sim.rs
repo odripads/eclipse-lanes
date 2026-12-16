@@ -14868,12 +14868,23 @@ mod tests {
         let gold = g.units[0].gold;
         assert!(g.sell(SWIFT_BOOTS));
         assert_eq!(g.units[0].gold, gold + Game::sell_value(SWIFT_BOOTS));
-        // the hidden shop's part arrives directly; the other part and recipe meet
-        // in the stash and combine across owned zones immediately
+        // the hidden shop: its rare part into the inventory; for a completed item
+        // the rest waits in the stash with the recipe paid, and it forms where
+        // the parts meet
         g.units[0].pos = site(Site::Hidden);
         assert_eq!(g.shops_in_reach(0), AT_HIDDEN);
         assert!(g.buy(WRAITHSILK_CLOAK));
-        assert_eq!(g.owned(0, WRAITHSILK_CLOAK), 1);
+        assert_eq!(g.units[0].items[PENUMBRA_SILK], 1);
+        assert_eq!(g.purse(0).stash[GALEFEATHER_SASH], 1);
+        assert_eq!(g.purse(0).recipes[WRAITHSILK_CLOAK], 1);
+        assert!(g.courier_deliver());
+        for _ in 0..60 * 30 {
+            g.step(1. / 30.);
+            if g.units[0].items[WRAITHSILK_CLOAK] == 1 {
+                break;
+            }
+        }
+        assert_eq!(g.units[0].items[WRAITHSILK_CLOAK], 1, "never formed");
         assert_eq!(g.purse(0).recipes[WRAITHSILK_CLOAK], 0);
         assert_eq!(
             g.units[0].items[PENUMBRA_SILK] + g.units[0].items[GALEFEATHER_SASH],
@@ -15031,14 +15042,11 @@ mod tests {
             g.units[0].items[worn] = 1;
             g.units[0].gold = 20_000;
             assert!(g.set_goal(Some(goal)), "goal {}", SHOP[goal].0);
-            let state = g.quick_buy_state(0);
-            assert!(state == QuickBuy::Waiting(goal) || state == QuickBuy::None);
+            assert_eq!(g.quick_buy_state(0), QuickBuy::Waiting(goal));
             let spent = g.ledger(0).spent;
             let events = g.take_auto_purchases();
             assert!(!events.is_empty() && events.len() <= ITEM_KINDS);
-            if slots_used(&g.purse(0).stash) > 0 {
-                assert!(g.courier_deliver(), "dispatch {}", SHOP[goal].0);
-            }
+            assert!(g.courier_deliver(), "dispatch {}", SHOP[goal].0);
             for _ in 0..90 * 30 {
                 g.step(1. / 30.);
                 if g.owned(0, goal) > 0 {
@@ -15065,14 +15073,9 @@ mod tests {
         assert!(g.set_goal(Some(GALEBORNE_GREAVES)));
         assert!(g.buy(BASTION_PLATE));
         assert!(g.quick_buy());
-        if slots_used(&g.purse(0).stash) > 0 {
-            assert!(g.courier_deliver());
-            advance(&mut g, 4.);
-        }
-        assert!(matches!(
-            g.quick_buy_state(0),
-            QuickBuy::Waiting(GALEBORNE_GREAVES) | QuickBuy::None
-        ));
+        assert!(g.courier_deliver());
+        advance(&mut g, 4.);
+        assert_eq!(g.quick_buy_state(0), QuickBuy::Waiting(GALEBORNE_GREAVES));
         let spent = g.ledger(0).spent;
         g.set_auto_buy(true);
         for _ in 0..300 {
@@ -15264,13 +15267,12 @@ mod tests {
         g.units[0].items[SWIFT_BOOTS] = 1;
         g.units[0].gold = 10_000;
         let plan = g.purchase_plan(0, GALEBORNE_GREAVES).unwrap();
-        assert!(!plan.pending);
-        assert_eq!(plan.formed, [GALEBORNE_GREAVES]);
-        assert_eq!(plan.destination, Destination::Bag);
+        assert!(plan.pending);
+        assert_eq!(plan.destination, Destination::Stash);
         assert!(g.buy(GALEBORNE_GREAVES));
         assert_eq!(
             g.purchase_plan(0, GALEBORNE_GREAVES),
-            Err(PurchaseRefusal::Owned)
+            Err(PurchaseRefusal::Waiting)
         );
 
         let mut g = quiet(0);
@@ -15282,6 +15284,44 @@ mod tests {
         assert_eq!(plan.formed, [GALEBORNE_GREAVES]);
         assert_eq!(plan.destination, Destination::Bag);
         assert!(!plan.pending);
+    }
+
+    /// Parts in the stash meet the parts a hero carries only at the base shop:
+    /// a recipe paid in lane (with the item, by hand, or by the quick-buy goal)
+    /// waits for the courier or the trip home.
+    #[test]
+    fn stash_parts_meet_carried_parts_only_at_the_base() {
+        for how in ["buy", "recipe", "goal"] {
+            let mut g = quiet(0);
+            g.set_auto_buy(how == "goal");
+            g.units[0].items[SWIFT_BOOTS] = 1;
+            g.sync_slots(0);
+            g.units[0].gold = 10_000;
+            assert_eq!(g.shops_in_reach(0), 0);
+            match how {
+                "buy" => assert!(g.buy(GALEBORNE_GREAVES)),
+                "recipe" => {
+                    g.inner.purse[0].stash[BASTION_PLATE] = 1;
+                    assert!(g.buy_recipe(GALEBORNE_GREAVES));
+                }
+                _ => assert!(g.set_goal(Some(GALEBORNE_GREAVES))),
+            }
+            assert_eq!(
+                g.units[0].items[GALEBORNE_GREAVES], 0,
+                "{how}: the Greaves formed in lane"
+            );
+            assert_eq!(g.units[0].items[SWIFT_BOOTS], 1, "{how}");
+            assert_eq!(g.purse(0).stash[BASTION_PLATE], 1, "{how}");
+            assert_eq!(g.purse(0).recipes[GALEBORNE_GREAVES], 1, "{how}");
+            // home, they meet
+            g.units[0].pos = fountain(0);
+            steps(&mut g, 0.1);
+            assert_eq!(
+                g.units[0].items[GALEBORNE_GREAVES], 1,
+                "{how}: never formed"
+            );
+            assert_eq!(g.purse(0).recipes[GALEBORNE_GREAVES], 0, "{how}");
+        }
     }
 
     /// A consumable joining a full bag waits in the backpack: it never benches an

@@ -677,8 +677,9 @@ impl Game {
             }
             recipes[c] += pay[c];
         }
-        let combine_zones = !self.ember_reviving(i);
-        combine_pools(&mut inv, &mut stash, &mut recipes, combine_zones, &self.carried(i));
+        // the stash and what the hero carries meet only at its base shop
+        let together = reach & AT_BASE != 0 && !self.ember_reviving(i);
+        combine_pools(&mut inv, &mut stash, &mut recipes, together, &self.carried(i));
         while slots_used(&inv) > MAX_ITEMS + BACKPACK_SLOTS {
             let spill = std::iter::once(k)
                 .chain((0..ITEM_KINDS).rev().filter(|&c| buy[c] > 0))
@@ -827,7 +828,13 @@ impl Game {
             let preferred = self.units[i].items;
             let mut combined = sum_pools(&preferred, &p.backpack_pool);
             let before = combined.iter().zip(p.stash.iter()).map(|(a, b)| a + b).sum::<usize>();
-            combine_pools(&mut combined, &mut p.stash, &mut p.recipes, combine_zones, &carried);
+            combine_pools(
+                &mut combined,
+                &mut p.stash,
+                &mut p.recipes,
+                together && combine_zones,
+                &carried,
+            );
             if together {
                 // the stash empties into active inventory, then backpack, at base
                 for k in 0..ITEM_KINDS {
