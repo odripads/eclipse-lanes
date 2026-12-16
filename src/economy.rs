@@ -777,7 +777,7 @@ impl Game {
         }
         let goal = self.inner.purse[i].goal;
         let had = goal.map_or(0, |g| self.owned(i, g));
-        let before = self.bag_layout(i);
+        let bag_before = self.bag_layout(i);
         if k == WATCHLIGHT {
             let t = self.units[i].team.min(1);
             self.inner.ward_stock[t] -= 1;
@@ -796,7 +796,7 @@ impl Game {
         if goal.is_some_and(|g| self.owned(i, g) > had) {
             self.inner.purse[i].goal = None;
         }
-        self.after_change_from(i, true, before);
+        self.after_change_from(i, true, bag_before);
         true
     }
 
@@ -821,13 +821,13 @@ impl Game {
     /// the inventory at the base shop, a goal reached is cleared, the goal's
     /// recipes are paid once its parts are together, and slots and stats follow.
     fn after_change(&mut self, i: usize, changed: bool) {
-        let before = self.bag_layout(i);
-        self.after_change_from(i, changed, before);
+        let bag_before = self.bag_layout(i);
+        self.after_change_from(i, changed, bag_before);
     }
 
-    /// `after_change` for a change already made to the bag, `before` being its
-    /// layout from before that change (`bag_layout`).
-    fn after_change_from(&mut self, i: usize, changed: bool, before: BagLayout) {
+    /// `after_change` for a change already made to the bag, `bag_before` being
+    /// its layout from before that change (`bag_layout`).
+    fn after_change_from(&mut self, i: usize, changed: bool, bag_before: BagLayout) {
         let held = self.units[i].items;
         let held_backpack = self.inner.purse[i].backpack_pool;
         let goal_had = self.inner.purse[i].goal.map_or(0, |g| self.owned(i, g));
@@ -889,7 +889,7 @@ impl Game {
         }
         self.sync_slots(i);
         // before the stats, which leave out an item still waiting
-        self.unpack_delay(i, before);
+        self.unpack_delay(i, bag_before);
         if changed || self.units[i].items != held || self.inner.purse[i].backpack_pool != held_backpack {
             self.recompute(i);
         }
@@ -907,11 +907,11 @@ impl Game {
     /// Away from the base shop, an item a re-sort brought out of the backpack
     /// (into a slot a sale, a used charge or a recipe freed, say) waits
     /// `BACKPACK_CD` like one moved by hand, so the bag never swaps for free.
-    fn unpack_delay(&mut self, i: usize, before: BagLayout) {
+    fn unpack_delay(&mut self, i: usize, bag_before: BagLayout) {
         if self.shops_in_reach(i) & AT_BASE != 0 {
             return;
         }
-        let (slots, backpack) = before;
+        let (slots, backpack) = bag_before;
         let now = self.item_slots(i);
         let p = &mut self.inner.purse[i];
         let mut out: [usize; ITEM_KINDS] =
@@ -1673,7 +1673,7 @@ impl Game {
     fn hand_over(&mut self, h: usize) {
         let goal = self.inner.purse[h].goal;
         let had = goal.map_or(0, |g| self.owned(h, g));
-        let before = self.bag_layout(h);
+        let bag_before = self.bag_layout(h);
         let scrolls = std::mem::take(&mut self.inner.couriers[h].carry[LODESTAR]);
         self.inner.purse[h].tp_scrolls += scrolls;
         let plan = self.hand_over_plan(h, self.inner.couriers[h].carry, self.inner.purse[h].stash);
@@ -1690,7 +1690,7 @@ impl Game {
             c.deliveries += 1;
             let at = self.units[h].pos;
             self.cue(at, Cue::Delivered { unit: h });
-            self.after_change_from(h, true, before);
+            self.after_change_from(h, true, bag_before);
         }
     }
 
