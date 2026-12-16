@@ -15684,6 +15684,70 @@ mod tests {
         assert_eq!(g.ledger(0).granted, price);
     }
 
+    /// A scroll bought where no shop sells it waits in the stash like any item.
+    /// The courier, or the trip home, puts it in the scroll slot, never in a bag
+    /// slot, however full the bag and backpack are.
+    #[test]
+    fn a_scroll_bought_away_from_its_shops_waits_in_the_stash() {
+        let mut g = quiet(0);
+        g.set_auto_buy(false);
+        for k in [
+            EMBER_BLADE,
+            BASTION_PLATE,
+            FOCUS_PRISM,
+            SWIFT_BOOTS,
+            THIRST_FANG,
+            ASTRAL_ORB,
+        ] {
+            g.units[0].items[k] = 1;
+        }
+        for k in [CAIRN_BELT, PENUMBRA_SILK, MOONDEW_BEAD] {
+            g.inner.purse[0].backpack_pool[k] = 1;
+        }
+        g.sync_slots(0);
+        g.recompute(0);
+        g.units[0].gold = 1000;
+        assert_eq!(g.shops_in_reach(0), 0);
+        let plan = g.purchase_plan(0, LODESTAR).unwrap();
+        assert_eq!(plan.destination, Destination::Stash);
+        assert!(g.buy(LODESTAR));
+        assert_eq!(
+            g.purse(0).tp_scrolls,
+            0,
+            "a scroll bought in lane is in the slot"
+        );
+        assert_eq!(g.purse(0).stash[LODESTAR], 1);
+        assert!(!g.teleport(fountain(0)), "read a scroll still in the stash");
+        // the courier hands it over into the scroll slot, the bag full or not
+        assert_eq!(g.courier_delivery(), Delivery::Queued);
+        for _ in 0..90 * 30 {
+            g.step(1. / 30.);
+            if g.purse(0).tp_scrolls > 0 {
+                break;
+            }
+        }
+        assert_eq!(g.purse(0).tp_scrolls, 1, "never handed over");
+        assert_eq!(
+            g.units[0].items[LODESTAR] + g.purse(0).backpack_pool[LODESTAR],
+            0
+        );
+        assert_eq!(g.courier(0).carry[LODESTAR], 0);
+        assert_eq!(g.held(0), MAX_ITEMS);
+        // a side shop sells it in person: straight into the slot
+        g.units[0].pos = SHOP_SITES.iter().find(|s| s.0 == Site::Side).unwrap().1;
+        assert!(g.buy(LODESTAR));
+        assert_eq!(g.purse(0).tp_scrolls, 2);
+        // one bought in lane goes into the slot once the hero is home
+        g.units[0].pos = ARENA;
+        assert!(g.buy(LODESTAR));
+        assert_eq!(g.purse(0).stash[LODESTAR], 1);
+        g.units[0].pos = fountain(0);
+        steps(&mut g, 0.1);
+        assert_eq!(g.purse(0).tp_scrolls, 3);
+        assert_eq!(g.purse(0).stash[LODESTAR], 0);
+        assert_eq!(g.held(0), MAX_ITEMS);
+    }
+
     /// A lab game with one Lodestar Scroll in the player's bag.
     fn with_scroll(hero: usize) -> Game {
         let mut g = quiet(hero);

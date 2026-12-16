@@ -133,8 +133,10 @@ are and send their own courier for whatever waits in their stash.
 ## The Lodestar Scroll
 
 A teleport. Every hero starts with one and is given one more each time it
-dies; more cost 100 at the base and side shops. They stack in one slot and
-can't be sold (the free ones would mint gold).
+dies; more cost 100 at the base and side shops. Bought anywhere else, a scroll
+waits in the stash like any item until the courier brings it or you are home.
+They stack in one slot of their own, outside the inventory, and can't be sold
+(the free ones would mint gold).
 
 - **T** (or the scroll's slot key) aims it; a **left click** in the world or on
   the minimap picks the allied tower nearest the click, or the fountain area if

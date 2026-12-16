@@ -638,10 +638,9 @@ impl Game {
         }
         let reach = self.shops_in_reach(i);
         let p = &self.inner.purse[i];
-        if k == LODESTAR {
-            if shop_stock(k) & reach == 0 && ITEMS[k].sold & AT_BASE == 0 {
-                return Err(PurchaseRefusal::Unavailable);
-            }
+        // a scroll bought in person goes straight into the scroll slot; bought
+        // anywhere else, it waits in the stash like any item
+        if k == LODESTAR && shop_stock(k) & reach != 0 {
             return Ok(Deal {
                 gold: ITEMS[k].cost,
                 inv: self.units[i].items,
@@ -783,7 +782,7 @@ impl Game {
         let p = &mut self.inner.purse[i];
         p.ledger.spent += d.gold;
         p.backpack_pool = d.backpack;
-        if k == LODESTAR {
+        if k == LODESTAR && d.destination == Destination::Bag {
             p.tp_scrolls += 1;
         }
         p.stash = d.stash;
@@ -821,6 +820,14 @@ impl Game {
         let held_backpack = self.inner.purse[i].backpack_pool;
         let goal_had = self.inner.purse[i].goal.map_or(0, |g| self.owned(i, g));
         let carried = self.carried(i);
+        // a scroll on the hero (or in the stash, once home) goes into the
+        // scroll slot, whatever room the bag has
+        let home = self.shops_in_reach(i) & AT_BASE != 0;
+        let p = &mut self.inner.purse[i];
+        let stashed = if home { std::mem::take(&mut p.stash[LODESTAR]) } else { 0 };
+        p.tp_scrolls += stashed
+            + std::mem::take(&mut p.backpack_pool[LODESTAR])
+            + std::mem::take(&mut self.units[i].items[LODESTAR]);
         for _ in 0..4 {
             let together = self.shops_in_reach(i) & AT_BASE != 0;
             let combine_zones = !self.ember_reviving(i);
@@ -1376,7 +1383,8 @@ impl Game {
             &self.inner.purse[i].recipes,
             &[0; ITEM_KINDS],
         );
-        if !self.hand_over_plan(i, carry, stash).moved {
+        // a scroll always fits: it goes into the scroll slot
+        if carry[LODESTAR] == 0 && !self.hand_over_plan(i, carry, stash).moved {
             return Delivery::NoSpace;
         }
         self.inner.couriers[i].called = true;
@@ -1614,12 +1622,15 @@ impl Game {
     }
 
     /// Hero `h`'s courier gives it what fits in its inventory, including
-    /// anything that forms immediately from the handover.
+    /// anything that forms immediately from the handover, and every scroll it
+    /// carries (into the scroll slot, whatever room the bag has).
     fn hand_over(&mut self, h: usize) {
         let goal = self.inner.purse[h].goal;
         let had = goal.map_or(0, |g| self.owned(h, g));
+        let scrolls = std::mem::take(&mut self.inner.couriers[h].carry[LODESTAR]);
+        self.inner.purse[h].tp_scrolls += scrolls;
         let plan = self.hand_over_plan(h, self.inner.couriers[h].carry, self.inner.purse[h].stash);
-        if plan.moved {
+        if plan.moved || scrolls > 0 {
             self.units[h].items = plan.inv;
             self.inner.purse[h].backpack_pool = plan.backpack;
             self.inner.purse[h].stash = plan.stash;
