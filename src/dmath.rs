@@ -82,10 +82,13 @@ mod tests {
         files
             .into_iter()
             .map(|(name, text)| {
-                let cut = ["#[cfg(test)]\nmod ", "#[cfg(test)]\n    mod "]
-                    .iter()
-                    .filter_map(|m| text.find(m))
-                    .min()
+                // the first `#[cfg(test)]` that opens a test module; a Windows
+                // checkout may end its lines with CRLF, so skip any whitespace
+                let cut = text
+                    .match_indices("#[cfg(test)]")
+                    .map(|(at, m)| at + m.len())
+                    .find(|&end| text[end..].trim_start().starts_with("mod "))
+                    .map(|end| end - "#[cfg(test)]".len())
                     .unwrap_or(text.len());
                 (name, &text[..cut])
             })
