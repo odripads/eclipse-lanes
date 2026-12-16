@@ -2398,7 +2398,8 @@ func _talent_panel(st: Dictionary) -> void:
 	var m := root.get_local_mouse_position()
 	# header
 	Ui.text(root, "TALENT TREE", Vector2(panel.position.x + 18.0, panel.position.y + 28.0), 20, Defs.GOLD, Ui.display())
-	Ui.text(root, Defs.HEROES[clampi(hero_idx, 0, Defs.HEROES.size() - 1)], Vector2(panel.position.x + 158.0, panel.position.y + 27.0), 15, Defs.SOFT, Ui.bold())
+	var name_x := panel.position.x + 18.0 + Ui.width_of("TALENT TREE", 20, Ui.display()) + 14.0
+	Ui.text(root, Defs.HEROES[clampi(hero_idx, 0, Defs.HEROES.size() - 1)], Vector2(name_x, panel.position.y + 27.0), 15, Defs.SOFT, Ui.bold())
 	var max_lvl := SimBridge.max_level()
 	var right_head := ("+%d point%s ready    •    Lv %d / %d" % [pts, "" if pts == 1 else "s", lvl, max_lvl]) if pts > 0 else ("Lv %d / %d" % [lvl, max_lvl])
 	Ui.right(root, right_head, panel.end.x - 18.0, panel.position.y + 27.0, 14, Defs.GOLD if pts > 0 else Defs.SOFT, Ui.bold())
@@ -3551,24 +3552,34 @@ func _favor_chip(st: Dictionary, r: Rect2) -> bool:
 	Ui.right(root, "%d s" % ceili(favor[t]), r.end.x - 10, r.position.y + 21, 15, Defs.LIGHT, Ui.bold())
 	return true
 
+## Where a toast, warning or alert sits: above the channel bar, or above the talent tree
+## while it is open (it would hide the talents, just when a level-up toast shows).
+func _message_rect(w: float, h: float) -> Rect2:
+	var r := message_rect(_vp, w, h)
+	if battle.talent_panel_open() and not modal():
+		var top := talent_panel_rect(_vp).position.y - 12.0
+		if r.end.y > top:
+			r.position.y = top - h
+	return r
+
 func _messages(st: Dictionary) -> void:
 	var cx := _vp.x * 0.5
 	if _rally_ack_t > 0.0 and _rally_ack != "":
 		var ra := clampf(_rally_ack_t * 2.5, 0.0, 1.0)
 		var rw := maxf(Ui.width_of(_rally_ack, 15, Ui.bold()) + 44.0, 220.0)
-		var base := message_rect(_vp, rw, 42.0)
+		var base := _message_rect(rw, 42.0)
 		var rr := Rect2(cx - rw * 0.5, base.position.y - 36.0, rw, 28.0)
 		var border := Defs.CHAT_C[3] if _rally_retreat else (Defs.TEAM[0] if _rally_ack_n > 0 else Defs.SOFT)
 		Ui.panel(root, rr, Color(Defs.INK, 0.92 * ra), Color(border, 0.85 * ra), 5, 1, false)
 		Ui.mid(root, _rally_ack, cx, rr.end.y - 8, 15, Color(border.lightened(0.28), ra), Ui.bold())
 	var w := _warning(st)
 	if w != "":
-		var r := message_rect(_vp, 520, 46)
+		var r := _message_rect(520, 46)
 		Ui.panel(root, r, Defs.INK, Defs.TEAM[1])
 		Ui.mid(root, w, cx, r.end.y - 15, 20, Defs.LIGHT, Ui.bold())
 		return
 	if _alert_t > 0.0:
-		var r := message_rect(_vp, 480, 42)
+		var r := _message_rect(480, 42)
 		Ui.panel(root, r, Defs.INK, _alert_c)
 		Ui.mid(root, _alert, cx, r.end.y - 14, 19, Defs.LIGHT)
 		return
@@ -3599,7 +3610,7 @@ func _messages(st: Dictionary) -> void:
 		msg = "Attack-move    •    Click a target or the ground"
 	if msg != "":
 		var tw := Ui.width_of(msg, 19) + 60
-		var r := message_rect(_vp, tw, 42)
+		var r := _message_rect(tw, 42)
 		var a := clampf(_toast_t * 3.0, 0.0, 1.0) if _toast_t > 0.0 else 1.0
 		Ui.panel(root, r, Color(Defs.INK, 0.92 * a), Color(Defs.SOFT, 0.6 * a))
 		Ui.mid(root, msg, cx, r.end.y - 14, 19, Color(Defs.LIGHT, a))

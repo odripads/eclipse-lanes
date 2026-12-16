@@ -5770,6 +5770,10 @@ func _wave3() -> void:
 	var opened := b.talent_panel_open() and not b.talent_armed
 	await _draw_hud_now(hud, b)
 	var opts := hud.rects.has("talent_0_0") and hud.rects.has("talent_0_1") and hud.rects.has("talent_3_1")
+	# a toast while the tree is open (the level-up one) sits above it, not over the talents
+	var toast_r := hud._message_rect(480.0, 42.0)
+	var toast_clear := hud.rects.has("talent_panel") and toast_r.position.y > 0.0 \
+		and not toast_r.intersects(hud.rects["talent_panel"] as Rect2)
 	_click(hud, _drawn(hud, "talent_0_1"), MOUSE_BUTTON_LEFT)
 	st = b.bridge.hero_state(0)
 	var click_pick := (st["talents"] as PackedInt32Array)[0] == 2 and int(st["talent_points"]) == 0 and not b.talent_panel_open()
@@ -5792,9 +5796,9 @@ func _wave3() -> void:
 	_click(hud, _drawn(hud, "talent_2_0"), MOUSE_BUTTON_LEFT)
 	var click_pick2 := (b.bridge.hero_state(0)["talents"] as PackedInt32Array)[2] == 1
 	b.close_talents()
-	_check("wave3", opened and opts and click_pick and key_armed and esc_closed and key_pick and item_key and click_pick2,
-		"the drawn button opens the tree unarmed %s with its talents drawn %s; a click takes the right level 10 talent and the tree closes %s; the talent key arms %s, Esc closes without a pick %s, then 1 takes the left level 15 talent %s; opened by the button 1 stays an item key %s, a click takes the level 20 talent %s" % [
-			opened, opts, click_pick, key_armed, esc_closed, key_pick, item_key, click_pick2])
+	_check("wave3", opened and opts and toast_clear and click_pick and key_armed and esc_closed and key_pick and item_key and click_pick2,
+		"the drawn button opens the tree unarmed %s with its talents drawn %s and toasts above it %s; a click takes the right level 10 talent and the tree closes %s; the talent key arms %s, Esc closes without a pick %s, then 1 takes the left level 15 talent %s; opened by the button 1 stays an item key %s, a click takes the level 20 talent %s" % [
+			opened, opts, toast_clear, click_pick, key_armed, esc_closed, key_pick, item_key, click_pick2])
 
 	# --- 5. the second chat wheel (U): drawn with its header and icons, a sector fired
 	_key(b, Settings.key_for("chat_wheel_2") as Key)
