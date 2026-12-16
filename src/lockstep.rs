@@ -69,6 +69,8 @@ pub enum Command {
     Fortify,
     /// Sent by the host when the seat's player leaves: the bots take the hero.
     Leave,
+    /// Sent by the host when a player who left comes back: the hero is theirs again.
+    Join,
 }
 
 /// What a command did, for the issuing player's client (refusal toasts, click
@@ -121,8 +123,9 @@ pub mod cmd {
     pub const UNIT_SPECIAL: u8 = 29;
     pub const FORTIFY: u8 = 30;
     pub const LEAVE: u8 = 31;
+    pub const JOIN: u8 = 32;
     /// One past the last kind.
-    pub const END: u8 = 32;
+    pub const END: u8 = 33;
 }
 
 /// Little-endian reader over a byte slice; every read fails cleanly past the end.
@@ -197,6 +200,7 @@ impl Command {
             UnitSpecial { .. } => cmd::UNIT_SPECIAL,
             Fortify => cmd::FORTIFY,
             Leave => cmd::LEAVE,
+            Join => cmd::JOIN,
         }
     }
 
@@ -285,6 +289,7 @@ impl Command {
             cmd::UNIT_SPECIAL => UnitSpecial { unit: int(0)? },
             cmd::FORTIFY => Fortify,
             cmd::LEAVE => Leave,
+            cmd::JOIN => Join,
             _ => return None,
         })
     }
@@ -345,7 +350,7 @@ impl Command {
                 n(out, target);
                 n(out, id);
             }
-            Stop | Hold | Home | Deliver | Recall | Buyback | Pearl | Fortify | Leave => {}
+            Stop | Hold | Home | Deliver | Recall | Buyback | Pearl | Fortify | Leave | Join => {}
         }
     }
 
@@ -442,6 +447,7 @@ impl Command {
             cmd::UNIT_SPECIAL => UnitSpecial { unit: w.i32()? },
             cmd::FORTIFY => Fortify,
             cmd::LEAVE => Leave,
+            cmd::JOIN => Join,
             _ => return None,
         })
     }
@@ -563,8 +569,15 @@ impl Fnv {
     fn u64(&mut self, v: u64) {
         self.bytes(&v.to_le_bytes());
     }
+    /// A float by value: both zeros fold alike, and every NaN alike (platforms
+    /// disagree on a zero's sign out of `min`, and on a NaN's bits; neither is play).
     fn f32(&mut self, v: f32) {
-        self.bytes(&v.to_bits().to_le_bytes());
+        let bits = if v.is_nan() {
+            0x7FC0_0000
+        } else {
+            (v + 0.).to_bits()
+        };
+        self.bytes(&bits.to_le_bytes());
     }
 }
 
@@ -686,6 +699,10 @@ impl Game {
                 if self.inner.human_mask & (1 << i) != 0 {
                     self.set_human_mask(self.inner.human_mask & !(1 << i));
                 }
+                Outcome::Done
+            }
+            Join => {
+                self.set_human_mask(self.inner.human_mask | 1 << i);
                 Outcome::Done
             }
         }
@@ -916,6 +933,7 @@ mod lockstep_tests {
             UnitSpecial { unit: 263 },
             Fortify,
             Leave,
+            Join,
         ]
     }
 
@@ -1215,6 +1233,64 @@ mod lockstep_tests {
         );
     }
 
+    /// The state hash every 30 s of a fixed online match (seed 20261216, scripted
+    /// humans in seats 0 and 5, bots elsewhere), as this repo's sim computes it. Every
+    /// platform must compute exactly these: a Mac host and a Windows guest step the
+    /// same match only if their sims agree to the bit.
+    const GOLDEN: [(u32, u64); 6] = [
+        (900, 0x3AC9EB8DE9CFD6E8),
+        (1800, 0x42383A878C77143E),
+        (5400, 0x8C148C5A6A493483),
+        (9000, 0x516551FE230DD0DD),
+        (18000, 0x624132D60F6A4180),
+        (27000, 0x68134611C02DE002),
+    ];
+
+    #[test]
+    fn cross_platform_golden_hash() {
+        let seed = 20261216;
+        let mut g = online_match(seed);
+        let mut seqs = [0u16; 10];
+        let mut seen = vec![];
+        let mut orders = 0usize;
+        for tick in 1..=GOLDEN[GOLDEN.len() - 1].0 {
+            let turn = Turn::decode(&turn_bytes(&g, &[0, 5], tick, &mut seqs)).expect("turn");
+            orders += turn.orders.len();
+            g.apply_turn(&turn);
+            g.step(TICK);
+            if tick % 900 == 0 {
+                seen.push((tick, g.state_hash()));
+            }
+            if g.winner.is_some() {
+                break;
+            }
+        }
+        let report = seen
+            .iter()
+            .map(|(t, h)| format!("({t}, 0x{h:016X}),"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        println!(
+            "{}: {orders} scripted orders, {:.0} s, score {:?}, every 30 s:\n{report}",
+            std::env::consts::OS,
+            g.time,
+            g.score
+        );
+        for &(tick, want) in &GOLDEN {
+            let got = seen.iter().find(|s| s.0 == tick).map(|s| s.1);
+            assert_eq!(
+                got,
+                Some(want),
+                "{} ({}): the sim's state hash at tick {tick} isn't the golden one, so this \
+                 platform plays different matches from the others (or the sim changed: then \
+                 update GOLDEN). Computed every 30 s:\n{report}",
+                std::env::consts::OS,
+                std::env::consts::ARCH
+            );
+        }
+        assert!(orders > 300, "the scripted players were busy ({orders} orders)");
+    }
+
     #[test]
     fn a_dropped_seat_is_handed_to_the_bots_at_its_tick() {
         // humans in seats 0 and 5; seat 5's player walks out to the river, then
@@ -1283,5 +1359,29 @@ mod lockstep_tests {
         assert_eq!(a.inner.human_mask, 1);
         assert_eq!(a.state_hash(), before);
         assert!(a.inner.ex[..10].iter().zip(&timers).all(|(e, &t)| e.ai_t == t));
+        b.apply_command(5, &Command::Leave);
+        // the player reconnects: the host's Join hands the hero back on every peer
+        let join = Issued {
+            seat: 5,
+            seq: 0,
+            cmd: Command::Join,
+        };
+        run(&mut a, &mut b, &mut tick, 1., vec![join]);
+        assert!(a.is_human(5) && b.is_human(5), "seat 5 is its player's again");
+        assert_eq!(a.inner.human_mask, 1 | 1 << 5);
+        let back = Issued {
+            seat: 5,
+            seq: 2,
+            cmd: Command::Ground {
+                x: spot.x,
+                y: spot.y,
+                attack: false,
+            },
+        };
+        run(&mut a, &mut b, &mut tick, 25., vec![back]);
+        assert!(
+            a.units[5].pos.distance(spot) < 60. || !a.alive(5),
+            "the player's order moves the hero again"
+        );
     }
 }

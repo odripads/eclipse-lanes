@@ -284,7 +284,7 @@ fn rim_trees(out: &mut Vec<Filler>, p: Vec2, gx: i32, gy: i32, step: f32, struct
     push(q, scale, variant, hash(gx, gy, 16) * tau);
     if clump > 0.55 && hash(gx, gy, 26) > 0.45 {
         let a = hash(gx, gy, 27) * tau;
-        let at = q + vec2(a.cos(), a.sin()) * step * (0.42 + 0.2 * hash(gx, gy, 28));
+        let at = q + crate::dmath::unit(a) * step * (0.42 + 0.2 * hash(gx, gy, 28));
         let v = if hash(gx, gy, 29) < 0.7 {
             variant
         } else {

@@ -195,7 +195,10 @@ fn rays(bits: &mut [u64], p: Vec2, r: f32, tier: u8) {
     let r2 = r * r;
     let mut cast = |ti: i32, tj: i32| {
         let d = center(ti, tj) - p;
-        let (si, sj) = (d.x.signum() as i32, d.y.signum() as i32);
+        let (si, sj) = (
+            crate::dmath::sign(d.x) as i32,
+            crate::dmath::sign(d.y) as i32,
+        );
         let next = |c: i32, s: i32| (c + (s > 0) as i32) as f32 * CELL;
         let (mut i, mut j) = (ci, cj);
         let mut tx = if d.x != 0. {

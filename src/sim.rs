@@ -2938,7 +2938,7 @@ impl Game {
             t.attack_speed += n * s.attack_speed;
             t.hp_regen += n * s.hp_regen;
             t.mana_regen += n * s.mana_regen;
-            dodge *= (1. - s.evasion).powf(n);
+            dodge *= crate::dmath::powf(1. - s.evasion, n);
         }
         t.speed += boots;
         t.evasion = 1. - dodge;
@@ -4376,7 +4376,7 @@ impl Game {
                 // along the shot, are bound to each other (both stunned)
                 let t = rv([1.0, 1.4, 1.8, 2.2]);
                 let away = (tp - pos).try_normalize().unwrap_or(dir);
-                let cos = SHACKLE_CONE.to_radians().cos();
+                let cos = crate::dmath::cos(SHACKLE_CONE.to_radians());
                 let partner = self
                     .enemies_where(team, |g, j| {
                         let v = g.units[j].pos - tp;
@@ -4695,7 +4695,7 @@ impl Game {
             (9, 0) => {
                 let d = rv([80., 130., 180., 230.]) + 0.8 * ap;
                 let hush = rv([1.0, 1.25, 1.5, 1.75]);
-                let cos = 30f32.to_radians().cos();
+                let cos = crate::dmath::cos(30f32.to_radians());
                 let hits = self.enemies_where(team, |g, j| {
                     let v = g.units[j].pos - pos;
                     let l = v.length();
@@ -4779,7 +4779,7 @@ impl Game {
             // ---- Tresdar
             (11, 0) => {
                 let d = rv([60., 95., 130., 165.]) + 0.4 * ap + 0.7 * atk;
-                let cos = 30f32.to_radians().cos();
+                let cos = crate::dmath::cos(30f32.to_radians());
                 let hits = self.enemies_where(team, |g, j| {
                     let v = g.units[j].pos - pos;
                     let l = v.length();
@@ -6711,17 +6711,17 @@ impl Game {
             // pass on the side away from the centre: rotate the bearing by the
             // tangent angle (inside the body, walk straight along its face)
             let a = if d > r {
-                (r / d).asin()
+                crate::dmath::asin(r / d)
             } else {
                 std::f32::consts::FRAC_PI_2
             };
-            let mut dir = Vec2::from_angle(-side.signum() * a).rotate(u);
+            let mut dir = Vec2::from_angle(-crate::dmath::sign(side) * a).rotate(u);
             // Structures are not on the nav grid, so a path can run past a plinth
             // with rocks or a cliff on the near side: when that tangent is blocked
             // within a few steps, pass on the far side instead.
             let grid = nav::grid();
             if !grid.line_clear(pos, pos + dir * STEER_PROBE) {
-                let other = Vec2::from_angle(side.signum() * a).rotate(u);
+                let other = Vec2::from_angle(crate::dmath::sign(side) * a).rotate(u);
                 if grid.line_clear(pos, pos + other * STEER_PROBE) {
                     dir = other;
                 }
@@ -7972,7 +7972,7 @@ impl Game {
             return Vec2::ZERO;
         }
         let a = std::f32::consts::TAU * n as f32 / m as f32 + 0.6;
-        vec2(a.cos(), a.sin()) * if m == 2 { 48. } else { 62. }
+        crate::dmath::unit(a) * if m == 2 { 48. } else { 62. }
     }
 
     /// Fill each camp on its schedule: 0:30, then every minute mark, when its box is

@@ -448,7 +448,10 @@ impl Grid {
         let (mut i, mut j) = ((a.x / CELL) as i32, (a.y / CELL) as i32);
         let (bi, bj) = ((b.x / CELL) as i32, (b.y / CELL) as i32);
         let d = b - a;
-        let (si, sj) = (d.x.signum() as i32, d.y.signum() as i32);
+        let (si, sj) = (
+            crate::dmath::sign(d.x) as i32,
+            crate::dmath::sign(d.y) as i32,
+        );
         let next = |c: i32, s: i32| (c + (s > 0) as i32) as f32 * CELL;
         let mut tx = if d.x != 0. {
             (next(i, si) - a.x) / d.x

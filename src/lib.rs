@@ -2,6 +2,7 @@
 // the shared tiers the same way in both.
 extern crate self as eclipse_lanes;
 pub mod contract;
+pub mod dmath;
 pub mod items;
 pub mod kit;
 pub mod layout;
