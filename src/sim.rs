@@ -15284,6 +15284,49 @@ mod tests {
         assert!(!plan.pending);
     }
 
+    /// A consumable joining a full bag waits in the backpack: it never benches an
+    /// item already in an active slot, bought at the fountain or handed over.
+    #[test]
+    fn a_consumable_does_not_bench_an_active_item() {
+        let blink = active_slot(BLINK_DAGGER).unwrap();
+        for courier in [false, true] {
+            let mut g = quiet(0);
+            g.set_auto_buy(false);
+            for k in [
+                EMBER_BLADE,
+                BASTION_PLATE,
+                FOCUS_PRISM,
+                SWIFT_BOOTS,
+                THIRST_FANG,
+                BLINK_DAGGER,
+            ] {
+                g.units[0].items[k] = 1;
+            }
+            g.sync_slots(0);
+            g.recompute(0);
+            if courier {
+                g.inner.couriers[0].carry[DAWNMILK_FLASK] = 1;
+                g.hand_over(0);
+            } else {
+                g.units[0].pos = fountain(0);
+                g.units[0].gold = 10_000;
+                let plan = g.purchase_plan(0, DAWNMILK_FLASK).unwrap();
+                assert_eq!(plan.destination, Destination::Backpack);
+                assert!(g.buy(DAWNMILK_FLASK));
+            }
+            assert_eq!(
+                g.units[0].items[BLINK_DAGGER], 1,
+                "courier={courier}: the Flask benched the Blink Dagger"
+            );
+            assert_eq!(
+                g.purse(0).backpack_pool[DAWNMILK_FLASK],
+                1,
+                "courier={courier}"
+            );
+            assert!(g.item_ready(0, blink), "courier={courier}");
+        }
+    }
+
     #[test]
     fn the_courier_brings_the_stash_out_and_a_trip_home_empties_it() {
         let mut g = quiet(0);

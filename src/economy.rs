@@ -206,7 +206,9 @@ fn ordered_slots<const N: usize>(
 }
 
 /// Split active and backpack counts after recipes, keeping existing active items
-/// active whenever possible. The combined pool fits in at most nine slots.
+/// active whenever possible (a consumable stack keeps a slot only if it had
+/// one, so a new one never benches an item). The combined pool fits in at most
+/// nine slots.
 fn split_carried(
     combined: [usize; ITEM_KINDS],
     preferred: [usize; ITEM_KINDS],
@@ -214,7 +216,11 @@ fn split_carried(
     let mut active = [0; ITEM_KINDS];
     let mut left = combined;
     for k in 0..ITEM_KINDS {
-        let copies = if stacks(k) { 1 } else { preferred[k] };
+        let copies = if stacks(k) {
+            preferred[k].min(1)
+        } else {
+            preferred[k]
+        };
         for _ in 0..copies {
             if left[k] == 0 {
                 break;
