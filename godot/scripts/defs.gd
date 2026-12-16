@@ -120,6 +120,16 @@ const CC_SUMMON_BEAR := 64
 const CC_SUMMON_FAMILIAR := 128
 ## A Familiar in Stone Form: invulnerable, regenerating, grounded.
 const CC_STONE_FORM := 256
+## Aura buffs/debuffs and aura carrier flags (bridge.rs::cc_flags).
+const CC_AURA_VLAD_BUFF := 512
+const CC_AURA_CUIRASS_BUFF := 1024
+const CC_AURA_CUIRASS_DEBUFF := 2048
+const CC_AURA_CLOAK_BUFF := 4096
+const CC_CARRY_VLAD := 8192
+const CC_CARRY_CUIRASS := 16384
+const CC_CARRY_CLOAK := 32768
+const CC_BLINK_LOCK := 65536
+const C_FORTIFY := 51
 
 # --- projectiles (PROJ_STRIDE) ---
 const P_STRIDE := 10
@@ -148,8 +158,8 @@ enum Cue { ATTACK_START, ATTACK_RELEASE, ATTACK_HIT, CAST, DEATH, BOUNTY, DENY, 
 	TELEPORT_START, TELEPORT, TELEPORT_CANCEL,
 	# a ping by the player's team (a = hero, b = kind: 0 fight, 1 push, 2 defend, 3 gather)
 	PING, TARGET_LOST, BLOOD_MOON,
-	# a radial chat-wheel directive (a = hero, b = ChatCall index 0..5)
-	CHAT_WHEEL }
+	# a radial chat-wheel directive (a = hero, b = ChatCall index 0..11), and Fortify (a = team)
+	CHAT_WHEEL, FORTIFY = 51 }
 # --- travelling spells (MISSILE_STRIDE): x, y, to x, to y, team, kind, hero, slot, speed, src
 const M_STRIDE := 10
 # --- lasting areas (ZONE_STRIDE): x, y, to x, to y, radius, team, kind, left, src, follow,

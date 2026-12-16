@@ -82,6 +82,10 @@ const STATUS := [
 	["ravage", "Frenzy", true, Defs.BLOOD_C, "fist", "item:ravenous_sickle"],
 	["briar", "Briar Ward", true, Color8(120, 176, 86), "vine", "item:briarhide_cuirass"],
 	["banner", "Highcrest Aura", true, Defs.GOLD, "shield", "item:highcrest_banner"],
+	["aura_vlad", "Oathblood Aura", true, Color8(226, 94, 94), "flame", "item:oathblood_offering"],
+	["aura_cuirass", "Sovereign Aura", true, Defs.GOLD, "shield", "item:sovereign_cuirass"],
+	["aura_cuirass_debuff", "Sovereign Shatter", false, Color8(230, 140, 82), "shield", "item:sovereign_cuirass"],
+	["aura_cloak", "Emberveil Aura", true, Color8(120, 210, 230), "shield", "item:emberveil_cloak"],
 ]
 const BUFF_EDGE := Color8(196, 214, 110)
 const DEBUFF_EDGE := Color8(226, 64, 58)
