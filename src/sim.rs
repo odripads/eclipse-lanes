@@ -5813,7 +5813,10 @@ impl Game {
         let p = self.units[j].pos;
         self.fx(p, p, 0., team, 0.4, 15);
         self.cue(p, Cue::SpellImpact { src: s, slot: 3 });
+        // a step's strike is Deathmark's, so its damage talent counts
+        let ctx = self.inner.spell_ctx.replace((s, 3));
         self.damage(s, j, dmg, true);
+        self.inner.spell_ctx = ctx;
         self.attack_on(s, j);
     }
 
@@ -12765,6 +12768,36 @@ mod tests {
         g.units[e].pos = g.units[0].pos + vec2(BIND_BREAK + 200., 0.);
         steps(&mut g, 0.1);
         assert_eq!(g.inner.ex[e].mark, 0.);
+    }
+
+    /// The "+30% Deathmark Dmg" talent reaches the strikes of the steps behind a
+    /// fleeing hero, not only the first one.
+    #[test]
+    fn deathmark_steps_take_the_damage_talent() {
+        let strike = |talent: bool| -> f32 {
+            let mut g = quiet(4);
+            if talent {
+                g.inner.ex[0].talents[3] = 1;
+            }
+            let v = 5;
+            g.inner.ex[v].stun = 1e6;
+            g.units[v].pos = g.units[0].pos + vec2(BIND_LEASH + 60., 0.);
+            g.units[v].max_hp = 1e6;
+            g.units[v].hp = 1e6;
+            g.update_sight();
+            let e = &mut g.inner.ex[v];
+            (e.mark, e.mark_src, e.mark_amp) = (4., 0, 0.25);
+            (e.mark_steps, e.mark_cd, e.mark_base) = (3, 0., 100.);
+            let before = g.units[v].hp;
+            g.bind_step(v);
+            assert_eq!(g.inner.ex[v].mark_steps, 2, "no step");
+            before - g.units[v].hp
+        };
+        let (plain, talented) = (strike(false), strike(true));
+        assert!(
+            plain > 0. && talented > plain * 1.25,
+            "{plain} vs {talented}"
+        );
     }
 
     /// The counterplay readout: the pin count rises in step with the heavy ground's own
