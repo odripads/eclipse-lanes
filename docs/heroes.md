@@ -1,7 +1,7 @@
 # Eclipse hero roster
 
-Fourteen heroes, all original. A match fields ten of them: the player picks one and nine of the
-other thirteen are dealt to the bots (four allies, five enemies), so no hero ever appears twice.
+Sixteen heroes, all original. A match fields ten of them: the player picks one and nine of the
+other fifteen are dealt to the bots (four allies, five enemies), so no hero ever appears twice.
 The deal is a splitmix64 shuffle of the match seed, so the same seed always gives the same lineup
 (`Game::with_seed`); `Game::with_lineup` fixes one by hand. Index order below is the hero id used
 in code (`Kind::Hero(id)`).
@@ -9,7 +9,8 @@ in code (`Kind::Hero(id)`).
 **Names and asset keys.** The display names and titles (`contract::HEROES`, `contract::TITLES`)
 are what players read. Every asset is keyed by the hero's stable slug instead
 (`contract::HERO_SLUGS`: `veyra`, `mordren`, `aethra`, `grothak`, `sable`, `pyra`, `thorne`,
-`grimjaw`, `morwen`, `brannoc`, `kessa`, `haldor`, `yselle`, `wenna`): models, portraits, the
+`grimjaw`, `morwen`, `brannoc`, `kessa`, `haldor`, `yselle`, `wenna`, `bramgar`, `vespera`; the
+last two were made after the renames, so their key is their name): models, portraits, the
 2×2 spell icon sheets `assets/icons/spells/<slug>.png` (Q top-left, W top-right, E bottom-left,
 R bottom-right), splashes `assets/art/<slug>.jpg` and voices `assets/sfx/voice/<slug>/`. Renaming
 a hero changes only the display tables, never a file. The Godot client mirrors both lists
@@ -23,7 +24,7 @@ can be cast onto empty ground or used to run; the one ground blink left is the W
 Every other kit trades its old dash for a stun, root, hex, silence or taunt.
 
 Numbers are what the sim runs. Values are listed rank 1 → 4 (rank 1 → 3 for R, learned at levels
-6/11/15). "AP" is ability power: 35 per Astral Orb. "ATK" is the hero's current attack
+6, 12 and 18). "AP" is ability power: 35 per Astral Orb. "ATK" is the hero's current attack
 damage. Ranges are world units (the map is 4800 across, a hero is ~60 units wide, melee range is
 150–160). Mana / cooldown follow each spell name.
 
@@ -56,6 +57,8 @@ release frame marked), `cast` (spell gesture, release frame marked), `death` (fa
 | 11 | Tresdar | Duelist | 760 (+115) | 66 (+6.2) | 175 | 330 | 260 (+26) | 0.77 s | 0.35 / 0.35 | melee | 102% |
 | 12 | Vitrael | Controller | 600 (+92) | 46 (+3.2) | 525 | 315 | 430 (+46) | 0.95 s | 0.45 / 0.40 | 950 | 79% |
 | 13 | Dazelle | Protector | 700 (+100) | 52 (+3.8) | 575 | 320 | 420 (+44) | 0.90 s | 0.40 / 0.45 | 900 | 79% |
+| 14 | Bramgar | Druid | 720 (+98) | 60 (+4.8) | 520 | 320 | 280 (+28) | 0.84 s | 0.40 / 0.40 | 1000 | 86% |
+| 15 | Vespera | Binder | 610 (+88) | 50 (+3.6) | 550 | 310 | 420 (+45) | 0.95 s | 0.45 / 0.40 | 900 | 88% |
 <!-- /base-table -->
 
 "Damage taken" is a hidden sturdiness multiplier for the melee frames. Attack point and backswing
@@ -126,6 +129,14 @@ the numbers the game runs; the hero sections below describe the same spells in w
 | Dazelle | W | Ward Chime | 75 | 10 s | ally | 750 | 40 | Shield 130/200/270/340 + 1 AP; Duration 4 s |
 | Dazelle | E | Hallowed Grave | 100 | 24 s | ally | 750 | 40 | Can't die for 2.5/3/3.5/4 s |
 | Dazelle | R | Choir of Bells | 150 | 60 s | self | – | 700 | Shield 220/340/460 + 1.5 AP; Duration 5 s |
+| Bramgar | Q | Summon Spirit Bear | 75 | 12 s | self | – | – | Bear health 1400/1800/2200/2600; Bear damage 55/70/85/100 |
+| Bramgar | W | Spirit Link | 50 | 30 s | self | – | – | Attack speed 30/45/60/75%; Lifesteal 20/25/30/35%; Duration 10/11/12/13 s |
+| Bramgar | E | Savage Roar | 50 | 16 s | self | – | 375 | Damage 50/75/100/125 + 0.5 AP; Fear 1.4/1.8/2.2/2.6 s |
+| Bramgar | R | True Form | 100 | 100 s | self | – | – | Bonus health 450/750/1050; Armor 8/12/16; Cleave 35%; Duration 30/35/40 s |
+| Vespera | Q | Grave Chill | 90 | 12 s | unit | 650 | 40 | Slow 22/26/30/34%; Attack slow 35/50/65/80%; Duration 5 s; Speed stolen 22/26/30/34% |
+| Vespera | W | Soul Assumption | 110 | 4 s | unit | 900 | 40 | Damage 80 + 0.6 AP; Per soul 75; Souls 3/4/5/6 |
+| Vespera | E | Gravekeeper's Cloak | – | – | passive | – | – | Cut per layer 12/15/18/20%; Layer returns 8/7/6/5 s |
+| Vespera | R | Summon Familiars | 150 | 110 s | self | – | – | Familiar health 550/750/950; Familiar damage 45/65/85 |
 <!-- /spell-table -->
 
 ## Status effects
@@ -431,6 +442,82 @@ draws them (see `contract::Fx`).
   shields the whole team out of a lost fight.
 - **Counterplay:** the grave ends; disable the target and wait it out, or silence her before she
   casts it.
+
+## 14 · Bramgar, the Wildheart Druid — ranged, strength carry
+- **Look:** grey-bearded druid in bark-and-leaf armour, braids tied with bone, a crooked living staff
+  in one hand. His Spirit Bear walks at his shoulder: a great brown bear in carved bark plates with
+  green spirit-fire in its eyes and claws (the silhouette is the pair). Palette: moss, bark brown,
+  bone, spirit green.
+- **Attack:** spirit seed (projectile 1000). Range 520; 110 and melee in True Form.
+- **Q Summon Spirit Bear** (75 / 12 s) – a lasting Spirit Bear rises beside him with
+  1400/1800/2200/2600 health (+75 for each of his levels past 1), 55/70/85/100 damage and 360 to
+  410 speed. He commands it like a hero of his own (move, attack, attack-move, hold, stop). Its
+  attacks deal 35% more to buildings (Demolish) and a fifth of them root the foe (Entangling Claws,
+  from 1.2 s at rank 1 to 2.4 s at rank 4, once every 5 s). Recast while it lives to call it to his
+  side (not within 3 s of a hero or tower hurting it). Its last hits and kills are his. A slain
+  bear puts the spell on a 60 s cooldown, and its killer earns 150 gold.
+- **W Spirit Link** (50 / 30 s) – he and his bear attack 30/45/60/75% faster for 10/11/12/13 s,
+  and each heals for 20/25/30/35% of what it deals, the other healing as much.
+- **E Savage Roar** (50 / 16 s) – a roar round him and round his bear (375 each): enemies take
+  50/75/100/125 + 0.5 AP and are feared for 1.4/1.8/2.2/2.6 s, running away from the roar.
+- **R True Form** (100 / 100 s) – he becomes a great bear for 30/35/40 s: 450/750/1050 more health,
+  8/12/16 armour, melee attacks that cleave 35% round the target, and the bear's Entangling Claws.
+- **Identity:** two heroes in one. The bear splits a lane or tanks the tower while he farms, and the
+  pair, linked and roaring, wins the long fight.
+- **Counterplay:** kill the bear first (it is worth 150 gold and a minute of his power), or catch
+  him while it is away: a hurt bear cannot be called back.
+
+## 15 · Vespera, the Gargoyle Binder — ranged, intelligence controller
+- **Look:** a hooded binder in dark plate and tattered violet cloth, her face lost in the hood but for
+  two cold green eyes; chains of ghost-light run from her hands to two winged stone gargoyles (her
+  Familiars). Palette: slate, charcoal, faded violet, ghost teal.
+- **Attack:** soul shard (projectile 900). Range 550.
+- **Q Grave Chill** (90 / 12 s) – an enemy within 650 is chilled for 5 s: 22/26/30/34% slower and
+  35/50/65/80% slower to attack. She and every Familiar within 1200 of her gain the move speed she
+  stole.
+- **W Soul Assumption** (110 / 4 s) – every 160 damage heroes take within 1300 of her (either side)
+  stores a soul, at most 3/4/5/6. The bolt at an enemy within 900 deals 80 + 0.6 AP and 75 more
+  for each soul, then the souls are spent.
+- **E Gravekeeper's Cloak** (passive) – four stone layers: each cuts the damage of enemy heroes'
+  hits on her (and on her Familiars within 900) by 12/15/18/20%. A hit on her (over 30 damage)
+  strips one layer; one grows back every 8/7/6/5 s.
+- **R Summon Familiars** (150 / 110 s) – two lasting stone Familiars fly at her side
+  (550/750/950 health, 45/65/85 damage, 420 speed, a thrown stone of 380 reach), over trees and
+  cliffs. Each has Stone Form (16 s cooldown): half a second later it slams down, stunning (1.2 s
+  at rank 1, 1.6 s at rank 3) and hurting (120 at rank 1 to 200 at rank 3) enemies within 325, then
+  stays stone for 4 s: it cannot be hurt and heals to full. Their last hits and kills are hers.
+  Recasting replaces them; each is worth 100 gold.
+- **Identity:** the controller with a flock. The Familiars harass, scout and stun; the chill keeps
+  a target slow for them, and the souls of a long fight turn into one big bolt.
+- **Counterplay:** kill the Familiars between Stone Forms; burst her with many small hits once the
+  cloak is stripped.
+
+## Levels and talents
+
+Heroes level to 30 (`sim::MAX_LEVEL`). Each level up to 15 needs `180 + 135 × level` experience,
+then 220 more a level to 25 and 450 more a level to 30 (`Game::xp_needed`). Base stats grow in full
+for every level to 18 and at 65% after it; respawn grows more slowly past level 15 and caps at 60 s
+before the late-game delay. Ability points come at level 1, 2–9, 11–14, 16 and 18 (15 in all,
+enough for every rank); levels 17, 19, 21–24 and 26 each add 3 to every attribute instead.
+
+Talents (`sim::talents::TALENTS`): every hero has four tiers of two talents, unlocked at levels 10,
+15, 20 and 25. Each tier earns one pick, of one side only; levels 27, 28, 29 and 30 then open the
+side left unpicked in tiers 1, 2, 3 and 4. A talent is a real effect: health, damage, armour,
+attack or move speed, regeneration, ability power, lifesteal, attributes, a spell's damage,
+cooldown or duration, the health and damage of the hero's summons, or a shorter respawn. Bots pick
+by role (supports favour health, armour and regeneration, cores damage and attack speed), a
+seeded coin settling a tie.
+
+## Controllable summons and human seats
+
+The Spirit Bear, the Familiars and Sylvarch's treant are controllable: their owner's player orders
+them like a hero (`Game::order_unit_ground_by`, `order_unit_attack_by`, `order_unit_hold_by`,
+`order_unit_stop_by`), and each keeps its order until stopped. A Familiar's Stone Form and the
+bear's recall are `Game::unit_special_by`. Bots leave theirs to follow and fight, call the bear
+home from far away, and drop a Familiar into stone among enemy heroes or to save it.
+
+Any hero slot may be a human (`State::human_mask`, `Game::set_roster`); the bridge's `*_for(slot,
+…)` orders and `*_for_team(team)` views serve each seat with its own team's vision.
 
 ## Bots
 

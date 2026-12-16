@@ -26,7 +26,8 @@ const PITCH: Array[String] = ["Kite foes from a distance", "Lead the charge",
 	"Burn the clumped enemy", "Root, heal and guard the grove", "Grow deadlier as the fight drags on",
 	"Drain, silence and haunt", "Shell them from across the map", "Drop from the sky onto a lone foe",
 	"Whet the glaive and carry the late game", "Wall off the field and cage the fight",
-	"Shield, lift and save your allies"]
+	"Shield, lift and save your allies", "Split the fight with your Spirit Bear",
+	"Bind stone familiars and harvest souls"]
 const TITLE_KEYS := ["play", "settings", "quality", "sound", "screen", "record", "quit"]
 ## Seconds a new splash takes to fade in over the last one.
 const FADE := 0.35
@@ -240,7 +241,7 @@ func _title_input(e: InputEvent) -> void:
 		elif key == KEY_ENTER or key == KEY_KP_ENTER or key == KEY_SPACE:
 			_title_press(TITLE_KEYS[_focus])
 		elif (key >= KEY_1 and key <= KEY_9) or key == KEY_0:
-			# a hero's number goes straight to hero select with that hero (Shift + 1-4:
+			# a hero's number goes straight to hero select with that hero (Shift + 1-6:
 			# the heroes past the tenth)
 			var h := 9 if key == KEY_0 else key - KEY_1
 			if (e as InputEventKey).shift_pressed and key != KEY_0:
@@ -302,7 +303,7 @@ func _select_input(e: InputEvent) -> void:
 	if e is InputEventKey and e.pressed and not e.echo:
 		var key := (e as InputEventKey).physical_keycode
 		if key >= KEY_1 and key <= KEY_9:
-			# Shift + 1-4 picks the heroes past the tenth
+			# Shift + 1-6 picks the heroes past the tenth
 			_pick(key - KEY_1 + (10 if (e as InputEventKey).shift_pressed else 0))
 		elif key == KEY_0:
 			_pick(9)
@@ -553,7 +554,7 @@ func _draw_select(vp: Vector2) -> void:
 	Ui.panel(root, sr, (Defs.GOLD_DEEP.darkened(0.1) if hot else Defs.GOLD_DEEP.darkened(0.35)) if ok else Defs.SLATE, Defs.GOLD if ok else Color(Defs.SOFT, 0.4), 6, 2)
 	Ui.mid(root, "Enter the Vale" if ok else "Not yet playable", sr.get_center().x, sr.get_center().y + 10, 29, Color.WHITE if ok else Defs.SOFT, Ui.display(), 2)
 	_draw_cards(vp, m)
-	Art.say(root, said, "1 – 0, Shift 1 – 4 or arrows to choose    •    Enter to start    •    Esc back    •    M mute    •    F fullscreen",
+	Art.say(root, said, "1 – 0, Shift 1 – 6 or arrows to choose    •    Enter to start    •    Esc back    •    M mute    •    F fullscreen",
 		Vector2(vp.x * 0.5 - 500, vp.y - 13), 17, Defs.SOFT, null, 2)
 
 func _draw_cards(vp: Vector2, m: Vector2) -> void:

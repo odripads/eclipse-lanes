@@ -43,7 +43,8 @@ const U_CHAN := 29
 const U_CHSLOT := 30
 ## Stun (or knockback) seconds left.
 const U_STUNT := 31
-## Crowd-control flags (the main flags word is full): CC_TAUNT, CC_HEX, CC_GRAVE.
+## Crowd-control and summon flags (the main flags word is full): CC_TAUNT, CC_HEX, CC_GRAVE,
+## CC_FORTIFIED, CC_CONTROLLABLE, CC_BEAR_FORM, CC_SUMMON_BEAR, CC_SUMMON_FAMILIAR, CC_STONE_FORM.
 const U_CC := 32
 
 const K_HERO := 0
@@ -110,6 +111,15 @@ const CC_HEX := 2
 ## Under Hallowed Grave: cannot die.
 const CC_GRAVE := 4
 const CC_FORTIFIED := 8
+## A controllable summon (Spirit Bear, Familiar, Treant): the player may order it.
+const CC_CONTROLLABLE := 16
+## Bramgar in True Form: bigger, bear-tinted, melee.
+const CC_BEAR_FORM := 32
+## This summon is a Spirit Bear / a Familiar.
+const CC_SUMMON_BEAR := 64
+const CC_SUMMON_FAMILIAR := 128
+## A Familiar in Stone Form: invulnerable, regenerating, grounded.
+const CC_STONE_FORM := 256
 
 # --- projectiles (PROJ_STRIDE) ---
 const P_STRIDE := 10
@@ -209,19 +219,22 @@ const MANA_BLUE := Color8(70, 128, 230)
 
 # --- roster (docs/heroes.md); every kit is in the sim and every hero is playable ---
 const HEROES: Array[String] = ["Windra", "Svardan", "Rylith", "Tor", "Mortessa",
-	"Embra", "Sylvarch", "Mogrul", "Malvessa", "Kardun", "Shendra", "Tresdar", "Vitrael", "Dazelle"]
+	"Embra", "Sylvarch", "Mogrul", "Malvessa", "Kardun", "Shendra", "Tresdar", "Vitrael", "Dazelle",
+	"Bramgar", "Vespera"]
 ## Stable asset keys (contract::HERO_SLUGS): models, portraits, icon sheets, splashes and
 ## voices are filed under these, never under the display names above.
 const HERO_SLUGS: Array[String] = ["veyra", "mordren", "aethra", "grothak", "sable", "pyra",
-	"thorne", "grimjaw", "morwen", "brannoc", "kessa", "haldor", "yselle", "wenna"]
+	"thorne", "grimjaw", "morwen", "brannoc", "kessa", "haldor", "yselle", "wenna", "bramgar", "vespera"]
 const TITLES: Array[String] = ["the Gale Ranger", "the Stormblade Knight", "the Frostheart Maiden",
 	"the Living Avalanche", "the Shadowstrike Assassin", "the Ashen Pyromancer",
 	"the Verdant Prophet", "the Crimson Berserker", "the Hexbound Witch", "the Siege Marksman",
-	"the Vengeful Shrike", "the Dueling Commander", "the Prism Disruptor", "the Grave Priestess"]
+	"the Vengeful Shrike", "the Dueling Commander", "the Prism Disruptor", "the Grave Priestess",
+	"the Wildheart Druid", "the Gargoyle Binder"]
 const ROLES: Array[String] = ["Ranged · Carry", "Melee · Initiator", "Ranged · Support",
 	"Melee · Initiator", "Melee · Assassin", "Ranged · Nuker", "Ranged · Support",
 	"Melee · Initiator", "Ranged · Disabler", "Ranged · Artillery", "Melee · Ganker",
-	"Melee · Carry", "Ranged · Controller", "Ranged · Support"]
+	"Melee · Carry", "Ranged · Controller", "Ranged · Support",
+	"Ranged · Micro Carry", "Ranged · Micro Nuker"]
 
 ## The asset key for hero `h` (HERO_SLUGS), clamped into the roster.
 static func slug(h: int) -> String:
@@ -230,7 +243,8 @@ static func slug(h: int) -> String:
 const ACCENT: Array[Color] = [Color8(150, 214, 120), Color8(235, 195, 124), Color8(150, 170, 255),
 	Color8(214, 160, 92), Color8(190, 130, 230), Color8(255, 140, 70), Color8(170, 220, 110),
 	Color8(230, 90, 70), Color8(140, 230, 150), Color8(240, 190, 90), Color8(100, 220, 230),
-	Color8(196, 208, 224), Color8(255, 136, 186), Color8(120, 196, 255)]
+	Color8(196, 208, 224), Color8(255, 136, 186), Color8(120, 196, 255),
+	Color8(160, 196, 96), Color8(96, 200, 196)]
 
 ## Spell colour per hero and slot (VFX and HUD icons).
 const SPELL_COLORS := [
@@ -248,6 +262,8 @@ const SPELL_COLORS := [
 	[Color8(255, 176, 96), Color8(210, 220, 235), Color8(255, 150, 70), Color8(255, 120, 60)],
 	[Color8(255, 150, 200), Color8(210, 235, 255), Color8(230, 170, 255), Color8(255, 190, 220)],
 	[Color8(255, 214, 130), Color8(150, 210, 255), Color8(255, 236, 180), Color8(255, 220, 140)],
+	[Color8(176, 214, 110), Color8(150, 255, 170), Color8(230, 180, 90), Color8(196, 150, 90)],
+	[Color8(150, 230, 236), Color8(120, 220, 210), Color8(170, 190, 200), Color8(110, 200, 190)],
 ]
 
 ## Icon glyph per hero and slot (Ui.spell_icon).
@@ -266,6 +282,8 @@ const SPELL_GLYPHS := [
 	["crescent", "haste", "crescent", "chain"],
 	["lance", "wall", "prism", "ring"],
 	["cone", "shield", "skull", "bell"],
+	["fist", "chain", "quake", "haste"],
+	["frost", "orb", "shield", "wraiths"],
 ]
 
 static func w(x: float, y: float, h: float = 0.0) -> Vector3:

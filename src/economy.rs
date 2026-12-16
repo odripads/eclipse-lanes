@@ -733,7 +733,7 @@ impl Game {
     /// recipes are missing and forms at once where its parts meet. At a shop it
     /// lands in the inventory (the stash when that is full); away from one,
     /// base-shop items go to the stash for the courier.
-    pub(crate) fn buy_by(&mut self, i: usize, k: usize) -> bool {
+    pub fn buy_by(&mut self, i: usize, k: usize) -> bool {
         let Ok(d) = self.deal(i, k) else {
             return false;
         };
@@ -766,7 +766,7 @@ impl Game {
 
     /// Pay the recipe of completed item `k` for hero `i` (from anywhere): its
     /// parts combine as soon as they are in one place.
-    pub(crate) fn buy_recipe_by(&mut self, i: usize, k: usize) -> bool {
+    pub fn buy_recipe_by(&mut self, i: usize, k: usize) -> bool {
         let Some((_, gold)) = recipe_of(k) else {
             return false;
         };
@@ -888,7 +888,7 @@ impl Game {
     }
 
     /// Set (or clear) hero `i`'s quick-buy goal: a completed item.
-    pub(crate) fn set_goal_by(&mut self, i: usize, k: Option<usize>) -> bool {
+    pub fn set_goal_by(&mut self, i: usize, k: Option<usize>) -> bool {
         if i >= 10 {
             return false;
         }
@@ -994,7 +994,7 @@ impl Game {
 
     /// Quick-buy for hero `i`: buy the goal's next missing part (or its last
     /// recipes). False when there is nothing affordable to buy.
-    pub(crate) fn quick_buy_by(&mut self, i: usize) -> bool {
+    pub fn quick_buy_by(&mut self, i: usize) -> bool {
         let Some(k) = self.quick_buy_next(i) else {
             return false;
         };
@@ -1004,17 +1004,26 @@ impl Game {
     /// Buy every currently affordable step of the human player's goal. Bots keep
     /// their own shopping schedule and reserves; autopilot uses that same path.
     fn auto_buy_player(&mut self) {
-        if self.inner.autopilot || !self.inner.purse[0].auto_buy {
-            return;
+        for i in 0..10 {
+            if self.is_human(i) && self.inner.purse[i].auto_buy {
+                self.auto_buy_for(i);
+            }
         }
+    }
+
+    /// `auto_buy_player` for human hero `i` (only unit 0's buys reach the client toast).
+    fn auto_buy_for(&mut self, i: usize) {
         for _ in 0..ITEM_KINDS {
-            let Some(k) = self.quick_buy_next(0) else {
+            let Some(k) = self.quick_buy_next(i) else {
                 break;
             };
-            let goal_before = self.inner.purse[0].goal;
-            let had_goal = goal_before.map_or(0, |g| self.owned(0, g));
-            if !self.buy_by(0, k) {
+            let goal_before = self.inner.purse[i].goal;
+            let had_goal = goal_before.map_or(0, |g| self.owned(i, g));
+            if !self.buy_by(i, k) {
                 break;
+            }
+            if i != 0 {
+                continue;
             }
             let event = goal_before
                 .filter(|&g| self.owned(0, g) > had_goal)
@@ -1037,9 +1046,17 @@ impl Game {
     /// Player toggle for automatic quick-buy purchases. Enabling it buys anything
     /// already affordable immediately.
     pub fn set_auto_buy(&mut self, enabled: bool) {
-        self.inner.purse[0].auto_buy = enabled;
-        if enabled {
-            self.auto_buy_player();
+        self.set_auto_buy_by(0, enabled);
+    }
+
+    /// `set_auto_buy` for hero `i`.
+    pub fn set_auto_buy_by(&mut self, i: usize, enabled: bool) {
+        if i >= 10 {
+            return;
+        }
+        self.inner.purse[i].auto_buy = enabled;
+        if enabled && self.is_human(i) {
+            self.auto_buy_for(i);
         }
     }
 
@@ -1062,7 +1079,7 @@ impl Game {
     }
 
     /// Hero `i` sells one `ITEMS[k]` from its inventory, at any shop in reach.
-    pub(crate) fn sell_by(&mut self, i: usize, k: usize) -> bool {
+    pub fn sell_by(&mut self, i: usize, k: usize) -> bool {
         if i >= 10
             || !Self::sellable(k)
             || self.shops_in_reach(i) == 0
@@ -1076,7 +1093,7 @@ impl Game {
     }
 
     /// Hero `i` sells one `ITEMS[k]` waiting in its stash (at its base shop).
-    pub(crate) fn sell_stash_by(&mut self, i: usize, k: usize) -> bool {
+    pub fn sell_stash_by(&mut self, i: usize, k: usize) -> bool {
         if i >= 10
             || !Self::sellable(k)
             || self.shops_in_reach(i) & AT_BASE == 0
@@ -1090,7 +1107,7 @@ impl Game {
     }
 
     /// Sell one item kind from the backpack at any shop in reach.
-    pub(crate) fn sell_backpack_by(&mut self, i: usize, k: usize) -> bool {
+    pub fn sell_backpack_by(&mut self, i: usize, k: usize) -> bool {
         if i >= 10
             || !Self::sellable(k)
             || self.shops_in_reach(i) == 0
@@ -1242,7 +1259,7 @@ impl Game {
     }
 
     /// Take back a paid recipe of item `k` for half its gold, like any sale.
-    pub(crate) fn sell_recipe_by(&mut self, i: usize, k: usize) -> bool {
+    pub fn sell_recipe_by(&mut self, i: usize, k: usize) -> bool {
         if i >= 10 || k >= ITEM_KINDS || self.inner.purse[i].recipes[k] == 0 {
             return false;
         }
@@ -1300,7 +1317,7 @@ impl Game {
     }
 
     /// Send hero `i`'s courier out with its stash (it fetches it at home first).
-    pub(crate) fn courier_delivery_by(&mut self, i: usize) -> Delivery {
+    pub fn courier_delivery_by(&mut self, i: usize) -> Delivery {
         if i >= 10 || !self.alive(i) {
             return Delivery::Unavailable;
         }
@@ -1328,7 +1345,7 @@ impl Game {
         Delivery::Queued
     }
 
-    pub(crate) fn courier_deliver_by(&mut self, i: usize) -> bool {
+    pub fn courier_deliver_by(&mut self, i: usize) -> bool {
         matches!(
             self.courier_delivery_by(i),
             Delivery::Queued | Delivery::AlreadyQueued
@@ -1336,7 +1353,7 @@ impl Game {
     }
 
     /// Call hero `i`'s courier home; what it carries goes back to the stash.
-    pub(crate) fn courier_return_by(&mut self, i: usize) -> bool {
+    pub fn courier_return_by(&mut self, i: usize) -> bool {
         if i >= 10 {
             return false;
         }
@@ -1696,7 +1713,7 @@ impl Game {
     /// stun, a silence, being moved, any later order, or the tower falling breaks
     /// it; only a teleport that lands uses up the scroll and starts its cooldown.
     /// False when not `tp_ready`, or when the landing is under `TP_MIN` away.
-    pub(crate) fn teleport_by(&mut self, i: usize, p: Vec2) -> bool {
+    pub fn teleport_by(&mut self, i: usize, p: Vec2) -> bool {
         if !self.tp_ready(i) {
             return false;
         }
@@ -1775,7 +1792,7 @@ impl Game {
     // ---------------------------------------------------------------- item actives
 
     /// Hero `i` uses the item in inventory slot `s` (keys 1 to 6), aimed at `p`.
-    pub(crate) fn use_slot_by(&mut self, i: usize, s: usize, p: Vec2) -> bool {
+    pub fn use_slot_by(&mut self, i: usize, s: usize, p: Vec2) -> bool {
         let Some(Some(k)) = self.item_slots(i).get(s).copied() else {
             return false;
         };
@@ -2204,7 +2221,7 @@ impl Game {
         if t >= 10 {
             return 0.;
         }
-        Self::item_stats(&self.effective_items(t)).evasion
+        self.hero_stats(t).evasion
     }
 
     /// Whether `i`'s basic attack at `t` misses: from lower ground at higher
@@ -2245,7 +2262,7 @@ impl Game {
         }
         let mut stun = 0.;
         if p.bash.0 > 0. && !is_struct(self.units[tgt].kind) && self.inner.ex[src].bash_cd <= 0. {
-            let melee = attack_profile(self.units[src].kind).2 <= 0.;
+            let melee = self.unit_attack_profile(src).2 <= 0.;
             let chance = if melee { p.bash.0 } else { p.bash.1 };
             if self.rand() < chance {
                 dmg += p.bash.3;
@@ -2258,7 +2275,7 @@ impl Game {
 
     /// Cleave: hero `src`'s melee attack on `tgt` also hits the enemies around it.
     fn cleave(&mut self, src: usize, tgt: usize, dmg: f32) {
-        if src >= 10 || attack_profile(self.units[src].kind).2 > 0. {
+        if src >= 10 || self.unit_attack_profile(src).2 > 0. {
             return;
         }
         let (frac, r) = self.passive(src).cleave;

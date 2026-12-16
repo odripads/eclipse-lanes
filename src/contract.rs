@@ -36,12 +36,12 @@ pub const LANES: [[Vec2; 5]; 3] = [
 ];
 /// Hero names in id order (`Kind::Hero(id)`), as players see them; docs/heroes.md
 /// describes each kit. Every hero is a homage to a classic 2015 arena hero.
-pub const HEROES: [&str; 14] = [
+pub const HEROES: [&str; 16] = [
     "Windra", "Svardan", "Rylith", "Tor", "Mortessa", "Embra", "Sylvarch", "Mogrul", "Malvessa",
-    "Kardun", "Shendra", "Tresdar", "Vitrael", "Dazelle",
+    "Kardun", "Shendra", "Tresdar", "Vitrael", "Dazelle", "Bramgar", "Vespera",
 ];
 /// Each hero's title, shown after its name ("Windra, the Gale Ranger").
-pub const TITLES: [&str; 14] = [
+pub const TITLES: [&str; 16] = [
     "the Gale Ranger",
     "the Stormblade Knight",
     "the Frostheart Maiden",
@@ -56,14 +56,18 @@ pub const TITLES: [&str; 14] = [
     "the Dueling Commander",
     "the Prism Disruptor",
     "the Grave Priestess",
+    "the Wildheart Druid",
+    "the Gargoyle Binder",
 ];
 /// The asset key of each hero, in id order: the name its files were made under
 /// and still carry (`assets/art/<slug>.jpg`, `assets/icons/spells/<slug>.png`,
 /// `assets/sfx/voice/<slug>/`, the portraits and models by index). Never shown to
 /// players; `HEROES` is the name on screen. Keep these when renaming a hero.
-pub const HERO_SLUGS: [&str; 14] = [
+/// Heroes from this id on were made after the renames: their key is their name.
+pub const FIRST_NAMED_KEY: usize = 14;
+pub const HERO_SLUGS: [&str; 16] = [
     "veyra", "mordren", "aethra", "grothak", "sable", "pyra", "thorne", "grimjaw", "morwen",
-    "brannoc", "kessa", "haldor", "yselle", "wenna",
+    "brannoc", "kessa", "haldor", "yselle", "wenna", "bramgar", "vespera",
 ];
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {

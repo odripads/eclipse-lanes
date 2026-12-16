@@ -628,6 +628,8 @@ does not).
 | Tresdar | Dawnmilk Flask | Thirst Fang, Quickthorn Gloves | Hasteweave Boots | Gloamfang Saber, Horizon Glaive, Rushgale Striders, Dawnsplitter |
 | Vitrael | Dawnmilk Flask | Focus Prism, Starlit Torc | Sunstride Sabatons | Wayglass Shard, Duskglass Diadem, Frostveil Halo, Wellspring Sabatons |
 | Dazelle | Dawnmilk Flask | Dewleaf Sprig, Bastion Plate | Sunstride Sabatons | Clearwater Charm, Dawnchime Censer, Emberveil Cloak, Wellspring Sabatons |
+| Bramgar | Dawnmilk Flask | Thirst Fang, Quickthorn Gloves | Hasteweave Boots | Gloamfang Saber, Stonefall Maul, Oathblood Offering, Brightiron Cleaver |
+| Vespera | Dawnmilk Flask | Astral Orb, Moondew Bead | Sunstride Sabatons | Duskglass Diadem, Twinlight Mirror, Arcflare Wand, Wellspring Sabatons |
 <!-- /item-builds -->
 
 Whoever carries a team's wards (its last hero by farm priority) also keeps a

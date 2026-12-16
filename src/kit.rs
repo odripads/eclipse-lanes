@@ -113,6 +113,18 @@ pub enum Probe {
     Grave,
     /// Health at or below which an enemy is executed outright (Culling Blade).
     Execute,
+    /// Seconds the enemy is feared: it runs from the caster (Savage Roar).
+    Fear,
+    /// Attack speed fraction taken from the enemy (Grave Chill).
+    AttackSlow,
+    /// Health the caster gains in its new form (True Form).
+    FormHealth,
+    /// Damage each stored soul adds (Soul Assumption), and the most it stores.
+    SoulDamage,
+    SoulCap,
+    /// Gravekeeper's Cloak: damage each layer cuts, and seconds for one to return.
+    CloakCut,
+    CloakRecharge,
 }
 
 impl Probe {
@@ -208,7 +220,7 @@ const fn passive(stats: &'static [Stat]) -> Ability {
 }
 
 /// Every hero's four abilities (see `sim::SPELLS` for names and descriptions).
-pub const ABILITIES: [[Ability; 4]; 14] = [
+pub const ABILITIES: [[Ability; 4]; 16] = [
     // ---- Windra
     [
         ab(
@@ -786,6 +798,106 @@ pub const ABILITIES: [[Ability; 4]; 14] = [
             ],
         ),
     ],
+    // ---- Bramgar
+    [
+        ab(
+            Aim::SelfCast,
+            0.,
+            0.,
+            &[
+                st("Bear health", SummonHealth, Flat, crate::sim::BEAR_HP),
+                st("Bear damage", SummonDamage, Flat, crate::sim::BEAR_DAMAGE),
+            ],
+        ),
+        ab(
+            Aim::SelfCast,
+            0.,
+            0.,
+            &[
+                st("Attack speed", HasteAttack, Percent, crate::sim::LINK_AS),
+                st("Lifesteal", Lifesteal, Percent, crate::sim::LINK_STEAL),
+                st("Duration", Haste, Seconds, crate::sim::LINK_TIME),
+            ],
+        ),
+        ab(
+            Aim::SelfCast,
+            0.,
+            crate::sim::ROAR_RADIUS,
+            &[
+                sc("Damage", Hit, crate::sim::ROAR_DAMAGE, 0.5, 0.),
+                st("Fear", Fear, Seconds, crate::sim::ROAR_FEAR),
+            ],
+        ),
+        ab(
+            Aim::SelfCast,
+            0.,
+            0.,
+            &[
+                st("Bonus health", FormHealth, Flat, crate::sim::TRUE_FORM_HP),
+                st("Armor", Armor, Flat, crate::sim::TRUE_FORM_ARMOR),
+                st("Cleave", Cleave, Percent, [crate::sim::TRUE_FORM_CLEAVE; 4]),
+                st("Duration", ArmorTime, Seconds, crate::sim::TRUE_FORM_TIME),
+            ],
+        ),
+    ],
+    // ---- Vespera
+    [
+        ab(
+            Aim::Unit,
+            650.,
+            40.,
+            &[
+                st("Slow", Slow, Percent, crate::sim::CHILL_SLOW),
+                st("Attack slow", AttackSlow, Percent, crate::sim::CHILL_AS),
+                st("Duration", SlowTime, Seconds, [crate::sim::CHILL_TIME; 4]),
+                st("Speed stolen", HasteMove, Percent, crate::sim::CHILL_SLOW),
+            ],
+        ),
+        ab(
+            Aim::Unit,
+            900.,
+            40.,
+            &[
+                sc(
+                    "Damage",
+                    Hit,
+                    [crate::sim::SOUL_BASE; 4],
+                    crate::sim::SOUL_AP,
+                    0.,
+                ),
+                st("Per soul", SoulDamage, Flat, [crate::sim::SOUL_PER; 4]),
+                st("Souls", SoulCap, Flat, [3., 4., 5., 6.]),
+            ],
+        ),
+        passive(&[
+            st("Cut per layer", CloakCut, Percent, crate::sim::CLOAK_CUT),
+            st(
+                "Layer returns",
+                CloakRecharge,
+                Seconds,
+                crate::sim::CLOAK_RECHARGE,
+            ),
+        ]),
+        ab(
+            Aim::SelfCast,
+            0.,
+            0.,
+            &[
+                st(
+                    "Familiar health",
+                    SummonHealth,
+                    Flat,
+                    crate::sim::FAMILIAR_HP,
+                ),
+                st(
+                    "Familiar damage",
+                    SummonDamage,
+                    Flat,
+                    crate::sim::FAMILIAR_DAMAGE,
+                ),
+            ],
+        ),
+    ],
 ];
 
 /// Hero `h`'s ability `slot` (clamped into the table).
@@ -1020,6 +1132,10 @@ mod tests {
         hex: f32,
         grave: f32,
         died: bool,
+        /// The dummy's longest fear and attack slow; the caster's form health.
+        fear: f32,
+        chill_as: f32,
+        form_hp: f32,
     }
 
     /// Cast hero `h`'s ability `slot` at `rank` in a quiet match, with `ap` ability power
@@ -1037,10 +1153,12 @@ mod tests {
         atk: f32,
         favor: bool,
     ) -> Seen {
-        trial_full(h, slot, rank, power, atk, favor, 1e6)
+        trial_full(h, slot, rank, power, atk, favor, 1e6, 0)
     }
 
-    /// `trial_with`, the dummy starting at `dummy_hp` health.
+    /// `trial_with`, the dummy starting at `dummy_hp` health and the caster holding
+    /// `souls` soul charges.
+    #[allow(clippy::too_many_arguments)]
     fn trial_full(
         h: usize,
         slot: usize,
@@ -1049,6 +1167,7 @@ mod tests {
         atk: f32,
         favor: bool,
         dummy_hp: f32,
+        souls: usize,
     ) -> Seen {
         let mut g = Game::with_seed(h, 7);
         if favor {
@@ -1081,6 +1200,7 @@ mod tests {
         me.items[5] = power[0];
         me.items[11] = power[1];
         g.inner.ex[0].ranks[slot] = rank;
+        g.inner.ex[0].soul_charges = souls;
         let near = match a.aim {
             Aim::Line | Aim::Cone | Aim::SelfCast | Aim::Passive => 200.,
             Aim::Point | Aim::Unit | Aim::Ally => (a.range * 0.6).min(500.),
@@ -1176,6 +1296,9 @@ mod tests {
             s.taunt = s.taunt.max(e.taunt_sec);
             s.hex = s.hex.max(e.hex);
             s.died |= g.units[DUMMY].hp <= 0.;
+            s.fear = s.fear.max(e.fear);
+            s.chill_as = s.chill_as.max(e.chill_as);
+            s.form_hp = s.form_hp.max(g.inner.ex[0].bear_hp);
             s.grave = s.grave.max(g.inner.ex[ben].grave);
             if s.lift.is_none() && g.units[ALLY].pos.distance(ally_at) > 30. {
                 s.lift = Some(g.time - fired_at);
@@ -1230,7 +1353,7 @@ mod tests {
     /// damage instead); else -1. (The margin covers the dummy's regeneration
     /// during the cast point.)
     fn execute_reading(h: usize, slot: usize, rank: usize, want: f32) -> f32 {
-        let dies = |hp: f32| trial_full(h, slot, rank, [0, 0], 60., false, hp).died;
+        let dies = |hp: f32| trial_full(h, slot, rank, [0, 0], 60., false, hp, 0).died;
         if dies(want - 5.) && !dies(want + 5.) {
             want
         } else {
@@ -1238,8 +1361,33 @@ mod tests {
         }
     }
 
+    /// Soul Assumption's damage per stored soul: the bolt with two souls against the
+    /// bolt with none.
+    fn soul_reading(h: usize, slot: usize, rank: usize) -> f32 {
+        let hit = |souls| {
+            trial_full(h, slot, rank, [0, 0], 60., false, 1e6, souls)
+                .hit
+                .map_or(0., |x| x.0)
+        };
+        (hit(2) - hit(0)) / 2.
+    }
+
+    /// The most souls Soul Assumption stores: an enemy hero beside the caster takes
+    /// far more damage than that many souls take.
+    fn soul_cap_reading(h: usize, rank: usize) -> f32 {
+        let mut g = Game::with_seed(h, 7);
+        g.inner.ex[0].ranks[1] = rank;
+        g.units[DUMMY].pos = g.units[0].pos + vec2(200., 0.);
+        for _ in 0..40 {
+            g.gather_souls(DUMMY, 100.);
+        }
+        g.inner.ex[0].soul_charges as f32
+    }
+
     /// A passive's value at `rank`, read off the sim: Whetted Edge's attack damage per
-    /// notch (a hundred notches set by hand; `sim` tests cover how they are earned).
+    /// notch (a hundred notches set by hand; `sim` tests cover how they are earned);
+    /// Gravekeeper's Cloak's cut per layer (a hit taken with every layer, against the
+    /// same hit with none) and the seconds a stripped layer takes to grow back.
     fn passive_value(h: usize, slot: usize, rank: usize, probe: Probe) -> f32 {
         let mut g = Game::with_seed(h, 7);
         g.inner.ex[0].ranks[slot] = rank;
@@ -1248,6 +1396,26 @@ mod tests {
                 let plain = g.attack_damage(0);
                 g.inner.ex[0].edge = 100.;
                 (g.attack_damage(0) - plain) / 100.
+            }
+            Probe::CloakCut => {
+                g.inner.ex[0].cloak_layers = 0;
+                let bare = g.cloak(0, 1000.);
+                g.inner.ex[0].cloak_layers = sim::CLOAK_LAYERS;
+                let cloaked = g.cloak(0, 1000.);
+                (bare - cloaked) / bare / sim::CLOAK_LAYERS as f32
+            }
+            Probe::CloakRecharge => {
+                // a hit strips a layer; step until it is back
+                g.inner.next_wave = f32::INFINITY;
+                g.inner.ex[0].cloak_layers = sim::CLOAK_LAYERS;
+                g.cloak(0, 1000.);
+                let dt = 1. / 200.;
+                let mut t = 0.;
+                while g.inner.ex[0].cloak_layers < sim::CLOAK_LAYERS && t < 30. {
+                    g.step(dt);
+                    t += dt;
+                }
+                t
             }
             _ => panic!("no passive reading for {probe:?}"),
         }
@@ -1355,6 +1523,12 @@ mod tests {
                             Probe::Hex => s.hex,
                             Probe::Grave => s.grave,
                             Probe::Execute => execute_reading(h, slot, rank, want),
+                            Probe::Fear => s.fear,
+                            Probe::AttackSlow => s.chill_as,
+                            Probe::FormHealth => s.form_hp,
+                            Probe::SoulDamage => soul_reading(h, slot, rank),
+                            Probe::SoulCap => soul_cap_reading(h, rank),
+                            Probe::CloakCut | Probe::CloakRecharge => 0.,
                         };
                         // timers are read a tick after they start (or land a tick apart)
                         let ok = match st.measure {

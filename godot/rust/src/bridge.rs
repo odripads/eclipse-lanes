@@ -5,8 +5,8 @@ use eclipse_lanes::items::{self, Category, ITEMS};
 use eclipse_lanes::kit::{self, Aim, Measure};
 use eclipse_lanes::nav;
 use eclipse_lanes::sim::{
-    self, ChatCall, Cue, Difficulty, Errand, Heard, Order, CHAT_CALLS, DIFFICULTY_NAMES, ROLES,
-    ROLE_NAMES, SHOP, SPELLS,
+    self, ChatCall, Cue, Difficulty, Errand, Heard, Order, SummonKind, CHAT_CALLS,
+    DIFFICULTY_NAMES, ROLES, ROLE_NAMES, SHOP, SPELLS,
 };
 use eclipse_lanes::vision;
 use glam::{vec2, Vec2};
@@ -123,8 +123,10 @@ pub struct SimBridge {
     g: Option<Game>,
     hero: usize,
     seen: u64,
-    /// Cues gathered since the last `take_cues`.
+    /// Cues gathered since the last `take_cues` (Dawn's view), and Dusk's since the
+    /// last `cues_for_team(1)`.
     cues: Vec<f32>,
+    dusk_cues: Vec<f32>,
     /// Effects spawned since the last `take_spawned`, tagged with caster hero and slot.
     spawned: Vec<f32>,
     base: Base<RefCounted>,
@@ -139,6 +141,23 @@ impl SimBridge {
     }
     fn pt(x: f32, y: f32) -> Vec2 {
         vec2(x, y).clamp(Vec2::ZERO, Vec2::splat(SIZE))
+    }
+    /// A hero slot from GDScript (0-9).
+    fn seat(slot: i64) -> usize {
+        slot.clamp(0, 9) as usize
+    }
+    /// A team from GDScript (0 Dawn, 1 Dusk).
+    fn side(team: i64) -> usize {
+        team.clamp(0, 1) as usize
+    }
+    /// A summon's kind as the client names it ("" for anything else).
+    fn summon_name(k: Option<SummonKind>) -> &'static str {
+        match k {
+            Some(SummonKind::SpiritBear) => "bear",
+            Some(SummonKind::Familiar) => "familiar",
+            Some(SummonKind::Treant) => "treant",
+            None => "",
+        }
     }
 
     /// Gather cues and freshly spawned effects.
@@ -159,13 +178,17 @@ impl SimBridge {
                 Cue::SpellImpact { src, slot } => casts.push((c.pos, src, slot, false)),
                 _ => {}
             }
-            // fog of war: the player's team (Dawn) gets only what it saw happen;
-            // an enemy hero falling in the fog is still public news (flag 1)
-            let news = match c.heard_by(0) {
-                Heard::Seen => 0.,
-                Heard::Announced => 1.,
-                Heard::Hidden => continue,
+            // fog of war: each team gets only what it saw happen; an enemy hero
+            // falling in the fog is still public news (flag 1)
+            let news_for = |team: usize| match c.heard_by(team) {
+                Heard::Seen => Some(0.),
+                Heard::Announced => Some(1.),
+                Heard::Hidden => None,
             };
+            let (dawn, dusk) = (news_for(0), news_for(1));
+            if dawn.is_none() && dusk.is_none() {
+                continue;
+            }
             let (t, a, b) = cue_code(&c.cue);
             let id = match c.cue {
                 Cue::Miss {
@@ -178,8 +201,14 @@ impl SimBridge {
                 } => 1.,
                 _ => g.units.get(a.max(0.) as usize).map_or(-1., |u| u.id as f32),
             };
-            self.cues
-                .extend_from_slice(&[t, c.time, c.pos.x, c.pos.y, a, b, id, news]);
+            if let Some(news) = dawn {
+                self.cues
+                    .extend_from_slice(&[t, c.time, c.pos.x, c.pos.y, a, b, id, news]);
+            }
+            if let Some(news) = dusk {
+                self.dusk_cues
+                    .extend_from_slice(&[t, c.time, c.pos.x, c.pos.y, a, b, id, news]);
+            }
         }
         self.seen = g.inner.cue_seq;
         let hero_of = |s: usize| match g.units[s].kind {
@@ -260,7 +289,7 @@ impl SimBridge {
         }
     }
 
-    fn unit_flags(g: &Game, i: usize) -> f32 {
+    fn unit_flags(g: &Game, i: usize, team: usize, seat: usize) -> f32 {
         let u = &g.units[i];
         let e = &g.inner.ex[i];
         let mut f = 0u32;
@@ -279,7 +308,7 @@ impl SimBridge {
         if e.slow > 0. {
             f |= 16;
         }
-        if g.units[0].hp > 0. && u.hp > 0. && g.deniable(0, i) {
+        if g.units[seat].hp > 0. && u.hp > 0. && g.deniable(seat, i) {
             f |= 32;
         }
         if u.hp > 0. {
@@ -290,7 +319,7 @@ impl SimBridge {
             (e.silence > 0., 256),
             (e.channel > 0., 512),
             (e.invis > 0., 1024),
-            (g.hidden(i, 0), 2048),
+            (g.hidden(i, team), 2048),
             (e.owner.is_some(), 4096),
             (e.rage > 0., 8192),
             (e.spin > 0., 16384),
@@ -331,11 +360,11 @@ impl SimBridge {
         1. / g.haste_factor(i)
     }
 
-    fn write_unit(g: &Game, i: usize, out: &mut Vec<f32>) {
+    fn write_unit(g: &Game, i: usize, team: usize, seat: usize, out: &mut Vec<f32>) {
         let u: &Unit = &g.units[i];
         let e = &g.inner.ex[i];
         let (k, h) = kind_code(u.kind);
-        let (p, b, _) = sim::attack_profile(u.kind);
+        let (p, b, _) = g.unit_attack_profile(i);
         // items' attack speed and haste buffs shorten the swing
         let haste = g.haste_factor(i);
         let target = match e.order {
@@ -365,7 +394,7 @@ impl SimBridge {
             g.attack_release(i),
             p * haste,
             b * haste,
-            Self::unit_flags(g, i),
+            Self::unit_flags(g, i, team, seat),
             u.range,
             sim::radius(u.kind),
             u.respawn,
@@ -411,6 +440,12 @@ impl SimBridge {
             (e.hex > 0., 2),
             (e.grave > 0., 4),
             (fortified, 8),
+            // controllable summons and the micro heroes' forms (`Defs.CC_*`)
+            (e.controllable && e.owner.is_some(), 16),
+            (e.bear_form > 0., 32),
+            (e.summon_kind == Some(SummonKind::SpiritBear), 64),
+            (e.summon_kind == Some(SummonKind::Familiar), 128),
+            (e.stone_form > 0. || e.stone_drop > 0., 256),
         ] {
             if on {
                 f |= b;
@@ -418,14 +453,14 @@ impl SimBridge {
         }
         let a = e.aura;
         for (on, b) in [
-            (a.ally_damage_pct > 0. || a.ally_lifesteal > 0., 16),
-            (a.ally_attack_speed > 0., 32),
-            (a.enemy_armor > 0., 64),
-            (a.ally_spell_resist > 0., 128),
-            (g.aura_carrier(i, sim::OATHBLOOD_OFFERING), 256),
-            (g.aura_carrier(i, sim::SOVEREIGN_CUIRASS), 512),
-            (g.aura_carrier(i, sim::EMBERVEIL_CLOAK), 1024),
-            (e.blink_lock > 0., 2048),
+            (a.ally_damage_pct > 0. || a.ally_lifesteal > 0., 512),
+            (a.ally_attack_speed > 0., 1024),
+            (a.enemy_armor > 0., 2048),
+            (a.ally_spell_resist > 0., 4096),
+            (g.aura_carrier(i, sim::OATHBLOOD_OFFERING), 8192),
+            (g.aura_carrier(i, sim::SOVEREIGN_CUIRASS), 16384),
+            (g.aura_carrier(i, sim::EMBERVEIL_CLOAK), 32768),
+            (e.blink_lock > 0., 65536),
         ] {
             if on {
                 f |= b;
@@ -453,6 +488,17 @@ impl SimBridge {
     const DOT_STRIDE: i32 = DOT_STRIDE as i32;
     #[constant]
     const COUNTER_STRIDE: i32 = COUNTER_STRIDE as i32;
+    /// `units()` U_CC bits for summons and forms (see `cc_flags`).
+    #[constant]
+    const CC_CONTROLLABLE: i32 = 16;
+    #[constant]
+    const CC_BEAR_FORM: i32 = 32;
+    #[constant]
+    const CC_SUMMON_BEAR: i32 = 64;
+    #[constant]
+    const CC_SUMMON_FAMILIAR: i32 = 128;
+    #[constant]
+    const CC_STONE_FORM: i32 = 256;
 
     /// Start a match. `seed` < 0 deals a fresh seed from the clock, so the bots'
     /// lineup and the match differ every time; a seed >= 0 replays exactly.
@@ -467,6 +513,7 @@ impl SimBridge {
         self.g = Some(g);
         self.hero = h;
         self.cues.clear();
+        self.dusk_cues.clear();
         self.spawned.clear();
     }
 
@@ -494,6 +541,7 @@ impl SimBridge {
         let g = self.g.as_ref().unwrap();
         self.seen = g.inner.cue_seq;
         self.cues.clear();
+        self.dusk_cues.clear();
         self.spawned.clear();
     }
 
@@ -564,10 +612,17 @@ impl SimBridge {
     /// All units, `UNIT_STRIDE` floats each (see `sim_layout.gd`).
     #[func]
     fn units(&self) -> PackedFloat32Array {
+        self.units_for_team(0)
+    }
+    /// `units()` as team `team` sees them (its fog, its denies): for a second human seat.
+    #[func]
+    fn units_for_team(&self, team: i64) -> PackedFloat32Array {
         let g = self.game();
+        let team = Self::side(team);
+        let seat = g.seat_of_team(team);
         let mut out = Vec::with_capacity(g.units.len() * UNIT_STRIDE);
         for i in 0..g.units.len() {
-            Self::write_unit(g, i, &mut out);
+            Self::write_unit(g, i, team, seat, &mut out);
         }
         PackedFloat32Array::from(out)
     }
@@ -575,10 +630,16 @@ impl SimBridge {
     /// Ranged basic attacks in flight: x, y, target x, target y, team, kind, hero, speed, src, tgt.
     #[func]
     fn projectiles(&self) -> PackedFloat32Array {
+        self.projectiles_for_team(0)
+    }
+    /// `projectiles()` as team `team` sees them.
+    #[func]
+    fn projectiles_for_team(&self, team: i64) -> PackedFloat32Array {
         let g = self.game();
+        let team = Self::side(team);
         let mut out = Vec::with_capacity(g.inner.projectiles.len() * PROJ_STRIDE);
         for p in g.inner.projectiles.iter() {
-            if !g.shows_projectile(0, p) {
+            if !g.shows_projectile(team, p) {
                 continue;
             }
             let (k, h) = kind_code(p.kind);
@@ -602,10 +663,16 @@ impl SimBridge {
     /// kind, team, from x/y, to x/y, radius, life, duration, -1, -1, -1, origin visible.
     #[func]
     fn effects(&self) -> PackedFloat32Array {
+        self.effects_for_team(0)
+    }
+    /// `effects()` as team `team` sees them.
+    #[func]
+    fn effects_for_team(&self, team: i64) -> PackedFloat32Array {
         let g = self.game();
+        let team = Self::side(team);
         let mut out = vec![];
         for e in &g.effects {
-            if (e.kind == 0 && e.radius <= 0.) || !e.seen[0] {
+            if (e.kind == 0 && e.radius <= 0.) || !e.seen[team] {
                 continue;
             }
             out.extend_from_slice(&[
@@ -621,7 +688,7 @@ impl SimBridge {
                 -1.,
                 -1.,
                 -1.,
-                e.from_seen[0] as u8 as f32,
+                e.from_seen[team] as u8 as f32,
             ]);
         }
         PackedFloat32Array::from(out)
@@ -708,10 +775,16 @@ impl SimBridge {
     /// `vision_cell()` sim units across. Enemies in the fog carry `F_HIDDEN`.
     #[func]
     fn vision_grid(&self) -> PackedByteArray {
+        self.vision_for_team(0)
+    }
+    /// `vision_grid()` for team `team`'s sight.
+    #[func]
+    fn vision_for_team(&self, team: i64) -> PackedByteArray {
         let s = &self.game().inner.sight;
+        let team = Self::side(team);
         let n = vision::N;
         let out: Vec<u8> = (0..n * n)
-            .map(|k| if s.cell(0, k % n, k / n) { 255 } else { 0 })
+            .map(|k| if s.cell(team, k % n, k / n) { 255 } else { 0 })
             .collect();
         PackedByteArray::from(out.as_slice())
     }
@@ -723,12 +796,18 @@ impl SimBridge {
     /// darkens the high ground inside a cell Dawn sees only from below.
     #[func]
     fn vision_fog_la8(&self) -> PackedByteArray {
+        self.vision_fog_la8_for_team(0)
+    }
+    /// `vision_fog_la8()` for team `team`'s sight.
+    #[func]
+    fn vision_fog_la8_for_team(&self, team: i64) -> PackedByteArray {
         let s = &self.game().inner.sight;
+        let team = Self::side(team);
         let n = vision::N;
-        let high = &s.up[0][1];
+        let high = &s.up[team][1];
         let mut out = vec![0u8; n * n * 2];
         for k in 0..n * n {
-            let seen = s.cell(0, k % n, k / n);
+            let seen = s.cell(team, k % n, k / n);
             out[2 * k] = if seen && high[k / 64] >> (k % 64) & 1 != 0 {
                 255
             } else {
@@ -766,6 +845,16 @@ impl SimBridge {
     fn take_cues(&mut self) -> PackedFloat32Array {
         PackedFloat32Array::from(std::mem::take(&mut self.cues))
     }
+    /// `take_cues()` for team `team` (0 is the same buffer as `take_cues`): what that
+    /// team saw happen since its last call.
+    #[func]
+    fn cues_for_team(&mut self, team: i64) -> PackedFloat32Array {
+        if Self::side(team) == 0 {
+            self.take_cues()
+        } else {
+            PackedFloat32Array::from(std::mem::take(&mut self.dusk_cues))
+        }
+    }
 
     // ------------------------------------------------------------ player orders
 
@@ -773,18 +862,26 @@ impl SimBridge {
     /// structure (the 2D client shows a toast instead of ordering).
     #[func]
     fn order(&mut self, x: f32, y: f32, attack_move: bool) -> bool {
+        self.order_for(0, x, y, attack_move)
+    }
+    /// `order` for hero slot `slot` (a human seat).
+    #[func]
+    fn order_for(&mut self, slot: i64, x: f32, y: f32, attack_move: bool) -> bool {
+        let i = Self::seat(slot);
         let target = vec2(x, y);
         let g = self.game_mut();
-        let blocked = g.units.iter().enumerate().any(|(i, v)| {
-            v.team == 1
+        let team = g.units[i].team;
+        let blocked = g.units.iter().enumerate().any(|(j, v)| {
+            v.team != team
+                && v.team < 2
                 && v.hp > 0.
-                && g.invulnerable(i)
+                && g.invulnerable(j)
                 && v.pos.distance(target) < sim::radius(v.kind) + 35.
         });
         if blocked {
             return false;
         }
-        g.order(Self::pt(x, y), attack_move);
+        g.order_by(i, Self::pt(x, y), attack_move);
         true
     }
     /// Explicit ground-only right click / A-click. The Godot client has already
@@ -793,15 +890,21 @@ impl SimBridge {
     /// `dead` rejection when the player cannot receive orders.
     #[func]
     fn ground_order(&mut self, x: f32, y: f32, attack_move: bool) -> VarDictionary {
+        self.ground_order_for(0, x, y, attack_move)
+    }
+    /// `ground_order` for hero slot `slot`.
+    #[func]
+    fn ground_order_for(&mut self, slot: i64, x: f32, y: f32, attack_move: bool) -> VarDictionary {
+        let i = Self::seat(slot);
         let mut result = VarDictionary::new();
         let g = self.game_mut();
-        if !g.alive(0) {
+        if !g.alive(i) {
             result.set("ok", false);
             result.set("reason", "dead");
             return result;
         }
-        g.order_ground(Self::pt(x, y), attack_move);
-        let goal = match g.inner.ex[0].order {
+        g.order_ground_by(i, Self::pt(x, y), attack_move);
+        let goal = match g.inner.ex[i].order {
             Order::Move(p) | Order::AttackMove(p) => Vector2::new(p.x, p.y),
             _ => Vector2::new(x, y),
         };
@@ -816,27 +919,34 @@ impl SimBridge {
     /// hidden, or is an ally the player can't deny (order the ground instead).
     #[func]
     fn attack_unit(&mut self, i: i64, id: i64) -> i64 {
+        self.attack_unit_for(0, i, id)
+    }
+    /// `attack_unit` for hero slot `slot`.
+    #[func]
+    fn attack_unit_for(&mut self, slot: i64, i: i64, id: i64) -> i64 {
+        let me = Self::seat(slot);
         let g = self.game_mut();
         let Some(u) = g.units.get(i.max(0) as usize) else {
             return 2;
         };
         let i = i.max(0) as usize;
-        if g.units[0].hp <= 0. || i == 0 || u.id as i64 != id || u.hp <= 0. || g.hidden(i, 0) {
+        let team = g.units[me].team;
+        if g.units[me].hp <= 0. || i == me || u.id as i64 != id || u.hp <= 0. || g.hidden(i, team) {
             return 2;
         }
-        let enemy = u.team != g.units[0].team;
+        let enemy = u.team != team;
         if enemy && g.invulnerable(i) {
             return 1;
         }
-        if !enemy && !g.deniable(0, i) {
+        if !enemy && !g.deniable(me, i) {
             return 2;
         }
         // the ordinary order at the unit's feet (drops a cast point, ends a channel),
         // then the attack pinned to the picked unit
         let p = u.pos;
-        g.order(p, false);
-        g.inner.ex[0].order = Order::Attack(i, u_id(g, i));
-        g.inner.ex[0].target = None;
+        g.order_by(me, p, false);
+        g.inner.ex[me].order = Order::Attack(i, u_id(g, i));
+        g.inner.ex[me].target = None;
         0
     }
     /// Where the player's move (or attack-move) order now ends, for an order just given
@@ -859,20 +969,35 @@ impl SimBridge {
     /// S: stop, then idle (acquires and chases enemies that come near).
     #[func]
     fn stop(&mut self) {
-        self.game_mut().stop();
+        self.stop_for(0);
+    }
+    #[func]
+    fn stop_for(&mut self, slot: i64) {
+        self.game_mut().stop_by(Self::seat(slot));
     }
     /// D: hold position (attacks only what comes into range, never chases).
     #[func]
     fn hold(&mut self) {
-        self.game_mut().hold();
+        self.hold_for(0);
+    }
+    #[func]
+    fn hold_for(&mut self, slot: i64) {
+        self.game_mut().hold_by(Self::seat(slot));
     }
     /// Cast the player's ability `slot` at (x, y). The cue and any effect it spawns are
     /// collected at once (see `harvest`), so the next `take_spawned` has the cast's visual.
     #[func]
     fn cast(&mut self, slot: i64, x: f32, y: f32) -> bool {
+        self.cast_for(0, slot, x, y)
+    }
+    /// `cast` for hero slot `seat`.
+    #[func]
+    fn cast_for(&mut self, seat: i64, slot: i64, x: f32, y: f32) -> bool {
         let p = vec2(x, y);
         let first = self.game().effects.len();
-        let ok = self.game_mut().cast(slot.clamp(0, 3) as usize, p);
+        let ok = self
+            .game_mut()
+            .cast_order_by(Self::seat(seat), slot.clamp(0, 3) as usize, p);
         self.harvest(Some(first));
         ok
     }
@@ -880,11 +1005,19 @@ impl SimBridge {
     /// Like `cast`, the cue and the effects it spawns are collected at once.
     #[func]
     fn use_item(&mut self, slot: i64, x: f32, y: f32) -> bool {
+        self.use_item_for(0, slot, x, y)
+    }
+    #[func]
+    fn use_item_for(&mut self, seat: i64, slot: i64, x: f32, y: f32) -> bool {
         let p = Self::pt(x, y);
         let first = self.game().effects.len();
-        let ok = self
-            .game_mut()
-            .use_item(slot.clamp(0, sim::ACTIVES as i64 - 1) as usize, p);
+        let g = self.game_mut();
+        g.update_sight();
+        let ok = g.use_item_by(
+            Self::seat(seat),
+            slot.clamp(0, sim::ACTIVES as i64 - 1) as usize,
+            p,
+        );
         self.harvest(Some(first));
         ok
     }
@@ -935,8 +1068,12 @@ impl SimBridge {
     /// walking into `ward_info()["range"]` first. False without one or while items are disabled.
     #[func]
     fn plant(&mut self, x: f32, y: f32) -> bool {
+        self.plant_for(0, x, y)
+    }
+    #[func]
+    fn plant_for(&mut self, slot: i64, x: f32, y: f32) -> bool {
         let p = Self::pt(x, y);
-        self.game_mut().plant(p)
+        self.game_mut().plant_by(Self::seat(slot), p)
     }
     /// The Watchlight as the player's shop and HUD show it: `shop()` index
     /// (`item`), price, Dawn's stock and the seconds to its next restock (0 while
@@ -1010,8 +1147,14 @@ impl SimBridge {
     /// stun, silence or any order breaks it. False when it can't start now.
     #[func]
     fn teleport(&mut self, x: f32, y: f32) -> bool {
+        self.teleport_for(0, x, y)
+    }
+    #[func]
+    fn teleport_for(&mut self, slot: i64, x: f32, y: f32) -> bool {
         let p = Self::pt(x, y);
-        self.game_mut().teleport(p)
+        let g = self.game_mut();
+        g.update_sight();
+        g.teleport_by(Self::seat(slot), p)
     }
     /// Alt + left click (on the field or the minimap): ping sim point (x, y) for
     /// the player's team. Returns the ping's kind (0 fight, 1 push, 2 defend, 3
@@ -1019,9 +1162,17 @@ impl SimBridge {
     /// refuses it. Allied bots answer the call.
     #[func]
     fn ping(&mut self, x: f32, y: f32) -> i64 {
+        self.ping_for(0, x, y)
+    }
+    #[func]
+    fn ping_for(&mut self, slot: i64, x: f32, y: f32) -> i64 {
         let p = Self::pt(x, y);
         let first = self.game().effects.len();
-        let kind = self.game_mut().ping(p).map_or(-1, |k| k.index() as i64);
+        let g = self.game_mut();
+        g.update_sight();
+        let kind = g
+            .ping_by(Self::seat(slot), p, true)
+            .map_or(-1, |k| k.index() as i64);
         // like `cast`, collect the ping's cue at once, so its sound and minimap rings
         // come on the click's frame
         self.harvest(Some(first));
@@ -1050,9 +1201,14 @@ impl SimBridge {
     /// x, y, kind (as `ping`), age in seconds, the pinging hero's unit index.
     #[func]
     fn pings(&self) -> PackedFloat32Array {
+        self.pings_for_team(0)
+    }
+    /// `pings()` for team `team`.
+    #[func]
+    fn pings_for_team(&self, team: i64) -> PackedFloat32Array {
         let g = self.game();
         let mut out = Vec::new();
-        for q in g.pings(0) {
+        for q in g.pings(Self::side(team)) {
             out.extend_from_slice(&[
                 q.pos.x,
                 q.pos.y,
@@ -1095,17 +1251,22 @@ impl SimBridge {
     /// Returns the number of allied bots responding, or -1 if invalid or rate-limited.
     #[func]
     fn chat_wheel(&mut self, call: i64, x: f32, y: f32) -> i64 {
-        let Some(directive) = ChatCall::from_index(call.max(0) as usize) else {
-            return -1;
-        };
+        self.chat_wheel_for(0, call, x, y)
+    }
+    #[func]
+    fn chat_wheel_for(&mut self, slot: i64, call: i64, x: f32, y: f32) -> i64 {
         if call < 0 {
             return -1;
         }
+        let Some(directive) = ChatCall::from_index(call as usize) else {
+            return -1;
+        };
         let p = Self::pt(x, y);
         let first = self.game().effects.len();
-        let n = self
-            .game_mut()
-            .chat_wheel(directive, p)
+        let g = self.game_mut();
+        g.update_sight();
+        let n = g
+            .chat_wheel_by(Self::seat(slot), directive, p)
             .map_or(-1, |count| count as i64);
         self.harvest(Some(first));
         n
@@ -1122,8 +1283,15 @@ impl SimBridge {
     /// Activate Dawn's five-second tower and lane-creep Fortification.
     #[func]
     fn fortify(&mut self) -> bool {
+        self.fortify_for(0)
+    }
+    /// Fortify the team of hero slot `slot`.
+    #[func]
+    fn fortify_for(&mut self, slot: i64) -> bool {
         let first = self.game().effects.len();
-        let ok = self.game_mut().fortify();
+        let g = self.game_mut();
+        let team = g.units[Self::seat(slot)].team;
+        let ok = g.fortify_by(team);
         self.harvest(Some(first));
         ok
     }
@@ -1222,9 +1390,14 @@ impl SimBridge {
     /// landing x and y, seconds of channel left.
     #[func]
     fn teleports(&self) -> PackedFloat32Array {
+        self.teleports_for_team(0)
+    }
+    /// `teleports()` as team `team` sees them.
+    #[func]
+    fn teleports_for_team(&self, team: i64) -> PackedFloat32Array {
         let g = self.game();
         let mut out = Vec::new();
-        for (i, at, left) in g.teleports(0) {
+        for (i, at, left) in g.teleports(Self::side(team)) {
             out.extend_from_slice(&[i as f32, g.units[i].team as f32, at.x, at.y, left]);
         }
         PackedFloat32Array::from(out.as_slice())
@@ -1283,11 +1456,19 @@ impl SimBridge {
     /// item without a use.
     #[func]
     fn use_slot(&mut self, s: i64, x: f32, y: f32) -> bool {
+        self.use_slot_for(0, s, x, y)
+    }
+    #[func]
+    fn use_slot_for(&mut self, slot: i64, s: i64, x: f32, y: f32) -> bool {
         let p = Self::pt(x, y);
         let first = self.game().effects.len();
-        let ok = self
-            .game_mut()
-            .use_slot(s.clamp(0, sim::MAX_ITEMS as i64 - 1) as usize, p);
+        let g = self.game_mut();
+        g.update_sight();
+        let ok = g.use_slot_by(
+            Self::seat(slot),
+            s.clamp(0, sim::MAX_ITEMS as i64 - 1) as usize,
+            p,
+        );
         self.harvest(Some(first));
         ok
     }
@@ -1355,7 +1536,13 @@ impl SimBridge {
     /// `slain` (time, team per kill).
     #[func]
     fn jungle(&self) -> VarDictionary {
+        self.jungle_for_team(0)
+    }
+    /// `jungle()` as team `team` knows it.
+    #[func]
+    fn jungle_for_team(&self, team: i64) -> VarDictionary {
         let g = self.game();
+        let team = Self::side(team);
         let mut d = VarDictionary::new();
         let mut camps = Vec::with_capacity(g.inner.camps.len() * 5);
         for (k, c) in g.inner.camps.iter().enumerate() {
@@ -1364,20 +1551,20 @@ impl SimBridge {
                 c.pos.y,
                 c.kind as f32,
                 c.side as f32,
-                g.camp_up(0, k) as i32 as f32,
+                g.camp_up(team, k) as i32 as f32,
             ]);
         }
         d.set("camps", &PackedFloat32Array::from(camps));
         d.set("pit", Vector2::new(sim::BOSS_PIT.x, sim::BOSS_PIT.y));
-        let (up, at) = g.boss_known(0);
+        let (up, at) = g.boss_known(team);
         d.set("boss_up", up);
         d.set("boss_seen", at);
-        d.set("boss_visible", g.sees(0, sim::BOSS_PIT));
-        let boss = g.boss_unit().filter(|&b| !g.hidden(b, 0));
+        d.set("boss_visible", g.sees(team, sim::BOSS_PIT));
+        let boss = g.boss_unit().filter(|&b| !g.hidden(b, team));
         d.set("boss", boss.map_or(-1, |b| b as i64));
         let mut drops = vec![];
         for x in &g.inner.drops {
-            if g.sees(0, x.pos) {
+            if g.sees(team, x.pos) {
                 drops.extend_from_slice(&[
                     x.id as f32,
                     x.item as f32,
@@ -1448,31 +1635,46 @@ impl SimBridge {
     /// V: drink a Deep Pearl (heals to full over five seconds; a blow breaks it).
     #[func]
     fn use_pearl(&mut self) -> bool {
+        self.use_pearl_for(0)
+    }
+    #[func]
+    fn use_pearl_for(&mut self, slot: i64) -> bool {
         let first = self.game().effects.len();
-        let ok = self.game_mut().use_pearl();
+        let ok = self.game_mut().use_pearl_by(Self::seat(slot));
         self.harvest(Some(first));
         ok
     }
     /// Walk to ground item `id` (from `jungle()["drops"]`) and pick it up.
     #[func]
     fn pick_up(&mut self, id: i64) -> bool {
+        self.pick_up_for(0, id)
+    }
+    #[func]
+    fn pick_up_for(&mut self, slot: i64, id: i64) -> bool {
+        let me = Self::seat(slot);
         let g = self.game_mut();
         let id = id.max(0) as usize;
         let Some(d) = g.inner.drops.iter().find(|d| d.id == id).copied() else {
             return false;
         };
-        if g.units[0].hp <= 0. || !g.sees(0, d.pos) {
+        if g.units[me].hp <= 0. || !g.sees(g.units[me].team, d.pos) {
             return false;
         }
         // the ordinary order at the item (drops a cast point, ends a channel), then
         // the walk pinned to the item
-        g.order(Self::pt(d.pos.x, d.pos.y), false);
-        g.inner.ex[0].order = Order::Pick(id);
+        g.order_by(me, Self::pt(d.pos.x, d.pos.y), false);
+        g.inner.ex[me].order = Order::Pick(id);
         true
     }
     #[func]
     fn learn(&mut self, slot: i64) -> bool {
-        self.game_mut().learn(slot.clamp(0, 3) as usize)
+        self.learn_for(0, slot)
+    }
+    /// `learn` for hero slot `seat`.
+    #[func]
+    fn learn_for(&mut self, seat: i64, slot: i64) -> bool {
+        self.game_mut()
+            .learn_by(Self::seat(seat), slot.clamp(0, 3) as usize)
     }
     /// Buy `shop()[slot]`. A completed item buys whatever parts and recipes are
     /// missing (owned parts count) and forms at once where its parts meet. At a
@@ -1481,8 +1683,14 @@ impl SimBridge {
     /// the team's stock, two at most.
     #[func]
     fn buy(&mut self, slot: i64) -> bool {
-        self.game_mut()
-            .buy(slot.clamp(0, SHOP.len() as i64 - 1) as usize)
+        self.buy_for(0, slot)
+    }
+    #[func]
+    fn buy_for(&mut self, seat: i64, slot: i64) -> bool {
+        self.game_mut().buy_by(
+            Self::seat(seat),
+            slot.clamp(0, SHOP.len() as i64 - 1) as usize,
+        )
     }
     /// Whether `shop()[slot]` can be sold at all (the Lodestar Scroll can't).
     #[func]
@@ -1492,34 +1700,61 @@ impl SimBridge {
     /// Sell one `shop()[slot]` from the inventory for half its price (at any shop).
     #[func]
     fn sell(&mut self, slot: i64) -> bool {
-        self.game_mut()
-            .sell(slot.clamp(0, SHOP.len() as i64 - 1) as usize)
+        self.sell_for(0, slot)
+    }
+    #[func]
+    fn sell_for(&mut self, seat: i64, slot: i64) -> bool {
+        self.game_mut().sell_by(
+            Self::seat(seat),
+            slot.clamp(0, SHOP.len() as i64 - 1) as usize,
+        )
     }
     /// Sell one `shop()[slot]` waiting in the stash (at the base shop).
     #[func]
     fn sell_stash(&mut self, slot: i64) -> bool {
-        self.game_mut()
-            .sell_stash(slot.clamp(0, SHOP.len() as i64 - 1) as usize)
+        self.sell_stash_for(0, slot)
+    }
+    #[func]
+    fn sell_stash_for(&mut self, seat: i64, slot: i64) -> bool {
+        self.game_mut().sell_stash_by(
+            Self::seat(seat),
+            slot.clamp(0, SHOP.len() as i64 - 1) as usize,
+        )
     }
     /// Sell one `shop()[slot]` from the backpack at any shop in reach.
     #[func]
     fn sell_backpack(&mut self, kind_or_slot: i64) -> bool {
-        self.game_mut()
-            .sell_backpack(kind_or_slot.clamp(0, SHOP.len() as i64 - 1) as usize)
+        self.sell_backpack_for(0, kind_or_slot)
+    }
+    #[func]
+    fn sell_backpack_for(&mut self, seat: i64, kind_or_slot: i64) -> bool {
+        self.game_mut().sell_backpack_by(
+            Self::seat(seat),
+            kind_or_slot.clamp(0, SHOP.len() as i64 - 1) as usize,
+        )
     }
     /// Move or swap active inventory, backpack and ordered stash slots.
     #[func]
-    fn move_item_slot(
+    fn move_item_slot(&mut self, from_zone: i64, from_idx: i64, to_zone: i64, to_idx: i64) -> bool {
+        self.move_item_slot_for(0, from_zone, from_idx, to_zone, to_idx)
+    }
+    #[func]
+    fn move_item_slot_for(
         &mut self,
+        seat: i64,
         from_zone: i64,
         from_idx: i64,
         to_zone: i64,
         to_idx: i64,
     ) -> bool {
-        if [from_zone, from_idx, to_zone, to_idx].iter().any(|&v| v < 0) {
+        if [from_zone, from_idx, to_zone, to_idx]
+            .iter()
+            .any(|&v| v < 0)
+        {
             return false;
         }
-        self.game_mut().move_item_slot(
+        self.game_mut().move_item_slot_by(
+            Self::seat(seat),
             from_zone as usize,
             from_idx as usize,
             to_zone as usize,
@@ -1551,8 +1786,14 @@ impl SimBridge {
     /// Pay the recipe of completed item `shop()[slot]` (from anywhere).
     #[func]
     fn buy_recipe(&mut self, slot: i64) -> bool {
-        self.game_mut()
-            .buy_recipe(slot.clamp(0, SHOP.len() as i64 - 1) as usize)
+        self.buy_recipe_for(0, slot)
+    }
+    #[func]
+    fn buy_recipe_for(&mut self, seat: i64, slot: i64) -> bool {
+        self.game_mut().buy_recipe_by(
+            Self::seat(seat),
+            slot.clamp(0, SHOP.len() as i64 - 1) as usize,
+        )
     }
     /// Set the quick-buy goal to completed item `shop()[slot]` (-1 clears it).
     #[func]
@@ -1560,16 +1801,29 @@ impl SimBridge {
         let k = (slot >= 0).then(|| slot.min(SHOP.len() as i64 - 1) as usize);
         self.game_mut().set_goal(k)
     }
+    #[func]
+    fn set_goal_for(&mut self, seat: i64, slot: i64) -> bool {
+        let k = (slot >= 0).then(|| slot.min(SHOP.len() as i64 - 1) as usize);
+        self.game_mut().set_goal_for(Self::seat(seat), k)
+    }
     /// N: buy the quick-buy goal's next missing part (the goal itself once only
     /// its recipe is missing).
     #[func]
     fn quick_buy(&mut self) -> bool {
-        self.game_mut().quick_buy()
+        self.quick_buy_for(0)
+    }
+    #[func]
+    fn quick_buy_for(&mut self, seat: i64) -> bool {
+        self.game_mut().quick_buy_by(Self::seat(seat))
     }
     /// Toggle automatic purchases of the player's quick-buy goal (default on).
     #[func]
     fn set_auto_buy(&mut self, enabled: bool) {
-        self.game_mut().set_auto_buy(enabled);
+        self.set_auto_buy_for(0, enabled);
+    }
+    #[func]
+    fn set_auto_buy_for(&mut self, seat: i64, enabled: bool) {
+        self.game_mut().set_auto_buy_by(Self::seat(seat), enabled);
     }
     /// Auto-purchased shop indices since the previous read, for HUD toasts.
     #[func]
@@ -1585,7 +1839,11 @@ impl SimBridge {
     /// C: send the player's own courier out with the stash.
     #[func]
     fn courier_deliver(&mut self) -> bool {
-        self.game_mut().courier_deliver()
+        self.courier_deliver_for(0)
+    }
+    #[func]
+    fn courier_deliver_for(&mut self, seat: i64) -> bool {
+        self.game_mut().courier_deliver_by(Self::seat(seat))
     }
     /// The courier call's explicit outcome: queued, already_queued, empty,
     /// no_space, or unavailable.
@@ -1603,7 +1861,11 @@ impl SimBridge {
     /// Shift + C: call the player's courier home.
     #[func]
     fn courier_return(&mut self) -> bool {
-        self.game_mut().courier_return()
+        self.courier_return_for(0)
+    }
+    #[func]
+    fn courier_return_for(&mut self, seat: i64) -> bool {
+        self.game_mut().courier_return_by(Self::seat(seat))
     }
     /// Hero `hero`'s own courier (every hero has one; 0 is the player's): its
     /// unit index, the hero it serves, errand ("idle", "deliver", "return",
@@ -1646,7 +1908,11 @@ impl SimBridge {
     /// Dead: pay `hero_state(0)["buyback_cost"]` to come back at the fountain now.
     #[func]
     fn buyback(&mut self) -> bool {
-        self.game_mut().buyback()
+        self.buyback_for(0)
+    }
+    #[func]
+    fn buyback_for(&mut self, seat: i64) -> bool {
+        self.game_mut().buyback_by(Self::seat(seat))
     }
     /// Gold back for selling one `shop()[slot]`.
     #[func]
@@ -1722,7 +1988,11 @@ impl SimBridge {
     /// H: walk back to the fountain.
     #[func]
     fn walk_home(&mut self) {
-        self.game_mut().walk_home();
+        self.walk_home_for(0);
+    }
+    #[func]
+    fn walk_home_for(&mut self, seat: i64) {
+        self.game_mut().walk_home_by(Self::seat(seat));
     }
     #[func]
     fn can_shop(&self) -> bool {
@@ -1822,6 +2092,25 @@ impl SimBridge {
         d.set("xp", g.xp(i));
         d.set("xp_needed", Game::xp_needed(u.level));
         d.set("points", e.points as i64);
+        // talents: per tier 0 none, 1 left, 2 right, 3 both (levels 27-30 open the
+        // other side); picks waiting; +attribute levels past 16; the micro heroes
+        let talents: Vec<i32> = e.talents.iter().map(|&t| t as i32).collect();
+        d.set("talents", &PackedInt32Array::from(talents));
+        d.set("talent_points", e.talent_points as i64);
+        d.set("bonus_attrs", e.bonus_attrs as i64);
+        d.set("bear_form", e.bear_form);
+        d.set("soul_charges", e.soul_charges as i64);
+        d.set("soul_cap", g.soul_cap(i) as i64);
+        d.set("cloak_layers", e.cloak_layers as i64);
+        d.set(
+            "controllables",
+            &PackedInt32Array::from(
+                g.owned_controllables(i)
+                    .into_iter()
+                    .map(|j| j as i32)
+                    .collect::<Vec<_>>(),
+            ),
+        );
         d.set(
             "cd",
             &PackedFloat32Array::from(&[u.cd[0], u.cd[1], u.cd[2], u.cd[3]]),
@@ -1941,7 +2230,7 @@ impl SimBridge {
         d.set("can_shop", g.can_shop(i));
         d.set("dealt", g.inner.dealt[i]);
         // item and buff stats for the console
-        let it = Game::item_stats(&g.effective_items(i));
+        let it = g.hero_stats(i);
         let cdr = it.cooldown.min(0.4);
         d.set("ap", it.power);
         d.set("cdr", cdr);
@@ -1989,10 +2278,30 @@ impl SimBridge {
         st.set("bloodmoon", if e.blood { 1. } else { 0. });
         st.set("block_t", e.block_t);
         st.set("mirror", e.mirror);
-        st.set("aura_vlad", if e.aura.ally_damage_pct > 0. { 1. } else { 0. });
-        st.set("aura_cuirass", if e.aura.ally_attack_speed > 0. { 1. } else { 0. });
-        st.set("aura_cuirass_debuff", if e.aura.enemy_armor > 0. { 1. } else { 0. });
-        st.set("aura_cloak", if e.aura.ally_spell_resist > 0. { 1. } else { 0. });
+        st.set(
+            "aura_vlad",
+            if e.aura.ally_damage_pct > 0. { 1. } else { 0. },
+        );
+        st.set(
+            "aura_cuirass",
+            if e.aura.ally_attack_speed > 0. {
+                1.
+            } else {
+                0.
+            },
+        );
+        st.set(
+            "aura_cuirass_debuff",
+            if e.aura.enemy_armor > 0. { 1. } else { 0. },
+        );
+        st.set(
+            "aura_cloak",
+            if e.aura.ally_spell_resist > 0. {
+                1.
+            } else {
+                0.
+            },
+        );
         // Whetted Edge: notches on the glaive and the attack damage they add
         st.set("edge", if g.edge_damage(i) > 0. { e.edge } else { 0. });
         st.set("edge_dmg", g.edge_damage(i));
@@ -2044,6 +2353,13 @@ impl SimBridge {
             d.set("role", ROLE_NAMES[e.role as usize]);
         }
         d.set("owner", e.owner.map_or(-1, |o| o as i64));
+        // a summon: its kind ("bear", "familiar", "treant"), whether its owner's
+        // player commands it, and a Familiar's Stone Form
+        d.set("summon_kind", Self::summon_name(e.summon_kind));
+        d.set("controllable", e.controllable && e.owner.is_some());
+        d.set("manual", e.manual);
+        d.set("stone_cd", e.stone_cd);
+        d.set("stone_form", e.stone_form.max(e.stone_drop));
         // a courier: the hero it serves
         d.set(
             "courier_of",
@@ -2104,10 +2420,30 @@ impl SimBridge {
         st.set("hex", e.hex);
         st.set("taunt", e.taunt_sec);
         st.set("grave", e.grave);
-        st.set("aura_vlad", if e.aura.ally_damage_pct > 0. { 1. } else { 0. });
-        st.set("aura_cuirass", if e.aura.ally_attack_speed > 0. { 1. } else { 0. });
-        st.set("aura_cuirass_debuff", if e.aura.enemy_armor > 0. { 1. } else { 0. });
-        st.set("aura_cloak", if e.aura.ally_spell_resist > 0. { 1. } else { 0. });
+        st.set(
+            "aura_vlad",
+            if e.aura.ally_damage_pct > 0. { 1. } else { 0. },
+        );
+        st.set(
+            "aura_cuirass",
+            if e.aura.ally_attack_speed > 0. {
+                1.
+            } else {
+                0.
+            },
+        );
+        st.set(
+            "aura_cuirass_debuff",
+            if e.aura.enemy_armor > 0. { 1. } else { 0. },
+        );
+        st.set(
+            "aura_cloak",
+            if e.aura.ally_spell_resist > 0. {
+                1.
+            } else {
+                0.
+            },
+        );
         st.set("channel", e.channel);
         d.set("status", &st);
         d
@@ -2858,6 +3194,207 @@ impl SimBridge {
         };
         GString::from(s)
     }
+    // ------------------------------------------------------------ levels and talents
+
+    /// The highest hero level.
+    #[func]
+    fn max_level() -> i64 {
+        sim::MAX_LEVEL as i64
+    }
+    /// Tooling and probes: hero slot `slot` gains `xp` experience now.
+    #[func]
+    fn grant_xp(&mut self, slot: i64, xp: f32) {
+        self.game_mut().grant_xp(Self::seat(slot), xp);
+    }
+    /// Hero `h`'s talent tree: four tiers, each [left label, right label, level].
+    #[func]
+    fn talents(h: i64) -> VarArray {
+        let h = h.clamp(0, HEROES.len() as i64 - 1) as usize;
+        let mut out = VarArray::new();
+        for (tier, pair) in sim::TALENTS[h].iter().enumerate() {
+            let row = varray![
+                pair.left.label,
+                pair.right.label,
+                sim::TALENT_LEVELS[tier] as i64
+            ];
+            out.push(&row.to_variant());
+        }
+        out
+    }
+    /// The player may take side `side` (0 left, 1 right) of talent tier `tier` now.
+    #[func]
+    fn can_pick_talent(&self, tier: i64, side: i64) -> bool {
+        self.can_pick_talent_for(0, tier, side)
+    }
+    #[func]
+    fn can_pick_talent_for(&self, slot: i64, tier: i64, side: i64) -> bool {
+        tier >= 0
+            && side >= 0
+            && self
+                .game()
+                .can_pick_talent(Self::seat(slot), tier as usize, side as usize)
+    }
+    /// Take side `side` of talent tier `tier` (one side per tier; a point from levels
+    /// 10, 15, 20 and 25).
+    #[func]
+    fn pick_talent(&mut self, tier: i64, side: i64) -> bool {
+        self.pick_talent_for(0, tier, side)
+    }
+    #[func]
+    fn pick_talent_for(&mut self, slot: i64, tier: i64, side: i64) -> bool {
+        tier >= 0
+            && side >= 0
+            && self
+                .game_mut()
+                .pick_talent_by(Self::seat(slot), tier as usize, side as usize)
+    }
+
+    // ------------------------------------------------------------ controllable summons
+
+    /// The living summons hero slot `hero`'s player commands (unit indices).
+    #[func]
+    fn owned_controllables(&self, hero: i64) -> PackedInt32Array {
+        self.game()
+            .owned_controllables(Self::seat(hero))
+            .into_iter()
+            .map(|j| j as i32)
+            .collect()
+    }
+    /// Order the player's summon `unit` to walk (or attack-move) to (x, y). It keeps
+    /// to its order until a stop.
+    #[func]
+    fn order_unit_ground(&mut self, unit: i64, x: f32, y: f32, attack_move: bool) -> bool {
+        self.order_unit_ground_for(0, unit, x, y, attack_move)
+    }
+    #[func]
+    fn order_unit_ground_for(
+        &mut self,
+        slot: i64,
+        unit: i64,
+        x: f32,
+        y: f32,
+        attack_move: bool,
+    ) -> bool {
+        unit >= 0
+            && self.game_mut().order_unit_ground_by(
+                Self::seat(slot),
+                unit as usize,
+                Self::pt(x, y),
+                attack_move,
+            )
+    }
+    /// Order the player's summon `unit` to attack unit `t` (sim id `id`).
+    #[func]
+    fn order_unit_attack(&mut self, unit: i64, t: i64, id: i64) -> bool {
+        self.order_unit_attack_for(0, unit, t, id)
+    }
+    #[func]
+    fn order_unit_attack_for(&mut self, slot: i64, unit: i64, t: i64, id: i64) -> bool {
+        unit >= 0
+            && t >= 0
+            && id >= 0
+            && self.game_mut().order_unit_attack_by(
+                Self::seat(slot),
+                unit as usize,
+                t as usize,
+                id as usize,
+            )
+    }
+    /// Stop the player's summon `unit`: it drops its order and follows its owner.
+    #[func]
+    fn order_unit_stop(&mut self, unit: i64) -> bool {
+        self.order_unit_stop_for(0, unit)
+    }
+    #[func]
+    fn order_unit_stop_for(&mut self, slot: i64, unit: i64) -> bool {
+        unit >= 0
+            && self
+                .game_mut()
+                .order_unit_stop_by(Self::seat(slot), unit as usize)
+    }
+    /// Hold the player's summon `unit` where it stands.
+    #[func]
+    fn order_unit_hold(&mut self, unit: i64) -> bool {
+        self.order_unit_hold_for(0, unit)
+    }
+    #[func]
+    fn order_unit_hold_for(&mut self, slot: i64, unit: i64) -> bool {
+        unit >= 0
+            && self
+                .game_mut()
+                .order_unit_hold_by(Self::seat(slot), unit as usize)
+    }
+    /// The summon's own ability: a Familiar's Stone Form, the Spirit Bear's recall.
+    #[func]
+    fn unit_special(&mut self, unit: i64) -> bool {
+        self.unit_special_for(0, unit)
+    }
+    #[func]
+    fn unit_special_for(&mut self, slot: i64, unit: i64) -> bool {
+        if unit < 0 {
+            return false;
+        }
+        let first = self.game().effects.len();
+        let ok = self
+            .game_mut()
+            .unit_special_by(Self::seat(slot), unit as usize);
+        self.harvest(Some(first));
+        ok
+    }
+
+    // ------------------------------------------------------------ human seats
+
+    /// Start over with a fixed lineup (`hero_ids[0..5]` Dawn, `[5..10]` Dusk; a repeat
+    /// takes the first hero not yet in it) and the hero slots in `human_mask` (bit `i`
+    /// for slot `i`) played by humans; the bots play the rest. A seed < 0 deals a fresh
+    /// one. `hero()` becomes slot 0's hero.
+    #[func]
+    fn set_match_roster(
+        &mut self,
+        hero_ids: PackedInt32Array,
+        human_mask: i64,
+        practice: bool,
+        seed: i64,
+    ) {
+        let seed = if seed < 0 { fresh_seed() } else { seed as u64 };
+        let ids = hero_ids.as_slice();
+        let n = HEROES.len();
+        let mut picks = [0usize; 10];
+        for (k, p) in picks.iter_mut().enumerate() {
+            *p = ids.get(k).map_or(k, |&h| (h.max(0) as usize).min(n - 1));
+        }
+        let mut g = Game::with_seed(picks[0], seed);
+        g.set_roster(picks, human_mask.clamp(0, 0x3FF) as u16, practice, seed);
+        self.hero = g.hero_of(0).unwrap_or(picks[0]);
+        self.seen = g.inner.cue_seq;
+        self.g = Some(g);
+        self.cues.clear();
+        self.dusk_cues.clear();
+        self.spawned.clear();
+    }
+    /// Hand hero slot `slot` to a human (`on`) or to the bots.
+    #[func]
+    fn set_human_slot(&mut self, slot: i64, on: bool) {
+        let g = self.game_mut();
+        let bit = 1u16 << Self::seat(slot);
+        let mask = if on {
+            g.inner.human_mask | bit
+        } else {
+            g.inner.human_mask & !bit
+        };
+        g.set_human_mask(mask);
+    }
+    /// The hero slots humans play (bit `i` for slot `i`).
+    #[func]
+    fn human_mask(&self) -> i64 {
+        self.game().inner.human_mask as i64
+    }
+    /// Hero slot `slot` is played by a human now (and not on autopilot).
+    #[func]
+    fn is_human(&self, slot: i64) -> bool {
+        self.game().is_human(Self::seat(slot))
+    }
+
     /// Hero id of unit `i` (-1 for non-heroes).
     #[func]
     fn hero_of(&self, i: i64) -> i64 {

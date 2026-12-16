@@ -162,7 +162,7 @@ impl Game {
     /// Hero `i` pings `p`; with `call`, its allied bots answer (see `answer_pings`).
     /// The kind comes from what lies there (`ping_kind`). Refused (None) past the
     /// rate limit: `PING_BURST` pings in any `PING_WINDOW` seconds.
-    pub(crate) fn ping_by(&mut self, i: usize, p: Vec2, call: bool) -> Option<PingKind> {
+    pub fn ping_by(&mut self, i: usize, p: Vec2, call: bool) -> Option<PingKind> {
         if i >= 10 || i >= self.units.len() {
             return None;
         }
@@ -217,7 +217,7 @@ impl Game {
     /// Hero `i` issues a tactical `ChatCall` toward `target`. Emits a team-only
     /// `[Allies] <Hero>: <Call>` message + `Cue::ChatWheel` and directs healthy,
     /// available allied bots accordingly.
-    pub(crate) fn chat_wheel_by(
+    pub fn chat_wheel_by(
         &mut self,
         i: usize,
         call: ChatCall,
@@ -304,7 +304,7 @@ impl Game {
                 for j in 0..10 {
                     if self.units[j].team != team
                         || j == i
-                        || (j == 0 && !self.inner.autopilot)
+                        || (self.is_human(j))
                         || !self.alive(j)
                     {
                         continue;
@@ -386,7 +386,7 @@ impl Game {
                 for j in 0..10 {
                     if self.units[j].team != team
                         || j == i
-                        || (j == 0 && !self.inner.autopilot)
+                        || (self.is_human(j))
                         || !self.alive(j)
                     {
                         continue;
@@ -415,7 +415,7 @@ impl Game {
                     .filter(|&j| {
                         self.units[j].team == team
                             && j != i
-                            && (j != 0 || self.inner.autopilot)
+                            && !self.is_human(j)
                             && self.alive(j)
                     })
                     .collect();
@@ -437,7 +437,7 @@ impl Game {
                 for j in 0..10 {
                     if self.units[j].team != team
                         || j == i
-                        || (j == 0 && !self.inner.autopilot)
+                        || (self.is_human(j))
                         || !self.alive(j)
                         || self.inner.ex[j].lane == caller_lane
                     {
@@ -460,7 +460,7 @@ impl Game {
                     .filter(|&j| {
                         self.units[j].team == team
                             && j != i
-                            && (j != 0 || self.inner.autopilot)
+                            && !self.is_human(j)
                             && self.alive(j)
                             && self.units[j].pos.distance(target) <= 1600.
                     })
@@ -473,7 +473,7 @@ impl Game {
                     for j in 0..10 {
                         if self.units[j].team != team
                             || j == i
-                            || (j == 0 && !self.inner.autopilot)
+                            || (self.is_human(j))
                             || !self.alive(j)
                             || !self.ward_carrier(j)
                         {
@@ -831,7 +831,7 @@ impl Game {
         let e = &self.inner.ex[j];
         if self.units[j].team != ping.team
             || j == ping.src
-            || (j == 0 && !self.inner.autopilot)
+            || (self.is_human(j))
             || !self.alive(j)
             || e.retreat
             || e.channel > 0.
@@ -937,7 +937,7 @@ impl Game {
     /// `BOT_PING_GAP` seconds. Bots do not answer each other's pings.
     pub(crate) fn bot_ping(&mut self, i: usize, p: Vec2) {
         let team = self.units[i].team;
-        if self.time < self.inner.bot_ping_t[team] || (i == 0 && !self.inner.autopilot) {
+        if self.time < self.inner.bot_ping_t[team] || (self.is_human(i)) {
             return;
         }
         if self.ping_by(i, p, false).is_some() {
