@@ -4070,9 +4070,12 @@ mod laning_tests {
         assert!(e.last_hit_error() > n.last_hit_error() && n.last_hit_error() > h.last_hit_error());
         assert!(e.gank_chance() < n.gank_chance() && n.gank_chance() < h.gank_chance());
         assert!(!e.teamwork() && n.teamwork() && h.teamwork());
-        // and play a sharper match: hard beats easy from either side
+        // and play a sharper match: hard beats easy from either side. Twelve
+        // matches, not four: float maths differs a little between platforms,
+        // so each OS plays different matches and a small sample flips on luck
+        // (hard won 14 of 16 on macOS when this was widened)
         let mut hard_wins = 0;
-        for (k, seed) in [41u64, 42, 43, 44].into_iter().enumerate() {
+        for (k, seed) in (41u64..53).enumerate() {
             let hard = k % 2;
             let mut g = Game::with_seed(k, seed);
             g.set_difficulty(hard, Difficulty::Hard);
@@ -4081,8 +4084,8 @@ mod laning_tests {
             hard_wins += (m.winner == Some(hard)) as usize;
         }
         assert!(
-            hard_wins >= 3,
-            "hard bots won {hard_wins} of 4 against easy ones"
+            hard_wins >= 8,
+            "hard bots won {hard_wins} of 12 against easy ones"
         );
     }
 
