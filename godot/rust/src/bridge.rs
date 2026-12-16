@@ -5,8 +5,8 @@ use eclipse_lanes::items::{self, Category, ITEMS};
 use eclipse_lanes::kit::{self, Aim, Measure};
 use eclipse_lanes::nav;
 use eclipse_lanes::sim::{
-    self, ChatCall, Cue, Difficulty, Errand, Heard, Order, SummonKind, CHAT_CALLS,
-    DIFFICULTY_NAMES, ROLES, ROLE_NAMES, SHOP, SPELLS,
+    self, cmd, Command, Cue, Difficulty, Errand, Heard, Issued, Order, Outcome, SummonKind, Turn,
+    CHAT_CALLS, DIFFICULTY_NAMES, LOCKSTEP_VERSION, ROLES, ROLE_NAMES, SHOP, SPELLS,
 };
 use eclipse_lanes::vision;
 use glam::{vec2, Vec2};
@@ -30,6 +30,11 @@ pub const DOT_STRIDE: usize = 4;
 pub const COUNTER_STRIDE: usize = 6;
 /// One simulation tick.
 pub const TICK: f32 = 1. / 30.;
+/// Most floats a team's unread cue buffer keeps (4096 cues): a team no client reads
+/// (an online guest's foes) mustn't grow without end.
+const CUE_CAP: usize = CUE_STRIDE * 4096;
+/// The sim's source fingerprint (build.rs): peers must match it to play together.
+const SIM_SOURCE_HASH: &str = env!("ECLIPSE_SIM_HASH");
 
 fn kind_code(k: Kind) -> (f32, f32) {
     match k {
@@ -97,11 +102,6 @@ fn cue_code(c: &Cue) -> (f32, f32, f32) {
     }
 }
 
-/// Sim id of unit `i`.
-fn u_id(g: &Game, i: usize) -> usize {
-    g.units[i].id
-}
-
 /// A seed for a new default match: the clock mixed with a per-process counter,
 /// so back-to-back matches in one frame still differ.
 fn fresh_seed() -> u64 {
@@ -123,10 +123,14 @@ pub struct SimBridge {
     g: Option<Game>,
     hero: usize,
     seen: u64,
-    /// Cues gathered since the last `take_cues` (Dawn's view), and Dusk's since the
-    /// last `cues_for_team(1)`.
-    cues: Vec<f32>,
-    dusk_cues: Vec<f32>,
+    /// Cues gathered for each team (0 Dawn, 1 Dusk) since its last read: `take_cues`
+    /// reads the viewing seat's team, `cues_for_team` either.
+    cues: [Vec<f32>; 2],
+    /// The hero slot this client plays and sees the match through: 0 offline, an
+    /// online player's own seat. Every read of "the player's" state means this seat.
+    view: usize,
+    /// Ticks stepped since the match began (online turns are numbered by them).
+    ticks: u32,
     /// Effects spawned since the last `take_spawned`, tagged with caster hero and slot.
     spawned: Vec<f32>,
     base: Base<RefCounted>,
@@ -150,6 +154,91 @@ impl SimBridge {
     fn side(team: i64) -> usize {
         team.clamp(0, 1) as usize
     }
+    /// The viewing seat's team (0 before a match).
+    fn vt(&self) -> usize {
+        self.g
+            .as_ref()
+            .map_or(0, |g| g.units[self.view].team.min(1))
+    }
+    /// An integer argument from GDScript as a command field: saturated to `i32`,
+    /// which `Game::apply_command` clamps the way these calls always have.
+    fn arg(v: i64) -> i32 {
+        v.clamp(i32::MIN as i64, i32::MAX as i64) as i32
+    }
+    /// Apply `c` for hero slot `seat` now (`Game::apply_command`: the one path every
+    /// order takes, offline or online). Like the order calls always did, a cast, item,
+    /// ping or other command that spawns a visual has its cues and effects collected
+    /// at once (see `harvest`).
+    fn run(&mut self, seat: usize, c: Command) -> Outcome {
+        let first = self.game().effects.len();
+        let out = self.game_mut().apply_command(seat.min(9), &c);
+        if c.harvests() {
+            self.harvest(Some(first));
+        }
+        out
+    }
+    /// A command's outcome as the old order call returned it: nothing, a bool, an int,
+    /// a ground order's `{ok, goal}` (or `{ok: false, reason: "dead"}`), or the courier
+    /// call's result name.
+    fn outcome_variant(o: Outcome) -> Variant {
+        match o {
+            Outcome::Done => Variant::nil(),
+            Outcome::Flag(b) => b.to_variant(),
+            Outcome::Code(n) => n.to_variant(),
+            Outcome::Ground(goal) => {
+                let mut d = VarDictionary::new();
+                match goal {
+                    Some(p) => {
+                        d.set("ok", true);
+                        d.set("goal", Vector2::new(p.x, p.y));
+                    }
+                    None => {
+                        d.set("ok", false);
+                        d.set("reason", "dead");
+                    }
+                }
+                d.to_variant()
+            }
+            Outcome::Delivery(d) => GString::from(Self::delivery_name(d)).to_variant(),
+        }
+    }
+    fn delivery_name(d: sim::Delivery) -> &'static str {
+        match d {
+            sim::Delivery::Queued => "queued",
+            sim::Delivery::AlreadyQueued => "already_queued",
+            sim::Delivery::Empty => "empty",
+            sim::Delivery::NoSpace => "no_space",
+            sim::Delivery::Unavailable => "unavailable",
+        }
+    }
+    fn flag(o: Outcome) -> bool {
+        matches!(o, Outcome::Flag(true))
+    }
+    fn code(o: Outcome) -> i64 {
+        match o {
+            Outcome::Code(n) => n,
+            _ => -1,
+        }
+    }
+    /// A new match's presentation state: nothing gathered yet, seen through slot 0
+    /// (an online client names its own seat next), no ticks stepped.
+    fn reset_presentation(&mut self) {
+        for c in &mut self.cues {
+            c.clear();
+        }
+        self.spawned.clear();
+        self.view = 0;
+        self.ticks = 0;
+    }
+    /// `units()` as hero slot `seat` of team `team` sees them.
+    fn units_seen(&self, team: usize, seat: usize) -> PackedFloat32Array {
+        let g = self.game();
+        let mut out = Vec::with_capacity(g.units.len() * UNIT_STRIDE);
+        for i in 0..g.units.len() {
+            Self::write_unit(g, i, team, seat, &mut out);
+        }
+        PackedFloat32Array::from(out)
+    }
     /// A summon's kind as the client names it ("" for anything else).
     fn summon_name(k: Option<SummonKind>) -> &'static str {
         match k {
@@ -170,6 +259,8 @@ impl SimBridge {
     /// index `fresh_from`. The next tick ages those, so nothing is reported twice.
     fn harvest(&mut self, fresh_from: Option<usize>) {
         let g = self.g.as_ref().unwrap();
+        // the viewing seat's team: the effects it saw spawn
+        let vt = g.units[self.view].team.min(1);
         // casts and spell landings this tick: (cue position, caster, slot, is_cast)
         let mut casts: Vec<(Vec2, usize, usize, bool)> = vec![];
         for c in g.cues_since(self.seen) {
@@ -202,12 +293,15 @@ impl SimBridge {
                 _ => g.units.get(a.max(0.) as usize).map_or(-1., |u| u.id as f32),
             };
             if let Some(news) = dawn {
-                self.cues
-                    .extend_from_slice(&[t, c.time, c.pos.x, c.pos.y, a, b, id, news]);
+                self.cues[0].extend_from_slice(&[t, c.time, c.pos.x, c.pos.y, a, b, id, news]);
             }
             if let Some(news) = dusk {
-                self.dusk_cues
-                    .extend_from_slice(&[t, c.time, c.pos.x, c.pos.y, a, b, id, news]);
+                self.cues[1].extend_from_slice(&[t, c.time, c.pos.x, c.pos.y, a, b, id, news]);
+            }
+        }
+        for buf in &mut self.cues {
+            if buf.len() > CUE_CAP {
+                buf.drain(..buf.len() - CUE_CAP / 2);
             }
         }
         self.seen = g.inner.cue_seq;
@@ -224,7 +318,7 @@ impl SimBridge {
                 continue;
             }
             // an enemy spell going off in the fog stays unseen
-            if !e.seen[0] {
+            if !e.seen[vt] {
                 continue;
             }
             let mut hero = -1.;
@@ -284,7 +378,7 @@ impl SimBridge {
                 hero,
                 slot,
                 src,
-                e.from_seen[0] as u8 as f32,
+                e.from_seen[vt] as u8 as f32,
             ]);
         }
     }
@@ -512,9 +606,7 @@ impl SimBridge {
         self.seen = g.inner.cue_seq;
         self.g = Some(g);
         self.hero = h;
-        self.cues.clear();
-        self.dusk_cues.clear();
-        self.spawned.clear();
+        self.reset_presentation();
     }
 
     #[func]
@@ -526,6 +618,7 @@ impl SimBridge {
     #[func]
     fn tick(&mut self) {
         self.game_mut().step(TICK);
+        self.ticks += 1;
         self.harvest(None);
     }
 
@@ -537,11 +630,13 @@ impl SimBridge {
                 break;
             }
             self.game_mut().step(TICK);
+            self.ticks += 1;
         }
         let g = self.g.as_ref().unwrap();
         self.seen = g.inner.cue_seq;
-        self.cues.clear();
-        self.dusk_cues.clear();
+        for c in &mut self.cues {
+            c.clear();
+        }
         self.spawned.clear();
     }
 
@@ -606,31 +701,29 @@ impl SimBridge {
     }
     #[func]
     fn hero(&self) -> i64 {
-        self.hero as i64
+        self.g
+            .as_ref()
+            .and_then(|g| g.hero_of(self.view))
+            .unwrap_or(self.hero) as i64
     }
 
-    /// All units, `UNIT_STRIDE` floats each (see `sim_layout.gd`).
+    /// All units as the viewing seat sees them, `UNIT_STRIDE` floats each (see
+    /// `sim_layout.gd`).
     #[func]
     fn units(&self) -> PackedFloat32Array {
-        self.units_for_team(0)
+        self.units_seen(self.vt(), self.view)
     }
     /// `units()` as team `team` sees them (its fog, its denies): for a second human seat.
     #[func]
     fn units_for_team(&self, team: i64) -> PackedFloat32Array {
-        let g = self.game();
         let team = Self::side(team);
-        let seat = g.seat_of_team(team);
-        let mut out = Vec::with_capacity(g.units.len() * UNIT_STRIDE);
-        for i in 0..g.units.len() {
-            Self::write_unit(g, i, team, seat, &mut out);
-        }
-        PackedFloat32Array::from(out)
+        self.units_seen(team, self.game().seat_of_team(team))
     }
 
     /// Ranged basic attacks in flight: x, y, target x, target y, team, kind, hero, speed, src, tgt.
     #[func]
     fn projectiles(&self) -> PackedFloat32Array {
-        self.projectiles_for_team(0)
+        self.projectiles_for_team(self.vt() as i64)
     }
     /// `projectiles()` as team `team` sees them.
     #[func]
@@ -663,7 +756,7 @@ impl SimBridge {
     /// kind, team, from x/y, to x/y, radius, life, duration, -1, -1, -1, origin visible.
     #[func]
     fn effects(&self) -> PackedFloat32Array {
-        self.effects_for_team(0)
+        self.effects_for_team(self.vt() as i64)
     }
     /// `effects()` as team `team` sees them.
     #[func]
@@ -699,9 +792,10 @@ impl SimBridge {
     #[func]
     fn missiles(&self) -> PackedFloat32Array {
         let g = self.game();
+        let vt = self.vt();
         let mut out = Vec::with_capacity(g.inner.missiles.len() * MISSILE_STRIDE);
         for m in g.inner.missiles.iter() {
-            if !g.shows_missile(0, m) {
+            if !g.shows_missile(vt, m) {
                 continue;
             }
             let to = match m.tgt {
@@ -730,9 +824,10 @@ impl SimBridge {
     #[func]
     fn zones(&self) -> PackedFloat32Array {
         let g = self.game();
+        let vt = self.vt();
         let mut out = Vec::with_capacity(g.inner.zones.len() * ZONE_STRIDE);
         for z in g.inner.zones.iter() {
-            if !g.shows_zone(0, z) {
+            if !g.shows_zone(vt, z) {
                 continue;
             }
             let hero = match g.units.get(z.src).map(|u| u.kind) {
@@ -761,9 +856,10 @@ impl SimBridge {
     #[func]
     fn dots(&self) -> PackedFloat32Array {
         let g = self.game();
+        let vt = self.vt();
         let mut out = Vec::with_capacity(g.inner.dots.len() * DOT_STRIDE);
         for d in &g.inner.dots {
-            if g.shows_dot(0, d) {
+            if g.shows_dot(vt, d) {
                 out.extend_from_slice(&[d.tgt as f32, d.kind as f32, d.left, d.src as f32]);
             }
         }
@@ -775,7 +871,7 @@ impl SimBridge {
     /// `vision_cell()` sim units across. Enemies in the fog carry `F_HIDDEN`.
     #[func]
     fn vision_grid(&self) -> PackedByteArray {
-        self.vision_for_team(0)
+        self.vision_for_team(self.vt() as i64)
     }
     /// `vision_grid()` for team `team`'s sight.
     #[func]
@@ -796,7 +892,7 @@ impl SimBridge {
     /// darkens the high ground inside a cell Dawn sees only from below.
     #[func]
     fn vision_fog_la8(&self) -> PackedByteArray {
-        self.vision_fog_la8_for_team(0)
+        self.vision_fog_la8_for_team(self.vt() as i64)
     }
     /// `vision_fog_la8()` for team `team`'s sight.
     #[func]
@@ -843,17 +939,14 @@ impl SimBridge {
     /// show or play at its position, else 0.
     #[func]
     fn take_cues(&mut self) -> PackedFloat32Array {
-        PackedFloat32Array::from(std::mem::take(&mut self.cues))
+        let vt = self.vt();
+        PackedFloat32Array::from(std::mem::take(&mut self.cues[vt]))
     }
-    /// `take_cues()` for team `team` (0 is the same buffer as `take_cues`): what that
-    /// team saw happen since its last call.
+    /// `take_cues()` for team `team` (the viewing seat's team shares `take_cues`'
+    /// buffer): what that team saw happen since its last call.
     #[func]
     fn cues_for_team(&mut self, team: i64) -> PackedFloat32Array {
-        if Self::side(team) == 0 {
-            self.take_cues()
-        } else {
-            PackedFloat32Array::from(std::mem::take(&mut self.dusk_cues))
-        }
+        PackedFloat32Array::from(std::mem::take(&mut self.cues[Self::side(team)]))
     }
 
     // ------------------------------------------------------------ player orders
@@ -862,7 +955,7 @@ impl SimBridge {
     /// structure (the 2D client shows a toast instead of ordering).
     #[func]
     fn order(&mut self, x: f32, y: f32, attack_move: bool) -> bool {
-        self.order_for(0, x, y, attack_move)
+        self.order_for(self.view as i64, x, y, attack_move)
     }
     /// `order` for hero slot `slot` (a human seat).
     #[func]
@@ -890,27 +983,20 @@ impl SimBridge {
     /// `dead` rejection when the player cannot receive orders.
     #[func]
     fn ground_order(&mut self, x: f32, y: f32, attack_move: bool) -> VarDictionary {
-        self.ground_order_for(0, x, y, attack_move)
+        self.ground_order_for(self.view as i64, x, y, attack_move)
     }
     /// `ground_order` for hero slot `slot`.
     #[func]
     fn ground_order_for(&mut self, slot: i64, x: f32, y: f32, attack_move: bool) -> VarDictionary {
-        let i = Self::seat(slot);
-        let mut result = VarDictionary::new();
-        let g = self.game_mut();
-        if !g.alive(i) {
-            result.set("ok", false);
-            result.set("reason", "dead");
-            return result;
-        }
-        g.order_ground_by(i, Self::pt(x, y), attack_move);
-        let goal = match g.inner.ex[i].order {
-            Order::Move(p) | Order::AttackMove(p) => Vector2::new(p.x, p.y),
-            _ => Vector2::new(x, y),
-        };
-        result.set("ok", true);
-        result.set("goal", goal);
-        result
+        let o = self.run(
+            Self::seat(slot),
+            Command::Ground {
+                x,
+                y,
+                attack: attack_move,
+            },
+        );
+        Self::outcome_variant(o).to::<VarDictionary>()
     }
     /// Right click (or A-click) on a unit the client picked on screen: attack unit `i` by
     /// its sim id, so the order goes to the unit the player clicked and not to whoever
@@ -919,35 +1005,14 @@ impl SimBridge {
     /// hidden, or is an ally the player can't deny (order the ground instead).
     #[func]
     fn attack_unit(&mut self, i: i64, id: i64) -> i64 {
-        self.attack_unit_for(0, i, id)
+        self.attack_unit_for(self.view as i64, i, id)
     }
     /// `attack_unit` for hero slot `slot`.
     #[func]
     fn attack_unit_for(&mut self, slot: i64, i: i64, id: i64) -> i64 {
-        let me = Self::seat(slot);
-        let g = self.game_mut();
-        let Some(u) = g.units.get(i.max(0) as usize) else {
-            return 2;
-        };
-        let i = i.max(0) as usize;
-        let team = g.units[me].team;
-        if g.units[me].hp <= 0. || i == me || u.id as i64 != id || u.hp <= 0. || g.hidden(i, team) {
-            return 2;
-        }
-        let enemy = u.team != team;
-        if enemy && g.invulnerable(i) {
-            return 1;
-        }
-        if !enemy && !g.deniable(me, i) {
-            return 2;
-        }
-        // the ordinary order at the unit's feet (drops a cast point, ends a channel),
-        // then the attack pinned to the picked unit
-        let p = u.pos;
-        g.order_by(me, p, false);
-        g.inner.ex[me].order = Order::Attack(i, u_id(g, i));
-        g.inner.ex[me].target = None;
-        0
+        let unit = Self::arg(i);
+        let id = Self::arg(id);
+        Self::code(self.run(Self::seat(slot), Command::Attack { unit, id }))
     }
     /// Where the player's move (or attack-move) order now ends, for an order just given
     /// at sim point (x, y): (x, y) itself on open ground, else the open ground on the
@@ -955,7 +1020,7 @@ impl SimBridge {
     /// is something else (an attack, a pick-up).
     #[func]
     fn move_goal(&self, x: f32, y: f32) -> Vector2 {
-        match self.game().inner.ex[0].order {
+        match self.game().inner.ex[self.view].order {
             Order::Move(p) | Order::AttackMove(p) => Vector2::new(p.x, p.y),
             _ => Vector2::new(x, y),
         }
@@ -969,57 +1034,43 @@ impl SimBridge {
     /// S: stop, then idle (acquires and chases enemies that come near).
     #[func]
     fn stop(&mut self) {
-        self.stop_for(0);
+        self.stop_for(self.view as i64);
     }
     #[func]
     fn stop_for(&mut self, slot: i64) {
-        self.game_mut().stop_by(Self::seat(slot));
+        self.run(Self::seat(slot), Command::Stop);
     }
     /// D: hold position (attacks only what comes into range, never chases).
     #[func]
     fn hold(&mut self) {
-        self.hold_for(0);
+        self.hold_for(self.view as i64);
     }
     #[func]
     fn hold_for(&mut self, slot: i64) {
-        self.game_mut().hold_by(Self::seat(slot));
+        self.run(Self::seat(slot), Command::Hold);
     }
     /// Cast the player's ability `slot` at (x, y). The cue and any effect it spawns are
     /// collected at once (see `harvest`), so the next `take_spawned` has the cast's visual.
     #[func]
     fn cast(&mut self, slot: i64, x: f32, y: f32) -> bool {
-        self.cast_for(0, slot, x, y)
+        self.cast_for(self.view as i64, slot, x, y)
     }
     /// `cast` for hero slot `seat`.
     #[func]
     fn cast_for(&mut self, seat: i64, slot: i64, x: f32, y: f32) -> bool {
-        let p = vec2(x, y);
-        let first = self.game().effects.len();
-        let ok = self
-            .game_mut()
-            .cast_order_by(Self::seat(seat), slot.clamp(0, 3) as usize, p);
-        self.harvest(Some(first));
-        ok
+        let slot = Self::arg(slot);
+        Self::flag(self.run(Self::seat(seat), Command::Cast { slot, x, y }))
     }
     /// Use active item `slot` (an index into `active_items()`) aimed at (x, y).
     /// Like `cast`, the cue and the effects it spawns are collected at once.
     #[func]
     fn use_item(&mut self, slot: i64, x: f32, y: f32) -> bool {
-        self.use_item_for(0, slot, x, y)
+        self.use_item_for(self.view as i64, slot, x, y)
     }
     #[func]
     fn use_item_for(&mut self, seat: i64, slot: i64, x: f32, y: f32) -> bool {
-        let p = Self::pt(x, y);
-        let first = self.game().effects.len();
-        let g = self.game_mut();
-        g.update_sight();
-        let ok = g.use_item_by(
-            Self::seat(seat),
-            slot.clamp(0, sim::ACTIVES as i64 - 1) as usize,
-            p,
-        );
-        self.harvest(Some(first));
-        ok
+        let slot = Self::arg(slot);
+        Self::flag(self.run(Self::seat(seat), Command::UseItem { slot, x, y }))
     }
     /// Where the player's Wayglass Shard aimed at sim point (x, y) would land now: the
     /// same `sim::landing` the item uses (open ground nearest the aim, never past
@@ -1027,7 +1078,7 @@ impl SimBridge {
     #[func]
     fn item_landing(&self, x: f32, y: f32) -> Vector2 {
         let g = self.game();
-        let q = sim::landing(g.units[0].pos, Self::pt(x, y), sim::WAYGLASS_RANGE);
+        let q = sim::landing(g.units[self.view].pos, Self::pt(x, y), sim::WAYGLASS_RANGE);
         Vector2::new(q.x, q.y)
     }
     /// Counterplay per hero (rows 0-9, `COUNTER_STRIDE` floats each), as Dawn may know
@@ -1038,9 +1089,10 @@ impl SimBridge {
     #[func]
     fn counterplay(&self) -> PackedFloat32Array {
         let g = self.game();
+        let vt = self.vt();
         let mut out = Vec::with_capacity(10 * COUNTER_STRIDE);
         for i in 0..10 {
-            match g.counterplay(i, 0) {
+            match g.counterplay(i, vt) {
                 Some(c) => out.extend_from_slice(&[
                     c.pin,
                     c.bind,
@@ -1068,12 +1120,11 @@ impl SimBridge {
     /// walking into `ward_info()["range"]` first. False without one or while items are disabled.
     #[func]
     fn plant(&mut self, x: f32, y: f32) -> bool {
-        self.plant_for(0, x, y)
+        self.plant_for(self.view as i64, x, y)
     }
     #[func]
     fn plant_for(&mut self, slot: i64, x: f32, y: f32) -> bool {
-        let p = Self::pt(x, y);
-        self.game_mut().plant_by(Self::seat(slot), p)
+        Self::flag(self.run(Self::seat(slot), Command::Plant { x, y }))
     }
     /// The Watchlight as the player's shop and HUD show it: `shop()` index
     /// (`item`), price, Dawn's stock and the seconds to its next restock (0 while
@@ -1083,19 +1134,20 @@ impl SimBridge {
     #[func]
     fn ward_info(&self) -> VarDictionary {
         let g = self.game();
+        let (me, vt) = (self.view, self.vt());
         let mut d = VarDictionary::new();
         d.set("item", sim::WATCHLIGHT as i64);
         d.set("price", SHOP[sim::WATCHLIGHT].2 as i64);
-        d.set("stock", g.ward_stock(0) as i64);
-        d.set("restock", g.ward_restock_in(0));
+        d.set("stock", g.ward_stock(vt) as i64);
+        d.set("restock", g.ward_restock_in(vt));
         d.set("stock_max", sim::WARD_STOCK.1 as i64);
-        d.set("held", g.units[0].items[sim::WATCHLIGHT] as i64);
-        d.set("owned", g.owned(0, sim::WATCHLIGHT) as i64);
+        d.set("held", g.units[me].items[sim::WATCHLIGHT] as i64);
+        d.set("owned", g.owned(me, sim::WATCHLIGHT) as i64);
         d.set("carry", sim::WARD_CARRY as i64);
         d.set("range", sim::WARD_RANGE);
         d.set("sight", vision::WARD_SIGHT);
         d.set("life", sim::WARD_LIFE);
-        d.set("disabled", g.items_disabled(0));
+        d.set("disabled", g.items_disabled(me));
         d
     }
     /// `shop()` index of the Watchlight: its stack fills one inventory slot.
@@ -1113,7 +1165,8 @@ impl SimBridge {
     #[func]
     fn ward_plan(&self, x: f32, y: f32) -> VarDictionary {
         let g = self.game();
-        let from = g.units[0].pos;
+        let me = self.view;
+        let from = g.units[me].pos;
         let p = vec2(x, y).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
         let walk = from.distance(p) > sim::WARD_RANGE;
         let stand = if walk {
@@ -1137,7 +1190,7 @@ impl SimBridge {
         d.set("target", -1i64);
         d.set(
             "ready",
-            g.units[0].hp > 0. && g.units[0].items[sim::WATCHLIGHT] > 0 && !g.items_disabled(0),
+            g.units[me].hp > 0. && g.units[me].items[sim::WATCHLIGHT] > 0 && !g.items_disabled(me),
         );
         d
     }
@@ -1147,14 +1200,11 @@ impl SimBridge {
     /// stun, silence or any order breaks it. False when it can't start now.
     #[func]
     fn teleport(&mut self, x: f32, y: f32) -> bool {
-        self.teleport_for(0, x, y)
+        self.teleport_for(self.view as i64, x, y)
     }
     #[func]
     fn teleport_for(&mut self, slot: i64, x: f32, y: f32) -> bool {
-        let p = Self::pt(x, y);
-        let g = self.game_mut();
-        g.update_sight();
-        g.teleport_by(Self::seat(slot), p)
+        Self::flag(self.run(Self::seat(slot), Command::Teleport { x, y }))
     }
     /// Alt + left click (on the field or the minimap): ping sim point (x, y) for
     /// the player's team. Returns the ping's kind (0 fight, 1 push, 2 defend, 3
@@ -1162,21 +1212,13 @@ impl SimBridge {
     /// refuses it. Allied bots answer the call.
     #[func]
     fn ping(&mut self, x: f32, y: f32) -> i64 {
-        self.ping_for(0, x, y)
+        self.ping_for(self.view as i64, x, y)
     }
+    /// `ping` for hero slot `slot`. Like `cast`, the ping's cue is collected at once,
+    /// so its sound and minimap rings come on the click's frame.
     #[func]
     fn ping_for(&mut self, slot: i64, x: f32, y: f32) -> i64 {
-        let p = Self::pt(x, y);
-        let first = self.game().effects.len();
-        let g = self.game_mut();
-        g.update_sight();
-        let kind = g
-            .ping_by(Self::seat(slot), p, true)
-            .map_or(-1, |k| k.index() as i64);
-        // like `cast`, collect the ping's cue at once, so its sound and minimap rings
-        // come on the click's frame
-        self.harvest(Some(first));
-        kind
+        Self::code(self.run(Self::seat(slot), Command::Ping { x, y }))
     }
     /// The sim-resolved unit for the newest matching team ping: unit index and id,
     /// or an empty array for a gathering with no unit target.
@@ -1184,7 +1226,7 @@ impl SimBridge {
     fn ping_target(&self, x: f32, y: f32, kind: i64, src: i64) -> PackedInt32Array {
         let g = self.game();
         let target = g
-            .pings(0)
+            .pings(self.vt())
             .filter(|q| {
                 q.src == src.max(0) as usize
                     && q.kind.index() == kind.clamp(0, 3) as usize
@@ -1201,7 +1243,7 @@ impl SimBridge {
     /// x, y, kind (as `ping`), age in seconds, the pinging hero's unit index.
     #[func]
     fn pings(&self) -> PackedFloat32Array {
-        self.pings_for_team(0)
+        self.pings_for_team(self.vt() as i64)
     }
     /// `pings()` for team `team`.
     #[func]
@@ -1223,8 +1265,9 @@ impl SimBridge {
     #[func]
     fn ping_answering(&self) -> PackedInt32Array {
         let g = self.game();
-        (1..5)
-            .filter(|&j| g.answering(j))
+        let first = self.vt() * 5;
+        (first..first + 5)
+            .filter(|&j| j != self.view && g.answering(j))
             .map(|j| j as i32)
             .collect()
     }
@@ -1242,7 +1285,7 @@ impl SimBridge {
     #[func]
     fn last_call_responders(&self) -> PackedInt32Array {
         self.game()
-            .last_call_responders(0)
+            .last_call_responders(self.vt())
             .iter()
             .map(|&j| j as i32)
             .collect()
@@ -1251,25 +1294,12 @@ impl SimBridge {
     /// Returns the number of allied bots responding, or -1 if invalid or rate-limited.
     #[func]
     fn chat_wheel(&mut self, call: i64, x: f32, y: f32) -> i64 {
-        self.chat_wheel_for(0, call, x, y)
+        self.chat_wheel_for(self.view as i64, call, x, y)
     }
     #[func]
     fn chat_wheel_for(&mut self, slot: i64, call: i64, x: f32, y: f32) -> i64 {
-        if call < 0 {
-            return -1;
-        }
-        let Some(directive) = ChatCall::from_index(call as usize) else {
-            return -1;
-        };
-        let p = Self::pt(x, y);
-        let first = self.game().effects.len();
-        let g = self.game_mut();
-        g.update_sight();
-        let n = g
-            .chat_wheel_by(Self::seat(slot), directive, p)
-            .map_or(-1, |count| count as i64);
-        self.harvest(Some(first));
-        n
+        let call = Self::arg(call);
+        Self::code(self.run(Self::seat(slot), Command::Chat { call, x, y }))
     }
     /// Labels of the 12 radial chat-wheel options, in `chat_wheel` order.
     #[func]
@@ -1283,26 +1313,22 @@ impl SimBridge {
     /// Activate Dawn's five-second tower and lane-creep Fortification.
     #[func]
     fn fortify(&mut self) -> bool {
-        self.fortify_for(0)
+        self.fortify_for(self.view as i64)
     }
     /// Fortify the team of hero slot `slot`.
     #[func]
     fn fortify_for(&mut self, slot: i64) -> bool {
-        let first = self.game().effects.len();
-        let g = self.game_mut();
-        let team = g.units[Self::seat(slot)].team;
-        let ok = g.fortify_by(team);
-        self.harvest(Some(first));
-        ok
+        Self::flag(self.run(Self::seat(slot), Command::Fortify))
     }
 
     #[func]
     fn fortify_state(&self) -> VarDictionary {
         let g = self.game();
+        let vt = self.vt();
         let mut d = VarDictionary::new();
-        d.set("left", g.inner.fortify_left[0]);
-        d.set("cd", g.inner.fortify_cd[0]);
-        d.set("enemy_left", g.inner.fortify_left[1]);
+        d.set("left", g.inner.fortify_left[vt]);
+        d.set("cd", g.inner.fortify_cd[vt]);
+        d.set("enemy_left", g.inner.fortify_left[1 - vt]);
         d.set("duration", sim::FORTIFY_DURATION);
         d.set("cooldown", sim::FORTIFY_COOLDOWN);
         d
@@ -1322,7 +1348,7 @@ impl SimBridge {
     #[func]
     fn chat_messages(&self) -> VarArray {
         let mut a = VarArray::new();
-        for m in self.game().chat_log(0) {
+        for m in self.game().chat_log(self.vt()) {
             a.push(
                 &varray![m.time, m.src as i64, m.call.index() as i64, m.text.as_str()].to_variant(),
             );
@@ -1339,17 +1365,21 @@ impl SimBridge {
         let g = self.game();
         let k = items::LODESTAR;
         let slot = items::active_slot(k).unwrap_or(0);
-        let e = &g.inner.ex[0];
+        let me = self.view;
+        let e = &g.inner.ex[me];
         let mut d = VarDictionary::new();
         d.set("item", k as i64);
         d.set("price", SHOP[k].2 as i64);
         d.set("channel", sim::TP_CHANNEL);
         d.set("cooldown", items::ITEM_COOLDOWN[slot]);
-        d.set("cd", g.item_cooldown(0, slot));
-        d.set("held", (g.purse(0).tp_scrolls + g.units[0].items[k]) as i64);
-        d.set("owned", g.owned(0, k) as i64);
-        d.set("cargo", g.courier(0).carry[k] as i64);
-        d.set("ready", g.tp_ready(0));
+        d.set("cd", g.item_cooldown(me, slot));
+        d.set(
+            "held",
+            (g.purse(me).tp_scrolls + g.units[me].items[k]) as i64,
+        );
+        d.set("owned", g.owned(me, k) as i64);
+        d.set("cargo", g.courier(me).carry[k] as i64);
+        d.set("ready", g.tp_ready(me));
         d.set("reading", e.tp.is_some());
         d.set("left", if e.tp.is_some() { e.channel } else { 0. });
         d.set("min", sim::TP_MIN);
@@ -1363,9 +1393,10 @@ impl SimBridge {
     #[func]
     fn tp_plan(&self, x: f32, y: f32) -> VarDictionary {
         let g = self.game();
-        let from = g.units[0].pos;
+        let me = self.view;
+        let from = g.units[me].pos;
         let p = vec2(x, y).clamp(Vec2::splat(20.), Vec2::splat(SIZE - 20.));
-        let (dest, to) = g.tp_target(0, p);
+        let (dest, to) = g.tp_target(me, p);
         let close = from.distance(to) < sim::TP_MIN;
         let v = |q: Vec2| Vector2::new(q.x, q.y);
         let mut d = VarDictionary::new();
@@ -1382,7 +1413,7 @@ impl SimBridge {
         d.set("stand", v(from));
         d.set("target", -1i64);
         d.set("too_close", close);
-        d.set("ready", g.tp_ready(0) && !close);
+        d.set("ready", g.tp_ready(me) && !close);
         d
     }
     /// Teleports under way that Dawn sees (its own heroes' always, an enemy's
@@ -1390,7 +1421,7 @@ impl SimBridge {
     /// landing x and y, seconds of channel left.
     #[func]
     fn teleports(&self) -> PackedFloat32Array {
-        self.teleports_for_team(0)
+        self.teleports_for_team(self.vt() as i64)
     }
     /// `teleports()` as team `team` sees them.
     #[func]
@@ -1456,21 +1487,12 @@ impl SimBridge {
     /// item without a use.
     #[func]
     fn use_slot(&mut self, s: i64, x: f32, y: f32) -> bool {
-        self.use_slot_for(0, s, x, y)
+        self.use_slot_for(self.view as i64, s, x, y)
     }
     #[func]
     fn use_slot_for(&mut self, slot: i64, s: i64, x: f32, y: f32) -> bool {
-        let p = Self::pt(x, y);
-        let first = self.game().effects.len();
-        let g = self.game_mut();
-        g.update_sight();
-        let ok = g.use_slot_by(
-            Self::seat(slot),
-            s.clamp(0, sim::MAX_ITEMS as i64 - 1) as usize,
-            p,
-        );
-        self.harvest(Some(first));
-        ok
+        let s = Self::arg(s);
+        Self::flag(self.run(Self::seat(slot), Command::UseSlot { slot: s, x, y }))
     }
     /// `shop()` index of each item with a use, in `item_cd` order.
     #[func]
@@ -1488,6 +1510,7 @@ impl SimBridge {
     fn shrine(&self) -> VarDictionary {
         let g = self.game();
         let sh = &g.inner.shrine;
+        let vt = self.vt();
         let p = g.shrine_target();
         let mut d = VarDictionary::new();
         d.set("active", sh.active);
@@ -1502,10 +1525,10 @@ impl SimBridge {
         d.set("spot", spot as i64);
         d.set("next", next);
         d.set("radius", sim::SHRINE_RADIUS);
-        d.set("claim", sh.claim[0]);
+        d.set("claim", sh.claim[vt]);
         d.set("claim_time", sim::SHRINE_CLAIM);
-        let enemy_claim = if sh.active && g.sees(0, p) {
-            sh.claim[1]
+        let enemy_claim = if sh.active && g.sees(vt, p) {
+            sh.claim[1 - vt]
         } else {
             -1.
         };
@@ -1517,7 +1540,7 @@ impl SimBridge {
                 g.units[j].team == t
                     && g.units[j].hp > 0.
                     && g.units[j].pos.distance(p) <= sim::SHRINE_RADIUS
-                    && !g.hidden(j, 0)
+                    && !g.hidden(j, vt)
             })
         };
         d.set("contested", sh.active && inside(0) && inside(1));
@@ -1536,7 +1559,7 @@ impl SimBridge {
     /// `slain` (time, team per kill).
     #[func]
     fn jungle(&self) -> VarDictionary {
-        self.jungle_for_team(0)
+        self.jungle_for_team(self.vt() as i64)
     }
     /// `jungle()` as team `team` knows it.
     #[func]
@@ -1635,46 +1658,31 @@ impl SimBridge {
     /// V: drink a Deep Pearl (heals to full over five seconds; a blow breaks it).
     #[func]
     fn use_pearl(&mut self) -> bool {
-        self.use_pearl_for(0)
+        self.use_pearl_for(self.view as i64)
     }
     #[func]
     fn use_pearl_for(&mut self, slot: i64) -> bool {
-        let first = self.game().effects.len();
-        let ok = self.game_mut().use_pearl_by(Self::seat(slot));
-        self.harvest(Some(first));
-        ok
+        Self::flag(self.run(Self::seat(slot), Command::Pearl))
     }
     /// Walk to ground item `id` (from `jungle()["drops"]`) and pick it up.
     #[func]
     fn pick_up(&mut self, id: i64) -> bool {
-        self.pick_up_for(0, id)
+        self.pick_up_for(self.view as i64, id)
     }
     #[func]
     fn pick_up_for(&mut self, slot: i64, id: i64) -> bool {
-        let me = Self::seat(slot);
-        let g = self.game_mut();
-        let id = id.max(0) as usize;
-        let Some(d) = g.inner.drops.iter().find(|d| d.id == id).copied() else {
-            return false;
-        };
-        if g.units[me].hp <= 0. || !g.sees(g.units[me].team, d.pos) {
-            return false;
-        }
-        // the ordinary order at the item (drops a cast point, ends a channel), then
-        // the walk pinned to the item
-        g.order_by(me, Self::pt(d.pos.x, d.pos.y), false);
-        g.inner.ex[me].order = Order::Pick(id);
-        true
+        let id = Self::arg(id);
+        Self::flag(self.run(Self::seat(slot), Command::PickUp { id }))
     }
     #[func]
     fn learn(&mut self, slot: i64) -> bool {
-        self.learn_for(0, slot)
+        self.learn_for(self.view as i64, slot)
     }
     /// `learn` for hero slot `seat`.
     #[func]
     fn learn_for(&mut self, seat: i64, slot: i64) -> bool {
-        self.game_mut()
-            .learn_by(Self::seat(seat), slot.clamp(0, 3) as usize)
+        let slot = Self::arg(slot);
+        Self::flag(self.run(Self::seat(seat), Command::Learn { slot }))
     }
     /// Buy `shop()[slot]`. A completed item buys whatever parts and recipes are
     /// missing (owned parts count) and forms at once where its parts meet. At a
@@ -1683,14 +1691,12 @@ impl SimBridge {
     /// the team's stock, two at most.
     #[func]
     fn buy(&mut self, slot: i64) -> bool {
-        self.buy_for(0, slot)
+        self.buy_for(self.view as i64, slot)
     }
     #[func]
     fn buy_for(&mut self, seat: i64, slot: i64) -> bool {
-        self.game_mut().buy_by(
-            Self::seat(seat),
-            slot.clamp(0, SHOP.len() as i64 - 1) as usize,
-        )
+        let item = Self::arg(slot);
+        Self::flag(self.run(Self::seat(seat), Command::Buy { item }))
     }
     /// Whether `shop()[slot]` can be sold at all (the Lodestar Scroll can't).
     #[func]
@@ -1700,31 +1706,27 @@ impl SimBridge {
     /// Sell one `shop()[slot]` from the inventory for half its price (at any shop).
     #[func]
     fn sell(&mut self, slot: i64) -> bool {
-        self.sell_for(0, slot)
+        self.sell_for(self.view as i64, slot)
     }
     #[func]
     fn sell_for(&mut self, seat: i64, slot: i64) -> bool {
-        self.game_mut().sell_by(
-            Self::seat(seat),
-            slot.clamp(0, SHOP.len() as i64 - 1) as usize,
-        )
+        let item = Self::arg(slot);
+        Self::flag(self.run(Self::seat(seat), Command::Sell { item }))
     }
     /// Sell one `shop()[slot]` waiting in the stash (at the base shop).
     #[func]
     fn sell_stash(&mut self, slot: i64) -> bool {
-        self.sell_stash_for(0, slot)
+        self.sell_stash_for(self.view as i64, slot)
     }
     #[func]
     fn sell_stash_for(&mut self, seat: i64, slot: i64) -> bool {
-        self.game_mut().sell_stash_by(
-            Self::seat(seat),
-            slot.clamp(0, SHOP.len() as i64 - 1) as usize,
-        )
+        let item = Self::arg(slot);
+        Self::flag(self.run(Self::seat(seat), Command::SellStash { item }))
     }
     /// Sell one `shop()[slot]` from the backpack at any shop in reach.
     #[func]
     fn sell_backpack(&mut self, kind_or_slot: i64) -> bool {
-        self.sell_backpack_for(0, kind_or_slot)
+        self.sell_backpack_for(self.view as i64, kind_or_slot)
     }
     #[func]
     fn sell_backpack_for(&mut self, seat: i64, kind_or_slot: i64) -> bool {
@@ -1736,7 +1738,7 @@ impl SimBridge {
     /// Move or swap active inventory, backpack and ordered stash slots.
     #[func]
     fn move_item_slot(&mut self, from_zone: i64, from_idx: i64, to_zone: i64, to_idx: i64) -> bool {
-        self.move_item_slot_for(0, from_zone, from_idx, to_zone, to_idx)
+        self.move_item_slot_for(self.view as i64, from_zone, from_idx, to_zone, to_idx)
     }
     #[func]
     fn move_item_slot_for(
@@ -1765,18 +1767,19 @@ impl SimBridge {
     #[func]
     fn item_refusal(&self, slot: i64) -> GString {
         let g = self.game();
+        let me = self.view;
         let Some(&k) = sim::ACTIVE_ITEMS.get(slot.max(0) as usize) else {
             return GString::from("unavailable");
         };
-        let reason = if k == sim::BLINK_DAGGER && g.inner.ex[0].blink_lock > 0. {
+        let reason = if k == sim::BLINK_DAGGER && g.inner.ex[me].blink_lock > 0. {
             "blink_locked"
-        } else if g.item_cooldown(0, slot as usize) > 0. {
+        } else if g.item_cooldown(me, slot as usize) > 0. {
             "cooldown"
-        } else if g.units[0].mana < sim::item_mana(k) {
+        } else if g.units[me].mana < sim::item_mana(k) {
             "no_mana"
-        } else if k != sim::LODESTAR && g.effective_items(0)[k] == 0 {
+        } else if k != sim::LODESTAR && g.effective_items(me)[k] == 0 {
             "inactive"
-        } else if !g.item_ready(0, slot as usize) {
+        } else if !g.item_ready(me, slot as usize) {
             "disabled"
         } else {
             ""
@@ -1786,7 +1789,7 @@ impl SimBridge {
     /// Pay the recipe of completed item `shop()[slot]` (from anywhere).
     #[func]
     fn buy_recipe(&mut self, slot: i64) -> bool {
-        self.buy_recipe_for(0, slot)
+        self.buy_recipe_for(self.view as i64, slot)
     }
     #[func]
     fn buy_recipe_for(&mut self, seat: i64, slot: i64) -> bool {
@@ -1798,19 +1801,18 @@ impl SimBridge {
     /// Set the quick-buy goal to completed item `shop()[slot]` (-1 clears it).
     #[func]
     fn set_goal(&mut self, slot: i64) -> bool {
-        let k = (slot >= 0).then(|| slot.min(SHOP.len() as i64 - 1) as usize);
-        self.game_mut().set_goal(k)
+        self.set_goal_for(self.view as i64, slot)
     }
     #[func]
     fn set_goal_for(&mut self, seat: i64, slot: i64) -> bool {
-        let k = (slot >= 0).then(|| slot.min(SHOP.len() as i64 - 1) as usize);
-        self.game_mut().set_goal_for(Self::seat(seat), k)
+        let item = Self::arg(slot);
+        Self::flag(self.run(Self::seat(seat), Command::Goal { item }))
     }
     /// N: buy the quick-buy goal's next missing part (the goal itself once only
     /// its recipe is missing).
     #[func]
     fn quick_buy(&mut self) -> bool {
-        self.quick_buy_for(0)
+        self.quick_buy_for(self.view as i64)
     }
     #[func]
     fn quick_buy_for(&mut self, seat: i64) -> bool {
@@ -1819,18 +1821,20 @@ impl SimBridge {
     /// Toggle automatic purchases of the player's quick-buy goal (default on).
     #[func]
     fn set_auto_buy(&mut self, enabled: bool) {
-        self.set_auto_buy_for(0, enabled);
+        self.set_auto_buy_for(self.view as i64, enabled);
     }
     #[func]
     fn set_auto_buy_for(&mut self, seat: i64, enabled: bool) {
-        self.game_mut().set_auto_buy_by(Self::seat(seat), enabled);
+        self.run(Self::seat(seat), Command::AutoBuy { on: enabled });
     }
-    /// Auto-purchased shop indices since the previous read, for HUD toasts.
+    /// The viewing seat's auto-purchased shop indices since the previous read, for HUD
+    /// toasts.
     #[func]
     fn take_auto_purchases(&mut self) -> PackedInt32Array {
+        let me = self.view;
         PackedInt32Array::from(
             self.game_mut()
-                .take_auto_purchases()
+                .take_auto_purchases_for(me)
                 .into_iter()
                 .map(|k| k as i32)
                 .collect::<Vec<_>>(),
@@ -1839,7 +1843,7 @@ impl SimBridge {
     /// C: send the player's own courier out with the stash.
     #[func]
     fn courier_deliver(&mut self) -> bool {
-        self.courier_deliver_for(0)
+        self.courier_deliver_for(self.view as i64)
     }
     #[func]
     fn courier_deliver_for(&mut self, seat: i64) -> bool {
@@ -1849,23 +1853,20 @@ impl SimBridge {
     /// no_space, or unavailable.
     #[func]
     fn courier_deliver_result(&mut self) -> String {
-        match self.game_mut().courier_delivery() {
-            sim::Delivery::Queued => "queued",
-            sim::Delivery::AlreadyQueued => "already_queued",
-            sim::Delivery::Empty => "empty",
-            sim::Delivery::NoSpace => "no_space",
-            sim::Delivery::Unavailable => "unavailable",
+        match self.run(self.view, Command::Deliver) {
+            Outcome::Delivery(d) => Self::delivery_name(d),
+            _ => "unavailable",
         }
         .to_string()
     }
     /// Shift + C: call the player's courier home.
     #[func]
     fn courier_return(&mut self) -> bool {
-        self.courier_return_for(0)
+        self.courier_return_for(self.view as i64)
     }
     #[func]
     fn courier_return_for(&mut self, seat: i64) -> bool {
-        self.game_mut().courier_return_by(Self::seat(seat))
+        Self::flag(self.run(Self::seat(seat), Command::Recall))
     }
     /// Hero `hero`'s own courier (every hero has one; 0 is the player's): its
     /// unit index, the hero it serves, errand ("idle", "deliver", "return",
@@ -1908,11 +1909,11 @@ impl SimBridge {
     /// Dead: pay `hero_state(0)["buyback_cost"]` to come back at the fountain now.
     #[func]
     fn buyback(&mut self) -> bool {
-        self.buyback_for(0)
+        self.buyback_for(self.view as i64)
     }
     #[func]
     fn buyback_for(&mut self, seat: i64) -> bool {
-        self.game_mut().buyback_by(Self::seat(seat))
+        Self::flag(self.run(Self::seat(seat), Command::Buyback))
     }
     /// Gold back for selling one `shop()[slot]`.
     #[func]
@@ -1924,14 +1925,14 @@ impl SimBridge {
     #[func]
     fn price(&self, slot: i64) -> i64 {
         self.game()
-            .price(0, slot.clamp(0, SHOP.len() as i64 - 1) as usize) as i64
+            .price(self.view, slot.clamp(0, SHOP.len() as i64 - 1) as usize) as i64
     }
     /// What `shop()[slot]` costs the player now, or -1 when it can't be bought
     /// here and now (sold only elsewhere, no room, one already).
     #[func]
     fn price_now(&self, slot: i64) -> i64 {
         self.game()
-            .price_now(0, slot.clamp(0, SHOP.len() as i64 - 1) as usize)
+            .price_now(self.view, slot.clamp(0, SHOP.len() as i64 - 1) as usize)
             .map_or(-1, |c| c as i64)
     }
     /// The simulated transaction for `shop()[slot]`: price, bag/stash/mixed
@@ -1940,7 +1941,7 @@ impl SimBridge {
     fn purchase_plan(&self, slot: i64) -> VarDictionary {
         let k = slot.clamp(0, SHOP.len() as i64 - 1) as usize;
         let mut d = VarDictionary::new();
-        match self.game().purchase_plan(0, k) {
+        match self.game().purchase_plan(self.view, k) {
             Ok(plan) => {
                 d.set("ok", true);
                 d.set("price", plan.gold as i64);
@@ -1988,19 +1989,19 @@ impl SimBridge {
     /// H: walk back to the fountain.
     #[func]
     fn walk_home(&mut self) {
-        self.walk_home_for(0);
+        self.walk_home_for(self.view as i64);
     }
     #[func]
     fn walk_home_for(&mut self, seat: i64) {
-        self.game_mut().walk_home_by(Self::seat(seat));
+        self.run(Self::seat(seat), Command::Home);
     }
     #[func]
     fn can_shop(&self) -> bool {
-        self.game().can_shop(0)
+        self.game().can_shop(self.view)
     }
     #[func]
     fn can_learn(&self, slot: i64) -> bool {
-        self.game().can_learn(0, slot.clamp(0, 3) as usize)
+        self.game().can_learn(self.view, slot.clamp(0, 3) as usize)
     }
     #[func]
     fn rank(&self, unit: i64, slot: i64) -> i64 {
@@ -2023,7 +2024,9 @@ impl SimBridge {
     /// Enemy structure index locked onto the player, else -1.
     #[func]
     fn structure_lock(&self) -> i64 {
-        self.game().structure_lock().map_or(-1, |i| i as i64)
+        self.game()
+            .structure_lock_on(self.view)
+            .map_or(-1, |i| i as i64)
     }
     /// Seconds until structure `i` may fire again (drives the lock telegraph).
     #[func]
@@ -2037,7 +2040,7 @@ impl SimBridge {
         let g = self.game();
         let i = i.clamp(0, 9) as usize;
         let u = &g.units[i];
-        let intel = g.score_intel(i, g.units[0].team);
+        let intel = g.score_intel(i, self.vt());
         let mut d = VarDictionary::new();
         d.set("hero", g.hero_of(i).unwrap_or(0) as i64);
         d.set("team", u.team as i64);
@@ -2493,7 +2496,13 @@ impl SimBridge {
     #[func]
     fn recent_hits(&self) -> VarArray {
         let mut a = VarArray::new();
-        for h in &self.game().inner.hits {
+        let g = self.game();
+        let hits = if self.view == 0 {
+            &g.inner.hits
+        } else {
+            &g.inner.seat_hits[self.view]
+        };
+        for h in hits {
             a.push(&varray![h.time, h.source, h.amount].to_variant());
         }
         a
@@ -2749,7 +2758,7 @@ impl SimBridge {
     #[func]
     fn preview_target(&self, slot: i64, x: f32, y: f32) -> i64 {
         self.game()
-            .preview_target(0, slot.clamp(0, 3) as usize, vec2(x, y))
+            .preview_target(self.view, slot.clamp(0, 3) as usize, vec2(x, y))
             .map_or(-1, |t| t as i64)
     }
     /// Hero `h`'s ability `slot` as data (`eclipse_lanes::kit`, checked against the sim by
@@ -2806,13 +2815,14 @@ impl SimBridge {
     fn ability_numbers(&self, slot: i64) -> VarDictionary {
         let g = self.game();
         let slot = slot.clamp(0, 3) as usize;
-        let h = self.hero;
+        let me = self.view;
+        let h = self.hero() as usize;
         let a = kit::ability(h, slot);
-        let rank = g.inner.ex[0].ranks[slot];
+        let rank = g.inner.ex[me].ranks[slot];
         let top = sim::MAX_RANK[slot];
-        let it = Game::item_stats(&g.units[0].items);
+        let it = Game::item_stats(&g.units[me].items);
         let cdr = it.cooldown.min(0.4);
-        let (ap, atk) = (it.power, g.attack_damage(0));
+        let (ap, atk) = (it.power, g.attack_damage(me));
         let (name, desc, cost, cool) = SPELLS[h][slot];
         let mut d = VarDictionary::new();
         d.set("name", name);
@@ -2866,7 +2876,7 @@ impl SimBridge {
         // the Gloamwell's Favor: seconds the player's team still holds it, and the share
         // it adds to the damage rows marked favored (row[6]); the rows themselves show
         // the base numbers
-        d.set("favor", g.inner.shrine.favor[g.units[0].team]);
+        d.set("favor", g.inner.shrine.favor[g.units[me].team]);
         d.set("favor_damage", sim::FAVOR_DAMAGE);
         d
     }
@@ -2885,9 +2895,10 @@ impl SimBridge {
     fn aim_plan(&self, slot: i64, x: f32, y: f32) -> VarDictionary {
         let g = self.game();
         let slot = slot.clamp(0, 3) as usize;
-        let h = g.hero_of(0).unwrap_or(0).min(HEROES.len() - 1);
+        let me = self.view;
+        let h = g.hero_of(me).unwrap_or(0).min(HEROES.len() - 1);
         let a = kit::ability(h, slot);
-        let (u, e) = (&g.units[0], &g.inner.ex[0]);
+        let (u, e) = (&g.units[me], &g.inner.ex[me]);
         let rank = e.ranks[slot].clamp(1, 4);
         let from = u.pos;
         // the same point `cast` passes on (not clamped: `Game::cast` tests it as given)
@@ -2932,7 +2943,7 @@ impl SimBridge {
                 let range = sim::cast_range(h, slot).unwrap_or(a.range);
                 ring = range;
                 dest = p;
-                if let Some(t) = g.preview_target(0, slot, p) {
+                if let Some(t) = g.preview_target(me, slot, p) {
                     target = t as i64;
                     let tp = g.units[t].pos;
                     dest = tp;
@@ -2946,7 +2957,8 @@ impl SimBridge {
         }
         let mut first = stand;
         if walk {
-            if let Some(route) = g.cast_walk(0, slot, p, (target >= 0).then_some(target as usize)) {
+            if let Some(route) = g.cast_walk(me, slot, p, (target >= 0).then_some(target as usize))
+            {
                 stand = route.stand;
                 first = route.first;
             }
@@ -2983,7 +2995,7 @@ impl SimBridge {
 
     #[func]
     fn order_kind(&self) -> String {
-        match self.game().inner.ex[0].order {
+        match self.game().inner.ex[self.view].order {
             Order::Move(_) => "move",
             Order::AttackMove(_) => "attack_move",
             Order::Attack(_, _) => "attack",
@@ -3177,11 +3189,12 @@ impl SimBridge {
     #[func]
     fn cast_block(&self, slot: i64) -> GString {
         let g = self.game();
-        let e = &g.inner.ex[0];
-        let h = g.hero_of(0).unwrap_or(0);
+        let me = self.view;
+        let e = &g.inner.ex[me];
+        let h = g.hero_of(me).unwrap_or(0);
         let s = if e.stun > 0. || e.knock_t > 0. {
             "stunned"
-        } else if g.taunted(0) {
+        } else if g.taunted(me) {
             "taunted"
         } else if e.hex > 0. {
             "hexed"
@@ -3224,7 +3237,7 @@ impl SimBridge {
     /// The player may take side `side` (0 left, 1 right) of talent tier `tier` now.
     #[func]
     fn can_pick_talent(&self, tier: i64, side: i64) -> bool {
-        self.can_pick_talent_for(0, tier, side)
+        self.can_pick_talent_for(self.view as i64, tier, side)
     }
     #[func]
     fn can_pick_talent_for(&self, slot: i64, tier: i64, side: i64) -> bool {
@@ -3238,15 +3251,12 @@ impl SimBridge {
     /// 10, 15, 20 and 25).
     #[func]
     fn pick_talent(&mut self, tier: i64, side: i64) -> bool {
-        self.pick_talent_for(0, tier, side)
+        self.pick_talent_for(self.view as i64, tier, side)
     }
     #[func]
     fn pick_talent_for(&mut self, slot: i64, tier: i64, side: i64) -> bool {
-        tier >= 0
-            && side >= 0
-            && self
-                .game_mut()
-                .pick_talent_by(Self::seat(slot), tier as usize, side as usize)
+        let (tier, side) = (Self::arg(tier), Self::arg(side));
+        Self::flag(self.run(Self::seat(slot), Command::Talent { tier, side }))
     }
 
     // ------------------------------------------------------------ controllable summons
@@ -3264,7 +3274,7 @@ impl SimBridge {
     /// to its order until a stop.
     #[func]
     fn order_unit_ground(&mut self, unit: i64, x: f32, y: f32, attack_move: bool) -> bool {
-        self.order_unit_ground_for(0, unit, x, y, attack_move)
+        self.order_unit_ground_for(self.view as i64, unit, x, y, attack_move)
     }
     #[func]
     fn order_unit_ground_for(
@@ -3275,71 +3285,283 @@ impl SimBridge {
         y: f32,
         attack_move: bool,
     ) -> bool {
-        unit >= 0
-            && self.game_mut().order_unit_ground_by(
-                Self::seat(slot),
-                unit as usize,
-                Self::pt(x, y),
-                attack_move,
-            )
+        let unit = Self::arg(unit);
+        let c = Command::UnitGround {
+            unit,
+            x,
+            y,
+            attack: attack_move,
+        };
+        Self::flag(self.run(Self::seat(slot), c))
     }
     /// Order the player's summon `unit` to attack unit `t` (sim id `id`).
     #[func]
     fn order_unit_attack(&mut self, unit: i64, t: i64, id: i64) -> bool {
-        self.order_unit_attack_for(0, unit, t, id)
+        self.order_unit_attack_for(self.view as i64, unit, t, id)
     }
     #[func]
     fn order_unit_attack_for(&mut self, slot: i64, unit: i64, t: i64, id: i64) -> bool {
-        unit >= 0
-            && t >= 0
-            && id >= 0
-            && self.game_mut().order_unit_attack_by(
-                Self::seat(slot),
-                unit as usize,
-                t as usize,
-                id as usize,
-            )
+        let c = Command::UnitAttack {
+            unit: Self::arg(unit),
+            target: Self::arg(t),
+            id: Self::arg(id),
+        };
+        Self::flag(self.run(Self::seat(slot), c))
     }
     /// Stop the player's summon `unit`: it drops its order and follows its owner.
     #[func]
     fn order_unit_stop(&mut self, unit: i64) -> bool {
-        self.order_unit_stop_for(0, unit)
+        self.order_unit_stop_for(self.view as i64, unit)
     }
     #[func]
     fn order_unit_stop_for(&mut self, slot: i64, unit: i64) -> bool {
-        unit >= 0
-            && self
-                .game_mut()
-                .order_unit_stop_by(Self::seat(slot), unit as usize)
+        let unit = Self::arg(unit);
+        Self::flag(self.run(Self::seat(slot), Command::UnitStop { unit }))
     }
     /// Hold the player's summon `unit` where it stands.
     #[func]
     fn order_unit_hold(&mut self, unit: i64) -> bool {
-        self.order_unit_hold_for(0, unit)
+        self.order_unit_hold_for(self.view as i64, unit)
     }
     #[func]
     fn order_unit_hold_for(&mut self, slot: i64, unit: i64) -> bool {
-        unit >= 0
-            && self
-                .game_mut()
-                .order_unit_hold_by(Self::seat(slot), unit as usize)
+        let unit = Self::arg(unit);
+        Self::flag(self.run(Self::seat(slot), Command::UnitHold { unit }))
     }
     /// The summon's own ability: a Familiar's Stone Form, the Spirit Bear's recall.
     #[func]
     fn unit_special(&mut self, unit: i64) -> bool {
-        self.unit_special_for(0, unit)
+        self.unit_special_for(self.view as i64, unit)
     }
     #[func]
     fn unit_special_for(&mut self, slot: i64, unit: i64) -> bool {
-        if unit < 0 {
-            return false;
+        let unit = Self::arg(unit);
+        Self::flag(self.run(Self::seat(slot), Command::UnitSpecial { unit }))
+    }
+
+    // ------------------------------------------------------------ online play (lockstep)
+
+    /// Command kinds for `command_bytes` (`eclipse_lanes::sim::cmd`).
+    #[constant]
+    const CMD_GROUND: i32 = cmd::GROUND as i32;
+    #[constant]
+    const CMD_ATTACK: i32 = cmd::ATTACK as i32;
+    #[constant]
+    const CMD_STOP: i32 = cmd::STOP as i32;
+    #[constant]
+    const CMD_HOLD: i32 = cmd::HOLD as i32;
+    #[constant]
+    const CMD_HOME: i32 = cmd::HOME as i32;
+    #[constant]
+    const CMD_CAST: i32 = cmd::CAST as i32;
+    #[constant]
+    const CMD_USE_SLOT: i32 = cmd::USE_SLOT as i32;
+    #[constant]
+    const CMD_USE_ITEM: i32 = cmd::USE_ITEM as i32;
+    #[constant]
+    const CMD_PLANT: i32 = cmd::PLANT as i32;
+    #[constant]
+    const CMD_TELEPORT: i32 = cmd::TELEPORT as i32;
+    #[constant]
+    const CMD_PING: i32 = cmd::PING as i32;
+    #[constant]
+    const CMD_CHAT: i32 = cmd::CHAT as i32;
+    #[constant]
+    const CMD_LEARN: i32 = cmd::LEARN as i32;
+    #[constant]
+    const CMD_BUY: i32 = cmd::BUY as i32;
+    #[constant]
+    const CMD_SELL: i32 = cmd::SELL as i32;
+    #[constant]
+    const CMD_SELL_STASH: i32 = cmd::SELL_STASH as i32;
+    #[constant]
+    const CMD_GOAL: i32 = cmd::GOAL as i32;
+    #[constant]
+    const CMD_AUTO_BUY: i32 = cmd::AUTO_BUY as i32;
+    #[constant]
+    const CMD_DELIVER: i32 = cmd::DELIVER as i32;
+    #[constant]
+    const CMD_RECALL: i32 = cmd::RECALL as i32;
+    #[constant]
+    const CMD_BUYBACK: i32 = cmd::BUYBACK as i32;
+    #[constant]
+    const CMD_PEARL: i32 = cmd::PEARL as i32;
+    #[constant]
+    const CMD_PICK_UP: i32 = cmd::PICK_UP as i32;
+    #[constant]
+    const CMD_TALENT: i32 = cmd::TALENT as i32;
+    #[constant]
+    const CMD_UNIT_GROUND: i32 = cmd::UNIT_GROUND as i32;
+    #[constant]
+    const CMD_UNIT_ATTACK: i32 = cmd::UNIT_ATTACK as i32;
+    #[constant]
+    const CMD_UNIT_STOP: i32 = cmd::UNIT_STOP as i32;
+    #[constant]
+    const CMD_UNIT_HOLD: i32 = cmd::UNIT_HOLD as i32;
+    #[constant]
+    const CMD_UNIT_SPECIAL: i32 = cmd::UNIT_SPECIAL as i32;
+    #[constant]
+    const CMD_FORTIFY: i32 = cmd::FORTIFY as i32;
+    #[constant]
+    const CMD_LEAVE: i32 = cmd::LEAVE as i32;
+    #[constant]
+    const CMD_JOIN: i32 = cmd::JOIN as i32;
+
+    /// Play and see the match as hero slot `seat` (0 offline; an online player's own
+    /// seat): every read of "the player's" state follows it, and so do the order calls
+    /// without a slot argument.
+    #[func]
+    fn set_view_seat(&mut self, seat: i64) {
+        self.view = Self::seat(seat);
+    }
+    #[func]
+    fn view_seat(&self) -> i64 {
+        self.view as i64
+    }
+    /// Ticks stepped since the match began: the next `tick()` steps tick `ticks() + 1`,
+    /// and an online turn for that tick is applied just before it.
+    #[func]
+    fn ticks(&self) -> i64 {
+        self.ticks as i64
+    }
+    /// The wire bytes of a player order of kind `kind` (`CMD_*`) with the order call's
+    /// arguments in order (ints, floats and bools; see `Command::from_args`). Empty for
+    /// an unknown kind or too few arguments.
+    #[func]
+    fn command_bytes(kind: i64, args: VarArray) -> PackedByteArray {
+        let a: Vec<f64> = args
+            .iter_shared()
+            .map(|v| match v.get_type() {
+                VariantType::BOOL => v.to::<bool>() as u8 as f64,
+                VariantType::INT => v.to::<i64>() as f64,
+                VariantType::FLOAT => v.to::<f64>(),
+                _ => f64::NAN,
+            })
+            .collect();
+        if a.iter().any(|v| v.is_nan()) {
+            return PackedByteArray::new();
         }
-        let first = self.game().effects.len();
-        let ok = self
-            .game_mut()
-            .unit_special_by(Self::seat(slot), unit as usize);
-        self.harvest(Some(first));
-        ok
+        let kind = kind.clamp(0, 255) as u8;
+        Command::from_args(kind, &a).map_or_else(PackedByteArray::new, |c| {
+            PackedByteArray::from(c.to_bytes().as_slice())
+        })
+    }
+    /// The order kind (`CMD_*`) of a command's bytes, or -1 when they don't decode.
+    #[func]
+    fn command_kind(bytes: PackedByteArray) -> i64 {
+        match Command::decode(bytes.as_slice()) {
+            Some((c, n)) if n == bytes.len() => c.kind() as i64,
+            _ => -1,
+        }
+    }
+    /// Apply a command (`command_bytes`) for hero slot `seat` now and return what the
+    /// matching order call returns: null, a bool, an int, `ground_order`'s dictionary or
+    /// `courier_deliver_result`'s name. Offline play sends every order through here.
+    /// Null for bytes that don't decode.
+    #[func]
+    fn exec_command(&mut self, seat: i64, bytes: PackedByteArray) -> Variant {
+        match Command::decode(bytes.as_slice()) {
+            Some((c, n)) if n == bytes.len() => {
+                let o = self.run(Self::seat(seat), c);
+                Self::outcome_variant(o)
+            }
+            _ => Variant::nil(),
+        }
+    }
+    /// Apply every order of an encoded turn (`turn_encode`), in order, and return
+    /// [seat, seq, result] per order (`exec_command`'s result). The caller applies turn
+    /// `ticks() + 1` just before stepping that tick. Empty (and an error logged) for
+    /// bytes that don't decode.
+    #[func]
+    fn apply_turn(&mut self, bytes: PackedByteArray) -> VarArray {
+        let mut out = VarArray::new();
+        let Some(turn) = Turn::decode(bytes.as_slice()) else {
+            godot_error!(
+                "SimBridge.apply_turn: {} bytes that aren't a turn",
+                bytes.len()
+            );
+            return out;
+        };
+        for o in &turn.orders {
+            let r = self.run(o.seat as usize, o.cmd);
+            let mut row = VarArray::new();
+            row.push(&(o.seat as i64).to_variant());
+            row.push(&(o.seq as i64).to_variant());
+            row.push(&Self::outcome_variant(r));
+            out.push(&row.to_variant());
+        }
+        out
+    }
+    /// The bytes of turn `tick`: `orders` are [seat, seq, command bytes] in the order
+    /// they apply (rows that don't hold a command are skipped).
+    #[func]
+    fn turn_encode(tick: i64, orders: VarArray) -> PackedByteArray {
+        let mut turn = Turn {
+            tick: tick.clamp(0, u32::MAX as i64) as u32,
+            orders: vec![],
+        };
+        for v in orders.iter_shared() {
+            let Ok(row) = v.try_to::<VarArray>() else {
+                continue;
+            };
+            if row.len() < 3 {
+                continue;
+            }
+            let seat = row.at(0).try_to::<i64>().unwrap_or(0).clamp(0, 9) as u8;
+            let seq = row.at(1).try_to::<i64>().unwrap_or(0) as u16;
+            let Ok(b) = row.at(2).try_to::<PackedByteArray>() else {
+                continue;
+            };
+            if let Some((cmd, n)) = Command::decode(b.as_slice()) {
+                if n == b.len() {
+                    turn.orders.push(Issued { seat, seq, cmd });
+                }
+            }
+        }
+        PackedByteArray::from(turn.encode().as_slice())
+    }
+    /// The tick an encoded turn is for, or -1 when the bytes aren't a turn.
+    #[func]
+    fn turn_tick(bytes: PackedByteArray) -> i64 {
+        Turn::decode(bytes.as_slice()).map_or(-1, |t| t.tick as i64)
+    }
+    /// How many orders an encoded turn holds (-1 when the bytes aren't a turn).
+    #[func]
+    fn turn_orders(bytes: PackedByteArray) -> i64 {
+        Turn::decode(bytes.as_slice()).map_or(-1, |t| t.orders.len() as i64)
+    }
+    /// The match state's fingerprint (`Game::state_hash`): peers that applied the same
+    /// turns agree on it to the bit, every platform alike.
+    #[func]
+    fn state_hash(&self) -> i64 {
+        self.game().state_hash() as i64
+    }
+    /// What two peers must share to play together: the sim sources' fingerprint and the
+    /// command wire version. The same for a macOS and a Windows build of one commit.
+    #[func]
+    fn build_id() -> GString {
+        GString::from(format!("{SIM_SOURCE_HASH}-w{LOCKSTEP_VERSION}").as_str())
+    }
+    #[func]
+    fn lockstep_version() -> i64 {
+        LOCKSTEP_VERSION as i64
+    }
+    /// The platform this library was built for ("macos-aarch64", "windows-x86_64").
+    #[func]
+    fn platform() -> GString {
+        GString::from(format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH).as_str())
+    }
+    /// A full lineup from the humans' picks (`fixed[seat]`, -1 for a bot's seat): the
+    /// bots' heroes dealt from `seed`, the same on every peer.
+    #[func]
+    fn deal_lineup(seed: i64, fixed: PackedInt32Array) -> PackedInt32Array {
+        let f = fixed.as_slice();
+        let mut picks = [None; 10];
+        for (k, p) in picks.iter_mut().enumerate() {
+            *p = f.get(k).filter(|&&h| h >= 0).map(|&h| h as usize);
+        }
+        let l = sim::deal_lineup(seed as u64, picks);
+        PackedInt32Array::from(&l.map(|h| h as i32))
     }
 
     // ------------------------------------------------------------ human seats
@@ -3368,9 +3590,7 @@ impl SimBridge {
         self.hero = g.hero_of(0).unwrap_or(picks[0]);
         self.seen = g.inner.cue_seq;
         self.g = Some(g);
-        self.cues.clear();
-        self.dusk_cues.clear();
-        self.spawned.clear();
+        self.reset_presentation();
     }
     /// Hand hero slot `slot` to a human (`on`) or to the bots.
     #[func]
