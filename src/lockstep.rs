@@ -15,9 +15,16 @@ pub const LOCKSTEP_VERSION: u32 = 1;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Command {
     /// Right click (or A + click) on the ground: walk, or attack-move, to (x, y).
-    Ground { x: f32, y: f32, attack: bool },
+    Ground {
+        x: f32,
+        y: f32,
+        attack: bool,
+    },
     /// Right click on unit index `unit`, sim id `id`: attack it (or deny it).
-    Attack { unit: i32, id: i32 },
+    Attack {
+        unit: i32,
+        id: i32,
+    },
     /// S: stop, then idle.
     Stop,
     /// D: hold position.
@@ -25,27 +32,62 @@ pub enum Command {
     /// H: walk back to the fountain.
     Home,
     /// Q W E R: cast ability `slot` at (x, y).
-    Cast { slot: i32, x: f32, y: f32 },
+    Cast {
+        slot: i32,
+        x: f32,
+        y: f32,
+    },
     /// Keys 1 to 6: use the item in inventory slot `slot`, aimed at (x, y).
-    UseSlot { slot: i32, x: f32, y: f32 },
+    UseSlot {
+        slot: i32,
+        x: f32,
+        y: f32,
+    },
     /// Use active item `slot` (`ACTIVE_ITEMS` order) aimed at (x, y).
-    UseItem { slot: i32, x: f32, y: f32 },
+    UseItem {
+        slot: i32,
+        x: f32,
+        y: f32,
+    },
     /// Plant a Watchlight at (x, y).
-    Plant { x: f32, y: f32 },
+    Plant {
+        x: f32,
+        y: f32,
+    },
     /// Read a Lodestar Scroll toward (x, y).
-    Teleport { x: f32, y: f32 },
+    Teleport {
+        x: f32,
+        y: f32,
+    },
     /// Alt + click: ping (x, y) for the team.
-    Ping { x: f32, y: f32 },
+    Ping {
+        x: f32,
+        y: f32,
+    },
     /// Chat-wheel directive `call` (`ChatCall` index) toward (x, y).
-    Chat { call: i32, x: f32, y: f32 },
+    Chat {
+        call: i32,
+        x: f32,
+        y: f32,
+    },
     /// Ctrl + Q W E R: learn ability `slot`.
-    Learn { slot: i32 },
+    Learn {
+        slot: i32,
+    },
     /// Buy, sell or sell from the stash one `SHOP[item]`.
-    Buy { item: i32 },
-    Sell { item: i32 },
-    SellStash { item: i32 },
+    Buy {
+        item: i32,
+    },
+    Sell {
+        item: i32,
+    },
+    SellStash {
+        item: i32,
+    },
     /// Sell one `SHOP[item]` from the backpack (at a shop in reach).
-    SellBackpack { item: i32 },
+    SellBackpack {
+        item: i32,
+    },
     /// Drag an item: move or swap slot `from_idx` of zone `from_zone` with slot
     /// `to_idx` of zone `to_zone` (0 the six active slots, 1 the backpack, 2 the
     /// fountain stash).
@@ -56,9 +98,13 @@ pub enum Command {
         to_idx: i32,
     },
     /// Set the quick-buy goal to `SHOP[item]`; a negative `item` clears it.
-    Goal { item: i32 },
+    Goal {
+        item: i32,
+    },
     /// Automatic quick-buy purchases on or off.
-    AutoBuy { on: bool },
+    AutoBuy {
+        on: bool,
+    },
     /// C: send the courier with the stash; Shift + C: call it home.
     Deliver,
     Recall,
@@ -67,15 +113,35 @@ pub enum Command {
     /// V: drink a Deep Pearl.
     Pearl,
     /// Right click on ground item `id`: walk over and pick it up.
-    PickUp { id: i32 },
+    PickUp {
+        id: i32,
+    },
     /// Take side `side` of talent tier `tier`.
-    Talent { tier: i32, side: i32 },
+    Talent {
+        tier: i32,
+        side: i32,
+    },
     /// Orders for the seat's controllable summon `unit`.
-    UnitGround { unit: i32, x: f32, y: f32, attack: bool },
-    UnitAttack { unit: i32, target: i32, id: i32 },
-    UnitStop { unit: i32 },
-    UnitHold { unit: i32 },
-    UnitSpecial { unit: i32 },
+    UnitGround {
+        unit: i32,
+        x: f32,
+        y: f32,
+        attack: bool,
+    },
+    UnitAttack {
+        unit: i32,
+        target: i32,
+        id: i32,
+    },
+    UnitStop {
+        unit: i32,
+    },
+    UnitHold {
+        unit: i32,
+    },
+    UnitSpecial {
+        unit: i32,
+    },
     /// Fortify the seat's team's towers and lane creeps.
     Fortify,
     /// Sent by the host when the seat's player leaves: the bots take the hero.
@@ -225,7 +291,10 @@ impl Command {
     /// arguments.
     pub fn from_args(kind: u8, a: &[f64]) -> Option<Command> {
         use Command::*;
-        let int = |k: usize| a.get(k).map(|&v| v.clamp(i32::MIN as f64, i32::MAX as f64) as i32);
+        let int = |k: usize| {
+            a.get(k)
+                .map(|&v| v.clamp(i32::MIN as f64, i32::MAX as f64) as i32)
+        };
         let num = |k: usize| a.get(k).map(|&v| v as f32);
         let flag = |k: usize| a.get(k).map(|&v| v != 0.);
         Some(match kind {
@@ -687,10 +756,7 @@ impl Game {
                 };
                 let p = pt(x, y);
                 self.update_sight();
-                Outcome::Code(
-                    self.chat_wheel_by(i, directive, p)
-                        .map_or(-1, |n| n as i64),
-                )
+                Outcome::Code(self.chat_wheel_by(i, directive, p).map_or(-1, |n| n as i64))
             }
             Learn { slot } => Outcome::Flag(self.learn_by(i, slot.clamp(0, 3) as usize)),
             Buy { item: k } => Outcome::Flag(self.buy_by(i, item(k))),
@@ -1050,7 +1116,12 @@ mod lockstep_tests {
                     from_idx,
                     to_zone,
                     to_idx,
-                } => vec![from_zone as f64, from_idx as f64, to_zone as f64, to_idx as f64],
+                } => vec![
+                    from_zone as f64,
+                    from_idx as f64,
+                    to_zone as f64,
+                    to_idx as f64,
+                ],
                 _ => vec![],
             };
             let built = Command::from_args(c.kind(), &args).expect("builds");
@@ -1062,8 +1133,13 @@ mod lockstep_tests {
             panic!("plant")
         };
         assert_eq!(fx.to_bits(), (x as f32).to_bits());
-        assert!(Command::from_args(cmd::CAST, &[1., 2.]).is_none(), "too few arguments");
-        assert!(Command::from_args(0, &[]).is_none() && Command::from_args(cmd::END, &[]).is_none());
+        assert!(
+            Command::from_args(cmd::CAST, &[1., 2.]).is_none(),
+            "too few arguments"
+        );
+        assert!(
+            Command::from_args(0, &[]).is_none() && Command::from_args(cmd::END, &[]).is_none()
+        );
         // a turn of every kind, from several seats
         let turn = Turn {
             tick: 123_456,
@@ -1087,7 +1163,15 @@ mod lockstep_tests {
         }
         assert_eq!(back.encode(), bytes, "re-encoding is byte-identical");
         // an empty turn is six bytes
-        assert_eq!(Turn { tick: 7, orders: vec![] }.encode().len(), 6);
+        assert_eq!(
+            Turn {
+                tick: 7,
+                orders: vec![]
+            }
+            .encode()
+            .len(),
+            6
+        );
         // cut short, run on, or a bad kind or flag: refused
         for cut in 0..bytes.len() {
             assert!(Turn::decode(&bytes[..cut]).is_none(), "cut at {cut}");
@@ -1096,7 +1180,10 @@ mod lockstep_tests {
         long.push(0);
         assert!(Turn::decode(&long).is_none());
         assert!(Command::decode(&[0]).is_none() && Command::decode(&[cmd::END]).is_none());
-        assert!(Command::decode(&[cmd::AUTO_BUY, 2]).is_none(), "a flag is 0 or 1");
+        assert!(
+            Command::decode(&[cmd::AUTO_BUY, 2]).is_none(),
+            "a flag is 0 or 1"
+        );
     }
 
     #[test]
@@ -1200,7 +1287,11 @@ mod lockstep_tests {
             s.dedup();
             assert_eq!(s.len(), 10, "seed {seed}: {l:?}");
             assert!(l.iter().all(|&h| h < HEROES.len()));
-            assert_eq!(l, deal_lineup(seed, fixed), "the same seed deals the same lineup");
+            assert_eq!(
+                l,
+                deal_lineup(seed, fixed),
+                "the same seed deals the same lineup"
+            );
         }
         assert_ne!(deal_lineup(1, [None; 10]), deal_lineup(2, [None; 10]));
     }
@@ -1235,7 +1326,8 @@ mod lockstep_tests {
             slot: (beat % 4) as i32,
         });
         if g.can_shop(seat) {
-            let build = crate::items::BUILDS[g.hero_of(seat).unwrap_or(0) % crate::items::BUILDS.len()];
+            let build =
+                crate::items::BUILDS[g.hero_of(seat).unwrap_or(0) % crate::items::BUILDS.len()];
             for &k in build.iter().take(4) {
                 push(Command::Buy { item: k as i32 });
             }
@@ -1297,12 +1389,17 @@ mod lockstep_tests {
 
     fn online_match(seed: u64) -> Game {
         let mut g = Game::with_seed(0, seed);
-        g.set_roster(deal_lineup(seed, {
-            let mut f = [None; 10];
-            f[0] = Some(14);
-            f[5] = Some(4);
-            f
-        }), 1 | 1 << 5, false, seed);
+        g.set_roster(
+            deal_lineup(seed, {
+                let mut f = [None; 10];
+                f[0] = Some(14);
+                f[5] = Some(4);
+                f
+            }),
+            1 | 1 << 5,
+            false,
+            seed,
+        );
         g
     }
 
@@ -1375,7 +1472,11 @@ mod lockstep_tests {
                         on: !d.inner.purse[5].auto_buy,
                     }
                 };
-                td.orders.push(Issued { seat: 5, seq: 0, cmd });
+                td.orders.push(Issued {
+                    seat: 5,
+                    seq: 0,
+                    cmd,
+                });
             }
             c.apply_turn(&tc);
             d.apply_turn(&td);
@@ -1448,7 +1549,10 @@ mod lockstep_tests {
                 std::env::consts::ARCH
             );
         }
-        assert!(orders > 300, "the scripted players were busy ({orders} orders)");
+        assert!(
+            orders > 300,
+            "the scripted players were busy ({orders} orders)"
+        );
     }
 
     #[test]
@@ -1490,11 +1594,17 @@ mod lockstep_tests {
         run(&mut a, &mut b, &mut tick, 20., vec![walk]);
         assert!(a.is_human(5) && a.is_human(0));
         let parked = a.units[5].pos;
-        assert!(parked.distance(spot) < 60., "seat 5 walked out ({parked:?})");
+        assert!(
+            parked.distance(spot) < 60.,
+            "seat 5 walked out ({parked:?})"
+        );
         let home0 = a.units[0].pos;
         // the human holds still where it was sent
         run(&mut a, &mut b, &mut tick, 3., vec![]);
-        assert!(a.units[5].pos.distance(parked) < 5., "the bots moved a human seat");
+        assert!(
+            a.units[5].pos.distance(parked) < 5.,
+            "the bots moved a human seat"
+        );
         let leave = Issued {
             seat: 5,
             seq: 0,
@@ -1502,7 +1612,10 @@ mod lockstep_tests {
         };
         run(&mut a, &mut b, &mut tick, 1., vec![leave]);
         assert!(!a.is_human(5) && !b.is_human(5), "seat 5 is a bot now");
-        assert!(a.is_human(0) && b.is_human(0), "seat 0 is still its player's");
+        assert!(
+            a.is_human(0) && b.is_human(0),
+            "seat 0 is still its player's"
+        );
         assert_eq!(a.inner.human_mask, 1);
         run(&mut a, &mut b, &mut tick, 12., vec![]);
         let moved = a.units[5].pos.distance(parked);
@@ -1518,7 +1631,10 @@ mod lockstep_tests {
         a.apply_command(5, &Command::Leave);
         assert_eq!(a.inner.human_mask, 1);
         assert_eq!(a.state_hash(), before);
-        assert!(a.inner.ex[..10].iter().zip(&timers).all(|(e, &t)| e.ai_t == t));
+        assert!(a.inner.ex[..10]
+            .iter()
+            .zip(&timers)
+            .all(|(e, &t)| e.ai_t == t));
         b.apply_command(5, &Command::Leave);
         // the player reconnects: the host's Join hands the hero back on every peer
         let join = Issued {
@@ -1527,7 +1643,10 @@ mod lockstep_tests {
             cmd: Command::Join,
         };
         run(&mut a, &mut b, &mut tick, 1., vec![join]);
-        assert!(a.is_human(5) && b.is_human(5), "seat 5 is its player's again");
+        assert!(
+            a.is_human(5) && b.is_human(5),
+            "seat 5 is its player's again"
+        );
         assert_eq!(a.inner.human_mask, 1 | 1 << 5);
         let back = Issued {
             seat: 5,
