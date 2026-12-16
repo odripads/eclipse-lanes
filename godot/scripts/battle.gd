@@ -18,6 +18,15 @@ const TP_KEY := KEY_T
 const WARD_COL := Color8(250, 226, 150)
 ## The Lodestar Scroll's aim colour, and the landing markers' (their team's, lightened).
 const TP_COL := Color8(156, 204, 255)
+## Items whose use aims at a point (sim economy.rs use_item_by), by icon slug: a step
+## ("dash", up to its reach toward the point) or a strike on the enemy nearest the point
+## ("point", within its reach of the hero). A click on one in the inventory aims it.
+const AIMED_ITEMS := {"wayglass_shard": [550.0, "dash"], "skyrift_shard": [800.0, "dash"],
+	"blink_dagger": [1200.0, "dash"], "hushfall_scepter": [700.0, "point"],
+	"wyrdwood_staff": [700.0, "point"], "arcflare_wand": [800.0, "point"]}
+## An armed item's aim colour.
+const ITEM_AIM_COL := Color8(120, 226, 255)
+static var _aimed := {}
 ## The Gloamwell's colour, and how many seconds before a rising its spot is marked.
 const SHRINE_COL := Color8(150, 236, 214)
 const SHRINE_WARN := 12.0
@@ -58,9 +67,18 @@ var tp_channel := 3.0
 ## an item makes it the quick-buy goal instead (hud.gd).
 var tab_held := false
 var attack_armed := false
+## A plain click on an aimed item in the inventory (AIMED_ITEMS: Blink Dagger, Wayglass
+## Shard ...) arms it: its slot (0-5) waits for a left click on the world or the minimap,
+## which uses it there; a right click or Esc lets it be. Keys 1-6 still use items at once,
+## toward the cursor.
+var aim_item := -1
 ## The talent key (default O) armed a pick: 1 takes the left talent of the open tier, 2
-## the right; Esc lets it be.
+## the right; Esc lets it be. `talent_open` keeps the talent tree open (the key, or a click
+## on its button beside the abilities): a click on a lit talent there takes it.
 var talent_armed := false
+var talent_open := false
+## SimBridge.fortify_state() at the last refresh (the HUD's Fortify button reads it).
+var fortify_st := {}
 ## Talent picks waiting at the last refresh (a new one is announced once).
 var _talent_points_seen := 0
 ## Who right click, attack-move, stop and hold command: 0 the hero, 1 the player's
@@ -172,6 +190,7 @@ func start(w: World, a: Sfx, h: int, practice: bool, seed := -1) -> void:
 	cur = bridge.units()
 	prev = cur
 	stats = bridge.hero_state(0)
+	fortify_st = bridge.fortify_state()
 	courier_state = bridge.courier(0)
 	var tpi := bridge.tp_info()
 	tp_item = int(tpi["item"])
@@ -467,6 +486,10 @@ func _frame(dt: float) -> void:
 		_last_sim_t = sim_t
 		stats = bridge.hero_state(0)
 		_announce_talent()
+		fortify_st = bridge.fortify_state()
+		# the summons gone (fallen, expired): orders and selection rings go back to the hero
+		if unit_mode != 0 and (stats.get("controllables", PackedInt32Array()) as PackedInt32Array).is_empty():
+			unit_mode = 0
 		courier_state = bridge.courier(0)
 		_update_shrine()
 		jungle = bridge.jungle()
@@ -493,6 +516,7 @@ func _frame(dt: float) -> void:
 	_check_selection()
 	units.hovered = _hover_index()
 	units.selected = selected
+	units.unit_mode = unit_mode
 	var tu := Perf.start()
 	units.update(prev, cur, alpha, udt)
 	Perf.add_since("units", tu)
@@ -548,7 +572,10 @@ func _begin_finale() -> void:
 	aim_slot = -1
 	aim_ward = false
 	aim_tp = false
+	aim_item = -1
 	attack_armed = false
+	talent_armed = false
+	talent_open = false
 	close_chat_wheel()
 	select(-1)
 	if paused:
@@ -626,7 +653,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			MOUSE_BUTTON_WHEEL_DOWN:
 				rig.wheel(-1.0)
 			MOUSE_BUTTON_RIGHT:
-				if aim_slot >= 0 or attack_armed or aim_ward or aim_tp:
+				if is_armed():
 					disarm()
 				else:
 					command(mb.position, false)
@@ -636,7 +663,7 @@ func _unhandled_input(e: InputEvent) -> void:
 				# Right click gives orders.
 				if mb.shift_pressed:
 					return
-				if (mb.alt_pressed or mb.meta_pressed) and not (aim_tp or aim_ward or aim_slot >= 0):
+				if (mb.alt_pressed or mb.meta_pressed) and not (aim_tp or aim_ward or aim_slot >= 0 or aim_item >= 0):
 					ping(rig.sim_at(mb.position))
 					return
 				if aim_tp:
@@ -645,6 +672,11 @@ func _unhandled_input(e: InputEvent) -> void:
 					plant(mb.position)
 				elif aim_slot >= 0:
 					cast(aim_slot, mb.position)
+				elif aim_item >= 0:
+					var s := aim_item
+					aim_item = -1
+					aim_plan = {}
+					use_slot_at(s, rig.sim_at(mb.position))
 				elif attack_armed:
 					attack_armed = false
 					command(mb.position, true)
@@ -686,21 +718,29 @@ func _unhandled_input(e: InputEvent) -> void:
 		return
 	if talent_armed and k.physical_keycode in [KEY_1, KEY_2, KEY_ESCAPE]:
 		if k.physical_keycode == KEY_ESCAPE:
-			talent_armed = false
+			close_talents()
 		else:
 			pick_talent(0 if k.physical_keycode == KEY_1 else 1)
 		get_viewport().set_input_as_handled()
 		return
 	if Settings.matches_event("talents", k):
-		arm_talent()
+		# the tree opens (armed for 1 / 2 when a pick waits); pressed again it closes
+		if talent_armed or (talent_open and not _talent_pick_ready()):
+			close_talents()
+		else:
+			arm_talent()
+		get_viewport().set_input_as_handled()
+		return
+	if Settings.matches_event("fortify", k):
+		try_fortify()
 		get_viewport().set_input_as_handled()
 		return
 	if Settings.matches_event("select_other", k):
-		set_unit_mode(0 if unit_mode == 1 else 1)
+		select_other_group()
 		get_viewport().set_input_as_handled()
 		return
 	if Settings.matches_event("select_all", k):
-		set_unit_mode(0 if unit_mode == 2 else 2)
+		set_unit_mode(2)
 		get_viewport().set_input_as_handled()
 		return
 	var ctrl := k.ctrl_pressed or k.meta_pressed
@@ -733,6 +773,8 @@ func _unhandled_input(e: InputEvent) -> void:
 		return
 	var item_slot := _item_slot_for(k)
 	if item_slot >= 0:
+		# (an item armed by a click lets go: the key uses its own item toward the cursor)
+		aim_item = -1
 		use_slot(item_slot, get_viewport().get_mouse_position())
 		get_viewport().set_input_as_handled()
 		return
@@ -792,9 +834,11 @@ func _unhandled_input(e: InputEvent) -> void:
 			tab_held = true
 			scoreboard = not shop_open
 		KEY_ESCAPE:
-			if shop_open:
+			if talent_panel_open():
+				close_talents()
+			elif shop_open:
 				toggle_shop()
-			elif aim_slot >= 0 or attack_armed or aim_ward or aim_tp:
+			elif is_armed():
 				disarm()
 			elif selected >= 0:
 				select(-1)
@@ -912,6 +956,8 @@ func toggle_shop() -> void:
 	shop_open = not shop_open
 	if shop_open:
 		scoreboard = false
+		# (the shop and the talent tree share the middle of the screen: one at a time)
+		close_talents()
 	hud.show_shop(shop_open)
 	if audio:
 		audio.ui("ui_shop_open" if shop_open else "ui_click")
@@ -995,40 +1041,141 @@ func set_unit_mode(mode: int) -> void:
 		2:
 			hud.toast("Commanding your hero and %d unit%s" % [mine.size(), "" if mine.size() == 1 else "s"])
 
+## Select Other Units (default §): the orders go to the summons alone; pressed again while
+## they have them, the camera jumps to the first summon (as the hero's F1 jumps to it).
+func select_other_group() -> void:
+	var mine := bridge.owned_controllables(0)
+	if unit_mode == 1 and not mine.is_empty():
+		var b := mine[0] * Defs.U_STRIDE
+		if rig != null and b + Defs.U_Y < cur.size():
+			rig.jump(CameraRig.follow_point(Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y]), rig.zoom))
+		return
+	set_unit_mode(1)
+
+## The hero's chip above the console: the orders go back to the hero; clicked again (already
+## commanding it) the camera centres on the hero and follows it.
+func select_hero_group() -> void:
+	if unit_mode != 0:
+		set_unit_mode(0)
+	elif rig != null:
+		rig.jump(CameraRig.follow_point(_follow_target(), rig.zoom), false)
+		rig.follow = true
+
+## The Fortify key (default J) or the button by the minimap: five seconds in which the
+## team's towers, core and lane creeps take no damage (one team cooldown). A refusal says
+## why: already on, or recharging.
+func try_fortify() -> bool:
+	if ended or finale_t >= 0.0:
+		return false
+	var ok := bridge.fortify()
+	fortify_st = bridge.fortify_state()
+	if ok:
+		# the cue (Defs.Cue.FORTIFY) brings the toast and the chime
+		_sim_dirty = true
+		return true
+	var left := float(fortify_st.get("left", 0.0))
+	var cd := float(fortify_st.get("cd", 0.0))
+	if audio:
+		audio.ui("error")
+	if left > 0.0:
+		hud.toast("Your structures are already Fortified    •    %.1f s left" % left)
+	elif cd > 0.0:
+		hud.toast("Fortify is recharging    •    %d:%02d" % [ceili(cd) / 60, ceili(cd) % 60])
+	else:
+		hud.toast("Can't Fortify now")
+	return false
+
+## The talent tree shows above the abilities: opened by the talent key (armed for 1 / 2
+## when a pick waits) or by its button beside them (for clicking).
+func talent_panel_open() -> bool:
+	return talent_armed or talent_open
+
+func close_talents() -> void:
+	talent_armed = false
+	talent_open = false
+
+## A pick waits: a talent point and a tier open at the hero's level.
+func _talent_pick_ready() -> bool:
+	return int(stats.get("talent_points", 0)) > 0 and _open_talent_tier() >= 0
+
+## The talent button beside the abilities: open or close the tree. Opened by a click it is
+## not armed, so keys 1 and 2 still use items; a click on a lit talent takes it.
+func toggle_talent_panel() -> void:
+	if talent_panel_open():
+		close_talents()
+	else:
+		if shop_open:
+			toggle_shop()
+		stats = bridge.hero_state(0)
+		talent_open = true
+	if audio:
+		audio.ui("ui_click")
+
+## The player's hero's talent tree (SimBridge.talents, fetched once): four tiers of
+## [left label, right label, level].
+var _talent_tree: Array = []
+var _talent_tree_hero := -1
+
+func talent_tree() -> Array:
+	var h := bridge.hero()
+	if h != _talent_tree_hero:
+		_talent_tree = SimBridge.talents(h)
+		_talent_tree_hero = h
+	return _talent_tree
+
 ## The lowest talent tier the player may pick now (-1 when none).
 func _open_talent_tier() -> int:
 	var picks: PackedInt32Array = stats.get("talents", PackedInt32Array())
 	var level := int(stats.get("level", 1))
-	var tree: Array = SimBridge.talents(bridge.hero())
+	var tree := talent_tree()
 	for tier in mini(picks.size(), tree.size()):
 		if picks[tier] == 0 and level >= int(tree[tier][2]):
 			return tier
 	return -1
 
-## The talent key: show the open tier's two talents and wait for 1 or 2.
+## The talent key: open the tree, armed so 1 takes the left talent of the open tier and 2
+## the right; without a pick waiting it only shows the tree.
 func arm_talent() -> void:
+	if shop_open:
+		toggle_shop()
 	stats = bridge.hero_state(0)
+	talent_open = true
 	var tier := _open_talent_tier()
 	if int(stats.get("talent_points", 0)) <= 0 or tier < 0:
 		talent_armed = false
 		hud.toast("No talent to pick    •    Talents come at levels 10, 15, 20 and 25")
 		return
-	var row: Array = SimBridge.talents(bridge.hero())[tier]
+	var row: Array = talent_tree()[tier]
 	talent_armed = true
 	hud.toast("Talent (level %d):    [1] %s    •    [2] %s" % [int(row[2]), row[0], row[1]])
 
+## Keys 1 / 2 with the talent key armed: take that side of the open tier; the tree closes.
 func pick_talent(side: int) -> void:
+	if pick_talent_tier(_open_talent_tier(), side):
+		close_talents()
+
+## Take talent `side` (0 left, 1 right) of `tier` (0-3). The keys disarm after one pick
+## (1 and 2 are item keys again); a tree opened for clicking stays open while picks wait.
+func pick_talent_tier(tier: int, side: int) -> bool:
 	talent_armed = false
-	var tier := _open_talent_tier()
 	if tier < 0 or not bridge.pick_talent(tier, side):
+		if audio:
+			audio.ui("error")
 		hud.toast("No talent to pick")
-		return
+		return false
 	_sim_dirty = true
 	stats = bridge.hero_state(0)
 	_talent_points_seen = int(stats.get("talent_points", 0))
+	if not _talent_pick_ready():
+		talent_open = false
 	if audio:
-		audio.ui("ui_click")
-	hud.toast("Talent    •    %s" % String(SimBridge.talents(bridge.hero())[tier][side]))
+		audio.play("level_up", 0.5, 0.12)
+	if fx != null and units != null:
+		var v := units.view(0)
+		if v != null and v.alive and v.is_visible_in_tree():
+			fx.burst("level", v.global_position + Vector3(0, 0.25, 0), Defs.GOLD.lightened(0.25), 36)
+	hud.toast("Talent    •    %s" % String(talent_tree()[tier][side]))
+	return true
 
 ## A talent pick just came in: say which key opens it.
 func _announce_talent() -> void:
@@ -1092,6 +1239,7 @@ func begin_aim(slot: int) -> void:
 	attack_armed = false
 	aim_ward = false
 	aim_tp = false
+	aim_item = -1
 	if aim_kind(slot) == "passive":
 		hud.toast("%s is a passive    •    always on once learned" % spells[slot][0])
 		return
@@ -1169,6 +1317,74 @@ func use_slot(s: int, screen: Vector2) -> void:
 		return
 	_refused(k, j)
 
+## A plain click on inventory slot `s` (hud.gd; a drag moves the item instead): an item
+## aimed at a point (AIMED_ITEMS) waits for a left click on the world or the minimap, a
+## Watchlight or a Lodestar Scroll aims as its key does, any other use goes off at once.
+func click_slot(s: int) -> void:
+	var slots: PackedInt32Array = stats.get("slots", PackedInt32Array())
+	var k: int = slots[s] if s >= 0 and s < slots.size() else -1
+	if k < 0:
+		return
+	if k == SimBridge.ward_item():
+		begin_ward_aim()
+	elif k == tp_item:
+		begin_tp_aim()
+	elif item_reach(k) > 0.0:
+		begin_item_aim(s)
+	else:
+		use_slot(s, get_viewport().get_mouse_position())
+
+## Arm the aimed item in inventory slot `s`: a refusal (recharging, short of mana, still
+## settling from the backpack, the Blink Dagger locked) says why at once, as its key would.
+func begin_item_aim(s: int) -> void:
+	var slots: PackedInt32Array = stats.get("slots", PackedInt32Array())
+	var k: int = slots[s] if s >= 0 and s < slots.size() else -1
+	if k < 0:
+		return
+	var j := int(shop_items[k][7])
+	if j < 0 or not me_alive() or String(bridge.item_refusal(j)) != "":
+		hud.fail_item(j)
+		if audio:
+			audio.ui("error")
+		_refused(k, j)
+		return
+	disarm()
+	aim_item = s
+
+## The armed item in inventory slot `s` used toward sim point `target` (a left click on the
+## world or the minimap). A refusal says why.
+func use_slot_at(s: int, target: Vector2) -> void:
+	var slots: PackedInt32Array = stats.get("slots", PackedInt32Array())
+	var k: int = slots[s] if s >= 0 and s < slots.size() else -1
+	var j := int(shop_items[k][7]) if k >= 0 else -1
+	if k >= 0 and bridge.use_slot(s, target.x, target.y):
+		hud.press_item(j)
+		_sim_dirty = true
+		return
+	hud.fail_item(j)
+	if audio:
+		audio.ui("error")
+	if k >= 0:
+		_refused(k, j)
+
+## How far shop item `k`'s use reaches when it aims at a point (AIMED_ITEMS), else 0.
+static func item_reach(k: int) -> float:
+	if _aimed.is_empty():
+		for slug: String in AIMED_ITEMS:
+			var i := Icons.item_by_slug(slug)
+			if i >= 0:
+				_aimed[i] = AIMED_ITEMS[slug]
+	return float((_aimed[k] as Array)[0]) if _aimed.has(k) else 0.0
+
+## "dash" (a step toward the point) or "point" (the enemy nearest it) for an aimed item.
+static func item_aim_kind(k: int) -> String:
+	item_reach(k)
+	return String((_aimed[k] as Array)[1]) if _aimed.has(k) else ""
+
+## The Blink Dagger's shop index (-1 if the shop has none).
+static func blink_item() -> int:
+	return Icons.item_by_slug("blink_dagger")
+
 ## Use active item `slot` (an index into SimBridge.active_items()) toward screen point
 ## `screen`, wherever it sits in the inventory.
 func use_item(slot: int, screen: Vector2) -> void:
@@ -1190,6 +1406,7 @@ func _refused(k: int, j: int) -> void:
 		return
 	var counts: PackedInt32Array = stats.get("items", PackedInt32Array())
 	var cd: PackedFloat32Array = stats.get("item_cd", PackedFloat32Array())
+	var why := String(bridge.item_refusal(j)) if j >= 0 else ""
 	if j < 0:
 		hud.toast("%s has no use    •    Its bonuses always count" % item_name)
 	elif k >= counts.size() or counts[k] == 0:
@@ -1198,12 +1415,21 @@ func _refused(k: int, j: int) -> void:
 		hud.toast("%s is recharging    •    %d s" % [item_name, ceili(cd[j])])
 	elif not me_alive():
 		hud.toast("Respawning")
+	elif why == "inactive":
+		# moved out of the backpack away from a shop: it wakes after BACKPACK_CD
+		var slots: PackedInt32Array = stats.get("slots", PackedInt32Array())
+		var bcd: PackedFloat32Array = stats.get("backpack_cd", PackedFloat32Array())
+		var s := slots.find(k)
+		var left := bcd[s] if s >= 0 and s < bcd.size() else 0.0
+		hud.toast("%s is waking from the backpack    •    %d s" % [item_name, ceili(left)])
+	elif why == "no_mana":
+		hud.toast("Not enough mana for the %s" % item_name)
 	else:
 		hud.toast("%s can't be used now    •    Stunned, rooted or no target" % item_name)
 
-## True while any spell, Watchlight, Lodestar Scroll or attack-move is armed.
+## True while any spell, item, Watchlight, Lodestar Scroll or attack-move is armed.
 func is_armed() -> bool:
-	return aim_slot >= 0 or aim_ward or aim_tp or attack_armed
+	return aim_slot >= 0 or aim_ward or aim_tp or attack_armed or aim_item >= 0
 
 ## Quick-cast key release: cancel cleanly if the cursor sits over blocking UI (shop,
 ## inventory, scoreboard, minimap, console) instead of casting behind it.
@@ -1215,11 +1441,12 @@ func release_quick_cast(slot: int, screen: Vector2) -> bool:
 	cast(slot, screen)
 	return true
 
-## No spell, ward, teleport or attack-move armed any more.
+## No spell, item, ward, teleport or attack-move armed any more.
 func disarm() -> void:
 	aim_slot = -1
 	aim_ward = false
 	aim_tp = false
+	aim_item = -1
 	attack_armed = false
 	aim_plan = {}
 
@@ -1563,6 +1790,22 @@ func sell_stash(slot: int) -> void:
 			audio.ui("error")
 		hud.toast("Sell from the stash at your fountain    •    Or send it out with C")
 
+## Sell one shop item `item` from the backpack, at any shop.
+func sell_backpack(item: int) -> bool:
+	if item < 0 or item >= shop_items.size():
+		return false
+	if bridge.sell_backpack(item):
+		_sim_dirty = true
+		stats = bridge.hero_state(0)
+		if audio:
+			audio.ui("buy")
+		hud.toast("Sold %s for %d gold" % [shop_items[item][0], SimBridge.sell_value(item)])
+		return true
+	if audio:
+		audio.ui("error")
+	hud.toast("Nothing to sell" if int(stats.get("reach", 0)) != 0 else "Sell at a shop    •    Press H to walk home")
+	return false
+
 ## Make completed item `slot` the quick-buy goal, or stop it being the goal.
 func toggle_goal(slot: int) -> void:
 	var goal := -1 if int(stats.get("goal", -1)) == slot else slot
@@ -1678,6 +1921,12 @@ func minimap_click(p: Vector2, button: int) -> void:
 		return
 	if aim_tp:
 		teleport(p)
+	elif aim_item >= 0:
+		# an armed item aims at the minimap point (a step goes as far as it reaches)
+		var si := aim_item
+		aim_item = -1
+		aim_plan = {}
+		use_slot_at(si, p)
 	elif aim_ward or aim_slot >= 0:
 		disarm()
 	elif attack_armed:
@@ -1708,6 +1957,10 @@ func _update_aim() -> void:
 		fx.aim(aim_plan if bool(aim_plan.get("ready", false)) else {}, WARD_COL, wv.global_position if wv else Vector3.INF)
 		return
 	aim_ward = false
+	if aim_item >= 0 and me_alive():
+		_update_item_aim()
+		return
+	aim_item = -1
 	if aim_slot < 0 or not me_alive():
 		aim_slot = -1 if not me_alive() else aim_slot
 		aim_plan = {}
@@ -1724,9 +1977,34 @@ func _update_aim() -> void:
 	var wall := Fx.GLASS_WALL if hero == 12 and aim_slot == 1 else 0.0
 	fx.aim(aim_plan, col, v.global_position if v else Vector3.INF, wall)
 
+## The armed item's preview (aim_item): its reach round the hero, and where a click would
+## send it: a step's landing (clamped to its reach), or the point it strikes nearest.
+func _update_item_aim() -> void:
+	var slots: PackedInt32Array = stats.get("slots", PackedInt32Array())
+	var k: int = slots[aim_item] if aim_item < slots.size() else -1
+	if k < 0 or item_reach(k) <= 0.0:
+		disarm()
+		fx.aim({}, Color.WHITE)
+		return
+	var at := hud.minimap_under_mouse() if hud else Vector2.INF
+	if at == Vector2.INF:
+		if hud != null and hud.mouse_over_ui():
+			aim_plan = {}
+			fx.aim({}, Color.WHITE)
+			return
+		at = rig.sim_at(get_viewport().get_mouse_position())
+	var from := me_pos()
+	var reach := item_reach(k)
+	var dash := item_aim_kind(k) == "dash"
+	var dest := from + (at - from).limit_length(reach) if dash else at
+	aim_plan = {"aim": "dash" if dash else "point", "from": from, "dest": dest, "at": at,
+		"radius": 0.0, "range": reach, "walk": false}
+	var v := units.view(0)
+	fx.aim(aim_plan, ITEM_AIM_COL, v.global_position if v else Vector3.INF)
+
 func _update_cursor() -> void:
 	var kind := "point"
-	if aim_slot >= 0 or aim_ward or aim_tp:
+	if aim_slot >= 0 or aim_ward or aim_tp or aim_item >= 0:
 		kind = "aim"
 	elif attack_armed:
 		kind = "attack"
@@ -1829,6 +2107,26 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 			Defs.Cue.TOWER_UNDER_ATTACK:
 				if a == me_team:
 					hud.alert("Your tower is under attack", pos)
+			Defs.Cue.FORTIFY:
+				# a team's Fortify (a = team; audio.react plays the chime): its towers, core
+				# and lane creeps wear the golden dome while U_CC has CC_FORTIFIED
+				var fteam := clampi(a, 0, 1)
+				var secs := float(fortify_st.get("duration", 5.0))
+				if fteam == me_team:
+					hud.toast("Your structures are Fortified    •    %d s" % roundi(secs))
+				else:
+					hud.toast("%s Fortified their structures    •    %d s" % [Defs.TEAM_NAME[fteam], roundi(secs)])
+			Defs.Cue.ITEM_USE:
+				# the Blink Dagger: cyan-gold warp rings where the hero left (the cue's spot) and
+				# where it landed, read from the sim now (the player's own blink lands before the
+				# next tick refreshes `cur`); a landing in the fog shows nothing there
+				if x == blink_active() and fx != null and world != null and a >= 0 and not _hidden(a):
+					var now := bridge.units()
+					var ab := a * Defs.U_STRIDE
+					var arr := pos
+					if ab + Defs.U_Y < now.size() and int(now[ab + Defs.U_FLAGS]) & Defs.F_HIDDEN == 0:
+						arr = Vector2(now[ab + Defs.U_X], now[ab + Defs.U_Y])
+					fx.blink_warp(world.at(pos.x, pos.y), world.at(arr.x, arr.y))
 			Defs.Cue.DEATH:
 				# news: an enemy hero fell in the fog (kill feed only, no shake)
 				if a < 10 and c[b + Defs.C_NEWS] == 0.0:
@@ -2231,3 +2529,11 @@ func _team_of(i: int) -> int:
 	if i < 0 or i * Defs.U_STRIDE >= cur.size():
 		return 0
 	return int(cur[i * Defs.U_STRIDE + Defs.U_TEAM])
+
+## The Blink Dagger's index in SimBridge.active_items() (its ITEM_USE cue's b), -1 if none.
+var _blink_active := -2
+
+func blink_active() -> int:
+	if _blink_active == -2:
+		_blink_active = SimBridge.active_items().find(blink_item())
+	return _blink_active

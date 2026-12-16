@@ -42,6 +42,24 @@ var _end := 0                 # 0 playing, 1 victory, 2 defeat
 var _end_t := 0.0
 var _recap: Array = []
 var _drag_map := false
+## Moving items by drag and drop (SimBridge.move_item_slot) between the inventory (zone 0,
+## slots inv0-5), the backpack (zone 1, bp0-2) and the stash (zone 2, stash0-5; at the
+## base shop only). A left press on an item starts a candidate (_drag_from_zone >= 0); it
+## turns into a drag once the pointer moves DRAG_THRESHOLD px, else the release is a plain
+## click (use the item, pick it in the shop, or send the courier for the stash).
+const DRAG_THRESHOLD := 6.0
+const BACKPACK_HINT := "Backpack    •    Inactive: no bonuses or use    •    Drag into slots 1-6 to wake it (6 s, instant at a shop)"
+var _drag_from_zone := -1
+var _drag_from_idx := -1
+var _drag_item := -1
+var _drag_start := Vector2.ZERO
+var _drag_pos := Vector2.ZERO
+var _drag_active := false
+## Backpack slot a right click armed for selling at a shop (-1 none), its item, and the
+## seconds left to confirm with a second right click (as for the inventory).
+var _bp_sell_slot := -1
+var _bp_sell_item := -1
+var _bp_sell_t := 0.0
 ## Shop item the last single left click picked (-1 none): the details pane shows it;
 ## a right-click or a double-click on an item buys, Tab + left click makes it the
 ## quick-buy goal.
@@ -177,11 +195,13 @@ func end_warm_text() -> void:
 ## unit inspected): drawn once while loading so no glyph is rasterised mid-fight.
 const WARM_FONTS := [[28, "display", 4], [19, "bold", 0], [17, "bold", 0], [15, "bold", 0],
 	[14, "body", 0], [13, "bold", 2], [12, "body", 0], [30, "display", 3], [30, "display", 4],
-	[34, "display", 0], [20, "display", 0], [20, "bold", 0], [16, "bold", 0], [16, "body", 0],
-	[14, "bold", 0], [13, "body", 0], [13, "bold", 0], [15, "body", 0], [17, "bold", 3]]
+	[34, "display", 0], [20, "display", 0], [20, "display", 4], [24, "display", 4], [20, "bold", 0],
+	[19, "bold", 3], [16, "bold", 0], [16, "body", 0], [15, "bold", 3], [14, "bold", 0], [14, "bold", 3],
+	[13, "body", 0], [13, "bold", 0], [12, "bold", 0], [12, "bold", 2], [11, "bold", 0], [11, "bold", 2],
+	[10, "bold", 0], [15, "body", 0], [17, "bold", 3]]
 
 func _warm_fonts() -> void:
-	var abc := "ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789 •·%+-/:!?'()"
+	var abc := "ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789 •·%+-/:!?'()–×§[]"
 	for w in WARM_FONTS:
 		var f: Font = Ui.display() if w[1] == "display" else (Ui.bold() if w[1] == "bold" else null)
 		Ui.text(root, abc, Vector2(0, -40), w[0], Color(1, 1, 1, 0.02), f, HORIZONTAL_ALIGNMENT_LEFT, -1, w[2])
@@ -419,16 +439,108 @@ func blocks_edge_pan() -> bool:
 ## Reserve the topmost strip (CameraRig.TOP_EDGE_OVERRIDE) for north edge-pan outside
 ## modal screens and active drags so the top bar never creates a wide dead zone.
 func blocks_edge_pan_at(m: Vector2) -> bool:
-	if modal() or _drag_map or (battle != null and battle.chat_wheel_open):
+	if modal() or _drag_map or _drag_active or (battle != null and battle.chat_wheel_open):
 		return true
 	if m.y >= 0.0 and m.y < CameraRig.TOP_EDGE_OVERRIDE and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		return false
 	return mouse_over_ui_at(m)
 
+## Losing the window mid-drag drops the item where it was (the release never arrives).
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and _drag_from_zone >= 0:
+		_clear_drag()
+
+func _clear_drag() -> void:
+	_drag_from_zone = -1
+	_drag_from_idx = -1
+	_drag_item = -1
+	_drag_active = false
+
+## A left press on item `item` in `zone` slot `idx` at canvas point `m`: a candidate drag.
+func _begin_drag(zone: int, idx: int, item: int, m: Vector2) -> void:
+	_drag_from_zone = zone
+	_drag_from_idx = idx
+	_drag_item = item
+	_drag_start = m
+	_drag_pos = m
+	_drag_active = false
+
+## An item dragged from `zone` slot `idx` let go over `dst` ([zone, idx], or [] off the
+## slots): moved or swapped there (SimBridge.move_item_slot), else a sound and the reason.
+func _drop_item(zone: int, idx: int, dst: Array) -> void:
+	if dst.is_empty() or (int(dst[0]) == zone and int(dst[1]) == idx):
+		return
+	var to_zone := int(dst[0])
+	if battle.bridge.move_item_slot(zone, idx, to_zone, int(dst[1])):
+		battle._sim_dirty = true
+		battle.stats = battle.bridge.hero_state(0)
+		_sell_slot = -1
+		_bp_sell_slot = -1
+		_stash_slot = -1
+		if battle.audio:
+			battle.audio.ui("ui_click")
+		if to_zone == 0 and zone == 1:
+			var cd: PackedFloat32Array = battle.stats.get("backpack_cd", PackedFloat32Array())
+			var left := cd[int(dst[1])] if int(dst[1]) < cd.size() else 0.0
+			if left > 0.0:
+				toast("%s wakes in %d s    •    Instant when moved at a shop" % [battle.shop_items[_slot_item(battle.stats, 0, int(dst[1]))][0], ceili(left)])
+		return
+	if battle.audio:
+		battle.audio.ui("error")
+	if zone == 2 or to_zone == 2:
+		toast("The stash is reached at the base shop    •    C sends the courier")
+	else:
+		toast("That item can't move there")
+
+## Which item slot [zone, idx] canvas point `m` lies over (zone 0 inv, 1 backpack, 2 stash), else [].
+func _slot_at(m: Vector2) -> Array:
+	for s in 6:
+		var r: Rect2 = rects.get("inv%d" % s, Rect2())
+		if r.has_area() and r.has_point(m):
+			return [0, s]
+	for s in 3:
+		var r: Rect2 = rects.get("bp%d" % s, Rect2())
+		if r.has_area() and r.has_point(m):
+			return [1, s]
+	for s in _stash_n:
+		var r: Rect2 = rects.get("stash%d" % s, Rect2())
+		if r.has_area() and r.has_point(m):
+			return [2, s]
+	return []
+
+## Ordered stash slots (6 ints, -1 empty) from hero_state, falling back to compacted counts.
+static func ordered_stash(st: Dictionary) -> PackedInt32Array:
+	if st.has("stash_slots"):
+		return st["stash_slots"] as PackedInt32Array
+	var out := PackedInt32Array()
+	out.resize(6)
+	out.fill(-1)
+	var list := stash_slots(st.get("stash", PackedInt32Array()))
+	for i in mini(list.size(), 6):
+		out[i] = int(list[i])
+	return out
+
+func _slot_item(st: Dictionary, zone: int, idx: int) -> int:
+	if idx < 0:
+		return -1
+	match zone:
+		0:
+			var slots: PackedInt32Array = st.get("slots", PackedInt32Array())
+			return slots[idx] if idx < slots.size() else -1
+		1:
+			var bp: PackedInt32Array = st.get("backpack", PackedInt32Array())
+			return bp[idx] if idx < bp.size() else -1
+		2:
+			var st_slots := ordered_stash(st)
+			return st_slots[idx] if idx < st_slots.size() else -1
+	return -1
+
 # ------------------------------------------------------------------ input
 
 func _input(e: InputEvent) -> void:
 	if battle == null or not battle.input_enabled or battle.loading or settings_open():
+		if _drag_from_zone >= 0:
+			_clear_drag()
 		return
 	if battle.chat_wheel_open:
 		if e is InputEventMouseMotion:
@@ -449,6 +561,18 @@ func _input(e: InputEvent) -> void:
 			elif wmb.button_index == MOUSE_BUTTON_RIGHT:
 				battle.close_chat_wheel()
 			return
+	if e is InputEventMouseMotion and _drag_from_zone >= 0:
+		var dm := e as InputEventMouseMotion
+		# the button came up where the HUD never heard it (outside the window): no drag
+		if dm.button_mask & MOUSE_BUTTON_MASK_LEFT == 0:
+			_clear_drag()
+			return
+		_drag_pos = (root.make_input_local(dm) as InputEventMouseMotion).position if root != null else dm.position
+		if not _drag_active and _drag_pos.distance_to(_drag_start) > DRAG_THRESHOLD:
+			_drag_active = true
+		if _drag_active:
+			get_viewport().set_input_as_handled()
+		return
 	if e is InputEventMouseMotion and _drag_map:
 		if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 			var p := _map_point(root.get_local_mouse_position())
@@ -462,6 +586,23 @@ func _input(e: InputEvent) -> void:
 	if not mb.pressed:
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			_drag_map = false
+			if _drag_from_zone >= 0:
+				var lm := (root.make_input_local(mb) as InputEventMouseButton).position if root != null else mb.position
+				var fz := _drag_from_zone
+				var fi := _drag_from_idx
+				var fitem := _drag_item
+				var dragged := _drag_active or lm.distance_to(_drag_start) > DRAG_THRESHOLD
+				_clear_drag()
+				get_viewport().set_input_as_handled()
+				if dragged:
+					_drop_item(fz, fi, _slot_at(lm))
+				elif _shop and fz != 2:
+					# with the shop open a click on a held item shows its recipe
+					pick_item(fitem)
+				elif fz == 0:
+					battle.click_slot(fi)
+				elif fz == 2:
+					battle.courier(true)
 		return
 	if mb.button_index == MOUSE_BUTTON_WHEEL_UP or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 		return
@@ -544,11 +685,38 @@ func _input(e: InputEvent) -> void:
 		if left:
 			battle.courier(hit == "courier_go")
 		return
+	# a plain left press on an item may become a drag (see DRAG_THRESHOLD); Alt, Shift and
+	# Ctrl clicks keep their old meaning (none on items, the courier on the stash)
+	var plain := not (mb.alt_pressed or mb.shift_pressed or mb.ctrl_pressed or mb.meta_pressed)
 	if hit.begins_with("stash"):
+		var s := int(hit.substr(5))
 		if mb.button_index == MOUSE_BUTTON_RIGHT:
-			_stash_click(int(hit.substr(5)))
+			_stash_click(s)
 		elif left:
-			battle.courier(true)
+			var item := _slot_item(battle.stats, 2, s)
+			if item >= 0 and plain:
+				_begin_drag(2, s, item, m)
+			else:
+				battle.courier(true)
+		return
+	if hit == "tp_slot":
+		# the Lodestar Scroll's own slot: a click aims a teleport (as T does), a right
+		# click buys one more scroll
+		if left:
+			battle.begin_tp_aim()
+		elif right and battle.tp_item >= 0:
+			battle.buy(battle.tp_item)
+		return
+	if hit.begins_with("bp"):
+		var s := int(hit.substr(2))
+		var item := _slot_item(battle.stats, 1, s)
+		if right:
+			_backpack_sell_click(s)
+		elif left and item >= 0:
+			if plain:
+				_begin_drag(1, s, item, m)
+			elif _shop:
+				pick_item(item)
 		return
 	if hit == "minimap":
 		var p := _map_point(m)
@@ -565,14 +733,15 @@ func _input(e: InputEvent) -> void:
 			battle.minimap_click(p, MOUSE_BUTTON_LEFT)
 		return
 	if hit.begins_with("inv"):
+		var s := int(hit.substr(3))
 		if mb.button_index == MOUSE_BUTTON_RIGHT:
-			_sell_click(int(hit.substr(3)))
-		elif left and _shop:
-			# with the shop open, a click on a held item shows its recipe
-			var slots: PackedInt32Array = battle.stats.get("slots", PackedInt32Array())
-			var s := int(hit.substr(3))
-			if s < slots.size() and slots[s] >= 0:
-				pick_item(slots[s])
+			_sell_click(s)
+		elif left:
+			var item := _slot_item(battle.stats, 0, s)
+			if item >= 0 and plain:
+				_begin_drag(0, s, item, m)
+			elif item >= 0 and _shop:
+				pick_item(item)
 		return
 	if hit.begins_with("top_hero"):
 		if left:
@@ -584,6 +753,20 @@ func _input(e: InputEvent) -> void:
 		battle.learn(int(hit.substr(5)))
 	elif hit.begins_with("ability"):
 		battle.begin_aim(int(hit.substr(7)))
+	elif hit == "fortify_btn":
+		battle.try_fortify()
+	elif hit == "talent_btn":
+		battle.toggle_talent_panel()
+	elif hit.begins_with("talent_"):
+		var parts := hit.split("_")
+		if parts.size() == 3:
+			battle.pick_talent_tier(int(parts[1]), int(parts[2]))
+	elif hit == "group_hero":
+		battle.select_hero_group()
+	elif hit == "group_summons":
+		battle.select_other_group()
+	elif hit == "group_all":
+		battle.set_unit_mode(2)
 	elif hit == "bag":
 		battle.toggle_shop()
 	elif hit == "pearl":
@@ -650,8 +833,8 @@ func _sell_click(s: int) -> void:
 ## Right click on stash slot `s`: like an inventory slot, at the base shop the first
 ## click arms the sale and a second one sells; away from it the click says why not.
 func _stash_click(s: int) -> void:
-	var stash := stash_slots(battle.stats.get("stash", PackedInt32Array()))
-	if s >= stash.size():
+	var stash := ordered_stash(battle.stats)
+	if s < 0 or s >= stash.size() or stash[s] < 0:
 		return
 	var item: int = stash[s]
 	if not SimBridge.sellable(item):
@@ -673,6 +856,34 @@ func _stash_click(s: int) -> void:
 	_stash_item = item
 	_stash_t = 2.4
 	toast("Sell %s from the stash for %d g?    •    Right-click again to confirm" % [battle.shop_items[item][0], SimBridge.sell_value(item)])
+	if battle.audio:
+		battle.audio.ui("ui_click")
+
+## Right click on backpack slot `s`: like an inventory slot, at a shop the first click
+## arms the sale and a second one sells; away from a shop the click says why not.
+func _backpack_sell_click(s: int) -> void:
+	var item := _slot_item(battle.stats, 1, s)
+	if item < 0:
+		return
+	if not SimBridge.sellable(item):
+		_bp_sell_slot = -1
+		if battle.audio:
+			battle.audio.ui("error")
+		toast("The %s can't be sold" % battle.shop_items[item][0])
+		return
+	if int(battle.stats.get("reach", 0)) == 0:
+		battle.sell_backpack(item)
+		_bp_sell_slot = -1
+		return
+	if _bp_sell_slot == s and _bp_sell_item == item and _bp_sell_t > 0.0:
+		_bp_sell_slot = -1
+		_bp_sell_t = 0.0
+		battle.sell_backpack(item)
+		return
+	_bp_sell_slot = s
+	_bp_sell_item = item
+	_bp_sell_t = 2.4
+	toast("Sell %s from the backpack for %d g?    •    Right-click again to confirm" % [battle.shop_items[item][0], SimBridge.sell_value(item)])
 	if battle.audio:
 		battle.audio.ui("ui_click")
 
@@ -731,6 +942,31 @@ static func recap_rect(vp: Vector2, rows: int, shop_open: bool) -> Rect2:
 static func map_rect(vp: Vector2) -> Rect2:
 	var s := 300.0
 	return Rect2(14, vp.y - s - 14, s, s)
+
+## Fortification (Glyph) button tucked right beside the minimap, clear of the console.
+static func fortify_rect(vp: Vector2) -> Rect2:
+	var m := map_rect(vp)
+	var con := console_rect(vp)
+	var x := m.end.x + 14.0
+	var s := 52.0
+	if x + s <= con.position.x - 6.0:
+		return Rect2(x, m.end.y - s - 4.0, s, s)
+	return Rect2(x, minf(m.end.y - s - 4.0, con.position.y - s - 12.0), s, s)
+
+## Talent Tree emblem button inside the console, directly left of the Q/W/E/R skill bar.
+static func talent_btn_rect(vp: Vector2) -> Rect2:
+	var con := console_rect(vp)
+	return Rect2(con.position.x + 458.0, con.position.y + 8.0, 48.0, 40.0)
+
+## The talent tree's panel (four tiers, a left and a right talent each) over the ability
+## bar, clear above the status icons and the skill-point prompt.
+static func talent_panel_rect(vp: Vector2) -> Rect2:
+	var con := console_rect(vp)
+	var cx := (ability_rect(vp, 0).position.x + ability_rect(vp, 3).end.x) * 0.5
+	var w := 556.0
+	var h := 272.0
+	var x := clampf(cx - w * 0.5, 16.0, vp.x - w - 16.0)
+	return Rect2(x, status_origin(vp).y - h - 8.0, w, h)
 
 static func console_rect(vp: Vector2) -> Rect2:
 	var cw := 1140.0
@@ -1180,6 +1416,10 @@ func _process(dt: float) -> void:
 		_stash_t -= dt
 		if _stash_t <= 0.0:
 			_stash_slot = -1
+	if _bp_sell_slot >= 0:
+		_bp_sell_t -= dt
+		if _bp_sell_t <= 0.0:
+			_bp_sell_slot = -1
 	if not _banners.is_empty():
 		_banners[0][3] += dt
 		if _banners[0][3] > 2.8:
@@ -1305,24 +1545,31 @@ func _draw_hud() -> void:
 	Perf.add_since("hud/feed", t)
 	t = Perf.start()
 	_minimap()
+	_fortify_button()
 	Perf.add_since("hud/minimap", t)
 	t = Perf.start()
 	_inspect()
 	Perf.add_since("hud/inspect", t)
 	t = Perf.start()
 	_console(st)
+	_unit_group_chips(st)
 	_satchel(st)
 	Perf.add_since("hud/console", t)
 	t = Perf.start()
 	_status_row(st)
+	# (under the toasts, so a pick's toast reads over the open tree)
+	if battle.talent_panel_open() and not modal():
+		_talent_panel(st)
 	_messages(st)
 	_chat_log()
 	Perf.add_since("hud/messages", t)
 	if _shop:
 		_shop_panel(st)
 	_economy(st)
+	if _drag_active:
+		_draw_drag_overlay(st)
 	# Keep a hovered slot's description above toasts, status chips and the shop.
-	if _tooltip != null:
+	if _tooltip != null and not _drag_active:
 		_tooltip.draw(root)
 	# (a Tide Ember revive is no death: its recap would be the last one's)
 	if float(st["hp"]) <= 0.0 and _end == 0 and not st.get("ember_reviving", false):
@@ -1636,6 +1883,49 @@ func _minimap() -> void:
 	if pts.size() == 4:
 		pts.append(pts[0])
 		root.draw_polyline(pts, Color(1, 1, 1, 0.85), 1.5, true)
+
+## The team's Fortify button beside the minimap (a click or the fortify key, J): a shield
+## with its keycap, a slow gold pulse while ready, a cooldown sweep with M:SS while it
+## recharges, and a bright rim with the seconds left while the team's structures are
+## Fortified (battle.fortify_st, read once a sim tick).
+func _fortify_button() -> void:
+	var r := fortify_rect(_vp)
+	rects["fortify_btn"] = r
+	var fs: Dictionary = battle.fortify_st
+	var left := float(fs.get("left", 0.0))
+	var cd := float(fs.get("cd", 0.0))
+	var full_cd := maxf(float(fs.get("cooldown", 300.0)), 1.0)
+	var active := left > 0.0
+	var ready := not active and cd <= 0.0
+	var m := root.get_local_mouse_position()
+	var hot := r.has_point(m)
+	var c := r.get_center()
+	if active:
+		Icons.draw_glow(root, r, Color(Defs.GOLD.lightened(0.25), 0.55 + 0.25 * sin(_t * 8.0)), 1.28)
+	elif ready:
+		var pulse := 0.55 + 0.45 * sin(_t * 3.2)
+		Icons.draw_glow(root, r, Color(Defs.GOLD, 0.22 * pulse + (0.15 if hot else 0.0)), 1.15)
+	var bg := Color(0.22, 0.16, 0.05, 0.96) if active else (Defs.SLATE_HI if (hot and ready) else Defs.INK)
+	var border := Defs.GOLD.lightened(0.28) if active else (Color(Defs.GOLD, 0.65 + 0.35 * sin(_t * 3.2)) if ready else Color(Defs.SOFT, 0.4))
+	Ui.panel(root, r, bg, border, 6, 2 if (active or ready) else 1, false)
+	# ornate shield glyph
+	var sh_col := Defs.GOLD.lightened(0.3) if active else (Defs.GOLD if ready else Color(Defs.SOFT, 0.5))
+	Ui.glyph(root, "shield", c + Vector2(0, 1.0), 16.5, sh_col, Color(Defs.LIGHT, 0.65 if (active or ready) else 0.25))
+	if cd > 0.0 and not active:
+		Icons.draw_sweep(root, r, clampf(cd / full_cd, 0.0, 1.0), Color(0.03, 0.05, 0.08, 0.72))
+		var secs_i := ceili(cd)
+		Ui.mid(root, "%d:%02d" % [secs_i / 60, secs_i % 60], c.x, c.y + 6.0, 15, Color.WHITE, Ui.bold(), 3)
+	elif active:
+		Ui.mid(root, "%.1f" % left, c.x, c.y + 6.0, 17, Color.WHITE, Ui.bold(), 3)
+	# keycap badge
+	var key := Rect2(r.position + Vector2(2, 2), Vector2(17, 16))
+	root.draw_rect(key, Color(0.02, 0.03, 0.04, 0.86))
+	root.draw_rect(key, Color(Defs.GOLD, 0.6 if (ready or active) else 0.3), false, 1.0)
+	Ui.fit(root, Settings.label_for("fortify"), key.get_center().x, key.end.y - 3.5, 11, Defs.LIGHT if (ready or active) else Defs.SOFT, key.size.x - 2, Ui.bold())
+	if hot and not modal():
+		var state_s := "Active    •    %.1f s left" % left if active else ("Ready" if ready else "Ready in %d:%02d" % [ceili(cd) / 60, ceili(cd) % 60])
+		_tooltip = _small_tip("Fortify (%s)    •    %s    •    Your towers, core and lane creeps take no damage for 5 s" % [
+			Settings.label_for("fortify"), state_s], r)
 
 ## Nearest allied tower (or fountain) sim position for a teleport landing at `land`, or the
 ## explicitly selected `struct_i` unit index when aiming.
@@ -2013,15 +2303,21 @@ func _console(st: Dictionary) -> void:
 		ember_mark(Vector2(pr.end.x - 16, pr.position.y + 16), 12.0)
 	# level badge with an XP ring
 	var bc := Vector2(pr.end.x - 6, pr.end.y - 6)
-	var xp_frac := clampf(float(st["xp"]) / maxf(float(st["xp_needed"]), 1.0), 0.0, 1.0)
+	var lvl := int(st["level"])
+	var max_lvl := SimBridge.max_level()
+	var at_cap := lvl >= max_lvl
+	var xp_frac := 1.0 if at_cap else clampf(float(st["xp"]) / maxf(float(st["xp_needed"]), 1.0), 0.0, 1.0)
 	root.draw_circle(bc, 22, Color(0.03, 0.04, 0.05))
-	root.draw_arc(bc, 19, -PI * 0.5, -PI * 0.5 + TAU * xp_frac, 40, Defs.GOLD, 4.0, true)
-	root.draw_arc(bc, 22, 0, TAU, 40, Defs.GOLD_DEEP, 1.5, true)
-	Ui.mid(root, str(st["level"]), bc.x, bc.y + 8, 22, Defs.LIGHT, Ui.display())
+	root.draw_arc(bc, 19, -PI * 0.5, -PI * 0.5 + TAU * xp_frac, 40, Defs.GOLD.lightened(0.15) if at_cap else Defs.GOLD, 4.0, true)
+	root.draw_arc(bc, 22, 0, TAU, 40, Defs.GOLD if at_cap else Defs.GOLD_DEEP, 1.5, true)
+	Ui.mid(root, str(lvl), bc.x, bc.y + 8, 22, Defs.GOLD if at_cap else Defs.LIGHT, Ui.display())
 	# name, bars, stats
 	var x1 := x0 + 190
+	var title_x := x1 + Ui.width_of(Defs.HEROES[hero], 26, Ui.display()) + 12
+	var tbtn := talent_btn_rect(_vp)
 	Ui.text(root, Defs.HEROES[hero], Vector2(x1, y0 + 38), 26, Defs.GOLD, Ui.display(), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
-	Ui.text(root, Defs.TITLES[hero], Vector2(x1 + Ui.width_of(Defs.HEROES[hero], 26, Ui.display()) + 12, y0 + 37), 15, Defs.SOFT)
+	Ui.text(root, clipped(Defs.TITLES[hero], 15, tbtn.position.x - 6.0 - title_x), Vector2(title_x, y0 + 37), 15, Defs.SOFT)
+	_talent_button(st, tbtn)
 	var hr := Rect2(x1, y0 + 52, 310, 28)
 	root.draw_rect(hr.grow(2), Color(0, 0, 0, 0.9))
 	Ui.bar(root, hr, float(st["hp"]) / maxf(float(st["max_hp"]), 1.0), Color8(46, 160, 92))
@@ -2037,10 +2333,219 @@ func _console(st: Dictionary) -> void:
 	_items(st, x0 + cw - 222, y0 + 16)
 	var m := root.get_local_mouse_position()
 	if xr.grow_individual(0, 6, 0, 4).has_point(m) or m.distance_to(bc) < 24.0:
-		var s := "Level %d    •    %d / %d XP" % [st["level"], float(st["xp"]), float(st["xp_needed"])]
+		var s := ("Level %d    •    MAX LEVEL    •    All talents unlocked" % lvl) if at_cap else ("Level %d    •    %d / %d XP" % [lvl, float(st["xp"]), float(st["xp_needed"])])
 		var tr := Rect2(x1, y0 - 48, Ui.width_of(s, 16) + 32, 36)
 		Ui.panel(root, tr, Defs.INK, Defs.GOLD, 4, 1)
 		Ui.text(root, s, tr.position + Vector2(16, 24), 16, Defs.LIGHT)
+
+## Talent Tree emblem button right beside the Q/W/E/R skill bar: shows picked tier branches
+## and pulses gold with a "+N" badge whenever unspent talent points are available.
+func _talent_button(st: Dictionary, r: Rect2) -> void:
+	rects["talent_btn"] = r
+	var pts := int(st.get("talent_points", 0))
+	var picks: PackedInt32Array = st.get("talents", PackedInt32Array())
+	var open := battle.talent_panel_open()
+	var m := root.get_local_mouse_position()
+	var hot := r.has_point(m)
+	var pulse := 0.55 + 0.45 * sin(_t * 4.2)
+	if pts > 0 or open:
+		Icons.draw_glow(root, r, Color(Defs.GOLD, 0.45 * pulse if pts > 0 else 0.28), 1.2)
+	var bg := Color(0.18, 0.14, 0.05, 0.96) if (open or pts > 0) else (Defs.SLATE_HI if hot else Defs.SLATE)
+	var border := Defs.GOLD.lightened(0.2) if (pts > 0 or open) else (Defs.GOLD if hot else Color(Defs.GOLD_DEEP, 0.65))
+	Ui.panel(root, r, bg, border, 5, 2 if (pts > 0 or open) else 1, false)
+	# miniature 4-tier branching tree emblem
+	var cx := r.get_center().x + 4.0
+	var top_y := r.position.y + 7.0
+	var bot_y := r.end.y - 7.0
+	root.draw_line(Vector2(cx, top_y), Vector2(cx, bot_y), Color(Defs.GOLD, 0.85 if pts > 0 else 0.55), 1.8, true)
+	for tier in 4:
+		var ty := lerpf(bot_y - 2.0, top_y + 2.0, float(tier) / 3.0)
+		var mask := picks[tier] if tier < picks.size() else 0
+		var l_on := (mask & 1) != 0
+		var r_on := (mask & 2) != 0
+		root.draw_line(Vector2(cx, ty), Vector2(cx - 10.0, ty - 1.5), Defs.GOLD if l_on else Color(Defs.SOFT, 0.45), 2.0 if l_on else 1.2, true)
+		root.draw_line(Vector2(cx, ty), Vector2(cx + 10.0, ty - 1.5), Defs.GOLD if r_on else Color(Defs.SOFT, 0.45), 2.0 if r_on else 1.2, true)
+		root.draw_circle(Vector2(cx - 10.0, ty - 1.5), 2.4 if l_on else 1.6, Defs.GOLD.lightened(0.25) if l_on else Color(Defs.SOFT, 0.5))
+		root.draw_circle(Vector2(cx + 10.0, ty - 1.5), 2.4 if r_on else 1.6, Defs.GOLD.lightened(0.25) if r_on else Color(Defs.SOFT, 0.5))
+	# keycap badge
+	var key := Rect2(r.position + Vector2(2, 2), Vector2(15, 14))
+	root.draw_rect(key, Color(0.02, 0.03, 0.04, 0.86))
+	root.draw_rect(key, Color(Defs.GOLD, 0.5), false, 1.0)
+	Ui.fit(root, Settings.label_for("talents"), key.get_center().x, key.end.y - 2.5, 10, Defs.LIGHT, key.size.x - 2, Ui.bold())
+	# bold "+N" badge whenever talent points are waiting
+	if pts > 0:
+		var bounce := absf(sin(_t * 3.4)) * 3.5
+		var bc := Vector2(r.end.x - 2.0, r.position.y + 1.0 - bounce)
+		root.draw_circle(bc, 11.0, Color(0.1, 0.06, 0.01, 0.96))
+		root.draw_circle(bc, 9.5, Defs.GOLD.lightened(0.15))
+		Ui.mid(root, "+%d" % pts, bc.x, bc.y + 4.5, 13, Defs.INK, Ui.bold())
+	if hot and not modal():
+		var tip_s := "Talent Tree (%s)    •    %d point%s ready to spend!" % [Settings.label_for("talents"), pts, "" if pts == 1 else "s"] if pts > 0 \
+			else "Talent Tree (%s)    •    Click to inspect talents (Lv 10 / 15 / 20 / 25)" % Settings.label_for("talents")
+		_tooltip = _small_tip(tip_s, r)
+
+## Interactive 4-row Left/Right Talent Tree popup directly above the Q/W/E/R skill bar.
+func _talent_panel(st: Dictionary) -> void:
+	var panel := talent_panel_rect(_vp)
+	rects["talent_panel"] = panel
+	Ui.frame(root, panel, Color(Defs.INK, 0.97))
+	var hero_idx: int = battle.hero
+	var tree: Array = battle.talent_tree()
+	var picks: PackedInt32Array = st.get("talents", PackedInt32Array())
+	var lvl := int(st.get("level", 1))
+	var pts := int(st.get("talent_points", 0))
+	var open_tier := battle._open_talent_tier()
+	var m := root.get_local_mouse_position()
+	# header
+	Ui.text(root, "TALENT TREE", Vector2(panel.position.x + 18.0, panel.position.y + 28.0), 20, Defs.GOLD, Ui.display())
+	Ui.text(root, Defs.HEROES[clampi(hero_idx, 0, Defs.HEROES.size() - 1)], Vector2(panel.position.x + 158.0, panel.position.y + 27.0), 15, Defs.SOFT, Ui.bold())
+	var max_lvl := SimBridge.max_level()
+	var right_head := ("+%d point%s ready    •    Lv %d / %d" % [pts, "" if pts == 1 else "s", lvl, max_lvl]) if pts > 0 else ("Lv %d / %d" % [lvl, max_lvl])
+	Ui.right(root, right_head, panel.end.x - 18.0, panel.position.y + 27.0, 14, Defs.GOLD if pts > 0 else Defs.SOFT, Ui.bold())
+	root.draw_line(Vector2(panel.position.x + 14.0, panel.position.y + 38.0), Vector2(panel.end.x - 14.0, panel.position.y + 38.0), Color(Defs.GOLD, 0.3), 1.0)
+	# 4 rows: tier 3 (Lv 25) down to tier 0 (Lv 10)
+	var cx := panel.get_center().x
+	var opt_w := 234.0
+	var opt_h := 40.0
+	var row_step := 48.0
+	var start_y := panel.position.y + 48.0
+	var pulse := 0.65 + 0.35 * sin(_t * 4.5)
+	for row_idx in 4:
+		var tier := 3 - row_idx
+		if tier >= tree.size():
+			continue
+		var entry: Array = tree[tier]
+		var req_lv := int(entry[2])
+		var mask := picks[tier] if tier < picks.size() else 0
+		var y := start_y + float(row_idx) * row_step
+		# centre level medallion
+		var mc := Vector2(cx, y + opt_h * 0.5)
+		var unlocked := lvl >= req_lv
+		root.draw_circle(mc, 17.5, Color(0.04, 0.06, 0.08, 0.96))
+		root.draw_arc(mc, 17.5, 0.0, TAU, 24, Defs.GOLD if unlocked else Color(Defs.SOFT, 0.4), 2.0 if unlocked else 1.2, true)
+		Ui.mid(root, str(req_lv), mc.x, mc.y + 6.0, 15, Defs.GOLD if unlocked else Defs.SOFT, Ui.bold())
+		for side in 2:
+			var r := Rect2(panel.position.x + 16.0, y, opt_w, opt_h) if side == 0 else Rect2(panel.end.x - 16.0 - opt_w, y, opt_w, opt_h)
+			rects["talent_%d_%d" % [tier, side]] = r
+			var bit := 1 if side == 0 else 2
+			var picked := (mask & bit) != 0
+			# (the sim's rule, Game::can_pick_talent: a point waiting, the tier open, no side taken)
+			var can := pts > 0 and lvl >= req_lv and mask == 0
+			var hot := r.has_point(m)
+			var fill := Color(0.24, 0.18, 0.06, 0.96) if picked else (
+				(Color(0.2, 0.16, 0.07, 0.95) if hot else Color(0.13, 0.12, 0.08, 0.94)) if can else Color(0.06, 0.09, 0.12, 0.88))
+			var edge := Defs.GOLD.lightened(0.22) if picked else (
+				Color(Defs.GOLD, 1.0 if hot else pulse) if can else Color(Defs.SOFT, 0.25))
+			Ui.panel(root, r, fill, edge, 5, 2 if (picked or can) else 1, false)
+			var label := String(entry[side])
+			if can and battle.talent_armed and tier == open_tier:
+				label = "[%d] %s" % [side + 1, label]
+			var txt_col := Defs.GOLD.lightened(0.25) if picked else (Color.WHITE if (can and hot) else (Defs.LIGHT if can else Color(Defs.SOFT, 0.58)))
+			Ui.fit(root, label, r.get_center().x, r.get_center().y + 5.5, 14, txt_col, r.size.x - 16.0, Ui.bold() if (picked or can) else null)
+			if picked:
+				var dot_x := r.end.x - 10.0 if side == 0 else r.position.x + 10.0
+				root.draw_circle(Vector2(dot_x, r.get_center().y), 3.5, Defs.GOLD.lightened(0.3))
+	# footer note
+	var foot := "Level %d: every talent is yours" % max_lvl if lvl >= max_lvl else (
+		("Click a glowing talent to take it    •    Or %s, then 1 / 2" % Settings.label_for("talents")) if pts > 0
+		else "Levels 27 to 30 add the side you passed over, one tier each")
+	Ui.mid(root, foot, cx, panel.end.y - 11.0, 13, Defs.GOLD if lvl >= max_lvl else Defs.SOFT, Ui.bold() if lvl >= max_lvl else null)
+
+## Compact clickable unit-group portrait/HP chips above the hero console when controllable
+## summons are active (Bear, Familiars, Treants), plus Q special hint when commanding summons.
+func _unit_group_chips(st: Dictionary) -> void:
+	var mine: PackedInt32Array = st.get("controllables", PackedInt32Array())
+	if mine.is_empty():
+		return
+	var con := console_rect(_vp)
+	var x0 := con.position.x + 8.0
+	var y0 := con.position.y - 52.0
+	var m := root.get_local_mouse_position()
+	var mode := battle.unit_mode
+	# 1. Hero chip (F1)
+	var r_hero := Rect2(x0, y0, 54.0, 42.0)
+	rects["group_hero"] = r_hero
+	var h_hot := r_hero.has_point(m)
+	var h_on := mode == 0
+	Ui.panel(root, r_hero, Defs.SLATE_HI if (h_on or h_hot) else Color(Defs.INK, 0.94),
+		Defs.GOLD if h_on else (Color(Defs.GOLD, 0.7) if h_hot else Color(Defs.SOFT, 0.45)), 5, 2 if h_on else 1, false)
+	var h_face := Rect2(r_hero.position + Vector2(4, 4), Vector2(46, 25))
+	_hero_badge(h_face, battle.hero, int(st.get("team", 0)))
+	var h_hp := clampf(float(st.get("hp", 0.0)) / maxf(float(st.get("max_hp", 1.0)), 1.0), 0.0, 1.0)
+	Ui.bar(root, Rect2(r_hero.position.x + 4.0, r_hero.end.y - 9.0, r_hero.size.x - 8.0, 5.0), h_hp, Defs.HP_GREEN)
+	Ui.text(root, Settings.label_for("select_hero"), r_hero.position + Vector2(5, 14), 11, Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
+	# 2. Summons chip (§ / `) with live HP bar(s)
+	var r_sum := Rect2(r_hero.end.x + 4.0, y0, 66.0, 42.0)
+	rects["group_summons"] = r_sum
+	var s_hot := r_sum.has_point(m)
+	var s_on := mode == 1
+	Ui.panel(root, r_sum, Defs.SLATE_HI if (s_on or s_hot) else Color(Defs.INK, 0.94),
+		Defs.GOLD if s_on else (Color(Defs.GOLD, 0.7) if s_hot else Color(Defs.SOFT, 0.45)), 5, 2 if s_on else 1, false)
+	var has_bear := false
+	var has_fam := false
+	var cur := battle.cur
+	var stride := Defs.U_STRIDE
+	var hps: Array[float] = []
+	for u in mine:
+		var b := u * stride
+		if b + Defs.U_CC < cur.size():
+			var ucc := int(cur[b + Defs.U_CC])
+			if ucc & Defs.CC_SUMMON_BEAR != 0:
+				has_bear = true
+			if ucc & Defs.CC_SUMMON_FAMILIAR != 0:
+				has_fam = true
+			hps.append(clampf(cur[b + Defs.U_HP] / maxf(cur[b + Defs.U_MHP], 1.0), 0.0, 1.0))
+	var s_label := "Bear" if has_bear else ("Fam" if has_fam else "Units")
+	if mine.size() > 1:
+		s_label += " ×%d" % mine.size()
+	Ui.text(root, Settings.label_for("select_other"), r_sum.position + Vector2(5, 14), 11, Defs.GOLD if s_on else Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
+	Ui.right(root, s_label, r_sum.end.x - 4.0, r_sum.position.y + 14.0, 11, Defs.LIGHT, Ui.bold())
+	var bar_n := mini(hps.size(), 3)
+	if bar_n > 0:
+		var bw := (r_sum.size.x - 8.0 - float(bar_n - 1) * 3.0) / float(bar_n)
+		for k in bar_n:
+			var br := Rect2(r_sum.position.x + 4.0 + float(k) * (bw + 3.0), r_sum.end.y - 10.0, bw, 6.0)
+			Ui.bar(root, br, hps[k], Defs.TEAM[0])
+	# 3. All units chip (F2)
+	var r_all := Rect2(r_sum.end.x + 4.0, y0, 48.0, 42.0)
+	rects["group_all"] = r_all
+	var a_hot := r_all.has_point(m)
+	var a_on := mode == 2
+	Ui.panel(root, r_all, Defs.SLATE_HI if (a_on or a_hot) else Color(Defs.INK, 0.94),
+		Defs.GOLD if a_on else (Color(Defs.GOLD, 0.7) if a_hot else Color(Defs.SOFT, 0.45)), 5, 2 if a_on else 1, false)
+	Ui.text(root, Settings.label_for("select_all"), r_all.position + Vector2(5, 14), 11, Defs.GOLD if a_on else Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
+	Ui.mid(root, "ALL", r_all.get_center().x, r_all.end.y - 9.0, 12, Defs.GOLD if a_on else Defs.LIGHT, Ui.bold())
+	# Active summon ability hint pill when unit_mode == 1
+	if mode == 1:
+		var hint_r := Rect2(x0, y0 - 28.0, r_all.end.x - x0, 23.0)
+		var q_lab := Settings.label_for("skill_0")
+		var hint := "%s: Stone Form" % q_lab if has_fam else ("%s: Recall Bear" % q_lab if has_bear else "%s: Unit Ability" % q_lab)
+		Ui.panel(root, hint_r, Color(Defs.INK, 0.95), Defs.GOLD, 4, 1, false)
+		Ui.mid(root, hint, hint_r.get_center().x, hint_r.end.y - 6.0, 13, Defs.GOLD.lightened(0.15), Ui.bold())
+
+## Floating dragged item icon + hovered target slot highlight (red when stash move is out of base shop range).
+func _draw_drag_overlay(st: Dictionary) -> void:
+	if _drag_item < 0:
+		return
+	var dst := _slot_at(_drag_pos)
+	if not dst.is_empty():
+		var tz := int(dst[0])
+		var ti := int(dst[1])
+		var key := ("inv%d" % ti) if tz == 0 else (("bp%d" % ti) if tz == 1 else ("stash%d" % ti))
+		var tr: Rect2 = rects.get(key, Rect2())
+		if tr.has_area():
+			var blocked := (_drag_from_zone == 2 or tz == 2) and (int(st.get("reach", 0)) & 1) == 0
+			if blocked:
+				root.draw_rect(tr, Color(0.65, 0.1, 0.1, 0.45))
+				root.draw_rect(tr.grow(1.5), Color(0.95, 0.25, 0.25, 0.95), false, 2.5)
+			else:
+				root.draw_rect(tr, Color(Defs.GOLD, 0.22))
+				root.draw_rect(tr.grow(1.5), Defs.GOLD.lightened(0.2), false, 2.5)
+	var icon_r := Rect2(_drag_pos - Vector2(24.0, 24.0), Vector2(48.0, 48.0))
+	root.draw_rect(Rect2(icon_r.position + Vector2(2.0, 3.0), icon_r.size).grow(3.0), Color(0, 0, 0, 0.55))
+	root.draw_rect(icon_r.grow(2.0), Color(0, 0, 0, 0.92))
+	Icons.draw_item(root, icon_r, _drag_item)
+	root.draw_rect(icon_r.grow(1.0), Defs.GOLD.lightened(0.15), false, 2.2)
 
 ## The hero's numbers under the bars, two rows of four: damage, armour, attack speed and
 ## move speed; ability power, cooldown reduction, lifesteal and attack range.
@@ -2190,7 +2695,7 @@ func _status_icon(r: Rect2, row: Array, v: float, seen: Dictionary, caption: boo
 	Icons.draw_sweep(root, r, clampf(1.0 - v / maxf(full, 0.01), 0.0, 1.0), Color(0, 0, 0, 0.6), true)
 	root.draw_rect(r.grow(-0.75), edge, false, 1.5 if r.size.x < 30.0 else 2.0)
 	root.draw_rect(r.grow(-2.5), Color(0, 0, 0, 0.45), false, 1.0)
-	if caption and key != "banner":
+	if caption and key != "banner" and not key.begins_with("aura_"):
 		var t := "%d" % ceili(v)
 		if key == "bloodmoon":
 			t = "-20"
@@ -2222,6 +2727,14 @@ static func status_tooltip(row: Array, v: float, status: Dictionary, at: Rect2, 
 			what += "    •    fades in %d:%02d" % [int(v) / 60, int(v) % 60]
 		"banner":
 			what += "    •    armour and health regen while near an allied Highcrest Banner"
+		"aura_vlad":
+			what += "    •    from an allied Oathblood Offering within 900"
+		"aura_cuirass":
+			what += "    •    from an allied Sovereign Cuirass within 900"
+		"aura_cuirass_debuff":
+			what += "    •    from an enemy Sovereign Cuirass within 900"
+		"aura_cloak":
+			what += "    •    from an allied Emberveil Cloak within 900"
 		"bloodmoon":
 			what = "Enabled    •    +damage and lifesteal    •    drains 20 HP/s"
 		"hex":
@@ -2236,6 +2749,15 @@ static func status_tooltip(row: Array, v: float, status: Dictionary, at: Rect2, 
 			layout.line("When you fall, you rise where you fell %s later" % secs(times[1]), 15, Defs.LIGHT)
 		"pearl_t":
 			layout.line("Healing to full health and mana; any blow breaks it", 15, Defs.LIGHT)
+		# (the sim's numbers: items::ITEMS, Oathblood Offering, Sovereign Cuirass, Emberveil Cloak)
+		"aura_vlad":
+			layout.line("+18% attack damage, 15% lifesteal, +3 armour and +2 mana regen", 15, Defs.LIGHT)
+		"aura_cuirass":
+			layout.line("+25% attack speed and +5 armour", 15, Defs.LIGHT)
+		"aura_cuirass_debuff":
+			layout.line("-5 armour", 15, Defs.LIGHT)
+		"aura_cloak":
+			layout.line("+4 health regen and 15% spell resistance", 15, Defs.LIGHT)
 	layout.place(Vector2(at.get_center().x, at.position.y - 12.0), vp)
 	return layout
 
@@ -2675,10 +3197,15 @@ static func inventory_slots(counts: PackedInt32Array) -> Array:
 			slots.append(k)
 	return slots
 
-## The inventory, slots 1 to 6 (SimBridge hero_state "slots"): each item keeps the slot it
-## landed in; keys 1-6 use it, a right-click sells it at a shop.
-const ITEM_SIZE := 62.0
-const ITEM_STEP := 70.0
+## The inventory: 6 active slots (inv0..5), 3 muted backpack slots below (bp0..2),
+## and the dedicated Lodestar Scroll slot (tp_slot) right beside the 6-slot grid.
+const ITEM_SIZE := 50.0
+const ITEM_STEP := 55.0
+const BP_SIZE := Vector2(50.0, 40.0)
+## Seconds an item moved out of the backpack away from a shop stays asleep (items::BACKPACK_CD).
+const BACKPACK_WAKE := 6.0
+## Seconds enemy hero damage locks a Blink Dagger (items::BLINK_LOCK).
+const BLINK_LOCK := 3.0
 static var _actives := PackedInt32Array()
 
 ## SimBridge.active_items(), fetched once.
@@ -2686,17 +3213,43 @@ static func actives() -> PackedInt32Array:
 	if _actives.is_empty():
 		_actives = SimBridge.active_items()
 	return _actives
+
+static func backpack_tooltip(it: Array, k: int, can_sell: bool, vp: Vector2) -> Tooltip:
+	var layout := Tooltip.new()
+	var tier := Icons.item_tier(k)
+	layout.set_icon("item", 48.0, k)
+	layout.icon_edge = Icons.TIER_COLS[tier].darkened(0.25)
+	layout.line(it[0], 20, Defs.SOFT.lightened(0.2), Ui.display())
+	layout.line("Backpack (Inactive)    •    %s" % Icons.TIER_NAMES[tier], 14, Defs.SOFT)
+	layout.end_header()
+	layout.wrap(String(it[1]), 15, minf(400, vp.x - 64))
+	layout.y += 4
+	layout.wrap(BACKPACK_HINT, 14, minf(400, vp.x - 64))
+	if can_sell and SimBridge.sellable(k):
+		layout.y += 4
+		layout.line("Right-click to sell for %d g" % SimBridge.sell_value(k), 14, Defs.GOLD)
+	var console := console_rect(vp)
+	layout.place(Vector2(console.end.x - 120, console.position.y - 90), vp)
+	return layout
+
 func _items(st: Dictionary, x: float, y: float) -> void:
 	var slots: PackedInt32Array = st.get("slots", PackedInt32Array())
+	var bp: PackedInt32Array = st.get("backpack", PackedInt32Array())
 	var m := root.get_local_mouse_position()
 	var hover := -1
 	var hover_slot := -1
+	var hover_bp := -1
+	var hover_bp_rect := Rect2()
+	var gx := x - 2.0
+	var gy := y - 4.0
 	for s in 6:
-		var base := Rect2(x + (s % 3) * ITEM_STEP, y + (s / 3) * ITEM_STEP, ITEM_SIZE, ITEM_SIZE)
+		var base := Rect2(gx + (s % 3) * ITEM_STEP, gy + (s / 3) * ITEM_STEP, ITEM_SIZE, ITEM_SIZE)
+		rects["inv%d" % s] = base
 		var k: int = slots[s] if s < slots.size() else -1
 		if k >= 0:
-			rects["inv%d" % s] = base
 			_item_slot(st, s, k, base)
+			if _drag_active and _drag_from_zone == 0 and _drag_from_idx == s:
+				root.draw_rect(base, Color(0.02, 0.04, 0.06, 0.55))
 			if base.has_point(m):
 				hover = k
 				hover_slot = s
@@ -2704,7 +3257,38 @@ func _items(st: Dictionary, x: float, y: float) -> void:
 			root.draw_rect(base.grow(2), Color(0, 0, 0, 0.9))
 			Icons.draw_empty_slot(root, base)
 			Icons.draw_bevel(root, base, Color(0.36, 0.4, 0.45))
-			Ui.text(root, Settings.label_for("item_%d" % s), base.position + Vector2(4, 15), 13, Color(Defs.SOFT, 0.5), Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
+			Ui.text(root, Settings.label_for("item_%d" % s), base.position + Vector2(4, 14), 12, Color(Defs.SOFT, 0.5), Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
+	# 3-slot Backpack directly below the 6 active slots (muted/desaturated inactive styling)
+	var bp_y := gy + 2.0 * ITEM_STEP + 4.0
+	for s in 3:
+		var br := Rect2(gx + s * ITEM_STEP, bp_y, BP_SIZE.x, BP_SIZE.y)
+		rects["bp%d" % s] = br
+		var bk: int = bp[s] if s < bp.size() else -1
+		root.draw_rect(br.grow(1.5), Color(0, 0, 0, 0.88))
+		if bk >= 0:
+			Icons.draw_item(root, br, bk, true, Color(0.76, 0.78, 0.82, 0.88))
+			root.draw_rect(br, Color(0.06, 0.08, 0.11, 0.36))
+			root.draw_rect(br, Color(Defs.SOFT, 0.48), false, 1.2)
+			if _drag_active and _drag_from_zone == 1 and _drag_from_idx == s:
+				root.draw_rect(br, Color(0.02, 0.04, 0.06, 0.55))
+			if s == _bp_sell_slot and bk == _bp_sell_item:
+				root.draw_rect(br, Color(0.3, 0.02, 0.02, 0.45))
+				root.draw_rect(br.grow(2), Color(Defs.TEAM[1], 0.65 + 0.35 * sin(_t * 9.0)), false, 3.0)
+				Ui.mid(root, "Sell?", br.get_center().x, br.get_center().y + 6, 15, Color.WHITE, Ui.bold(), 3)
+			if br.has_point(m):
+				hover_bp = bk
+				hover_bp_rect = br
+		else:
+			root.draw_rect(br, Color(0.04, 0.06, 0.08, 0.92))
+			root.draw_rect(br, Color(Defs.SOFT, 0.25), false, 1.0)
+			Ui.mid(root, "BP", br.get_center().x, br.get_center().y + 5.0, 11, Color(Defs.SOFT, 0.35), Ui.bold())
+			if br.has_point(m):
+				hover_bp_rect = br
+	# Dedicated TP Scroll slot right beside the 6-slot grid
+	var tp_r := Rect2(gx + 3.0 * ITEM_STEP + 2.0, gy + 26.0, 48.0, 48.0)
+	rects["tp_slot"] = tp_r
+	_draw_tp_slot(st, tp_r, m)
+	# Gold & Shop button (keep exact geometry above the inventory)
 	var g := Rect2(x - 2, y - 56, 212, 40)
 	rects["bag"] = g
 	var hot := g.has_point(m)
@@ -2718,6 +3302,43 @@ func _items(st: Dictionary, x: float, y: float) -> void:
 	if hover >= 0:
 		var can_sell := int(st.get("reach", 0)) != 0 and SimBridge.sellable(hover)
 		_tooltip = item_tooltip(battle.shop_items[hover], hover, can_sell, _vp, hover_slot, battle.tp_item)
+	elif hover_bp >= 0:
+		var can_sell := int(st.get("reach", 0)) != 0 and SimBridge.sellable(hover_bp)
+		_tooltip = backpack_tooltip(battle.shop_items[hover_bp], hover_bp, can_sell, _vp)
+	elif hover_bp_rect.has_area():
+		_tooltip = _small_tip(BACKPACK_HINT, hover_bp_rect)
+
+func _draw_tp_slot(st: Dictionary, r: Rect2, m: Vector2) -> void:
+	var tp_k := battle.tp_item
+	var count := int(st.get("tp_scrolls", 0))
+	var hot := r.has_point(m)
+	var aiming := battle.aim_tp
+	if hot or aiming:
+		Icons.draw_glow(root, r, Color(Battle.TP_COL, 0.42 if aiming else 0.28), 1.18)
+	root.draw_rect(r.grow(2.0), Color(0, 0, 0, 0.92))
+	if tp_k >= 0:
+		Icons.draw_item(root, r, tp_k, count <= 0, Color.WHITE if count > 0 else Color(0.55, 0.58, 0.64, 0.85))
+	else:
+		root.draw_rect(r, Color(0.06, 0.09, 0.14))
+	var j := actives().find(tp_k) if tp_k >= 0 else -1
+	var cd: PackedFloat32Array = st.get("item_cd", PackedFloat32Array())
+	var tot: PackedFloat32Array = st.get("item_cd_total", PackedFloat32Array())
+	var cooling := j >= 0 and j < cd.size() and j < tot.size() and cd[j] > 0.0
+	if cooling:
+		Icons.draw_sweep(root, r, clampf(cd[j] / maxf(tot[j], 0.1), 0.0, 1.0))
+	var rim := Battle.TP_COL if (aiming or hot) else (Icons.tier_colour(tp_k) if (tp_k >= 0 and count > 0) else Color(0.38, 0.42, 0.48))
+	Icons.draw_bevel(root, r, rim)
+	var key := Rect2(r.position + Vector2(2, 2), Vector2(16, 16))
+	root.draw_rect(key, Color(0.02, 0.03, 0.04, 0.86))
+	root.draw_rect(key, Color(Battle.TP_COL, 0.65), false, 1.0)
+	Ui.fit(root, Settings.label_for("tp"), key.get_center().x, key.end.y - 3.5, 12, Defs.LIGHT, key.size.x - 2, Ui.bold())
+	if cooling:
+		Ui.mid(root, "%d" % ceili(cd[j]), r.get_center().x, r.get_center().y + 9, 24, Color.WHITE, Ui.display(), 4)
+	Ui.right(root, "%d" % count, r.end.x - 3, r.end.y - 3, 14, Color.WHITE if count > 0 else Color(Defs.SOFT, 0.55), Ui.bold(), 3)
+	if hot:
+		var price := int(battle.shop_items[tp_k][2]) if tp_k >= 0 and tp_k < battle.shop_items.size() else 50
+		_tooltip = _small_tip("Lodestar Scroll (%d)    •    Left-click or %s to teleport    •    Right-click to buy (%d g)" % [
+			count, Settings.label_for("tp"), price], r)
 
 ## Inventory slot `s` holding item `k` on rect `base`: the icon in a bevel tinted by the
 ## item's tier, lifted on hover. A passive item catches a slow sheen now and then; an
@@ -2727,6 +3348,8 @@ func _items(st: Dictionary, x: float, y: float) -> void:
 ## on it pulses red.
 func _item_slot(st: Dictionary, s: int, k: int, base: Rect2) -> void:
 	var j := actives().find(k)
+	var bp_cd: PackedFloat32Array = st.get("backpack_cd", PackedFloat32Array())
+	var waking := bp_cd[s] if s < bp_cd.size() else 0.0
 	if j >= _item_press_t.size():
 		_size_item_fx()
 	var lift: float = _inv_lift[s]
@@ -2759,6 +3382,13 @@ func _item_slot(st: Dictionary, s: int, k: int, base: Rect2) -> void:
 		var cooling := j < cd.size() and j < tot.size() and cd[j] > 0.0
 		if cooling:
 			Icons.draw_sweep(root, r, clampf(cd[j] / maxf(tot[j], 0.1), 0.0, 1.0))
+		# enemy hero damage locks a Blink Dagger: a red sweep and rim, and its seconds in
+		# place of the cooldown's while the lock outlasts it
+		var lock := float(st.get("blink_lock", 0.0)) if k == Battle.blink_item() else 0.0
+		var show_lock := lock > 0.0 and waking <= 0.0 and (not cooling or lock >= cd[j])
+		if lock > 0.0:
+			Icons.draw_sweep(root, r, clampf(lock / BLINK_LOCK, 0.0, 1.0), Color(0.68, 0.07, 0.1, 0.74))
+			root.draw_rect(r.grow(1.0), Color(0.95, 0.22, 0.24, 0.94), false, 2.0)
 		var rt: float = _item_ready_t[j]
 		if rt > 0.0:
 			root.draw_rect(r, Color(1, 0.96, 0.82, 0.5 * rt * rt))
@@ -2769,15 +3399,23 @@ func _item_slot(st: Dictionary, s: int, k: int, base: Rect2) -> void:
 		root.draw_rect(key, Color(0.02, 0.03, 0.04, 0.84))
 		root.draw_rect(key, Color(Icons.ACTIVE_C, 0.55), false, 1.0)
 		Ui.fit(root, Settings.label_for("tp") if k == battle.tp_item else Settings.label_for("item_%d" % s), key.get_center().x, key.end.y - 4, 13, Defs.LIGHT, key.size.x - 2, Ui.bold())
-		if cooling:
-			Ui.mid(root, "%d" % ceili(cd[j]), r.get_center().x, r.get_center().y + 11, 30, Color.WHITE, Ui.display(), 4)
+		if show_lock:
+			Ui.mid(root, "%d" % ceili(lock), r.get_center().x, r.get_center().y + 9, 24, Color(1.0, 0.78, 0.78), Ui.display(), 4)
+		elif cooling and waking <= 0.0:
+			Ui.mid(root, "%d" % ceili(cd[j]), r.get_center().x, r.get_center().y + 9, 24, Color.WHITE, Ui.display(), 4)
 		if rt > 0.0:
 			Icons.draw_ring(root, r, Color(Defs.GOLD.lightened(0.25), rt), 1.0 + (1.0 - rt) * 0.4)
 		if fail > 0.0:
 			Icons.draw_ring(root, r, Color(FAIL_C, fail), 1.05)
 	if j < 0 and k != SimBridge.ward_item():
 		Icons.draw_bevel(root, r, Icons.tier_colour(k).lightened(0.2 * lift))
-		Ui.text(root, Settings.label_for("item_%d" % s), r.position + Vector2(4, 15), 13, Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
+		Ui.text(root, Settings.label_for("item_%d" % s), r.position + Vector2(4, 14), 12, Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
+	# just out of the backpack away from a shop: asleep (no bonuses, no use) for
+	# BACKPACK_WAKE s, greyed under a sweep with the seconds left
+	if waking > 0.0:
+		root.draw_rect(r, Color(0.08, 0.1, 0.13, 0.42))
+		Icons.draw_sweep(root, r, clampf(waking / BACKPACK_WAKE, 0.0, 1.0), Color(0.1, 0.12, 0.15, 0.76))
+		Ui.mid(root, "%ds" % ceili(waking), r.get_center().x, r.get_center().y + 8, 19, Color(0.86, 0.9, 0.94), Ui.bold(), 3)
 	if k == SimBridge.bloodmoon_item() and bool(st.get("bloodmoon", false)):
 		root.draw_rect(r.grow(2), Color(Defs.BLOOD_C, 0.95), false, 2.5)
 		var on := Rect2(r.end.x - 30, r.position.y + 3, 27, 16)
@@ -3046,6 +3684,12 @@ func _chat_wheel() -> void:
 	# soft dark halo so the wheel reads clearly over bright terrain or spell VFX
 	root.draw_circle(c, WHEEL_OUTER + 18.0, Color(0.02, 0.04, 0.06, 0.58))
 	root.draw_arc(c, WHEEL_OUTER + 14.0, 0.0, TAU, 64, Color(Defs.GOLD, 0.25), 1.5, true)
+	# header pill above the wheel (Tactical Y vs Team & Farm U)
+	var header := ("TEAM & FARM (%s)" % Settings.label_for("chat_wheel_2")) if offset >= 6 else ("TACTICAL (%s)" % Settings.label_for("chat_wheel_1"))
+	var hw := Ui.width_of(header, 13, Ui.bold()) + 28.0
+	var hr := Rect2(c.x - hw * 0.5, maxf(8.0, c.y - WHEEL_OUTER - 42.0), hw, 24.0)
+	Ui.panel(root, hr, Color(Defs.INK, 0.94), Color(Defs.GOLD, 0.72), 6, 1, false)
+	Ui.mid(root, header, hr.get_center().x, hr.end.y - 6.5, 13, Defs.GOLD.lightened(0.15), Ui.bold())
 	var step := TAU / 6.0
 	for k in 6:
 		var mid := -PI * 0.5 + float(k) * step
@@ -3060,7 +3704,7 @@ func _chat_wheel() -> void:
 		_draw_wheel_wedge(c, r_in, r_out, a0, a1, fill, border, 2.8 if is_hot else 1.4)
 		var mid_r := (r_in + r_out) * 0.5
 		var pos := c + Vector2(cos(mid), sin(mid)) * mid_r
-		_draw_wheel_icon(pos + Vector2(0, -11), k, Color.WHITE if is_hot else col, 1.15 if is_hot else 0.95)
+		_draw_wheel_icon(pos + Vector2(0, -11), offset + k, Color.WHITE if is_hot else col, 1.15 if is_hot else 0.95)
 		Ui.mid(root, Defs.CHAT_SHORT[offset + k], pos.x, pos.y + 20.0, 15 if is_hot else 14,
 			Color.WHITE if is_hot else Defs.LIGHT, Ui.bold(), 3)
 	# centre medallion & directional pointer
@@ -3141,6 +3785,47 @@ func _draw_wheel_icon(at: Vector2, sector: int, col: Color, s := 1.0) -> void:
 			for a: float in [-PI * 0.5, PI / 6.0, 5.0 * PI / 6.0]:
 				var p := at + Vector2(cos(a), sin(a)) * 11.0 * s
 				root.draw_circle(p, 2.8 * s, col)
+		6: # Split Up & Farm!: diverging left & right arrows around a coin core
+			root.draw_circle(at, 3.0 * s, col)
+			root.draw_line(at + Vector2(-4, 0) * s, at + Vector2(-11, -5) * s, col, w, true)
+			root.draw_polyline(PackedVector2Array([at + Vector2(-11, 0) * s, at + Vector2(-11, -5) * s, at + Vector2(-6, -5) * s]), col, w, true)
+			root.draw_line(at + Vector2(4, 0) * s, at + Vector2(11, -5) * s, col, w, true)
+			root.draw_polyline(PackedVector2Array([at + Vector2(6, -5) * s, at + Vector2(11, -5) * s, at + Vector2(11, 0) * s]), col, w, true)
+			root.draw_line(at + Vector2(0, 4) * s, at + Vector2(0, 11) * s, col, w, true)
+		7: # Help Me!: urgent alert beacon diamond + exclamation mark
+			var dia := PackedVector2Array([
+				at + Vector2(0, -11) * s, at + Vector2(11, 0) * s, at + Vector2(0, 11) * s,
+				at + Vector2(-11, 0) * s, at + Vector2(0, -11) * s,
+			])
+			root.draw_polyline(dia, col, w * 0.9, true)
+			root.draw_line(at + Vector2(0, -5.5) * s, at + Vector2(0, 1.5) * s, col, w * 1.1, true)
+			root.draw_circle(at + Vector2(0, 5.5) * s, 1.8 * s, col)
+		8: # Good Job!: crisp 5-point star emblem
+			var star := PackedVector2Array()
+			for j in 10:
+				var a := -PI * 0.5 + float(j) * PI / 5.0
+				var rad := (11.0 if j % 2 == 0 else 4.8) * s
+				star.append(at + Vector2(cos(a), sin(a)) * rad)
+			root.draw_colored_polygon(star, col)
+		9: # Missing!: a question mark (the hook runs from the left over the top and down to the stem)
+			root.draw_arc(at + Vector2(0, -4.5) * s, 5.0 * s, PI, PI * 2.5, 18, col, w, true)
+			root.draw_line(at + Vector2(0, 0.5) * s, at + Vector2(0, 4.0) * s, col, w, true)
+			root.draw_circle(at + Vector2(0, 8.6) * s, 1.9 * s, col)
+		10: # On My Way!: forward motion arrow into a waypoint ring
+			root.draw_arc(at + Vector2(5, 0) * s, 5.5 * s, 0.0, TAU, 16, Color(col, 0.75), w * 0.85, true)
+			root.draw_line(at + Vector2(-11, 0) * s, at + Vector2(3, 0) * s, col, w, true)
+			root.draw_polyline(PackedVector2Array([at + Vector2(-2, -5) * s, at + Vector2(4, 0) * s, at + Vector2(-2, 5) * s]), col, w, true)
+		11: # Need Wards!: stylized Watchlight eye silhouette + glowing pupil
+			var top_lid := PackedVector2Array()
+			var bot_lid := PackedVector2Array()
+			for j in 9:
+				var u := float(j) / 8.0 * 2.0 - 1.0
+				var arch := (1.0 - u * u) * 6.5 * s
+				top_lid.append(at + Vector2(u * 11.5 * s, -arch))
+				bot_lid.append(at + Vector2(u * 11.5 * s, arch))
+			root.draw_polyline(top_lid, col, w, true)
+			root.draw_polyline(bot_lid, col, w, true)
+			root.draw_circle(at, 3.4 * s, col)
 
 ## Copies of each item the player owns: bag, stash and courier cargo, totalled by the sim.
 static func _have(st: Dictionary) -> PackedInt32Array:
@@ -3801,20 +4486,24 @@ func _satchel(st: Dictionary) -> void:
 	# the stash
 	Ui.text(root, "Stash", Vector2(r.position.x + 14, r.position.y + 95), 15, Defs.SOFT, Ui.bold())
 	var counts: PackedInt32Array = st.get("stash", PackedInt32Array())
-	var stash := stash_slots(counts)
+	var stash := ordered_stash(st)
+	var has_stash := false
 	for s in _stash_n:
 		var c: Rect2 = lay["stash%d" % s]
 		root.draw_rect(c.grow(1.5), Color(0, 0, 0, 0.9))
-		if s < stash.size():
-			var k: int = stash[s]
+		var k: int = stash[s] if s < stash.size() else -1
+		if k >= 0:
+			has_stash = true
 			Ui.item_icon(root, c, k)
-			if counts[k] > 1 and tier_of(k) == 3:
+			if k < counts.size() and counts[k] > 1 and tier_of(k) == 3:
 				Ui.right(root, "%d" % counts[k], c.end.x - 3, c.end.y - 3, 13, Color.WHITE, Ui.bold(), 2)
+			if _drag_active and _drag_from_zone == 2 and _drag_from_idx == s:
+				root.draw_rect(c, Color(0.02, 0.04, 0.06, 0.55))
 			if s == _stash_slot and k == _stash_item:
 				root.draw_rect(c.grow(2), Color(Defs.TEAM[1], 0.65 + 0.35 * sin(_t * 9.0)), false, 3.0)
 			if c.has_point(m):
 				root.draw_rect(c, Color(1, 1, 1, 0.12))
-				_tooltip = _small_tip("%s    •    Click or C: courier brings it    •    Right-click at your fountain sells" % battle.shop_items[k][0], c)
+				_tooltip = _small_tip("%s    •    Click or C: courier brings it    •    Drag at base shop    •    Right-click sells" % battle.shop_items[k][0], c)
 		else:
 			root.draw_rect(c, Color(0.06, 0.09, 0.12))
 		root.draw_rect(c, Color(Defs.GOLD_DEEP, 0.6), false, 1.0)
@@ -3842,7 +4531,7 @@ func _satchel(st: Dictionary) -> void:
 	if bool(cr.get("refetch", false)):
 		status += "    •    Refetch queued"
 	Ui.text(root, status, Vector2(r.position.x + 14, r.end.y - 56), 13, sc)
-	_button(lay["courier_go"], "Deliver    %s" % Settings.label_for("courier"), "courier_go", not stash.is_empty() and errand != "dead", 15)
+	_button(lay["courier_go"], "Deliver    %s" % Settings.label_for("courier"), "courier_go", has_stash and errand != "dead", 15)
 	_button(lay["courier_home"], "Home    Shift %s" % Settings.label_for("courier"), "courier_home", false, 15)
 
 ## A one-line hover card above rect `r`.
