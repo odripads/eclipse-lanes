@@ -1392,6 +1392,8 @@ impl Game {
     /// Team planner, once a second: send bots to an allied structure under
     /// attack, and now and then send one or two from other lanes to catch an
     /// isolated enemy hero.
+    /// Fortify a weak structure under a visible hero push, or a tower below 25%
+    /// health with three enemy lane creeps in siege range.
     fn bot_fortify(&mut self, team: usize) {
         if self.inner.fortify_cd[team] > 0. || self.inner.fortify_left[team] > 0. {
             return;
@@ -1409,13 +1411,35 @@ impl Game {
             if !weak {
                 return false;
             }
-            (0..10).any(|j| {
-                self.units[j].team != team
-                    && self.alive(j)
-                    && self.units[j].pos.distance(u.pos) <= 1000.
-                    && (self.inner.ex[j].target == Some(self.tag(s))
-                        || matches!(self.inner.ex[j].order, Order::Attack(t, _) if t == s))
-            })
+            let hero_siege = (0..10).any(|j| {
+                if self.units[j].team == team
+                    || !self.alive(j)
+                    || self.hidden(j, team)
+                    || self.units[j].pos.distance(u.pos) > 1000.
+                {
+                    return false;
+                }
+                let e = &self.inner.ex[j];
+                e.target == Some(self.tag(s))
+                    || matches!(e.order, Order::Attack(t, _) if t == s)
+                    || matches!(e.order, Order::AttackMove(at) if at.distance(u.pos) <= 600.)
+            });
+            let creep_siege = u.kind == Kind::Tower
+                && u.hp < 0.25 * u.max_hp
+                && (FIRST_MINION..self.units.len())
+                    .filter(|&m| {
+                        let c = &self.units[m];
+                        c.team != team
+                            && is_minion(c.kind)
+                            && self.inner.ex[m].owner.is_none()
+                            && self.alive(m)
+                            && !self.hidden(m, team)
+                            && c.pos.distance(u.pos) <= self.units[s].range
+                    })
+                    .take(3)
+                    .count()
+                    == 3;
+            hero_siege || creep_siege
         });
         if threatened {
             self.fortify_by(team);

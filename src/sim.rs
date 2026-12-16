@@ -17411,6 +17411,49 @@ mod tests {
     }
 
     #[test]
+    fn bots_fortify_weak_tower_as_enemy_heroes_close_in() {
+        let mut g = quiet(0);
+        let tower = tower_index(0, 1, 0);
+        let at = g.units[tower].pos;
+        g.units[tower].hp = 0.39 * g.units[tower].max_hp;
+        g.bot_fortify(0);
+        assert_eq!(g.inner.fortify_left[0], 0., "fortified without a siege");
+
+        let enemy = 5;
+        g.units[enemy].pos = at + vec2(500., 0.);
+        g.inner.ex[enemy].order = Order::AttackMove(at);
+        g.update_sight();
+        g.units[tower].hp = 0.8 * g.units[tower].max_hp;
+        g.bot_fortify(0);
+        assert_eq!(g.inner.fortify_left[0], 0., "fortified a healthy tower");
+
+        g.units[tower].hp = 0.39 * g.units[tower].max_hp;
+        g.bot_fortify(0);
+        assert!(g.inner.fortify_left[0] > 0.);
+        assert!(cues(&g).contains(&Cue::Fortify { team: 0 }));
+    }
+
+    #[test]
+    fn bots_fortify_tower_under_creep_siege() {
+        let mut g = quiet(0);
+        let tower = tower_index(0, 1, 0);
+        let at = g.units[tower].pos;
+        g.units[tower].hp = 0.2 * g.units[tower].max_hp;
+        for k in 0..2 {
+            creep(&mut g, 1, Kind::Melee, at + vec2(150. + 50. * k as f32, 0.));
+        }
+        g.update_sight();
+        g.bot_fortify(0);
+        assert_eq!(g.inner.fortify_left[0], 0., "two creeps wasted fortify");
+
+        creep(&mut g, 1, Kind::Melee, at + vec2(250., 0.));
+        g.update_sight();
+        g.bot_fortify(0);
+        assert!(g.inner.fortify_left[0] > 0.);
+        assert!(cues(&g).contains(&Cue::Fortify { team: 0 }));
+    }
+
+    #[test]
     fn wave1_second_chat_wheel_drives_all_six_calls() {
         assert_eq!(CHAT_CALLS.len(), 12);
         for (k, &label) in CHAT_CALLS.iter().enumerate() {
