@@ -156,6 +156,7 @@ func _run() -> void:
 	_wave1()
 	_wave2()
 	_wave2_keys()
+	await _wave3()
 	await _audio_assets()
 	await _audio_rules()
 	await _audio_jungle()
@@ -5487,3 +5488,387 @@ func _wave2_keys() -> void:
 	b.queue_free()
 	view.queue_free()
 	world.queue_free()
+
+## Helper: a left press on `from`, the pointer moved to `to` with the button held, and the
+## release there, through Hud._input (a move under Hud.DRAG_THRESHOLD px stays a click).
+func _drag(hud: Hud, from: Vector2, to: Vector2) -> void:
+	var down := InputEventMouseButton.new()
+	down.button_index = MOUSE_BUTTON_LEFT
+	down.button_mask = MOUSE_BUTTON_MASK_LEFT
+	down.pressed = true
+	down.position = from
+	down.global_position = from
+	hud._input(down)
+	var mv := InputEventMouseMotion.new()
+	mv.button_mask = MOUSE_BUTTON_MASK_LEFT
+	mv.position = to
+	mv.global_position = to
+	hud._input(mv)
+	var up := InputEventMouseButton.new()
+	up.button_index = MOUSE_BUTTON_LEFT
+	up.pressed = false
+	up.position = to
+	up.global_position = to
+	hud._input(up)
+
+## The centre of HUD rect `key` as the last draw laid it out (Vector2.INF when not drawn).
+func _drawn(hud: Hud, key: String) -> Vector2:
+	return (hud.rects[key] as Rect2).get_center() if hud.rects.has(key) else Vector2.INF
+
+## Wave 3 through the HUD as drawn (a 1920x1080 view; every click lands on a rect the draw
+## laid out): items dragged between the inventory, the backpack and the stash, a click that
+## moves less than the drag threshold still using the item, the backpack's wake-up and its
+## two-click sale, the Lodestar Scroll's own slot, the Blink Dagger aimed by a click (its warp
+## rings) and locked by hero damage, the three team auras (carrier rings, status icons),
+## Fortify (button, key, cue toast, domes built hidden and shown), the talent tree (its
+## button, a click on a talent, the talent key then 1 or Esc), the second chat wheel (U),
+## and the unit groups: rings under every commanded unit and the clickable chips.
+func _wave3() -> void:
+	_freeze()
+	# the default keys, whatever this machine's settings file holds (nothing is saved)
+	Settings.reset_defaults(false)
+	var world := _light_world()
+	root.add_child(world)
+	var view := SubViewport.new()
+	view.size = Vector2i(1920, 1080)
+	root.add_child(view)
+	var cam := Camera3D.new()
+	view.add_child(cam)
+	cam.current = true
+	cam.fov = CameraRig.FOV
+	var b := Battle.new()
+	b.set_process(false)
+	b.set_process_unhandled_input(false)
+	b.bridge.new_match(14, false, 7)
+	b.bridge.test_quiet()
+	b.hero = 14
+	b.spells = SimBridge.spells(14)
+	b.shop_items = SimBridge.shop()
+	var tpi := b.bridge.tp_info()
+	b.tp_item = int(tpi["item"])
+	b.tp_channel = float(tpi["channel"])
+	b.world = world
+	var units := UnitLayer.new()
+	units.world = world
+	view.add_child(units)
+	b.units = units
+	var fx := Fx.new()
+	view.add_child(fx)
+	fx.setup(world, units)
+	b.fx = fx
+	var rig := CameraRig.new()
+	rig.cam = cam
+	rig.world = world
+	b.rig = rig
+	view.add_child(rig)
+	rig.set_process(false)
+	var hud := Hud.new()
+	hud.set_process(false)
+	hud.battle = b
+	hud.root = Control.new()
+	hud.root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hud.root.draw.connect(hud._draw_all)
+	hud.add_child(hud.root)
+	hud.init_shop(14)
+	b.hud = hud
+	b.add_child(hud)
+	view.add_child(b)
+	# no game loop: the probe steps the sim, feeds the input and draws the HUD itself
+	b.set_process(false)
+	b.set_process_unhandled_input(false)
+	hud.set_process(false)
+
+	# --- 1. items at the fountain: drag and drop, the backpack's sale, the Lodestar slot
+	var f0 := SimBridge.fountain(0)
+	b.bridge.test_place(0, f0.x, f0.y)
+	b.bridge.test_gold(5000)
+	b.bridge.buy(0)
+	b.bridge.buy(1)
+	var st := b.bridge.hero_state(0)
+	var item_a := int((st["slots"] as PackedInt32Array)[0])
+	var item_b := int((st["slots"] as PackedInt32Array)[1])
+	await _draw_hud_now(hud, b)
+	var drawn := true
+	for key in ["inv0", "inv5", "bp0", "bp2", "stash0", "tp_slot", "fortify_btn", "talent_btn"]:
+		drawn = drawn and hud.rects.has(key)
+	var inv0 := _drawn(hud, "inv0")
+	var inv1 := _drawn(hud, "inv1")
+	var bp0 := _drawn(hud, "bp0")
+	var bp1 := _drawn(hud, "bp1")
+	var stash0 := _drawn(hud, "stash0")
+	_drag(hud, inv0, bp0)
+	st = b.bridge.hero_state(0)
+	var to_bp := item_a >= 0 and (st["backpack"] as PackedInt32Array)[0] == item_a and (st["slots"] as PackedInt32Array)[0] == -1
+	_drag(hud, bp0, inv0)
+	st = b.bridge.hero_state(0)
+	var shop_wake := (st["slots"] as PackedInt32Array)[0] == item_a and float((st["backpack_cd"] as PackedFloat32Array)[0]) <= 0.0
+	_drag(hud, inv0, stash0)
+	st = b.bridge.hero_state(0)
+	var to_stash := (st["slots"] as PackedInt32Array)[0] == -1 and (st["stash_slots"] as PackedInt32Array)[0] == item_a
+	_drag(hud, stash0, inv0)
+	st = b.bridge.hero_state(0)
+	var from_stash := (st["slots"] as PackedInt32Array)[0] == item_a
+	_drag(hud, inv1, bp1)
+	var g0 := int(b.bridge.hero_state(0)["gold"])
+	_click(hud, bp1, MOUSE_BUTTON_RIGHT)
+	var sale_armed := hud._bp_sell_slot == 1 and (b.bridge.hero_state(0)["backpack"] as PackedInt32Array)[1] == item_b
+	_click(hud, bp1, MOUSE_BUTTON_RIGHT)
+	st = b.bridge.hero_state(0)
+	var bp_sold := (st["backpack"] as PackedInt32Array)[1] == -1 and int(st["gold"]) == g0 + SimBridge.sell_value(item_b)
+	var tp_c := _drawn(hud, "tp_slot")
+	var tp0 := int(b.bridge.hero_state(0)["tp_scrolls"])
+	_click(hud, tp_c, MOUSE_BUTTON_RIGHT)
+	var tp1 := int(b.bridge.hero_state(0)["tp_scrolls"])
+	b.stats = b.bridge.hero_state(0)
+	_click(hud, tp_c, MOUSE_BUTTON_LEFT)
+	var tp_armed := b.aim_tp
+	b.disarm()
+	_check("wave3", drawn and to_bp and shop_wake and to_stash and from_stash and sale_armed and bp_sold and tp1 == tp0 + 1 and tp_armed,
+		"slots drawn %s; at the fountain dragged inventory -> backpack %s, back awake at once %s, -> stash %s and back %s; a backpack right click arms the sale %s, the second sells %s; the Lodestar slot's right click buys (%d -> %d), its left click aims %s" % [
+			drawn, to_bp, shop_wake, to_stash, from_stash, sale_armed, bp_sold, tp0, tp1, tp_armed])
+
+	# --- away from any shop: the backpack's wake-up, the stash refused, item clicks
+	var away := Vector2(2400.0, 2400.0)
+	b.bridge.test_place(0, away.x, away.y)
+	b.stats = b.bridge.hero_state(0)
+	_drag(hud, inv0, bp0)
+	_drag(hud, bp0, inv0)
+	st = b.bridge.hero_state(0)
+	var waking := float((st["backpack_cd"] as PackedFloat32Array)[0])
+	var sleeps := (st["slots"] as PackedInt32Array)[0] == item_a and waking > 5.5 and hud._toast.contains("wakes in")
+	await _draw_hud_now(hud, b)
+	_drag(hud, inv0, stash0)
+	var stash_refused := (b.bridge.hero_state(0)["slots"] as PackedInt32Array)[0] == item_a and hud._toast.contains("base shop")
+	# a click that moves 3 px is no drag: the Emberveil Cloak's Barrier goes off
+	b.bridge.test_item(0, 52, 1)
+	b.bridge.test_mana(0, 600.0)
+	b.bridge.test_cooldowns_clear()
+	await _draw_hud_now(hud, b)
+	var cloak_s := (b.stats["slots"] as PackedInt32Array).find(52)
+	var cloak_j := SimBridge.active_items().find(52)
+	var cloak_at := _drawn(hud, "inv%d" % cloak_s)
+	_drag(hud, cloak_at, cloak_at + Vector2(3.0, 2.0))
+	st = b.bridge.hero_state(0)
+	var cloak_used := cloak_s >= 0 and cloak_j >= 0 and float((st["item_cd"] as PackedFloat32Array)[cloak_j]) > 0.0
+	# a click on the Blink Dagger aims it; the minimap click sends the hero, warp rings at both ends
+	b.bridge.test_item(0, 53, 1)
+	b.bridge.test_cooldowns_clear()
+	await _draw_hud_now(hud, b)
+	var blink_s := (b.stats["slots"] as PackedInt32Array).find(53)
+	var blink_at := _drawn(hud, "inv%d" % blink_s)
+	_drag(hud, blink_at, blink_at + Vector2(2.0, -2.0))
+	var aimed := blink_s >= 0 and b.aim_item == blink_s
+	b.bridge.take_cues()
+	var live0 := fx._live.size()
+	b.minimap_click(away + Vector2(800.0, 0.0), MOUSE_BUTTON_LEFT)
+	var stepped := _pos_of(b.bridge, 0).distance_to(away)
+	b._handle_cues(b.bridge.take_cues())
+	var warp := fx._live.size() > live0
+	# hero damage locks it: the red sweep drawn, a click refused with the reason
+	b.bridge.test_status(0, "blink_lock", 3.0)
+	b.bridge.test_cooldowns_clear()
+	await _draw_hud_now(hud, b)
+	var locked := float(b.stats.get("blink_lock", 0.0)) > 2.5 and (int(b.cur[Defs.U_CC]) & Defs.CC_BLINK_LOCK) != 0
+	_drag(hud, blink_at, blink_at)
+	var lock_refused := b.aim_item < 0 and hud._toast.contains("disabled")
+	var aims_known := true
+	for slug: String in Battle.AIMED_ITEMS:
+		var k := Icons.item_by_slug(slug)
+		aims_known = aims_known and k >= 0 and Battle.item_reach(k) == float(Battle.AIMED_ITEMS[slug][0])
+	_check("wave3", sleeps and stash_refused and cloak_used and aimed and stepped > 300.0 and warp and locked and lock_refused and aims_known,
+		"away from shops: out of the backpack it sleeps %.1f s (%s), the stash refuses (%s); a 3 px click uses the Emberveil Cloak (%s); a click aims the Blink Dagger (%s), the minimap click steps %.0f with warp rings (%s); locked by hero damage %s, a click then refused %s ('%s'); every aimed item known %s" % [
+			waking, sleeps, stash_refused, cloak_used, aimed, stepped, warp, locked, lock_refused, hud._toast, aims_known])
+
+	# --- 2. the team auras: rings under the carrier, the four status icons
+	for k in [50, 51]:
+		b.bridge.test_item(0, k, 1)
+	# an enemy hero beside the player carrying a Sovereign Cuirass: its armour shatter
+	b.bridge.test_item(5, 51, 1)
+	var me := _pos_of(b.bridge, 0)
+	b.bridge.test_place(5, me.x + 300.0, me.y)
+	b.bridge.tick()
+	b.cur = b.bridge.units()
+	b.stats = b.bridge.hero_state(0)
+	units.update(b.cur, b.cur, 1.0, 0.05)
+	var hero_v := units.view(0)
+	var carry := int(b.cur[Defs.U_CC]) & UnitView.AURA_CARRY_MASK
+	var aura_ring := carry == UnitView.AURA_CARRY_MASK and hero_v != null and hero_v._aura_node != null and hero_v._aura_node.visible
+	var effects := Hud.effects(b.stats)
+	var shown: Array = []
+	for key: String in ["aura_vlad", "aura_cuirass", "aura_cuirass_debuff", "aura_cloak"]:
+		var row := Icons.status_row(key)
+		var art := Icons.item_by_slug(String(row[5]).get_slice(":", 1)) if not row.is_empty() else -1
+		if float(effects.get(key, 0.0)) > 0.0 and art >= 0:
+			shown.append(key)
+	await _draw_hud_now(hud, b)
+	_check("wave3", aura_ring and shown.size() == 4,
+		"carrying all three auras: carrier bits %d, ground rings shown %s; status icons with item art %s" % [carry, aura_ring, shown])
+
+	# --- 3. Fortify: domes built hidden with the views; J (its default key, nothing else on
+	# it) fortifies and then refuses; once recharged the drawn button does the same
+	var tower_i := -1
+	for i in range(10, b.cur.size() / Defs.U_STRIDE):
+		var bt := i * Defs.U_STRIDE
+		if int(b.cur[bt + Defs.U_KIND]) == Defs.K_TOWER and int(b.cur[bt + Defs.U_TEAM]) == 0 and b.cur[bt + Defs.U_HP] > 0.0:
+			tower_i = i
+			break
+	for n in 60:
+		if tower_i < 0 or units.view(tower_i) != null:
+			break
+		units.update(b.cur, b.cur, 1.0, 0.05)
+	var tv := units.view(tower_i) if tower_i >= 0 else null
+	var dome_built := tv != null and tv._fortify_dome != null and not tv._fortify_dome.visible
+	var on_j: Array = []
+	for action: String in Settings.DEFAULT_KEYS:
+		if int(Settings.DEFAULT_KEYS[action]) == KEY_J:
+			on_j.append(action)
+	var j_bound := on_j == ["fortify"] and Settings.key_for("fortify") == KEY_J and Settings.label_for("fortify") == "J"
+	b.fortify_st = b.bridge.fortify_state()
+	await _draw_hud_now(hud, b)
+	b.bridge.take_cues()
+	_key(b, KEY_J)
+	var j_fortified := float(b.bridge.fortify_state()["left"]) > 0.0 and float(b.fortify_st.get("left", 0.0)) > 0.0
+	b._handle_cues(b.bridge.take_cues())
+	var cue_msg := hud._toast
+	var cue_toast := cue_msg.contains("Your structures are Fortified")
+	var no_banner := true
+	for bn: Array in hud._banners:
+		no_banner = no_banner and not String(bn[0]).contains("Fortif")
+	b.cur = b.bridge.units()
+	units.update(b.cur, b.cur, 1.0, 0.05)
+	var dome_on := tv != null and tv._fortify_dome != null and tv._fortify_dome.visible
+	await _draw_hud_now(hud, b)
+	_key(b, KEY_J)
+	var j_refused := hud._toast.contains("already Fortified")
+	# five minutes on: the domes are gone, Fortify is ready, the drawn button fortifies
+	# (each hero home first: idle side by side they would trade blows all that time)
+	var f1 := SimBridge.fountain(1)
+	b.bridge.test_place(0, f0.x, f0.y)
+	b.bridge.test_place(5, f1.x, f1.y)
+	b.bridge.fast_forward(30 * 301)
+	b.cur = b.bridge.units()
+	units.update(b.cur, b.cur, 1.0, 0.05)
+	var dome_off := tv != null and tv._fortify_dome != null and not tv._fortify_dome.visible
+	b.fortify_st = b.bridge.fortify_state()
+	await _draw_hud_now(hud, b)
+	_click(hud, _drawn(hud, "fortify_btn"), MOUSE_BUTTON_LEFT)
+	var btn_fortified := float(b.bridge.fortify_state()["left"]) > 0.0
+	b._handle_cues(b.bridge.take_cues())
+	await _draw_hud_now(hud, b)
+	_click(hud, _drawn(hud, "fortify_btn"), MOUSE_BUTTON_LEFT)
+	var btn_refused := hud._toast.contains("already Fortified")
+	_check("wave3", Defs.C_FORTIFY == 51 and dome_built and j_bound and j_fortified and cue_toast and no_banner and dome_on and j_refused \
+			and dome_off and btn_fortified and btn_refused,
+		"tower dome built hidden %s; J is fortify's key alone, its keycap 'J' (%s, on J by default: %s); J fortifies %s, the cue's toast %s ('%s'), no banner %s, dome shown %s; J again refuses %s; recharged (dome gone %s) the drawn button fortifies %s, again refuses %s ('%s')" % [
+			dome_built, j_bound, on_j, j_fortified, cue_toast, cue_msg, no_banner, dome_on, j_refused, dome_off, btn_fortified, btn_refused, hud._toast])
+
+	# --- 4. the talent tree: its button opens it unarmed, a click on a lit talent takes it;
+	# the talent key arms 1 / 2 and Esc closes; opened by the button, 1 stays an item key
+	_level_to(b.bridge, 0, 10)
+	await _draw_hud_now(hud, b)
+	_click(hud, _drawn(hud, "talent_btn"), MOUSE_BUTTON_LEFT)
+	var opened := b.talent_panel_open() and not b.talent_armed
+	await _draw_hud_now(hud, b)
+	var opts := hud.rects.has("talent_0_0") and hud.rects.has("talent_0_1") and hud.rects.has("talent_3_1")
+	_click(hud, _drawn(hud, "talent_0_1"), MOUSE_BUTTON_LEFT)
+	st = b.bridge.hero_state(0)
+	var click_pick := (st["talents"] as PackedInt32Array)[0] == 2 and int(st["talent_points"]) == 0 and not b.talent_panel_open()
+	_level_to(b.bridge, 0, 15)
+	b.stats = b.bridge.hero_state(0)
+	_key(b, Settings.key_for("talents") as Key)
+	var key_armed := b.talent_armed and b.talent_panel_open()
+	_key(b, KEY_ESCAPE)
+	var esc_closed := not b.talent_panel_open() and (b.bridge.hero_state(0)["talents"] as PackedInt32Array)[1] == 0
+	_key(b, Settings.key_for("talents") as Key)
+	_key(b, KEY_1)
+	st = b.bridge.hero_state(0)
+	var key_pick := (st["talents"] as PackedInt32Array)[1] == 1 and not b.talent_panel_open() and not b.talent_armed
+	_level_to(b.bridge, 0, 20)
+	await _draw_hud_now(hud, b)
+	_click(hud, _drawn(hud, "talent_btn"), MOUSE_BUTTON_LEFT)
+	_key(b, KEY_1)
+	var item_key := (b.bridge.hero_state(0)["talents"] as PackedInt32Array)[2] == 0 and b.talent_panel_open()
+	await _draw_hud_now(hud, b)
+	_click(hud, _drawn(hud, "talent_2_0"), MOUSE_BUTTON_LEFT)
+	var click_pick2 := (b.bridge.hero_state(0)["talents"] as PackedInt32Array)[2] == 1
+	b.close_talents()
+	_check("wave3", opened and opts and click_pick and key_armed and esc_closed and key_pick and item_key and click_pick2,
+		"the drawn button opens the tree unarmed %s with its talents drawn %s; a click takes the right level 10 talent and the tree closes %s; the talent key arms %s, Esc closes without a pick %s, then 1 takes the left level 15 talent %s; opened by the button 1 stays an item key %s, a click takes the level 20 talent %s" % [
+			opened, opts, click_pick, key_armed, esc_closed, key_pick, item_key, click_pick2])
+
+	# --- 5. the second chat wheel (U): drawn with its header and icons, a sector fired
+	_key(b, Settings.key_for("chat_wheel_2") as Key)
+	var u_open := b.chat_wheel_open and b.chat_wheel_offset == 6
+	await _draw_hud_now(hud, b)
+	var wheel_drawn := hud.rects.has("chat_wheel")
+	var mv_w := InputEventMouseMotion.new()
+	mv_w.position = Hud.wheel_sector_center(b.chat_wheel_center, 5)
+	mv_w.global_position = mv_w.position
+	hud._input(mv_w)
+	await _draw_hud_now(hud, b)
+	var hot := b.chat_wheel_sector
+	_key_up(b, Settings.key_for("chat_wheel_2") as Key)
+	b._handle_cues(b.bridge.take_cues())
+	var msgs := b.bridge.chat_messages()
+	var u_fired := not b.chat_wheel_open and not msgs.is_empty() and int(msgs[msgs.size() - 1][2]) == 11 \
+		and String(msgs[msgs.size() - 1][3]).contains("Need Wards!")
+	_check("wave3", u_open and wheel_drawn and hot == 5 and u_fired,
+		"U opens the second wheel (offset 6) %s, drawn %s with sector %d hot; the release sends Need Wards! %s" % [u_open, wheel_drawn, hot, u_fired])
+
+	# --- 6. the unit groups: a ring under every unit the player commands, the chips
+	b.bridge.learn(0)
+	b.bridge.test_ready(0, 1)
+	var hp := _pos_of(b.bridge, 0)
+	b.bridge.cast(0, hp.x + 60.0, hp.y)
+	_ticks(b.bridge, 20)
+	b.cur = b.bridge.units()
+	b.stats = b.bridge.hero_state(0)
+	var mine := b.bridge.owned_controllables(0)
+	var bear := mine[0] if not mine.is_empty() else -1
+	units.unit_mode = 0
+	units.update(b.cur, b.cur, 1.0, 0.05)
+	var bv := units.view(bear) if bear >= 0 else null
+	var ring0 := hero_v != null and hero_v.select_ring != null and hero_v.select_ring.visible \
+		and (bv == null or bv.select_ring == null or not bv.select_ring.visible)
+	_key(b, Settings.key_for("select_other") as Key)
+	units.unit_mode = b.unit_mode
+	units.update(b.cur, b.cur, 1.0, 0.05)
+	var ring1 := b.unit_mode == 1 and hero_v != null and not hero_v.select_ring.visible \
+		and bv != null and bv.select_ring != null and bv.select_ring.visible
+	rig.jump(Vector2(500.0, 500.0), false)
+	_key(b, Settings.key_for("select_other") as Key)
+	var bear_at := _pos_of(b.bridge, bear) if bear >= 0 else Vector2.ZERO
+	var centred := b.unit_mode == 1 and rig.focus.distance_to(CameraRig.follow_point(bear_at, rig.zoom)) < 50.0
+	_key(b, Settings.key_for("select_all") as Key)
+	units.unit_mode = b.unit_mode
+	units.update(b.cur, b.cur, 1.0, 0.05)
+	var ring2 := b.unit_mode == 2 and hero_v != null and hero_v.select_ring.visible and bv != null and bv.select_ring.visible
+	await _draw_hud_now(hud, b)
+	var chips := hud.rects.has("group_hero") and hud.rects.has("group_summons") and hud.rects.has("group_all")
+	_click(hud, _drawn(hud, "group_hero"), MOUSE_BUTTON_LEFT)
+	var chip_h := b.unit_mode == 0
+	_click(hud, _drawn(hud, "group_summons"), MOUSE_BUTTON_LEFT)
+	var chip_s := b.unit_mode == 1
+	_click(hud, _drawn(hud, "group_all"), MOUSE_BUTTON_LEFT)
+	var chip_a := b.unit_mode == 2
+	_check("wave3", bear >= 0 and ring0 and ring1 and centred and ring2 and chips and chip_h and chip_s and chip_a,
+		"rings: hero alone %s, § the bear alone %s, § again centres on it %s, F2 both %s; chips drawn %s, clicks hero %s, units %s, all %s" % [
+			ring0, ring1, centred, ring2, chips, chip_h, chip_s, chip_a])
+
+	view.queue_free()
+	world.queue_free()
+	await process_frame
+	Fx._spark_mats.clear()
+	Fx._tex_cache.clear()
+	Fx._spark_tex = null
+	Fx._streak_tex = null
+	Fx._res.clear()
+	Fx._quads.clear()
+	Fx._ramp_tex = null
+	UnitView._hit_flash_mat = null
+	UnitView._ring_tex = null
+	UnitView._hero_ring_tex = null
+	UnitView._hero_glow_tex = null
+	UnitView._sel_tex = null
+	UnitView._hover_tex = null
+	UnitView._outline_mats.clear()
