@@ -6,6 +6,18 @@ const S := 0.02
 const SIZE := 4800.0
 const TICK := 1.0 / 30.0
 
+## The hero slot this client plays: 0 offline, an online player's own seat. Every
+## "is this unit me" test reads it, and `me_row` is that hero's row in a unit snapshot
+## (`me * U_STRIDE`). `me_team` is its team (0 Dawn, 1 Dusk). Battle.start sets all three.
+static var me := 0
+static var me_row := 0
+static var me_team := 0
+
+static func set_me(seat: int) -> void:
+	me = clampi(seat, 0, 9)
+	me_row = me * U_STRIDE
+	me_team = 0 if me < 5 else 1
+
 # --- unit snapshot layout (SimBridge.units(), UNIT_STRIDE floats per unit) ---
 const U_STRIDE := 33
 const U_ID := 0

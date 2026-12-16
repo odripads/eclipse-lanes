@@ -151,7 +151,7 @@ func update(prev: PackedFloat32Array, cur: PackedFloat32Array, alpha: float, dt:
 					unpooled_by[key] = int(unpooled_by.get(key, 0)) + 1
 				v = UnitView.new()
 				add_child(v)
-				v.setup(world, i, cur, b, i == 0)
+				v.setup(world, i, cur, b, i == Defs.me)
 			views[id] = v
 			Perf.views += 1
 			spawn_us += Perf.since(t0)

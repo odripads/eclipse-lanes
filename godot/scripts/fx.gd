@@ -2219,7 +2219,7 @@ func _shake(at: Vector3, amount: float) -> void:
 
 func _draw_lock(cur: PackedFloat32Array, bridge: SimBridge) -> void:
 	var lock := bridge.structure_lock()
-	var me := units.view(0)
+	var me := units.view(Defs.me)
 	var tower := units.view(lock)
 	if lock < 0 or me == null or tower == null or not me.alive:
 		_lock_beam.visible = false
@@ -2241,8 +2241,8 @@ func _draw_lock(cur: PackedFloat32Array, bridge: SimBridge) -> void:
 	((_lock_beam.material_override) as StandardMaterial3D).albedo_color.a = 0.5 + 0.4 * pulse
 
 func _draw_ranges(cur: PackedFloat32Array, show_range: bool) -> void:
-	var me := units.view(0)
-	var b := 0
+	var me := units.view(Defs.me)
+	var b := Defs.me_row
 	if me and me.alive and show_range:
 		var r := (cur[b + Defs.U_RANGE] + cur[b + Defs.U_RAD]) * S * 2.0
 		_range_ring.visible = true
@@ -2254,13 +2254,13 @@ func _draw_ranges(cur: PackedFloat32Array, show_range: bool) -> void:
 	# enemy tower ranges when the player is close (as in the 2D client)
 	var k := 0
 	if me and me.alive:
-		var mp := Vector2(cur[Defs.U_X], cur[Defs.U_Y])
+		var mp := Vector2(cur[Defs.me_row + Defs.U_X], cur[Defs.me_row + Defs.U_Y])
 		for i in range(10, mini(30, cur.size() / Defs.U_STRIDE)):
 			var o := i * Defs.U_STRIDE
-			if int(cur[o + Defs.U_TEAM]) != 1 or cur[o + Defs.U_HP] <= 0.0:
+			if int(cur[o + Defs.U_TEAM]) != 1 - Defs.me_team or cur[o + Defs.U_HP] <= 0.0:
 				continue
 			var tp := Vector2(cur[o + Defs.U_X], cur[o + Defs.U_Y])
-			var rng := cur[o + Defs.U_RANGE] + cur[o + Defs.U_RAD] * 0.5 + cur[Defs.U_RAD]
+			var rng := cur[o + Defs.U_RANGE] + cur[o + Defs.U_RAD] * 0.5 + cur[Defs.me_row + Defs.U_RAD]
 			if tp.distance_to(mp) > rng + 450.0:
 				continue
 			if k >= _tower_rings.size():

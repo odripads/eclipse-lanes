@@ -92,7 +92,7 @@ func _run() -> void:
 	var foe := -1
 	for i in range(5, 10):
 		var row := i * Defs.U_STRIDE
-		if int(b.cur[row + Defs.U_TEAM]) != int(b.cur[Defs.U_TEAM]) and b.cur[row + Defs.U_HP] > 0.0:
+		if int(b.cur[row + Defs.U_TEAM]) != int(b.cur[Defs.me_row + Defs.U_TEAM]) and b.cur[row + Defs.U_HP] > 0.0:
 			foe = i
 			break
 	if foe >= 0:

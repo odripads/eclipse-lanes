@@ -11,6 +11,8 @@ extends Node
 ##   --sound                 keep the sound on in a harness run (hitch, fps)
 ##   --watch [--at S] [--seconds S]  spectate an autopilot match with sound, camera on the
 ##                           hero; --at skips ahead to game time S, --seconds quits after S
+##   --net-test host|join    headless online test (net_test.gd, tools/nettest.sh): --net-ip,
+##                           --net-port, --net-seconds, --sim-delay/--sim-jitter/--sim-loss
 ## Harness runs (shoot, fps, hitch) render 1920x1080 inside whatever window they get, so
 ## tools/shoot.sh can keep that window small, unfocused and out of the way.
 
@@ -18,6 +20,10 @@ var world: World
 var audio: Sfx
 var menu: Menu
 var battle: Battle
+## The online session (Play Online): one for the app's life, shared by the lobby and the
+## online matches it starts.
+var net: Net
+var lobby: Lobby
 var args := {}
 ## Seconds the loading screen stays up at least, once loaded (a key or click skips it).
 const LOADING_HOLD := 2.5
@@ -148,13 +154,22 @@ func _ready() -> void:
 	audio.apply_settings()
 	if args.has("music-volume"):
 		audio.set_music_volume(float(args["music-volume"]))
-	if args.has("mute") or ((_harness() or args.has("smoke")) and not args.has("sound")):
+	if args.has("mute") or ((_harness() or args.has("smoke") or args.has("net-test")) and not args.has("sound")):
 		audio.toggle_mute()
+	net = Net.new()
+	net.name = "Net"
+	add_child(net)
+	net.match_starting.connect(_online_start)
 	await world.render_minimap()
 	if _harness() or args.has("smoke"):
 		var h := Harness.new()
 		add_child(h)
 		h.run(self, args)
+		return
+	if args.has("net-test"):
+		var test := NetTest.new()
+		add_child(test)
+		test.run(self, args)
 		return
 	if Recorder.available():
 		_rec_tag()
@@ -163,6 +178,7 @@ func _ready() -> void:
 	menu.difficulty = _difficulty_arg()
 	menu.setup(world, audio)
 	menu.play.connect(start_battle)
+	menu.online.connect(open_lobby)
 	if args.has("play"):
 		start_battle(int(args.get("hero", "0")), not args.has("ranked"))
 	elif args.has("watch"):
@@ -262,6 +278,71 @@ func _on_leave(mode: String, hero: int, practice: bool) -> void:
 		menu.activate(true)
 		if mode == "home":
 			menu.show_title()
+
+## Play Online (the title's button), or back to it after an online match: the lobby over
+## the dimmed vale, on `page`, with `status` under it.
+func open_lobby(page: Lobby.Page = Lobby.Page.CHOICE, status := "") -> void:
+	if lobby != null:
+		lobby.queue_free()
+	if menu:
+		menu.show_online()
+	lobby = Lobby.new()
+	add_child(lobby)
+	lobby.setup(net, audio, page)
+	lobby.set_status(status)
+	lobby.back.connect(_close_lobby)
+
+func _close_lobby() -> void:
+	if lobby != null:
+		lobby.queue_free()
+		lobby = null
+	net.close()
+	if menu:
+		menu.show_title()
+
+## The host started a match, or this peer is rejoining one (Net.match_starting): the
+## lobby makes way for the Battle, which tells the session once it has loaded.
+func _online_start(s: Dictionary) -> void:
+	if lobby != null:
+		lobby.queue_free()
+		lobby = null
+	if battle:
+		battle.queue_free()
+		battle = null
+	if menu:
+		menu.activate(false)
+	battle = Battle.new()
+	battle.loading_hold = 0.0 if args.has("net-test") or bool(s.get("rejoin", false)) else LOADING_HOLD
+	add_child(battle)
+	battle.start_online(world, audio, net, int(s["seat"]), s["lineup"], int(s["mask"]), int(s["seed"]),
+		s["difficulty"])
+	battle.loaded.connect(net.local_loaded)
+	battle.leave.connect(_on_online_leave)
+
+## Out of an online match: home (a bot takes the hero; the host's leaving ends it for
+## everyone), back to the session's lobby after the result, or rejoining after the line
+## to the host dropped.
+func _on_online_leave(mode: String) -> void:
+	if battle:
+		battle.queue_free()
+		battle = null
+	if menu:
+		menu.activate(true)
+	match mode:
+		"rejoin":
+			var err := net.rejoin()
+			open_lobby(Lobby.Page.JOIN, "Reconnecting to %s..." % net.host_address if err == OK \
+				else "Couldn't reconnect (error %d)" % err)
+		"rematch":
+			if net.is_online():
+				net.back_to_lobby()
+				open_lobby(Lobby.Page.ROOM)
+			else:
+				open_lobby(Lobby.Page.CHOICE)
+		_:
+			net.leave()
+			if menu:
+				menu.show_title()
 
 ## Static caches hold materials and textures; drop them while the renderer still exists.
 ## The dressed unit materials (Models._dressed) stay: the views using them are deleted

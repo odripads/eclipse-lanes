@@ -2,7 +2,8 @@ class_name Menu
 extends Node3D
 ## The front end, drawn over the painted key art (art.gd):
 ##  - title: the vale at eclipse, full-bleed with a slow Ken Burns drift, a vignette and
-##    the buttons (play, graphics, sound, display, quit) on its dark left third;
+##    the buttons (play, play online, settings, graphics, sound, display, record, quit)
+##    on its dark left third; Play Online opens the lobby (lobby.gd) over the dimmed vale;
 ##  - hero select: the chosen hero's splash full-bleed, crossfading when the pick
 ##    changes, with name, title, role and kit in its open left side, every hero on a
 ##    card (rendered from each hero's 3D model at start-up, so the in-game look is
@@ -15,10 +16,12 @@ extends Node3D
 ## shows. The splashes load on worker threads and are freed when a match starts.
 
 signal play(hero: int, practice: bool)
+## Play Online: Main opens the online lobby (lobby.gd) over the title's art.
+signal online
 ## Every card render is done (or skipped when headless).
 signal cards_ready
 
-enum Screen { TITLE, SELECT }
+enum Screen { TITLE, SELECT, ONLINE }
 
 ## One-line pitch per hero (the 2D client's select screen, src/ui.rs PITCH).
 const PITCH: Array[String] = ["Kite foes from a distance", "Lead the charge",
@@ -28,7 +31,7 @@ const PITCH: Array[String] = ["Kite foes from a distance", "Lead the charge",
 	"Whet the glaive and carry the late game", "Wall off the field and cage the fight",
 	"Shield, lift and save your allies", "Split the fight with your Spirit Bear",
 	"Bind stone familiars and harvest souls"]
-const TITLE_KEYS := ["play", "settings", "quality", "sound", "screen", "record", "quit"]
+const TITLE_KEYS := ["play", "online", "settings", "quality", "sound", "screen", "record", "quit"]
 ## Seconds a new splash takes to fade in over the last one.
 const FADE := 0.35
 ## Splash crop when the window isn't 16:9: keep the hero (right of centre) and faces.
@@ -157,13 +160,17 @@ func show_title() -> void:
 func show_select() -> void:
 	_show(Screen.SELECT)
 
+## The vale, dimmed, behind the online lobby (which takes the input).
+func show_online() -> void:
+	_show(Screen.ONLINE)
+
 func _show(s: Screen) -> void:
 	screen = s
 	if root:
 		root.queue_redraw()
 	# the title has its theme; the hero select its own, and the announcer asks for a hero
 	if audio:
-		audio.menu_screen("title" if s == Screen.TITLE else "select")
+		audio.menu_screen("select" if s == Screen.SELECT else "title")
 
 func _select(h: int) -> void:
 	hero = h
@@ -224,7 +231,7 @@ func _step_fade(dt: float) -> void:
 # ------------------------------------------------------------------ input
 
 func _input(e: InputEvent) -> void:
-	if not visible or (settings_ui and settings_ui.is_open()):
+	if not visible or (settings_ui and settings_ui.is_open()) or screen == Screen.ONLINE:
 		return
 	if screen == Screen.TITLE:
 		_title_input(e)
@@ -267,6 +274,9 @@ func _title_press(k: String) -> void:
 		"play":
 			_click_sound()
 			show_select()
+		"online":
+			_click_sound()
+			online.emit()
 		"settings":
 			if settings_ui:
 				settings_ui.open(0)
@@ -399,6 +409,8 @@ func _draw_ui() -> void:
 	root.draw_rect(Rect2(Vector2.ZERO, vp), DARK)
 	if screen == Screen.TITLE:
 		_draw_title(vp)
+	elif screen == Screen.ONLINE:
+		_draw_online(vp)
 	else:
 		_draw_select(vp)
 
@@ -441,6 +453,15 @@ func _draw_title(vp: Vector2) -> void:
 	Art.say(root, said, "Enter  play     •     Up / Down  choose     •     1 – 0  pick a hero     •     F9  record     •     Esc  quit",
 		Vector2(x, vp.y - 44), 18, Defs.SOFT, null, 2)
 
+## Behind the online lobby: the vale, drifting, dimmed so the lobby's panels read.
+func _draw_online(vp: Vector2) -> void:
+	var full := Rect2(Vector2.ZERO, vp)
+	var tex := Art.peek(Art.MENU)
+	if tex:
+		var d := Art.drift(_t)
+		_backdrop(tex, vp, (d[1] as Vector2) + _parallax, Color(0.55, 0.55, 0.6, _art_in))
+	Art.vignette(root, full, 0.7)
+
 func _is_fullscreen() -> bool:
 	var p := get_parent()
 	if p and p.has_method("is_fullscreen"):
@@ -464,6 +485,8 @@ func _title_label(k: String) -> Array:
 			return ["Record Screen", "● Recording  (F9 stops)" if Recorder.active() else "Off"]
 		"quit":
 			return ["Quit", ""]
+		"online":
+			return ["Play Online", "Host or join a friend"]
 	return ["Play", ""]
 
 func _draw_select(vp: Vector2) -> void:

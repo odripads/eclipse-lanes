@@ -135,7 +135,7 @@ func _draw_bars() -> void:
 		return
 	var cam := battle.rig.cam
 	var cur := battle.cur
-	var me_team := int(cur[Defs.U_TEAM])
+	var me_team := int(cur[Defs.me_row + Defs.U_TEAM])
 	var dt := get_process_delta_time()
 	var vp := canvas.get_viewport_rect().size
 	var st := Defs.U_STRIDE
@@ -166,7 +166,7 @@ func _draw_bars() -> void:
 		var p := _hero_anchor[k]
 		var box: Rect2 = _hero_box[k]
 		if box.end.y < p.y - 6.0 and not _boss_box.intersects(Rect2(p.x - 1.0, box.end.y, 2.0, p.y - box.end.y)):
-			var edge := Defs.GOLD if _hero_i[k] == 0 else Defs.TEAM[int(cur[_hero_i[k] * st + Defs.U_TEAM])]
+			var edge := Defs.GOLD if _hero_i[k] == Defs.me else Defs.TEAM[int(cur[_hero_i[k] * st + Defs.U_TEAM])]
 			canvas.draw_line(Vector2(p.x, box.end.y), Vector2(p.x, p.y - 2.0), Color(edge, 0.7), 1.0)
 			canvas.draw_circle(p - Vector2(0, 2), 2.0, Color(edge, 0.9))
 	for k in _hero_i.size():
@@ -181,7 +181,7 @@ func layout_bars(cam: Camera3D, vp: Vector2, z: float) -> void:
 	if battle == null or battle.cur.is_empty():
 		return
 	var cur := battle.cur
-	var me_team := int(cur[Defs.U_TEAM])
+	var me_team := int(cur[Defs.me_row + Defs.U_TEAM])
 	var st := Defs.U_STRIDE
 	var n := cur.size() / st
 	_follow_shown = battle.hud != null and battle.hud.follow_button_shown()
@@ -326,7 +326,7 @@ func _trail_of(i: int, id: int, frac: float, dt: float) -> float:
 	return tr
 
 func _hp_colour(i: int, ally: bool) -> Color:
-	if i == 0:
+	if i == Defs.me:
 		return Color8(120, 220, 80)
 	return Defs.HP_GREEN if ally else Color8(214, 58, 52)
 
@@ -397,7 +397,7 @@ func _small_bar(i: int, b: int, p: Vector2, kind: int, me_team: int, dt: float, 
 	var tr := _trail_of(i, int(cur[b + Defs.U_ID]), frac, dt)
 	var view: UnitView = battle.units.view(i)
 	var hovered := view != null and view.hover
-	var edge := Defs.GOLD if i == 0 else Defs.TEAM[team].lightened(0.55)
+	var edge := Defs.GOLD if i == Defs.me else Defs.TEAM[team].lightened(0.55)
 	if ally:
 		canvas.draw_rect(r.grow(2.0 if hovered else 1.0), Color(0, 0, 0, 0.9))
 		if hovered:
@@ -440,7 +440,7 @@ func _layout_heroes(z: float, vp: Vector2) -> void:
 	var count := _hero_i.size()
 	var w := roundf(HERO_W * z)
 	var h := HERO_H
-	var me_team := int(battle.cur[Defs.U_TEAM])
+	var me_team := int(battle.cur[Defs.me_row + Defs.U_TEAM])
 	# nearest the camera (lowest on screen) first: they keep their natural spot
 	var order := PackedInt32Array()
 	order.resize(count)
@@ -513,7 +513,7 @@ func _hero_bar(i: int, r: Rect2, tag: int, me_team: int, dt: float) -> void:
 	var mhp := maxf(cur[b + Defs.U_MHP], 1.0)
 	var frac := clampf(cur[b + Defs.U_HP] / mhp, 0.0, 1.0)
 	var ally := team == me_team
-	var edge := Defs.GOLD if i == 0 else Defs.TEAM[team]
+	var edge := Defs.GOLD if i == Defs.me else Defs.TEAM[team]
 	var view: UnitView = battle.units.view(i)
 	var hovered := view != null and view.hover
 	if hovered:
@@ -533,7 +533,7 @@ func _hero_bar(i: int, r: Rect2, tag: int, me_team: int, dt: float) -> void:
 	var x1 := lv.end.x + 3.0
 	var inner_w := r.end.x - 3.0 - x1
 	var hero_i := int(cur[b + Defs.U_HERO]) % Defs.HEROES.size()
-	var name_col := Defs.GOLD if i == 0 else Defs.TEAM[team].lightened(0.35)
+	var name_col := Defs.GOLD if i == Defs.me else Defs.TEAM[team].lightened(0.35)
 	Ui.text(canvas, Defs.HEROES[hero_i], Vector2(x1, r.position.y + 12.0), NAME_SIZE, name_col, Ui.bold())
 	var hr := Rect2(x1, r.position.y + 15.0, inner_w, 9.0)
 	var tr := _trail_of(i, int(cur[b + Defs.U_ID]), frac, dt)

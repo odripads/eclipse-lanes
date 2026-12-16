@@ -116,7 +116,7 @@ func setup(b: Battle) -> void:
 	portrait = Portrait.new()
 	add_child(portrait)
 	portrait.setup(Vector2i(192, 192), false)
-	portrait.show_unit(Models.name_for(Defs.K_HERO, b.hero, 0), 0)
+	portrait.show_unit(Models.name_for(Defs.K_HERO, b.hero, Defs.me_team), Defs.me_team)
 	apply_quality(b.world.quality if b.world else "medium")
 	minimap_tex = b.world.minimap
 	_fountains = [SimBridge.fountain(0), SimBridge.fountain(1)]
@@ -244,7 +244,7 @@ func _ping_call_text(at: Vector2, k: int, target := PackedInt32Array()) -> Strin
 	var cur := battle.cur
 	var st := Defs.U_STRIDE
 	var n := cur.size() / st
-	var me_team := int(cur[Defs.U_TEAM])
+	var me_team := int(cur[Defs.me_row + Defs.U_TEAM])
 	var lanes := ["top", "mid", "bot"]
 	if target.size() == 2:
 		var on := target[0]
@@ -683,12 +683,12 @@ func _top_hero_click(i: int, double: bool) -> void:
 	if b >= battle.cur.size():
 		return
 	var hidden := int(battle.cur[b + Defs.U_FLAGS]) & Defs.F_HIDDEN != 0
-	if i == 0 or hidden:
+	if i == Defs.me or hidden:
 		battle.select(-1)
 	else:
 		battle.select(i)
 	if double and not hidden and battle.cur[b + Defs.U_HP] > 0.0:
-		if i == 0:
+		if i == Defs.me:
 			battle.rig.follow = true
 		else:
 			battle.rig.jump(Vector2(battle.cur[b + Defs.U_X], battle.cur[b + Defs.U_Y]))
@@ -1415,7 +1415,7 @@ func _draw_gear_icon(c: Vector2, r: float, col: Color) -> void:
 func _top_heroes() -> void:
 	var cur := battle.cur
 	var stride := Defs.U_STRIDE
-	var mine := int(cur[Defs.U_TEAM])
+	var mine := int(cur[Defs.me_row + Defs.U_TEAM])
 	var seen := [0, 0]
 	for i in mini(10, cur.size() / stride):
 		var b := i * stride
@@ -1440,12 +1440,12 @@ func _top_heroes() -> void:
 			var hp := clampf(cur[b + Defs.U_HP] / maxf(cur[b + Defs.U_MHP], 1.0), 0.0, 1.0)
 			Ui.bar(root, strip, hp, Color8(46, 160, 92) if team == mine else Color8(206, 62, 58))
 		var edge := Color(Defs.TEAM[team], 0.85)
-		if i == 0:
+		if i == Defs.me:
 			edge = Defs.GOLD
 		elif i == battle.selected:
 			edge = Color.WHITE
 		root.draw_rect(r, edge, false, 2.0)
-		if i > 0 and i < 5 and cur[b + Defs.U_HP] > 0.0 and battle.ping_responders.has(i):
+		if i != Defs.me and cur[b + Defs.U_HP] > 0.0 and battle.ping_responders.has(i):
 			var pip := Vector2(r.position.x + 8, r.position.y + 8)
 			root.draw_circle(pip, 6.0, Color(0.02, 0.05, 0.07, 0.9))
 			root.draw_circle(pip, 4.2, Defs.GOLD)
@@ -1553,7 +1553,7 @@ func _minimap() -> void:
 		root.draw_rect(r, Color(0.12, 0.2, 0.12))
 	Fog.minimap(root, r)  # fog of war over the map (fog.gd)
 	# fountains: our healing ring faintly; the enemy's burning ring, the one that hurts
-	var me_team := int(battle.cur[Defs.U_TEAM]) if not battle.cur.is_empty() else 0
+	var me_team := int(battle.cur[Defs.me_row + Defs.U_TEAM]) if not battle.cur.is_empty() else 0
 	for t in 2:
 		var f := _to_map(_fountains[t] if _fountains.size() == 2 else SimBridge.fountain(t))
 		var ring_r := (_fountain_r if t == me_team else _fountain_burn_r) if _fountains.size() == 2 else minimap_fountain_radius(t, me_team)
@@ -1582,7 +1582,11 @@ func _minimap() -> void:
 		elif kind == Defs.K_MELEE or kind == Defs.K_RANGED or kind == Defs.K_NEUTRAL:
 			_mm_creeps.append(i)
 		elif kind == Defs.K_HERO:
-			_mm_heroes.append(i)
+			# the player's own disc first: drawn last, on top
+			if i == Defs.me:
+				_mm_heroes.insert(0, i)
+			else:
+				_mm_heroes.append(i)
 		elif kind == Defs.K_WARD:
 			# a ward: a small eye diamond in the team's colour
 			var wp := _to_map(Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y]))
@@ -1597,15 +1601,15 @@ func _minimap() -> void:
 			var cp := Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y])
 			if team != me_team:
 				continue
-			if whose != 0 and whose >= 0 and whose < _courier_homes.size() and cp.distance_to(_courier_homes[whose]) < 90.0:
+			if whose != Defs.me and whose >= 0 and whose < _courier_homes.size() and cp.distance_to(_courier_homes[whose]) < 90.0:
 				continue
 			var p := _to_map(cp)
-			var big := 6.0 if whose == 0 else 4.5
+			var big := 6.0 if whose == Defs.me else 4.5
 			var d := PackedVector2Array([p + Vector2(0, -big), p + Vector2(big * 0.83, 0), p + Vector2(0, big), p + Vector2(-big * 0.83, 0)])
 			root.draw_colored_polygon(d, Color(0, 0, 0, 0.9))
 			var inner := big - 1.5
 			var e := PackedVector2Array([p + Vector2(0, -inner), p + Vector2(inner * 0.78, 0), p + Vector2(0, inner), p + Vector2(-inner * 0.78, 0)])
-			root.draw_colored_polygon(e, Defs.GOLD if whose == 0 else Defs.TEAM[team].lightened(0.25))
+			root.draw_colored_polygon(e, Defs.GOLD if whose == Defs.me else Defs.TEAM[team].lightened(0.25))
 	for i in _mm_creeps:
 		var b := i * st
 		var p := _to_map(Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y]))
@@ -1614,7 +1618,7 @@ func _minimap() -> void:
 	for k in range(_mm_heroes.size() - 1, -1, -1):
 		var i := _mm_heroes[k]
 		var b := i * st
-		_mm_hero(_to_map(Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y])), int(cur[b + Defs.U_HERO]), int(cur[b + Defs.U_TEAM]) & 1, i == 0)
+		_mm_hero(_to_map(Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y])), int(cur[b + Defs.U_HERO]), int(cur[b + Defs.U_TEAM]) & 1, i == Defs.me)
 	_mm_teleports(me_team)
 	for pg in minimap_ping_rings():
 		var p := _to_map(pg[0])
@@ -1669,7 +1673,7 @@ func minimap_tp_targets() -> Dictionary:
 	var out := {"aiming": false, "too_close": false, "tower": Vector2.INF, "landing": Vector2.INF, "channeling": []}
 	if battle == null or battle.cur.is_empty():
 		return out
-	var me_team := int(battle.cur[Defs.U_TEAM])
+	var me_team := int(battle.cur[Defs.me_row + Defs.U_TEAM])
 	if battle.aim_tp and not battle.aim_plan.is_empty() and battle.aim_plan.has("dest"):
 		var dest: Vector2 = battle.aim_plan["dest"]
 		out["aiming"] = true
@@ -1689,7 +1693,7 @@ func minimap_tp_targets() -> Dictionary:
 			"team": clampi(int(tps[b + 1]), 0, 1),
 			"landing": land,
 			"left": float(tps[b + 4]),
-			"tower": _tp_anchor_sim(me_team, land) if hero_i == 0 else Vector2.INF,
+			"tower": _tp_anchor_sim(me_team, land) if hero_i == Defs.me else Vector2.INF,
 		}
 		list.append(entry)
 	out["channeling"] = list
@@ -1715,8 +1719,8 @@ func _mm_teleports(me_team: int) -> void:
 		var team := int(tp["team"])
 		var lm := _to_map(tp["landing"] as Vector2)
 		var frac := clampf(float(tp["left"]) / maxf(battle.tp_channel, 0.1), 0.0, 1.0)
-		var col: Color = Battle.TP_COL if hero_i == 0 else Defs.TEAM[team].lightened(0.35)
-		if hero_i == 0:
+		var col: Color = Battle.TP_COL if hero_i == Defs.me else Defs.TEAM[team].lightened(0.35)
+		if hero_i == Defs.me:
 			var tw: Vector2 = tp["tower"]
 			if tw != Vector2.INF:
 				root.draw_arc(_to_map(tw), 11.5, 0, TAU, 28, Color(col, 0.85), 2.0, true)
@@ -1852,7 +1856,7 @@ func _inspect() -> void:
 	# Dawn, Dusk, or the jungle's creatures and Tharvok (Defs.NEUTRAL)
 	var team := clampi(int(u["team"]), 0, Defs.NEUTRAL)
 	var kind := int(u["kind"])
-	var mine := team == int(battle.cur[Defs.U_TEAM])
+	var mine := team == int(battle.cur[Defs.me_row + Defs.U_TEAM])
 	Ui.panel(root, r, Color(Defs.INK, 0.96), Color(Defs.TEAM[team], 0.8), 6, 2)
 	var badge := Rect2(r.position.x + 14, r.position.y + 14, 80, 60)
 	root.draw_rect(badge.grow(2), Color(0, 0, 0, 0.9))
@@ -1935,9 +1939,9 @@ func _unit_title(u: Dictionary, kind: int, team: int, mine: bool) -> Array:
 			return ["Tharvok", "The Undertide  •  %d g each" % int(u.get("bounty", 0))]
 		Defs.K_COURIER:
 			var whose := int(u.get("courier_of", -1))
-			if whose == 0:
+			if whose == Defs.me:
 				return ["Your courier", "Carries your stash    •    C sends it, Shift + C calls it home"]
-			var hk := battle.bridge.hero_of(whose) if whose > 0 else -1
+			var hk := battle.bridge.hero_of(whose) if whose >= 0 else -1
 			var owner_name: String = Defs.HEROES[hk] if hk >= 0 and hk < Defs.HEROES.size() else side
 			return ["%s's courier" % owner_name, "Carries their stash" if mine else "Kill it for a bounty"]
 	var owner := int(u["owner"])
@@ -2920,7 +2924,7 @@ func _messages(st: Dictionary) -> void:
 		var rw := maxf(Ui.width_of(_rally_ack, 15, Ui.bold()) + 44.0, 220.0)
 		var base := message_rect(_vp, rw, 42.0)
 		var rr := Rect2(cx - rw * 0.5, base.position.y - 36.0, rw, 28.0)
-		var border := Defs.CHAT_C[3] if _rally_retreat else (Defs.TEAM[0] if _rally_ack_n > 0 else Defs.SOFT)
+		var border := Defs.CHAT_C[3] if _rally_retreat else (Defs.TEAM[Defs.me_team] if _rally_ack_n > 0 else Defs.SOFT)
 		Ui.panel(root, rr, Color(Defs.INK, 0.92 * ra), Color(border, 0.85 * ra), 5, 1, false)
 		Ui.mid(root, _rally_ack, cx, rr.end.y - 8, 15, Color(border.lightened(0.28), ra), Ui.bold())
 	var w := _warning(st)
@@ -3921,13 +3925,13 @@ func _player_table(r: Rect2, header_y: float, final := false) -> void:
 				var band := Rect2(r.position.x + 20, y - 62, r.size.x - 40, 28)
 				root.draw_rect(band, Color(Defs.TEAM[team], 0.15))
 				Ui.text(root, Defs.TEAM_NAME[team], Vector2(xs[0], y - 42), 17, Defs.TEAM[team].lightened(0.2), Ui.bold())
-		if i == 0:
+		if i == Defs.me:
 			root.draw_rect(Rect2(r.position.x + 20, y - 30, r.size.x - 40, 42), Color(Defs.GOLD, 0.08))
 		var h := int(hs.get("hero", 0))
 		var face := Rect2(xs[0], y - 25, 36, 36)
 		_hero_badge(face, h, team)
-		root.draw_rect(face, Defs.GOLD if i == 0 else Defs.TEAM[team], false, 1.5)
-		var nm: String = Defs.HEROES[h % Defs.HEROES.size()] + ("   (you)" if i == 0 else "")
+		root.draw_rect(face, Defs.GOLD if i == Defs.me else Defs.TEAM[team], false, 1.5)
+		var nm: String = Defs.HEROES[h % Defs.HEROES.size()] + ("   (you)" if i == Defs.me else "")
 		Ui.text(root, nm, Vector2(xs[0] + 48, y), 20, Defs.TEAM[team].lightened(0.2), Ui.bold())
 		if holds_ember(i):
 			ember_mark(Vector2(xs[0] + 33, y - 22), 7.0)
@@ -3969,13 +3973,21 @@ func _modal() -> void:
 		var sc := battle.bridge.score()
 		Ui.mid(root, "%s    •    Dawn %d  –  %d Dusk" % [Defs.clock(battle.bridge.time()), sc[0], sc[1]], cx, report.position.y + 122, 24, Defs.LIGHT)
 		_player_table(report, report.position.y + 166, true)
+		if battle.net != null:
+			# online: back to the session's lobby (the host may start another), or leave it
+			_button(Rect2(cx - 460, report.end.y - 96, 440, 62), "Back to the Lobby", "btn_rematch", true)
+			_button(Rect2(cx + 20, report.end.y - 96, 440, 62), "Return to Home Screen", "btn_home", false, 19)
+			return
 		_button(Rect2(cx - 460, report.end.y - 96, 290, 62), "Rematch", "btn_rematch", true)
 		_button(Rect2(cx - 145, report.end.y - 96, 290, 62), "Choose Hero", "btn_menu", false)
 		_button(Rect2(cx + 170, report.end.y - 96, 290, 62), "Return to Home Screen", "btn_home", false, 19)
 		return
 	var r := Rect2(cx - 430, 92, 860, 760)
 	Ui.frame(root, r)
-	Ui.mid(root, "Paused", cx, r.position.y + 88, 66, Defs.GOLD, Ui.display(), 5)
+	var online_guest := battle.net != null and not battle.net.is_host()
+	Ui.mid(root, "Menu" if online_guest else "Paused", cx, r.position.y + 88, 66, Defs.GOLD, Ui.display(), 5)
+	if battle.net != null:
+		Ui.mid(root, "The match goes on while this menu is open" if online_guest else "Paused for every player", cx, r.position.y + 116, 17, Defs.SOFT)
 	var skills_k := "%s %s %s %s" % [Settings.label_for("skill_0"), Settings.label_for("skill_1"), Settings.label_for("skill_2"), Settings.label_for("skill_3")]
 	var items_k := "%s – %s" % [Settings.label_for("item_0"), Settings.label_for("item_5")]
 	var lines := [
@@ -4002,6 +4014,11 @@ func _modal() -> void:
 		Ui.text(root, lines[j][1], Vector2(r.position.x + 286, y), 17, Defs.LIGHT)
 	_button(Rect2(cx - 340, r.end.y - 196, 440, 60), "Resume", "btn_resume", true)
 	_button(Rect2(cx + 120, r.end.y - 196, 220, 60), "Settings", "btn_settings", false, 20)
+	if battle.net != null:
+		# online there is no restart: leave (a bot takes your hero), or end it (the host)
+		_button(Rect2(cx - 340, r.end.y - 118, 680, 56), "Leave the Match (a bot takes your hero)" if online_guest \
+			else "End the Match for Everyone", "btn_home", false, 19)
+		return
 	_button(Rect2(cx - 340, r.end.y - 118, 210, 56), "Restart", "btn_rematch", false, 19)
 	_button(Rect2(cx - 115, r.end.y - 118, 210, 56), "Choose Hero", "btn_menu", false, 19)
 	_button(Rect2(cx + 110, r.end.y - 118, 230, 56), "Return to Home Screen", "btn_home", false, 17)

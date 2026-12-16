@@ -1073,14 +1073,14 @@ func on_ember_event(kind: String, unit: int, pos: Vector2) -> void:
 		"pickup":
 			play("ember_pickup", 0.6 * maxf(_near(pos), 0.5), 1.0, _pan(pos))
 			announce("vo_ember_claimed")
-			if unit == 0:
+			if unit == Defs.me:
 				_want_line("ember")
 		"save":
 			play("ember_revive", 0.65 * maxf(_near(pos), 0.4), 1.0, _pan(pos))
 			announce("vo_ember_revive")
 		"rise":
-			play("respawn", 0.5 * (1.0 if unit == 0 else _near(pos)), 1.0, _pan(pos))
-			if unit == 0:
+			play("respawn", 0.5 * (1.0 if unit == Defs.me else _near(pos)), 1.0, _pan(pos))
+			if unit == Defs.me:
 				_want_line("respawn")
 				_lowhp_armed = true
 		"fade":
@@ -1090,7 +1090,7 @@ func on_ember_event(kind: String, unit: int, pos: Vector2) -> void:
 ## The Deep Pearl (Tharvok's drop from his second fall): kind "pickup", "drink" (its heal
 ## begins) or "break" (a blow breaks the heal). `unit` is the hero.
 func on_pearl_event(kind: String, unit: int, pos: Vector2) -> void:
-	var mine := 1.2 if unit == 0 else 1.0
+	var mine := 1.2 if unit == Defs.me else 1.0
 	match kind:
 		"pickup":
 			play_at("pearl@1.25", pos, 0.4 * mine, 0.5)
@@ -1142,7 +1142,7 @@ func _pan(p: Vector2) -> float:
 	return clampf((p.x - listener.x) / 900.0, -1.0, 1.0)
 
 func _my_team() -> int:
-	return int(_cur[Defs.U_TEAM]) if _cur.size() > Defs.U_TEAM else 0
+	return int(_cur[Defs.me_row + Defs.U_TEAM]) if _cur.size() > Defs.me_row + Defs.U_TEAM else 0
 
 ## The first wave's countdown: `left` seconds until the opening horn (Battle calls it
 ## every frame until the first wave). "Thirty seconds" is said only when the match began
@@ -1159,12 +1159,12 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 	_cur = cur
 	var st := Defs.U_STRIDE
 	var units := cur.size() / st
-	var my_team := int(cur[Defs.U_TEAM])
+	var my_team := int(cur[Defs.me_row + Defs.U_TEAM])
 	var kind_of := func(i: int) -> int: return int(cur[i * st + Defs.U_KIND]) if i >= 0 and i < units else -1
 	var hero_of := func(i: int) -> int: return int(cur[i * st + Defs.U_HERO]) % SPELL_SFX.size() if i >= 0 and i < units else 0
 	var team_of := func(i: int) -> int: return int(cur[i * st + Defs.U_TEAM]) if i >= 0 and i < units else 0
 	var creature_of := func(i: int) -> String: return CREATURES[posmod(int(cur[i * st + Defs.U_HERO]), CREATURES.size())] if i >= 0 and i < units else ""
-	var me := Vector2(cur[Defs.U_X], cur[Defs.U_Y]) if units > 0 else listener
+	var me := Vector2(cur[Defs.me_row + Defs.U_X], cur[Defs.me_row + Defs.U_Y]) if units > Defs.me else listener
 	var n := c.size() / Defs.C_STRIDE
 	_hero_want = []
 	# big events this frame duck the frame's incidental hits too
@@ -1193,7 +1193,7 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 				match kind_of.call(a):
 					Defs.K_HERO:
 						var name: String = LAUNCH_SFX[hero_of.call(a)]
-						play(name, 0.38 * v * (1.25 if a == 0 else 1.0), 0.05, pan, true)
+						play(name, 0.38 * v * (1.25 if a == Defs.me else 1.0), 0.05, pan, true)
 					Defs.K_TOWER, Defs.K_CORE:
 						play("tower_shot", 0.5 * v, 0.1, pan, true)
 					Defs.K_RANGED:
@@ -1202,7 +1202,7 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 						# the Hollow Shaman, Shard Sprite and Elder Drake shoot
 						on_neutral_event("shot", creature_of.call(a), pos)
 			Defs.Cue.ATTACK_HIT:
-				var boost := 1.3 if (a == 0 or x == 0) else 1.0
+				var boost := 1.3 if (a == Defs.me or x == Defs.me) else 1.0
 				var sk: int = kind_of.call(a)
 				var tk: int = kind_of.call(x)
 				var on_structure := tk == Defs.K_TOWER or tk == Defs.K_CORE
@@ -1241,14 +1241,14 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 					var key := "%d:%d" % [h, slot]
 					# a spell that lands later only launches here: softly
 					var vol := 0.3 if LANDING_SFX.has(key) and not FULL_LAUNCH.has(key) else 0.55
-					play(SPELL_SFX[h][slot], vol * v * (1.2 if a == 0 else 1.0), 0.05, pan)
-					if a == 0 and slot == 3:
+					play(SPELL_SFX[h][slot], vol * v * (1.2 if a == Defs.me else 1.0), 0.05, pan)
+					if a == Defs.me and slot == 3:
 						_want_line("ult")
-					elif a == 0 and hero_has(CAST_LINES[slot]):
+					elif a == Defs.me and hero_has(CAST_LINES[slot]):
 						_want_line(CAST_LINES[slot])
 					elif a != 0 and team_of.call(a) == my_team and SAVE_SPELLS.has(key) \
-							and pos.distance_to(me) < 550.0 and cur[Defs.U_HP] > 0.0 \
-							and cur[Defs.U_HP] < 0.85 * cur[Defs.U_MHP]:
+							and pos.distance_to(me) < 550.0 and cur[Defs.me_row + Defs.U_HP] > 0.0 \
+							and cur[Defs.me_row + Defs.U_HP] < 0.85 * cur[Defs.me_row + Defs.U_MHP]:
 						# an ally's heal or shield reaches the player's hurt hero
 						_want_line("thanks")
 					if pos.distance_to(listener) < FIGHT_R and _enemy_hero_near(cur, pos, team_of.call(a), 900.0):
@@ -1268,7 +1268,7 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 						_count_kill(1 - victim_team)
 						if pos.distance_to(listener) < FIGHT_R:
 							_fight_heat += 3.0
-						if a == 0:
+						if a == Defs.me:
 							announce("vo_you_fell")
 							_want_line("death")
 							_lowhp_armed = true
@@ -1277,7 +1277,7 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 							_want_line("laugh" if randf() < KILL_LAUGH else "kill")
 						elif victim_team == my_team:
 							_announce_cd("vo_ally_fallen", 20.0, 0)
-						elif x > 0 and x < 10 and team_of.call(x) == my_team and cur[Defs.U_HP] > 0.0 \
+						elif x >= 0 and x < 10 and x != Defs.me and team_of.call(x) == my_team and cur[Defs.me_row + Defs.U_HP] > 0.0 \
 								and pos.distance_to(me) < 900.0:
 							# an ally finished the enemy hero beside the player
 							_want_line("thanks")
@@ -1293,30 +1293,30 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 						else:
 							play("creep_death_a" if _flip("creep_death") else "creep_death_b", 0.14 * v, 0.15, pan, true)
 			Defs.Cue.BOUNTY:
-				if a == 0:
+				if a == Defs.me:
 					# hero-kill (and assist) gold rings out; last-hit gold clinks
 					if x >= 100:
 						play("bounty", 0.5, 0.3)
 					else:
 						play("coins", 0.45, 0.05)
 			Defs.Cue.DENY:
-				play("deny", 0.4 * v * (1.0 if a == 0 else 0.5), 0.1, pan)
-				if a == 0:
+				play("deny", 0.4 * v * (1.0 if a == Defs.me else 0.5), 0.1, pan)
+				if a == Defs.me:
 					_want_line("deny")
 					if randf() < 0.25:
 						_announce_cd("vo_denied", 90.0, 0)
 			Defs.Cue.LEVEL_UP:
-				if a == 0:
+				if a == Defs.me:
 					play("level_up", 0.5, 0.2)
 					_want_line("level")
 			Defs.Cue.RESPAWN:
-				if a == 0:
+				if a == Defs.me:
 					play("respawn", 0.5, 1.0)
 					_want_line("respawn")
 					_lowhp_armed = true
 			Defs.Cue.FIRST_BLOOD:
 				announce("vo_first_blood")
-				if a == 0:
+				if a == Defs.me:
 					_want_line("firstblood")
 			Defs.Cue.MULTI_KILL:
 				announce(["", "", "vo_double", "vo_triple", "vo_quad", "vo_penta"][clampi(x, 2, 5)])
@@ -1333,9 +1333,9 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 				# each item with a use has its own clip
 				var clips := _item_clips()
 				if x >= 0 and x < clips.size() and int(SimBridge.active_items()[x]) != SimBridge.bloodmoon_item():
-					play(clips[x], 0.55 * v * (1.2 if a == 0 else 1.0), 0.05, pan)
+					play(clips[x], 0.55 * v * (1.2 if a == Defs.me else 1.0), 0.05, pan)
 			Defs.Cue.BLOOD_MOON:
-				play("roar" if x == 1 else "charm", 0.55 * v * (1.2 if a == 0 else 1.0), 0.05, pan)
+				play("roar" if x == 1 else "charm", 0.55 * v * (1.2 if a == Defs.me else 1.0), 0.05, pan)
 			Defs.Cue.MISS:
 				on_miss(pos)
 			Defs.Cue.CRIT:
@@ -1345,17 +1345,17 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 			Defs.Cue.PLANT:
 				on_ward_event("plant", pos)
 			Defs.Cue.DELIVERED:
-				if a == 0:
+				if a == Defs.me:
 					play("buy", 0.4, 0.2)
 			Defs.Cue.TELEPORT_START:
 				# a Lodestar Scroll read (pos is the landing): a low hum where it is aimed,
 				# and the reader's own cast where the camera is when it is yours
-				play("magic_cast@0.7", 0.45 * maxf(v, 0.5 if a == 0 else 0.0), 0.1, pan)
+				play("magic_cast@0.7", 0.45 * maxf(v, 0.5 if a == Defs.me else 0.0), 0.1, pan)
 			Defs.Cue.TELEPORT:
 				# the hero steps out at the landing
-				play("blink@0.85", 0.5 * maxf(v, 0.6 if a == 0 else 0.0), 0.1, pan)
+				play("blink@0.85", 0.5 * maxf(v, 0.6 if a == Defs.me else 0.0), 0.1, pan)
 			Defs.Cue.TELEPORT_CANCEL:
-				if a == 0:
+				if a == Defs.me:
 					play("blink@0.6", 0.25, 0.2)
 			Defs.Cue.SHRINE_RISE:
 				# public news, heard wherever the camera is
@@ -1439,10 +1439,10 @@ func _enemy_hero_near(cur: PackedFloat32Array, p: Vector2, team: int, r: float) 
 
 ## The player's own health: "low health" once per dip below a quarter.
 func _watch_player(cur: PackedFloat32Array) -> void:
-	if cur.size() < Defs.U_STRIDE:
+	if cur.size() < Defs.me_row + Defs.U_STRIDE:
 		return
-	var hp := cur[Defs.U_HP]
-	var mhp := maxf(cur[Defs.U_MHP], 1.0)
+	var hp := cur[Defs.me_row + Defs.U_HP]
+	var mhp := maxf(cur[Defs.me_row + Defs.U_MHP], 1.0)
 	if hp <= 0.0:
 		return
 	if hp > 0.4 * mhp:
@@ -1469,7 +1469,7 @@ func counterplay(counter: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 		var b := i * Defs.U_STRIDE
 		var seen := counter[o + 5] > 0.0
 		var pos := Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y]) if cur.size() > b + Defs.U_Y else listener
-		var v := maxf(_near(pos), 0.35 if i == 0 else 0.0)
+		var v := maxf(_near(pos), 0.35 if i == Defs.me else 0.0)
 		var pan := _pan(pos)
 		var step := mini(int(counter[o] / third), 2) if seen else 0
 		var was := _pin_step[i]

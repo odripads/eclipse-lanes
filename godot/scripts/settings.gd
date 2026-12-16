@@ -80,6 +80,13 @@ static var music_volume := 1.0
 static var sfx_volume := 1.0
 static var fullscreen := true
 static var quality := "balanced"
+## Play Online: the name other players see, the last host address and port joined, and
+## the seat token of the match last joined (to rejoin it after a restart).
+static var online_name := "Player"
+static var online_ip := ""
+static var online_port := 24680
+static var rejoin_address := ""
+static var rejoin_token := ""
 
 static func _ensure_loaded() -> void:
 	if not _loaded:
@@ -97,6 +104,11 @@ static func _apply_default_values() -> void:
 	sfx_volume = 1.0
 	fullscreen = true
 	quality = "balanced"
+	online_name = "Player"
+	online_ip = ""
+	online_port = 24680
+	rejoin_address = ""
+	rejoin_token = ""
 
 static func load_settings(path := CONFIG_PATH) -> void:
 	_apply_default_values()
@@ -119,6 +131,13 @@ static func load_settings(path := CONFIG_PATH) -> void:
 	fullscreen = bool(cfg.get_value("video", "fullscreen", true))
 	var q := String(cfg.get_value("video", "quality", "balanced")).to_lower()
 	quality = q if QUALITIES.has(q) else "balanced"
+	online_name = String(cfg.get_value("online", "name", "Player")).strip_edges().left(20)
+	if online_name == "":
+		online_name = "Player"
+	online_ip = String(cfg.get_value("online", "last_ip", "")).strip_edges()
+	online_port = clampi(int(cfg.get_value("online", "port", 24680)), 1024, 65535)
+	rejoin_address = String(cfg.get_value("online", "rejoin_address", ""))
+	rejoin_token = String(cfg.get_value("online", "rejoin_token", ""))
 
 static func save_settings(path := CONFIG_PATH) -> int:
 	_ensure_loaded()
@@ -135,6 +154,11 @@ static func save_settings(path := CONFIG_PATH) -> int:
 	cfg.set_value("audio", "sfx_volume", clampf(sfx_volume, 0.0, 1.0))
 	cfg.set_value("video", "fullscreen", fullscreen)
 	cfg.set_value("video", "quality", quality if QUALITIES.has(quality) else "balanced")
+	cfg.set_value("online", "name", online_name)
+	cfg.set_value("online", "last_ip", online_ip)
+	cfg.set_value("online", "port", online_port)
+	cfg.set_value("online", "rejoin_address", rejoin_address)
+	cfg.set_value("online", "rejoin_token", rejoin_token)
 	return cfg.save(path)
 
 static func reset_defaults(save := true, path := CONFIG_PATH) -> void:

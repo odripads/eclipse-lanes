@@ -3,6 +3,9 @@ extends Node
 ## One match. Steps the Rust sim at a fixed 30 Hz, interpolates snapshots for drawing,
 ## turns player input into SimBridge orders (same controls as the 2D client) and fans the
 ## sim's cues out to units, VFX, overlay, HUD, minimap and audio.
+## Every order the player gives goes through `issue()`: offline it applies at once, as
+## the direct order calls did; online (net.gd) it goes to the host, which schedules it a
+## few ticks ahead for every peer alike, and the sim's answer comes back at that tick.
 
 signal leave(mode: String)
 
@@ -25,6 +28,8 @@ const SHRINE_WARN := 12.0
 const STREAK_NAMES := ["Bloodlust", "Relentless", "Untamed", "Merciless", "Ascendant", "Mythic", "Total Eclipse"]
 
 var bridge := SimBridge.new()
+## The online session (net.gd) of a networked match; null offline.
+var net: Net = null
 var world: World
 var units: UnitLayer
 var fx: Fx
@@ -80,7 +85,7 @@ var shrine := {}
 ## SimBridge.counterplay() this frame: Landslide pin counts and Deathmark binds, as
 ## Dawn may know them (fx draws the leash, the overlay the pin and step strips).
 var counter := PackedFloat32Array()
-## The player's own courier (SimBridge.courier(0)), refreshed with `stats`.
+## The player's own courier (SimBridge.courier(Defs.me)), refreshed with `stats`.
 var courier_state := {}
 ## Landing markers for the teleports Dawn sees (SimBridge.teleports): a ring and a beam
 ## each, one pool for the match, team-tinted materials (prewarmed in _load).
@@ -150,13 +155,31 @@ var cast_err_n := 0
 var cast_err_max := 0.0
 
 func start(w: World, a: Sfx, h: int, practice: bool, seed := -1) -> void:
+	bridge.new_match(h, practice, seed)
+	_begin(w, a, h, 0)
+
+## An online match (net.gd): the lineup, human seats, seed and bot levels every peer
+## shares. This peer plays, and sees the match as, hero slot `seat`; its orders go to the
+## host, which applies them at the tick it schedules, on every peer alike.
+func start_online(w: World, a: Sfx, session: Net, seat: int, lineup: PackedInt32Array, human_mask: int,
+		seed: int, difficulty: PackedInt32Array) -> void:
+	net = session
+	bridge.set_match_roster(lineup, human_mask, false, seed)
+	for team in 2:
+		bridge.set_difficulty(team, difficulty[team] if team < difficulty.size() else 1)
+	bridge.set_view_seat(seat)
+	_begin(w, a, bridge.hero_of(seat), seat)
+	add_child(NetHud.make(self))
+
+func _begin(w: World, a: Sfx, h: int, seat: int) -> void:
 	world = w
 	audio = a
 	hero = h
+	# every read of "the player's" state follows this seat (0 offline)
+	Defs.set_me(seat)
 	if audio:
 		audio.hero_voice = h
-	bridge.new_match(h, practice, seed)
-	bridge.set_auto_buy(Settings.get_auto_buy_default())
+	issue(SimBridge.CMD_AUTO_BUY, [Settings.get_auto_buy_default()])
 	spells = SimBridge.spells(h)
 	shop_items = SimBridge.shop()
 	units = UnitLayer.new()
@@ -171,8 +194,8 @@ func start(w: World, a: Sfx, h: int, practice: bool, seed := -1) -> void:
 	fx.cam_rig = rig
 	cur = bridge.units()
 	prev = cur
-	stats = bridge.hero_state(0)
-	courier_state = bridge.courier(0)
+	stats = bridge.hero_state(Defs.me)
+	courier_state = bridge.courier(Defs.me)
 	var tpi := bridge.tp_info()
 	tp_item = int(tpi["item"])
 	tp_channel = float(tpi["channel"])
@@ -282,11 +305,11 @@ func _load() -> void:
 	veiled.global_position = world.at(at.x + ((kv % 8) - 3.5) * 160.0, at.y + ((kv / 8) - 2.0) * 160.0)
 	# an invisible allied hero (the invisibility state the sim keeps) sets per-mesh transparency on a
 	# skinned, outlined hero: stage one behind the loading card so that pipeline compiles here
-	var veiled_hero_name := Models.name_for(Defs.K_HERO, hero, 0)
+	var veiled_hero_name := Models.name_for(Defs.K_HERO, hero, Defs.me_team)
 	var veiled_hero := Models.instantiate(veiled_hero_name)
 	stage.add_child(veiled_hero)
-	Models.dress(veiled_hero, veiled_hero_name, 0)
-	warm_translucent_hero(veiled_hero, 0)
+	Models.dress(veiled_hero, veiled_hero_name, Defs.me_team)
+	warm_translucent_hero(veiled_hero, Defs.me_team)
 	var kh := kv + 1
 	veiled_hero.global_position = world.at(at.x + ((kh % 8) - 3.5) * 160.0, at.y + ((kh / 8) - 2.0) * 160.0)
 	var hap := veiled_hero.find_child("AnimationPlayer", true, false) as AnimationPlayer
@@ -409,13 +432,13 @@ func _keep_heads(ports: Array) -> void:
 		p.queue_free()
 
 func me_pos() -> Vector2:
-	return Vector2(cur[Defs.U_X], cur[Defs.U_Y])
+	return Vector2(cur[Defs.me_row + Defs.U_X], cur[Defs.me_row + Defs.U_Y])
 
 func me_alive() -> bool:
-	return cur[Defs.U_HP] > 0.0
+	return cur[Defs.me_row + Defs.U_HP] > 0.0
 
 func _follow_target() -> Vector2:
-	var v := units.view(0) if units else null
+	var v := units.view(Defs.me) if units else null
 	if v and v.alive:
 		return Defs.sim_of(v.global_position)
 	return me_pos()
@@ -434,23 +457,44 @@ func _frame(dt: float) -> void:
 	if loading:
 		return
 	dt = minf(dt, 0.1)
-	var running := not paused and bridge.winner() < 0
+	# online one player's menu never stops the match: only the host's pause does, for all
+	var halted := paused and (net == null or net.is_host())
+	var running := not halted and bridge.winner() < 0
 	if bridge.winner() >= 0 and finale_t < 0.0:
 		_begin_finale()
 	# the world keeps moving through the ending (the sim has stopped); a pause freezes it
-	var animating := not paused
+	var animating := not halted
 	units.process_mode = Node.PROCESS_MODE_INHERIT if animating else Node.PROCESS_MODE_DISABLED
 	fx.process_mode = units.process_mode
 	var steps := 0
 	# sim seconds this frame (Practice runs the sim at 82%)
 	var sim_dt := 0.0
+	if running and net != null and net.catching_up:
+		# far behind (a rejoin, a slow load, a long stall): fast-forward, nothing drawn of it
+		net.catch_up(bridge, 24.0)
+		cur = bridge.units()
+		prev = cur
+		acc = 0.0
+		_sim_dirty = true
+		running = false
 	if running:
 		sim_dt = fixed_step if fixed_step > 0.0 else dt * time_scale * (0.82 if bridge.practice() else 1.0)
+		if net != null:
+			# a peer behind the host's clock runs a little fast until it has caught up
+			sim_dt *= net.pace()
 		acc += sim_dt
 		var ts := Perf.start()
 		while acc >= TICK and bridge.winner() < 0:
+			# online tick N runs once the host has closed turn N (and nobody lags far behind)
+			if net != null and not net.ready_for(bridge.ticks() + 1):
+				acc = minf(acc, TICK * 2.0)
+				break
 			prev = cur
+			if net != null:
+				net.apply_turn(bridge)
 			bridge.tick()
+			if net != null:
+				net.ticked(bridge)
 			cur = bridge.units()
 			acc -= TICK
 			steps += 1
@@ -465,9 +509,9 @@ func _frame(dt: float) -> void:
 	if steps > 0 or _sim_dirty or sim_t != _last_sim_t:
 		_sim_dirty = false
 		_last_sim_t = sim_t
-		stats = bridge.hero_state(0)
+		stats = bridge.hero_state(Defs.me)
 		_announce_talent()
-		courier_state = bridge.courier(0)
+		courier_state = bridge.courier(Defs.me)
 		_update_shrine()
 		jungle = bridge.jungle()
 		counter = bridge.counterplay()
@@ -534,7 +578,7 @@ func _frame(dt: float) -> void:
 	if finale_t >= FINALE and not ended:
 		ended = true
 		input_enabled = _input_before
-		hud.show_end(bridge.winner() == int(cur[Defs.U_TEAM]))
+		hud.show_end(bridge.winner() == Defs.me_team)
 
 ## A core fell: stop taking orders, settle every unit out of its swing (the sim no longer
 ## moves them), and turn the camera to the fallen core while it collapses.
@@ -591,12 +635,53 @@ func _hover_index() -> int:
 	if not input_enabled or hud.mouse_over_ui():
 		return -1
 	# what a right click here would act on (so the attack cursor tells the truth)
-	return units.pick(rig.cam, get_viewport().get_mouse_position(), cur, int(cur[Defs.U_TEAM]), units.bar_rects, true)
+	return units.pick(rig.cam, get_viewport().get_mouse_position(), cur, Defs.me_team, units.bar_rects, true)
+
+# ------------------------------------------------------------------ orders
+
+## Give order `kind` (SimBridge.CMD_*) with the order call's arguments `args`. Offline it
+## applies now, as the order calls did; online it goes to the host and applies at the tick
+## the host schedules, on every peer alike. `done` gets the sim's answer either way: null,
+## a bool, an int, ground_order's dictionary or a courier delivery's name.
+func issue(kind: int, args: Array, done := Callable()) -> void:
+	var bytes := SimBridge.command_bytes(kind, args)
+	if bytes.is_empty():
+		push_error("Battle.issue: order %d can't take %s" % [kind, args])
+		return
+	_sim_dirty = true
+	if net != null:
+		net.send_order(bytes, done)
+		return
+	var answer: Variant = bridge.exec_command(Defs.me, bytes)
+	if done.is_valid():
+		done.call(answer)
+
+## `issue` for several orders ([kind, args] each); `done` gets their answers, in order,
+## once all have applied.
+func issue_all(orders: Array, done := Callable()) -> void:
+	var answers := []
+	answers.resize(orders.size())
+	var left := [orders.size()]
+	for k in orders.size():
+		issue(orders[k][0], orders[k][1], func(r: Variant) -> void:
+			answers[k] = r
+			left[0] -= 1
+			if left[0] == 0 and done.is_valid():
+				done.call(answers)
+		)
+
+## An order's yes/no answer (false for none).
+static func said_yes(r: Variant) -> bool:
+	return typeof(r) == TYPE_BOOL and r
+
+## An order's numeric answer (`otherwise` for none).
+static func said_int(r: Variant, otherwise := -1) -> int:
+	return int(r) if typeof(r) == TYPE_INT else otherwise
 
 # ------------------------------------------------------------------ input
 
 func _unhandled_input(e: InputEvent) -> void:
-	if not input_enabled or loading:
+	if not input_enabled or loading or (net != null and net.catching_up):
 		return
 	if e is InputEventMouseMotion:
 		if chat_wheel_open:
@@ -743,23 +828,23 @@ func _unhandled_input(e: InputEvent) -> void:
 		return
 	if Settings.matches_event("stop", k):
 		if unit_mode != 0:
-			for u in bridge.owned_controllables(0):
-				bridge.order_unit_stop(u)
+			for u in bridge.owned_controllables(Defs.me):
+				issue(SimBridge.CMD_UNIT_STOP, [u])
 		if unit_mode != 1:
-			bridge.stop()
+			issue(SimBridge.CMD_STOP, [])
 		disarm()
 		return
 	if Settings.matches_event("hold", k):
 		if unit_mode != 0:
-			for u in bridge.owned_controllables(0):
-				bridge.order_unit_hold(u)
+			for u in bridge.owned_controllables(Defs.me):
+				issue(SimBridge.CMD_UNIT_HOLD, [u])
 		if unit_mode != 1:
-			bridge.hold()
+			issue(SimBridge.CMD_HOLD, [])
 		disarm()
 		return
 	if Settings.matches_event("home", k):
 		if me_alive():
-			bridge.walk_home()
+			issue(SimBridge.CMD_HOME, [])
 			hud.toast("Returning to base")
 		return
 	if Settings.matches_event("shop", k):
@@ -832,10 +917,10 @@ func _quick_tp(screen: Vector2) -> void:
 ## Left click at a screen point: select the unit drawn there for the inspect panel; the
 ## ground or your own hero clears it (the console already shows your hero).
 func select_at(screen: Vector2) -> void:
-	select(units.pick(rig.cam, screen, cur, int(cur[Defs.U_TEAM])))
+	select(units.pick(rig.cam, screen, cur, Defs.me_team))
 
 func select(i: int) -> void:
-	if i <= 0 or i * Defs.U_STRIDE >= cur.size():
+	if i < 0 or i == Defs.me or i * Defs.U_STRIDE >= cur.size():
 		selected = -1
 		selected_id = -1
 		return
@@ -860,18 +945,19 @@ func _check_selection() -> void:
 func try_buyback() -> void:
 	if me_alive() or ended or stats.get("ember_reviving", false):
 		return
-	if bridge.buyback():
-		_sim_dirty = true
-		hud.toast("Bought back")
+	issue(SimBridge.CMD_BUYBACK, [], func(r: Variant) -> void:
+		if said_yes(r):
+			hud.toast("Bought back")
+			if audio:
+				audio.ui("buy")
+			return
 		if audio:
-			audio.ui("buy")
-		return
-	if audio:
-		audio.ui("error")
-	if float(stats["buyback_cd"]) > 0.0:
-		hud.toast("Buyback ready in %ds" % ceili(float(stats["buyback_cd"])))
-	else:
-		hud.toast("Buyback needs %d gold" % int(stats["buyback_cost"]))
+			audio.ui("error")
+		if float(stats["buyback_cd"]) > 0.0:
+			hud.toast("Buyback ready in %ds" % ceili(float(stats["buyback_cd"])))
+		else:
+			hud.toast("Buyback needs %d gold" % int(stats["buyback_cost"]))
+	)
 
 ## V: drink a Deep Pearl (heals to full over five seconds; a blow breaks it).
 func drink_pearl() -> void:
@@ -879,12 +965,12 @@ func drink_pearl() -> void:
 		return
 	if not me_alive():
 		return
-	if bridge.use_pearl():
-		_sim_dirty = true
-	else:
-		if audio:
-			audio.ui("error")
-		hud.toast("The Deep Pearl isn't ready")
+	issue(SimBridge.CMD_PEARL, [], func(r: Variant) -> void:
+		if not said_yes(r):
+			if audio:
+				audio.ui("error")
+			hud.toast("The Deep Pearl isn't ready")
+	)
 
 func apply_settings() -> void:
 	if rig:
@@ -907,6 +993,9 @@ func apply_quality(q: String) -> void:
 func set_paused(on: bool) -> void:
 	paused = on
 	hud.show_pause(on)
+	# online only the host's pause stops the match, for everyone (see _frame)
+	if net != null and net.is_host():
+		net.set_paused(on)
 
 func toggle_shop() -> void:
 	shop_open = not shop_open
@@ -923,63 +1012,78 @@ func toggle_shop() -> void:
 ## turn the hero back the way it came).
 func command(screen: Vector2, attack: bool) -> void:
 	if unit_mode != 0:
+		var mode := unit_mode
 		var ordered := order_units(screen, attack)
-		if unit_mode == 1:
+		if mode == 1:
 			if not ordered:
 				set_unit_mode(0)
 			return
-	var i := units.pick(rig.cam, screen, cur, int(cur[Defs.U_TEAM]), units.bar_rects, true)
-	if i > 0 and attack_unit(i):
+	var i := units.pick(rig.cam, screen, cur, Defs.me_team, units.bar_rects, true)
+	var at := rig.sim_at(screen)
+	# an attack the sim turns down (other than on a protected structure) goes to the ground
+	if i >= 0 and i != Defs.me and attack_unit(i, func() -> void: order_at(at, attack, i)):
 		return
 	# a right click on a ground item (Tide Ember, Deep Pearl) walks over and takes it
 	if not attack and i < 0:
-		var at := rig.sim_at(screen)
 		var drop := JungleMarks.drop_at(jungle.get("drops", PackedFloat32Array()), at, 90.0)
-		if drop >= 0 and bridge.pick_up(drop):
-			_sim_dirty = true
-			fx.click_marker(world.at(at.x, at.y), false)
+		if drop >= 0:
+			issue(SimBridge.CMD_PICK_UP, [drop], func(r: Variant) -> void:
+				if said_yes(r):
+					fx.click_marker(world.at(at.x, at.y), false)
+				else:
+					order_at(at, attack, i)
+			)
 			return
-	order_at(rig.sim_at(screen), attack, i)
+	order_at(at, attack, i)
 
 ## Right click (or attack-move) for the player's controllable summons: attack the enemy
 ## clicked, else go to the ground (they keep to it until a stop). False without any.
 func order_units(screen: Vector2, attack: bool) -> bool:
-	var mine := bridge.owned_controllables(0)
+	var mine := bridge.owned_controllables(Defs.me)
 	if mine.is_empty():
 		return false
-	var me_team := int(cur[Defs.U_TEAM])
+	var me_team := Defs.me_team
 	var i := units.pick(rig.cam, screen, cur, me_team, units.bar_rects, true)
-	var foe := i > 0 and attackable(i) and int(cur[i * Defs.U_STRIDE + Defs.U_TEAM]) != me_team
+	var foe := i >= 0 and i != Defs.me and attackable(i) and int(cur[i * Defs.U_STRIDE + Defs.U_TEAM]) != me_team
 	var at := rig.sim_at(screen).clamp(Vector2.ZERO, Vector2(Defs.SIZE, Defs.SIZE))
-	var any := false
+	var orders := []
 	for u in mine:
 		if foe:
-			any = bridge.order_unit_attack(u, i, int(cur[i * Defs.U_STRIDE + Defs.U_ID])) or any
+			orders.append([SimBridge.CMD_UNIT_ATTACK, [u, i, int(cur[i * Defs.U_STRIDE + Defs.U_ID])]])
 		else:
-			any = bridge.order_unit_ground(u, at.x, at.y, attack) or any
-	if any:
-		_sim_dirty = true
-		if foe:
-			at = Vector2(cur[i * Defs.U_STRIDE + Defs.U_X], cur[i * Defs.U_STRIDE + Defs.U_Y])
-		fx.click_marker(world.at(at.x, at.y), attack or foe)
-	return any
+			orders.append([SimBridge.CMD_UNIT_GROUND, [u, at.x, at.y, attack]])
+	if foe:
+		at = Vector2(cur[i * Defs.U_STRIDE + Defs.U_X], cur[i * Defs.U_STRIDE + Defs.U_Y])
+	var alone := unit_mode == 1
+	issue_all(orders, func(answers: Array) -> void:
+		if answers.any(func(r: Variant) -> bool: return said_yes(r)):
+			fx.click_marker(world.at(at.x, at.y), attack or foe)
+		elif alone and unit_mode == 1:
+			# none of them could take the order: back to commanding the hero
+			set_unit_mode(0)
+	)
+	return true
 
 ## Q while commanding the summons: each uses its own ability (a Familiar's Stone Form,
 ## the Spirit Bear's recall).
 func unit_specials() -> void:
-	var any := false
-	for u in bridge.owned_controllables(0):
-		any = bridge.unit_special(u) or any
-	if any:
-		_sim_dirty = true
-		if audio:
-			audio.ui("ui_click")
-	else:
+	var orders := []
+	for u in bridge.owned_controllables(Defs.me):
+		orders.append([SimBridge.CMD_UNIT_SPECIAL, [u]])
+	if orders.is_empty():
 		hud.toast("Not ready")
+		return
+	issue_all(orders, func(answers: Array) -> void:
+		if answers.any(func(r: Variant) -> bool: return said_yes(r)):
+			if audio:
+				audio.ui("ui_click")
+		else:
+			hud.toast("Not ready")
+	)
 
 ## Who the player's orders go to (see `unit_mode`), announced in a toast.
 func set_unit_mode(mode: int) -> void:
-	var mine := bridge.owned_controllables(0)
+	var mine := bridge.owned_controllables(Defs.me)
 	if mode != 0 and mine.is_empty():
 		unit_mode = 0
 		hud.toast("No units to command")
@@ -1007,7 +1111,7 @@ func _open_talent_tier() -> int:
 
 ## The talent key: show the open tier's two talents and wait for 1 or 2.
 func arm_talent() -> void:
-	stats = bridge.hero_state(0)
+	stats = bridge.hero_state(Defs.me)
 	var tier := _open_talent_tier()
 	if int(stats.get("talent_points", 0)) <= 0 or tier < 0:
 		talent_armed = false
@@ -1020,15 +1124,19 @@ func arm_talent() -> void:
 func pick_talent(side: int) -> void:
 	talent_armed = false
 	var tier := _open_talent_tier()
-	if tier < 0 or not bridge.pick_talent(tier, side):
+	if tier < 0:
 		hud.toast("No talent to pick")
 		return
-	_sim_dirty = true
-	stats = bridge.hero_state(0)
-	_talent_points_seen = int(stats.get("talent_points", 0))
-	if audio:
-		audio.ui("ui_click")
-	hud.toast("Talent    •    %s" % String(SimBridge.talents(bridge.hero())[tier][side]))
+	issue(SimBridge.CMD_TALENT, [tier, side], func(r: Variant) -> void:
+		if not said_yes(r):
+			hud.toast("No talent to pick")
+			return
+		stats = bridge.hero_state(Defs.me)
+		_talent_points_seen = int(stats.get("talent_points", 0))
+		if audio:
+			audio.ui("ui_click")
+		hud.toast("Talent    •    %s" % String(SimBridge.talents(bridge.hero())[tier][side]))
+	)
 
 ## A talent pick just came in: say which key opens it.
 func _announce_talent() -> void:
@@ -1040,44 +1148,66 @@ func _announce_talent() -> void:
 ## Unit `i` may be attacked by the player: a visible enemy, or an ally it may deny.
 func attackable(i: int) -> bool:
 	var b := i * Defs.U_STRIDE
-	if i <= 0 or b >= cur.size() or cur[b + Defs.U_HP] <= 0.0:
+	if i < 0 or i == Defs.me or b >= cur.size() or cur[b + Defs.U_HP] <= 0.0:
 		return false
 	var flags := int(cur[b + Defs.U_FLAGS])
 	if flags & Defs.F_HIDDEN != 0:
 		return false
-	return int(cur[b + Defs.U_TEAM]) != int(cur[Defs.U_TEAM]) or flags & Defs.F_DENY != 0
+	return int(cur[b + Defs.U_TEAM]) != Defs.me_team or flags & Defs.F_DENY != 0
 
 ## Order an attack on unit `i`, the unit picked on screen, by its sim id. False when it
-## can't be attacked (the caller orders the ground); a protected enemy structure says so.
-func attack_unit(i: int) -> bool:
+## can't be attacked (the caller orders the ground). The sim's answer: a protected enemy
+## structure says so; any other refusal runs `refused` (the caller's ground order).
+## Online the marker and the hero's acknowledgement come at once, as the click lands.
+func attack_unit(i: int, refused := Callable()) -> bool:
 	if not attackable(i):
 		return false
 	var b := i * Defs.U_STRIDE
 	var at := Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y])
-	match bridge.attack_unit(i, int(cur[b + Defs.U_ID])):
-		0:
-			fx.click_marker(world.at(at.x, at.y), true)
-			if audio:
-				audio.hero_order(true)
-			return true
-		1:
-			hud.toast(protected_text(i))
-			if audio:
-				audio.ui("error")
-			fx.click_marker(world.at(at.x, at.y), true)
-			return true
-	return false
+	var now := net != null
+	if now:
+		fx.click_marker(world.at(at.x, at.y), true)
+		if audio:
+			audio.hero_order(true)
+	issue(SimBridge.CMD_ATTACK, [i, int(cur[b + Defs.U_ID])], func(r: Variant) -> void:
+		match said_int(r):
+			0:
+				if not now:
+					fx.click_marker(world.at(at.x, at.y), true)
+					if audio:
+						audio.hero_order(true)
+			1:
+				hud.toast(protected_text(i))
+				if audio:
+					audio.ui("error")
+				if not now:
+					fx.click_marker(world.at(at.x, at.y), true)
+			_:
+				if refused.is_valid():
+					refused.call()
+	)
+	return true
 
+## Move (or attack-move) to sim point `target`; `picked` is the unit under the click, if
+## any. The marker goes where the sim sends the hero (open ground beside trees); online
+## it goes down at once, at the click.
 func order_at(target: Vector2, attack: bool, picked := -1) -> void:
 	target = target.clamp(Vector2.ZERO, Vector2(Defs.SIZE, Defs.SIZE))
-	var accepted: Dictionary = bridge.ground_order(target.x, target.y, attack)
-	if not bool(accepted.get("ok", false)):
-		return
-	var mark: Vector2 = accepted["goal"]
-	if audio and me_alive():
-		audio.hero_order(attack)
-	var enemy := picked >= 0 and int(cur[picked * Defs.U_STRIDE + Defs.U_TEAM]) != int(cur[Defs.U_TEAM])
-	fx.click_marker(world.at(mark.x, mark.y), attack or enemy)
+	var enemy := picked >= 0 and int(cur[picked * Defs.U_STRIDE + Defs.U_TEAM]) != Defs.me_team
+	var now := net != null
+	if now and me_alive():
+		if audio:
+			audio.hero_order(attack)
+		fx.click_marker(world.at(target.x, target.y), attack or enemy)
+	issue(SimBridge.CMD_GROUND, [target.x, target.y, attack], func(r: Variant) -> void:
+		var accepted: Dictionary = r if r is Dictionary else {}
+		if now or not bool(accepted.get("ok", false)):
+			return
+		var mark: Vector2 = accepted["goal"]
+		if audio and me_alive():
+			audio.hero_order(attack)
+		fx.click_marker(world.at(mark.x, mark.y), attack or enemy)
+	)
 
 ## Why enemy structure `i` can't be attacked yet, as the sim rules it (Game::invulnerable):
 ## each tower until the previous tier in its lane falls; the core until any lane's T3
@@ -1119,8 +1249,8 @@ func aim_kind(slot: int) -> String:
 ## cursor is hit even with a hero close by; the aim preview uses the same point.
 func cast_point(screen: Vector2, slot: int) -> Vector2:
 	if aim_kind(slot) in ["unit", "ally"]:
-		var i := units.pick(rig.cam, screen, cur, int(cur[Defs.U_TEAM]))
-		if i > 0:
+		var i := units.pick(rig.cam, screen, cur, Defs.me_team)
+		if i >= 0 and i != Defs.me:
 			var b := i * Defs.U_STRIDE
 			return Vector2(cur[b + Defs.U_X], cur[b + Defs.U_Y])
 	return rig.sim_at(screen)
@@ -1136,7 +1266,7 @@ func aim_at(slot: int, screen: Vector2) -> Dictionary:
 ## `screen` (the Wayglass Shard steps that way, the Hushfall Scepter silences the enemy
 ## hero nearest it; the rest go off where the hero stands). A refusal says why.
 func use_slot(s: int, screen: Vector2) -> void:
-	var target := rig.sim_at(screen) if rig else (me_pos() if cur.size() > Defs.U_Y else Vector2.ZERO)
+	var target := rig.sim_at(screen) if rig else (me_pos() if cur.size() > Defs.me_row + Defs.U_Y else Vector2.ZERO)
 	var slots: PackedInt32Array = stats.get("slots", PackedInt32Array())
 	var k: int = slots[s] if s < slots.size() else -1
 	# a Watchlight's slot key aims it (a click plants it), a Lodestar Scroll's aims a
@@ -1158,29 +1288,32 @@ func use_slot(s: int, screen: Vector2) -> void:
 			begin_tp_aim()
 		return
 	var j := int(shop_items[k][7]) if k >= 0 else -1
-	if bridge.use_slot(s, target.x, target.y):
-		hud.press_item(j)
-		return
-	hud.fail_item(j)
-	if audio:
-		audio.ui("error")
-	if k < 0:
-		hud.toast("Slot %d is empty" % (s + 1))
-		return
-	_refused(k, j)
+	issue(SimBridge.CMD_USE_SLOT, [s, target.x, target.y], func(r: Variant) -> void:
+		if said_yes(r):
+			hud.press_item(j)
+			return
+		hud.fail_item(j)
+		if audio:
+			audio.ui("error")
+		if k < 0:
+			hud.toast("Slot %d is empty" % (s + 1))
+			return
+		_refused(k, j)
+	)
 
 ## Use active item `slot` (an index into SimBridge.active_items()) toward screen point
 ## `screen`, wherever it sits in the inventory.
 func use_item(slot: int, screen: Vector2) -> void:
-	var target := rig.sim_at(screen) if rig else (me_pos() if cur.size() > Defs.U_Y else Vector2.ZERO)
-	if bridge.use_item(slot, target.x, target.y):
-		hud.press_item(slot)
-		_sim_dirty = true
-		return
-	hud.fail_item(slot)
-	if audio:
-		audio.ui("error")
-	_refused(SimBridge.active_items()[slot], slot)
+	var target := rig.sim_at(screen) if rig else (me_pos() if cur.size() > Defs.me_row + Defs.U_Y else Vector2.ZERO)
+	issue(SimBridge.CMD_USE_ITEM, [slot, target.x, target.y], func(r: Variant) -> void:
+		if said_yes(r):
+			hud.press_item(slot)
+			return
+		hud.fail_item(slot)
+		if audio:
+			audio.ui("error")
+		_refused(SimBridge.active_items()[slot], slot)
+	)
 
 ## Why item `k` (active index `j`, -1 for none) could not be used.
 func _refused(k: int, j: int) -> void:
@@ -1281,17 +1414,18 @@ func _tp_refused(info: Dictionary) -> void:
 ## the team. The allied bots answer the call (fight, push, defend or gather there, by
 ## what lies under it); the marker, chime and minimap rings follow from the sim's cue.
 func ping(p: Vector2) -> void:
-	var kind := bridge.ping(p.x, p.y)
-	if kind >= 0:
-		_sim_dirty = true
-		pings = bridge.pings()
-		ping_responders = bridge.ping_answering()
-		var ack_words := ["On my way!", "Pushing!", "Defending!", "On my way!"]
-		_show_rally_ack(bridge.last_call_responders(), ack_words[clampi(kind, 0, 3)], false)
-		return
-	if audio:
-		audio.ui("error")
-	hud.toast("Too many pings    •    Wait a moment")
+	issue(SimBridge.CMD_PING, [p.x, p.y], func(r: Variant) -> void:
+		var kind := said_int(r)
+		if kind >= 0:
+			pings = bridge.pings()
+			ping_responders = bridge.ping_answering()
+			var ack_words := ["On my way!", "Pushing!", "Defending!", "On my way!"]
+			_show_rally_ack(bridge.last_call_responders(), ack_words[clampi(kind, 0, 3)], false)
+			return
+		if audio:
+			audio.ui("error")
+		hud.toast("Too many pings    •    Wait a moment")
+	)
 
 ## Open the `Y`/`U` 6-option radial chat wheel centred near the cursor.
 func open_chat_wheel(at_canvas := Vector2.INF, offset := 0) -> void:
@@ -1350,18 +1484,21 @@ func fire_chat_wheel(call: int, target := Vector2.INF) -> bool:
 		elif _chat_wheel_sim != Vector2.ZERO:
 			at = _chat_wheel_sim
 		else:
-			at = me_pos() if cur.size() > Defs.U_Y else Vector2(2400, 2400)
-	var n := bridge.chat_wheel(call, at.x, at.y)
-	if n >= 0:
-		_sim_dirty = true
-		pings = bridge.pings()
-		ping_responders = bridge.ping_answering()
-		_show_rally_ack(bridge.last_call_responders(), Defs.CHAT_ACK[call], call == 3)
-		return true
-	if audio:
-		audio.ui("error")
-	hud.toast("Too many calls    •    Wait a moment")
-	return false
+			at = me_pos() if cur.size() > Defs.me_row + Defs.U_Y else Vector2(2400, 2400)
+	var answered := [false]
+	issue(SimBridge.CMD_CHAT, [call, at.x, at.y], func(r: Variant) -> void:
+		if said_int(r) >= 0:
+			answered[0] = true
+			pings = bridge.pings()
+			ping_responders = bridge.ping_answering()
+			_show_rally_ack(bridge.last_call_responders(), Defs.CHAT_ACK[call], call == 3)
+			return
+		if audio:
+			audio.ui("error")
+		hud.toast("Too many calls    •    Wait a moment")
+	)
+	# offline the sim has answered already; online the call is on its way
+	return answered[0] or net != null
 
 ## Show HUD rally count + hero names and brief world callouts over responding allied bots.
 func _show_rally_ack(responders: PackedInt32Array, world_word: String, retreating: bool) -> void:
@@ -1371,7 +1508,7 @@ func _show_rally_ack(responders: PackedInt32Array, world_word: String, retreatin
 		if overlay != null and units != null:
 			var v := units.view(j)
 			if v != null and v.alive:
-				overlay.popup(world_word, v.head() + Vector3(0, 0.45, 0), Defs.TEAM[0].lightened(0.28), 1.05)
+				overlay.popup(world_word, v.head() + Vector3(0, 0.45, 0), Defs.TEAM[Defs.me_team].lightened(0.28), 1.05)
 	if hud != null:
 		hud.rally_ack(responders.size(), names, retreating)
 
@@ -1384,16 +1521,17 @@ func teleport(p: Vector2) -> void:
 	if not me_alive():
 		return
 	var plan := bridge.tp_plan(p.x, p.y)
-	if bridge.teleport(p.x, p.y):
-		_sim_dirty = true
-		hud.press_item(int(shop_items[tp_item][7]))
-		return
-	if bool(plan["too_close"]) and bool(bridge.tp_info()["ready"]):
-		if audio:
-			audio.ui("error")
-		hud.toast("Too close to teleport    •    Pick a farther tower or the fountain")
-	else:
-		_tp_refused(bridge.tp_info())
+	issue(SimBridge.CMD_TELEPORT, [p.x, p.y], func(r: Variant) -> void:
+		if said_yes(r):
+			hud.press_item(int(shop_items[tp_item][7]))
+			return
+		if bool(plan["too_close"]) and bool(bridge.tp_info()["ready"]):
+			if audio:
+				audio.ui("error")
+			hud.toast("Too close to teleport    •    Pick a farther tower or the fountain")
+		else:
+			_tp_refused(bridge.tp_info())
+	)
 
 ## Plant a Watchlight at the ground under screen point `screen` (the hero walks into
 ## range first).
@@ -1401,15 +1539,16 @@ func plant(screen: Vector2) -> void:
 	aim_ward = false
 	aim_plan = {}
 	var target := rig.sim_at(screen)
-	if bridge.plant(target.x, target.y):
-		_sim_dirty = true
-	else:
+	issue(SimBridge.CMD_PLANT, [target.x, target.y], func(r: Variant) -> void:
+		if said_yes(r):
+			return
 		if audio:
 			audio.ui("error")
 		if bool(bridge.ward_info().get("disabled", false)):
 			hud.toast("Watchlight can't be planted now    •    Items are disabled")
 		else:
 			hud.toast("No Watchlight to plant")
+	)
 
 func cast(slot: int, screen: Vector2) -> void:
 	aim_slot = -1
@@ -1418,10 +1557,15 @@ func cast(slot: int, screen: Vector2) -> void:
 	aim_plan = {}
 	var plan := aim_at(slot, screen)
 	var target: Vector2 = plan["at"]
-	if bridge.cast(slot, target.x, target.y):
-		hud.press_slot(slot)
-		_sim_dirty = true
-		return
+	issue(SimBridge.CMD_CAST, [slot, target.x, target.y], func(r: Variant) -> void:
+		if said_yes(r):
+			hud.press_slot(slot)
+		else:
+			_cast_refused(slot)
+	)
+
+## Why ability `slot` didn't go off (the sim turned the cast down).
+func _cast_refused(slot: int) -> void:
 	hud.fail_slot(slot)
 	if audio:
 		audio.ui("error")
@@ -1460,34 +1604,44 @@ func cast(slot: int, screen: Vector2) -> void:
 	hud.toast(msg)
 
 func learn(slot: int) -> void:
-	var rank := bridge.rank(0, slot)
-	if bridge.learn(slot):
-		_sim_dirty = true
-		if audio:
-			audio.ui("ui_click")
-		hud.toast("%s    •    Rank %d" % [spells[slot][0], rank + 1])
-		hud.flash_slot(slot)
-	elif bridge.skill_points(0) == 0:
-		hud.toast("No skill points    •    Level up to earn one")
-	elif rank >= SimBridge.max_rank(slot):
-		hud.toast("Already at max rank")
-	else:
-		hud.toast("Rank %d needs level %d" % [rank + 1, SimBridge.rank_level(slot, rank)])
+	var rank := bridge.rank(Defs.me, slot)
+	issue(SimBridge.CMD_LEARN, [slot], func(r: Variant) -> void:
+		if said_yes(r):
+			if audio:
+				audio.ui("ui_click")
+			hud.toast("%s    •    Rank %d" % [spells[slot][0], rank + 1])
+			hud.flash_slot(slot)
+		elif bridge.skill_points(Defs.me) == 0:
+			hud.toast("No skill points    •    Level up to earn one")
+		elif rank >= SimBridge.max_rank(slot):
+			hud.toast("Already at max rank")
+		else:
+			hud.toast("Rank %d needs level %d" % [rank + 1, SimBridge.rank_level(slot, rank)])
+	)
 
 ## Buy shop item `slot`: a completed item buys whatever parts and recipes are missing.
-## A refusal says why: one owned already, no room, unavailable stock or gold.
-func buy(slot: int, announce := -1) -> void:
+## A refusal says why: one owned already, no room, unavailable stock or gold. `then`
+## runs once the sim has answered (bought or not).
+func buy(slot: int, announce := -1, then := Callable()) -> void:
 	var reach := int(stats.get("reach", 0))
 	var deal: Dictionary = bridge.purchase_plan(slot)
 	var plan := Hud.buy_plan(shop_items, slot, stats)
 	var before_have := Hud._have(stats) if announce >= 0 and stats.has("items") else PackedInt32Array()
 	var before_bag := (stats["items"] as PackedInt32Array).duplicate() if announce >= 0 and stats.has("items") else PackedInt32Array()
-	if bridge.buy(slot):
-		_sim_dirty = true
+	issue(SimBridge.CMD_BUY, [slot], func(r: Variant) -> void:
+		_bought(said_yes(r), slot, announce, reach, deal, plan, before_have, before_bag)
+		if then.is_valid():
+			then.call()
+	)
+
+## The sim's answer to `buy(slot, announce)`, with what the shop knew when it was asked.
+func _bought(ok: bool, slot: int, announce: int, reach: int, deal: Dictionary, plan: Vector2i,
+		before_have: PackedInt32Array, before_bag: PackedInt32Array) -> void:
+	if ok:
 		if audio:
 			audio.ui("buy")
 			audio.hero_say("buy")
-		var after := bridge.hero_state(0)
+		var after := bridge.hero_state(Defs.me)
 		var after_have := Hud._have(after) if announce >= 0 and after.has("items") else PackedInt32Array()
 		var after_bag := (after["items"] as PackedInt32Array) if announce >= 0 and after.has("items") else PackedInt32Array()
 		var announced_formed := announce >= 0 and announce < after_have.size() and announce < before_have.size() \
@@ -1541,44 +1695,47 @@ func buy(slot: int, announce := -1) -> void:
 
 ## Sell one shop item `slot` from the inventory, at any shop.
 func sell(slot: int) -> void:
-	if bridge.sell(slot):
-		_sim_dirty = true
-		if audio:
-			audio.ui("buy")
-		hud.toast("Sold %s for %d gold" % [shop_items[slot][0], SimBridge.sell_value(slot)])
-	else:
-		if audio:
-			audio.ui("error")
-		hud.toast("Nothing to sell" if int(stats.get("reach", 0)) != 0 else "Sell at a shop    •    Press H to walk home")
+	issue(SimBridge.CMD_SELL, [slot], func(r: Variant) -> void:
+		if said_yes(r):
+			if audio:
+				audio.ui("buy")
+			hud.toast("Sold %s for %d gold" % [shop_items[slot][0], SimBridge.sell_value(slot)])
+		else:
+			if audio:
+				audio.ui("error")
+			hud.toast("Nothing to sell" if int(stats.get("reach", 0)) != 0 else "Sell at a shop    •    Press H to walk home")
+	)
 
 ## Sell one shop item `slot` from the stash, at the base shop.
 func sell_stash(slot: int) -> void:
-	if bridge.sell_stash(slot):
-		_sim_dirty = true
-		if audio:
-			audio.ui("buy")
-		hud.toast("Sold %s for %d gold" % [shop_items[slot][0], SimBridge.sell_value(slot)])
-	else:
-		if audio:
-			audio.ui("error")
-		hud.toast("Sell from the stash at your fountain    •    Or send it out with C")
+	issue(SimBridge.CMD_SELL_STASH, [slot], func(r: Variant) -> void:
+		if said_yes(r):
+			if audio:
+				audio.ui("buy")
+			hud.toast("Sold %s for %d gold" % [shop_items[slot][0], SimBridge.sell_value(slot)])
+		else:
+			if audio:
+				audio.ui("error")
+			hud.toast("Sell from the stash at your fountain    •    Or send it out with C")
+	)
 
 ## Make completed item `slot` the quick-buy goal, or stop it being the goal.
 func toggle_goal(slot: int) -> void:
 	var goal := -1 if int(stats.get("goal", -1)) == slot else slot
-	if not bridge.set_goal(goal):
+	issue(SimBridge.CMD_GOAL, [goal], func(r: Variant) -> void:
+		if not said_yes(r):
+			if audio:
+				audio.ui("error")
+			if int(shop_items[slot][3]) != 1:
+				hud.toast("%s has no parts    •    Only an upgrade can be the quick-buy goal" % shop_items[slot][0])
+			else:
+				hud.toast("You already own the %s" % shop_items[slot][0])
+			return
+		stats = bridge.hero_state(Defs.me)
 		if audio:
-			audio.ui("error")
-		if int(shop_items[slot][3]) != 1:
-			hud.toast("%s has no parts    •    Only an upgrade can be the quick-buy goal" % shop_items[slot][0])
-		else:
-			hud.toast("You already own the %s" % shop_items[slot][0])
-		return
-	_sim_dirty = true
-	stats = bridge.hero_state(0)
-	if audio:
-		audio.ui("ui_click")
-	hud.toast("Quick-buy: %s    •    Auto-buy %s" % [shop_items[goal][0], "on" if bool(stats.get("auto_buy", true)) else "off"] if goal >= 0 else "Quick-buy cleared")
+			audio.ui("ui_click")
+		hud.toast("Quick-buy: %s    •    Auto-buy %s" % [shop_items[goal][0], "on" if bool(stats.get("auto_buy", true)) else "off"] if goal >= 0 else "Quick-buy cleared")
+	)
 
 ## Tab + left click on shop item `slot` (hud.gd): make it the quick-buy goal, or stop
 ## it being the goal, as the shop's Quick-buy button does (only an upgrade has parts).
@@ -1592,9 +1749,9 @@ func clear_goal() -> void:
 
 func toggle_auto_buy() -> void:
 	var enabled := not bool(stats.get("auto_buy", true))
-	bridge.set_auto_buy(enabled)
-	_sim_dirty = true
-	stats = bridge.hero_state(0)
+	issue(SimBridge.CMD_AUTO_BUY, [enabled], func(_r: Variant) -> void:
+		stats = bridge.hero_state(Defs.me)
+	)
 	hud.toast("Auto-buy %s" % ("on" if enabled else "off"))
 	if audio:
 		audio.ui("ui_click")
@@ -1624,44 +1781,46 @@ func quick_buy() -> void:
 		else:
 			hud.toast("No quick-buy goal    •    Pick an upgrade in the shop, then Quick-buy")
 		return
-	buy(next, int(stats.get("quick_forms", -1)))
-	stats = bridge.hero_state(0)
-	var goal := int(stats.get("goal", -1))
-	if goal >= 0 and int(stats.get("quick_next", -1)) == goal and int(stats.get("reach", 0)) & 1:
-		buy(goal)
-		stats = bridge.hero_state(0)
+	buy(next, int(stats.get("quick_forms", -1)), func() -> void:
+		# the last part bought at the base shop: the goal itself (its recipe) right after
+		stats = bridge.hero_state(Defs.me)
+		var goal := int(stats.get("goal", -1))
+		if goal >= 0 and int(stats.get("quick_next", -1)) == goal and int(stats.get("reach", 0)) & 1:
+			buy(goal, -1, func() -> void: stats = bridge.hero_state(Defs.me))
+	)
 
 ## C sends the courier out with the stash; Shift + C calls it home.
 func courier(deliver: bool) -> void:
 	if not deliver:
-		bridge.courier_return()
-		_sim_dirty = true
+		issue(SimBridge.CMD_RECALL, [])
 		if audio:
 			audio.ui("ui_click")
 		hud.toast("Courier returning")
 	else:
-		var result := bridge.courier_deliver_result()
-		if result == "queued" or result == "already_queued":
-			_sim_dirty = true
-			if audio:
-				audio.ui("ui_click")
-			if String(courier_state.get("errand", "")) == "dead":
-				hud.toast("The courier was slain    •    It brings your stash when it is back in %d s" % ceili(float(courier_state.get("back_in", 0.0))))
-			elif result == "already_queued":
-				var pending: Dictionary = bridge.courier(0)
-				hud.toast("Return-and-fetch queued for the new stash items" if bool(pending.get("refetch", false)) else "Courier delivery is already queued")
-			else:
-				hud.toast("Courier on its way with your stash")
+		issue(SimBridge.CMD_DELIVER, [], func(r: Variant) -> void: _delivery(String(r) if r is String else ""))
+
+## The sim's answer to C (send the courier with the stash): `result` names the outcome.
+func _delivery(result: String) -> void:
+	if result == "queued" or result == "already_queued":
+		if audio:
+			audio.ui("ui_click")
+		if String(courier_state.get("errand", "")) == "dead":
+			hud.toast("The courier was slain    •    It brings your stash when it is back in %d s" % ceili(float(courier_state.get("back_in", 0.0))))
+		elif result == "already_queued":
+			var pending: Dictionary = bridge.courier(Defs.me)
+			hud.toast("Return-and-fetch queued for the new stash items" if bool(pending.get("refetch", false)) else "Courier delivery is already queued")
 		else:
-			if audio:
-				audio.ui("error")
-			match result:
-				"no_space":
-					hud.toast("No room for the stash items    •    Sell or combine something first")
-				"unavailable":
-					hud.toast("The courier waits until you respawn")
-				_:
-					hud.toast("Your stash is empty")
+			hud.toast("Courier on its way with your stash")
+	else:
+		if audio:
+			audio.ui("error")
+		match result:
+			"no_space":
+				hud.toast("No room for the stash items    •    Sell or combine something first")
+			"unavailable":
+				hud.toast("The courier waits until you respawn")
+			_:
+				hud.toast("Your stash is empty")
 
 ## A click on the minimap at sim point `p`: shares the field's armed priority order.
 ## Right-click cancels any armed aim before issuing a move order; left-click confirms TP
@@ -1704,7 +1863,7 @@ func _update_aim() -> void:
 			return
 		var wp := rig.sim_at(get_viewport().get_mouse_position())
 		aim_plan = bridge.ward_plan(wp.x, wp.y)
-		var wv := units.view(0)
+		var wv := units.view(Defs.me)
 		fx.aim(aim_plan if bool(aim_plan.get("ready", false)) else {}, WARD_COL, wv.global_position if wv else Vector3.INF)
 		return
 	aim_ward = false
@@ -1719,7 +1878,7 @@ func _update_aim() -> void:
 		return
 	aim_plan = aim_at(aim_slot, get_viewport().get_mouse_position())
 	var col: Color = Defs.SPELL_COLORS[hero][aim_slot] if hero < Defs.SPELL_COLORS.size() else Defs.GOLD
-	var v := units.view(0)
+	var v := units.view(Defs.me)
 	# Vitrael's glass wall (hero 12, slot 1) previews as the wall itself
 	var wall := Fx.GLASS_WALL if hero == 12 and aim_slot == 1 else 0.0
 	fx.aim(aim_plan, col, v.global_position if v else Vector3.INF, wall)
@@ -1750,7 +1909,7 @@ func _cursor_ground_open() -> bool:
 func _handle_cues(c: PackedFloat32Array) -> void:
 	Perf.cues += c.size() / 8
 	var n := c.size() / Defs.C_STRIDE
-	var me_team := int(cur[Defs.U_TEAM])
+	var me_team := Defs.me_team
 	var fell: Array = []   # teams that lost a tower this batch
 	var has_chat_wheel := false
 	for k in n:
@@ -1796,10 +1955,10 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 						cast_err_max = maxf(cast_err_max, err)
 					v.cast_release()
 			Defs.Cue.BOUNTY:
-				if a == 0:
+				if a == Defs.me:
 					overlay.popup("+%d" % x, world.at(pos.x, pos.y, 2.6), Defs.GOLD)
 			Defs.Cue.TARGET_LOST:
-				if a == 0:
+				if a == Defs.me:
 					fx.click_marker(world.at(pos.x, pos.y), false)
 					hud.toast("Target lost    •    Moving to the last visible destination")
 			Defs.Cue.DENY:
@@ -1812,7 +1971,7 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 				var v := units.view(a)
 				if v and not _hidden(a):
 					fx.level_up(v)
-				if a == 0:
+				if a == Defs.me:
 					hud.toast("Level %d reached" % int(stats["level"]))
 			Defs.Cue.FIRST_BLOOD:
 				hud.banner("First Blood", _hero_name(a), _team_of(a))
@@ -1832,15 +1991,15 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 			Defs.Cue.DEATH:
 				# news: an enemy hero fell in the fog (kill feed only, no shake)
 				if a < 10 and c[b + Defs.C_NEWS] == 0.0:
-					rig.shake_at(world.at(pos.x, pos.y), 0.15 if a != 0 else 0.3)
-					if a == 0:
+					rig.shake_at(world.at(pos.x, pos.y), 0.15 if a != Defs.me else 0.3)
+					if a == Defs.me:
 						hud.on_player_death(bridge.recent_hits())
 						disarm()
 			Defs.Cue.LEARN:
-				if a == 0:
+				if a == Defs.me:
 					hud.flash_slot(x)
 			Defs.Cue.RESPAWN:
-				if a == 0:
+				if a == Defs.me:
 					rig.follow = true
 			# Impacts shake once through their spawned effect, never the cue as well.
 			Defs.Cue.SHRINE_RISE:
@@ -1850,11 +2009,11 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 					var tv := units.view(x)
 					var at := tv.head() + Vector3(0, 0.3, 0) if tv and tv.alive else world.at(pos.x, pos.y, 2.4)
 					var label := "miss"
-					if a == 0:
+					if a == Defs.me:
 						label = "Evaded" if int(c[b + 6]) == 1 else "Uphill miss"
-					overlay.popup(label, at, Color(0.92, 0.9, 0.86), 1.05 if a == 0 or x == 0 else 0.85)
+					overlay.popup(label, at, Color(0.92, 0.9, 0.86), 1.05 if a == Defs.me or x == Defs.me else 0.85)
 			Defs.Cue.PLANT:
-				if a == 0:
+				if a == Defs.me:
 					var wi := bridge.ward_info()
 					hud.toast("Watchlight planted    •    It sees %d around for %d min" % [int(wi["sight"]), int(float(wi["life"]) / 60.0)])
 			Defs.Cue.SHRINE_CLAIM:
@@ -1872,29 +2031,29 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 			Defs.Cue.PICKUP:
 				if _team_of(a) == me_team:
 					var item: String = Defs.DROP_NAMES[clampi(x, 0, 1)]
-					hud.toast("%s took the %s" % [_hero_name(a), item] if a != 0 else "You took the %s" % item)
+					hud.toast("%s took the %s" % [_hero_name(a), item] if a != Defs.me else "You took the %s" % item)
 			Defs.Cue.EMBER_SAVE:
 				hud.banner("The Tide Ember Burns", "%s will rise where they fell" % _hero_name(a), _team_of(a))
-				if a == 0:
+				if a == Defs.me:
 					# down until the Ember revives: no spell, ward, teleport or attack stays armed
 					disarm()
 			Defs.Cue.EMBER_REVIVE:
 				var v := units.view(a)
 				if v and not _hidden(a):
 					fx.level_up(v)
-				if a == 0:
+				if a == Defs.me:
 					rig.follow = true
 			Defs.Cue.EMBER_FADE:
-				if a == 0:
+				if a == Defs.me:
 					hud.toast("Your Tide Ember faded unused")
 			Defs.Cue.PEARL_USE:
-				if a == 0:
+				if a == Defs.me:
 					hud.toast("Deep Pearl: healing to full (a blow breaks it)")
 			Defs.Cue.PEARL_BREAK:
-				if a == 0:
+				if a == Defs.me:
 					hud.toast("A blow broke the Deep Pearl's heal")
 			Defs.Cue.TELEPORT_START:
-				if a != 0 and _team_of(a) != me_team:
+				if a != Defs.me and _team_of(a) != me_team:
 					hud.toast("%s is teleporting in" % _hero_name(a))
 			Defs.Cue.TELEPORT:
 				var tv := units.view(a)
@@ -1902,7 +2061,7 @@ func _handle_cues(c: PackedFloat32Array) -> void:
 					fx.warp_rings(tv.global_position, tv.global_position, Defs.TEAM[tv.team])
 					fx.level_up(tv)
 			Defs.Cue.TELEPORT_CANCEL:
-				if a == 0:
+				if a == Defs.me:
 					hud.toast("Teleport broken    •    The scroll is kept")
 			Defs.Cue.PING:
 				hud.team_ping(pos, x, a, _hero_name(a), bridge.ping_target(pos.x, pos.y, x, a), has_chat_wheel)
@@ -2139,9 +2298,9 @@ func _update_shrine() -> void:
 	var theirs := clampf(float(shrine["enemy_claim"]) / need, 0.0, 1.0)
 	var col := SHRINE_COL
 	if mine > theirs:
-		col = col.lerp(Defs.TEAM[0], mine)
+		col = col.lerp(Defs.TEAM[Defs.me_team], mine)
 	elif theirs > 0.0:
-		col = col.lerp(Defs.TEAM[1], theirs)
+		col = col.lerp(Defs.TEAM[1 - Defs.me_team], theirs)
 	var pulse := 0.75 + 0.25 * sin(Time.get_ticks_msec() * 0.004)
 	col.a = (0.8 if active else 0.3) * pulse
 	_shrine_mat.albedo_color = col
@@ -2167,7 +2326,7 @@ func _hit(src: int, tgt: int, pos: Vector2) -> void:
 		at += (sv.global_position - tv.global_position).normalized() * 0.35
 	fx.hit_spark(at, melee, col)
 	tv.on_hit(sv.global_position if sv else Vector3.INF)
-	if tgt == 0 or src == 0:
+	if tgt == Defs.me or src == Defs.me:
 		overlay.flash_bar(tgt)
 
 func _handle_spawned(s: PackedFloat32Array) -> void:
@@ -2199,7 +2358,7 @@ func _core_check(team: int) -> void:
 	if bool(info.get("invulnerable", true)) or float(info.get("hp", 0.0)) <= 0.0:
 		return
 	core_open[team] = true
-	var mine := team == int(cur[Defs.U_TEAM])
+	var mine := team == Defs.me_team
 	var sub := "Your base lost its base tower in a lane: defend the core" if mine \
 		else "%s lost a base tower in a lane: their core can be attacked" % Defs.TEAM_NAME[team]
 	hud.banner("Core Exposed", sub, 1 - team)

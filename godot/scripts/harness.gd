@@ -440,7 +440,7 @@ func _try_shot(b: Battle, shot: Shot, name: String, zoom: float, history: Array,
 			var pick := i
 			if pick == 0:
 				for j in framed:
-					if int(b.cur[j * Defs.U_STRIDE + Defs.U_TEAM]) != int(b.cur[Defs.U_TEAM]):
+					if int(b.cur[j * Defs.U_STRIDE + Defs.U_TEAM]) != int(b.cur[Defs.me_row + Defs.U_TEAM]):
 						pick = j
 						break
 				if pick == 0:
