@@ -45,6 +45,16 @@ mkdir -p "$STAGE/src"
 git archive HEAD | tar -x -C "$STAGE/src"
 SRC="$STAGE/src"
 
+# Godot exports for Apple Silicon only when the ETC2/ASTC textures are imported too
+# (S3TC/BPTC alone is refused), so this copy imports both; the checkout keeps S3TC only.
+PROJ="$SRC/godot/project.godot"
+awk '{ print } /^\[rendering\]$/ { print "textures/vram_compression/import_etc2_astc=true" }' "$PROJ" >"$PROJ.tmp"
+mv "$PROJ.tmp" "$PROJ"
+grep -q '^textures/vram_compression/import_etc2_astc=true$' "$PROJ" || {
+  echo "couldn't turn on the ETC2/ASTC import in $PROJ"
+  exit 1
+}
+
 echo "== macOS library, assets and import (godot/build.sh)"
 (cd "$SRC" && GODOT="$GODOT" sh godot/build.sh)
 
@@ -77,17 +87,29 @@ README="$PACK/README-online.txt"
 } >"$README"
 
 echo "== exporting macOS"
-"$GODOT" --headless --path "$SRC/godot" --export-release "macOS" "$PACK/Eclipse-macOS.zip"
+"$GODOT" --headless --path "$SRC/godot" --export-release "macOS" "$PACK/godot-macOS.zip"
+# Godot names the app after the project ("Eclipse- The Sundered Vale.app": a file name
+# can't hold the colon), so it is unpacked, renamed Eclipse.app and its ad-hoc
+# signature checked before it is zipped again.
+mkdir -p "$PACK/mac"
+(cd "$PACK/mac" && unzip -q "$PACK/godot-macOS.zip")
+rm -f "$PACK/godot-macOS.zip"
+find "$PACK/mac" -name '._*' -type f -delete 2>/dev/null || true
+APP=$(find "$PACK/mac" -maxdepth 1 -name '*.app' | head -n 1)
+[ -n "$APP" ] || { echo "missing the macOS export"; exit 1; }
+[ "$APP" = "$PACK/mac/Eclipse.app" ] || mv "$APP" "$PACK/mac/Eclipse.app"
+codesign --verify --deep --strict "$PACK/mac/Eclipse.app"
 echo "== exporting Windows"
 "$GODOT" --headless --path "$SRC/godot" --export-release "Windows Desktop" "$PACK/Eclipse-Windows/Eclipse.exe"
 for f in Eclipse.exe Eclipse.pck eclipse_godot.dll; do
   [ -f "$PACK/Eclipse-Windows/$f" ] || { echo "missing $f in the Windows export"; exit 1; }
 done
-[ -f "$PACK/Eclipse-macOS.zip" ] || { echo "missing the macOS export"; exit 1; }
+cp "$README" "$SRC/docs/online.md" "$PACK/mac/"
 cp "$README" "$SRC/docs/online.md" "$PACK/Eclipse-Windows/"
-(cd "$PACK" && zip -q -j Eclipse-macOS.zip README-online.txt "$SRC/docs/online.md")
-(cd "$PACK" && rm -f Eclipse-Windows.zip && zip -q -r Eclipse-Windows.zip Eclipse-Windows)
+# the SSD (exFAT) keeps macOS metadata in ._ files: none may ride along in a zip
 find "$PACK" -name '._*' -type f -delete 2>/dev/null || true
+(cd "$PACK/mac" && zip -q -r -y "$PACK/Eclipse-macOS.zip" Eclipse.app README-online.txt online.md -x '*/._*' '._*')
+(cd "$PACK" && zip -q -r Eclipse-Windows.zip Eclipse-Windows -x '*/._*' '._*')
 
 mv -f "$PACK/Eclipse-macOS.zip" "$OUT/Eclipse-macOS.zip"
 mv -f "$PACK/Eclipse-Windows.zip" "$OUT/Eclipse-Windows.zip"
