@@ -1118,6 +1118,78 @@ pub(crate) mod micro_tests {
         }
     }
 
+    /// Duration talents reach their abilities' buffs: Svardan's "+2s God's
+    /// Strength" and the armour of Mogrul's Berserker's Call, not only its taunt.
+    #[test]
+    fn duration_talents_lengthen_gods_strength_and_the_calls_armour() {
+        // (lineup, ability, its talent's tier (left side), seconds it adds)
+        for (picks, slot, tier, extra) in [
+            ([1, 0, 2, 3, 4, 5, 6, 7, 8, 9], 3, 3, 2.),
+            ([7, 0, 1, 2, 3, 4, 5, 6, 8, 9], 2, 2, 0.5),
+        ] {
+            let buff = |talent: bool| {
+                let mut g = lab(picks);
+                level_to(&mut g, 0, 25);
+                if talent {
+                    g.inner.ex[0].talents[tier] = 1;
+                    g.recompute(0);
+                }
+                assert!(cast_at(&mut g, 0, slot, 1, SPOT));
+                let e = &g.inner.ex[0];
+                if slot == 3 {
+                    e.rage
+                } else {
+                    e.armor_t
+                }
+            };
+            let (plain, talented) = (buff(false), buff(true));
+            let h = picks[0];
+            assert!(plain > 0., "{}: no buff", HEROES[h]);
+            assert!(
+                (talented - plain - extra).abs() < 0.05,
+                "{} \"{}\": {plain}s, talented {talented}s",
+                HEROES[h],
+                TALENTS[h][tier].left.label
+            );
+        }
+    }
+
+    /// Frostbite and Sprout hurt for as long as they hold, their duration
+    /// talents included.
+    #[test]
+    fn frostbite_and_sprout_hurt_for_as_long_as_they_hold() {
+        // (lineup, ability, its "+0.5s" talent's tier (left side), its damage-over-time kind)
+        for (picks, slot, tier, kind) in [
+            ([2, 0, 1, 3, 4, 5, 6, 7, 8, 9], 2, 2, 20),
+            ([6, 0, 1, 2, 3, 4, 5, 7, 8, 9], 0, 1, 8),
+        ] {
+            for talent in [false, true] {
+                let mut g = lab(picks);
+                if talent {
+                    g.inner.ex[0].talents[tier] = 1;
+                }
+                let foe = 5;
+                g.units[foe].pos = SPOT + vec2(300., 0.);
+                g.update_sight();
+                let at = g.units[foe].pos;
+                assert!(cast_at(&mut g, 0, slot, 1, at));
+                let held = g.inner.ex[foe].root;
+                let hurt = g
+                    .inner
+                    .dots
+                    .iter()
+                    .find(|d| d.tgt == foe && d.kind == kind)
+                    .map_or(0., |d| d.left);
+                let name = SPELLS[picks[0]][slot].0;
+                assert!(held > 0.5, "{name} talent={talent}: no root");
+                assert!(
+                    (hurt - held).abs() < 0.05,
+                    "{name} talent={talent}: held {held}s, hurt {hurt}s"
+                );
+            }
+        }
+    }
+
     // ------------------------------------------------------------ Bramgar
 
     #[test]
@@ -1355,6 +1427,45 @@ pub(crate) mod micro_tests {
         run(&mut g, STONE_TIME);
         assert!(!g.invulnerable(f));
         assert!(g.units[f].hp > g.units[f].max_hp * 0.95);
+    }
+
+    /// A summon on its player's order drops the order once the bots take the
+    /// seat (the player dropped, or the autopilot took over): it comes back to
+    /// its owner's side and keeps no stale order for the player's return.
+    #[test]
+    fn summons_drop_a_departed_players_order() {
+        // (lineup, the summoning ability): Vespera's Familiars, Bramgar's bear
+        for (picks, slot) in [
+            ([15, 1, 2, 3, 4, 5, 6, 7, 8, 9], 3),
+            ([14, 1, 2, 3, 4, 5, 6, 7, 8, 9], 0),
+        ] {
+            for autopilot in [false, true] {
+                let mut g = lab(picks);
+                level_to(&mut g, 0, 6);
+                assert!(cast_at(&mut g, 0, slot, 1, SPOT + vec2(100., 0.)));
+                let pets = g.owned_controllables(0);
+                assert!(!pets.is_empty());
+                for &f in &pets {
+                    assert!(g.order_unit_ground_by(0, f, SPOT + vec2(0., 300.), false));
+                }
+                run(&mut g, 2.);
+                if autopilot {
+                    g.inner.autopilot = true;
+                } else {
+                    g.set_human_mask(0);
+                }
+                g.units[0].pos = nav::grid().nearest_open(SPOT + vec2(1600., 0.));
+                g.inner.ex[0].stun = 1e6;
+                run(&mut g, 8.);
+                let owner = g.units[0].pos;
+                for &f in &pets {
+                    let d = g.units[f].pos.distance(owner);
+                    let who = HEROES[picks[0]];
+                    assert!(d < 1200., "{who} autopilot={autopilot}: {d} from its owner");
+                    assert!(!g.inner.ex[f].manual, "{who} autopilot={autopilot}");
+                }
+            }
+        }
     }
 
     // ------------------------------------------------------------ human seats

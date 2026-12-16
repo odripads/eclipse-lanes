@@ -841,7 +841,7 @@ pub const ITEMS: [Item; ITEM_KINDS] = [
         Use::Barrier,
     ),
     with_active(
-        basic("Blink Dagger", "Use, Blink Dagger: step up to 1200 toward the point and disjoint incoming projectiles; disabled for 3 s after taking enemy hero damage (15 s cooldown)", 2250, BASE_SIDE, ItemStats::ZERO),
+        basic("Blink Dagger", "Use, Blink Dagger: step up to 1200 toward the point and disjoint incoming projectiles; disabled for 3 s after taking damage from an enemy hero or summon (15 s cooldown)", 2250, BASE_SIDE, ItemStats::ZERO),
         Use::BlinkDagger,
     ),
 ];
@@ -1347,18 +1347,18 @@ pub const BUILDS: [[usize; 8]; 16] = [
         BRIGHTIRON_CLEAVER,
         SOVEREIGN_CUIRASS,
     ],
-    // Rylith: caster support
+    // Rylith: caster support with a team-fight aura
     [
         DAWNMILK_FLASK,
         ASTRAL_ORB,
         MOONDEW_BEAD,
         SUNSTRIDE_SABATONS,
         DUSKGLASS_DIADEM,
-        HEARTHWARD,
+        HIGHCREST_BANNER,
         WELLSPRING_SABATONS,
         DAWNCHIME_CENSER,
     ],
-    // Tor: initiator
+    // Tor: initiator with an aura for the siege
     [
         DAWNMILK_FLASK,
         CAIRN_BELT,
@@ -1367,7 +1367,7 @@ pub const BUILDS: [[usize; 8]; 16] = [
         CAIRNSTONE_MANTLE,
         BLINK_DAGGER,
         RAMPART_GREAVES,
-        SKYRIFT_SHARD,
+        SOVEREIGN_CUIRASS,
     ],
     // Mortessa: assassin
     [

@@ -4,6 +4,8 @@ extends Node3D
 ## hero and slot, level-up bursts, tower lock telegraph, click markers, indicators.
 
 const S := Defs.S
+const BLINK_WARP_COL := Color(0.45, 0.92, 1.0)
+const BLINK_GOLD_COL := Color(1.0, 0.86, 0.42)
 
 var world: World
 var units: UnitLayer
@@ -725,6 +727,7 @@ func warm_up(at: Vector2) -> Array:
 	_shockwave(world.at(at.x, at.y), 3.0, Defs.GOLD, 0.5, true)
 	_core_flash(world.at(at.x, at.y, 1.2), Color.WHITE, 1.6, 0.2)
 	warp_rings(world.at(at.x, at.y), world.at(to.x, to.y), Defs.TEAM[0])
+	blink_warp(world.at(at.x, at.y), world.at(to.x, to.y))
 	hit_spark(world.at(at.x, at.y, 1.0), true, Defs.GOLD, true)
 	var lp_outer := MeshInstance3D.new()
 	lp_outer.mesh = _shared("level_pillar_outer", func() -> Resource:
@@ -773,7 +776,7 @@ func warm_up(at: Vector2) -> Array:
 			silence_sigil(h), channel_glow(h, Defs.GOLD), mark_sigil(h), poison_bubbles(h),
 			rage_aura(h, true), rage_aura(h, false), stone_skin(h), venom_drip(h), frail_shards(h),
 			cleave_embers(h), taunt_sigil(h), hex_swirl(h), grave_halo(h),
-			aura_rings([Defs.GOLD, Defs.TEAM[0]]), fortify_dome(h)]:
+			aura_rings([Color(0.92, 0.30, 0.32), Defs.GOLD, Color(0.38, 0.85, 0.92)]), fortify_dome(h)]:
 		add_child(n)
 		n.global_position = world.at(at.x, at.y)
 		if n is GPUParticles3D:
@@ -1208,6 +1211,14 @@ func warp_rings(from_pos: Vector3, to_pos: Vector3, color := Color(0.55, 0.9, 1.
 	_live.append([arr_rune, 0.0, 0.48, "spin_decal", [-2.2, 0.75]])
 	_core_flash(to_pos + Vector3(0, 1.0, 0), shimmer.lightened(0.25), 1.35, 0.18)
 	burst("warp_streak", to_pos + Vector3(0, 0.25, 0), shimmer, 22)
+
+## Blink Dagger arcane cyan-gold departure & arrival warp rings.
+func blink_warp(from_pos: Vector3, to_pos: Vector3) -> void:
+	warp_rings(from_pos, to_pos, BLINK_WARP_COL)
+	if from_pos.distance_squared_to(to_pos) > 0.25:
+		_ring(from_pos, 1.3, Color(BLINK_GOLD_COL, 0.85), 0.32, "ring", true)
+	_ring(to_pos, 1.5, Color(BLINK_GOLD_COL, 0.9), 0.38, "shockwave", true)
+	_core_flash(to_pos + Vector3(0, 1.0, 0), BLINK_GOLD_COL, 1.15, 0.16)
 
 func level_up(v: UnitView) -> void:
 	# a hidden unit's view is not drawn: its level-up must not show either (fog of war)

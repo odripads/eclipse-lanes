@@ -1424,7 +1424,7 @@ pub struct Ex {
     pub banner: bool,
     /// Strongest active item auras affecting this unit this tick.
     pub aura: Aura,
-    /// Seconds Blink Dagger remains disabled by enemy hero damage.
+    /// Seconds Blink Dagger remains disabled by damage from an enemy hero or summon.
     pub blink_lock: f32,
     /// Taunted (Berserker's Call, Duel): while `taunt_sec` lasts this unit walks
     /// to `taunt_target` and attacks it whatever its orders, and can't cast, use
@@ -4454,8 +4454,9 @@ impl Game {
                 self.fx(pos, tp, STORM_RADIUS, team, 0.3, 3);
             }
             (1, 3) => {
+                let t = 8. + self.ctx_duration();
                 let e = &mut self.inner.ex[i];
-                e.rage = 8.;
+                e.rage = t;
                 e.rage_dmg = rv([40., 60., 80., 80.]);
                 e.slow = 0.;
                 e.root = 0.;
@@ -4488,7 +4489,9 @@ impl Game {
                 let t = rv([1.2, 1.5, 1.8, 2.1]);
                 self.assist_tag(i, tgt);
                 self.root(tgt, t);
-                self.add_dot(i, tgt, rv([40., 55., 70., 85.]) + 0.2 * ap, t, 20);
+                // it hurts for as long as the root holds, talent included
+                let held = t + self.ctx_duration();
+                self.add_dot(i, tgt, rv([40., 55., 70., 85.]) + 0.2 * ap, held, 20);
                 self.fx(pos, tp, 40., team, 0.4, 3);
                 self.fx(tp, tp, 60., team, 0.5, 20);
             }
@@ -4587,7 +4590,8 @@ impl Game {
                 let t = rv([1.2, 1.6, 2., 2.4]);
                 self.assist_tag(i, tgt);
                 self.root(tgt, t);
-                self.add_dot(i, tgt, rv([36., 50., 64., 78.]) + 0.2 * ap, t, 8);
+                let held = t + self.ctx_duration();
+                self.add_dot(i, tgt, rv([36., 50., 64., 78.]) + 0.2 * ap, held, 8);
                 self.fx(pos, tp, 40., team, 0.5, 8);
             }
             (6, 1) => {
@@ -4642,9 +4646,11 @@ impl Game {
                 for j in self.aoe_targets(team, pos, CALL_RADIUS) {
                     self.taunt(j, i, t);
                 }
+                // the hide holds as long as the taunt, talent included
+                let held = t + self.ctx_duration();
                 let e = &mut self.inner.ex[i];
                 e.armor = rv([12., 16., 20., 24.]);
-                e.armor_t = t;
+                e.armor_t = held;
                 e.thorns = 0.;
                 self.fx(pos, pos, CALL_RADIUS, team, 0.5, 3);
             }
@@ -5818,7 +5824,10 @@ impl Game {
         let p = self.units[j].pos;
         self.fx(p, p, 0., team, 0.4, 15);
         self.cue(p, Cue::SpellImpact { src: s, slot: 3 });
+        // a step's strike is Deathmark's, so its damage talent counts
+        let ctx = self.inner.spell_ctx.replace((s, 3));
         self.damage(s, j, dmg, true);
+        self.inner.spell_ctx = ctx;
         self.attack_on(s, j);
     }
 
@@ -7823,8 +7832,18 @@ impl Game {
             return;
         }
         if e.manual {
-            self.act_manual(i, dt);
-            return;
+            if self.is_human(owner) {
+                self.act_manual(i, dt);
+                return;
+            }
+            // its player is gone (the seat went to the bots, or the autopilot
+            // took over): the order ends, and it plays on its own
+            self.interrupt(i);
+            let e = &mut self.inner.ex[i];
+            e.manual = false;
+            e.order = Order::Idle;
+            e.target = None;
+            e.plan = Plan::default();
         }
         let team = self.units[i].team;
         let home = self.units[owner].pos;
@@ -11985,6 +12004,34 @@ mod tests {
     }
 
     #[test]
+    fn bots_buy_team_auras_in_support_and_offlane_builds() {
+        for (hero, role, aura) in [
+            (2, Role::Support, HIGHCREST_BANNER),
+            (6, Role::Support, HIGHCREST_BANNER),
+            (13, Role::Support, EMBERVEIL_CLOAK),
+            (1, Role::Offlane, SOVEREIGN_CUIRASS),
+            (3, Role::Offlane, SOVEREIGN_CUIRASS),
+            (14, Role::Offlane, OATHBLOOD_OFFERING),
+        ] {
+            let mut g = quiet(hero);
+            g.inner.ex[0].role = role;
+            g.units[0].pos = fountain(0);
+            g.units[0].gold = 50_000;
+            g.inner.purse[0].ledger.used_worth = 1000;
+            for _ in 0..20 {
+                g.bot_shop(0);
+            }
+            assert!(
+                g.bot_has(0, aura),
+                "{} ({role:?}) did not buy {}: {:?}",
+                HEROES[hero],
+                ITEMS[aura].name,
+                g.units[0].items
+            );
+        }
+    }
+
+    #[test]
     fn assists_credit_recent_damage_and_debuffs_but_not_the_killer() {
         let mut g = quiet(0);
         g.time = 100.;
@@ -12760,6 +12807,36 @@ mod tests {
         g.units[e].pos = g.units[0].pos + vec2(BIND_BREAK + 200., 0.);
         steps(&mut g, 0.1);
         assert_eq!(g.inner.ex[e].mark, 0.);
+    }
+
+    /// The "+30% Deathmark Dmg" talent reaches the strikes of the steps behind a
+    /// fleeing hero, not only the first one.
+    #[test]
+    fn deathmark_steps_take_the_damage_talent() {
+        let strike = |talent: bool| -> f32 {
+            let mut g = quiet(4);
+            if talent {
+                g.inner.ex[0].talents[3] = 1;
+            }
+            let v = 5;
+            g.inner.ex[v].stun = 1e6;
+            g.units[v].pos = g.units[0].pos + vec2(BIND_LEASH + 60., 0.);
+            g.units[v].max_hp = 1e6;
+            g.units[v].hp = 1e6;
+            g.update_sight();
+            let e = &mut g.inner.ex[v];
+            (e.mark, e.mark_src, e.mark_amp) = (4., 0, 0.25);
+            (e.mark_steps, e.mark_cd, e.mark_base) = (3, 0., 100.);
+            let before = g.units[v].hp;
+            g.bind_step(v);
+            assert_eq!(g.inner.ex[v].mark_steps, 2, "no step");
+            before - g.units[v].hp
+        };
+        let (plain, talented) = (strike(false), strike(true));
+        assert!(
+            plain > 0. && talented > plain * 1.25,
+            "{plain} vs {talented}"
+        );
     }
 
     /// The counterplay readout: the pin count rises in step with the heavy ground's own
@@ -13865,6 +13942,26 @@ mod tests {
     }
 
     #[test]
+    fn mid_tier_boots_activate_from_human_inventory_slots() {
+        for boots in [HASTEWEAVE_BOOTS, SUNSTRIDE_SABATONS, GALEBORNE_GREAVES] {
+            let (mut g, active) = using(0, boots);
+            let inventory = g
+                .item_slots(0)
+                .iter()
+                .position(|&k| k == Some(boots))
+                .unwrap();
+            let p = g.units[0].pos;
+            assert!(g.use_slot_by(0, inventory, p), "{}", ITEMS[boots].name);
+            assert_eq!(g.inner.ex[0].item_cd[active], ITEM_COOLDOWN[active]);
+            assert_eq!(g.inner.item_uses[active], 1);
+            assert!(cues(&g).contains(&Cue::ItemUse {
+                src: 0,
+                slot: active
+            }));
+        }
+    }
+
+    #[test]
     fn bots_use_mid_tier_boot_actives_and_keep_them_as_upgrades() {
         for boots in [HASTEWEAVE_BOOTS, SUNSTRIDE_SABATONS, GALEBORNE_GREAVES] {
             let (mut g, slot) = using(0, boots);
@@ -14849,12 +14946,23 @@ mod tests {
         let gold = g.units[0].gold;
         assert!(g.sell(SWIFT_BOOTS));
         assert_eq!(g.units[0].gold, gold + Game::sell_value(SWIFT_BOOTS));
-        // the hidden shop's part arrives directly; the other part and recipe meet
-        // in the stash and combine across owned zones immediately
+        // the hidden shop: its rare part into the inventory; for a completed item
+        // the rest waits in the stash with the recipe paid, and it forms where
+        // the parts meet
         g.units[0].pos = site(Site::Hidden);
         assert_eq!(g.shops_in_reach(0), AT_HIDDEN);
         assert!(g.buy(WRAITHSILK_CLOAK));
-        assert_eq!(g.owned(0, WRAITHSILK_CLOAK), 1);
+        assert_eq!(g.units[0].items[PENUMBRA_SILK], 1);
+        assert_eq!(g.purse(0).stash[GALEFEATHER_SASH], 1);
+        assert_eq!(g.purse(0).recipes[WRAITHSILK_CLOAK], 1);
+        assert!(g.courier_deliver());
+        for _ in 0..60 * 30 {
+            g.step(1. / 30.);
+            if g.units[0].items[WRAITHSILK_CLOAK] == 1 {
+                break;
+            }
+        }
+        assert_eq!(g.units[0].items[WRAITHSILK_CLOAK], 1, "never formed");
         assert_eq!(g.purse(0).recipes[WRAITHSILK_CLOAK], 0);
         assert_eq!(
             g.units[0].items[PENUMBRA_SILK] + g.units[0].items[GALEFEATHER_SASH],
@@ -15012,14 +15120,11 @@ mod tests {
             g.units[0].items[worn] = 1;
             g.units[0].gold = 20_000;
             assert!(g.set_goal(Some(goal)), "goal {}", SHOP[goal].0);
-            let state = g.quick_buy_state(0);
-            assert!(state == QuickBuy::Waiting(goal) || state == QuickBuy::None);
+            assert_eq!(g.quick_buy_state(0), QuickBuy::Waiting(goal));
             let spent = g.ledger(0).spent;
             let events = g.take_auto_purchases();
             assert!(!events.is_empty() && events.len() <= ITEM_KINDS);
-            if slots_used(&g.purse(0).stash) > 0 {
-                assert!(g.courier_deliver(), "dispatch {}", SHOP[goal].0);
-            }
+            assert!(g.courier_deliver(), "dispatch {}", SHOP[goal].0);
             for _ in 0..90 * 30 {
                 g.step(1. / 30.);
                 if g.owned(0, goal) > 0 {
@@ -15046,14 +15151,9 @@ mod tests {
         assert!(g.set_goal(Some(GALEBORNE_GREAVES)));
         assert!(g.buy(BASTION_PLATE));
         assert!(g.quick_buy());
-        if slots_used(&g.purse(0).stash) > 0 {
-            assert!(g.courier_deliver());
-            advance(&mut g, 4.);
-        }
-        assert!(matches!(
-            g.quick_buy_state(0),
-            QuickBuy::Waiting(GALEBORNE_GREAVES) | QuickBuy::None
-        ));
+        assert!(g.courier_deliver());
+        advance(&mut g, 4.);
+        assert_eq!(g.quick_buy_state(0), QuickBuy::Waiting(GALEBORNE_GREAVES));
         let spent = g.ledger(0).spent;
         g.set_auto_buy(true);
         for _ in 0..300 {
@@ -15245,13 +15345,12 @@ mod tests {
         g.units[0].items[SWIFT_BOOTS] = 1;
         g.units[0].gold = 10_000;
         let plan = g.purchase_plan(0, GALEBORNE_GREAVES).unwrap();
-        assert!(!plan.pending);
-        assert_eq!(plan.formed, [GALEBORNE_GREAVES]);
-        assert_eq!(plan.destination, Destination::Bag);
+        assert!(plan.pending);
+        assert_eq!(plan.destination, Destination::Stash);
         assert!(g.buy(GALEBORNE_GREAVES));
         assert_eq!(
             g.purchase_plan(0, GALEBORNE_GREAVES),
-            Err(PurchaseRefusal::Owned)
+            Err(PurchaseRefusal::Waiting)
         );
 
         let mut g = quiet(0);
@@ -15263,6 +15362,232 @@ mod tests {
         assert_eq!(plan.formed, [GALEBORNE_GREAVES]);
         assert_eq!(plan.destination, Destination::Bag);
         assert!(!plan.pending);
+    }
+
+    /// Parts in the stash meet the parts a hero carries only at the base shop:
+    /// a recipe paid in lane (with the item, by hand, or by the quick-buy goal)
+    /// waits for the courier or the trip home.
+    #[test]
+    fn stash_parts_meet_carried_parts_only_at_the_base() {
+        for how in ["buy", "recipe", "goal"] {
+            let mut g = quiet(0);
+            g.set_auto_buy(how == "goal");
+            g.units[0].items[SWIFT_BOOTS] = 1;
+            g.sync_slots(0);
+            g.units[0].gold = 10_000;
+            assert_eq!(g.shops_in_reach(0), 0);
+            match how {
+                "buy" => assert!(g.buy(GALEBORNE_GREAVES)),
+                "recipe" => {
+                    g.inner.purse[0].stash[BASTION_PLATE] = 1;
+                    assert!(g.buy_recipe(GALEBORNE_GREAVES));
+                }
+                _ => assert!(g.set_goal(Some(GALEBORNE_GREAVES))),
+            }
+            assert_eq!(
+                g.units[0].items[GALEBORNE_GREAVES], 0,
+                "{how}: the Greaves formed in lane"
+            );
+            assert_eq!(g.units[0].items[SWIFT_BOOTS], 1, "{how}");
+            assert_eq!(g.purse(0).stash[BASTION_PLATE], 1, "{how}");
+            assert_eq!(g.purse(0).recipes[GALEBORNE_GREAVES], 1, "{how}");
+            // home, they meet
+            g.units[0].pos = fountain(0);
+            steps(&mut g, 0.1);
+            assert_eq!(
+                g.units[0].items[GALEBORNE_GREAVES], 1,
+                "{how}: never formed"
+            );
+            assert_eq!(g.purse(0).recipes[GALEBORNE_GREAVES], 0, "{how}");
+        }
+    }
+
+    /// A consumable joining a full bag waits in the backpack: it never benches an
+    /// item already in an active slot, bought at the fountain or handed over.
+    #[test]
+    fn a_consumable_does_not_bench_an_active_item() {
+        let blink = active_slot(BLINK_DAGGER).unwrap();
+        for courier in [false, true] {
+            let mut g = quiet(0);
+            g.set_auto_buy(false);
+            for k in [
+                EMBER_BLADE,
+                BASTION_PLATE,
+                FOCUS_PRISM,
+                SWIFT_BOOTS,
+                THIRST_FANG,
+                BLINK_DAGGER,
+            ] {
+                g.units[0].items[k] = 1;
+            }
+            g.sync_slots(0);
+            g.recompute(0);
+            if courier {
+                g.inner.couriers[0].carry[DAWNMILK_FLASK] = 1;
+                g.hand_over(0);
+            } else {
+                g.units[0].pos = fountain(0);
+                g.units[0].gold = 10_000;
+                let plan = g.purchase_plan(0, DAWNMILK_FLASK).unwrap();
+                assert_eq!(plan.destination, Destination::Backpack);
+                assert!(g.buy(DAWNMILK_FLASK));
+            }
+            assert_eq!(
+                g.units[0].items[BLINK_DAGGER], 1,
+                "courier={courier}: the Flask benched the Blink Dagger"
+            );
+            assert_eq!(
+                g.purse(0).backpack_pool[DAWNMILK_FLASK],
+                1,
+                "courier={courier}"
+            );
+            assert!(g.item_ready(0, blink), "courier={courier}");
+        }
+    }
+
+    /// An item completed in a full bag takes the slot its part leaves, before a
+    /// cheaper part from the backpack: bought at the fountain, or formed from a
+    /// courier delivery in lane.
+    #[test]
+    fn a_completed_item_takes_a_free_slot_before_a_backpacked_part() {
+        for courier in [false, true] {
+            let mut g = quiet(0);
+            g.set_auto_buy(false);
+            for k in [
+                EMBER_BLADE,
+                BASTION_PLATE,
+                SWIFT_BOOTS,
+                THIRST_FANG,
+                ASTRAL_ORB,
+                PENUMBRA_SILK,
+            ] {
+                g.units[0].items[k] = 1;
+            }
+            g.inner.purse[0].backpack_pool[FOCUS_PRISM] = 1;
+            g.sync_slots(0);
+            g.recompute(0);
+            g.units[0].gold = 10_000;
+            if courier {
+                g.inner.couriers[0].carry[CAIRN_BELT] = 1;
+                g.inner.couriers[0].carry[QUICKTHORN_GLOVES] = 1;
+                assert!(g.buy_recipe(BRIGHTIRON_CLEAVER));
+                g.hand_over(0);
+            } else {
+                // the held Blade, a new Belt and Gloves, and the recipe
+                g.units[0].pos = fountain(0);
+                assert!(g.buy(BRIGHTIRON_CLEAVER));
+            }
+            assert_eq!(
+                g.units[0].items[BRIGHTIRON_CLEAVER], 1,
+                "courier={courier}: the new Cleaver went to the backpack"
+            );
+            assert_eq!(
+                g.purse(0).backpack_pool[FOCUS_PRISM],
+                1,
+                "courier={courier}"
+            );
+            assert_eq!(
+                g.effective_items(0)[BRIGHTIRON_CLEAVER],
+                1,
+                "courier={courier}"
+            );
+        }
+    }
+
+    /// Away from the base, an item a re-sort brings out of the backpack (a goal
+    /// set, a purchase, a delivery) waits out the backpack delay like one moved
+    /// by hand: no use and no stats until it ends.
+    #[test]
+    fn an_item_a_resort_unpacks_away_from_base_keeps_its_delay() {
+        let blink = active_slot(BLINK_DAGGER).unwrap();
+        for how in ["goal", "buy", "courier"] {
+            let mut g = quiet(0);
+            g.set_auto_buy(false);
+            g.units[0].items[EMBER_BLADE] = 1;
+            g.units[0].items[BLINK_DAGGER] = 1;
+            g.sync_slots(0);
+            g.recompute(0);
+            g.units[0].gold = 1000;
+            let armed = g.units[0].damage;
+            // both into the backpack, in lane
+            assert!(g.move_item_slot(0, 0, 1, 0));
+            assert!(g.move_item_slot(0, 1, 1, 1));
+            assert_eq!(g.held(0), 0);
+            let bare = g.units[0].damage;
+            assert!(bare < armed);
+            match how {
+                "goal" => assert!(g.set_goal(Some(GALEBORNE_GREAVES))),
+                "buy" => assert!(g.buy(DAWNMILK_FLASK)),
+                _ => {
+                    g.inner.couriers[0].carry[DAWNMILK_FLASK] = 1;
+                    g.hand_over(0);
+                }
+            }
+            assert_eq!(
+                g.units[0].items[EMBER_BLADE] + g.units[0].items[BLINK_DAGGER],
+                2,
+                "{how}"
+            );
+            assert!(!g.item_ready(0, blink), "{how}: the Blink came out ready");
+            assert_eq!(g.units[0].damage, bare, "{how}: the Blade hit at once");
+            steps(&mut g, BACKPACK_CD + 0.1);
+            assert!(g.item_ready(0, blink), "{how}");
+            assert_eq!(g.units[0].damage, armed, "{how}");
+        }
+    }
+
+    /// Only the base waives the backpack delay: an item moved out of the
+    /// backpack at a side or hidden shop waits as it would in lane.
+    #[test]
+    fn only_the_base_waives_the_backpack_delay() {
+        let blink = active_slot(BLINK_DAGGER).unwrap();
+        for site in [Site::Side, Site::Hidden] {
+            let mut g = holding(0, BLINK_DAGGER);
+            g.sync_slots(0);
+            g.set_auto_buy(false);
+            assert!(g.move_item_slot(0, 0, 1, 0));
+            g.units[0].pos = SHOP_SITES.iter().find(|s| s.0 == site).unwrap().1;
+            let reach = g.shops_in_reach(0);
+            assert!(reach != 0 && reach & AT_BASE == 0, "{site:?}");
+            assert!(g.move_item_slot(1, 0, 0, 0));
+            assert_eq!(g.purse(0).backpack_cd[0], BACKPACK_CD, "{site:?}");
+            assert!(!g.item_ready(0, blink), "{site:?}");
+            // at the base it comes out ready
+            assert!(g.move_item_slot(0, 0, 1, 0));
+            g.units[0].pos = fountain(0);
+            assert!(g.move_item_slot(1, 0, 0, 0));
+            assert_eq!(g.purse(0).backpack_cd[0], 0.);
+            assert!(g.item_ready(0, blink));
+        }
+    }
+
+    /// The quick-buy goal's recipe is paid once its parts are carried, a part in
+    /// the backpack included.
+    #[test]
+    fn the_goal_recipe_counts_a_backpacked_part() {
+        let mut g = quiet(0);
+        g.set_auto_buy(false);
+        for k in [
+            EMBER_BLADE,
+            FOCUS_PRISM,
+            THIRST_FANG,
+            ASTRAL_ORB,
+            CAIRN_BELT,
+            BASTION_PLATE,
+        ] {
+            g.units[0].items[k] = 1;
+        }
+        g.inner.purse[0].backpack_pool[SWIFT_BOOTS] = 1;
+        g.sync_slots(0);
+        g.units[0].gold = 10_000;
+        assert!(g.set_goal(Some(GALEBORNE_GREAVES)));
+        assert_eq!(
+            g.owned(0, GALEBORNE_GREAVES),
+            1,
+            "the recipe was never paid"
+        );
+        assert_eq!(g.units[0].gold, 10_000 - ITEMS[GALEBORNE_GREAVES].cost);
+        assert_eq!(g.purse(0).goal, None);
     }
 
     #[test]
@@ -15531,6 +15856,70 @@ mod tests {
         assert_eq!(g.purse(0).stash[LODESTAR], 0);
         assert_eq!(g.purse(0).tp_scrolls, 1);
         assert_eq!(g.ledger(0).granted, price);
+    }
+
+    /// A scroll bought where no shop sells it waits in the stash like any item.
+    /// The courier, or the trip home, puts it in the scroll slot, never in a bag
+    /// slot, however full the bag and backpack are.
+    #[test]
+    fn a_scroll_bought_away_from_its_shops_waits_in_the_stash() {
+        let mut g = quiet(0);
+        g.set_auto_buy(false);
+        for k in [
+            EMBER_BLADE,
+            BASTION_PLATE,
+            FOCUS_PRISM,
+            SWIFT_BOOTS,
+            THIRST_FANG,
+            ASTRAL_ORB,
+        ] {
+            g.units[0].items[k] = 1;
+        }
+        for k in [CAIRN_BELT, PENUMBRA_SILK, MOONDEW_BEAD] {
+            g.inner.purse[0].backpack_pool[k] = 1;
+        }
+        g.sync_slots(0);
+        g.recompute(0);
+        g.units[0].gold = 1000;
+        assert_eq!(g.shops_in_reach(0), 0);
+        let plan = g.purchase_plan(0, LODESTAR).unwrap();
+        assert_eq!(plan.destination, Destination::Stash);
+        assert!(g.buy(LODESTAR));
+        assert_eq!(
+            g.purse(0).tp_scrolls,
+            0,
+            "a scroll bought in lane is in the slot"
+        );
+        assert_eq!(g.purse(0).stash[LODESTAR], 1);
+        assert!(!g.teleport(fountain(0)), "read a scroll still in the stash");
+        // the courier hands it over into the scroll slot, the bag full or not
+        assert_eq!(g.courier_delivery(), Delivery::Queued);
+        for _ in 0..90 * 30 {
+            g.step(1. / 30.);
+            if g.purse(0).tp_scrolls > 0 {
+                break;
+            }
+        }
+        assert_eq!(g.purse(0).tp_scrolls, 1, "never handed over");
+        assert_eq!(
+            g.units[0].items[LODESTAR] + g.purse(0).backpack_pool[LODESTAR],
+            0
+        );
+        assert_eq!(g.courier(0).carry[LODESTAR], 0);
+        assert_eq!(g.held(0), MAX_ITEMS);
+        // a side shop sells it in person: straight into the slot
+        g.units[0].pos = SHOP_SITES.iter().find(|s| s.0 == Site::Side).unwrap().1;
+        assert!(g.buy(LODESTAR));
+        assert_eq!(g.purse(0).tp_scrolls, 2);
+        // one bought in lane goes into the slot once the hero is home
+        g.units[0].pos = ARENA;
+        assert!(g.buy(LODESTAR));
+        assert_eq!(g.purse(0).stash[LODESTAR], 1);
+        g.units[0].pos = fountain(0);
+        steps(&mut g, 0.1);
+        assert_eq!(g.purse(0).tp_scrolls, 3);
+        assert_eq!(g.purse(0).stash[LODESTAR], 0);
+        assert_eq!(g.held(0), MAX_ITEMS);
     }
 
     /// A lab game with one Lodestar Scroll in the player's bag.
@@ -17214,6 +17603,42 @@ mod tests {
     }
 
     #[test]
+    fn bots_use_blink_dagger_to_initiate_on_enemies() {
+        let (mut g, slot) = using(3, BLINK_DAGGER);
+        let from = g.units[0].pos;
+        let enemy = 5;
+        g.units[enemy].pos = from + vec2(800., 0.);
+        let reach = g.units[0].range + 150.;
+        assert!(from.distance(g.units[enemy].pos) > reach);
+        g.ai_blink_at(0, enemy, 1.5);
+        assert!(g.units[0].pos.distance(g.units[enemy].pos) <= reach);
+        assert!(g.units[0].pos.distance(from) > 400.);
+        assert_eq!(g.inner.ex[0].item_cd[slot], ITEM_COOLDOWN[slot]);
+        assert_eq!(g.inner.item_uses[slot], 1);
+    }
+
+    #[test]
+    fn bots_use_blink_dagger_to_escape_when_damage_allows() {
+        let (mut g, slot) = using(0, BLINK_DAGGER);
+        let from = g.units[0].pos;
+        let chaser = 5;
+        g.units[0].hp = 0.2 * g.units[0].max_hp;
+        g.units[chaser].pos = from + vec2(250., 0.);
+        let chaser_pos = g.units[chaser].pos;
+        let before = from.distance(chaser_pos);
+        g.inner.ex[0].blink_lock = BLINK_LOCK;
+        g.ai_escape(0, chaser);
+        assert_eq!(g.units[0].pos, from, "damage-locked Blink still fired");
+        assert_eq!(g.inner.ex[0].item_cd[slot], 0.);
+
+        g.inner.ex[0].blink_lock = 0.;
+        g.ai_escape(0, chaser);
+        assert!(g.units[0].pos.distance(chaser_pos) > before + 150.);
+        assert_eq!(g.inner.ex[0].item_cd[slot], ITEM_COOLDOWN[slot]);
+        assert_eq!(g.inner.item_uses[slot], 1);
+    }
+
+    #[test]
     fn wave1_backpack_tp_and_zone_moves_preserve_stats_and_ledger() {
         let mut g = quiet(0);
         g.units[0].pos = fountain(0);
@@ -17353,6 +17778,49 @@ mod tests {
         g.on_death(tower, 5);
         assert_eq!(g.inner.fortify_cd[0], 0.);
         assert!(g.fortify());
+    }
+
+    #[test]
+    fn bots_fortify_weak_tower_as_enemy_heroes_close_in() {
+        let mut g = quiet(0);
+        let tower = tower_index(0, 1, 0);
+        let at = g.units[tower].pos;
+        g.units[tower].hp = 0.39 * g.units[tower].max_hp;
+        g.bot_fortify(0);
+        assert_eq!(g.inner.fortify_left[0], 0., "fortified without a siege");
+
+        let enemy = 5;
+        g.units[enemy].pos = at + vec2(500., 0.);
+        g.inner.ex[enemy].order = Order::AttackMove(at);
+        g.update_sight();
+        g.units[tower].hp = 0.8 * g.units[tower].max_hp;
+        g.bot_fortify(0);
+        assert_eq!(g.inner.fortify_left[0], 0., "fortified a healthy tower");
+
+        g.units[tower].hp = 0.39 * g.units[tower].max_hp;
+        g.bot_fortify(0);
+        assert!(g.inner.fortify_left[0] > 0.);
+        assert!(cues(&g).contains(&Cue::Fortify { team: 0 }));
+    }
+
+    #[test]
+    fn bots_fortify_tower_under_creep_siege() {
+        let mut g = quiet(0);
+        let tower = tower_index(0, 1, 0);
+        let at = g.units[tower].pos;
+        g.units[tower].hp = 0.2 * g.units[tower].max_hp;
+        for k in 0..2 {
+            creep(&mut g, 1, Kind::Melee, at + vec2(150. + 50. * k as f32, 0.));
+        }
+        g.update_sight();
+        g.bot_fortify(0);
+        assert_eq!(g.inner.fortify_left[0], 0., "two creeps wasted fortify");
+
+        creep(&mut g, 1, Kind::Melee, at + vec2(250., 0.));
+        g.update_sight();
+        g.bot_fortify(0);
+        assert!(g.inner.fortify_left[0] > 0.);
+        assert!(cues(&g).contains(&Cue::Fortify { team: 0 }));
     }
 
     #[test]

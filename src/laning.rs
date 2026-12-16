@@ -1391,9 +1391,8 @@ impl Game {
             && !self.answering(j)
     }
 
-    /// Team planner, once a second: send bots to an allied structure under
-    /// attack, and now and then send one or two from other lanes to catch an
-    /// isolated enemy hero.
+    /// Fortify a weak structure under a visible hero push, or a tower below 25%
+    /// health with three enemy lane creeps in siege range.
     fn bot_fortify(&mut self, team: usize) {
         if self.inner.fortify_cd[team] > 0. || self.inner.fortify_left[team] > 0. {
             return;
@@ -1411,19 +1410,44 @@ impl Game {
             if !weak {
                 return false;
             }
-            (0..10).any(|j| {
-                self.units[j].team != team
-                    && self.alive(j)
-                    && self.units[j].pos.distance(u.pos) <= 1000.
-                    && (self.inner.ex[j].target == Some(self.tag(s))
-                        || matches!(self.inner.ex[j].order, Order::Attack(t, _) if t == s))
-            })
+            let hero_siege = (0..10).any(|j| {
+                if self.units[j].team == team
+                    || !self.alive(j)
+                    || self.hidden(j, team)
+                    || self.units[j].pos.distance(u.pos) > 1000.
+                {
+                    return false;
+                }
+                let e = &self.inner.ex[j];
+                e.target == Some(self.tag(s))
+                    || matches!(e.order, Order::Attack(t, _) if t == s)
+                    || matches!(e.order, Order::AttackMove(at) if at.distance(u.pos) <= 600.)
+            });
+            let creep_siege = u.kind == Kind::Tower
+                && u.hp < 0.25 * u.max_hp
+                && (FIRST_MINION..self.units.len())
+                    .filter(|&m| {
+                        let c = &self.units[m];
+                        c.team != team
+                            && is_minion(c.kind)
+                            && self.inner.ex[m].owner.is_none()
+                            && self.alive(m)
+                            && !self.hidden(m, team)
+                            && c.pos.distance(u.pos) <= self.units[s].range
+                    })
+                    .take(3)
+                    .count()
+                    == 3;
+            hero_siege || creep_siege
         });
         if threatened {
             self.fortify_by(team);
         }
     }
 
+    /// Team planner, once a second: send bots to an allied structure under
+    /// attack, and now and then send one or two from other lanes to catch an
+    /// isolated enemy hero.
     fn plan_team(&mut self, team: usize) {
         let et = 1 - team;
         let now = self.time;
@@ -4072,9 +4096,12 @@ mod laning_tests {
         assert!(e.last_hit_error() > n.last_hit_error() && n.last_hit_error() > h.last_hit_error());
         assert!(e.gank_chance() < n.gank_chance() && n.gank_chance() < h.gank_chance());
         assert!(!e.teamwork() && n.teamwork() && h.teamwork());
-        // and play a sharper match: hard beats easy from either side
+        // and play a sharper match: hard beats easy from either side. Twelve
+        // matches, not four: float maths differs a little between platforms,
+        // so each OS plays different matches and a small sample flips on luck
+        // (hard won 14 of 16 on macOS when this was widened)
         let mut hard_wins = 0;
-        for (k, seed) in [41u64, 42, 43, 44].into_iter().enumerate() {
+        for (k, seed) in (41u64..53).enumerate() {
             let hard = k % 2;
             let mut g = Game::with_seed(k, seed);
             g.set_difficulty(hard, Difficulty::Hard);
@@ -4083,8 +4110,8 @@ mod laning_tests {
             hard_wins += (m.winner == Some(hard)) as usize;
         }
         assert!(
-            hard_wins >= 3,
-            "hard bots won {hard_wins} of 4 against easy ones"
+            hard_wins >= 8,
+            "hard bots won {hard_wins} of 12 against easy ones"
         );
     }
 

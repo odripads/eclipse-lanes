@@ -1127,9 +1127,10 @@ func on_bash(pos: Vector2) -> void:
 func ping() -> void:
 	ui("ping")
 
-## A radial chat-wheel callout (0 Push, 1 Attack, 2 Tharvok, 3 Get Back, 4 Defend, 5 Group Up).
+## A radial chat-wheel callout (Y: 0..5, U: 6..11).
 func chat_wheel(call: int) -> void:
-	const CLIPS := ["ping@1.12", "ping@1.22", "ping@0.78", "ping@0.86", "ping@0.96", "ping@1.04"]
+	const CLIPS := ["ping@1.12", "ping@1.22", "ping@0.78", "ping@0.86", "ping@0.96", "ping@1.04",
+		"ping@1.08", "ping@1.28", "ping@1.18", "ping@0.82", "ping@1.0", "ping@0.92"]
 	play(CLIPS[clampi(call, 0, CLIPS.size() - 1)], 0.42, 0.08)
 
 # ------------------------------------------------------------------ match events
@@ -1174,7 +1175,7 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 		var a := int(c[b + 4])
 		var x := int(c[b + 5])
 		var big: bool = t == Defs.Cue.SHRINE_CLAIM or t == Defs.Cue.TOWER_FALL \
-			or t == Defs.Cue.BOSS_SLAIN or t == Defs.Cue.EMBER_SAVE \
+			or t == Defs.Cue.BOSS_SLAIN or t == Defs.Cue.EMBER_SAVE or t == Defs.C_FORTIFY \
 			or (t == Defs.Cue.DEATH and kind_of.call(a) in [Defs.K_HERO, Defs.K_TOWER, Defs.K_CORE] and c[b + Defs.C_NEWS] == 0.0) \
 			or ((t == Defs.Cue.CAST or t == Defs.Cue.SPELL_IMPACT) and x == 3 and kind_of.call(a) == Defs.K_HERO)
 		if big:
@@ -1329,6 +1330,9 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 				if a == my_team:
 					play("alarm", 0.35, 5.0)
 					announce("vo_tower_attack")
+			Defs.C_FORTIFY:
+				play("shield@0.8" if a == my_team else "shield@0.65", 0.72, 0.5)
+				play("favor" if a == my_team else "lantern@0.8", 0.52, 0.5)
 			Defs.Cue.ITEM_USE:
 				# each item with a use has its own clip
 				var clips := _item_clips()

@@ -124,6 +124,9 @@ static func panel(ci: CanvasItem, r: Rect2, fill := INK, border := GOLD, radius 
 			sb.shadow_color = Color(0, 0, 0, 0.5)
 			sb.shadow_size = 10
 			sb.shadow_offset = Vector2(0, 4)
+		# (bounded like the carvings: a colour that fades, a toast's, makes a style a frame)
+		if _boxes.size() > 256:
+			_boxes.clear()
 		_boxes[key] = sb
 	ci.draw_style_box(sb, r)
 	if r.size.x < 8.0 or r.size.y < 8.0:

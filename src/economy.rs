@@ -205,8 +205,39 @@ fn ordered_slots<const N: usize>(
     out
 }
 
+/// Item kinds, the dearest first (equal prices in index order): the order free
+/// active slots are handed out in (`split_carried`), so an item just completed
+/// takes the slot its part left before a cheap part waiting in the backpack.
+const BY_WORTH: [usize; ITEM_KINDS] = {
+    let mut order = [0; ITEM_KINDS];
+    let mut i = 0;
+    while i < ITEM_KINDS {
+        order[i] = i;
+        i += 1;
+    }
+    // a stable insertion sort by full price
+    let mut i = 1;
+    while i < ITEM_KINDS {
+        let mut j = i;
+        while j > 0 && full_cost(order[j - 1]) < full_cost(order[j]) {
+            let k = order[j];
+            order[j] = order[j - 1];
+            order[j - 1] = k;
+            j -= 1;
+        }
+        i += 1;
+    }
+    order
+};
+
+/// Hero's six active slots and backpack counts: compared before and after a
+/// re-sort to find what it brought out of the backpack (`unpack_delay`).
+type BagLayout = ([Option<usize>; MAX_ITEMS], [usize; ITEM_KINDS]);
+
 /// Split active and backpack counts after recipes, keeping existing active items
-/// active whenever possible. The combined pool fits in at most nine slots.
+/// active whenever possible (a consumable stack keeps a slot only if it had
+/// one, so a new one never benches an item); free active slots then go to the
+/// dearest items (`BY_WORTH`). The combined pool fits in at most nine slots.
 fn split_carried(
     combined: [usize; ITEM_KINDS],
     preferred: [usize; ITEM_KINDS],
@@ -214,7 +245,11 @@ fn split_carried(
     let mut active = [0; ITEM_KINDS];
     let mut left = combined;
     for k in 0..ITEM_KINDS {
-        let copies = if stacks(k) { 1 } else { preferred[k] };
+        let copies = if stacks(k) {
+            preferred[k].min(1)
+        } else {
+            preferred[k]
+        };
         for _ in 0..copies {
             if left[k] == 0 {
                 break;
@@ -228,7 +263,7 @@ fn split_carried(
             left[k] -= 1;
         }
     }
-    for k in 0..ITEM_KINDS {
+    for k in BY_WORTH {
         while left[k] > 0 {
             let mut next = active;
             next[k] += 1;
@@ -607,10 +642,9 @@ impl Game {
         }
         let reach = self.shops_in_reach(i);
         let p = &self.inner.purse[i];
-        if k == LODESTAR {
-            if shop_stock(k) & reach == 0 && ITEMS[k].sold & AT_BASE == 0 {
-                return Err(PurchaseRefusal::Unavailable);
-            }
+        // a scroll bought in person goes straight into the scroll slot; bought
+        // anywhere else, it waits in the stash like any item
+        if k == LODESTAR && shop_stock(k) & reach != 0 {
             return Ok(Deal {
                 gold: ITEMS[k].cost,
                 inv: self.units[i].items,
@@ -646,8 +680,9 @@ impl Game {
             }
             recipes[c] += pay[c];
         }
-        let combine_zones = !self.ember_reviving(i);
-        combine_pools(&mut inv, &mut stash, &mut recipes, combine_zones, &self.carried(i));
+        // the stash and what the hero carries meet only at its base shop
+        let together = reach & AT_BASE != 0 && !self.ember_reviving(i);
+        combine_pools(&mut inv, &mut stash, &mut recipes, together, &self.carried(i));
         while slots_used(&inv) > MAX_ITEMS + BACKPACK_SLOTS {
             let spill = std::iter::once(k)
                 .chain((0..ITEM_KINDS).rev().filter(|&c| buy[c] > 0))
@@ -742,6 +777,7 @@ impl Game {
         }
         let goal = self.inner.purse[i].goal;
         let had = goal.map_or(0, |g| self.owned(i, g));
+        let bag_before = self.bag_layout(i);
         if k == WATCHLIGHT {
             let t = self.units[i].team.min(1);
             self.inner.ward_stock[t] -= 1;
@@ -751,7 +787,7 @@ impl Game {
         let p = &mut self.inner.purse[i];
         p.ledger.spent += d.gold;
         p.backpack_pool = d.backpack;
-        if k == LODESTAR {
+        if k == LODESTAR && d.destination == Destination::Bag {
             p.tp_scrolls += 1;
         }
         p.stash = d.stash;
@@ -760,7 +796,7 @@ impl Game {
         if goal.is_some_and(|g| self.owned(i, g) > had) {
             self.inner.purse[i].goal = None;
         }
-        self.after_change(i, true);
+        self.after_change_from(i, true, bag_before);
         true
     }
 
@@ -785,10 +821,29 @@ impl Game {
     /// the inventory at the base shop, a goal reached is cleared, the goal's
     /// recipes are paid once its parts are together, and slots and stats follow.
     fn after_change(&mut self, i: usize, changed: bool) {
+        let bag_before = self.bag_layout(i);
+        self.after_change_from(i, changed, bag_before);
+    }
+
+    /// `after_change` for a change already made to the bag, `bag_before` being
+    /// its layout from before that change (`bag_layout`).
+    fn after_change_from(&mut self, i: usize, changed: bool, bag_before: BagLayout) {
         let held = self.units[i].items;
         let held_backpack = self.inner.purse[i].backpack_pool;
         let goal_had = self.inner.purse[i].goal.map_or(0, |g| self.owned(i, g));
         let carried = self.carried(i);
+        // a scroll on the hero (or in the stash, once home) goes into the
+        // scroll slot, whatever room the bag has
+        let home = self.shops_in_reach(i) & AT_BASE != 0;
+        let p = &mut self.inner.purse[i];
+        let stashed = if home {
+            std::mem::take(&mut p.stash[LODESTAR])
+        } else {
+            0
+        };
+        p.tp_scrolls += stashed
+            + std::mem::take(&mut p.backpack_pool[LODESTAR])
+            + std::mem::take(&mut self.units[i].items[LODESTAR]);
         for _ in 0..4 {
             let together = self.shops_in_reach(i) & AT_BASE != 0;
             let combine_zones = !self.ember_reviving(i);
@@ -796,7 +851,13 @@ impl Game {
             let preferred = self.units[i].items;
             let mut combined = sum_pools(&preferred, &p.backpack_pool);
             let before = combined.iter().zip(p.stash.iter()).map(|(a, b)| a + b).sum::<usize>();
-            combine_pools(&mut combined, &mut p.stash, &mut p.recipes, combine_zones, &carried);
+            combine_pools(
+                &mut combined,
+                &mut p.stash,
+                &mut p.recipes,
+                together && combine_zones,
+                &carried,
+            );
             if together {
                 // the stash empties into active inventory, then backpack, at base
                 for k in 0..ITEM_KINDS {
@@ -827,6 +888,8 @@ impl Game {
             }
         }
         self.sync_slots(i);
+        // before the stats, which leave out an item still waiting
+        self.unpack_delay(i, bag_before);
         if changed || self.units[i].items != held || self.inner.purse[i].backpack_pool != held_backpack {
             self.recompute(i);
         }
@@ -834,6 +897,33 @@ impl Game {
             && (0..ITEM_KINDS).any(|k| ITEMS[k].category == Category::Upgrade && self.owned(i, k) > 0)
         {
             self.inner.purse[i].first_done = Some(self.time);
+        }
+    }
+
+    fn bag_layout(&self, i: usize) -> BagLayout {
+        (self.item_slots(i), self.inner.purse[i].backpack_pool)
+    }
+
+    /// Away from the base shop, an item a re-sort brought out of the backpack
+    /// (into a slot a sale, a used charge or a recipe freed, say) waits
+    /// `BACKPACK_CD` like one moved by hand, so the bag never swaps for free.
+    fn unpack_delay(&mut self, i: usize, bag_before: BagLayout) {
+        if self.shops_in_reach(i) & AT_BASE != 0 {
+            return;
+        }
+        let (slots, backpack) = bag_before;
+        let now = self.item_slots(i);
+        let p = &mut self.inner.purse[i];
+        let mut out: [usize; ITEM_KINDS] =
+            std::array::from_fn(|k| backpack[k].saturating_sub(p.backpack_pool[k]));
+        for s in 0..MAX_ITEMS {
+            let Some(k) = now[s] else {
+                continue;
+            };
+            if slots[s] != Some(k) && out[k] > 0 {
+                out[k] -= 1;
+                p.backpack_cd[s] = BACKPACK_CD;
+            }
         }
     }
 
@@ -865,7 +955,7 @@ impl Game {
             p.recipes[k] == 0
                 && gold >= ITEMS[k].cost
                 && !self.has_unique_active(i, k)
-                && (pool_has(&inv, parts)
+                && (pool_has(&held, parts)
                     || pool_has(&p.stash, parts)
                     || (together && pool_has(&both, parts)))
         });
@@ -1224,7 +1314,8 @@ impl Game {
             } else {
                 stash[to_idx] = from_k;
             }
-            let shops = self.shops_in_reach(i);
+            // only the base waives the delay, not a side or hidden shop
+            let shops = self.shops_in_reach(i) & AT_BASE;
             if from_zone == 0 {
                 self.inner.purse[i].backpack_cd[from_idx] = if to_k.is_some()
                     && to_zone == 1
@@ -1345,7 +1436,8 @@ impl Game {
             &self.inner.purse[i].recipes,
             &[0; ITEM_KINDS],
         );
-        if !self.hand_over_plan(i, carry, stash).moved {
+        // a scroll always fits: it goes into the scroll slot
+        if carry[LODESTAR] == 0 && !self.hand_over_plan(i, carry, stash).moved {
             return Delivery::NoSpace;
         }
         self.inner.couriers[i].called = true;
@@ -1583,12 +1675,16 @@ impl Game {
     }
 
     /// Hero `h`'s courier gives it what fits in its inventory, including
-    /// anything that forms immediately from the handover.
+    /// anything that forms immediately from the handover, and every scroll it
+    /// carries (into the scroll slot, whatever room the bag has).
     fn hand_over(&mut self, h: usize) {
         let goal = self.inner.purse[h].goal;
         let had = goal.map_or(0, |g| self.owned(h, g));
+        let bag_before = self.bag_layout(h);
+        let scrolls = std::mem::take(&mut self.inner.couriers[h].carry[LODESTAR]);
+        self.inner.purse[h].tp_scrolls += scrolls;
         let plan = self.hand_over_plan(h, self.inner.couriers[h].carry, self.inner.purse[h].stash);
-        if plan.moved {
+        if plan.moved || scrolls > 0 {
             self.units[h].items = plan.inv;
             self.inner.purse[h].backpack_pool = plan.backpack;
             self.inner.purse[h].stash = plan.stash;
@@ -1601,7 +1697,7 @@ impl Game {
             c.deliveries += 1;
             let at = self.units[h].pos;
             self.cue(at, Cue::Delivered { unit: h });
-            self.after_change(h, true);
+            self.after_change_from(h, true, bag_before);
         }
     }
 

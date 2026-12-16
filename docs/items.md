@@ -133,8 +133,10 @@ are and send their own courier for whatever waits in their stash.
 ## The Lodestar Scroll
 
 A teleport. Every hero starts with one and is given one more each time it
-dies; more cost 100 at the base and side shops. They stack in one slot and
-can't be sold (the free ones would mint gold).
+dies; more cost 100 at the base and side shops. Bought anywhere else, a scroll
+waits in the stash like any item until the courier brings it or you are home.
+They stack in one slot of their own, outside the inventory, and can't be sold
+(the free ones would mint gold).
 
 - **T** (or the scroll's slot key) aims it; a **left click** in the world or on
   the minimap picks the allied tower nearest the click, or the fountain area if
@@ -193,7 +195,12 @@ The twelve actives of the boots branches and the new finals:
 
 Bots use all twelve: a hurt or slowed bot steadies itself or braces, a fleeing
 one quicksteps, sprints or dashes home, a bot in a fight hexes, rallies,
-frenzies, bursts or wards, and a support refills its allies' mana.
+frenzies, bursts or wards, and a support refills its allies' mana. A Blink
+Dagger carries a bot onto a kill just beyond its reach, or away toward home
+when it is low and no damage from an enemy hero or summon has locked the
+dagger. The support builds put Highcrest Banner on Rylith and Sylvarch and
+Emberveil Cloak on Dazelle; the offlane builds put Sovereign Cuirass on Svardan
+and Tor and Oathblood Offering on Bramgar.
 
 The passives:
 
@@ -345,7 +352,7 @@ does not).
 | Penumbra Silk | Defence | 900 | +15% evasion | Wraithsilk Cloak |
 | Sunforged Core | Attack | 1300 | +40 attack damage | Dawnsplitter, Horizon Glaive |
 | Eventide Heartstone | Magic | 1400 | +10 to every attribute | Starwell Orb |
-| Blink Dagger | Attack | 2250 | Use, Blink Dagger: step up to 1200 toward the point and disjoint incoming projectiles; disabled for 3 s after taking enemy hero damage (15 s cooldown) |  |
+| Blink Dagger | Attack | 2250 | Use, Blink Dagger: step up to 1200 toward the point and disjoint incoming projectiles; disabled for 3 s after taking damage from an enemy hero or summon (15 s cooldown) |  |
 <!-- /item-basics -->
 
 ### Completed items
@@ -616,8 +623,8 @@ does not).
 | --- | --- | --- | --- | --- |
 | Windra | Dawnmilk Flask | Thirst Fang, Galefeather Sash | Hasteweave Boots | Gloamfang Saber, Rushgale Striders, Dawnsplitter, Horizon Glaive |
 | Svardan | Dawnmilk Flask | Quickthorn Gloves, Duskhide Vest | Galeborne Greaves | Cairnstone Mantle, Rampart Greaves, Brightiron Cleaver, Sovereign Cuirass |
-| Rylith | Dawnmilk Flask | Astral Orb, Moondew Bead | Sunstride Sabatons | Duskglass Diadem, Hearthward Lantern, Wellspring Sabatons, Dawnchime Censer |
-| Tor | Dawnmilk Flask | Cairn Belt, Duskhide Vest | Galeborne Greaves | Cairnstone Mantle, Blink Dagger, Rampart Greaves, Skyrift Shard |
+| Rylith | Dawnmilk Flask | Astral Orb, Moondew Bead | Sunstride Sabatons | Duskglass Diadem, Highcrest Banner, Wellspring Sabatons, Dawnchime Censer |
+| Tor | Dawnmilk Flask | Cairn Belt, Duskhide Vest | Galeborne Greaves | Cairnstone Mantle, Blink Dagger, Rampart Greaves, Sovereign Cuirass |
 | Mortessa | Dawnmilk Flask | Ember Blade, Galefeather Sash | Hasteweave Boots | Gloamfang Saber, Wayglass Shard, Rushgale Striders, Bloodmoon Fang |
 | Embra | Dawnmilk Flask | Astral Orb, Moondew Bead | Sunstride Sabatons | Duskglass Diadem, Wayglass Shard, Arcflare Wand, Wellspring Sabatons |
 | Sylvarch | Dawnmilk Flask | Dewleaf Sprig, Duskhide Vest | Sunstride Sabatons | Hearthward Lantern, Highcrest Banner, Wellspring Sabatons, Frostveil Halo |
