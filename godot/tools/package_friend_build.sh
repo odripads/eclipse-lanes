@@ -15,14 +15,20 @@
 # to put them elsewhere. --keep leaves the stage (and its imported assets) for the next run.
 set -eu
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
+export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
 SSD=/Volumes/SSDODRI25
 STAGE=${ECLIPSE_STAGE:-$SSD/eclipse-builds/stage}
 TARGET=${ECLIPSE_CARGO_TARGET:-$SSD/eclipse-builds/cargo-target}
 OUT=${ECLIPSE_BUILDS:-$SSD/eclipse-builds}
+case "$STAGE$TARGET$OUT" in
+  *"$SSD"*) [ -d "$SSD" ] || {
+    echo "$SSD isn't mounted: plug the SSD in, or set ECLIPSE_STAGE, ECLIPSE_CARGO_TARGET and ECLIPSE_BUILDS"
+    exit 1
+  } ;;
+esac
 GODOT=${GODOT:-$(command -v godot || echo /Applications/Godot.app/Contents/MacOS/Godot)}
 KEEP=0
 [ "${1:-}" = "--keep" ] && KEEP=1
-export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
 export CARGO_TARGET_DIR="$TARGET"
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-2}
 mkdir -p "$OUT" "$TARGET" "$OUT/tmp"
