@@ -4444,8 +4444,9 @@ impl Game {
                 self.fx(pos, tp, STORM_RADIUS, team, 0.3, 3);
             }
             (1, 3) => {
+                let t = 8. + self.ctx_duration();
                 let e = &mut self.inner.ex[i];
-                e.rage = 8.;
+                e.rage = t;
                 e.rage_dmg = rv([40., 60., 80., 80.]);
                 e.slow = 0.;
                 e.root = 0.;
@@ -4478,7 +4479,9 @@ impl Game {
                 let t = rv([1.2, 1.5, 1.8, 2.1]);
                 self.assist_tag(i, tgt);
                 self.root(tgt, t);
-                self.add_dot(i, tgt, rv([40., 55., 70., 85.]) + 0.2 * ap, t, 20);
+                // it hurts for as long as the root holds, talent included
+                let held = t + self.ctx_duration();
+                self.add_dot(i, tgt, rv([40., 55., 70., 85.]) + 0.2 * ap, held, 20);
                 self.fx(pos, tp, 40., team, 0.4, 3);
                 self.fx(tp, tp, 60., team, 0.5, 20);
             }
@@ -4577,7 +4580,8 @@ impl Game {
                 let t = rv([1.2, 1.6, 2., 2.4]);
                 self.assist_tag(i, tgt);
                 self.root(tgt, t);
-                self.add_dot(i, tgt, rv([36., 50., 64., 78.]) + 0.2 * ap, t, 8);
+                let held = t + self.ctx_duration();
+                self.add_dot(i, tgt, rv([36., 50., 64., 78.]) + 0.2 * ap, held, 8);
                 self.fx(pos, tp, 40., team, 0.5, 8);
             }
             (6, 1) => {
@@ -4632,9 +4636,11 @@ impl Game {
                 for j in self.aoe_targets(team, pos, CALL_RADIUS) {
                     self.taunt(j, i, t);
                 }
+                // the hide holds as long as the taunt, talent included
+                let held = t + self.ctx_duration();
                 let e = &mut self.inner.ex[i];
                 e.armor = rv([12., 16., 20., 24.]);
-                e.armor_t = t;
+                e.armor_t = held;
                 e.thorns = 0.;
                 self.fx(pos, pos, CALL_RADIUS, team, 0.5, 3);
             }
