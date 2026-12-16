@@ -7812,8 +7812,18 @@ impl Game {
             return;
         }
         if e.manual {
-            self.act_manual(i, dt);
-            return;
+            if self.is_human(owner) {
+                self.act_manual(i, dt);
+                return;
+            }
+            // its player is gone (the seat went to the bots, or the autopilot
+            // took over): the order ends, and it plays on its own
+            self.interrupt(i);
+            let e = &mut self.inner.ex[i];
+            e.manual = false;
+            e.order = Order::Idle;
+            e.target = None;
+            e.plan = Plan::default();
         }
         let team = self.units[i].team;
         let home = self.units[owner].pos;

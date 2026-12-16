@@ -1426,6 +1426,45 @@ pub(crate) mod micro_tests {
         assert!(g.units[f].hp > g.units[f].max_hp * 0.95);
     }
 
+    /// A summon on its player's order drops the order once the bots take the
+    /// seat (the player dropped, or the autopilot took over): it comes back to
+    /// its owner's side and keeps no stale order for the player's return.
+    #[test]
+    fn summons_drop_a_departed_players_order() {
+        // (lineup, the summoning ability): Vespera's Familiars, Bramgar's bear
+        for (picks, slot) in [
+            ([15, 1, 2, 3, 4, 5, 6, 7, 8, 9], 3),
+            ([14, 1, 2, 3, 4, 5, 6, 7, 8, 9], 0),
+        ] {
+            for autopilot in [false, true] {
+                let mut g = lab(picks);
+                level_to(&mut g, 0, 6);
+                assert!(cast_at(&mut g, 0, slot, 1, SPOT + vec2(100., 0.)));
+                let pets = g.owned_controllables(0);
+                assert!(!pets.is_empty());
+                for &f in &pets {
+                    assert!(g.order_unit_ground_by(0, f, SPOT + vec2(0., 300.), false));
+                }
+                run(&mut g, 2.);
+                if autopilot {
+                    g.inner.autopilot = true;
+                } else {
+                    g.set_human_mask(0);
+                }
+                g.units[0].pos = nav::grid().nearest_open(SPOT + vec2(1600., 0.));
+                g.inner.ex[0].stun = 1e6;
+                run(&mut g, 8.);
+                let owner = g.units[0].pos;
+                for &f in &pets {
+                    let d = g.units[f].pos.distance(owner);
+                    let who = HEROES[picks[0]];
+                    assert!(d < 1200., "{who} autopilot={autopilot}: {d} from its owner");
+                    assert!(!g.inner.ex[f].manual, "{who} autopilot={autopilot}");
+                }
+            }
+        }
+    }
+
     // ------------------------------------------------------------ human seats
 
     #[test]
