@@ -603,8 +603,10 @@ func _on_desync(t: int, seat: int, who: String) -> void:
 	if role == Role.CLIENT:
 		print("NETDESYNC tick=%d seat=%d name=%s (reported by the host)" % [t, seat, who])
 	desync = {"tick": t, "seat": seat, "name": who}
+	# The host names the peer that differs; that peer itself is out of sync with the host.
+	var other := "the host" if role == Role.CLIENT and seat == my_seat else who
 	ended.emit("Out of sync at %s with %s: the match can't go on. This is a bug (please report it)." % [
-		Defs.clock(t / 30.0), who], false)
+		Defs.clock(t / 30.0), other], false)
 
 ## Pause or resume the match for everyone (the host's Esc).
 func set_paused(on: bool) -> void:

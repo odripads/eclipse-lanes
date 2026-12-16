@@ -5843,7 +5843,8 @@ func _online_loopback() -> void:
 		cg2.test_place(5, 1000.0, 1000.0)
 	var is_desynced := func() -> bool: return not host.desync.is_empty() and String(cp["ended"]) != ""
 	var caught_desync: bool = await _net_run(hp, cp, is_desynced, 15.0)
-	_check("online", caught_desync and String(cp["ended"]).begins_with("Out of sync") and String(hp["ended"]).begins_with("Out of sync"),
+	_check("online", caught_desync and String(cp["ended"]).begins_with("Out of sync") and String(hp["ended"]).begins_with("Out of sync")
+			and String(hp["ended"]).contains("with Clienty") and String(cp["ended"]).contains("with the host"),
 		"a forced difference on the client is caught at tick %d (%s): the host says \"%s\", the client \"%s\"" % [
 			int(host.desync.get("tick", -1)), caught_desync, hp["ended"], cp["ended"]])
 	host.close()
