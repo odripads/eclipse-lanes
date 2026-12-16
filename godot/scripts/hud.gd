@@ -99,6 +99,7 @@ var _fountains: Array[Vector2] = []
 var _courier_homes := PackedVector2Array()
 var _fountain_r := 0.0
 var _fountain_burn_r := 0.0
+var settings_ui: SettingsUi
 
 func setup(b: Battle) -> void:
 	battle = b
@@ -110,6 +111,9 @@ func setup(b: Battle) -> void:
 	root.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	root.draw.connect(_draw_all)
 	add_child(root)
+	settings_ui = SettingsUi.new()
+	add_child(settings_ui)
+	settings_ui.setup({"world": b.world, "audio": b.audio, "battle": b, "app": b.get_parent()})
 	portrait = Portrait.new()
 	add_child(portrait)
 	portrait.setup(Vector2i(192, 192), false)
@@ -371,8 +375,21 @@ func show_end(victory: bool) -> void:
 func on_player_death(hits: Array) -> void:
 	_recap = hits.duplicate()
 
+func open_settings(initial_tab := -1) -> void:
+	if settings_ui == null:
+		settings_ui = SettingsUi.new()
+		add_child(settings_ui)
+		if battle:
+			settings_ui.setup({"world": battle.world, "audio": battle.audio, "battle": battle, "app": battle.get_parent()})
+		else:
+			settings_ui.setup({})
+	settings_ui.open(initial_tab)
+
+func settings_open() -> bool:
+	return settings_ui != null and settings_ui.is_open()
+
 func modal() -> bool:
-	return _pause or _end != 0
+	return _pause or _end != 0 or settings_open()
 
 func mouse_over_ui() -> bool:
 	if root == null:
@@ -412,7 +429,7 @@ func blocks_edge_pan_at(m: Vector2) -> bool:
 # ------------------------------------------------------------------ input
 
 func _input(e: InputEvent) -> void:
-	if battle == null or not battle.input_enabled or battle.loading:
+	if battle == null or not battle.input_enabled or battle.loading or settings_open():
 		return
 	if battle.chat_wheel_open:
 		if e is InputEventMouseMotion:
@@ -459,11 +476,15 @@ func _input(e: InputEvent) -> void:
 		match hit:
 			"btn_resume":
 				battle.set_paused(false)
+			"btn_settings":
+				open_settings(0)
 			"btn_rematch":
-				battle.leave.emit(true)
+				battle.leave.emit("rematch")
 			"btn_menu":
-				battle.leave.emit(false)
-		if hit.begins_with("btn") and battle.audio:
+				battle.leave.emit("select")
+			"btn_home":
+				battle.leave.emit("home")
+		if hit.begins_with("btn") and hit != "btn_settings" and battle.audio:
 			battle.audio.ui("ui_click")
 		return
 	if mb.button_index != MOUSE_BUTTON_LEFT and mb.button_index != MOUSE_BUTTON_RIGHT:
@@ -570,6 +591,8 @@ func _input(e: InputEvent) -> void:
 		battle.drink_pearl()
 	elif hit == "pause_btn":
 		battle.set_paused(true)
+	elif hit == "settings_btn":
+		open_settings(0)
 	elif hit == "follow_btn":
 		battle.rig.follow = true
 	elif hit == "buyback_btn":
@@ -1340,7 +1363,7 @@ func _warning(st: Dictionary) -> String:
 		var k := int(battle.cur[battle.last_lock * Defs.U_STRIDE + Defs.U_KIND])
 		return ("Tower" if k == Defs.K_TOWER else "Core") + " targeting you    •    Retreat"
 	if float(st["hp"]) / maxf(float(st["max_hp"]), 1.0) < 0.3:
-		return "Low health    •    H to walk home"
+		return "Low health    •    %s to walk home" % Settings.label_for("home")
 	return ""
 
 func _top_bar() -> void:
@@ -1354,11 +1377,18 @@ func _top_bar() -> void:
 	Ui.mid(root, "Dawn  ·  Dusk", cx, 58, 12, Defs.SOFT)
 	rects["topbar"] = top_rect(_vp)
 	_top_heroes()
-	# left: personal tally
+	# left: personal tally + compact Settings gear button
 	var st: Dictionary = battle.stats
 	var l := Rect2(14, 12, 330, 44)
 	Ui.panel(root, l, Defs.INK, Color(Defs.SOFT, 0.4))
 	Ui.fit(root, "%d / %d / %d    •    %d / %d LH / DN    •    Tab" % [st["kills"], st["deaths"], st.get("assists", 0), st["cs"], st["denies"]], l.get_center().x, l.position.y + 29, 18, Defs.LIGHT, 312)
+	var sr := Rect2(l.end.x + 8, 12, 44, 44)
+	rects["settings_btn"] = sr
+	var shot := sr.has_point(root.get_local_mouse_position())
+	Ui.panel(root, sr, Defs.SLATE_HI if shot else Defs.INK, Defs.GOLD if shot else Color(Defs.GOLD, 0.5), 6, 2 if shot else 1, false)
+	_draw_gear_icon(sr.get_center(), 9.0, Defs.GOLD if shot else Defs.LIGHT)
+	if shot and not modal():
+		_tooltip = _small_tip("Settings    •    Hotkeys, gameplay, audio & video", sr)
 	var y := 82.0
 	if battle.bridge.practice():
 		Ui.text(root, "Practice", Vector2(22, y), 18, Defs.GOLD, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
@@ -1369,7 +1399,16 @@ func _top_bar() -> void:
 	var p := Rect2(_vp.x - 136, 12, 122, 44)
 	_button(p, "II    Esc", "pause_btn", false, 18)
 	if follow_button_shown():
-		_button(Rect2(cx - 130, 80, 260, 40), "Follow hero    •    F1", "follow_btn", false, 17)
+		_button(Rect2(cx - 130, 80, 260, 40), "Follow hero    •    %s" % Settings.label_for("select_hero"), "follow_btn", false, 17)
+
+func _draw_gear_icon(c: Vector2, r: float, col: Color) -> void:
+	for k in 8:
+		var a := TAU * float(k) / 8.0
+		var dir := Vector2(cos(a), sin(a))
+		root.draw_line(c + dir * (r * 0.72), c + dir * (r * 1.25), col, 3.0, true)
+	root.draw_arc(c, r * 0.78, 0.0, TAU, 24, col, 2.8, true)
+	root.draw_circle(c, r * 0.34, Defs.INK)
+	root.draw_arc(c, r * 0.34, 0.0, TAU, 16, col, 1.5, true)
 
 ## Five portraits a side flanking the clock: each hero's face over a health strip; dead
 ## heroes darken under their respawn timer, the player's slot is framed in gold and the
@@ -2268,7 +2307,7 @@ func _ability_button(st: Dictionary, i: int, base: Rect2) -> void:
 	var key := Rect2(r.position + Vector2(3, 3), Vector2(20, 20))
 	root.draw_rect(key, Color(0.02, 0.03, 0.04, 0.84))
 	root.draw_rect(key, Color(Defs.GOLD, 0.4), false, 1.0)
-	Ui.mid(root, SLOT_NAMES[i], key.get_center().x, key.end.y - 5, 14, Defs.LIGHT, Ui.bold())
+	Ui.fit(root, Settings.label_for("skill_%d" % i), key.get_center().x, key.end.y - 5, 14, Defs.LIGHT, key.size.x - 2, Ui.bold())
 	# mana cost badge, bottom right
 	if cost > 0.0:
 		var t := "%d" % roundi(cost)
@@ -2567,9 +2606,10 @@ static func spell_tooltip(n: Dictionary, slot: int, vp: Vector2, hero := -1) -> 
 			sx += Ui.width_of(part, 14) + 10.0
 		layout.y += Ui.bold().get_height(16) + 3
 	layout.y += 5
-	var hint := "Hold %s to aim, release to cast    •    Right-click cancels" % SLOT_NAMES[slot]
+	var klab := Settings.label_for("skill_%d" % slot)
+	var hint := ("Press %s to quick-cast" % klab) if Settings.get_quick_cast_skills() else ("Hold %s to aim, release to cast    •    Right-click cancels" % klab)
 	if n.aim == "self":
-		hint = "Press %s to cast" % SLOT_NAMES[slot]
+		hint = "Press %s to cast" % klab
 	elif n.aim == "passive":
 		hint = "Passive    •    always on once learned"
 	layout.line(hint, 14, Defs.SOFT)
@@ -2593,7 +2633,7 @@ static func item_tooltip(it: Array, k: int, can_sell: bool, vp: Vector2, slot :=
 		layout.line(body.substr(cooldown + 2).trim_suffix(")"), 16, Defs.SOFT)
 	if slot >= 0 and k == tp_item:
 		layout.y += 4
-		layout.line("Press T (or %d) to aim" % (slot + 1), 14, Defs.SOFT)
+		layout.line("Press %s (or %s) to aim" % [Settings.label_for("tp"), Settings.label_for("item_%d" % slot)], 14, Defs.SOFT)
 	var sellable := SimBridge.sellable(k)
 	if can_sell and sellable:
 		layout.y += 4
@@ -2664,7 +2704,7 @@ func _items(st: Dictionary, x: float, y: float) -> void:
 			root.draw_rect(base.grow(2), Color(0, 0, 0, 0.9))
 			Icons.draw_empty_slot(root, base)
 			Icons.draw_bevel(root, base, Color(0.36, 0.4, 0.45))
-			Ui.text(root, "%d" % (s + 1), base.position + Vector2(4, 15), 13, Color(Defs.SOFT, 0.5), Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
+			Ui.text(root, Settings.label_for("item_%d" % s), base.position + Vector2(4, 15), 13, Color(Defs.SOFT, 0.5), Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
 	var g := Rect2(x - 2, y - 56, 212, 40)
 	rects["bag"] = g
 	var hot := g.has_point(m)
@@ -2672,7 +2712,7 @@ func _items(st: Dictionary, x: float, y: float) -> void:
 	root.draw_circle(g.position + Vector2(22, 20), 9, Defs.GOLD)
 	root.draw_circle(g.position + Vector2(22, 20), 5, Defs.GOLD_DEEP)
 	Ui.text(root, "%d" % int(st["gold"]), g.position + Vector2(38, 28), 22, Defs.GOLD, Ui.bold())
-	Ui.right(root, "Close  B" if _shop else "Shop  B", g.end.x - 12, g.position.y + 27, 16, Defs.LIGHT)
+	Ui.right(root, ("Close  %s" if _shop else "Shop  %s") % Settings.label_for("shop"), g.end.x - 12, g.position.y + 27, 16, Defs.LIGHT)
 	var up := 80.0 if _favor_chip(st, Rect2(g.position.x, g.position.y - 40, g.size.x, 32)) else 40.0
 	_relic_chips(st, Rect2(g.position.x, g.position.y - up, g.size.x, 32))
 	if hover >= 0:
@@ -2705,7 +2745,7 @@ func _item_slot(st: Dictionary, s: int, k: int, base: Rect2) -> void:
 		var key := Rect2(r.position + Vector2(2, 2), Vector2(17, 17))
 		root.draw_rect(key, Color(0.02, 0.03, 0.04, 0.84))
 		root.draw_rect(key, Color(Defs.GOLD, 0.55), false, 1.0)
-		Ui.mid(root, "%d" % (s + 1), key.get_center().x, key.end.y - 4, 13, Defs.LIGHT, Ui.bold())
+		Ui.fit(root, Settings.label_for("item_%d" % s), key.get_center().x, key.end.y - 4, 13, Defs.LIGHT, key.size.x - 2, Ui.bold())
 		var counts: PackedInt32Array = st["items"]
 		Ui.right(root, "%d" % counts[k], r.end.x - 5, r.end.y - 5, 17, Color.WHITE, Ui.bold(), 3)
 	elif j < 0:
@@ -2728,7 +2768,7 @@ func _item_slot(st: Dictionary, s: int, k: int, base: Rect2) -> void:
 		var key := Rect2(r.position + Vector2(2, 2), Vector2(17, 17))
 		root.draw_rect(key, Color(0.02, 0.03, 0.04, 0.84))
 		root.draw_rect(key, Color(Icons.ACTIVE_C, 0.55), false, 1.0)
-		Ui.mid(root, "T" if k == battle.tp_item else "%d" % (s + 1), key.get_center().x, key.end.y - 4, 13, Defs.LIGHT, Ui.bold())
+		Ui.fit(root, Settings.label_for("tp") if k == battle.tp_item else Settings.label_for("item_%d" % s), key.get_center().x, key.end.y - 4, 13, Defs.LIGHT, key.size.x - 2, Ui.bold())
 		if cooling:
 			Ui.mid(root, "%d" % ceili(cd[j]), r.get_center().x, r.get_center().y + 11, 30, Color.WHITE, Ui.display(), 4)
 		if rt > 0.0:
@@ -2737,7 +2777,7 @@ func _item_slot(st: Dictionary, s: int, k: int, base: Rect2) -> void:
 			Icons.draw_ring(root, r, Color(FAIL_C, fail), 1.05)
 	if j < 0 and k != SimBridge.ward_item():
 		Icons.draw_bevel(root, r, Icons.tier_colour(k).lightened(0.2 * lift))
-		Ui.text(root, "%d" % (s + 1), r.position + Vector2(4, 15), 13, Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
+		Ui.text(root, Settings.label_for("item_%d" % s), r.position + Vector2(4, 15), 13, Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
 	if k == SimBridge.bloodmoon_item() and bool(st.get("bloodmoon", false)):
 		root.draw_rect(r.grow(2), Color(Defs.BLOOD_C, 0.95), false, 2.5)
 		var on := Rect2(r.end.x - 30, r.position.y + 3, 27, 16)
@@ -2799,7 +2839,7 @@ func _relic_chips(st: Dictionary, r: Rect2) -> void:
 			Ui.text(root, label, pr.position + Vector2(RELIC_TEXT_X, 21), 15, Defs.PEARL_C if ready else Defs.SOFT, Ui.bold())
 		root.draw_rect(key, Color(0.02, 0.03, 0.04, 0.84))
 		root.draw_rect(key, Color(Icons.TIER_COLS[Icons.Tier.RELIC], 0.6), false, 1.0)
-		Ui.mid(root, "V", key.get_center().x, key.end.y - 4, 13, Defs.LIGHT if ready else Defs.SOFT, Ui.bold())
+		Ui.fit(root, Settings.label_for("pearl"), key.get_center().x, key.end.y - 4, 13, Defs.LIGHT if ready else Defs.SOFT, key.size.x - 2, Ui.bold())
 		var heal := float(st.get("pearl_heal", 0.0))
 		if heal > 0.0:
 			root.draw_rect(Rect2(pr.position + Vector2(32, pr.size.y - 5), Vector2((pr.size.x - 34) * clampf(heal / maxf(times[2], 0.1), 0.0, 1.0), 3)), Defs.HP_GREEN)
@@ -2841,7 +2881,7 @@ static func relic_tooltip(name: String, st: Dictionary, vp: Vector2) -> Tooltip:
 		layout.wrap("Drink to heal to full health and mana over %s. Any blow breaks the heal." % secs(times[2]), 16, width)
 		var n := int(st.get("pearls", 0))
 		var ready := bool(st.get("pearl_ready", true))
-		layout.line(("V or click to drink" if ready else "Not while healing or items are disabled") + ("    •    %d held" % n if n > 1 else ""), 15, Defs.SOFT)
+		layout.line(("%s or click to drink" % Settings.label_for("pearl") if ready else "Not while healing or items are disabled") + ("    •    %d held" % n if n > 1 else ""), 15, Defs.SOFT)
 	var console := console_rect(vp)
 	layout.place(Vector2(console.end.x - 120, console.position.y - 130), vp)
 	return layout
@@ -3732,7 +3772,7 @@ func _satchel(st: Dictionary) -> void:
 		root.draw_rect(q, Color(0.06, 0.09, 0.12))
 	var qhot := q.has_point(m)
 	root.draw_rect(q, Defs.GOLD if qhot else Color(Defs.GOLD_DEEP, 0.8), false, 1.5)
-	Ui.text(root, "N", q.position + Vector2(4, 15), 13, Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
+	Ui.text(root, Settings.label_for("quick_buy"), q.position + Vector2(4, 15), 13, Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
 	var tx := q.end.x + 12
 	if goal >= 0 and next >= 0:
 		Ui.text(root, String(battle.shop_items[goal][0]), Vector2(tx, q.position.y + 18), 15, Defs.GOLD, Ui.bold())
@@ -3801,8 +3841,8 @@ func _satchel(st: Dictionary) -> void:
 	if bool(cr.get("refetch", false)):
 		status += "    •    Refetch queued"
 	Ui.text(root, status, Vector2(r.position.x + 14, r.end.y - 56), 13, sc)
-	_button(lay["courier_go"], "Deliver    C", "courier_go", not stash.is_empty() and errand != "dead", 15)
-	_button(lay["courier_home"], "Home    Shift C", "courier_home", false, 15)
+	_button(lay["courier_go"], "Deliver    %s" % Settings.label_for("courier"), "courier_go", not stash.is_empty() and errand != "dead", 15)
+	_button(lay["courier_home"], "Home    Shift %s" % Settings.label_for("courier"), "courier_home", false, 15)
 
 ## A one-line hover card above rect `r`.
 func _small_tip(s: String, r: Rect2) -> Tooltip:
@@ -3914,6 +3954,8 @@ func _player_table(r: Rect2, header_y: float, final := false) -> void:
 		scoreboard_item_tooltip(battle.shop_items[hover_item], hover_item, hover_rect, _vp).draw(root)
 
 func _modal() -> void:
+	if settings_open():
+		return
 	var a := 1.0 if _end == 0 else clampf(_end_t * 1.5, 0.0, 1.0)
 	root.draw_rect(Rect2(Vector2.ZERO, _vp), Color(0, 0, 0, 0.58 * a))
 	var cx := _vp.x * 0.5
@@ -3926,37 +3968,42 @@ func _modal() -> void:
 		var sc := battle.bridge.score()
 		Ui.mid(root, "%s    •    Dawn %d  –  %d Dusk" % [Defs.clock(battle.bridge.time()), sc[0], sc[1]], cx, report.position.y + 122, 24, Defs.LIGHT)
 		_player_table(report, report.position.y + 166, true)
-		_button(Rect2(cx - 300, report.end.y - 96, 280, 62), "Rematch", "btn_rematch", true)
-		_button(Rect2(cx + 20, report.end.y - 96, 280, 62), "Choose hero", "btn_menu", false)
+		_button(Rect2(cx - 460, report.end.y - 96, 290, 62), "Rematch", "btn_rematch", true)
+		_button(Rect2(cx - 145, report.end.y - 96, 290, 62), "Choose Hero", "btn_menu", false)
+		_button(Rect2(cx + 170, report.end.y - 96, 290, 62), "Return to Home Screen", "btn_home", false, 19)
 		return
-	var r := Rect2(cx - 430, 100, 860, 740)
+	var r := Rect2(cx - 430, 92, 860, 760)
 	Ui.frame(root, r)
-	Ui.mid(root, "Paused", cx, r.position.y + 92, 68, Defs.GOLD, Ui.display(), 5)
+	Ui.mid(root, "Paused", cx, r.position.y + 88, 66, Defs.GOLD, Ui.display(), 5)
+	var skills_k := "%s %s %s %s" % [Settings.label_for("skill_0"), Settings.label_for("skill_1"), Settings.label_for("skill_2"), Settings.label_for("skill_3")]
+	var items_k := "%s – %s" % [Settings.label_for("item_0"), Settings.label_for("item_5")]
 	var lines := [
 		["Left-click", "Select & inspect unit   •   Confirm aimed spell / ward / TP"],
 		["Right-click", "Move or attack under cursor   •   Cancel armed aim"],
-		["A then click  /  S  /  D", "Attack-move   /   Stop (cancels TP)   /   Hold"],
-		["Q W E R", "Hold to aim, release on field to cast   •   Ctrl + key learns"],
-		["B  /  Shop tile", "Shop  •  Click: inspect  •  Right/2x: buy  •  Tab+click: goal"],
-		["Quick-buy slot (N)", "Click or right-click buys next  •  Goal auto-buys while AUTO on"],
-		["1 – 6  (Inventory)", "Use item in slot   •   Watchlight: click   •   Scroll: like T"],
+		["%s then click  /  %s  /  %s" % [Settings.label_for("attack"), Settings.label_for("stop"), Settings.label_for("hold")], "Attack-move   /   Stop (cancels TP)   /   Hold"],
+		[skills_k, "Hold to aim, release on field to cast   •   Ctrl + key learns"],
+		["%s  /  Shop tile" % Settings.label_for("shop"), "Shop  •  Click: inspect  •  Right/2x: buy  •  Tab+click: goal"],
+		["Quick-buy slot (%s)" % Settings.label_for("quick_buy"), "Click or right-click buys next  •  Goal auto-buys while AUTO on"],
+		["%s  (Inventory)" % items_k, "Use item in slot   •   Watchlight: click   •   Scroll: like %s" % Settings.label_for("tp")],
 		["Sell (Inv / Stash slot)", "Right-click inventory/stash slot at shop   •   Twice confirms"],
-		["C  /  Shift + C", "Courier: deliver stash   /   Send home"],
-		["H  /  Y  /  T  /  L", "Walk home  /  Chat wheel  /  Teleport (Scroll)  /  Taunt"],
+		["%s  /  Shift + %s" % [Settings.label_for("courier"), Settings.label_for("courier")], "Courier: deliver stash   /   Send home"],
+		["%s  /  %s  /  %s  /  %s" % [Settings.label_for("home"), Settings.label_for("chat_wheel_1"), Settings.label_for("tp"), Settings.label_for("taunt")], "Walk home  /  Chat wheel  /  Teleport (Scroll)  /  Taunt"],
 		["Tab  /  Alt", "Scoreboard / Range    •    Attacks uphill from below: 25% miss"],
 		["Arrows, screen edge", "Pan camera   •   Middle-drag or Shift + left-drag"],
-		["F1  /  Wheel", "Centre on hero (hold to follow)   /   Zoom"],
+		["%s  /  Wheel" % Settings.label_for("select_hero"), "Centre on hero (hold to follow)   /   Zoom"],
 		["Minimap  /  Alt+click", "Left: look, Right: move   /   Ping (Alt or Cmd + click)"],
 		["M  /  F  /  Esc", "Audio   /   Fullscreen   /   Close or resume"],
 	]
-	# 24 px rows (baselines): 15 rows fit cleanly above the Resume button
+	# 24 px rows (baselines): 15 rows fit cleanly above the buttons
 	for j in lines.size():
-		var y := r.position.y + 138 + j * 24
+		var y := r.position.y + 132 + j * 24
 		Ui.text(root, lines[j][0], Vector2(r.position.x + 48, y), 17, Defs.GOLD, Ui.bold())
 		Ui.text(root, lines[j][1], Vector2(r.position.x + 286, y), 17, Defs.LIGHT)
-	_button(Rect2(cx - 300, r.end.y - 196, 600, 62), "Resume", "btn_resume", true)
-	_button(Rect2(cx - 300, r.end.y - 116, 290, 58), "Restart", "btn_rematch", false)
-	_button(Rect2(cx + 10, r.end.y - 116, 290, 58), "Choose hero", "btn_menu", false)
+	_button(Rect2(cx - 340, r.end.y - 196, 440, 60), "Resume", "btn_resume", true)
+	_button(Rect2(cx + 120, r.end.y - 196, 220, 60), "Settings", "btn_settings", false, 20)
+	_button(Rect2(cx - 340, r.end.y - 118, 210, 56), "Restart", "btn_rematch", false, 19)
+	_button(Rect2(cx - 115, r.end.y - 118, 210, 56), "Choose Hero", "btn_menu", false, 19)
+	_button(Rect2(cx + 110, r.end.y - 118, 230, 56), "Return to Home Screen", "btn_home", false, 17)
 
 ## Behind the final report, fading in with it: the painted vale (Battle requested it on a
 ## worker thread while loading; nothing waits if it isn't there), dimmed, and washed in

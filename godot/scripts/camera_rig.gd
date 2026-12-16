@@ -37,6 +37,7 @@ var follow := true
 var held := false
 var locked := false              # input disabled (menus, shots)
 var edge_pan := EDGE_PAN_DEFAULT
+var pan_speed_scale := 1.0
 var _focus_h := 0.0
 var _drag_last := Vector2(-1, -1)
 var _trauma := 0.0
@@ -50,7 +51,12 @@ func setup(w: World) -> void:
 	cam.far = 220.0
 	cam.current = true
 	add_child(cam)
+	apply_settings()
 	_focus_h = world.height(focus.x, focus.y)
+
+func apply_settings() -> void:
+	edge_pan = Settings.get_edge_pan()
+	pan_speed_scale = Settings.get_pan_speed()
 
 func shake(amount: float) -> void:
 	_trauma = minf(_trauma + amount, 1.0)
@@ -123,7 +129,7 @@ func update(dt: float, hero: Vector2, hero_alive: bool, ui_blocks_edge: bool) ->
 		else:
 			_drag_last = Vector2(-1, -1)
 			if pan != Vector2.ZERO and not held:
-				focus += pan.normalized() * PAN_SPEED * zoom * dt
+				focus += pan.normalized() * PAN_SPEED * pan_speed_scale * zoom * dt
 				follow = false
 	var old := zoom
 	zoom = lerpf(zoom, zoom_goal, 1.0 - exp(-12.0 * dt))

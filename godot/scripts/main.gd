@@ -123,6 +123,7 @@ func _ready() -> void:
 	# the main scene is never freed, and the headless run ended with "1 RID allocations
 	# of type ...DummyShader were leaked at exit".
 	await get_tree().process_frame
+	Settings.load_settings()
 	args = _parse(OS.get_cmdline_user_args())
 	# the title's backdrop and the loading screen load on worker threads while the world builds
 	Art.request(Art.MENU)
@@ -137,14 +138,16 @@ func _ready() -> void:
 		DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_NO_FOCUS, true)
 	elif DisplayServer.get_name() != "headless" and not args.has("smoke") \
 			and not args.has("watch") and not args.has("windowed"):
-		set_fullscreen(true)
+		set_fullscreen(Settings.get_fullscreen())
 	world = World.new()
 	add_child(world)
 	world.build()
-	world.set_quality(String(args.get("quality", "balanced")))
+	world.set_quality(String(args.get("quality", Settings.get_quality())))
 	audio = Sfx.new()
 	add_child(audio)
-	audio.set_music_volume(float(args.get("music-volume", "1")))
+	audio.apply_settings()
+	if args.has("music-volume"):
+		audio.set_music_volume(float(args["music-volume"]))
 	if args.has("mute") or ((_harness() or args.has("smoke")) and not args.has("sound")):
 		audio.toggle_mute()
 	await world.render_minimap()
@@ -248,14 +251,17 @@ func _difficulty_arg() -> int:
 	var d := String(args.get("difficulty", "normal")).to_lower()
 	return {"easy": 0, "0": 0, "hard": 2, "2": 2}.get(d, 1)
 
-func _on_leave(restart: bool, hero: int, practice: bool) -> void:
-	if restart:
+func _on_leave(mode: String, hero: int, practice: bool) -> void:
+	if mode == "rematch":
 		start_battle.call_deferred(hero, practice)
 		return
-	battle.queue_free()
-	battle = null
+	if battle:
+		battle.queue_free()
+		battle = null
 	if menu:
 		menu.activate(true)
+		if mode == "home":
+			menu.show_title()
 
 ## Static caches hold materials and textures; drop them while the renderer still exists.
 ## The dressed unit materials (Models._dressed) stay: the views using them are deleted
@@ -269,6 +275,7 @@ func _exit_tree() -> void:
 	Fx._spark_mats.clear()
 	Fx._tex_cache.clear()
 	Fx._spark_tex = null
+	Fx._streak_tex = null
 	Fx._res.clear()
 	Fx._quads.clear()
 	Fx._ramp_tex = null
@@ -276,7 +283,12 @@ func _exit_tree() -> void:
 	Portrait.heads.clear()
 	Ui._boxes.clear()
 	UnitView._ring_tex = null
+	UnitView._hero_ring_tex = null
+	UnitView._hero_glow_tex = null
 	UnitView._sel_tex = null
+	UnitView._hover_tex = null
+	UnitView._outline_mats.clear()
+	UnitView._hit_flash_mat = null
 	Landmarks._ward_tex.clear()
 	Art.clear()
 
@@ -291,13 +303,21 @@ func _unhandled_input(e: InputEvent) -> void:
 					if battle:
 						battle.hud.toast("Recording to %s" % Recorder.folder() if Recorder.active() else "Recording saved")
 			KEY_G:
-				world.set_quality("high" if world.quality == "balanced" else "balanced")
+				var next_q := "high" if world.quality == "balanced" else "balanced"
+				world.set_quality(next_q)
+				Settings.set_quality(next_q)
+				if not _harness() and not args.has("smoke"):
+					Settings.save_settings()
 				if battle:
 					battle.apply_quality(world.quality)
 					battle.hud.toast("Graphics: %s" % world.quality.capitalize())
 			KEY_F:
 				toggle_fullscreen()
+				Settings.fullscreen = is_fullscreen()
+				if not _harness() and not args.has("smoke"):
+					Settings.save_settings()
 			KEY_ESCAPE:
 				# hero select goes back to the title (menu.gd); Esc on the title quits
-				if battle == null and menu and menu.visible and menu.screen == Menu.Screen.TITLE:
+				if battle == null and menu and menu.visible and menu.screen == Menu.Screen.TITLE \
+						and (menu.settings_ui == null or not menu.settings_ui.is_open()):
 					get_tree().quit()

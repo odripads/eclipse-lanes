@@ -147,6 +147,7 @@ func _run() -> void:
 	_icons()
 	_round6()
 	_round7()
+	_settings_and_home()
 	await _audio_assets()
 	await _audio_rules()
 	await _audio_jungle()
@@ -5024,3 +5025,93 @@ func _macos_fullscreen_safe() -> void:
 	_check("display", stay_windowed and headless_still_off and restored,
 		"headless stays windowed (%s/%s) and macOS presentation chrome restores safely (opts=%d)" % [
 			stay_windowed, headless_still_off, opts])
+
+## Settings persistence/rebind/reset, SettingsUi opening in battle, btn_home returning to Title,
+## and reusable VFX/animation helpers.
+func _settings_and_home() -> void:
+	var tmp := "user://probe_settings_test.cfg"
+	Settings.reset_defaults(false)
+	var def_q := Settings.key_for("skill_0") == KEY_Q and Settings.label_for("skill_0") == "Q"
+	var sec_ok := Settings.matches_key("select_other", KEY_SECTION) and Settings.matches_key("select_other", KEY_QUOTELEFT)
+	var swapped := Settings.set_key("skill_0", KEY_W, true)
+	var swap_ok := swapped == "skill_1" and Settings.key_for("skill_0") == KEY_W and Settings.key_for("skill_1") == KEY_Q
+	Settings.quick_cast_skills = true
+	Settings.set_pan_speed(1.5)
+	Settings.set_master_volume(0.65)
+	Settings.set_quality("high")
+	var saved_ok := Settings.save_settings(tmp) == OK
+	Settings.reset_defaults(false)
+	Settings.load_settings(tmp)
+	var loaded_ok := Settings.key_for("skill_0") == KEY_W and Settings.key_for("skill_1") == KEY_Q \
+		and Settings.get_quick_cast_skills() and is_equal_approx(Settings.get_pan_speed(), 1.5) \
+		and is_equal_approx(Settings.get_master_volume(), 0.65) and Settings.get_quality() == "high"
+	Settings.reset_defaults(false)
+	var reset_ok := Settings.key_for("skill_0") == KEY_Q and not Settings.get_quick_cast_skills() \
+		and is_equal_approx(Settings.get_pan_speed(), 1.0) and Settings.get_quality() == "balanced"
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp))
+	_check("settings", def_q and sec_ok and swap_ok and saved_ok and loaded_ok and reset_ok,
+		"defaults=%s select_other_fallback=%s swap=%s save=%s load=%s reset=%s" % [
+			def_q, sec_ok, swap_ok, saved_ok, loaded_ok, reset_ok])
+
+	# SettingsUi opening in battle (top-left gear button & pause modal) + btn_home leave("home")
+	var b := Battle.new()
+	b.set_process(false)
+	b.set_process_unhandled_input(false)
+	b.bridge.new_match(0, false, 7)
+	b.shop_items = SimBridge.shop()
+	b.cur = b.bridge.units()
+	b.prev = b.cur
+	b.stats = b.bridge.hero_state(0)
+	b.courier_state = b.bridge.courier(0)
+	var hud := Hud.new()
+	hud.set_process(false)
+	hud.battle = b
+	hud.root = Control.new()
+	hud.root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hud.add_child(hud.root)
+	b.hud = hud
+	b.add_child(hud)
+	root.add_child(b)
+	hud.open_settings(0)
+	var opened_in_battle := hud.settings_open() and hud.modal()
+	hud.settings_ui.close()
+	var closed_clean := not hud.settings_open() and not hud.modal()
+	# Simulate pause modal btn_home click emitting leave("home") and returning menu to Title
+	var left_modes: Array[String] = []
+	b.leave.connect(func(mode: String) -> void: left_modes.append(mode))
+	b.set_paused(true)
+	var home_rect := Rect2(960.0 + 110.0, 92.0 + 760.0 - 118.0, 230.0, 56.0)
+	hud.rects["btn_home"] = home_rect
+	_click(hud, home_rect.get_center())
+	var home_emitted := left_modes.size() == 1 and left_modes[0] == "home"
+	var m := Menu.new()
+	root.add_child(m)
+	m.setup(null, null)
+	m.activate(true)
+	if home_emitted:
+		m.show_title()
+	var back_to_title := m.screen == Menu.Screen.TITLE and Menu.TITLE_KEYS.has("settings")
+	root.remove_child(m)
+	m.free()
+	root.remove_child(b)
+	b.free()
+	_check("settings_ui_home", opened_in_battle and closed_clean and home_emitted and back_to_title,
+		"open=%s close=%s btn_home=%s title=%s" % [opened_in_battle, closed_clean, home_emitted, back_to_title])
+
+	# VFX helpers (aura_rings, fortify_dome, stretched spark texture) + UnitView hit_flash_material
+	var aura := Fx.aura_rings([Defs.GOLD, Defs.TEAM[0]])
+	Fx.tick_aura(aura, 0.1)
+	var dome := Fx.fortify_dome(2.2)
+	var vfx_ok := aura.get_child_count() >= 3 and dome.get_child_count() >= 3 \
+		and Fx.streak_dot() != null and UnitView.hit_flash_material() != null
+	aura.free()
+	dome.free()
+	Fx._spark_mats.clear()
+	Fx._tex_cache.clear()
+	Fx._spark_tex = null
+	Fx._streak_tex = null
+	Fx._res.clear()
+	Fx._quads.clear()
+	Fx._ramp_tex = null
+	UnitView._hit_flash_mat = null
+	_check("vfx_helpers", vfx_ok, "aura_rings, fortify_dome, streak_dot, hit_flash_material ready")

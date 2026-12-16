@@ -55,7 +55,19 @@ var _time := 0.0
 var _translucent := -1.0
 var _tower_meshes: Array[Node] = []
 var _rage_k := 1.0
+var _hex_squash := 1.0
 var _spin := 0.0
+var is_flying := false
+var _base_speed := 0.0
+var _prev_yaw := 0.0
+var _bank := 0.0
+var _lunge := 0.0
+var _lunge_fired := false
+var _hit_t := 0.0
+var _flashing := false
+var _flinch_t := 0.0
+var _flinch_dir := Vector2.ZERO
+var _last_hp := -1.0
 ## Seconds into an aloft glide (0 on the ground).
 var _aloft := 0.0
 ## How long an aloft glide lasts and how high the arc peaks, in metres (sim SKYFALL_TIME).
@@ -71,6 +83,7 @@ static var _hero_glow_tex: Texture2D
 static var _sel_tex: Texture2D
 static var _hover_tex: Texture2D
 static var _outline_mats: Array[ShaderMaterial] = []
+static var _hit_flash_mat: ShaderMaterial
 
 static func ring_texture() -> Texture2D:
 	if _ring_tex == null:
@@ -100,6 +113,16 @@ static func outline_material(team: int) -> ShaderMaterial:
 			m.set_shader_parameter("color", Defs.TEAM[t].darkened(0.38))
 			_outline_mats.append(m)
 	return _outline_mats[team]
+
+## Shared Fresnel rim/emission hit-flash overlay (prewarmed behind the loading card so
+## taking damage never allocates a material or compiles a pipeline mid-match).
+static func hit_flash_material() -> ShaderMaterial:
+	if _hit_flash_mat == null:
+		var m := ShaderMaterial.new()
+		m.shader = load("res://shaders/bubble.gdshader")
+		m.set_shader_parameter("tint", Color(1.0, 0.92, 0.78, 1.0))
+		_hit_flash_mat = m
+	return _hit_flash_mat
 
 static func select_texture() -> Texture2D:
 	if _sel_tex == null:
@@ -157,6 +180,9 @@ func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -
 		reg_name = Models.name_for(kind, hero, team)
 	spec = Models.spec(reg_name)
 	forge = spec["forge"]
+	is_flying = reg_name == "summon_familiar"
+	_base_speed = maxf(row[base + Defs.U_SPEED], 0.0)
+	_last_hp = row[base + Defs.U_HP]
 	model = Models.instantiate(reg_name)
 	add_child(model)
 	Models.dress(model, reg_name, team)
@@ -230,6 +256,7 @@ func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -
 	yaw = atan2(row[base + Defs.U_FX], row[base + Defs.U_FY])
 	if kind == Defs.K_TOWER or kind == Defs.K_CORE:
 		yaw = PI * 0.25 if team == 0 else -PI * 0.75
+	_prev_yaw = yaw
 	model.rotation.y = yaw
 
 ## Strengthen the dressed material's Fresnel rim and lift it slightly toward the team hue.
@@ -382,7 +409,7 @@ func cast_release() -> void:
 	var rel := _release_time("cast")
 	var len := anim.get_animation(clip).length
 	if state != "cast" or not anim.is_playing():
-		_play("cast", 0.06, 1.3)
+		_play("cast", 0.04, 1.3)
 		anim.seek(maxf(rel - 0.12, 0.0), true)
 	anim.speed_scale = 1.3
 	cast_clip_t = maxf(anim.current_animation_position, rel - 0.12)
@@ -404,7 +431,7 @@ func skill(which: String, telegraphed := false) -> void:
 	var rel := _release_time(which)
 	var len := anim.get_animation(clip).length
 	var speed := 1.0 if telegraphed else 1.2
-	_play(which, 0.06, speed)
+	_play(which, 0.04, speed)
 	anim.seek(0.0 if telegraphed else clampf(rel - 0.12, 0.0, len), true)
 	skill_until = _time + maxf(len - anim.current_animation_position, 0.1) / speed * 0.9
 
@@ -415,7 +442,7 @@ func _drive_windup(t: float, point: float) -> void:
 	var clip := _clip("cast")
 	if anim == null or not anim.has_animation(clip):
 		if state != "idle":
-			_play("idle", 0.18)
+			_play("idle", 0.14)
 		return
 	var rel := minf(_release_time("cast"), anim.get_animation(clip).length * 0.9)
 	var want := clampf(t / maxf(point, 0.01), 0.0, 1.0) * rel
@@ -423,10 +450,71 @@ func _drive_windup(t: float, point: float) -> void:
 	if state != "cast" or _cast_fresh or not anim.is_playing():
 		_cast_fresh = false
 		state = "cast"
-		anim.play(clip, 0.06)
+		anim.play(clip, 0.04)
 		anim.seek(want, true)
 	elif absf(anim.current_animation_position - want) > 0.06:
 		anim.seek(want, true)
+
+## Forward lunge + settle on attack release (called on ATTACK_RELEASE or phase crossing).
+func on_attack_release() -> void:
+	if not alive or kind == Defs.K_TOWER or kind == Defs.K_CORE or _lunge_fired:
+		return
+	_lunge_fired = true
+	_lunge = 0.22
+
+## Crisp directional hit-flash rim/emission pulse (0.12s) + subtle flinch tilt on damage.
+func on_hit(from_pos := Vector3.INF) -> void:
+	if not alive or kind == Defs.K_TOWER or kind == Defs.K_CORE:
+		return
+	_hit_t = 0.12
+	_flinch_t = 0.14
+	if from_pos != Vector3.INF:
+		var away := Vector2(global_position.x - from_pos.x, global_position.z - from_pos.z)
+		if away.length_squared() > 0.001:
+			_flinch_dir = away.normalized().rotated(-yaw)
+		else:
+			_flinch_dir = Vector2(0.0, -1.0)
+	else:
+		_flinch_dir = Vector2(0.0, -1.0)
+	_set_hit_flash(true)
+
+func _set_hit_flash(on: bool) -> void:
+	if _flashing == on:
+		return
+	_flashing = on
+	if model == null:
+		return
+	var overlay: Material = hit_flash_material() if on else (
+		outline_material(team) if (kind == Defs.K_HERO and alive and world != null and world.quality != "low") else null)
+	for mi in model.find_children("*", "MeshInstance3D", true, false):
+		(mi as MeshInstance3D).material_overlay = overlay
+
+func _reset_juice() -> void:
+	_lunge = 0.0
+	_lunge_fired = false
+	_hit_t = 0.0
+	_flinch_t = 0.0
+	_bank = 0.0
+	_hex_squash = 1.0
+	_set_hit_flash(false)
+	if model:
+		model.position.x = 0.0
+		model.position.z = 0.0
+		model.rotation.x = 0.0
+		model.rotation.z = 0.0
+
+## Reusable hover & wing-flapping procedural motion helper (ready for Vespera's Familiars
+## or any flying unit).
+func hover_bob(dt: float) -> void:
+	if model == null:
+		return
+	if flags & Defs.F_ALOFT == 0:
+		model.position.y = 0.45 + sin(_time * 4.2 + float(id)) * 0.14
+	var flap := sin(_time * 10.5 + float(id))
+	model.rotation.x += flap * 0.06
+	model.rotation.z += cos(_time * 5.2 + float(id)) * 0.05
+	var base_sc := (spec["scale"] as Vector3) * (1.0 if spec["structure"] else Models.CHARACTER_SCALE)
+	model.scale = Vector3(base_sc.x * _rage_k * (1.0 + 0.05 * flap), base_sc.y * _rage_k * _hex_squash, base_sc.z * _rage_k)
 
 ## Per-frame update from interpolated sim state.
 func drive(cur: PackedFloat32Array, b: int, pos: Vector2, speed: float, dt: float) -> void:
@@ -440,6 +528,9 @@ func drive(cur: PackedFloat32Array, b: int, pos: Vector2, speed: float, dt: floa
 		_revive(pos)
 	elif not now_alive and alive:
 		_die()
+	elif now_alive and _last_hp > 0.0 and hp < _last_hp - 1.0 and _hit_t <= 0.0:
+		on_hit()
+	_last_hp = hp
 	alive = now_alive
 	if kind == Defs.K_TOWER or kind == Defs.K_CORE:
 		_drive_structure(cur, b, dt)
@@ -451,17 +542,29 @@ func drive(cur: PackedFloat32Array, b: int, pos: Vector2, speed: float, dt: floa
 	var h := world.height(pos.x, pos.y)
 	position = Vector3(pos.x * S, h, pos.y * S)
 	ground = position
-	# facing
+	# facing + smooth turn-rate banking
 	var fx := cur[b + Defs.U_FX]
 	var fy := cur[b + Defs.U_FY]
 	var target_yaw := atan2(fx, fy)
+	_prev_yaw = yaw
 	yaw = lerp_angle(yaw, target_yaw, 1.0 - exp(-14.0 * dt))
 	model.rotation.y = yaw
+	var want_bank := 0.0
+	if speed > 25.0 and dt > 0.0001:
+		var dyaw := angle_difference(_prev_yaw, yaw) / dt
+		want_bank = clampf(-dyaw * 0.028, -0.15, 0.15)
+	_bank = lerpf(_bank, want_bank, 1.0 - exp(-(10.0 if speed > 25.0 else 12.0) * dt))
+	if absf(_bank) < 0.0008 and want_bank == 0.0:
+		_bank = 0.0
 	if kind == Defs.K_COURIER:
 		# the wisp bobs as it floats along
 		model.position.y = sin(_time * 2.4 + float(id)) * 0.08
 	# animation
 	var phase := cur[b + Defs.U_PHASE]
+	if phase < 0.0:
+		_lunge_fired = false
+	if _base_speed <= 10.0 and cur[b + Defs.U_SPEED] > 10.0 and (flags & (Defs.F_HASTE | Defs.F_SLOW)) == 0:
+		_base_speed = cur[b + Defs.U_SPEED]
 	if kind == Defs.K_BOSS:
 		# a chase given up: he roars and wades home
 		var target := int(cur[b + Defs.U_TGT])
@@ -477,17 +580,19 @@ func drive(cur: PackedFloat32Array, b: int, pos: Vector2, speed: float, dt: floa
 	elif _time < cast_until:
 		pass
 	elif speed > 25.0:
-		var natural := 230.0 * (spec["scale"] as Vector3).y * Models.CHARACTER_SCALE
-		var rate := clampf(speed / natural, 0.7, 2.6)
+		var base_spd := _base_speed if _base_speed > 10.0 else 300.0
+		var cur_spd := cur[b + Defs.U_SPEED] if cur[b + Defs.U_SPEED] > 10.0 else speed
+		var rate := clampf(cur_spd / base_spd, 0.65, 1.85)
 		if state != "run":
-			_play("run", 0.12, rate)
+			_play("run", 0.14, rate)
 		elif anim:
 			anim.speed_scale = rate
 	else:
 		if state != "idle":
-			_play("idle", 0.18)
+			_play("idle", 0.14)
 	last_phase = phase
 	_status_visuals(dt)
+	_apply_procedural_juice(dt)
 
 func _drive_attack(cur: PackedFloat32Array, b: int, phase: float) -> void:
 	if anim == null:
@@ -510,18 +615,64 @@ func _drive_attack(cur: PackedFloat32Array, b: int, phase: float) -> void:
 		t = rel_clip + (phase - rel) / (1.0 - rel) * (len - rel_clip)
 		spd = (len - rel_clip) / back
 	var restart := state != "attack" or phase + 0.05 < last_phase
+	if restart:
+		_lunge_fired = false
+	if not _lunge_fired and last_phase >= 0.0 and last_phase < rel and phase >= rel:
+		on_attack_release()
 	anim.speed_scale = clampf(spd, 0.3, 4.0)
 	if restart:
 		state = "attack"
-		anim.play(clip, 0.06)
+		anim.play(clip, 0.04)
 		anim.seek(t, true)
 	elif absf(anim.current_animation_position - t) > 0.05:
 		anim.seek(t, true)
+
+## Layer procedural physical juice (attack lunge, hit-flash & flinch tilt, corner banking,
+## stun dizzy sway, taunt battle pulse, hover_bob) cleanly on `model`.
+func _apply_procedural_juice(dt: float) -> void:
+	if _hit_t > 0.0:
+		_hit_t = maxf(_hit_t - dt, 0.0)
+		if _hit_t <= 0.0:
+			_set_hit_flash(false)
+	var ox := 0.0
+	var oz := 0.0
+	var rx := 0.0
+	var rz := _bank
+	if _lunge > 0.0:
+		_lunge = maxf(_lunge - dt, 0.0)
+		var u := 1.0 - _lunge / 0.22
+		var amt := sin(u * PI * 1.45) * exp(-u * 2.2)
+		var fwd_dist := amt * 0.22
+		ox += sin(yaw) * fwd_dist
+		oz += cos(yaw) * fwd_dist
+		rx += amt * 0.11
+	if _flinch_t > 0.0:
+		_flinch_t = maxf(_flinch_t - dt, 0.0)
+		var fk := sin((1.0 - _flinch_t / 0.14) * PI) * 0.13
+		rx += _flinch_dir.y * fk
+		rz -= _flinch_dir.x * fk
+	if flags & Defs.F_STUN != 0:
+		rz += sin(_time * 7.2) * 0.09
+		rx += cos(_time * 7.2) * 0.06
+	elif cc & Defs.CC_TAUNT != 0:
+		rx += 0.08 + 0.05 * sin(_time * 12.0)
+	# Preserve treant (no-skeleton summon) walk sway and swing lean
+	if anim == null and summon:
+		var moving := state == "run"
+		rz += sin(_time * 7.0) * (0.07 if moving else 0.02)
+		rx += 0.25 * maxf(0.0, sin(last_phase * PI)) if last_phase >= 0.0 else 0.0
+	model.position.x = ox
+	model.position.z = oz
+	model.rotation.x = rx
+	model.rotation.z = rz
+	if is_flying:
+		hover_bob(dt)
 
 func _die() -> void:
 	dying = 0.0
 	if kind == Defs.K_TOWER or kind == Defs.K_CORE:
 		return
+	_reset_juice()
 	_play("death", 0.08)
 	if kind == Defs.K_HERO:
 		_set_outline(false)
@@ -540,6 +691,7 @@ func _revive(pos: Vector2) -> void:
 	done = false
 	visible = true
 	_aloft = 0.0
+	_reset_juice()
 	if anim:
 		anim.active = true
 	model.position.y = 0.0
@@ -564,6 +716,7 @@ func park() -> void:
 	process_mode = Node.PROCESS_MODE_DISABLED
 	id = -1
 	index = -1
+	_reset_juice()
 	set_hover(false)
 	if anim:
 		anim.stop()
@@ -593,12 +746,16 @@ func reuse(i: int, row: PackedFloat32Array, base: int) -> void:
 	_time = 0.0
 	_spin = 0.0
 	_rage_k = 1.0
+	_base_speed = maxf(row[base + Defs.U_SPEED], 0.0)
+	_last_hp = row[base + Defs.U_HP]
+	_reset_juice()
 	_set_translucent(0.0)
 	model.position = Vector3.ZERO
 	model.scale = (spec["scale"] as Vector3) * Models.CHARACTER_SCALE
 	position = world.at(row[base + Defs.U_X], row[base + Defs.U_Y])
 	ground = position
 	yaw = atan2(row[base + Defs.U_FX], row[base + Defs.U_FY])
+	_prev_yaw = yaw
 	model.rotation = Vector3(0, yaw, 0)
 	if ring:
 		ring.visible = true
@@ -769,15 +926,20 @@ func _status_more(dt: float) -> void:
 		if anim:
 			anim.active = vis
 	_set_translucent(0.6 if flags & Defs.F_INVIS != 0 else 0.0)
-	# God's Strength: the knight swells; a hex shrinks the victim to a critter
+	# God's Strength: the knight swells; a hex shrinks & squashes (0.68x vertical) the victim
 	var want_rage := 1.18 if flags & Defs.F_RAGE != 0 else 1.0
+	var want_squash := 0.68 if cc & Defs.CC_HEX != 0 else 1.0
 	if cc & Defs.CC_HEX != 0:
 		want_rage = HEX_SCALE
-	if not is_equal_approx(_rage_k, want_rage):
+	if not is_equal_approx(_rage_k, want_rage) or not is_equal_approx(_hex_squash, want_squash):
 		_rage_k = lerpf(_rage_k, want_rage, 1.0 - exp(-6.0 * dt))
+		_hex_squash = lerpf(_hex_squash, want_squash, 1.0 - exp(-9.0 * dt))
 		if absf(_rage_k - want_rage) < 0.0005:
 			_rage_k = want_rage
-		model.scale = (spec["scale"] as Vector3) * (1.0 if spec["structure"] else Models.CHARACTER_SCALE) * _rage_k
+		if absf(_hex_squash - want_squash) < 0.0005:
+			_hex_squash = want_squash
+		var base_sc := (spec["scale"] as Vector3) * (1.0 if spec["structure"] else Models.CHARACTER_SCALE)
+		model.scale = Vector3(base_sc.x * _rage_k, base_sc.y * _rage_k * _hex_squash, base_sc.z * _rage_k)
 	# Counter Helix: spin the whole model
 	if flags & Defs.F_SPIN != 0:
 		_spin += dt * 16.0
@@ -785,11 +947,6 @@ func _status_more(dt: float) -> void:
 	elif _spin != 0.0:
 		_spin = 0.0
 		model.rotation.y = yaw
-	# treant (no skeleton): sway as it walks, lean into its swings
-	if anim == null and summon:
-		var moving := state == "run"
-		model.rotation.z = sin(_time * 7.0) * (0.07 if moving else 0.02)
-		model.rotation.x = 0.25 * maxf(0.0, sin(last_phase * PI)) if last_phase >= 0.0 else 0.0
 
 ## Status looks (created on first use, capped by priority in `_status_more`).
 func _status_visuals(dt: float) -> void:
