@@ -11956,6 +11956,34 @@ mod tests {
     }
 
     #[test]
+    fn bots_buy_team_auras_in_support_and_offlane_builds() {
+        for (hero, role, aura) in [
+            (2, Role::Support, HIGHCREST_BANNER),
+            (6, Role::Support, HIGHCREST_BANNER),
+            (13, Role::Support, EMBERVEIL_CLOAK),
+            (1, Role::Offlane, SOVEREIGN_CUIRASS),
+            (3, Role::Offlane, SOVEREIGN_CUIRASS),
+            (14, Role::Offlane, OATHBLOOD_OFFERING),
+        ] {
+            let mut g = quiet(hero);
+            g.inner.ex[0].role = role;
+            g.units[0].pos = fountain(0);
+            g.units[0].gold = 50_000;
+            g.inner.purse[0].ledger.used_worth = 1000;
+            for _ in 0..20 {
+                g.bot_shop(0);
+            }
+            assert!(
+                g.bot_has(0, aura),
+                "{} ({role:?}) did not buy {}: {:?}",
+                HEROES[hero],
+                ITEMS[aura].name,
+                g.units[0].items
+            );
+        }
+    }
+
+    #[test]
     fn assists_credit_recent_damage_and_debuffs_but_not_the_killer() {
         let mut g = quiet(0);
         g.time = 100.;
@@ -13833,6 +13861,26 @@ mod tests {
         let hp = g.units[0].hp;
         g.damage(5, 0, 50., true);
         assert_eq!(g.units[0].hp, hp, "Steadfast let a small hit through");
+    }
+
+    #[test]
+    fn mid_tier_boots_activate_from_human_inventory_slots() {
+        for boots in [HASTEWEAVE_BOOTS, SUNSTRIDE_SABATONS, GALEBORNE_GREAVES] {
+            let (mut g, active) = using(0, boots);
+            let inventory = g
+                .item_slots(0)
+                .iter()
+                .position(|&k| k == Some(boots))
+                .unwrap();
+            let p = g.units[0].pos;
+            assert!(g.use_slot_by(0, inventory, p), "{}", ITEMS[boots].name);
+            assert_eq!(g.inner.ex[0].item_cd[active], ITEM_COOLDOWN[active]);
+            assert_eq!(g.inner.item_uses[active], 1);
+            assert!(cues(&g).contains(&Cue::ItemUse {
+                src: 0,
+                slot: active
+            }));
+        }
     }
 
     #[test]
@@ -17185,6 +17233,42 @@ mod tests {
     }
 
     #[test]
+    fn bots_use_blink_dagger_to_initiate_on_enemies() {
+        let (mut g, slot) = using(3, BLINK_DAGGER);
+        let from = g.units[0].pos;
+        let enemy = 5;
+        g.units[enemy].pos = from + vec2(800., 0.);
+        let reach = g.units[0].range + 150.;
+        assert!(from.distance(g.units[enemy].pos) > reach);
+        g.ai_blink_at(0, enemy, 1.5);
+        assert!(g.units[0].pos.distance(g.units[enemy].pos) <= reach);
+        assert!(g.units[0].pos.distance(from) > 400.);
+        assert_eq!(g.inner.ex[0].item_cd[slot], ITEM_COOLDOWN[slot]);
+        assert_eq!(g.inner.item_uses[slot], 1);
+    }
+
+    #[test]
+    fn bots_use_blink_dagger_to_escape_when_damage_allows() {
+        let (mut g, slot) = using(0, BLINK_DAGGER);
+        let from = g.units[0].pos;
+        let chaser = 5;
+        g.units[0].hp = 0.2 * g.units[0].max_hp;
+        g.units[chaser].pos = from + vec2(250., 0.);
+        let chaser_pos = g.units[chaser].pos;
+        let before = from.distance(chaser_pos);
+        g.inner.ex[0].blink_lock = BLINK_LOCK;
+        g.ai_escape(0, chaser);
+        assert_eq!(g.units[0].pos, from, "damage-locked Blink still fired");
+        assert_eq!(g.inner.ex[0].item_cd[slot], 0.);
+
+        g.inner.ex[0].blink_lock = 0.;
+        g.ai_escape(0, chaser);
+        assert!(g.units[0].pos.distance(chaser_pos) > before + 150.);
+        assert_eq!(g.inner.ex[0].item_cd[slot], ITEM_COOLDOWN[slot]);
+        assert_eq!(g.inner.item_uses[slot], 1);
+    }
+
+    #[test]
     fn wave1_backpack_tp_and_zone_moves_preserve_stats_and_ledger() {
         let mut g = quiet(0);
         g.units[0].pos = fountain(0);
@@ -17324,6 +17408,49 @@ mod tests {
         g.on_death(tower, 5);
         assert_eq!(g.inner.fortify_cd[0], 0.);
         assert!(g.fortify());
+    }
+
+    #[test]
+    fn bots_fortify_weak_tower_as_enemy_heroes_close_in() {
+        let mut g = quiet(0);
+        let tower = tower_index(0, 1, 0);
+        let at = g.units[tower].pos;
+        g.units[tower].hp = 0.39 * g.units[tower].max_hp;
+        g.bot_fortify(0);
+        assert_eq!(g.inner.fortify_left[0], 0., "fortified without a siege");
+
+        let enemy = 5;
+        g.units[enemy].pos = at + vec2(500., 0.);
+        g.inner.ex[enemy].order = Order::AttackMove(at);
+        g.update_sight();
+        g.units[tower].hp = 0.8 * g.units[tower].max_hp;
+        g.bot_fortify(0);
+        assert_eq!(g.inner.fortify_left[0], 0., "fortified a healthy tower");
+
+        g.units[tower].hp = 0.39 * g.units[tower].max_hp;
+        g.bot_fortify(0);
+        assert!(g.inner.fortify_left[0] > 0.);
+        assert!(cues(&g).contains(&Cue::Fortify { team: 0 }));
+    }
+
+    #[test]
+    fn bots_fortify_tower_under_creep_siege() {
+        let mut g = quiet(0);
+        let tower = tower_index(0, 1, 0);
+        let at = g.units[tower].pos;
+        g.units[tower].hp = 0.2 * g.units[tower].max_hp;
+        for k in 0..2 {
+            creep(&mut g, 1, Kind::Melee, at + vec2(150. + 50. * k as f32, 0.));
+        }
+        g.update_sight();
+        g.bot_fortify(0);
+        assert_eq!(g.inner.fortify_left[0], 0., "two creeps wasted fortify");
+
+        creep(&mut g, 1, Kind::Melee, at + vec2(250., 0.));
+        g.update_sight();
+        g.bot_fortify(0);
+        assert!(g.inner.fortify_left[0] > 0.);
+        assert!(cues(&g).contains(&Cue::Fortify { team: 0 }));
     }
 
     #[test]
