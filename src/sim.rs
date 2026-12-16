@@ -15416,6 +15416,73 @@ mod tests {
         }
     }
 
+    /// Away from the base, an item a re-sort brings out of the backpack (a goal
+    /// set, a purchase, a delivery) waits out the backpack delay like one moved
+    /// by hand: no use and no stats until it ends.
+    #[test]
+    fn an_item_a_resort_unpacks_away_from_base_keeps_its_delay() {
+        let blink = active_slot(BLINK_DAGGER).unwrap();
+        for how in ["goal", "buy", "courier"] {
+            let mut g = quiet(0);
+            g.set_auto_buy(false);
+            g.units[0].items[EMBER_BLADE] = 1;
+            g.units[0].items[BLINK_DAGGER] = 1;
+            g.sync_slots(0);
+            g.recompute(0);
+            g.units[0].gold = 1000;
+            let armed = g.units[0].damage;
+            // both into the backpack, in lane
+            assert!(g.move_item_slot(0, 0, 1, 0));
+            assert!(g.move_item_slot(0, 1, 1, 1));
+            assert_eq!(g.held(0), 0);
+            let bare = g.units[0].damage;
+            assert!(bare < armed);
+            match how {
+                "goal" => assert!(g.set_goal(Some(GALEBORNE_GREAVES))),
+                "buy" => assert!(g.buy(DAWNMILK_FLASK)),
+                _ => {
+                    g.inner.couriers[0].carry[DAWNMILK_FLASK] = 1;
+                    g.hand_over(0);
+                }
+            }
+            assert_eq!(
+                g.units[0].items[EMBER_BLADE] + g.units[0].items[BLINK_DAGGER],
+                2,
+                "{how}"
+            );
+            assert!(!g.item_ready(0, blink), "{how}: the Blink came out ready");
+            assert_eq!(g.units[0].damage, bare, "{how}: the Blade hit at once");
+            steps(&mut g, BACKPACK_CD + 0.1);
+            assert!(g.item_ready(0, blink), "{how}");
+            assert_eq!(g.units[0].damage, armed, "{how}");
+        }
+    }
+
+    /// Only the base waives the backpack delay: an item moved out of the
+    /// backpack at a side or hidden shop waits as it would in lane.
+    #[test]
+    fn only_the_base_waives_the_backpack_delay() {
+        let blink = active_slot(BLINK_DAGGER).unwrap();
+        for site in [Site::Side, Site::Hidden] {
+            let mut g = holding(0, BLINK_DAGGER);
+            g.sync_slots(0);
+            g.set_auto_buy(false);
+            assert!(g.move_item_slot(0, 0, 1, 0));
+            g.units[0].pos = SHOP_SITES.iter().find(|s| s.0 == site).unwrap().1;
+            let reach = g.shops_in_reach(0);
+            assert!(reach != 0 && reach & AT_BASE == 0, "{site:?}");
+            assert!(g.move_item_slot(1, 0, 0, 0));
+            assert_eq!(g.purse(0).backpack_cd[0], BACKPACK_CD, "{site:?}");
+            assert!(!g.item_ready(0, blink), "{site:?}");
+            // at the base it comes out ready
+            assert!(g.move_item_slot(0, 0, 1, 0));
+            g.units[0].pos = fountain(0);
+            assert!(g.move_item_slot(1, 0, 0, 0));
+            assert_eq!(g.purse(0).backpack_cd[0], 0.);
+            assert!(g.item_ready(0, blink));
+        }
+    }
+
     /// The quick-buy goal's recipe is paid once its parts are carried, a part in
     /// the backpack included.
     #[test]

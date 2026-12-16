@@ -230,6 +230,10 @@ const BY_WORTH: [usize; ITEM_KINDS] = {
     order
 };
 
+/// Hero's six active slots and backpack counts: compared before and after a
+/// re-sort to find what it brought out of the backpack (`unpack_delay`).
+type BagLayout = ([Option<usize>; MAX_ITEMS], [usize; ITEM_KINDS]);
+
 /// Split active and backpack counts after recipes, keeping existing active items
 /// active whenever possible (a consumable stack keeps a slot only if it had
 /// one, so a new one never benches an item); free active slots then go to the
@@ -773,6 +777,7 @@ impl Game {
         }
         let goal = self.inner.purse[i].goal;
         let had = goal.map_or(0, |g| self.owned(i, g));
+        let before = self.bag_layout(i);
         if k == WATCHLIGHT {
             let t = self.units[i].team.min(1);
             self.inner.ward_stock[t] -= 1;
@@ -791,7 +796,7 @@ impl Game {
         if goal.is_some_and(|g| self.owned(i, g) > had) {
             self.inner.purse[i].goal = None;
         }
-        self.after_change(i, true);
+        self.after_change_from(i, true, before);
         true
     }
 
@@ -816,6 +821,13 @@ impl Game {
     /// the inventory at the base shop, a goal reached is cleared, the goal's
     /// recipes are paid once its parts are together, and slots and stats follow.
     fn after_change(&mut self, i: usize, changed: bool) {
+        let before = self.bag_layout(i);
+        self.after_change_from(i, changed, before);
+    }
+
+    /// `after_change` for a change already made to the bag, `before` being its
+    /// layout from before that change (`bag_layout`).
+    fn after_change_from(&mut self, i: usize, changed: bool, before: BagLayout) {
         let held = self.units[i].items;
         let held_backpack = self.inner.purse[i].backpack_pool;
         let goal_had = self.inner.purse[i].goal.map_or(0, |g| self.owned(i, g));
@@ -824,7 +836,11 @@ impl Game {
         // scroll slot, whatever room the bag has
         let home = self.shops_in_reach(i) & AT_BASE != 0;
         let p = &mut self.inner.purse[i];
-        let stashed = if home { std::mem::take(&mut p.stash[LODESTAR]) } else { 0 };
+        let stashed = if home {
+            std::mem::take(&mut p.stash[LODESTAR])
+        } else {
+            0
+        };
         p.tp_scrolls += stashed
             + std::mem::take(&mut p.backpack_pool[LODESTAR])
             + std::mem::take(&mut self.units[i].items[LODESTAR]);
@@ -872,6 +888,8 @@ impl Game {
             }
         }
         self.sync_slots(i);
+        // before the stats, which leave out an item still waiting
+        self.unpack_delay(i, before);
         if changed || self.units[i].items != held || self.inner.purse[i].backpack_pool != held_backpack {
             self.recompute(i);
         }
@@ -879,6 +897,33 @@ impl Game {
             && (0..ITEM_KINDS).any(|k| ITEMS[k].category == Category::Upgrade && self.owned(i, k) > 0)
         {
             self.inner.purse[i].first_done = Some(self.time);
+        }
+    }
+
+    fn bag_layout(&self, i: usize) -> BagLayout {
+        (self.item_slots(i), self.inner.purse[i].backpack_pool)
+    }
+
+    /// Away from the base shop, an item a re-sort brought out of the backpack
+    /// (into a slot a sale, a used charge or a recipe freed, say) waits
+    /// `BACKPACK_CD` like one moved by hand, so the bag never swaps for free.
+    fn unpack_delay(&mut self, i: usize, before: BagLayout) {
+        if self.shops_in_reach(i) & AT_BASE != 0 {
+            return;
+        }
+        let (slots, backpack) = before;
+        let now = self.item_slots(i);
+        let p = &mut self.inner.purse[i];
+        let mut out: [usize; ITEM_KINDS] =
+            std::array::from_fn(|k| backpack[k].saturating_sub(p.backpack_pool[k]));
+        for s in 0..MAX_ITEMS {
+            let Some(k) = now[s] else {
+                continue;
+            };
+            if slots[s] != Some(k) && out[k] > 0 {
+                out[k] -= 1;
+                p.backpack_cd[s] = BACKPACK_CD;
+            }
         }
     }
 
@@ -1262,7 +1307,8 @@ impl Game {
             } else {
                 stash[to_idx] = from_k;
             }
-            let shops = self.shops_in_reach(i);
+            // only the base waives the delay, not a side or hidden shop
+            let shops = self.shops_in_reach(i) & AT_BASE;
             if from_zone == 0 {
                 self.inner.purse[i].backpack_cd[from_idx] = if to_k.is_some()
                     && to_zone == 1
@@ -1627,6 +1673,7 @@ impl Game {
     fn hand_over(&mut self, h: usize) {
         let goal = self.inner.purse[h].goal;
         let had = goal.map_or(0, |g| self.owned(h, g));
+        let before = self.bag_layout(h);
         let scrolls = std::mem::take(&mut self.inner.couriers[h].carry[LODESTAR]);
         self.inner.purse[h].tp_scrolls += scrolls;
         let plan = self.hand_over_plan(h, self.inner.couriers[h].carry, self.inner.purse[h].stash);
@@ -1643,7 +1690,7 @@ impl Game {
             c.deliveries += 1;
             let at = self.units[h].pos;
             self.cue(at, Cue::Delivered { unit: h });
-            self.after_change(h, true);
+            self.after_change_from(h, true, before);
         }
     }
 
