@@ -1184,12 +1184,14 @@ func _controls() -> void:
 		"T: aims a teleport %s landing (%.0f, %.0f), %.0f from the mid tower (unit %d, plan %d); right click cancels %s; a minimap click reads it %s (marker %s); S breaks it and keeps the scroll %s; read to the end it lands %.0f from the plan, %.0f from the tower, scroll spent, cooldown %.0f s %s; T then refuses %s" % [
 			aiming, dest.x, dest.y, dest.distance_to(tp_at), tw, int(plan["structure"]), cancelled, reading, marks, broke,
 			landed.distance_to(dest), landed.distance_to(tp_at), float(info["cd"]), land_ok, refused])
-	# Dedicated-slot scrolls refill directly, never as courier cargo.
+	# Away from the shops that sell it, a bought scroll waits in the stash for the
+	# courier (or the trip home), not in the scroll slot.
 	assert(b.bridge.buy(b.tp_item))
 	info = b.bridge.tp_info()
-	var outbound_ok := int(info["held"]) == 1 and int(info["cargo"]) == 0
+	var outbound_ok := int(info["held"]) == 0 and int(info["owned"]) == 1 and int(info["cargo"]) == 0
 	_check("controls", outbound_ok,
-		"dedicated TP refills without courier cargo: held %d, cargo %d" % [int(info["held"]), int(info["cargo"])])
+		"a TP bought away from its shops waits in the stash: held %d, owned %d, cargo %d" % [
+			int(info["held"]), int(info["owned"]), int(info["cargo"])])
 	# Tab + click in the open shop: the quick-buy goal, no scoreboard, nothing bought
 	var vp := Vector2(1920, 1080)
 	# auto-buy would spend on the new goal at once; this check is about what Tab + click does
@@ -4838,7 +4840,7 @@ func _round6() -> void:
 		var events := g.take_auto_purchases()
 		g.fast_forward(30 * 10)
 		var after: Dictionary = g.hero_state(0)
-		_check("round6", set and int(waiting.get("quick_waiting", -1)) == -1 and dispatched == "empty"
+		_check("round6", set and int(waiting.get("quick_waiting", -1)) == goal and dispatched == "queued"
 				and int(done["goal"]) == -1 and int(done["owned"][goal]) == 1
 				and int(after["owned"][goal]) == 1 and int(after["owned"][case[1]]) == 0 and events.size() <= 8,
 			"#01/#02 %s: paid waiting %d, courier %s, completed once, goal %d, auto events %d" % [
@@ -4860,7 +4862,7 @@ func _round6() -> void:
 	var occupied := 0
 	for k in full_state["slots"]:
 		occupied += int(k >= 0)
-	_check("round6", bought_parts and full_dispatch == "empty" and int(full_state["items"][6]) == 1 and occupied == 6,
+	_check("round6", bought_parts and full_dispatch == "queued" and int(full_state["items"][6]) == 1 and occupied == 6,
 		"#03 three-component delivery into a full bag: dispatch %s, Cleaver %d, slots %d" % [
 			full_dispatch, int(full_state["items"][6]), occupied])
 
@@ -4940,7 +4942,7 @@ func _round6() -> void:
 	shop.test_item(0, 3, 1)
 	var pending: Dictionary = shop.purchase_plan(9)
 	_check("round6", bool(spill["ok"]) and String(spill["destination"]) == "backpack" and bought_spill
-			and bool(pending["ok"]) and not bool(pending["pending"]),
+			and bool(pending["ok"]) and bool(pending["pending"]),
 		"#17 full-bag purchase destination %s; split Greaves pending %s" % [spill["destination"], pending["pending"]])
 
 	var toggle := SimBridge.new()

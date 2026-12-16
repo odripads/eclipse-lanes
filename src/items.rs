@@ -841,7 +841,7 @@ pub const ITEMS: [Item; ITEM_KINDS] = [
         Use::Barrier,
     ),
     with_active(
-        basic("Blink Dagger", "Use, Blink Dagger: step up to 1200 toward the point and disjoint incoming projectiles; disabled for 3 s after taking enemy hero damage (15 s cooldown)", 2250, BASE_SIDE, ItemStats::ZERO),
+        basic("Blink Dagger", "Use, Blink Dagger: step up to 1200 toward the point and disjoint incoming projectiles; disabled for 3 s after taking damage from an enemy hero or summon (15 s cooldown)", 2250, BASE_SIDE, ItemStats::ZERO),
         Use::BlinkDagger,
     ),
 ];

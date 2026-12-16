@@ -1405,7 +1405,7 @@ func use_item(slot: int, screen: Vector2) -> void:
 func _refused(k: int, j: int) -> void:
 	var item_name := String(shop_items[k][0]) if k >= 0 and k < shop_items.size() else "That item"
 	if j >= 0 and bridge.item_refusal(j) == "blink_locked":
-		hud.toast("Blink Dagger is disabled for %d s after enemy hero damage" % ceili(float(stats.get("blink_lock", 0.0))))
+		hud.toast("Blink Dagger is disabled for %d s after damage from an enemy hero or summon" % ceili(float(stats.get("blink_lock", 0.0))))
 		return
 	var counts: PackedInt32Array = stats.get("items", PackedInt32Array())
 	var cd: PackedFloat32Array = stats.get("item_cd", PackedFloat32Array())
