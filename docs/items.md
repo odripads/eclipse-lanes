@@ -197,10 +197,10 @@ Bots use all twelve: a hurt or slowed bot steadies itself or braces, a fleeing
 one quicksteps, sprints or dashes home, a bot in a fight hexes, rallies,
 frenzies, bursts or wards, and a support refills its allies' mana. A Blink
 Dagger carries a bot onto a kill just beyond its reach, or away toward home
-when it is low and enemy hero damage has not locked the dagger. The support
-builds put Highcrest Banner on Rylith and Sylvarch and Emberveil Cloak on
-Dazelle; the offlane builds put Sovereign Cuirass on Svardan and Tor and
-Oathblood Offering on Bramgar.
+when it is low and no damage from an enemy hero or summon has locked the
+dagger. The support builds put Highcrest Banner on Rylith and Sylvarch and
+Emberveil Cloak on Dazelle; the offlane builds put Sovereign Cuirass on Svardan
+and Tor and Oathblood Offering on Bramgar.
 
 The passives:
 
@@ -352,7 +352,7 @@ does not).
 | Penumbra Silk | Defence | 900 | +15% evasion | Wraithsilk Cloak |
 | Sunforged Core | Attack | 1300 | +40 attack damage | Dawnsplitter, Horizon Glaive |
 | Eventide Heartstone | Magic | 1400 | +10 to every attribute | Starwell Orb |
-| Blink Dagger | Attack | 2250 | Use, Blink Dagger: step up to 1200 toward the point and disjoint incoming projectiles; disabled for 3 s after taking enemy hero damage (15 s cooldown) |  |
+| Blink Dagger | Attack | 2250 | Use, Blink Dagger: step up to 1200 toward the point and disjoint incoming projectiles; disabled for 3 s after taking damage from an enemy hero or summon (15 s cooldown) |  |
 <!-- /item-basics -->
 
 ### Completed items

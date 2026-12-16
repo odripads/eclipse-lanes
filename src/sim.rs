@@ -1424,7 +1424,7 @@ pub struct Ex {
     pub banner: bool,
     /// Strongest active item auras affecting this unit this tick.
     pub aura: Aura,
-    /// Seconds Blink Dagger remains disabled by enemy hero damage.
+    /// Seconds Blink Dagger remains disabled by damage from an enemy hero or summon.
     pub blink_lock: f32,
     /// Taunted (Berserker's Call, Duel): while `taunt_sec` lasts this unit walks
     /// to `taunt_target` and attacks it whatever its orders, and can't cast, use
