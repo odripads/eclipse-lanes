@@ -79,7 +79,8 @@ or click ends the loading screen's short hold.
   forge's trees, bush, rocks and stump into light MultiMesh meshes at start-up),
   `units`/`unit_view` (pooled unit views, animation synced to the sim's attack release), `fx`
   (spells, missiles, zones, statuses), `hud`/`overlay` (HUD and health bars), `camera_rig`,
-  `sfx` (audio), `harness` (shots, fps, hitches, smoke).
+  `sfx` (audio), `harness` (shots, fps, hitches, smoke), `net`/`lobby`/`net_hud` (online
+  play, below).
 - **Key art.** The title, hero select, loading and results screens are drawn over the
   painted key art in `../assets/art` (1280x720 JPEGs, imported lossless). `Art` loads each
   one once on ResourceLoader's worker threads: the title and loading art when the app
@@ -91,6 +92,44 @@ or click ends the loading screen's short hold.
 
 The one sim change is a read-only accessor, `Game::preview_target` in `src/sim.rs`, so
 the aim indicator can highlight the unit a unit-target cast would hit.
+
+## Online play
+
+Play Online (title screen) hosts or joins a match over ENet, UDP port 24680; players
+get through home CGNAT with Tailscale. How to play: [docs/online.md](../docs/online.md).
+
+- **Lockstep.** Every peer runs the whole sim. A player's order is a command
+  (`SimBridge.command_bytes`, `src/lockstep.rs`) sent to the host, which closes one turn
+  per tick: the orders that arrived, for tick `now + delay`. Every peer applies turn N
+  just before stepping tick N and never steps past the last closed turn, so all peers
+  apply the same orders at the same ticks. The input delay follows the link: half the
+  worst round trip plus twice its jitter, 2 to 6 ticks.
+- **One order path.** `Battle.issue()` carries every order the player gives. Offline it
+  applies the order at once through `SimBridge.exec_command`; online it goes to the host,
+  and the sim's answer reaches the same callback when the turn applies.
+- **Checks.** Every 30 ticks each client sends the host its `state_hash()`; a mismatch
+  stops the match on every peer ("Out of Sync", `NETDESYNC` in the log). The sim's
+  transcendental maths goes through `libm` (`src/dmath.rs`), so a Mac and a Windows PC
+  step bit-identically (`cross_platform_golden_hash` pins the hashes).
+- **Drops.** A player who drops is handed to the bots by a Leave command. A peer that falls
+  behind is waited for (a "Waiting for" banner, at most 5 s) and then fast-forwards. A
+  dropped player rejoins with its seat token: the host sends the turn log, the client
+  replays it and a Join command gives the seat back. When the host leaves, every guest
+  sees "Host Left".
+- **Scripts.** `net` (session, lockstep, transport, UPnP, link simulator), `lobby` (Play
+  Online pages), `net_hud` (ping readout, banners, end of session), `net_test` (the
+  two-process test). The handshake compares `SimBridge.build_id()`, a fingerprint of the
+  sim sources, which is the same for a macOS and a Windows build of one commit.
+
+```sh
+sh godot/tools/nettest.sh [SECONDS]        # two headless peers on localhost, 40±15 ms, 1% loss
+sh godot/tools/package_friend_build.sh     # Eclipse-macOS.zip + Eclipse-Windows.zip of HEAD
+```
+
+`nettest.sh` plays SECONDS of sim time (default 180) with scripted orders on both sides,
+then kills the client and checks that a bot takes its hero over: `NETTEST PASSED`. The
+package script cross-builds the Windows library (`x86_64-pc-windows-gnu`, mingw-w64)
+and exports both platforms with the Godot 4.8 templates (`export_presets.cfg`).
 
 ## Quality presets
 
