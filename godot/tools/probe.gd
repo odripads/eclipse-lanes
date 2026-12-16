@@ -3618,7 +3618,8 @@ func _fog() -> void:
 				key = "deny"
 			elif a < 10:
 				key = "hero"
-			elif a >= 24:
+			# a tower's or a core's fall is public news (Game::cue_seen), seen or not
+			elif int(u[a * Defs.U_STRIDE + Defs.U_KIND]) not in [Defs.K_TOWER, Defs.K_CORE]:
 				key = "death"
 			if key == "":
 				continue
