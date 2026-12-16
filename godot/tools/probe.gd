@@ -95,6 +95,12 @@ extends SceneTree
 ##           hero cards and Shift + 6; Bramgar and Vespera's models, voices and spells;
 ##           the Spirit Bear and the Familiars as controllable units (orders, Stone Form,
 ##           True Form); two human slots driven through the *_for and *_for_team calls
+##   online  (wave 4) the title's Play Online entry; the lobby's pages over a hosting
+##           session; every order as a command answers and plays as the old direct call
+##           (offline at once); the view seat; two sessions over ENet on localhost: another
+##           build refused by name, orders from both peers at their ticks, every hash equal,
+##           a dropped client's hero to the bots, its rejoin through the turn log, a desync
+##           caught on both sides
 
 var fails := 0
 
@@ -156,6 +162,8 @@ func _run() -> void:
 	_wave1()
 	_wave2()
 	_wave2_keys()
+	_freeze()
+	await _online()
 	await _audio_assets()
 	await _audio_rules()
 	await _audio_jungle()
@@ -5487,3 +5495,360 @@ func _wave2_keys() -> void:
 	b.queue_free()
 	view.queue_free()
 	world.queue_free()
+
+# ------------------------------------------------------------------ Wave 4: online play
+
+## Wave 4, online play. The title's Play Online entry and the lobby's pages over a real
+## hosting session; every order as a command (Battle.issue offline: exec_command) answers
+## and changes the match as the old direct call did, at once; the view seat (a peer
+## playing slot 5 reads Dusk's hero as its own); then two Net sessions over ENet on
+## localhost, each stepping a bare sim the way Battle._frame does: a different build is
+## turned away with both versions named, orders from both peers come back at their ticks,
+## every state hash agrees, a dropped client's hero goes to the bots while the host plays
+## on, the client rejoins with its token, fast-forwards through the turn log and plays in
+## step again, and a forced difference is caught as a desync on both sides.
+func _online() -> void:
+	_online_menu()
+	_online_routing()
+	_online_view_seat()
+	await _online_loopback()
+
+func _online_menu() -> void:
+	var m := Menu.new()
+	root.add_child(m)
+	m.setup(null, null)
+	m.activate(true)
+	var pressed := [0]
+	m.online.connect(func() -> void: pressed[0] += 1)
+	m._title_press("online")
+	var label := String(m._title_label("online")[0])
+	m.show_online()
+	var screen_ok := m.screen == Menu.Screen.ONLINE
+	# (activate(false) lets the hero splashes it asked for go, as a match start does)
+	m.activate(false)
+	root.remove_child(m)
+	m.free()
+	_check("online", Menu.TITLE_KEYS.has("online") and pressed[0] == 1 and label == "Play Online" and screen_ok,
+		"the title lists Play Online (%s, \"%s\"), pressing it asks Main for the lobby (%d), whose backdrop is the dimmed vale (%s)" % [
+			Menu.TITLE_KEYS.has("online"), label, pressed[0], screen_ok])
+
+## The old direct order calls a command stands for (SimBridge's view-seat wrappers).
+static func _old_order(g: SimBridge, name: String, a: Array) -> Variant:
+	match name:
+		"learn":
+			return g.learn(a[0])
+		"buy":
+			return g.buy(a[0])
+		"ground":
+			return g.ground_order(a[0], a[1], a[2])
+		"cast":
+			return g.cast(a[0], a[1], a[2])
+		"ping":
+			return g.ping(a[0], a[1])
+		"auto_buy":
+			g.set_auto_buy(a[0])
+			return null
+		"deliver":
+			return g.courier_deliver_result()
+		"stop":
+			g.stop()
+			return null
+		"hold":
+			g.hold()
+			return null
+	return null
+
+func _online_routing() -> void:
+	var old := SimBridge.new()
+	var cmd := SimBridge.new()
+	for g: SimBridge in [old, cmd]:
+		g.new_match(14, false, 7)
+		g.test_quiet()
+		g.fast_forward(30 * 20)
+	var trials := [
+		["learn", SimBridge.CMD_LEARN, [0]],
+		["buy", SimBridge.CMD_BUY, [1]],
+		["ground", SimBridge.CMD_GROUND, [2600.0, 2200.0, false]],
+		["cast", SimBridge.CMD_CAST, [0, 1100.0, 3700.0]],
+		["ping", SimBridge.CMD_PING, [1300.0, 3500.0]],
+		["auto_buy", SimBridge.CMD_AUTO_BUY, [false]],
+		["deliver", SimBridge.CMD_DELIVER, []],
+		["hold", SimBridge.CMD_HOLD, []],
+		["ground", SimBridge.CMD_GROUND, [3000.0, 1800.0, true]],
+		["stop", SimBridge.CMD_STOP, []],
+	]
+	var bad := PackedStringArray()
+	for t: Array in trials:
+		var want: Variant = _old_order(old, String(t[0]), t[2])
+		var got: Variant = cmd.exec_command(0, SimBridge.command_bytes(int(t[1]), t[2]))
+		if str(want) != str(got):
+			bad.append("%s: old %s, command %s" % [t[0], want, got])
+		old.fast_forward(15)
+		cmd.fast_forward(15)
+	old.fast_forward(300)
+	cmd.fast_forward(300)
+	var same := old.state_hash() == cmd.state_hash()
+	var cast := SimBridge.command_bytes(SimBridge.CMD_CAST, [2, 100.0, 200.0])
+	var wire_ok := SimBridge.command_kind(cast) == SimBridge.CMD_CAST \
+		and SimBridge.command_bytes(SimBridge.CMD_GROUND, [1.0]).is_empty() \
+		and SimBridge.command_bytes(250, []).is_empty() \
+		and SimBridge.command_bytes(SimBridge.CMD_CAST, [2, "x", 1.0]).is_empty()
+	_check("online", bad.is_empty() and same and wire_ok,
+		"%d orders as commands answer as the old calls did %s and leave the same match 10 s on (%s); a command's kind reads back, short, unknown or mistyped arguments make none (%s)" % [
+			trials.size(), " ".join(bad), same, wire_ok])
+	# Battle.issue offline: the sim answers before issue returns, one batch answer for issue_all
+	var b := _still_battle(14, 7)
+	Defs.set_me(0)
+	var answers := []
+	b.issue(SimBridge.CMD_LEARN, [1], func(r: Variant) -> void: answers.append(r))
+	var at_once := answers.size() == 1 and typeof(answers[0]) == TYPE_BOOL
+	var batch := []
+	b.issue_all([[SimBridge.CMD_STOP, []], [SimBridge.CMD_PING, [1200.0, 3600.0]]],
+		func(rs: Array) -> void: batch.append(rs))
+	var all_ok := batch.size() == 1 and (batch[0] as Array).size() == 2 and batch[0][0] == null \
+		and typeof(batch[0][1]) == TYPE_INT
+	root.remove_child(b)
+	b.free()
+	_check("online", at_once and all_ok, "offline every order goes through Battle.issue and its answer comes at once (%s: %s), issue_all answers once with each order's answer (%s: %s)" % [
+		at_once, answers, all_ok, batch])
+
+func _online_view_seat() -> void:
+	var g := SimBridge.new()
+	var lineup := SimBridge.deal_lineup(99, PackedInt32Array([3, -1, -1, -1, -1, 7, -1, -1, -1, -1]))
+	g.set_match_roster(lineup, (1 << 0) | (1 << 5), false, 99)
+	g.set_view_seat(5)
+	Defs.set_me(5)
+	var u := g.units()
+	var dealt := lineup.size() == 10 and lineup[0] == 3 and lineup[5] == 7
+	var seat_ok := g.view_seat() == 5 and g.hero() == 7 and g.hero_of(5) == 7 and g.is_human(0) and g.is_human(5) \
+		and not g.is_human(1) and not g.is_human(6)
+	var me_ok := Defs.me == 5 and Defs.me_row == 5 * Defs.U_STRIDE and Defs.me_team == 1 \
+		and int(u[Defs.me_row + Defs.U_TEAM]) == 1 and int(u[Defs.me_row + Defs.U_HERO]) == 7
+	Defs.set_me(0)
+	_check("online", dealt and seat_ok and me_ok, "a lineup dealt around the humans' picks (%s: %s); a peer in slot 5 sees through it (%s) and reads Dusk's hero as its own (%s)" % [
+		dealt, lineup, seat_ok, me_ok])
+
+## A probe peer: its Net and the bare sim it steps (made when the match starts).
+func _net_peer(n: Net, present: bool) -> Dictionary:
+	var p := {"net": n, "g": null, "hashes": {}, "present": present, "ended": "", "notices": [], "builds": 0}
+	n.persist = false
+	var on_start := func(s: Dictionary) -> void:
+		var g := SimBridge.new()
+		g.set_match_roster(s["lineup"], int(s["mask"]), false, int(s["seed"]))
+		var levels: PackedInt32Array = s["difficulty"]
+		for team in 2:
+			g.set_difficulty(team, levels[team])
+		g.set_view_seat(int(s["seat"]))
+		p["g"] = g
+		p["builds"] = int(p["builds"]) + 1
+		n.local_loaded()
+	n.match_starting.connect(on_start)
+	n.hashed.connect(func(t: int, h: int) -> void: p["hashes"][t] = h)
+	n.ended.connect(func(reason: String, _r: bool) -> void: p["ended"] = reason)
+	n.notice.connect(func(text: String) -> void: p["notices"].append(text))
+	return p
+
+## Step a probe peer the way Battle._frame does: catch up when far behind, else up to
+## `most` ticks, each turn applied before its tick.
+func _net_step(p: Dictionary, most: int) -> void:
+	var n: Net = p["net"]
+	var g: SimBridge = p["g"]
+	if g == null or n.phase != Net.Phase.PLAYING:
+		return
+	if n.catching_up:
+		n.catch_up(g, 40.0)
+		return
+	for k in most:
+		if g.winner() >= 0 or not n.ready_for(g.ticks() + 1):
+			return
+		n.apply_turn(g)
+		if bool(p["present"]):
+			g.tick()
+			g.take_cues()
+			g.take_spawned()
+		else:
+			g.fast_forward(1)
+		n.ticked(g)
+
+## Run both peers until `done` holds or `secs` pass: false on the timeout.
+func _net_run(hp: Dictionary, cp: Dictionary, done: Callable, secs: float, orders := Callable()) -> bool:
+	var stop := Time.get_ticks_msec() + int(secs * 1000.0)
+	while not bool(done.call()):
+		if Time.get_ticks_msec() > stop:
+			return false
+		_net_step(hp, 3)
+		_net_step(cp, 6)
+		if orders.is_valid():
+			orders.call()
+		await process_frame
+	return true
+
+static func _agree(a: Dictionary, b: Dictionary, after := 0) -> Vector2i:
+	var same := 0
+	var differ := 0
+	for t: int in a:
+		if t > after and b.has(t):
+			if int(a[t]) == int(b[t]):
+				same += 1
+			else:
+				differ += 1
+	return Vector2i(same, differ)
+
+func _online_loopback() -> void:
+	var port := 24713
+	var host := Net.new()
+	root.add_child(host)
+	var hp := _net_peer(host, true)
+	var hosted := host.host(port, "Hosty", false) == OK
+	# the host's lobby: addresses, both sides, this player's pick and Start
+	var lobby := Lobby.new()
+	root.add_child(lobby)
+	lobby.setup(host, null, Lobby.Page.ROOM)
+	var room_ok := lobby._start != null and lobby._sides.size() == 2 and lobby._team_buttons.size() == 2 \
+		and lobby._hero_pick != null and lobby._hero_pick.item_count == SimBridge.playable_heroes() \
+		and lobby._bots_pick != null and lobby._addresses.get_child_count() > 0
+	lobby.show_page(Lobby.Page.JOIN)
+	var join_ok := lobby.ip_edit != null and lobby.port_edit != null and lobby.port_edit.text == str(Settings.online_port)
+	lobby.show_page(Lobby.Page.CHOICE)
+	var choice_ok := lobby.name_edit != null
+	root.remove_child(lobby)
+	lobby.free()
+	var tail := Net.local_addresses()
+	var labels_ok := true
+	for a: Array in tail:
+		labels_ok = labels_ok and a.size() == 2 and String(a[0]).split(".").size() == 4
+	var cgnat_ok := Net.unreachable("100.101.7.9") and Net.unreachable("192.168.1.4") and Net.unreachable("10.0.0.2") \
+		and not Net.unreachable("36.70.12.4") and not Net.unreachable("100.128.0.1")
+	_check("online", hosted and room_ok and join_ok and choice_ok and labels_ok and cgnat_ok,
+		"hosting on %d (%s); the room shows addresses, both sides, side, hero, bots and Start (%s); Join asks address and port (%s), the first page the name (%s); %d local addresses labelled (%s); carrier-grade NAT and private addresses read as unreachable (%s)" % [
+			port, hosted, room_ok, join_ok, choice_ok, tail.size(), labels_ok, cgnat_ok])
+
+	# a different build is turned away by name
+	var raw := ENetMultiplayerPeer.new()
+	raw.create_client("127.0.0.1", port)
+	var refusal := ""
+	var sent := false
+	var stop := Time.get_ticks_msec() + 5000
+	while refusal == "" and Time.get_ticks_msec() < stop:
+		await process_frame
+		if raw.get_connection_status() == MultiplayerPeer.CONNECTION_DISCONNECTED:
+			break
+		raw.poll()
+		if not sent and raw.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
+			raw.set_target_peer(1)
+			raw.transfer_mode = MultiplayerPeer.TRANSFER_MODE_RELIABLE
+			raw.put_packet(var_to_bytes([Net.M_HELLO, Net.PROTOCOL, "0badc0de00000000-w0", "Old", "Windows", ""]))
+			sent = true
+		while raw.get_available_packet_count() > 0:
+			var msg: Variant = bytes_to_var(raw.get_packet())
+			if msg is Array and (msg as Array).size() > 1 and int(msg[0]) == Net.M_REFUSE:
+				refusal = String(msg[1])
+	raw.close()
+	var named := refusal.contains("Different versions") and refusal.contains("0badc0de") \
+		and refusal.contains(Net.short_build(Net.build_id()))
+	_check("online", named, "a client of another build is refused with both versions named: \"%s\"" % refusal)
+
+	# a client joins and picks Dusk; the host starts
+	var client := Net.new()
+	root.add_child(client)
+	var cp := _net_peer(client, false)
+	client.join("127.0.0.1", port, "Clienty")
+	var is_joined := func() -> bool: return client.phase == Net.Phase.LOBBY and host.players.size() == 2
+	var joined: bool = await _net_run(hp, cp, is_joined, 10.0)
+	host.pick(0, 2)
+	client.pick(1, 6)
+	var is_picked := func() -> bool:
+		return host.players.has(client.my_peer) and int(host.players[client.my_peer]["team"]) == 1 \
+			and int(host.players[client.my_peer]["hero"]) == 6
+	var picked: bool = await _net_run(hp, cp, is_picked, 10.0)
+	var why := host.start_match() if joined and picked else "no client"
+	var is_started := func() -> bool:
+		return host.phase == Net.Phase.PLAYING and client.phase == Net.Phase.PLAYING and cp["g"] != null
+	var started: bool = await _net_run(hp, cp, is_started, 15.0)
+	var seat := client.my_seat
+	var hg: SimBridge = hp["g"]
+	var setup_ok := started and why == "" and host.my_seat == 0 and seat == 5 and hg != null \
+		and hg.is_human(0) and hg.is_human(5) and not hg.is_human(1) and hg.hero_of(5) == 6 and hg.hero_of(0) == 2
+	_check("online", setup_ok, "a client joins (%s), takes Dusk with hero 6 (%s), the host starts (%s): seats %d and %d, humans in exactly those slots, everyone's sim built from the same setup (%s)" % [
+		joined, picked, why if why != "" else "ok", host.my_seat, seat, setup_ok])
+	if not setup_ok:
+		host.close()
+		client.close()
+		root.remove_child(host)
+		root.remove_child(client)
+		host.free()
+		client.free()
+		return
+
+	# orders from both peers, in step for 330 ticks
+	var got := {"host": [], "client": []}
+	var given := [false, false]
+	var give := func() -> void:
+		var cg: SimBridge = cp["g"]
+		if not given[0] and hg.ticks() >= 20:
+			given[0] = true
+			host.send_order(SimBridge.command_bytes(SimBridge.CMD_LEARN, [0]), func(r: Variant) -> void: got["host"].append(r))
+			host.send_order(SimBridge.command_bytes(SimBridge.CMD_GROUND, [2200.0, 2600.0, true]), func(r: Variant) -> void: got["host"].append(r))
+		if not given[1] and cg != null and cg.ticks() >= 25:
+			given[1] = true
+			client.send_order(SimBridge.command_bytes(SimBridge.CMD_LEARN, [0]), func(r: Variant) -> void: got["client"].append(r))
+			client.send_order(SimBridge.command_bytes(SimBridge.CMD_GROUND, [2600.0, 2200.0, true]), func(r: Variant) -> void: got["client"].append(r))
+			client.send_order(SimBridge.command_bytes(SimBridge.CMD_PING, [2500.0, 2300.0]), func(r: Variant) -> void: got["client"].append(r))
+	var is_stepped := func() -> bool:
+		var cg: SimBridge = cp["g"]
+		return hg.ticks() >= 330 and cg.ticks() >= 330 and host.hash_ticks >= 300
+	var stepped: bool = await _net_run(hp, cp, is_stepped, 30.0, give)
+	var agree := _agree(hp["hashes"], cp["hashes"])
+	var answers_ok := (got["host"] as Array).size() == 2 and typeof(got["host"][0]) == TYPE_BOOL \
+		and got["host"][1] is Dictionary and (got["client"] as Array).size() == 3 \
+		and typeof(got["client"][0]) == TYPE_BOOL and got["client"][1] is Dictionary and typeof(got["client"][2]) == TYPE_INT
+	var checks_before := host.hash_checks
+	_check("online", stepped and answers_ok and agree.x >= 10 and agree.y == 0 and host.desync.is_empty() and host.hash_checks >= 10,
+		"two peers over ENet stepped to %d / %d ticks (%s): each peer's orders came back with their answers (%s: host %s, client %s); %d checkpoint hashes agree, %d differ; the host matched %d client hashes up to tick %d" % [
+			hg.ticks(), (cp["g"] as SimBridge).ticks(), stepped, answers_ok, got["host"], got["client"], agree.x, agree.y,
+			host.hash_checks, host.hash_ticks])
+
+	# the client drops: the bots take its hero, the host plays on
+	var dropped_peer := client.my_peer
+	client.close()
+	var leave_at := [-1]
+	var is_handed := func() -> bool:
+		if leave_at[0] < 0 and not hg.is_human(seat):
+			leave_at[0] = hg.ticks()
+		return leave_at[0] >= 0 and hg.ticks() >= leave_at[0] + 60
+	var handed: bool = await _net_run(hp, cp, is_handed, 15.0)
+	var told := ", ".join(PackedStringArray(hp["notices"]))
+	_check("online", handed and host.players.has(dropped_peer) and not bool(host.players[dropped_peer]["connected"]) \
+		and told.contains("left: a bot plays"),
+		"the client drops: from tick %d a bot plays its hero (%s) and the host plays on to %d; the host says \"%s\"" % [
+			leave_at[0], handed, hg.ticks(), told])
+
+	# it comes back with its token: the log replays and the seat is the player's again
+	var back_from := hg.ticks()
+	var rejoined := client.rejoin() == OK
+	var is_back := func() -> bool:
+		var cg: SimBridge = cp["g"]
+		return int(cp["builds"]) == 2 and not client.catching_up and hg.is_human(seat) and cg.is_human(seat) \
+			and cg.ticks() >= back_from + 90 and host.hash_ticks >= back_from + 60
+	var caught: bool = await _net_run(hp, cp, is_back, 30.0)
+	var after := _agree(hp["hashes"], cp["hashes"], back_from)
+	_check("online", rejoined and caught and after.x >= 2 and after.y == 0 and host.hash_checks > checks_before + 5 \
+		and host.desync.is_empty(),
+		"the client rejoins with its token (%s), rebuilds the match, fast-forwards the turn log and takes its seat back (%s); %d checkpoint hashes after the return agree, %d differ; the host's matched hashes went from %d to %d" % [
+			rejoined, caught, after.x, after.y, checks_before, host.hash_checks])
+
+	# a difference is caught: both sides stop with a desync
+	var cg2: SimBridge = cp["g"]
+	if cg2 != null:
+		cg2.test_place(5, 1000.0, 1000.0)
+	var is_desynced := func() -> bool: return not host.desync.is_empty() and String(cp["ended"]) != ""
+	var caught_desync: bool = await _net_run(hp, cp, is_desynced, 15.0)
+	_check("online", caught_desync and String(cp["ended"]).begins_with("Out of sync") and String(hp["ended"]).begins_with("Out of sync"),
+		"a forced difference on the client is caught at tick %d (%s): the host says \"%s\", the client \"%s\"" % [
+			int(host.desync.get("tick", -1)), caught_desync, hp["ended"], cp["ended"]])
+	host.close()
+	client.close()
+	root.remove_child(host)
+	root.remove_child(client)
+	host.free()
+	client.free()
