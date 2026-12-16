@@ -11,6 +11,8 @@ var _dead_ids: Array[int] = []
 var hovered := -1
 ## The unit selected for the inspect panel (its ring turns gold), else -1.
 var selected := -1
+## Active player command group (Battle.unit_mode): 0 hero, 1 controllable summons, 2 all.
+var unit_mode := 0
 ## SimBridge.cast_phases() this frame: the ten heroes' spell wind-ups (3 floats each).
 var cast_phases := PackedFloat32Array()
 ## Parked creep views by "kind|team" (jungle creatures by "5|n<index>", the boss by
@@ -139,7 +141,8 @@ func update(prev: PackedFloat32Array, cur: PackedFloat32Array, alpha: float, dt:
 		var id := int(cur[b + Defs.U_ID])
 		var v: UnitView = views.get(id)
 		if v == null:
-			if cur[b + Defs.U_HP] <= 0.0 or _gone.has(id) or (i >= 10 and spawn_us >= SPAWN_BUDGET_US):
+			var urgent := i < 10 or (int(cur[b + Defs.U_CC]) & Defs.CC_CONTROLLABLE) != 0
+			if cur[b + Defs.U_HP] <= 0.0 or _gone.has(id) or (not urgent and spawn_us >= SPAWN_BUDGET_US):
 				by_index[i] = null
 				continue
 			var t0 := Perf.start()
@@ -170,6 +173,9 @@ func update(prev: PackedFloat32Array, cur: PackedFloat32Array, alpha: float, dt:
 		if v.kind == Defs.K_TOWER:
 			v.fade_tower(by_index[0], get_viewport().get_camera_3d())
 		v.set_hover(i == hovered, i == selected)
+		var commanded := (i == 0 and unit_mode != 1) or (unit_mode != 0 \
+			and (int(cur[b + Defs.U_CC]) & Defs.CC_CONTROLLABLE) != 0 and int(cur[b + Defs.U_OWNER]) == 0)
+		v.set_commanded(commanded)
 	_dead_ids.clear()
 	for id in views:
 		var v: UnitView = views[id]

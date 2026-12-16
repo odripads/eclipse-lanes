@@ -40,6 +40,8 @@ var _cast_fresh := false
 var last_phase := -1.0
 var hover := false
 var is_player := false
+var commanded := false
+var _sim_rad := 24.0
 var flags := 0
 ## Crowd-control and summon flags (Defs.U_CC): Defs.CC_TAUNT, CC_HEX, CC_GRAVE, CC_BEAR_FORM ...
 var cc := 0
@@ -48,6 +50,10 @@ var _form := 0
 var hp_frac := 1.0
 var ground := Vector3.ZERO
 var status: Dictionary = {}
+var _aura_cache := {}
+var _aura_mask := 0
+var _aura_node: Node3D
+var _fortify_dome: Node3D
 var rubble: Node3D
 var crystal: MeshInstance3D
 var crystal_mat: StandardMaterial3D
@@ -222,6 +228,7 @@ func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -
 				anim.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
 		_play("idle", 0.0)
 	var r := sim_radius(row, base)
+	_sim_rad = r
 	if kind == Defs.K_HERO:
 		ring = make_decal(hero_ring_texture(), r * S * 2.0 * 2.2, Defs.TEAM[team] * Color(1, 1, 1, 0.95))
 		# a little self-light, so the ring still reads under tree shade and in the fog's dusk
@@ -244,6 +251,7 @@ func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -
 		ring = make_decal(ring_texture(), r * S * 2.0 * 1.7, Defs.BOSS_C * Color(1, 1, 1, 0.5))
 		add_child(ring)
 	if player:
+		commanded = true
 		select_ring = make_decal(select_texture(), r * S * 2.0 * 2.7, Defs.GOLD * Color(1.3, 1.2, 1, 0.95))
 		add_child(select_ring)
 	var hover_scale := 3.4 if kind == Defs.K_TOWER or kind == Defs.K_CORE else 2.85
@@ -253,6 +261,10 @@ func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -
 	add_child(hover_ring)
 	if kind == Defs.K_TOWER or kind == Defs.K_CORE:
 		_structure_extras()
+	# the Fortify dome, built hidden here (creep views are pooled while loading) so a
+	# team's Fortify never builds dozens of them in one frame
+	if _fortify_eligible() and _fortify_dome == null:
+		_make_fortify_dome()
 	var x := row[base + Defs.U_X]
 	var y := row[base + Defs.U_Y]
 	position = world.at(x, y)
@@ -677,6 +689,10 @@ func _apply_procedural_juice(dt: float) -> void:
 
 func _die() -> void:
 	dying = 0.0
+	if _fortify_dome:
+		_fortify_dome.visible = false
+	if _aura_node:
+		_aura_node.visible = false
 	if kind == Defs.K_TOWER or kind == Defs.K_CORE:
 		return
 	_reset_juice()
@@ -710,7 +726,9 @@ func _revive(pos: Vector2) -> void:
 	if hover_ring:
 		hover_ring.visible = hover or picked
 	if select_ring:
-		select_ring.visible = true
+		select_ring.visible = commanded
+	if _aura_node:
+		_aura_node.visible = _aura_mask != 0
 	_play("idle", 0.0)
 	skill_until = -1.0
 	if kind == Defs.K_BOSS:
@@ -723,6 +741,13 @@ func park() -> void:
 	process_mode = Node.PROCESS_MODE_DISABLED
 	id = -1
 	index = -1
+	commanded = false
+	if select_ring:
+		select_ring.visible = false
+	if _fortify_dome:
+		_fortify_dome.visible = false
+	if _aura_node:
+		_aura_node.visible = false
 	_reset_juice()
 	set_hover(false)
 	if anim:
@@ -749,6 +774,7 @@ func reuse(i: int, row: PackedFloat32Array, base: int) -> void:
 	_last_target = -1
 	last_phase = -1.0
 	flags = 0
+	cc = 0
 	hp_frac = 1.0
 	_time = 0.0
 	_spin = 0.0
@@ -800,6 +826,7 @@ func _drive_dead(dt: float) -> void:
 		done = true
 
 func _drive_structure(cur: PackedFloat32Array, b: int, dt: float) -> void:
+	_update_fortify(dt)
 	if forge:
 		_drive_forge_structure(cur, b, dt)
 		return
@@ -981,12 +1008,76 @@ func _update_form() -> void:
 ## Status looks (created on first use, capped by priority in `_status_more`).
 func _status_visuals(dt: float) -> void:
 	_status_more(dt)
+	_update_aura(dt)
+	_update_fortify(dt)
 	if _status_active and status.has("stun") and status["stun"].visible:
 		status["stun"].rotation.y += dt * 4.0
-	if select_ring:
+	if select_ring and select_ring.visible:
 		select_ring.rotation.y += dt * 0.6
 	if hover_ring and hover_ring.visible:
 		hover_ring.rotation.y -= dt * 0.9
+
+## Rotating subtle ground aura halo under heroes carrying Oathblood, Sovereign Cuirass or Emberveil Cloak.
+const AURA_CARRY_MASK := Defs.CC_CARRY_VLAD | Defs.CC_CARRY_CUIRASS | Defs.CC_CARRY_CLOAK
+
+func _update_aura(dt: float) -> void:
+	if kind != Defs.K_HERO:
+		return
+	var mask := (cc & AURA_CARRY_MASK) if alive else 0
+	if mask != _aura_mask:
+		if _aura_node != null:
+			_aura_node.visible = false
+		_aura_mask = mask
+		if mask == 0:
+			_aura_node = null
+		else:
+			if not _aura_cache.has(mask):
+				var cols: Array = []
+				if mask & Defs.CC_CARRY_VLAD != 0:
+					cols.append(Color(0.92, 0.30, 0.32))
+				if mask & Defs.CC_CARRY_CUIRASS != 0:
+					cols.append(Defs.GOLD)
+				if mask & Defs.CC_CARRY_CLOAK != 0:
+					cols.append(Color(0.38, 0.85, 0.92))
+				var node := Fx.aura_rings(cols, maxf(_sim_rad * S * 3.1, 2.2))
+				add_child(node)
+				_aura_cache[mask] = node
+			_aura_node = _aura_cache[mask] as Node3D
+			_aura_node.visible = true
+	if _aura_node != null and _aura_node.visible:
+		Fx.tick_aura(_aura_node, dt)
+
+## Towers, cores and lane creeps (not summons) wear a golden dome while Fortified.
+func _fortify_eligible() -> bool:
+	return kind == Defs.K_TOWER or kind == Defs.K_CORE or ((kind == Defs.K_MELEE or kind == Defs.K_RANGED) and not summon)
+
+func _make_fortify_dome() -> void:
+	var h := height * 0.95 if (kind == Defs.K_TOWER or kind == Defs.K_CORE) else maxf(height * 1.15, 1.8)
+	_fortify_dome = Fx.fortify_dome(h)
+	_fortify_dome.visible = false
+	add_child(_fortify_dome)
+
+## The golden dome shows while the sim flags the unit CC_FORTIFIED (Fortify, 5 s).
+func _update_fortify(dt: float) -> void:
+	if not _fortify_eligible():
+		return
+	var want := alive and (cc & Defs.CC_FORTIFIED) != 0
+	if want and _fortify_dome == null:
+		_make_fortify_dome()
+	if _fortify_dome != null:
+		_fortify_dome.visible = want
+		if want:
+			Fx.tick_aura(_fortify_dome, dt)
+
+## Show the dashed gold selection ring on every unit currently commanded by the player
+## (hero 0 and/or owned controllable summons depending on Battle.unit_mode).
+func set_commanded(on: bool) -> void:
+	if on and select_ring == null:
+		select_ring = make_decal(select_texture(), _sim_rad * S * 2.0 * 2.7, Defs.GOLD * Color(1.3, 1.2, 1, 0.95))
+		add_child(select_ring)
+	commanded = on
+	if select_ring != null:
+		select_ring.visible = alive and commanded
 
 ## Show or hide one status look, building it the first time it shows.
 func _status(key: String, on: bool) -> void:
