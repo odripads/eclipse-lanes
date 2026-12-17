@@ -1,712 +1,531 @@
-// hero2 - Aethra, the Star Arcanist. Tall, elegant sorceress: a high fan collar framing her head, a
-// starry midnight cape to the ground, a deep violet robe with gold hems and buckles, silver hair in a
-// long ponytail under a gold star diadem, and a tall staff topped with a silver crescent cradling a
-// floating star crystal (white-cyan glow). Palette: deep violet, midnight blue, gold, white-cyan.
-// Team accent: the capelet over her shoulders.
+// Rylith, the Winter Star. A crown of ice splinters, a bell of layered frost-hemmed skirts and a crescent
+// staff. The six-armed flake repeats on the mantle, the clasp and the staff.
 #include "kit_casters.h"
-using namespace kit;
-using namespace casters;
+#include "kit_strike.h"
 
 namespace {
-struct Mats {
-    int violet, lining, midnight, gold, team, skin, hair, eye, mouth, brow, wood, silver, crystal, speck, hose;
+using namespace strike;
+using casters::Flare;
+
+struct M {
+    int lilac, violet, deep, white, frost, silver, steel, hair, lock, shade, glow, dark, skin, team;
+    int ice[3];
+    Look look;
 };
 
-// ------------------------------------------------------------------ painted motifs
-// A sparse star field in (arc length, height) metres: 1 = small speck, 2 = gold four-point star.
-int starField(float s, float y, uint32_t seed) {
-    const float C = 0.075f;
-    float cx = std::floor(s / C), cy = std::floor(y / C);
-    for (int j = -1; j <= 1; j++)
-        for (int i = -1; i <= 1; i++) {
-            uint32_t h = hash3i((int)cx + i, (int)cy + j, 0, seed);
-            float px = (cx + i + 0.15f + 0.7f * hashf(h)) * C, py = (cy + j + 0.15f + 0.7f * hashf(hash32(h ^ 77u))) * C;
-            float k = hashf(hash32(h ^ 991u));
-            v2 d{s - px, y - py};
-            if (k < 0.11f) {  // big four-point star
-                float ang = std::atan2(d.y, d.x);
-                float r = 0.007f + 0.02f * std::pow(std::fabs(std::cos(2.f * ang)), 8.f);
-                if (length(d) < r) return 2;
-            } else if (k < 0.75f && length(d) < 0.0055f + 0.003f * (k > 0.6f)) {
-                return 1;
-            }
-        }
-    return 0;
-}
-// Four-point star outline in 2D (positive outside): arms of length `big` on the axes, `small` between.
-float star2(v2 p, float big, float small) {
-    float a = std::atan2(p.y, p.x);
-    float r = small + (big - small) * std::pow(std::fabs(std::cos(2.f * a)), 6.f);
-    return (length(p) - r) * 0.6f;
+// ------------------------------------------------------------------ head
+D shard(v3 p,float turn,float lean,v3 root,float r,float h,const M& m) {
+    return splinter(transpose(rotY(turn)*rotX(lean))*(p-root),r,h,m.ice);
 }
 
-// ------------------------------------------------------------------ head (head space)
-constexpr float HS = 1.12f;  // head scale: heroes read better with slightly large heads
-D headRaw(v3 p, const Mats& m) {
-    D d = face(p, {m.skin, m.eye, m.mouth, m.brow}, 0.92f, 1.0f);
-    // hair: a cap over the skull, swept back off the face, with locks framing the cheeks
-    float cap = ellipsoid(p - v3(0, 0.116f, -0.01f), {0.099f, 0.104f, 0.106f});
-    float face = std::max(0.026f - p.z, p.y - (0.128f + 0.22f * std::fabs(p.x)));
-    cap = std::max(cap, -face);
-    v3 q = mirrorX(p);
-    float lock = rcone(q, {0.074f, 0.12f, 0.02f}, {0.084f, 0.02f, 0.03f}, 0.022f, 0.012f);
-    lock = std::min(lock, rcone(q, {0.06f, 0.13f, -0.04f}, {0.075f, 0.0f, -0.05f}, 0.03f, 0.014f));
-    float hair = smin(cap, lock, 0.02f);
-    // strands: shallow grooves combed back
-    hair += 0.0016f * std::sin(std::atan2(p.x, p.y - 0.05f) * 60.f);
-    d = U(d, hair, m.hair);
-    // diadem: a gold band over the brow and a standing star with a cyan gem
-    float bandD = std::max(std::fabs(length(v2(p.x / 1.0f, (p.z + 0.004f) / 1.06f)) - 0.103f) - 0.0055f, std::fabs(p.y - 0.142f) - 0.0085f);
-    bandD = std::max(bandD, -p.z - 0.03f);
-    d = U(d, bandD, m.gold);
-    v3 s = p - v3(0, 0.165f, 0.104f);
-    s = rot(s, v3(-14, 0, 0));
-    float crest = extrude(star2(v2(s.x, s.y), 0.058f, 0.018f), s.z, 0.006f) - 0.002f;
-    d = U(d, crest, m.gold);
-    d = U(d, ellipsoid(s - v3(0, 0, 0.006f), {0.014f, 0.017f, 0.01f}), m.crystal);
-    return d;
-}
-D head(v3 p, const Mats& m) {
-    D d = headRaw(p / HS, m);
-    d.d *= HS;
-    return d;
-}
-// ponytail (hair bone space: hangs -Y from the crown)
-D ponytail(v3 p, const Mats& m) {
-    float a = rcone(p, {0, 0.0f, 0}, {0, -0.16f, -0.012f}, 0.036f, 0.044f);
-    float b = rcone(p, {0, -0.16f, -0.012f}, {0, -0.42f, 0.01f}, 0.044f, 0.008f);
-    float d = smin(a, b, 0.05f);
-    d += 0.0035f * (std::sin(std::atan2(p.x, p.z) * 9.f + p.y * 14.f) * 0.5f + 0.5f);
-    D r{d * 0.9f, m.hair};
-    // gold star clasp at the root
-    r = U(r, torus(p - v3(0, -0.02f, 0), 0.04f, 0.009f), m.gold);
-    r = U(r, extrude(star2(v2(p.x, p.y + 0.02f), 0.04f, 0.012f), p.z + 0.046f, 0.005f) - 0.002f, m.gold);
-    return r;
+// Hair swept off a parting, two long locks before the ears, and the silver circlet.
+D coif(v3 p,const M& m) {
+    float cap=ellipsoid(p-v3(0,.128f,-.014f),{.117f,.122f,.123f});
+    float brow=p.y-.15f-.5f*std::fabs(p.x-.015f)+.2f*(p.z-.08f);
+    cap=std::max(cap,-std::max(.012f-p.z,brow));
+    float comb=std::sin(22*std::atan2(p.x-.015f,p.y-.03f));
+    D r{cap,comb<-.6f ? m.shade : comb>.5f ? m.lock : m.hair};
+    struct Curl { v3 a,b,c,d; float r; };
+    static const Curl curls[]={
+        {{.01f,.232f,.05f},{.07f,.235f,.14f},{.135f,.17f,.11f},{.128f,.07f,.06f},.033f},
+        {{.02f,.232f,.05f},{-.05f,.24f,.145f},{-.125f,.185f,.12f},{-.128f,.08f,.065f},.036f},
+        {{.11f,.13f,.02f},{.15f,.05f,.06f},{.11f,-.05f,.09f},{.155f,-.17f,.1f},.033f},
+        {{-.11f,.13f,.02f},{-.15f,.04f,.06f},{-.11f,-.07f,.09f},{-.165f,-.2f,.11f},.036f}};
+    for(int i=0;i<4;++i) {
+        Tress t=tress(p,curls[i].a,curls[i].b,curls[i].c,curls[i].d,curls[i].r,.6f,.005f);
+        float strand=std::cos(2*std::atan2(t.off.x,t.off.y)+5*t.t+i);
+        r=SU(r,t.d,strand<-.7f ? m.shade : strand>.4f ? m.lock : m.hair,.008f);
+    }
+    // silver circlet dipping to a drop on the forehead
+    v3 c=p-v3(0,.178f,-.006f);
+    c.y+=.16f*(c.z-.02f);
+    float ring=length(v2(std::max(std::fabs(length(v2(c.x,c.z/1.06f))-.124f)-.007f,0.f),std::max(std::fabs(c.y)-.014f,0.f)))-.005f;
+    r=U(r,ring,m.silver);
+    return U(r,jewel(rot(p-v3(0,.162f,.135f),{-14,0,0}),.026f,.042f,m.silver,m.glow));
 }
 
-// ------------------------------------------------------------------ torso
-D yoke(v3 p, const Mats& m) {  // pelvis space: over-skirt wrap that hides the panel tops
-    float y = p.y;
-    float r = 0.135f + 0.075f * smoothstep(0.13f, -0.1f, y);
-    float e = length(v2(p.x, (p.z + 0.005f) / 0.86f)) - r;
-    float d = std::max(e, std::max(y - 0.14f, -0.105f - y + 0.012f * std::sin(std::atan2(p.x, p.z) * 6.f)));
-    D o{d * 0.85f, m.violet};
-    if (y < -0.075f + 0.012f * std::sin(std::atan2(p.x, p.z) * 6.f)) o.m = m.gold;
-    // belt at the waist with a crescent buckle
-    float belt = std::max(length(v2(p.x, (p.z + 0.005f) / 0.86f)) - 0.148f, std::fabs(y - 0.105f) - 0.022f);
-    o = U(o, belt * 0.85f, m.midnight);
-    v3 b = p - v3(0, 0.105f, 0.13f);
-    float buckle = extrude(std::max(length(v2(b.x, b.y)) - 0.034f, -(length(v2(b.x - 0.012f, b.y + 0.004f)) - 0.028f)), b.z, 0.006f) - 0.002f;
-    o = U(o, buckle, m.gold);
-    return o;
-}
-D abdomen(v3 p, const Mats& m) {
-    D d{ellipsoid(p - v3(0, 0.08f, 0.012f), {0.138f, 0.14f, 0.112f}), m.violet};
-    // gold-edged front seam
-    if (std::fabs(p.x) < 0.012f && p.z > 0.05f) d.m = m.gold;
-    return d;
-}
-D bodice(v3 p, const Mats& m) {
-    float e = ellipsoid(p - v3(0, 0.06f, 0.008f), {0.168f, 0.2f, 0.128f});
-    D d{e, m.violet};
-    // V neckline showing the midnight under-dress, gold edged
-    float v = p.y - (0.07f + 1.3f * std::fabs(p.x));
-    if (p.z > 0 && v > 0) d.m = m.midnight;
-    if (p.z > 0 && std::fabs(v) < 0.012f) d.m = m.gold;
-    return d;
-}
-D neckPart(v3 p, const Mats& m) {
-    return {rcone(p, {0, -0.05f, 0.0f}, {0, 0.1f, 0.01f}, 0.05f, 0.043f), m.skin};
-}
-// High fan collar standing behind the head (chest space).
-D collar(v3 p, const Mats& m) {
-    v3 q = p - v3(0, 0.19f, -0.005f);
-    float u = sat(q.y / 0.25f);
-    float R = 0.125f + 0.09f * u * u;
-    float rho = length(v2(q.x, q.z * 1.08f));
-    float ang = std::atan2(q.x, -q.z);  // 0 = straight back
-    float shell = std::fabs(rho - R) - 0.007f;
-    float sides = (std::fabs(ang) - 1.95f) * rho;
-    // tall points either side of the head, a notch at the back for the ponytail, small scallops
-    float top = 0.07f + 0.17f * std::pow(std::fabs(std::sin(ang * 1.4f)), 1.5f) + 0.012f * std::cos(ang * 9.f);
-    float d = std::max(std::max(shell, sides), std::max(q.y - top, -q.y));
-    D r{d * 0.85f, rho > R ? m.midnight : m.violet};
-    if (top - q.y < 0.016f || std::fabs(ang) > 1.95f - 0.12f) r.m = m.gold;
-    else if (rho > R) {
-        int s = starField(ang * R, q.y, 5u);
-        if (s == 1) r.m = m.speck;
-        if (s == 2) r.m = m.gold;
+// Splinters rise out of the circlet, short at the temples and tall behind, like frost growing backward.
+D crown(v3 p,const M& m) {
+    static const float spike[][4]={{180,16,.5f,.044f},{150,20,.45f,.036f},{-152,19,.41f,.039f},{119,25,.385f,.037f},
+        {-121,25,.35f,.034f},{86,30,.27f,.031f},{-88,30,.3f,.032f},{54,29,.18f,.026f},{-55,29,.165f,.025f},
+        {168,42,.2f,.026f},{-165,44,.22f,.026f},{134,46,.18f,.024f},{-136,44,.17f,.024f}};
+    D r=NONE;
+    for(auto& k:spike) {
+        float t=k[0]*DEG;
+        v3 root{.112f*std::sin(t),.17f-.026f*std::cos(t),-.006f+.118f*std::cos(t)};
+        r=U(r,shard(p,k[0],k[1],root,k[3],k[2],m));
     }
     return r;
 }
-// Shoulder mantle (chest space): one shell over the shoulders with pointed lobes and radial folds.
-// It is cut into a centre piece on the chest and two side pieces on the pad bones (which follow the
-// arms), evaluated from the same field so they meet at rest. Team cloth; the gold trim is separate.
-const v3 PAD_AT{0.2f, 0.2f, 0.f};  // pad bone origin in chest space (clav + shoulder)
-float mantleShape(v3 p, float extra, float* hemDist) {
-    v3 q = p - v3(0, 0.075f, -0.012f);
-    float ang = std::atan2(p.x, p.z);
-    float fold = 0.0055f * std::sin(ang * 16.f) * smoothstep(0.2f, 0.02f, p.y);
-    v3 r{0.29f, 0.222f, 0.19f};
-    float o = ellipsoid(q, r) - fold;
-    float i = ellipsoid(q, r - v3(0.013f)) - fold;
-    float lobes = std::pow(std::fabs(std::cos(ang * 4.f)), 4.f);
-    float hemY = 0.045f - 0.055f * lobes - 0.035f * std::pow(std::sin(ang), 2.f);
-    float neck = 0.094f - length(v2(p.x, (p.z - 0.008f) * 1.05f));
-    float d = std::max(std::max(o - extra, -(i + extra * 0.3f)), std::max(hemY - p.y, neck));
-    if (hemDist) *hemDist = p.y - hemY;
-    return d * 0.85f;
-}
-// piece: 0 = centre, +1 / -1 = right / left side (side pieces take p in pad space)
-D mantle(v3 p, int piece, const Mats& m) {
-    v3 c = piece == 0 ? p : p + v3(PAD_AT.x * piece, PAD_AT.y, PAD_AT.z);
-    float d = mantleShape(c, piece == 0 ? 0.f : 0.0025f, nullptr);
-    float cut = piece == 0 ? std::fabs(c.x) - 0.16f : 0.135f - c.x * piece;
-    return {std::max(d, cut), m.team};
-}
-D mantleTrim(v3 p, int piece, const Mats& m) {
-    v3 c = piece == 0 ? p : p + v3(PAD_AT.x * piece, PAD_AT.y, PAD_AT.z);
-    float hd;
-    float d = mantleShape(c, piece == 0 ? 0.0016f : 0.0041f, &hd);
-    d = std::max(d, hd - 0.018f);
-    float cut = piece == 0 ? std::fabs(c.x) - 0.16f : 0.135f - c.x * piece;
-    d = std::max(d, cut);
-    D r{d, m.gold};
-    if (piece == 0) {
-        // crescent brooch at the throat
-        v3 b = rot(c - v3(0, 0.205f, 0.168f), v3(-30, 0, 0));
-        float cres = extrude(std::max(length(v2(b.x, b.y)) - 0.042f, -(length(v2(b.x, b.y - 0.018f)) - 0.035f)), b.z, 0.007f) - 0.002f;
-        r = U(r, cres, m.gold);
-        r = U(r, sphere(b - v3(0, -0.012f, 0.007f), 0.015f), m.crystal);
-    } else {
-        // a gold star stud on the shoulder
-        v3 s = c - v3(0.205f * piece, 0.255f, 0.0f);
-        r = U(r, extrude(star2(v2(s.x, s.z), 0.045f, 0.013f), s.y, 0.005f) - 0.002f, m.gold);
+
+// One heavy fall of hair down the back, combed into waves and flicked out at the ends.
+D mane(v3 p,const M& m) {
+    struct Curl { v3 a,b,c,d; float r; };
+    static const Curl locks[]={
+        {{0,.04f,.05f},{0,.03f,-.12f},{.02f,-.2f,-.02f},{-.02f,-.47f,-.12f},.105f},
+        {{.07f,.04f,.04f},{.16f,0,-.07f},{.1f,-.2f,-.04f},{.13f,-.42f,-.1f},.082f},
+        {{-.07f,.04f,.04f},{-.16f,0,-.07f},{-.12f,-.2f,-.03f},{-.15f,-.44f,-.1f},.082f},
+        {{.09f,0,.05f},{.2f,-.06f,.02f},{.15f,-.2f,-.01f},{.23f,-.33f,-.03f},.056f},
+        {{-.09f,0,.05f},{-.2f,-.06f,.02f},{-.16f,-.2f,.0f},{-.24f,-.32f,-.03f},.056f}};
+    float comb=std::cos(44*p.x+3*std::sin(7*p.y));
+    v3 c=p-v3(0,-.1f,-.035f);
+    c.z+=.1f*sq(c.y);
+    D r{ellipsoid(c,{.185f,.27f,.085f})-.004f*comb,comb<-.72f ? m.shade : comb>.45f ? m.lock : m.hair};
+    for(int i=0;i<5;++i) {
+        const Curl& k=locks[i];
+        Tress t=tress(p,k.a,k.b,k.c,k.d,k.r,.7f,.006f);
+        float strand=std::cos(4*std::atan2(t.off.x,t.off.z)+6*t.t+i*2);
+        r=SU(r,t.d-.005f*strand,strand<-.72f ? m.shade : strand>.45f ? m.lock : m.hair,.03f);
     }
     return r;
+}
+
+// ------------------------------------------------------------------ trunk
+D bodice(v3 p,const M& m) {
+    v3 q=mirrorX(p);
+    float rib=ellipsoid(p-v3(0,.06f,0),{.163f,.2f,.122f});
+    float bust=ellipsoid(q-v3(.066f,.075f,.073f),{.078f,.076f,.07f});
+    float d=smin(rib,bust,.035f);
+    float v=p.y-.105f-.75f*q.x;
+    float seam=std::fabs(q.x-.052f-.3f*p.y);
+    int mat=v>0 && p.z>0 ? m.look.skin : std::fabs(v)<.02f && p.z>0 ? m.silver : seam<.009f ? m.silver : q.x<.05f+.3f*p.y ? m.white : m.violet;
+    d-=mat==m.silver ? .006f : 0;
+    return {d,mat};
+}
+D waist(v3 p,const M& m) {
+    float u=sat((p.y+.1f)/.3f);
+    float d=ellipsoid(p-v3(0,.07f,0),{.148f+.02f*u,.235f,.115f+.01f*u});
+    float lace=std::fabs(std::fmod(p.y+.6f*std::fabs(p.x)+1,.052f)-.026f);
+    return {d,p.z>0 && std::fabs(p.x)<.046f ? (lace<.007f ? m.silver : m.deep) : m.violet};
+}
+D sash(v3 p,const M& m) {
+    float y=p.y-.035f-.3f*p.x*p.z*4;
+    float hip=ellipsoid(p-v3(0,-.015f,0),{.188f,.13f,.158f});
+    D r{hip,m.violet};
+    float ring=std::max(length(v2(p.x,p.z*1.2f))-.186f,std::fabs(y)-.034f)-.006f;
+    r=U(r,ring,std::fabs(y)>.024f ? m.silver : m.white);
+    v3 c=p-v3(0,.03f,.176f);
+    float plate=extrude(length(v2(c.x,c.y))-.062f,c.z,.012f)-.005f;
+    r=U(r,plate,m.silver);
+    r=U(r,extrude(flake2({c.x,c.y},.054f,.0075f),c.z-.015f,.01f),m.glow);
+    return r;
+}
+
+// Two tiers over the shoulders: frosted points below, the team cloth above.
+D mantle(v3 p,const M& m,bool team) {
+    float a=std::atan2(p.x,p.z);
+    float back=smoothstep(1.2f,2.9f,std::fabs(a));
+    v3 c=p-v3(0,.1f,-.012f);
+    v3 size=team ? v3(.345f,.228f,.252f) : v3(.325f,.19f,.234f);
+    float point=std::fabs(std::sin((team ? 4.f : 5.f)*a+(team ? .3f : 0)));
+    float hem=(team ? .05f : -.05f)+.075f*(1-point)*(team ? .7f : 1)-(team ? .1f : .1f)*back;
+    float fold=.011f*std::cos((team ? 16 : 20)*a);
+    // the back hangs as a point below the shoulder line
+    c.y*=mixf(1,c.y<0 ? .56f : 1,back);
+    float d=ellipsoid(c,size)-fold*smoothstep(.2f,-.1f,p.y);
+    float edge=p.y-hem;
+    d=std::max(d,-edge*.8f);
+    float open=p.z>0 ? std::fabs(p.x)-.045f-.5f*(.3f-p.y) : 1;   // parted over the bodice
+    d=std::max(d,-open*.8f);
+    if(team) return {d,m.team};
+    return {d,edge<.02f || open<.018f ? m.silver : edge<.075f+.025f*std::cos(40*a) ? m.frost : m.white};
+}
+D trim(v3 p,const M& m) {
+    // raised flake on the back, silver piping on the team cloth's hem, and the collar
+    float a=std::atan2(p.x,p.z);
+    float back=smoothstep(1.2f,2.9f,std::fabs(a));
+    v3 c=p-v3(0,.1f,-.012f);
+    float hem=.05f+.0525f*(1-std::fabs(std::sin(4*a+.3f)))-.1f*back;
+    c.y*=mixf(1,c.y<0 ? .56f : 1,back);
+    float shell=ellipsoid(c,{.345f,.228f,.252f})-.011f*std::cos(16*a)*smoothstep(.2f,-.1f,p.y);
+    float open=p.z>0 ? std::fabs(p.x)-.045f-.5f*(.3f-p.y) : 1;
+    float edge=std::max(std::fabs(std::min(p.y-hem,open)-.006f)-.011f,std::fabs(shell)-.011f);
+    D r{edge,m.silver};
+    float ruff=std::max(std::fabs(length(v2(p.x,p.z*1.05f+.01f))-.098f-.22f*(p.y-.24f))-.014f,
+                        std::max(.2f-p.y,p.y-.305f-.05f*sat(-p.z*9)+.022f*std::cos(12*a)));
+    ruff=std::max(ruff,(.75f-std::fabs(a))*.1f);
+    r=U(r,ruff,p.y>.28f ? m.silver : m.white);
+    return U(r,jewel(p-v3(0,.155f,.155f),.045f,.07f,m.silver,m.glow));
+}
+
+// The winter cape: a broad team-coloured fall between two frosted wings. part 0 cloth wing, 1 team fall,
+// 2 the fall's silver border and embroidered flake.
+constexpr float FALL=.72f;
+D cape(v3 p,int wing,int part,const M& m) {
+    float len=wing ? FALL*.86f : FALL;
+    float t=sat(-p.y/len);
+    float w=(wing ? .1f : .135f)+(wing ? .1f : .085f)*t;
+    float x=p.x-wing*.1f*t*t;
+    float u=x/w;
+    float wave=std::sin(5.6f*u+1.2f*t+wing*1.7f);
+    float z=p.z+(.006f+.026f*t)*wave-.55f*x*x+.035f*std::sin(4*t);
+    float hem=-len*(wing ? .93f-.07f*wing*u : .9f)-(wing ? 0 : .1f*(1-std::fabs(u)))+.018f*std::fabs(std::sin(6*u));
+    float edge=std::max(std::fabs(x)-w,(hem-p.y)*.75f);
+    edge=std::max(edge,p.y-.05f);
+    if(part==1) return {extrude(edge+.016f,z,.012f)*.8f,m.team};
+    if(part==2) {
+        float rim=std::max(std::fabs(edge+.013f)-.013f,std::fabs(z)-.021f);
+        float mark=std::max(flake2({p.x,p.y+.44f},.115f,.0135f),std::fabs(z+.012f)-.016f);
+        return rim<mark ? D{rim*.8f,m.silver} : D{mark*.8f,m.white};
+    }
+    float frost=edge+.05f+.03f*std::sin(21*u+wing)*std::sin(9*p.y);
+    return {extrude(edge,z,.014f)*.8f,edge>-.017f ? m.silver : p.y<hem+.1f+.04f*std::sin(13*u) ? m.white : frost>0 && p.y<hem+.16f ? m.frost : wave<-.5f ? m.deep : m.violet};
 }
 
 // ------------------------------------------------------------------ arms
-D upperArm(v3 p, const Mats& m) { return {upperSleeve(p - v3(0, -0.035f, 0), 0.255f, 0.05f, 0.047f, 0.004f), m.violet}; }
-D forearm(v3 p, const Mats& m) {
-    bool in = false;
-    float d = bellSleeve(p, 0.26f, 0.05f, 0.105f, 0.006f, 0.035f, &in, 0.02f);
-    D r{d, in ? m.lining : m.violet};
-    if (!in && p.y < -0.255f) r.m = m.gold;
-    // the forearm inside the sleeve, for when the opening faces the camera
-    r = U(r, rcone(p, {0, -0.12f, 0}, {0, -0.26f, 0}, 0.036f, 0.03f), m.skin);
-    return r;
+D pocket(v3 p,const M& m) {
+    // the hanging half of a bell sleeve: a soft folded tube, open below. Z runs toward the hand.
+    float t=sat((.03f-p.y)/.42f);
+    v2 c{p.x,p.z-.035f-.035f*t};
+    v2 e{.052f+.034f*t,.1f+.062f*t};
+    float ang=std::atan2(c.x/e.x,c.y/e.y);
+    float fold=std::sin(7*ang+2.5f*t);
+    float r=length(v2(c.x/e.x,c.y/e.y));
+    float side=(r-1)*mixf(e.x,e.y,sq(std::cos(ang)))-.013f*t*fold;
+    float hem=p.y+.37f-.05f*std::cos(ang+.7f)+.014f*fold;      // deepest at the back
+    float d=std::max(side,-hem);
+    d=smax(d,ellipsoid(p-v3(0,-.24f,.05f),{.19f,.33f,.27f}),.03f);
+    float in=std::max(side+.02f,-.06f-hem-.02f+.02f);
+    in=std::max(in,p.y+.14f);
+    bool lining=side<-.013f;
+    d=std::max(d,-in);
+    return {d*.75f,lining ? m.deep : hem<.02f ? m.silver : hem<.085f+.015f*fold ? m.white : hem<.115f+.015f*fold ? m.frost : fold<-.55f ? m.deep : fold>.5f ? m.lilac : m.violet};
 }
 
-// ------------------------------------------------------------------ legs
-D shinPart(v3 p, const Mats& m) { return {rcone(p, {0, -0.2f, 0}, {0, -0.43f, 0}, 0.044f, 0.037f), m.hose}; }
-D footPart(v3 p, const Mats& m) {
-    D d{slipper(p, 1.f), m.midnight};
-    if (p.z > 0.15f || p.y > 0.035f) d.m = m.gold;
-    return d;
+// ------------------------------------------------------------------ staff
+constexpr float TAIL=1.18f;
+D staff(v3 p,const M& m) {
+    float y=p.y;
+    D r{cyl(p-v3(0,-.2f,0),.024f,.89f),std::cos(62*y+std::atan2(p.x,p.z))>.72f ? m.silver : m.deep};
+    for(float k:{-1.02f,-.4f,.3f,.62f}) r=U(r,ccone(p-v3(0,k,0),.024f,.036f,.044f)-.004f,m.silver);
+    r=U(r,splinter(rot(p-v3(0,-TAIL+.13f,0),{180,0,0}),.034f,.13f,m.ice));
+    // crescent moon, bevelled, standing on a socket
+    v2 c{p.x,y-.975f};
+    float moon=std::max(length(c)-.262f,.2f-length(c-v2(0,.102f)));
+    float bevel=.038f+.35f*std::min(moon,0.f)*-.35f;
+    float inner=std::max(length(c)-.24f,.224f-length(c-v2(0,.094f)));
+    r=U(r,extrude(moon,p.z,std::min(bevel,.046f))*.9f-.003f,inner<0 && std::fabs(p.z)>.03f ? m.frost : m.white);
+    r=U(r,hook(mirrorX(p),{.02f,.6f,0},{.085f,.66f,0},{.1f,.76f,0},.03f,.026f,.012f),m.silver);
+    for(int s:{-1,1}) {
+        r=U(r,splinter(rot(p-v3(s*.235f,.9f,0),{0,0,-s*112.f}),.028f,.15f,m.ice));
+        r=U(r,splinter(rot(p-v3(s*.16f,.79f,0),{0,0,-s*140.f}),.024f,.115f,m.ice));
+    }
+    // the star it carries
+    v3 g=p-v3(0,.915f,0);
+    float a=std::atan2(g.z,g.x);
+    r=U(r,crystal(g,.062f,.1f,.17f,.07f),std::cos(3*a)>0 ? m.glow : m.ice[1]);
+    return U(r,grip(p,.028f,m.look.skin,m.look.skin,m.look.skin));
 }
 
-// ------------------------------------------------------------------ staff (staff space: +Y up the shaft, fist at 0)
-constexpr float CRES_Y = 1.07f;
-D staff(v3 p, const Mats& m) {
-    D d{shaft(p, -1.1f, 0.93f, 0.017f, 0.021f, 0.003f, 1.3f), m.wood};
-    d = U(d, wrap(p, -0.13f, 0.13f, 0.0205f), m.midnight);
-    for (float y : {0.6f, -0.35f}) d = U(d, band(p, y, 0.026f, 0.008f), m.gold);
-    d = U(d, ccone(p - v3(0, -1.085f, 0), 0.02f, 0.016f, 0.025f) - 0.003f, m.gold);  // ferrule
-    // collar under the crescent
-    d = U(d, ccone(p - v3(0, 0.92f, 0), 0.03f, 0.022f, 0.034f) - 0.003f, m.gold);
-    d = U(d, sphere(p - v3(0, 0.955f, 0), 0.03f), m.gold);
-    // the crescent: horns sweeping up round the floating star
-    v2 c{p.x, p.y - CRES_Y};
-    float outer = length(c) - 0.155f;
-    float inner = length(v2(c.x, c.y - 0.05f)) - 0.128f;
-    float cres = std::max(outer, -inner);
-    float th = 0.011f + 0.008f * sat(-c.y / 0.15f);
-    float cr = extrude(cres, p.z, th) - 0.004f;
-    D cd{cr, m.silver};
-    if (cres > -0.012f) cd.m = m.gold;  // gilded edge
-    d = U(d, cd);
-    // glowing beads on the horn tips
-    v3 q = mirrorX(p);
-    d = U(d, sphere(q - v3(0.118f, CRES_Y + 0.104f, 0), 0.015f), m.crystal);
-    return d;
+// ------------------------------------------------------------------ skirts
+int frostwork(const M& m,float ang,float above,bool inner,bool under) {
+    // ice creeping up from the hem in uneven teeth
+    float teeth=.1f+.055f*std::sin(9*ang)+.035f*std::sin(23*ang+1)+.02f*std::sin(41*ang);
+    if(inner) return m.deep;
+    if(above<.022f) return m.silver;
+    if(under) return above<teeth*.8f ? m.frost : m.white;
+    if(above<teeth) return m.white;
+    if(above<teeth+.045f) return m.frost;
+    float fold=std::sin(15*ang);
+    return above>.62f ? m.violet : fold<-.62f ? m.deep : fold>.35f ? m.lilac : m.violet;
 }
-// The star crystal floating in the crescent (star bone space).
-D starCrystal(v3 p, const Mats& m) {
-    float core = crystal(p - v3(0, -0.062f, 0), 0.026f, 0.06f, 0.034f, 0.032f);
-    v3 q = rot(p, v3(0, 45, 0));
-    float spikes = std::min(octa(v3(q.x / 2.6f, q.y, q.z), 0.016f) * 1.0f, octa(v3(q.x, q.y, q.z / 2.6f), 0.016f));
-    return {std::min(core, spikes), m.crystal};
-}
-}  // namespace
 
-static void build(Asset& a) {
-    a.cell = 192;
-    a.ppm = 48;
-    a.anchor = {96, 128};
-    a.worldHeight = 82;
-    a.lineDepth = 0.07f;
-    a.modelHeight = 1.97f;
-    a.triBudget = 8600;
-    a.meshVoxel = 0.0022f;
-    a.aoRadius = 0.13f;
-    a.texSize = 1024;
-    a.teamColor = rgb(0x2f55b8);
+struct Skirts { Flare over, under; std::vector<int> bones; };
 
-    Mats m;
-    m.violet = a.mat(robe(rgb(0x4b2d78), rgb(0x2c1a4e)));
-    m.lining = a.mat(robe(rgb(0x20285a), rgb(0x141a3c)));
-    Material mid = robe(rgb(0x1f2a5c), rgb(0x111840));
-    mid.top = rgb(0x3a4a8a);
-    mid.topAmt = 0.25f;
-    m.midnight = a.mat(mid);
-    m.gold = a.mat(gold());
-    Material tm = robe(rgb(0xdedede), rgb(0xa4a4a4));
-    tm.grain = 0.025f;
-    tm.vary = 0.35f;
-    tm.team = true;
-    m.team = a.mat(tm);
-    m.skin = a.mat(skinTone(rgb(0xe2b99c), rgb(0xc4927a)));
-    Material hr = cloth(rgb(0xb4b2cc), rgb(0x8b87aa));
-    hr.spec = 0.3f;
-    hr.gloss = 30;
-    hr.edge = 0.3f;
-    m.hair = a.mat(hr);
-    m.eye = a.mat(glow(rgb(0x9fefff), 1.2f, 0.5f, false));
-    m.mouth = a.mat(flat(rgb(0x5a2a30)));
-    m.brow = a.mat(cloth(rgb(0x8d88a8)));
-    m.wood = a.mat(leather(rgb(0x3b2a3e)));
-    m.silver = a.mat(metal(rgb(0xc4cbe0), 50, 1.0f, 0.7f));
-    m.crystal = a.mat(glow(rgb(0xa8f2ff), 1.9f, 1.0f, true));
-    m.speck = a.mat(glow(rgb(0xe8f8ff), 1.3f, 0.3f, false));
-    m.hose = a.mat(cloth(rgb(0x2a2046)));
-
+Skirts sculpt(Asset& a,const M& m) {
     Body b;
-    b.hip = 1.0f;
-    b.spine = 0.13f;
-    b.chest = 0.21f;
-    b.neck = 0.25f;
-    b.head = 0.085f;
-    b.clavX = 0.07f;
-    b.clavY = 0.2f;
-    b.shoulder = 0.13f;
-    b.upper = 0.29f;
-    b.fore = 0.26f;
-    b.hipX = 0.095f;
-    b.hipY = -0.05f;
-    b.thigh = 0.43f;
-    b.shin = 0.43f;
-    b.armOut = 9;
-    humanoid(a, b);
-    a.bone("pad_r", "clav_r", {0.13f, 0, 0});
-    a.bone("pad_l", "clav_l", {-0.13f, 0, 0});
-    a.bone("staff", "hand_r", {0, -FIST, 0}, {90, 0, 0});
-    a.bone("star", "staff", {0, CRES_Y + 0.045f, 0});
-    int hair = a.bone("hair", "head", {0, 0.19f * HS, -0.075f * HS}, {46, 0, 0});
-    {
-        Bone& h = a.bones[hair];
-        h.dyn = true;
-        h.tip = {0, -0.4f, 0};
-        h.stiff = 50;
-        h.damp = 6;
-        h.grav = 5;
-        h.drag = 1.4f;
-        h.maxAngle = 50;
+    b.hip=.98f; b.spine=.12f; b.chest=.17f; b.neck=.222f; b.head=.105f; b.armOut=0;
+    b.clavX=.07f; b.clavY=.19f; b.shoulder=.12f; b.upper=.27f; b.fore=.25f;
+    b.thigh=.43f; b.shin=.42f;
+    humanoid(a,b);
+    constexpr float HS=1.26f;
+    a.part("face","head",{-.17f,-.08f,-.18f},{.17f,.32f,.22f},[=](v3 p){D d=visage(p/HS,m.look,.09f,.9f); d.d*=HS; return d;}).voxel=.0027f;
+    a.bone("tiara","head",{0,0,0});
+    a.part("coif","tiara",{-.27f,-.3f,-.2f},{.27f,.35f,.26f},[=](v3 p){D d=coif(p/HS,m); d.d*=HS; return d;}).voxel=.0038f;
+    a.part("crown","tiara",{-.5f,.1f,-.64f},{.5f,.92f,.24f},[=](v3 p){D d=crown(p/HS,m); d.d*=HS; return d;});
+    drape(a,"mane","head",{0,.17f,-.09f},{9,0,0},{0,-.45f,-.08f},16);
+    a.part("mane","mane",{-.34f,-.6f,-.24f},{.34f,.18f,.16f},[=](v3 p){return mane(p,m);});
+    a.part("neck","neck",{-.1f,-.12f,-.1f},{.1f,.16f,.1f},[=](v3 p){return D{rcone(p,{0,-.05f,0},{0,.1f,.01f},.06f,.054f),m.look.skin};});
+    a.part("bodice","chest",{-.21f,-.17f,-.16f},{.21f,.29f,.2f},[=](v3 p){return bodice(p,m);});
+    a.part("frost","chest",{-.38f,-.36f,-.32f},{.38f,.34f,.28f},[=](v3 p){return mantle(p,m,false);});
+    a.part("banner","chest",{-.36f,-.26f,-.3f},{.36f,.36f,.26f},[=](v3 p){return mantle(p,m,true);}).team=true;
+    a.part("trim","chest",{-.36f,-.26f,-.3f},{.36f,.39f,.27f},[=](v3 p){return trim(p,m);});
+    const v3 pin[]={{.15f,.07f,-.17f},{0,.08f,-.205f},{-.15f,.07f,-.17f}};
+    for(int i=0;i<3;++i) {
+        int w=1-i;
+        std::string n="cape"+std::to_string(i);
+        drape(a,n,"chest",pin[i],{12,w*-16.f,w*7.f},{0,-FALL,0},16);
+        if(w) a.part(n,n,{-.36f,-.84f,-.14f},{.36f,.08f,.16f},[=](v3 p){return cape(p,w,0,m);});
     }
-
-    // ---- parts
-    const float K = 0.04f;
-    a.part("yoke", "pelvis", {-0.23f, -0.13f, -0.21f}, {0.23f, 0.16f, 0.2f}, [=](v3 p) { return yoke(p, m); }, 1);
-    a.part("abdomen", "spine", {-0.16f, -0.08f, -0.13f}, {0.16f, 0.24f, 0.15f}, [=](v3 p) { return abdomen(p, m); }, 0, K);
-    a.part("bodice", "chest", {-0.19f, -0.16f, -0.14f}, {0.19f, 0.27f, 0.16f}, [=](v3 p) { return bodice(p, m); }, 0, K);
-    a.part("neck", "neck", {-0.07f, -0.11f, -0.07f}, {0.07f, 0.16f, 0.08f}, [=](v3 p) { return neckPart(p, m); }, 0, 0.02f);
-    a.part("collar", "chest", {-0.24f, 0.17f, -0.25f}, {0.24f, 0.44f, 0.12f}, [=](v3 p) { return collar(p, m); }, 2);
-    a.part("mantle", "chest", {-0.18f, -0.03f, -0.21f}, {0.18f, 0.3f, 0.2f}, [=](v3 p) { return mantle(p, 0, m); }, 1).team = true;
-    a.part("mantle_trim", "chest", {-0.18f, -0.03f, -0.21f}, {0.18f, 0.3f, 0.23f}, [=](v3 p) { return mantleTrim(p, 0, m); }, 1);
-    a.part("head", "head", {-0.135f, -0.04f, -0.15f}, {0.135f, 0.29f, 0.16f}, [=](v3 p) { return head(p, m); }, 0, 0.01f);
-    a.part("ponytail", "hair", {-0.07f, -0.46f, -0.08f}, {0.07f, 0.05f, 0.07f}, [=](v3 p) { return ponytail(p, m); }, 1);
-    for (int s = -1; s <= 1; s += 2) {
-        std::string x = s > 0 ? "_r" : "_l";
-        auto mir = [s](v3 p) { return v3(p.x * s, p.y, p.z); };
-        v3 plo = s > 0 ? v3(-0.08f, -0.25f, -0.21f) : v3(-0.11f, -0.25f, -0.21f);
-        v3 phi = s > 0 ? v3(0.11f, 0.09f, 0.21f) : v3(0.08f, 0.09f, 0.21f);
-        a.part("mantle" + x, "pad" + x, plo, phi, [=](v3 p) { return mantle(p, s, m); }, 1).team = true;
-        a.part("mantle_trim" + x, "pad" + x, plo, phi, [=](v3 p) { return mantleTrim(p, s, m); }, 1);
-        a.part("upperarm" + x, "arm" + x, {-0.09f, -0.36f, -0.09f}, {0.09f, 0.1f, 0.09f}, [=](v3 p) { return upperArm(mir(p), m); },
-               0, 0.03f);
-        a.part("forearm" + x, "fore" + x, {-0.13f, -0.33f, -0.15f}, {0.13f, 0.06f, 0.13f}, [=](v3 p) { return forearm(mir(p), m); },
-               1);
-        if (s > 0)
-            a.part("hand_r", "hand_r", {-0.05f, -0.13f, -0.06f}, {0.06f, 0.02f, 0.08f},
-                   [=](v3 p) { return D{fist(p), m.skin}; }, 1);
-        else
-            a.part("hand_l", "hand_l", {-0.07f, -0.18f, -0.06f}, {0.07f, 0.02f, 0.1f},
-                   [=](v3 p) { return D{openHand(mir(p), 0.45f, 7.f), m.skin}; }, 1);
-        a.part("shin" + x, "shin" + x, {-0.06f, -0.48f, -0.06f}, {0.06f, -0.15f, 0.06f}, [=](v3 p) { return shinPart(p, m); }, 0,
-               0.02f);
-        a.part("foot" + x, "foot" + x, {-0.06f, -0.1f, -0.08f}, {0.06f, 0.12f, 0.25f}, [=](v3 p) { return footPart(p, m); }, 0,
-               0.02f);
+    a.part("fall","cape1",{-.26f,-.86f,-.12f},{.26f,.08f,.12f},[=](v3 p){return cape(p,0,1,m);}).team=true;
+    a.part("braid","cape1",{-.26f,-.88f,-.13f},{.26f,.08f,.13f},[=](v3 p){return cape(p,0,2,m);});
+    a.part("waist","spine",{-.2f,-.2f,-.16f},{.2f,.34f,.16f},[=](v3 p){return waist(p,m);});
+    a.part("sash","pelvis",{-.24f,-.18f,-.2f},{.24f,.16f,.24f},[=](v3 p){return sash(p,m);});
+    for(int s:{-1,1}) {
+        std::string x=suffix(s);
+        a.bone("reach"+x,"chest",{0,0,0});
+        side(a,"arm",s,{-.13f,-.36f,-.13f},{.14f,.14f,.13f},[=](v3 p){
+            float d=smin(rcone(p,{0,-.01f,0},{0,-.27f,0},.056f,.058f),ellipsoid(p-v3(0,-.085f,0),{.07f,.09f,.074f}),.03f);
+            float band=std::fabs(p.y+.2f);
+            return D{d-(band<.016f ? .008f : 0),band<.016f ? m.silver : std::cos(30*std::atan2(p.x,p.z))<-.6f ? m.deep : m.violet};
+        });
+        side(a,"fore",s,{-.17f,-.28f,-.17f},{.17f,.1f,.17f},[=](v3 p){
+            float t=sat(-p.y/.23f);
+            float r=length(v2(p.x,p.z));
+            float ang=std::atan2(p.x,p.z);
+            float bell=.066f+.078f*t*t+.006f*std::cos(9*ang)*t;
+            float hem=p.y+.218f+.018f*std::cos(5*ang);
+            float shell=std::max({r-bell,-hem,p.y-.05f});
+            shell=std::max(shell,-std::max(r-bell+.024f,.03f-hem-.04f+0*r));
+            D d{shell,hem<.02f ? m.silver : hem<.07f ? m.white : m.violet};
+            if(r<bell-.016f) d.m=m.deep;
+            d=U(d,rcone(p,{0,0,0},{0,-.25f,0},.05f,.034f),m.look.skin);
+            return d;
+        });
+        drape(a,"cuff"+x,"fore"+x,{0,-.14f,0},{0,0,0},{0,-.42f,0},26);
+        side(a,"cuff",s,{-.12f,-.56f,-.2f},{.13f,.1f,.23f},[=](v3 p){return pocket(p,m);});
+        side(a,"thigh",s,{-.12f,-.54f,-.12f},v3(.12f),[=](v3 p){return D{rcone(p,{0,0,0},{0,-.43f,0},.07f,.045f),m.white};});
+        side(a,"shin",s,{-.11f,-.5f,-.11f},v3(.11f),[=](v3 p){
+            float d=rcone(p,{0,0,0},{0,-.41f,0},.045f,.05f);
+            return D{d,std::fabs(p.y+.185f)<.016f ? m.silver : m.white};
+        });
+        side(a,"foot",s,{-.1f,-.1f,-.11f},{.1f,.1f,.25f},[=](v3 p){
+            float heel=ellipsoid(p-v3(0,-.012f,-.012f),{.06f,.072f,.07f});
+            float toe=rcone(p,{0,-.034f,.03f},{0,-.044f,.16f},.054f,.026f);
+            float d=std::max(smin(heel,toe,.03f),-.07f-p.y);
+            return D{d,p.y<-.054f ? m.deep : p.z>.1f ? m.silver : m.white};
+        });
     }
-    a.part("staff", "staff", {-0.19f, -1.12f, -0.04f}, {0.19f, 1.28f, 0.04f}, [=](v3 p) { return staff(p, m); }, 2).voxel = 0.003f;
-    a.part("star", "star", {-0.07f, -0.12f, -0.07f}, {0.07f, 0.06f, 0.07f}, [=](v3 p) { return starCrystal(p, m); }, 2).voxel =
-        0.003f;
+    a.part("palm","hand_l",{-.15f,-.28f,-.07f},{.11f,.08f,.17f},[=](v3 p){p.x=-p.x; return openPalm(p,m.look.skin,.34f,1.2f,1.16f);});
+    a.part("wrist","hand_r",v3(-.08f),v3(.08f),[=](v3 p){return D{rcone(p,{0,.01f,0},{0,-.04f,0},.036f,.038f),m.look.skin};});
+    a.bone("staff","hand_r",{0,-.062f,0});
+    a.part("staff","staff",{-.42f,-1.22f,-.12f},{.42f,1.28f,.12f},[=](v3 p){return staff(p,m);});
 
-    // robe skirt: six spring panels from the hips to the ankles, gold hem with a second fine line
-    Flare sk;
-    sk.name = "skirt";
-    sk.parent = "pelvis";
-    sk.c = {0, -0.05f, -0.005f};
-    sk.len = 0.86f;
-    sk.r0 = 0.172f;
-    sk.r1 = 0.355f;
-    sk.depth = 0.86f;
-    sk.flare = 1.15f;
-    sk.folds = 18;
-    sk.foldAmp = 0.015f;
-    sk.trim = 0.055f;
-    sk.hemRise = [](float ang) { return 0.035f * (0.5f + 0.5f * std::cos(ang)); };
-    sk.stiff = 80;
-    sk.damp = 7;
-    sk.drag = 1.0f;
-    sk.maxAngle = 40;
-    sk.outer = m.violet;
-    sk.lining = m.lining;
-    sk.hem = m.gold;
-    sk.paint = [m](float ang, float above, float y, bool inner, int mm) {
-        if (inner) return mm;
-        float u = sat(-y / 0.86f);
-        float open = 0.12f + 0.3f * u;  // the violet over-robe parts at the front
-        float e = std::fabs(ang) - open;
-        if (mm != m.gold && e < 0.035f && e > -0.0f) return m.gold;
-        if (mm != m.gold && e < 0) {
-            int st = starField(ang * 0.3f, y, 3u);
-            return st == 1 ? m.speck : st == 2 ? m.gold : m.midnight;
+    Skirts S;
+    Flare& u=S.under;
+    u.name="slip"; u.c={0,-.01f,.0f}; u.len=.9f; u.r0=.135f; u.r1=.38f; u.depth=.92f; u.flare=1.15f; u.th=.009f;
+    u.folds=18; u.foldAmp=.02f; u.at={0,90,180,270}; u.half=52;
+    u.hemRise=[](float g){return .028f+.016f*std::cos(18*g);};
+    u.paint=[=](float g,float above,float,bool in,int){return frostwork(m,g,above,in,true);};
+    u.stiff=80; u.damp=9; u.maxAngle=26; u.grav=3;
+    Flare& o=S.over;
+    o.name="skirt"; o.c={0,.02f,0}; o.len=.94f; o.r0=.155f; o.r1=.54f; o.depth=.93f; o.flare=1.2f; o.th=.0105f;
+    o.folds=15; o.foldAmp=.034f; o.at={52,104,156,208,260,308}; o.half=33; o.layer=.012f;
+    // long behind and to her left, caught up at the front where the slip shows
+    o.hemRise=[](float g){
+        float f=.5f+.5f*std::cos(g-.35f);
+        return .012f+.2f*std::pow(f,2.4f)+.036f*std::fabs(std::sin(3.5f*g))-.0f;
+    };
+    o.paint=[=](float g,float above,float,bool in,int) {
+        float d=std::fabs(g);
+        if(!in && d<.36f+.02f*std::sin(60*above)) return d<.335f+.0f ? m.silver : m.white;
+        if(!in && d>1.2f) {
+            // a flake worked into the middle of every rear gore
+            float gg=g/DEG+(g<0 ? 360 : 0);
+            float c=52*std::round(gg/52);
+            float f=flake2({(gg-c)*DEG*.41f,above-.36f},.1f,.0105f);
+            if(f<0) return m.white;
+            if(f<.012f) return m.deep;
         }
-        if (above > 0.085f && above < 0.097f) return m.gold;
-        if (!inner && above < 0.055f && above > 0.012f) {  // little stars in the hem band
-            float s = ang * 0.33f;
-            float cell = s - 0.06f * std::round(s / 0.06f);
-            if (star2(v2(cell, above - 0.033f), 0.017f, 0.005f) < 0) return m.midnight;
+        return frostwork(m,g,above,in,false);
+    };
+    o.stiff=70; o.damp=8; o.maxAngle=24; o.grav=3;
+    casters::addFlare(a,u);
+    S.bones=casters::addFlare(a,o);
+    return S;
+}
+
+// ------------------------------------------------------------------ motion
+void animate(Asset& a,const Skirts& S) {
+    std::vector<Footing> land;
+    footing(a,land,{"foot_l","foot_r"},.011f);
+    footing(a,land,{"shin_l","shin_r","thigh_l","thigh_r","sash","bodice","face","frost","crown"},.027f);
+    auto wide=std::make_shared<casters::SkirtCollide>();
+    wide->F=S.over; wide->bones=S.bones; wide->parent=a.boneIndex("pelvis"); wide->legs(a);
+    auto slip=std::make_shared<casters::SkirtCollide>();
+    slip->F=S.under; slip->parent=a.boneIndex("pelvis"); slip->legs(a);
+    for(int i=0;i<4;++i) slip->bones.push_back(a.boneIndex("slip"+std::to_string(i)));
+    for(auto& k:{wide,slip}) for(int s:{-1,1}) {
+        k->pts.push_back({a.boneIndex("thigh"+suffix(s)),{0,-.24f,0},.07f});
+        k->pts.push_back({a.boneIndex("thigh"+suffix(s)),{0,-.41f,0},.088f});
+        k->pts.push_back({a.boneIndex("shin"+suffix(s)),{0,-.08f,.01f},.06f});
+        k->margin=k==slip ? .012f : .05f;
+        k->share=.7f;
+        k->maxPush=44;
+    }
+    a.rig=[&a,land,wide,slip](Pose& p) {
+        settle(a,p,land);
+        // the cape hangs clear of the skirt however far she leans back
+        v3 up=fk(a,p,a.boneIndex("chest")).r.c1;
+        float tip=std::asin(clampf(up.z,-1,1))/DEG;
+        for(int i=0;i<3;++i) p.rot[a.boneIndex("cape"+std::to_string(i))].x-=tip<0 ? tip : .45f*std::min(tip,30.f);
+        // Stand the staff on the ground where the key asks for it (reach_r's spare turn is the weight),
+        // and never let it sink through.
+        float& weight=p.rot[a.boneIndex("reach_r")].x;
+        int hold=a.boneIndex("reach_r");
+        for(int n=0;n<4;++n) {
+            Pose q=p;
+            reach(a,q,1);
+            orient(a,q,"staff",euler(q.rot[a.boneIndex("staff")]));
+            Xf w=fk(a,q,a.boneIndex("staff"));
+            float low=w(v3(0,-TAIL,0)).y;
+            for(v3 k:{v3(.2f,.8f,0),v3(-.2f,.8f,0),v3(.3f,1.05f,0),v3(-.3f,1.05f,0),v3(.16f,1.2f,0),v3(-.16f,1.2f,0)}) low=std::min(low,w(k).y-.04f);
+            v3 shift=transpose(fk(a,p,a.boneIndex("chest")).r)*v3(0,low<0 ? -low+.004f : -low*weight/100,0);
+            p.pos[hold]+=shift;
         }
-        return mm;
-    };
-    std::vector<int> skirt = addFlare(a, sk);
-
-    // starry cape: three spring panels from the shoulders to the ground
-    Flare cp;
-    cp.name = "cape";
-    cp.parent = "chest";
-    cp.c = {0, 0.175f, -0.03f};
-    cp.len = 1.4f;
-    cp.r0 = 0.15f;
-    cp.r1 = 0.46f;
-    cp.depth = 0.78f;
-    cp.flare = 0.9f;
-    cp.folds = 11;
-    cp.foldAmp = 0.022f;
-    cp.at = {132, 180, 228};
-    cp.half = 31;
-    cp.trim = 0.035f;
-    cp.outer = m.midnight;
-    cp.lining = m.violet;
-    cp.hem = m.gold;
-    cp.stiff = 45;
-    cp.damp = 5;
-    cp.drag = 2.2f;
-    cp.maxAngle = 60;
-    cp.paint = [m](float ang, float above, float y, bool inner, int mm) {
-        if (inner || mm != m.midnight) return mm;
-        float R = 0.15f + 0.31f * sat(-y / 1.4f);
-        int s = starField(ang * R, y, 11u);
-        return s == 1 ? m.speck : s == 2 ? m.gold : mm;
-    };
-    std::vector<int> cape = addFlare(a, cp);
-
-    // ---- rig: shoulder pads follow the arms halfway; thighs push the skirt; the cape clears the legs
-    int arm_r = a.boneIndex("arm_r"), arm_l = a.boneIndex("arm_l");
-    int pad_r = a.boneIndex("pad_r"), pad_l = a.boneIndex("pad_l");
-    SkirtCollide push;
-    push.legs(a);
-    push.F = sk;
-    push.bones = skirt;
-    push.parent = a.boneIndex("pelvis");
-    a.rig = [=](Pose& P) {
-        for (auto [arm, pd] : {std::pair<int, int>{arm_r, pad_r}, {arm_l, pad_l}}) {
-            v3 r = P.rot[arm];
-            P.rot[pd] = {clampf(r.x * 0.4f, -55, 25), 0, clampf(r.z * 0.45f, -20, 40)};
+        for(int s:{-1,1}) {
+            std::string x=suffix(s);
+            v3 turn=p.rot[a.boneIndex("reach"+x)];
+            reach(a,p,s);
+            if(s<0) orient(a,p,"hand"+x,euler(turn));
+            m3 fore=fk(a,p,a.boneIndex("fore"+x)).r;
+            v3 f=-fore.c1;
+            v3 front=fk(a,p,a.boneIndex("chest")).r.c2;
+            v3 z=normalize(v3(f.x,0,f.z)+v3(front.x,0,front.z)*.22f);
+            v3 y=normalize(v3(0,1,0)-v3(f.x,0,f.z)*.18f);   // trails a little behind a raised arm
+            v3 xx=normalize(cross(y,z));
+            orient(a,p,"cuff"+x,m3{xx,y,cross(xx,y)});
         }
-        push.apply(P);
+        orient(a,p,"staff",euler(p.rot[a.boneIndex("staff")]));
+        wide->apply(p);
+        slip->apply(p);
+        // the side and rear of the slip never swing out past the gores that cover them
+        static const int cover[][2]={{0,1},{2,3},{4,5}};
+        for(int i=0;i<3;++i) {
+            float l=p.rot[wide->bones[cover[i][0]]].x,r=p.rot[wide->bones[cover[i][1]]].x;
+            float& x=p.rot[slip->bones[i+1]].x;
+            x=std::max(x,std::max(l,r)+3);
+        }
     };
-
-    // ================================================================== animation
-    auto spinStar = [&](Clip& c, float turns, float bob) {
-        int st = a.boneIndex("star");
-        c.fx = [=](float t, Pose& P) {
-            P.rot[st].y += 360.f * turns * t;
-            P.pos[st].y += bob * std::sin(2 * PI * t);
-        };
+    // open hand, palm up, fingers out to her left and forward
+    auto hand=[&](Pose& p,v3 fingers,v3 palm) {
+        v3 y=-normalize(fingers),z=normalize(palm-y*dot(palm,y));
+        p.rot[a.boneIndex("reach_l")]=toEuler(m3{cross(y,z),y,z});
     };
-    // Standing: tall and still, staff planted at her right side, left hand relaxed.
-    auto stance = [&](float crouch, float breath) {
-        Pose p = a.pose();
-        Sym s{a, p};
-        s.t("root", 0, -0.015f - crouch, 0);
-        s.r("pelvis", 0, -6, 2);
-        s.r("spine", 1 + breath * 0.6f, 2, -1);
-        s.r("chest", -3 - breath * 1.5f, 4, -1);
-        s.r("neck", 2, 2, 0);
-        s.r("head", 3 + breath * 0.8f, 6, 2);
-        s.rs("clav", 1, 0, 0, breath * 1.5f);
-        s.rs("clav", -1, 0, 0, breath * 1.5f);
-        foot(a, p, 1, {0.12f, 0.088f, 0.03f}, 14, 0, 4);
-        foot(a, p, -1, {-0.09f, 0.088f, 0.07f}, -8, 0, 4);
-        fistAt(a, p, 1, {0.31f, 1.1f - crouch * 0.6f, 0.17f}, normalize(v3(0.06f, 1, 0.02f)), normalize(v3(1, 0.3f, -0.6f)));
-        s.rs("arm", -1, 4 - breath, 4, 8);
-        s.rs("fore", -1, -22);
-        s.rs("hand", -1, 8, -15, 6);
+    auto stand=[&](float u) {
+        float s1=std::sin(2*PI*u),c1=std::cos(2*PI*u);
+        Pose p=a.pose();
+        Sym s{a,p};
+        s.t("root",.012f*s1,-.03f+.008f*c1,0).r("pelvis",2,14,-4).r("spine",-3,-4,3).r("chest",-4-1.5f*s1,-14,5);
+        s.r("head",2+1.5f*s1,-12,-6+s1).t("reach_r",.47f,-.1f,.27f).r("reach_r",100).r("staff",-11,8,-10);
+        s.t("reach_l",-.44f,-.02f+.02f*s1,.2f);
+        hand(p,{-.7f,.25f,.6f},{.12f,1,.1f});
+        foot(a,p,1,{.15f,.07f,-.1f},24,0,4);
+        foot(a,p,-1,{-.14f,.07f,.14f},-14,0,4);
+        s.r("mane",2*c1,0,2*s1);
+        p.glow=1+.25f*s1;
         return p;
     };
-    // idle: slow breath, the star turns in its crescent
     {
-        Clip& c = a.clip("idle", 10, 8, true);
-        c.keys = {{0.f, stance(0, 0)}, {0.5f, stance(0.012f, 1.f)}};
-        spinStar(c, 1, 0.012f);
+        auto& c=a.clip("idle",16,8,true);
+        for(int i=0;i<8;++i) c.keys.push_back({i/8.f,stand(i/8.f)});
     }
-    // run: gliding stride, staff carried forward like a lance, left arm swinging, cape streaming
     {
-        Clip& c = a.clip("run", 12, 16, true);
-        c.travel = {0, 0, 4.2f};
-        Stride st;
-        st.len = 0.25f;
-        st.lift = 0.16f;
-        st.ankle = 0.088f;
-        for (int i = 0; i < 8; i++) {
-            float t = i / 8.f;
-            Pose p = a.pose();
-            Sym s{a, p};
-            float sw = std::cos(2 * PI * t);
-            float bob = -0.04f + 0.035f * std::cos(4 * PI * (t - 0.3f));
-            s.t("root", 0, bob, 0);
-            s.r("pelvis", 4, -7 * sw, 2 * std::sin(2 * PI * t));
-            s.r("spine", 8, 3 * sw, 0);
-            s.r("chest", 6, 8 * sw, 0);
-            s.r("neck", -4, -5 * sw, 0);
-            s.r("head", -6, -3 * sw, 0);
-            robeLegs(a, p, t, st);
-            // the skirt rides forward of the knees while running
-            for (int k : skirt) p.rot[k].x -= 3;
-            for (int k : cape) p.rot[k].x += 14;
-            v3 fistP{0.25f, 1.02f + 0.02f * std::cos(4 * PI * (t - 0.3f)), 0.2f + 0.04f * sw};
-            fistAt(a, p, 1, fistP, normalize(v3(0.08f, 0.5f, 1.f)), normalize(v3(1, 0.2f, -0.3f)));
-            s.t("staff", 0, 0, 0.28f);
-            s.rs("arm", -1, 25 * sw - 8, 0, 14);
-            s.rs("fore", -1, -38 + 14 * sw);
-            s.rs("hand", -1, 10, -20, 0);
-            c.keys.push_back({t, p});
+        auto& c=a.clip("run",12,16,true);
+        c.travel={0,0,3.6f};
+        for(int i=0;i<12;++i) {
+            float t=i/12.f,u=std::sin(2*PI*t),v=std::cos(2*PI*t);
+            Pose p=a.pose();
+            Sym s{a,p};
+            s.t("root",.014f*u,-.045f+.02f*std::cos(4*PI*t),0).r("pelvis",12,-8*v,3*u).r("spine",8,0,0).r("chest",6,10*v-6,-2*u);
+            s.r("head",-18,-2*v,0).t("reach_r",.36f,-.16f+.02f*u,.2f+.05f*v).r("staff",52+3*u,18,-24);
+            s.t("reach_l",-.4f,-.14f-.03f*u,-.16f-.07f*v);
+            hand(p,{-.6f,-.3f,-.7f},{0,-.2f,1});
+            for(int i2=0;i2<7;++i2) if(i2<6) s.r("skirt"+std::to_string(i2),(i2==2 || i2==3 ? 5 : 2)*u,0,3*v);
+            step(a,p,t,.1f,.2f,.07f,.13f);
+            c.keys.push_back({t,p});
         }
-        spinStar(c, 1, 0.01f);
     }
-    // attack: draws the staff back over her shoulder, then thrusts it at the target; the bolt leaves
-    // the crescent at full extension (release), the staff overshoots and settles.
+    Pose rest=stand(0);
     {
-        Clip& c = a.clip("attack", 17, 20, false, 9);
-        Pose p0 = stance(0, 0);
-        Pose wind = a.pose();
-        {
-            Sym s{a, wind};
-            s.t("root", 0, -0.05f, -0.05f);
-            s.r("pelvis", 0, 22, 0);
-            s.r("spine", -4, 10, 0);
-            s.r("chest", -8, 18, -4);
-            s.r("neck", 0, -14, 0);
-            s.r("head", 4, -22, 0);
-            foot(a, wind, 1, {0.14f, 0.088f, -0.1f}, 30, 0, 6);
-            foot(a, wind, -1, {-0.1f, 0.088f, 0.14f}, -4, 0, 6);
-            fistAt(a, wind, 1, {0.33f, 1.38f, -0.16f}, normalize(v3(-0.1f, 0.62f, 1.f)), normalize(v3(1, -0.5f, 0.2f)));
-            s.t("staff", 0, 0, 0.1f);
-            s.rs("arm", -1, -62, 0, 22);
-            s.rs("fore", -1, -18);
-            s.rs("hand", -1, -10, -30, 10);
-            wind.glow = 1.4f;
-        }
-        Pose strike = a.pose();
-        {
-            Sym s{a, strike};
-            s.t("root", 0, -0.08f, 0.12f);
-            s.r("pelvis", 6, -16, 0);
-            s.r("spine", 10, -10, 0);
-            s.r("chest", 12, -16, 3);
-            s.r("neck", -8, 10, 0);
-            s.r("head", -10, 14, 0);
-            foot(a, strike, 1, {0.13f, 0.135f, -0.2f}, 20, 25, 8);
-            foot(a, strike, -1, {-0.11f, 0.088f, 0.3f}, -6, 0, 8);
-            fistAt(a, strike, 1, {0.2f, 1.22f, 0.46f}, normalize(v3(-0.06f, 0.2f, 1.f)), normalize(v3(1, 0.3f, -0.2f)));
-            s.t("staff", 0, 0, 0.14f);
-            s.rs("arm", -1, 38, 0, 24);
-            s.rs("fore", -1, -12);
-            s.rs("hand", -1, 10, -10, 0);
-            strike.glow = 2.2f;
-        }
-        Pose follow = strike;
-        {
-            Sym s{a, follow};
-            s.t("root", 0, -0.09f, 0.14f);
-            s.r("chest", 14, -22, 3);
-            fistAt(a, follow, 1, {0.17f, 1.17f, 0.46f}, normalize(v3(-0.08f, 0.08f, 1.f)), normalize(v3(1, 0.3f, -0.2f)));
-            s.t("staff", 0, 0, 0.1f);
-            follow.glow = 1.6f;
-        }
-        c.keys = {{0.f, p0},
-                  {5.f / 16, wind, 0.6f},
-                  {7.f / 16, wind, 1.f, 2.4f},
-                  {9.f / 16, strike, 0.f, 0.7f},
-                  {11.f / 16, follow, 0.8f},
-                  {1.f, p0, 1.f}};
-        spinStar(c, 1.5f, 0.0f);
+        // Crescent drawn back over the shoulder, then whipped down at the target.
+        auto& c=a.clip("attack",17,20,false,9);
+        Pose wind=rest,hit=rest;
+        Sym{a,wind}.r("reach_r",0).t("root",-.03f,-.05f,-.07f).r("pelvis",-2,2,-3).r("chest",-10,-40,4).r("spine",-5,-8).r("head",4,34,-4)
+            .t("reach_r",.28f,.27f,.02f).r("staff",-52,-30,-22).t("reach_l",-.34f,.06f,.36f);
+        hand(wind,{-.2f,.5f,.9f},{.2f,.5f,-1});
+        Sym{a,hit}.r("reach_r",0).t("root",0,-.09f,.12f).r("pelvis",8,12,2).r("spine",10,12).r("chest",12,34,-5).r("head",-20,-36,0)
+            .t("reach_r",.2f,.02f,.47f).r("staff",78,-8,0).t("reach_l",-.44f,-.1f,-.14f);
+        hand(hit,{-.8f,-.2f,-.5f},{.2f,-.3f,1});
+        foot(a,hit,1,{.15f,.07f,-.2f},26,10,4);
+        foot(a,hit,-1,{-.13f,.07f,.27f},-6,0,4);
+        hit.glow=3;
+        Pose past=hit;
+        Sym{a,past}.r("staff",96,-22,0).r("chest",15,42,-6).t("reach_r",.14f,-.1f,.45f);
+        c.keys={{0,rest},{.34f,wind,.8f,1.8f},{9.f/16,hit,0,1},{.7f,past,.7f},{1,rest,1}};
     }
-    // cast: gathers the staff low in both hands, then raises it high overhead with her whole body
-    // arched (Cinder Comet / Frost Lance); release at the top, a held beat, then she settles.
     {
-        Clip& c = a.clip("cast", 21, 20, false, 11);
-        Pose p0 = stance(0, 0);
-        Pose gather = a.pose();
-        {
-            Sym s{a, gather};
-            s.t("root", 0, -0.1f, 0.02f);
-            s.r("pelvis", 6, -4, 0);
-            s.r("spine", 12, 0, 0);
-            s.r("chest", 14, 2, 0);
-            s.r("neck", 6, 0, 0);
-            s.r("head", 14, 0, 0);
-            foot(a, gather, 1, {0.15f, 0.088f, -0.04f}, 18, 0, 12);
-            foot(a, gather, -1, {-0.13f, 0.088f, 0.12f}, -12, 0, 12);
-            v3 dir = normalize(v3(1, 0.12f, 0.15f));
-            fistAt(a, gather, 1, {0.18f, 0.9f, 0.3f}, dir, normalize(v3(1, 0.5f, -0.4f)));
-            s.t("staff", 0, 0, -0.05f);
-            fistAt(a, gather, -1, staffPoint(a, gather, "staff", -0.36f), dir, normalize(v3(1, 0.5f, -0.4f)));
-            gather.glow = 1.3f;
-        }
-        Pose high = a.pose();
-        {
-            Sym s{a, high};
-            s.t("root", 0, 0.02f, -0.02f);
-            s.r("pelvis", -4, 0, 0);
-            s.r("spine", -8, 0, 0);
-            s.r("chest", -14, 0, 0);
-            s.r("neck", -10, 0, 0);
-            s.r("head", -22, 0, 0);
-            s.both("clav", 0, 0, 10);
-            foot(a, high, 1, {0.13f, 0.12f, -0.06f}, 14, 18, 4);
-            foot(a, high, -1, {-0.11f, 0.105f, 0.08f}, -10, 12, 4);
-            v3 dir = normalize(v3(0.08f, 1, 0.12f));
-            fistAt(a, high, 1, {0.1f, 1.98f, 0.12f}, dir, normalize(v3(1, 0.2f, 0.6f)));
-            s.t("staff", 0, 0, -0.2f);
-            fistAt(a, high, -1, staffPoint(a, high, "staff", -0.27f), dir, normalize(v3(1, -0.2f, 0.6f)));
-            high.glow = 2.6f;
-        }
-        Pose held = high;
-        {
-            Sym s{a, held};
-            s.t("root", 0, 0.0f, -0.02f);
-            s.r("chest", -10, 0, 0);
-            s.r("head", -16, 0, 0);
-            held.glow = 2.0f;
-        }
-        c.keys = {{0.f, p0},
-                  {5.f / 20, gather, 0.7f},
-                  {8.f / 20, gather, 1.f, 2.6f},
-                  {11.f / 20, high, 0.f, 0.6f},
-                  {15.f / 20, held, 1.f},
-                  {1.f, p0, 0.7f}};
-        spinStar(c, 3, 0.0f);
+        // Both arms lift and the star flares; then the staff is driven into the ground.
+        auto& c=a.clip("cast",21,20,false,11);
+        Pose lift=rest,slam=rest;
+        Sym{a,lift}.r("reach_r",0).t("root",0,.0f,-.04f).r("pelvis",-3,0,0).r("spine",-8).r("chest",-14,0,0).r("head",-14,0,0)
+            .t("reach_r",.3f,.52f,.2f).r("staff",4,0,-12).t("reach_l",-.34f,.5f,.16f).r("mane",-10);
+        hand(lift,{-.3f,1,.1f},{.5f,.2f,1});
+        foot(a,lift,1,{.13f,.09f,-.06f},20,18,4);
+        foot(a,lift,-1,{-.13f,.09f,.1f},-12,18,4);
+        lift.glow=2.2f;
+        Sym{a,slam}.t("root",.02f,-.17f,.08f).r("pelvis",8,10,0).r("spine",12).r("chest",16,-8,3).r("head",-16,0,0)
+            .t("reach_r",.26f,-.02f,.38f).r("staff",2,8,-3).t("reach_l",-.47f,.2f,-.08f);
+        hand(slam,{-1,.35f,-.2f},{.1f,-.6f,1});
+        foot(a,slam,1,{.18f,.07f,-.22f},30,8,8);
+        foot(a,slam,-1,{-.17f,.07f,.22f},-16,0,8);
+        slam.glow=3.2f;
+        Pose hold=slam;
+        Sym{a,hold}.t("root",.02f,-.15f,.07f).r("chest",12,-8,3);
+        c.keys={{0,rest},{.33f,lift,.6f},{.44f,lift,1,2.2f},{.55f,slam,.2f},{.74f,hold,.7f},{1,rest,1}};
+        c.fx=[&a](float t,Pose& p) {
+            // skirts balloon on the way up and burst outward from the strike
+            float puff=8*smoothstep(.1f,.35f,t)*smoothstep(.5f,.42f,t)+9*smoothstep(.5f,.58f,t)*smoothstep(.95f,.62f,t);
+            for(int i=0;i<6;++i) p.rot[a.boneIndex("skirt"+std::to_string(i))].x-=puff;
+            for(int i=0;i<4;++i) p.rot[a.boneIndex("slip"+std::to_string(i))].x-=puff*.6f;
+        };
     }
-    // death: struck, she reels back, her knees give and she pitches forward onto her face; the starry
-    // cape settles over her back and the staff clatters down ahead of her.
     {
-        Clip& c = a.clip("death", 14, 14, false);
-        Pose p0 = stance(0, 0);
-        Pose hit = stance(0, 0);
-        {
-            Sym s{a, hit};
-            s.t("root", 0, -0.03f, -0.07f);
-            s.r("spine", -10, -6, 0);
-            s.r("chest", -18, -10, 0);
-            s.r("head", -28, 0, 0);
-            s.rs("arm", -1, -35, 0, 50);
-            s.rs("fore", -1, -40);
-            hit.glow = 1.5f;
-        }
-        Pose buckle = a.pose();
-        {
-            Sym s{a, buckle};
-            s.t("root", 0, -0.22f, 0.04f);
-            s.r("pelvis", 8, 4, 0);
-            s.r("spine", 18, 0, 0);
-            s.r("chest", 16, 4, 0);
-            s.r("neck", 10, 0, 0);
-            s.r("head", 22, 0, 0);
-            foot(a, buckle, 1, {0.12f, 0.088f, 0.0f}, 14, 0, 10);
-            foot(a, buckle, -1, {-0.1f, 0.088f, 0.08f}, -8, 0, 10);
-            fistAt(a, buckle, 1, {0.3f, 0.72f, 0.36f}, normalize(v3(0.25f, 0.7f, 0.7f)), normalize(v3(1, 0.3f, -0.4f)));
-            s.t("staff", 0, 0, 0.18f);
-            s.rs("arm", -1, -30, 0, 14);
-            s.rs("fore", -1, -20);
-            buckle.glow = 0.9f;
-        }
-        Pose fall = a.pose();
-        {
-            Sym s{a, fall};
-            s.t("root", 0, -0.08f, -0.3f);
-            s.r("root", 48, 12, 0);
-            s.r("spine", 10, 0, 0);
-            s.r("chest", 8, 0, 0);
-            s.r("neck", -12, 0, 0);
-            s.r("head", -16, 10, 0);
-            foot(a, fall, 1, {0.12f, 0.088f, -0.06f}, 14, 30, 10);
-            foot(a, fall, -1, {-0.1f, 0.088f, -0.04f}, -8, 30, 10);
-            {
-                // fist by the right hip, the staff held out flat to her right: from there it only turns
-                // back to lie along her side, never sweeping toward the camera or into the floor
-                const Xf R = fk(a, fall, a.boneIndex("root"));
-                v3 hip = fk(a, fall, a.boneIndex("pelvis")).t;
-                fistAt(a, fall, 1, hip + R.r * v3(0.26f, 0.02f, 0.02f), normalize(v3(0.9f, 0.25f, -0.35f)),
-                       R.r * v3(0, 0, -1));
-            }
-            s.rs("arm", -1, -90, 0, 30);
-            s.rs("fore", -1, -30);
-            fall.glow = 0.6f;
-        }
-        Pose down = a.pose();
-        {
-            Sym s{a, down};
-            s.t("root", -0.27f, 0.115f, -0.9f);
-            s.r("root", 84, 22, 0);
-            s.r("spine", 2, 0, 0);
-            s.r("chest", 0, 4, 0);
-            s.r("neck", 10, 0, 0);
-            s.r("head", 12, 38, 0);
-            s.rs("thigh", 1, -8, 0, 3);
-            s.rs("shin", 1, 25);
-            s.rs("foot", 1, 50);
-            s.rs("thigh", -1, 2, 0, 3);
-            s.rs("shin", -1, 10);
-            s.rs("foot", -1, 45);
-            s.rs("arm", -1, 6, 0, 50);  // flung out flat on the ground (flexion would push it into the floor)
-            s.rs("fore", -1, -10);
-            // the staff lies along her right side, so it stays within her length on the ground
-            fistAt(a, down, 1, {0.36f, 0.07f, 0.0f}, rotY(22) * normalize(v3(0.06f, 0.03f, -1.f)), normalize(v3(0, 1, 0)));
-            down.glow = 0.3f;
-        }
-        Pose settle = down;
-        Sym{a, settle}.t("root", -0.27f, 0.14f, -0.9f).r("root", 81, 22, 0);
-        c.keys = {{0.f, p0},
-                  {1.5f / 13, hit, 0.3f},
-                  {4.5f / 13, buckle, 0.3f, 1.3f},
-                  {7.f / 13, fall, 0.f, 1.7f},
-                  {9.f / 13, down, 0.f},
-                  {10.5f / 13, settle, 0.5f},
-                  {1.f, down, 1.f}};
-        spinStar(c, 0.5f, 0.0f);
+        auto& c=a.clip("death",14,14,false);
+        Pose hurt=rest,kneel=rest,down=a.pose();
+        Sym{a,hurt}.r("reach_r",0).t("root",0,-.04f,-.06f).r("spine",-12).r("chest",-16,10,8).r("head",-18,10,12)
+            .t("reach_r",.44f,.12f,.1f).r("staff",-6,20,-38).t("reach_l",-.4f,.2f,.14f);
+        Sym{a,kneel}.r("reach_r",0).t("root",0,-.45f,.02f).r("pelvis",6,6,0).r("spine",18).r("chest",16,-6,6).r("head",16,-8,6)
+            .both("thigh",-22,6,6).both("shin",98).both("foot",22).t("reach_r",.4f,-.06f,.26f).r("staff",24,16,-38)
+            .t("reach_l",-.3f,-.22f,.24f);
+        hand(kneel,{-.3f,-.8f,.5f},{0,-.6f,-.5f});
+        Sym{a,down}.r("reach_r",100).t("root",0,-.74f,.0f).r("pelvis",4,8,-4).r("spine",58,0,-6).r("chest",28,-6,-4).r("head",10,44,0)
+            .both("thigh",-72,20,4).both("shin",150).both("foot",30)
+            .t("reach_r",.42f,.12f,.22f).r("staff",86,52,0).t("reach_l",-.36f,.16f,.3f).r("mane",-40,0,10).r("cape0",-34).r("cape1",-34).r("cape2",-34);
+        hand(down,{-.5f,-.1f,.9f},{.1f,1,.1f});
+        down.glow=.05f;
+        c.keys={{0,rest},{.15f,hurt,.5f},{.45f,kneel,.5f,1.4f},{.78f,down,.9f},{1,down,1}};
     }
 }
-FORGE_ASSET("hero2", build);
+} // namespace
+
+static void build(Asset& a) {
+    using namespace strike;
+    settings(a,2.36f,38);
+    a.anchor={96,130};
+    M m;
+    auto dye=[&](int c,int shade,int top,float amt){Material k=cloth(rgb(c),rgb(shade)); k.top=rgb(top); k.topAmt=amt; k.edge=.22f; return a.mat(k);};
+    auto glass=[&](int c,int top){Material k=metal(rgb(c),70,.9f,.7f); k.metal=0; k.edge=.45f; k.emit=rgb(c); k.emitPower=.3f; k.top=rgb(top); k.topAmt=.4f; k.vary=.12f; return a.mat(k);};
+    m.lilac=dye(0xb6a0ea,0x9c84d8,0xd8ccfa,.4f);
+    m.violet=dye(0x9a80d6,0x836ac4,0xc0aef0,.45f);
+    m.deep=dye(0x6a55ac,0x574595,0x8d78cc,.3f);
+    m.white=dye(0xe6eefb,0xc3cdf0,0xffffff,.5f);
+    m.frost=dye(0xa9dcf4,0x8cc4ea,0xdff6ff,.5f);
+    {auto k=metal(rgb(0xb6c8e8),34,.6f,.4f); k.metal=.24f; k.top=rgb(0xffffff); k.topAmt=.55f; m.silver=a.mat(k);}
+    m.steel=alloy(a,0x7c90bb,0xc5d7f2);
+    m.hair=dye(0xd6c9f4,0xb9a6e6,0xf3ecff,.4f);
+    m.lock=dye(0xf0eaff,0xd8cdf7,0xffffff,.4f);
+    m.shade=dye(0x9d88cf,0x8a75c0,0xb8a6e4,.3f);
+    m.glow=a.mat(glow(rgb(0x6fe6ff),1.5f));
+    m.dark=a.mat(flat(rgb(0x33275c)));
+    // a little light of its own, so that the face carries under the crown at match distance
+    {auto k=skin(rgb(0xffe6df),rgb(0xf6c9cb)); k.emit=rgb(0xf3cfd0); k.emitPower=.4f; m.skin=a.mat(k);}
+    m.ice[0]=glass(0xf2fbff,0xffffff);
+    m.ice[1]=glass(0x9fe0f8,0xd9f6ff);
+    m.ice[2]=glass(0xc0b4f2,0xe4defc);
+    m.look={m.skin,[&]{auto k=skin(rgb(0xd0648a)); k.emit=rgb(0xc85c84); k.emitPower=.4f; return a.mat(k);}(),m.dark,m.shade,a.mat(glow(rgb(0xd9f4ff),.5f,.1f,false)),a.mat(glow(rgb(0x2fb4f0),.9f,.3f))};
+    m.team=banner(a);
+    Skirts S=sculpt(a,m);
+    animate(a,S);
+}
+FORGE_ASSET("hero2",build);

@@ -7,9 +7,9 @@
     {"name": "cast", "duration": 0.7777778, "loop": false, "release": 0.4444444, "sprite_frames": 15, "sprite_fps": 18},
     {"name": "death", "duration": 0.7857143, "loop": false, "release": null, "sprite_frames": 12, "sprite_fps": 14}
   ],
-  "height": 1.76,
-  "scale": 0.998685,
-  "triangles": 8578,
+  "height": 1.82,
+  "scale": 1.006165,
+  "triangles": 13766,
   "bones": 32,
   "materials": ["body", "team"],
   "team_default": [0.1843137, 0.3333333, 0.7215686]

@@ -1,8 +1,17 @@
 class_name Fx
 extends Node3D
-## Combat readability and spell visuals: projectiles, impact sparks, spell recipes per
-## hero and slot, level-up bursts, tower lock telegraph, click markers, indicators.
+## Combat readability and spell visuals: projectiles, impact sparks, level-up bursts, tower
+## lock telegraph, click markers, indicators. What each hero's spells look like is in
+## fx_heroes_*.gd (made of fx_kit.gd's marks and matter); `spell`, `_make_zone` and
+## `_make_missile` hand them the casts they know and draw items, creatures and anything the
+## sim could not name with the general looks here.
 
+const Kit := preload("res://scripts/fx_kit.gd")
+const Spells := preload("res://scripts/fx_spells.gd")
+const HeroesA := preload("res://scripts/fx_heroes_a.gd")
+const HeroesB := preload("res://scripts/fx_heroes_b.gd")
+const HeroesC := preload("res://scripts/fx_heroes_c.gd")
+const Shots := preload("res://scripts/fx_shots.gd")
 const S := Defs.S
 const BLINK_WARP_COL := Color(0.45, 0.92, 1.0)
 const BLINK_GOLD_COL := Color(1.0, 0.86, 0.42)
@@ -12,8 +21,10 @@ var units: UnitLayer
 var cam_rig: CameraRig
 
 ## Projectile views, reused every frame: node, look (index into LOOKS), the frame it was
-## last drawn and the colour last painted on it.
-const LOOKS := ["arrow", "bolt", "orb", "hex"]
+## last drawn and the colour last painted on it. The first four are the general looks; after
+## them one per ranged hero (Shots.RANGED).
+const LOOKS := ["arrow", "bolt", "orb", "hex", "hero0", "hero2", "hero5", "hero6", "hero8", "hero9",
+	"hero12", "hero13", "hero14", "hero15"]
 var _proj_nodes: Array[Node3D] = []
 var _proj_look := PackedInt32Array()
 var _proj_stamp := PackedInt32Array()
@@ -47,7 +58,10 @@ var _aim_stand: Decal
 var _leash_rings: Array[Decal] = []
 var _tethers: Array[Decal] = []
 var _zones := {}           # key -> {node, kind, seen}
-var _missiles := {}        # key -> {node, first, seen}
+var _missiles := {}        # key -> {node, first, seen, left, from, to, team, ...}
+var _kit: Kit
+var _book: Array = []      # hero -> the spell file that knows its looks
+var _shots: Shots
 
 static var _spark_tex: Texture2D
 static var _streak_tex: Texture2D
@@ -652,6 +666,15 @@ static func _process_material(color: Color) -> ParticleProcessMaterial:
 func setup(w: World, u: UnitLayer) -> void:
 	world = w
 	units = u
+	_kit = Kit.new()
+	_kit.low = w.quality == "low"
+	add_child(_kit)
+	_kit.setup(w)
+	var a := HeroesA.new(self, _kit)
+	var b := HeroesB.new(self, _kit)
+	var c := HeroesC.new(self, _kit)
+	_book = [a, a, a, a, a, a, b, b, b, b, b, c, c, c, c, c]
+	_shots = Shots.new(self, _kit)
 	_lock_beam = MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
 	cyl.top_radius = 0.05
@@ -705,22 +728,13 @@ func setup(w: World, u: UnitLayer) -> void:
 func warm_up(at: Vector2) -> Array:
 	var made: Array = []
 	var to := at + Vector2(240, -120)
-	for h in Defs.HEROES.size():
-		for s in 4:
-			spell(s + 1, h % 2, at, to, 200.0, 1.0, h, s)
+	made.append_array(_warm_heroes(at))
 	spell(5, 0, at, to, 0.0, 0.5, -1, -1)
 	spell(6, 1, at, to, 40.0, 0.2, -1, -1)
 	spell(6, 0, at, to, 120.0, 0.6, -1, -1)
 	for k in range(7, 25):
-		for h in [0, 5]:
-			spell(k, h % 2, at, to, 220.0, 1.4, h, k % 4)
-	# the reworked kits' own looks: Light Strike Array's ring of fire, a Storm Hammer
-	# area stun, Malvessa's hex seal, the Duel arena, a Shardstrike
-	spell(16, 0, at, to, 225.0, 0.5, 5, 2)
-	spell(7, 0, to, to, 255.0, 0.5, 1, 2)
-	spell(9, 0, to, to, 40.0, 0.6, 8, 1)
-	spell(4, 0, at, to, 0.0, 3.0, 11, 3)
-	spell(24, 0, to, to, 175.0, 0.5, 12, 0)
+		spell(k, 0, at, to, 220.0, 1.4, -1, -1)
+	spell(16, Defs.NEUTRAL, at, to, 220.0, 1.4, -1, -1)
 	for preset in ["hit", "hit_melee", "crit_streak", "embers", "level", "dust", "warp_streak"]:
 		burst(preset, world.at(at.x, at.y, 1.0))
 	# warm shockwaves, warp rings, core flash, crit sparks and level-up pillar
@@ -755,22 +769,21 @@ func warm_up(at: Vector2) -> Array:
 	add_child(lp_core)
 	lp_core.global_position = world.at(at.x, at.y, 2.3)
 	made.append(lp_core)
-	for look in ["arrow", "bolt", "orb", "hex"]:
+	for look: String in LOOKS:
 		var p := _make_proj(look)
+		p.visible = true
 		if p.get_parent() == null:
 			add_child(p)
 		p.global_position = world.at(at.x, at.y, 1.5)
 		made.append(p)
-	for spec: Array in [[18, 3, 0], [10, 5, 0], [10, 9, 1], [12, 4, 3], [12, 8, 0], [7, 1, 2], [0, 4, 1], [7, 10, 0]]:
-		var m := _make_missile(spec[0], spec[1], spec[2])
+	for kind in [7, 19]:   # a missile no hero claims
+		var m := _make_missile(kind, -1, 0)
 		m.visible = true
 		m.global_position = world.at(at.x, at.y, 1.6)
 		made.append(m)
-	for kind in [10, 11, 18, 19, 20, 22, 23, 24]:
-		var z := PackedFloat32Array([at.x, at.y, to.x, to.y, 220.0, 0, kind, 2.0, -1, -1, 0, 6])
-		made.append(_make_zone(z, 0))
-	# Refraction: Vitrael's field (a chill-field zone drawn as rose glass)
-	made.append(_make_zone(PackedFloat32Array([at.x, at.y, at.x, at.y, 275.0, 0, 20, 2.0, -1, -1, 0, 12]), 0))
+	for kind in [10, 18, 20, 24]:   # and the areas of creatures
+		var z := PackedFloat32Array([at.x, at.y, to.x, to.y, 220.0, Defs.NEUTRAL, kind, 2.0, -1, -1, 0, 0])
+		made.append(_make_zone(z, 0, []))
 	var h := 2.2
 	for n: Node3D in [shield_bubble(h), stun_stars(h), haste_wisps(h), slow_frost(h), root_vines(h),
 			silence_sigil(h), channel_glow(h, Defs.GOLD), mark_sigil(h), poison_bubbles(h),
@@ -784,6 +797,52 @@ func warm_up(at: Vector2) -> Array:
 		made.append(n)
 	return made
 
+## Every hero's own effects once, at their real sizes, so their meshes, layouts and
+## pipelines exist before the match: [kind, hero, slot, radius, length (0 = on the caster),
+## seconds] as the sim sends them.
+const WARM := [
+	[1, 0, 0, 40, 400, .3], [7, 0, 0, 40, 0, .5], [8, 0, 0, 30, 190, 1.6], [2, 0, 1, 60, 900, .35], [3, 0, 2, 60, 0, 4.], [4, 0, 3, 300, 300, .4],
+	[1, 1, 0, 270, 0, .35], [2, 1, 1, 50, 0, 4.], [3, 1, 2, 255, 300, .3], [7, 1, 2, 255, 0, .5], [4, 1, 3, 80, 0, .6],
+	[1, 2, 0, 150, 300, .4], [2, 2, 1, 500, 0, .5], [5, 2, 1, 40, 0, .6], [3, 2, 2, 40, 300, .4], [20, 2, 2, 60, 0, .5], [4, 2, 3, 320, 300, .8], [4, -2, 3, 320, 0, .5], [4, -2, 3, 80, 0, .8],
+	[7, 3, 0, 40, 0, .6], [18, 3, 1, 70, 0, .5], [18, 3, 2, 300, 0, .5], [18, 3, 3, 400, 0, .5], [18, 3, 3, 90, 0, .5],
+	[14, 4, 0, 50, 0, .4], [21, 4, 0, 30, 300, .25], [2, 4, 1, 40, 300, .25], [17, 4, 1, 40, 0, .4], [17, 4, 2, 50, 0, .5], [15, 4, 3, 0, 0, .5],
+	[10, 5, 0, 220, 0, .5], [10, 5, 1, 250, 0, .4], [3, 5, 2, 225, 300, .5], [16, 5, 2, 225, 0, .5], [10, 5, 2, 225, 0, .5], [10, 5, 3, 450, 0, .7],
+	[8, 6, 0, 40, 300, .5], [11, 6, 1, 450, 0, .6], [12, 6, 2, 60, 0, .6], [11, 6, 3, 600, 0, .8], [8, 6, 3, 40, 0, .6],
+	[2, 7, 1, 60, 0, .5], [3, 7, 2, 300, 0, .5], [4, 7, 3, 60, 150, .5],
+	[2, 8, 1, 40, 300, .3], [9, 8, 1, 40, 0, .6], [3, 8, 2, 80, 800, .45],
+	[13, 9, 0, 500, 500, .35], [16, 9, 1, 220, 0, .5], [10, 9, 1, 220, 0, .5], [3, 9, 2, 300, 300, .4], [16, 9, 3, 300, 0, 1.5], [10, 9, 3, 300, 0, .5],
+	[1, 10, 0, 40, 300, .25], [7, 10, 0, 40, 0, .6], [2, 10, 1, 55, 800, .35], [3, 10, 2, 325, 0, .5], [9, 10, 2, 40, 0, .6], [4, 10, 3, 60, 300, .5],
+	[13, 11, 0, 325, 325, .3], [2, 11, 1, 60, 0, .5], [4, 11, 3, 0, 150, 3.],
+	[16, 12, 0, 175, 0, .5], [24, 12, 0, 175, 0, .5], [24, 12, 1, 20, 600, .4], [24, 12, 2, 275, 0, .5], [24, 12, 3, 330, 0, .6],
+	[1, 13, 0, 70, 700, .35], [2, 13, 1, 40, 300, .5], [3, 13, 2, 40, 300, 3.], [4, 13, 3, 700, 0, .7],
+	[12, 14, 0, 70, 0, .6], [14, 14, 0, 50, 0, .4], [2, 14, 1, 40, 300, .5], [3, 14, 2, 375, 0, .5], [9, 14, 2, 40, 0, .5], [4, 14, 3, 220, 0, .7],
+	[20, 15, 0, 60, 0, .6], [19, 15, 0, 0, 300, .4], [19, 15, 1, 50, 0, .5], [12, 15, 3, 60, 0, .6], [16, -1, -1, 325, 0, .5], [18, 15, 3, 325, 0, .6]]
+## The same for lasting areas [kind, hero, radius, length] and missiles [kind, hero, slot].
+const WARM_ZONES := [[23, 0, 300, 0], [18, 3, 400, 0], [10, 5, 250, 0], [11, 6, 450, 0], [22, 7, 250, 0], [19, 8, 500, 0], [23, 9, 300, 0],
+	[24, 12, 20, 600], [20, 12, 275, 0]]
+const WARM_MISSILES := [[7, 1, 2], [18, 3, 0], [0, 4, 1], [10, 5, 0], [19, 8, 0], [10, 9, 1], [7, 10, 0], [19, 15, 1]]
+
+func _warm_heroes(at: Vector2) -> Array:
+	var made: Array = []
+	for w: Array in WARM:
+		spell(w[0], 0, at, at + Vector2(w[4], 0), w[3], w[5], w[1], w[2])
+	for w: Array in WARM_ZONES:
+		var pieces: Array = []
+		made.append(_make_zone(PackedFloat32Array([at.x, at.y, at.x + w[3], at.y, w[2], 0, w[0], 2.0, -1, -1, 0, w[1]]), 0, pieces))
+	var e := at + Vector2(330, 0)   # one wall of a Kinetic Field, where its cast puts it
+	var e2 := at + Vector2(330, 0).rotated(TAU / 12.0)
+	made.append(_make_zone(PackedFloat32Array([e.x, e.y, e2.x, e2.y, 20, 0, 24, 2.0, -1, -1, 0, 12]), 0, []))
+	for w: Array in WARM_MISSILES:
+		var m := _make_missile(w[0], w[1], w[2])
+		m.visible = true
+		m.global_position = world.at(at.x, at.y, 1.6)
+		made.append(m)
+	(_book[8] as HeroesB).soul_drain(world.at(at.x, at.y), world.at(at.x + 100.0, at.y))
+	(_book[8] as HeroesB).wraith_strike(world.at(at.x, at.y), world.at(at.x + 100.0, at.y))
+	# delayed pieces too: show everything at once for the warm-up frames
+	_kit.show_all()
+	return made
+
 ## Drop every transient effect (spells in flight, rings, flashes) and stop the particle
 ## pools: the end of the loading warm-up.
 func clear_transient() -> void:
@@ -792,6 +851,7 @@ func clear_transient() -> void:
 			(e[0] as Node).queue_free()
 	_live.clear()
 	_live_sim.clear()
+	_kit.clear()
 	for preset in _pools:
 		for p in _pools[preset]:
 			(p as GPUParticles3D).emitting = false
@@ -832,6 +892,8 @@ func click_marker(at: Vector3, attack: bool) -> void:
 func _make_proj(look: String) -> Node3D:
 	var root := Node3D.new()
 	root.set_meta("look", look)
+	if look.begins_with("hero"):
+		_shots.shot(int(look.substr(4)), root)
 	match look:
 		"arrow":
 			var shaft := MeshInstance3D.new()
@@ -965,6 +1027,9 @@ func _draw_projectiles(proj: PackedFloat32Array, alpha: float) -> void:
 			node.look_at_from_position(p3, p3 - fwd.normalized(), Vector3.UP)
 		else:
 			node.position = p3
+		if look > 3:   # a ranged hero's own shot: painted already, its parts turn and flicker
+			_animate(node, get_process_delta_time())
+			continue
 		var col := _color_for(LOOKS[look], kind, hero, team)
 		if _proj_col[idx] != col:
 			_proj_col[idx] = col
@@ -984,11 +1049,24 @@ static func _proj_look_of(kind: int, hero: int, team: int) -> int:
 		Defs.K_RANGED:
 			return 0 if team == 0 else 3
 		Defs.K_HERO:
-			return 0 if hero == 0 or hero == 6 or hero == 9 else 2
+			var own := Shots.RANGED.find(hero)
+			return 4 + own if own >= 0 else 2
 		Defs.K_NEUTRAL:
 			# the Shard Sprite throws a bolt, the Shaman and the Drake an orb
 			return 1 if hero == 4 else 2
 	return 2
+
+## Turn the turning parts of a shot or missile and keep its flames alive.
+func _animate(node: Node3D, dt: float) -> void:
+	var t: float = float(node.get_meta("age", 0.0)) + dt
+	node.set_meta("age", t)
+	for c in node.get_children():
+		if c.has_meta("turns"):
+			var w: Vector3 = c.get_meta("turns")
+			(c as Node3D).basis = Basis.from_euler(w * t)
+		elif c.has_meta("face"):
+			(c as Node3D).global_basis = c.get_meta("face")
+	Kit.pulse(node, t)
 
 ## Colour a projectile view (only when its colour changes, not every frame).
 func _paint_proj(node: Node3D, look: int, col: Color) -> void:
@@ -1313,13 +1391,6 @@ func _streak(from: Vector3, to: Vector3, color: Color, life: float, width := 0.2
 		m.global_basis = (Basis.looking_at(dir, up) * Basis(Vector3.RIGHT, PI * 0.5)).scaled_local(Vector3(rw, length, rw))
 	_live.append([m, 0.0, life, "fade_mesh", 0.6])
 
-func _mover(from: Vector3, to: Vector3, color: Color, life: float, size: float) -> void:
-	var m := MeshInstance3D.new()
-	m.mesh = spark_mesh(size, color)
-	add_child(m)
-	m.global_position = from
-	_live.append([m, 0.0, life, "move", [from, to]])
-
 func _rain(at: Vector3, radius_m: float, color: Color, life: float, amount: int, from_h: float) -> void:
 	var p := _particles(color, amount, 0.45, 0.35)
 	p.one_shot = false
@@ -1345,6 +1416,7 @@ func _rain(at: Vector3, radius_m: float, color: Color, life: float, amount: int,
 	_live.append([p, 0.0, life + 0.5, "emitter", life])
 
 func _tick_live(dt: float) -> void:
+	_kit.tick(dt, sim_dt if sim_dt >= 0.0 else dt)
 	_live = _tick_entries(_live, dt)
 	if not _live_sim.is_empty():
 		_live_sim = _tick_entries(_live_sim, sim_dt if sim_dt >= 0.0 else dt)
@@ -1407,15 +1479,11 @@ func _tick_entries(list: Array, dt: float) -> Array:
 				var sp: Array = e[4]
 				node.rotation.y += float(sp[0]) * dt
 				(node as Decal).modulate.a = float(sp[1]) * (0.45 + 0.55 * sin(t * PI))
-			"move":
-				var ft: Array = e[4]
-				node.global_position = (ft[0] as Vector3).lerp(ft[1], t)
 			"emitter":
 				if e[1] > e[4]:
 					(node as GPUParticles3D).emitting = false
-			"meteor":
-				var ft: Array = e[4]
-				node.global_position = (ft[0] as Vector3).lerp(ft[1], t * t)
+			"shrink":
+				node.scale = Vector3.ONE * (1.0 - t)
 			"close_ring":
 				var s2: float = e[4] * (1.0 - t)
 				(node as Decal).size = Vector3(s2, 4.0, s2)
@@ -1423,9 +1491,6 @@ func _tick_entries(list: Array, dt: float) -> Array:
 			"fade_zone":
 				for d in node.find_children("*", "Decal", true, false):
 					(d as Decal).modulate.a *= 0.9
-				for m in node.find_children("*", "MeshInstance3D", true, false):
-					if m.has_meta("sink"):  # glass panes sink as their wall goes
-						(m as Node3D).position.y -= dt * 3.0
 				for l in node.find_children("*", "OmniLight3D", true, false):
 					(l as OmniLight3D).light_energy *= 0.9
 		keep.append(e)
@@ -1445,8 +1510,10 @@ func spell(kind: int, team: int, from: Vector2, to: Vector2, radius: float, dura
 		col = Defs.SPELL_COLORS[hero][slot]
 	elif hero >= 0:
 		col = Defs.ACCENT[hero % Defs.ACCENT.size()]
+	if _own_look(kind, team, a, b, r, duration, hero, slot):
+		return
 	if kind >= 7:
-		_spell_kind(kind, team, a, b, r, duration, col, hero, slot)
+		_spell_kind(kind, team, a, b, r, duration, col)
 		return
 	match kind:
 		5:  # heal spark on an ally
@@ -1471,201 +1538,62 @@ func spell(kind: int, team: int, from: Vector2, to: Vector2, radius: float, dura
 			else:
 				burst("dust", a + Vector3(0, 0.3, 0), Color(0.65, 0.6, 0.5, 0.45), 8, 0.3)
 			return
-	if hero == -2:  # delayed landing (Glacial Comet impact)
-		_ring(b, r, Color(1.0, 0.6, 0.25), 0.7, "blast", true)
-		_shockwave(b, r * 1.15, Color(1.0, 0.78, 0.42), 0.75, true)
-		_ring(b, r * 0.9, Color(0.4, 0.25, 0.15, 0.9), 3.0, "cracks", false)
-		burst("dust", b + Vector3(0, 0.6, 0), Color(0.9, 0.6, 0.35, 0.8), 40, r * 0.5)
-		_impact_burst(b, Color(1.0, 0.72, 0.35), r, true, Color(1.0, 0.5, 0.2))
-		_flash(b + Vector3(0, 2, 0), Color(1.0, 0.6, 0.3), 10.0, r * 3.0, 0.7)
-		_shake(b, 0.5)
-		return
-	var key := "%d:%d" % [hero, slot]
-	match key:
-		"0:0":  # Shackleshot: an arrow trailing a chain (the stun and the shackle follow)
-			_mover(a + Vector3(0, 1.4, 0), b + Vector3(0, 1.1, 0), col, maxf(duration, 0.2), 0.8)
-			_streak(a + Vector3(0, 1.35, 0), b + Vector3(0, 1.05, 0), Color(0.85, 0.85, 0.8), duration + 0.2, 0.05)
-		"0:1":  # Powershot
-			var a1 := a + Vector3(0, 1.4, 0)
-			var b1 := b + Vector3(0, 1.4, 0)
-			_mover(a1, b1, col, duration, 1.0)
-			_streak(a1, b1, col, duration + 0.25, 0.12)
-			_ring(a + (b - a) * 0.5, (b - a).length() * 0.5, Color(col, 0.0), 0.01)
-		"0:2", "1:1":  # Windrun / Warcry
-			_ring(a, 1.6, col, 0.5)
-			burst("level", a + Vector3(0, 0.2, 0), col, 36)
-		"1:2":  # Storm Hammer: a crackle at his hand; the hammer itself flies (missile)
-			burst("hit", a + Vector3(0, 1.6, 0), Defs.STUN_C, 18, 0.3)
-			_flash(a + Vector3(0, 1.6, 0), Color(0.6, 0.75, 1.0), 3.0, 5.0, 0.2)
-		"2:2":  # Frostbite: a shard of ice streaks to the victim and freezes it
-			_streak(a + Vector3(0, 1.2, 0), b + Vector3(0, 0.9, 0), Defs.FROST_C, 0.3, 0.1)
-			_ring(b, 1.3, Defs.FROST_C, 0.5, "blast")
-		"4:1":  # Stifling Dagger: a flick of the wrist (the dagger flies as a missile)
-			burst("hit", a + Vector3(0, 1.2, 0), col, 10, 0.2)
-		"5:2":  # Light Strike Array: sparks at her hand (the ring of fire is the telegraph)
-			burst("hit", a + Vector3(0, 1.4, 0), Defs.FIRE_C, 16, 0.3)
-		"7:2":  # Berserker's Call: a red shout ring rolling out and the ground shaking
-			_ring(a, r, Defs.TAUNT_C, 0.55, "blast")
-			_ring(a, r * 0.65, Color(1.0, 0.85, 0.7, 0.9), 0.4)
-			burst("hit_melee", a + Vector3(0, 1.4, 0), Defs.TAUNT_C, 36, 0.8)
-			_flash(a + Vector3(0, 1.8, 0), Defs.TAUNT_C, 5.0, r * 2.0, 0.4)
-			_shake(a, 0.3)
-		"7:3":  # Culling Blade: a heavy red cleave across the victim
-			_streak(a + Vector3(0, 1.6, 0), b + Vector3(0, 0.6, 0), Defs.BLOOD_C, 0.3, 0.3)
-			burst("hit_melee", b + Vector3(0, 1.0, 0), Defs.BLOOD_C, 44, 0.6)
-			_flash(b + Vector3(0, 1.2, 0), Defs.BLOOD_C, 6.0, 7.0, 0.35)
-			_shake(b, 0.3)
-		"8:1":  # Hex: a green curse flies to the victim (the seal snaps at it)
-			_streak(a + Vector3(0, 1.3, 0), b + Vector3(0, 1.0, 0), Defs.HEX_C, 0.3, 0.08)
-		"8:2":  # Earth Spike: stone spikes burst up along the line, one after another
-			_streak(a + Vector3(0, 0.25, 0), b + Vector3(0, 0.25, 0), Defs.STONE_C, 0.45, r)
-			for k in 6:
-				var q := a.lerp(b, (k + 0.5) / 6.0)
-				burst("dust", q + Vector3(0, 0.4, 0), Color(0.72, 0.62, 0.48, 0.85), 12, r * 0.6)
-				_ring(q, r * 1.2, Defs.STONE_C.lightened(0.2), 0.3 + 0.05 * k)
-			_shake(a.lerp(b, 0.5), 0.2)
-		"9:2":  # Shrapnel: a muzzle flash, then the field (its zone) peppers the ground
-			burst("hit_melee", a + Vector3(0, 1.3, 0), Color(1.0, 0.8, 0.45), 18, 0.3)
-			_ring(b, r, Color(1.0, 0.7, 0.35, 0.9), 0.5)
-		"10:0":  # Magic Missile: a flare at her claws (the bolt is the missile)
-			burst("hit", a + Vector3(0, 1.3, 0), col, 18, 0.3)
-			_flash(a + Vector3(0, 1.4, 0), col, 3.0, 5.0, 0.2)
-		"11:1":  # Press the Attack: a golden flare, the snares burning off
-			_ring(a, 1.8, col, 0.5)
-			burst("level", a + Vector3(0, 0.3, 0), Color(1.0, 0.85, 0.5), 40)
-			_flash(a + Vector3(0, 1.5, 0), Color(1.0, 0.85, 0.5), 3.0, 6.0, 0.4)
-		"13:2":  # Hallowed Grave: a beam of gold onto the ally (its halo is a status look)
-			_streak(a + Vector3(0, 1.6, 0), b + Vector3(0, 1.2, 0), Defs.GRAVE_C, 0.4, 0.1)
-			_ring(b, 1.6, Defs.GRAVE_C, 0.6)
-			burst("level", b + Vector3(0, 0.3, 0), Defs.GRAVE_C, 40)
-		"0:3":  # Focus Volley: the channel's arrow rain is drawn from its zone
-			burst("level", a + Vector3(0, 0.3, 0), col, 30)
-			_ring(b, r, col, 0.45)
-		"1:0":  # Great Cleave
-			_ring(a, r, col, 0.35)
-			_ring(a, r * 0.8, Color(1, 1, 1, 0.8), 0.25)
-			burst("hit_melee", a + Vector3(0, 1.0, 0), col, 30, r * 0.6)
-		"1:3":  # God's Strength: a roar of red
-			_ring(a, 2.6, Defs.BLOOD_C, 0.6)
-			burst("level", a + Vector3(0, 0.3, 0), Defs.BLOOD_C, 50)
-			_flash(a + Vector3(0, 1.5, 0), Defs.BLOOD_C, 5.0, 8.0, 0.5)
-			_shake(a, 0.25)
-		"2:0":  # Crystal Nova
-			_mover(a + Vector3(0, 1.6, 0), b + Vector3(0, 0.6, 0), col, 0.15, 0.9)
-			_ring(b, r, col, 0.45, "blast")
-			_ring(b, r * 1.05, Color(0.85, 0.95, 1.0), 1.2, "area", false)
-			burst("hit_melee", b + Vector3(0, 0.6, 0), col, 40, r * 0.6)
-			_flash(b + Vector3(0, 1.5, 0), col, 4.0, r * 3.0, 0.4)
-		"2:1":  # Arcane Mend
-			_ring(a, r, Color(0.55, 1.0, 0.6), 0.6)
-			burst("level", a + Vector3(0, 0.3, 0), Color(0.55, 1.0, 0.6), 50)
-			_flash(a + Vector3(0, 2, 0), Color(0.6, 1.0, 0.6), 3.0, 8.0, 0.6)
-		"2:3":  # Glacial Comet: warning circle, growing fill disc, rotating rune ticks & meteor
-			_ring(b, r, Color(1.0, 0.55, 0.25, 0.85), duration, "area", false)
-			var g_fill := decal("fill_disc", Vector2(0.4, 0.4), Color(1.0, 0.62, 0.28, 0.7))
-			add_child(g_fill)
-			g_fill.global_position = b
-			_live.append([g_fill, 0.0, duration, "fill_ring", [r * 2.0, 0.7]])
-			var g_rune := decal("rune_ring", Vector2(r * 2.08, r * 2.08), Color(1.0, 0.85, 0.45, 0.9))
-			add_child(g_rune)
-			g_rune.global_position = b
-			_live.append([g_rune, 0.0, duration, "spin_decal", [1.6, 0.9]])
-			var m := MeshInstance3D.new()
-			m.mesh = _shared("meteor_mesh", func() -> Resource:
-				var sph := SphereMesh.new()
-				sph.radius = 0.8
-				sph.height = 1.6
-				return sph)
-			m.material_override = _shared("meteor_mat", func() -> Resource: return emissive(Color(1.0, 0.55, 0.2), 6.0))
-			add_child(m)
-			var sky := b + Vector3(-8, 26, -6)
-			m.global_position = sky
-			_live.append([m, 0.0, duration, "meteor", [sky, b + Vector3(0, 0.5, 0)]])
-			var tail := _particles(Color(1.0, 0.6, 0.25), 40, 0.5, 0.8)
-			tail.one_shot = false
-			tail.explosiveness = 0.0
-			m.add_child(tail)
-			tail.emitting = true
-		"10:1":  # Wave of Terror: three saffron quills fly down the line
-			var side := (b - a).normalized().cross(Vector3.UP) * 0.45
-			for k in 3:
-				var o := side * (k - 1)
-				_mover(a + o + Vector3(0, 1.3, 0), b + o + Vector3(0, 1.1, 0), col, duration, 0.7)
-				_streak(a + o + Vector3(0, 1.2, 0), b + o + Vector3(0, 1.0, 0), col, duration + 0.15, 0.06)
-			burst("hit", b + Vector3(0, 1.0, 0), col, 18)
-		"10:2":  # Shrike Cry: two rings of sound and a violet hush
-			_ring(a, r, col, 0.45)
-			_ring(a, r * 0.75, Color(Defs.SILENCE_C, 0.9), 0.35)
-			burst("level", a + Vector3(0, 1.4, 0), Defs.SILENCE_C, 30, 0.6)
-			_flash(a + Vector3(0, 1.8, 0), col, 3.0, r * 2.0, 0.3)
-		"10:3":  # Nether Swap: two flashes of violet, one where each of them now stands
-			warp_rings(a, b, col)
-			_streak(a + Vector3(0, 1.0, 0), b + Vector3(0, 1.0, 0), Color(col, 0.8), 0.3, 0.12)
-			_flash(a.lerp(b, 0.5) + Vector3(0, 1.5, 0), col, 4.0, a.distance_to(b) * 0.6 + 3.0, 0.35)
-		"11:3":  # Duel: a gold arena ring round the two duellists for the duel's length
-			var mid := a.lerp(b, 0.5)
-			var rr := a.distance_to(b) * 0.5 + 1.8
-			_ring(mid, rr, Color(Defs.GOLD, 0.95), maxf(duration, 0.5), "area", false)
-			_ring(mid, rr, Color(1.0, 0.85, 0.5), 0.5, "blast")
-			burst("hit_melee", mid + Vector3(0, 1.2, 0), Defs.GOLD, 30, 0.6)
-			_flash(mid + Vector3(0, 1.8, 0), Defs.GOLD, 4.0, rr * 2.0, 0.4)
-		"13:0":  # Peal: a ringing golden wave rolls down the line
-			_streak(a + Vector3(0, 0.9, 0), b + Vector3(0, 0.9, 0), col, duration + 0.1, 0.35)
-			for k in 3:
-				_ring(a.lerp(b, 0.25 + 0.3 * k), 1.6, col, 0.3 + 0.08 * k)
-			_mover(a + Vector3(0, 1.2, 0), b + Vector3(0, 1.0, 0), col, duration, 1.4)
-			_flash(a + Vector3(0, 2.0, 0), col, 3.0, 6.0, 0.3)
-		"13:1":  # Ward Chime: a note flies to the ally
-			_streak(a + Vector3(0, 1.6, 0), b + Vector3(0, 1.2, 0), col, 0.35, 0.06)
-			_ring(b, 1.4, col, 0.5)
-		"13:3":  # Choir of Bells: a great golden peal around her
-			_ring(a, r, col, 0.7)
-			_ring(a, r * 0.6, Color(1, 1, 1, 0.8), 0.5)
-			burst("level", a + Vector3(0, 0.3, 0), col, 60, 1.0)
-			_flash(a + Vector3(0, 2.5, 0), col, 5.0, r * 1.5, 0.7)
-		"14:0":  # Summon Spirit Bear: a burst of leaves where the bear rises (recall: smoke)
-			_ring(b, maxf(r, 1.6), Defs.ROOT_C, 0.6)
-			burst("level", b + Vector3(0, 0.3, 0), Color(0.55, 0.85, 0.4), 36, 0.8)
-		"14:1":  # Spirit Link: a green tether flares from Bramgar to his bear
-			_streak(a + Vector3(0, 1.4, 0), b + Vector3(0, 1.4, 0), col, maxf(duration, 0.5), 0.1)
-			_ring(a, 1.5, col, 0.5)
-			_ring(b, 1.8, col, 0.5)
-			burst("level", a + Vector3(0, 0.3, 0), col, 24)
-		"14:2":  # Savage Roar: a brown shockwave of sound rolling out
-			_ring(a, r, Color(0.8, 0.55, 0.3), 0.55, "blast")
-			_ring(a, r * 0.6, Color(1.0, 0.9, 0.7, 0.85), 0.4)
-			_shockwave(a, r, Color(0.85, 0.6, 0.35), 0.5, true)
-			burst("dust", a + Vector3(0, 0.5, 0), Color(0.7, 0.58, 0.42, 0.8), 30, r * 0.4)
-			_shake(a, 0.25)
-		"14:3":  # True Form: a bestial roar, earth and leaves heaving up around him
-			_ring(a, r, Color(0.7, 0.5, 0.28), 0.7, "blast")
-			_shockwave(a, r * 1.1, Color(0.6, 0.85, 0.35), 0.6, true)
-			burst("level", a + Vector3(0, 0.3, 0), Color(0.6, 0.85, 0.4), 50, 1.0)
-			burst("dust", a + Vector3(0, 0.5, 0), Color(0.6, 0.5, 0.35, 0.8), 30, r * 0.5)
-			_flash(a + Vector3(0, 2.0, 0), Color(0.75, 0.6, 0.35), 5.0, r * 2.0, 0.5)
-			_shake(a, 0.3)
-		"15:0":  # Grave Chill: a frost streak to the victim, stolen warmth flowing back
-			_streak(a + Vector3(0, 1.3, 0), b + Vector3(0, 1.0, 0), Defs.FROST_C, 0.35, 0.08)
-			_ring(b, 1.4, Defs.FROST_C, 0.5, "blast")
-		"15:1":  # Soul Assumption: the gathered souls flare at her hands (the bolt flies)
-			burst("hit", a + Vector3(0, 1.4, 0), Defs.SOUL_C, 24, 0.4)
-			_flash(a + Vector3(0, 1.5, 0), Defs.SOUL_C, 4.0, 6.0, 0.25)
-		"15:2":  # Gravekeeper's Cloak: stone feathers settle (passive; shown if ever sent)
-			_ring(a, 1.4, Defs.STONE_C, 0.4)
-		"15:3":  # Summon Familiars: a ring of grave-dust and teal sparks
-			_ring(a, maxf(r, 2.0), Defs.SOUL_C, 0.7)
-			burst("dust", a + Vector3(0, 0.6, 0), Color(0.4, 0.48, 0.5, 0.8), 30, 0.8)
-			burst("level", a + Vector3(0, 0.3, 0), Defs.SOUL_C, 40, 0.8)
-		_:
-			# other heroes' generic bursts (Battle Fervor and other buffs)
-			if radius > 90.0:
-				_ring(b, r, col, maxf(duration, 0.4))
-				burst("hit", b + Vector3(0, 0.6, 0), col, 30, r * 0.5)
-			else:
-				burst("level", a + Vector3(0, 0.2, 0), col, 30)
+	# a buff or burst no hero claims
+	if radius > 90.0:
+		_ring(b, r, col, maxf(duration, 0.4))
+		burst("hit", b + Vector3(0, 0.6, 0), col, 30, r * 0.5)
+	else:
+		burst("level", a + Vector3(0, 0.2, 0), col, 30)
 
-## Looks of the Fx kinds 7-24 (contract.rs), at a (from) and b (to), r in metres.
-func _spell_kind(kind: int, team: int, a: Vector3, b: Vector3, r: float, duration: float, col: Color, hero: int, slot: int) -> void:
+## Play the effect from its hero's spell file; false when it has none (items, creatures, or a
+## cast the sim tagged with the wrong one of two things done in the same tick).
+func _own_look(kind: int, team: int, a: Vector3, b: Vector3, r: float, duration: float, hero: int, slot: int) -> bool:
+	if team == Defs.NEUTRAL or kind == 6:
+		return false
+	var c := Spells.Cast.new()
+	c.kind = kind
+	c.hero = hero
+	c.slot = slot
+	c.team = team
+	c.a = _kit.down(a)
+	c.b = _kit.down(b)
+	c.r = r
+	c.dur = duration
+	c.len = Vector2(b.x - a.x, b.z - a.z).length()
+	c.yaw = atan2(b.x - a.x, b.z - a.z) if c.len > 0.05 else 0.0
+	c.rim = Color(Defs.TEAM[0 if team == Defs.me_team else 1], 1.0)
+	if hero >= 0 and hero < _book.size():
+		return (_book[hero] as Spells).cast(c)
+	# what the sim sends without a name but only one thing can be
+	var stone := absf(r - 325.0 * S) < 0.01
+	if hero == -2 and kind == 4:
+		if r > 2.0:
+			(_book[2] as HeroesA).comet_lands(c)
+		else:
+			(_book[11] as HeroesC).duel_won(c.b)
+		return true
+	if kind == 16 and stone:     # a Familiar dropping into Stone Form
+		(_book[15] as HeroesC).stone_warning(c)
+		return true
+	if kind == 18 and stone:
+		(_book[15] as HeroesC).stone_slam(c)
+		return true
+	if kind == 3 and absf(r - 375.0 * S) < 0.01:   # the Spirit Bear roars with Bramgar
+		var who := (_book[14] as Spells).who(c.a)
+		(_book[14] as HeroesC).roar(c.a, who.yaw if who != null else 0.0, r)
+		return true
+	if kind == 15:               # Deathmark's later cuts
+		(_book[4] as HeroesA).deathmark(c.b)
+		return true
+	if kind == 19:               # a wraith of a swarm that is out
+		for z: Dictionary in _zones.values():
+			if z["kind"] == 19 and not (z["pieces"] as Array).is_empty() and (z["node"] as Node3D).global_position.distance_to(c.a) < 1.5:
+				(_book[8] as HeroesB).wraith_strike(c.a, c.b)
+				return true
+	return false
+
+## General looks of the Fx kinds 7-24 (contract.rs), for items and creatures, at a (from) and b (to), r in metres.
+func _spell_kind(kind: int, team: int, a: Vector3, b: Vector3, r: float, duration: float, col: Color) -> void:
 	var up := Vector3(0, 1.0, 0)
 	match kind:
 		7:  # stun impact: stars, directional sparks and shockwave ring (area stun rings its reach)
@@ -1682,10 +1610,7 @@ func _spell_kind(kind: int, team: int, a: Vector3, b: Vector3, r: float, duratio
 			burst("hit", b + Vector3(0, 0.4, 0), Defs.ROOT_C, 26, 0.5)
 			burst("embers", b + Vector3(0, 0.3, 0), Defs.ROOT_C.lightened(0.25), 14, 0.5)
 			_ring(b, 1.1, Defs.ROOT_C, 0.5)
-		9:  # silence or hex: a seal snaps shut (green for Malvessa's hex)
-			if hero == 8:
-				_ring(b, 1.6, Defs.HEX_C, 0.55, "blast")
-				burst("level", b + Vector3(0, 0.3, 0), Defs.HEX_C, 36)
+		9:  # silence or hex: a seal snaps shut
 			_ring(b, 1.4, Defs.SILENCE_C, 0.5)
 			_ring(b, 0.9, Color(1, 1, 1, 0.8), 0.3)
 			burst("level", b + Vector3(0, 0.3, 0), Defs.SILENCE_C, 30)
@@ -1736,9 +1661,9 @@ func _spell_kind(kind: int, team: int, a: Vector3, b: Vector3, r: float, duratio
 			_flash(b + up * 1.5, Defs.BLOOD_C, 5.0, 6.0, 0.3)
 			_shake(b, 0.12)
 		16:  # telegraph: a strike lands at b when the effect ends (duration = delay)
-			# its rings, radial fill disc, rotating rune ticks and falling strike run on `_live_sim`
+			# its rings, radial fill disc and rotating rune ticks run on `_live_sim`
 			var n0 := _live.size()
-			var tele_col := Color(Defs.FIRE_C, 0.85) if (hero == 5 and team != Defs.NEUTRAL) else Color(1.0, 0.48, 0.22, 0.82)
+			var tele_col := Color(1.0, 0.48, 0.22, 0.82)
 			_ring(b, r, tele_col, duration, "area", false)
 			var fill := decal("fill_disc", Vector2(0.4, 0.4), Color(tele_col.lightened(0.15), 0.72))
 			add_child(fill)
@@ -1752,10 +1677,6 @@ func _spell_kind(kind: int, team: int, a: Vector3, b: Vector3, r: float, duratio
 			add_child(shrink)
 			shrink.global_position = b
 			_live.append([shrink, 0.0, duration, "close_ring", r * 2.0])
-			if hero == 5 and team != Defs.NEUTRAL:  # Light Strike Array: a ring of fire
-				_ring(b, r, Color(Defs.FIRE_C, 0.9), duration, "ring", true)
-			elif duration > 0.55 and team != Defs.NEUTRAL:
-				_falling(b, duration, hero, slot)
 			_to_sim_clock(n0)
 		17:  # poison splash
 			_impact_burst(b, Defs.POISON_C, 0.8, false, Defs.POISON_C.lightened(0.2))
@@ -1780,8 +1701,6 @@ func _spell_kind(kind: int, team: int, a: Vector3, b: Vector3, r: float, duratio
 			_streak(a + Vector3(0, 0.7, 0), b + Vector3(0, 0.7, 0), col, 0.35, 0.2)
 			warp_rings(a, b, col)
 			burst("dust", a + Vector3(0, 0.3, 0), Color(0.75, 0.68, 0.55, 0.7), 14, 0.4)
-			if hero == 9:  # rocket boots: a puff of soot and flame
-				burst("hit_melee", a + Vector3(0, 0.4, 0), Defs.FIRE_C, 24, 0.3)
 		22:  # whirling blades (one-shot)
 			_ring(b, r, Color(1, 0.95, 0.85), 0.3)
 		23:  # arrow rain (one-shot)
@@ -1802,38 +1721,6 @@ func _spell_kind(kind: int, team: int, a: Vector3, b: Vector3, r: float, duratio
 		_:
 			burst("hit", b + up, col, 20)
 
-## Something falling from the sky onto b over `life` seconds (a boulder, a shell).
-func _falling(b: Vector3, life: float, hero: int, slot: int) -> void:
-	# mesh and material are built once and shared (rebuilding the boulder on every
-	# cast cost ~3 ms); nothing mutates them
-	var m := MeshInstance3D.new()
-	if hero == 3:
-		m.mesh = _shared("falling_boulder_mesh", func() -> Resource: return Flora.boulder(3))
-		m.material_override = _shared("falling_boulder_mat", func() -> Resource:
-			var mat := StandardMaterial3D.new()
-			mat.albedo_color = Defs.STONE_C.darkened(0.3)
-			mat.emission_enabled = true
-			mat.emission = Color(1.0, 0.5, 0.2)
-			mat.emission_energy_multiplier = 0.6
-			return mat)
-		m.scale = Vector3.ONE * 1.6
-	else:
-		m.mesh = _shared("falling_shell_mesh", func() -> Resource:
-			var sph := SphereMesh.new()
-			sph.radius = 0.35
-			sph.height = 0.7
-			return sph)
-		m.material_override = _shared("falling_shell_mat", func() -> Resource: return emissive(Color(1.0, 0.65, 0.3), 3.0))
-	add_child(m)
-	var sky := b + Vector3(-6, 24, -4)
-	m.global_position = sky
-	_live.append([m, 0.0, life, "meteor", [sky, b + Vector3(0, 0.4, 0)]])
-	var tail := _particles(Color(1.0, 0.6, 0.25), 30, 0.5, 0.6)
-	tail.one_shot = false
-	tail.explosiveness = 0.0
-	m.add_child(tail)
-	tail.emitting = true
-
 # ------------------------------------------------------------------ lasting areas
 
 func _zone_key(z: PackedFloat32Array, b: int) -> String:
@@ -1844,7 +1731,7 @@ func _zone_key(z: PackedFloat32Array, b: int) -> String:
 
 ## Burning ground, groves, chill fields, whirlwinds, wraith swarms and arrow rain, kept in
 ## step with SimBridge.zones() (followed zones track their unit's view).
-func _draw_zones(z: PackedFloat32Array, cur: PackedFloat32Array, alpha: float, dt: float) -> void:
+func _draw_zones(z: PackedFloat32Array, _cur: PackedFloat32Array, _alpha: float, _dt: float) -> void:
 	var st := Defs.Z_STRIDE
 	for k in _zones:
 		_zones[k]["seen"] = false
@@ -1854,37 +1741,29 @@ func _draw_zones(z: PackedFloat32Array, cur: PackedFloat32Array, alpha: float, d
 		var kind := int(z[b + 6])
 		if not _zones.has(key):
 			var t0 := Perf.start()
-			_zones[key] = {"node": _make_zone(z, b), "kind": kind, "seen": true, "t": 0.0}
+			var pieces: Array = []
+			_zones[key] = {"node": _make_zone(z, b, pieces), "kind": kind, "seen": true, "pieces": pieces}
 			Perf.add_since("new:zone%d" % kind, t0)
 		var e: Dictionary = _zones[key]
 		e["seen"] = true
-		e["t"] += dt
 		var node: Node3D = e["node"]
 		var follow := int(z[b + 9])
 		if follow >= 0 and units.view(follow) != null:
 			node.global_position = units.view(follow).global_position
-		var left := z[b + 7]
-		node.set_meta("left", left)
-		match kind:
-			18, 23:  # Landslide & Focus Volley rotating outer rune ticks
-				var rr := node.get_node_or_null("RuneRing") as Node3D
-				if rr:
-					rr.rotation.y += dt * 1.35
-			22:  # whirlwind blades spin
-				node.rotation.y += dt * 14.0
-			19:  # wraiths orbit
-				node.rotation.y += dt * 2.2
 	for key in _zones.keys():
 		var e: Dictionary = _zones[key]
 		if e["seen"]:
 			continue
+		for p: Kit.Piece in e["pieces"]:
+			_kit.die(p)
 		var node: Node3D = e["node"]
 		for c in node.find_children("*", "GPUParticles3D", true, false):
 			(c as GPUParticles3D).emitting = false
 		_live.append([node, 0.0, 0.8, "fade_zone", 0])
 		_zones.erase(key)
 
-func _make_zone(z: PackedFloat32Array, b: int) -> Node3D:
+## The node of zone row `b` of `z`; what its hero's spell file draws for it goes in `pieces`.
+func _make_zone(z: PackedFloat32Array, b: int, pieces: Array) -> Node3D:
 	var kind := int(z[b + 6])
 	var from := Vector2(z[b], z[b + 1])
 	var to := Vector2(z[b + 2], z[b + 3])
@@ -1897,6 +1776,24 @@ func _make_zone(z: PackedFloat32Array, b: int) -> Node3D:
 	var length := from.distance_to(to) * S
 	var yaw := atan2(to.x - from.x, to.y - from.y)
 	var area := Vector2(r * 2.0, r * 2.0 + (length if capsule else 0.0))
+	var hero := int(z[b + 11])
+	var team := int(z[b + 5])
+	if team != Defs.NEUTRAL and hero >= 0 and hero < _book.size():
+		var c := Spells.Cast.new()
+		c.kind = kind
+		c.hero = hero
+		c.team = team
+		c.b = _kit.down(root.global_position)
+		c.a = c.b
+		c.r = r
+		c.len = length if capsule else 0.0
+		c.yaw = yaw if capsule else 0.0
+		var own: Variant = (_book[hero] as Spells).zone(kind, c, z[b + 7], root)
+		if own != null:
+			for p: Kit.Piece in own:
+				if p != null:
+					pieces.append(p)
+			return root
 	match kind:
 		10:  # burning ground
 			var d := decal("fire", area, Color(1.0, 0.45, 0.15, 0.95))
@@ -1917,122 +1814,18 @@ func _make_zone(z: PackedFloat32Array, b: int) -> Node3D:
 				l.omni_range = lr if (world != null and world.quality == "high") else minf(lr, 7.0)
 				l.position.y = 1.2
 				root.add_child(l)
-		11:  # healing grove around the warden
-			root.add_child(decal("area", area, Color(0.45, 1.0, 0.5, 0.55)))
-			root.add_child(decal("ring", area, Color(0.6, 1.0, 0.55, 0.9)))
-			var p := _zone_particles(Color(0.6, 1.0, 0.5), 30, 1.4, 0.3, Vector3(r * 0.7, 0.1, r * 0.7), 1.2)
-			root.add_child(p)
-		18:  # Landslide: cracked, heavy ground with rotating rune ring and grit sinking into it
+		18:  # churned ground
 			root.add_child(decal("cracks", area, Color(0.42, 0.3, 0.2, 0.95)))
-			var lrune := decal("rune_ring", area * 1.04, Color(Defs.STONE_C.lightened(0.25), 0.92))
-			lrune.name = "RuneRing"
-			root.add_child(lrune)
 			var grit := _zone_particles(Color(Defs.STONE_C, 0.75), 28, 1.0, 0.3, Vector3(r * 0.7, 1.2, r * 0.7), 0.3)
 			(grit.process_material as ParticleProcessMaterial).direction = Vector3.DOWN
 			grit.position.y = 1.4
 			root.add_child(grit)
-		19:  # wraith swarm: pale spirits circling the hexer
-			root.add_child(decal("ring", area, Color(Defs.SOUL_C, 0.6)))
-			for k in 5:
-				var w := MeshInstance3D.new()
-				w.mesh = spark_mesh(0.9, Defs.SOUL_C)
-				var ang := TAU * k / 5.0
-				w.position = Vector3(cos(ang) * 1.8, 1.6 + 0.3 * sin(k * 2.0), sin(ang) * 1.8)
-				root.add_child(w)
-				var trail := _zone_particles(Defs.SOUL_C, 8, 0.5, 0.25, Vector3(0.05, 0.05, 0.05), 0.2)
-				trail.local_coords = false
-				w.add_child(trail)
-		20:  # chill field (Vitrael's Refraction: a rose prism field with rising glints)
-			if int(z[b + 11]) == 12:
-				root.add_child(decal("area", area, Color(Defs.GLASS_C, 0.6)))
-				root.add_child(decal("ring", area, Color(Defs.GLASS_C.lightened(0.3), 0.9)))
-				root.add_child(_zone_particles(Color(1.0, 0.85, 0.95), 26, 1.4, 0.2, Vector3(r * 0.7, 0.1, r * 0.7), 1.0))
-			else:
-				root.add_child(decal("area", area, Color(0.75, 0.9, 1.0, 0.8)))
-				var p := _zone_particles(Color(0.9, 0.97, 1.0), 30, 1.6, 0.18, Vector3(r * 0.7, 1.5, r * 0.7), 0.4)
-				(p.process_material as ParticleProcessMaterial).direction = Vector3.DOWN
-				p.position.y = 1.5
-				root.add_child(p)
-		22:  # whirlwind: steel arcs spinning around the berserker
-			root.add_child(decal("ring", area, Color(1.0, 0.9, 0.8, 0.7)))
-			var arc_box: BoxMesh = _shared("whirlwind_arc", func() -> Resource:
-				var box := BoxMesh.new()
-				box.size = Vector3(0.12, 0.05, 1.0)
-				return box)
-			var arc_mat: Material = _shared("whirlwind_mat", func() -> Resource: return emissive(Color(1.0, 0.95, 0.85), 2.5, 0.75))
-			for k in 3:
-				var arc := MeshInstance3D.new()
-				arc.mesh = arc_box
-				arc.scale.z = r * 0.9
-				arc.material_override = arc_mat
-				var ang := TAU * k / 3.0
-				arc.position = Vector3(cos(ang) * r * 0.55, 1.0, sin(ang) * r * 0.55)
-				arc.rotation.y = -ang
-				arc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-				root.add_child(arc)
-			var dust := _zone_particles(Color(0.7, 0.62, 0.5, 0.6), 16, 0.6, 0.6, Vector3(r * 0.5, 0.1, r * 0.5), 1.0)
-			root.add_child(dust)
-		23:  # arrow rain (Focus Volley) with rotating outer rune border
-			root.add_child(decal("area", area, Color(Defs.SPELL_COLORS[0][3], 0.65)))
-			var vrune := decal("rune_ring", area * 1.04, Color(Defs.SPELL_COLORS[0][3].lightened(0.2), 0.9))
-			vrune.name = "RuneRing"
-			root.add_child(vrune)
-			var p := _particles(Color(1.0, 0.95, 0.8), 140, 0.45, 0.35)
-			p.one_shot = false
-			p.explosiveness = 0.0
-			var pm := p.process_material as ParticleProcessMaterial
-			pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-			pm.emission_box_extents = Vector3(r * 0.75, 0.2, r * 0.75)
-			pm.direction = Vector3(0.15, -1, 0.1)
-			pm.spread = 5.0
-			pm.initial_velocity_min = 22.0
-			pm.initial_velocity_max = 28.0
-			pm.gravity = Vector3.ZERO
-			pm.damping_min = 0.0
-			pm.damping_max = 0.0
-			p.draw_pass_1 = _shared("arrow_rain_streak", func() -> Resource:
-				var streak := QuadMesh.new()
-				streak.size = Vector2(0.12, 1.4)
-				var mat := glow_material(Color.WHITE, false).duplicate() as StandardMaterial3D
-				mat.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
-				streak.material = mat
-				return streak)
-			p.position.y = 12.0
-			p.emitting = true
+		20:  # chill field
+			root.add_child(decal("area", area, Color(0.75, 0.9, 1.0, 0.8)))
+			var p := _zone_particles(Color(0.9, 0.97, 1.0), 30, 1.6, 0.18, Vector3(r * 0.7, 1.5, r * 0.7), 0.4)
+			(p.process_material as ParticleProcessMaterial).direction = Vector3.DOWN
+			p.position.y = 1.5
 			root.add_child(p)
-		24:  # glass wall: a rose pane from -> to, leaded along the top (shared mesh and
-			# materials, scaled per wall, so raising one compiles and allocates nothing new)
-			var long := maxf(length, 0.3)
-			var pane := MeshInstance3D.new()
-			pane.mesh = _shared("glass_box", func() -> Resource: return BoxMesh.new())
-			pane.material_override = _shared("glass_pane_mat", func() -> Resource:
-				var m := StandardMaterial3D.new()
-				m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-				m.albedo_color = Color(Defs.GLASS_C, 0.38)
-				m.emission_enabled = true
-				m.emission = Defs.GLASS_C
-				m.emission_energy_multiplier = 0.7
-				m.roughness = 0.1
-				return m)
-			pane.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			pane.scale = Vector3(0.3, 2.4, long)
-			pane.position.y = 1.2
-			pane.rotation.y = yaw
-			pane.set_meta("sink", true)
-			root.add_child(pane)
-			var lead := MeshInstance3D.new()
-			lead.mesh = pane.mesh
-			lead.material_override = _shared("glass_lead_mat", func() -> Resource: return emissive(Color(1.0, 0.86, 0.62), 2.0))
-			lead.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			lead.scale = Vector3(0.36, 0.08, long)
-			lead.position.y = 2.4
-			lead.rotation.y = yaw
-			lead.set_meta("sink", true)
-			root.add_child(lead)
-			var glints := _zone_particles(Color(1.0, 0.85, 0.95), 8, 0.9, 0.15, Vector3(0.1, 1.0, long * 0.5), 0.4)
-			glints.position.y = 1.2
-			glints.rotation.y = yaw
-			root.add_child(glints)
 		_:
 			root.add_child(decal("area", area, Color(1, 1, 1, 0.5)))
 	return root
@@ -2070,152 +1863,61 @@ func _draw_missiles(m: PackedFloat32Array, alpha: float, dt: float) -> void:
 		var draw := pos - dir * m[b + 8] * Defs.TICK * (1.0 - alpha)
 		if not _missiles.has(key):
 			var t0 := Perf.start()
-			_missiles[key] = {"node": _make_missile(int(m[b + 5]), int(m[b + 6]), int(m[b + 7])), "first": pos.distance_to(to) + 1.0, "seen": true}
+			_missiles[key] = {"node": _make_missile(int(m[b + 5]), int(m[b + 6]), int(m[b + 7])), "first": pos.distance_to(to) + 1.0, "seen": true,
+				"kind": int(m[b + 5]), "hero": int(m[b + 6]), "from": pos, "reach": m[b + 8] * 0.12 + 60.0}
 			Perf.add_since("new:missile%d" % int(m[b + 5]), t0)
 		var e: Dictionary = _missiles[key]
 		e["seen"] = true
 		var node: Node3D = e["node"]
 		var left := draw.distance_to(to)
+		e["left"] = left
+		e["to"] = to
 		var k := clampf(1.0 - left / float(e["first"]), 0.0, 1.0)
 		var lob: float = node.get_meta("lob", 0.0)
 		var h := 1.4 + lob * 4.0 * k * (1.0 - k) * minf(float(e["first"]) * S * 0.25, 4.0)
 		node.global_position = world.at(draw.x, draw.y) + Vector3(0, h, 0)
 		if dir != Vector2.ZERO:
 			node.rotation.y = atan2(dir.x, dir.y)
-		node.rotate_object_local(Vector3.RIGHT, dt * float(node.get_meta("spin", 0.0)))
+		_animate(node, dt)
 		node.visible = true
 	for key in _missiles.keys():
 		if not _missiles[key]["seen"]:
 			var node: Node3D = _missiles[key]["node"]
 			for c in node.find_children("*", "GPUParticles3D", true, false):
 				(c as GPUParticles3D).emitting = false
-			_live.append([node, 0.0, 0.5, "fade_zone", 0])
+			var e: Dictionary = _missiles[key]
+			if e["hero"] == 8 and e["kind"] == 19 and float(e["left"]) < float(e["reach"]):
+				# Soul Drain's bite: the sim tells of it only by taking the skull away
+				var home := (_book[8] as Spells).who(world.at(e["from"].x, e["from"].y), 8)
+				(_book[8] as HeroesB).soul_drain(world.at(e["to"].x, e["to"].y), home.global_position if home != null else world.at(e["from"].x, e["from"].y))
+			_live.append([node, 0.0, 0.1, "shrink", 0])
 			_missiles.erase(key)
 
 func _make_missile(kind: int, hero: int, slot: int) -> Node3D:
 	var root := Node3D.new()
 	root.visible = false
 	add_child(root)
+	if hero >= 0 and hero < _book.size() and (_book[hero] as Spells).missile(kind, hero, root):
+		return root
 	var col: Color = Defs.SPELL_COLORS[clampi(hero, 0, Defs.SPELL_COLORS.size() - 1)][clampi(slot, 0, 3)]
-	match kind:
-		18:  # boulder: a spinning rock lobbed in an arc
-			var rock := MeshInstance3D.new()
-			rock.mesh = _shared("boulder_mesh", func() -> Resource: return Flora.boulder(2))
-			rock.material_override = _shared("boulder_mat", func() -> Resource:
-				var mat := StandardMaterial3D.new()
-				mat.albedo_color = Defs.STONE_C.darkened(0.2)
-				mat.roughness = 0.95
-				return mat)
-			rock.scale = Vector3.ONE * 0.9
-			root.add_child(rock)
-			root.set_meta("lob", 1.0)
-			root.set_meta("spin", 9.0)
-			var dust := _particles(Color(0.6, 0.55, 0.45, 0.6), 16, 0.5, 0.4)
-			dust.one_shot = false
-			dust.explosiveness = 0.0
-			root.add_child(dust)
-			dust.emitting = true
-		10:
-			if hero == 9:  # clockwork grenade: a brass ball lobbed high
-				var ball := MeshInstance3D.new()
-				ball.mesh = _shared("grenade_mesh", func() -> Resource:
-					var sph := SphereMesh.new()
-					sph.radius = 0.22
-					sph.height = 0.44
-					return sph)
-				ball.material_override = _shared("grenade_mat", func() -> Resource:
-					var brass := StandardMaterial3D.new()
-					brass.albedo_color = Color(0.8, 0.6, 0.3)
-					brass.metallic = 0.8
-					brass.roughness = 0.35
-					brass.emission_enabled = true
-					brass.emission = Color(1.0, 0.5, 0.2)
-					brass.emission_energy_multiplier = 0.6
-					return brass)
-				root.add_child(ball)
-				root.set_meta("lob", 1.3)
-				root.set_meta("spin", 12.0)
-			else:  # fireball
-				var core := MeshInstance3D.new()
-				core.mesh = spark_mesh(1.2, Color(1.0, 0.85, 0.5))
-				root.add_child(core)
-				var halo := MeshInstance3D.new()
-				halo.mesh = spark_mesh(2.2, Defs.FIRE_C)
-				root.add_child(halo)
-				if world == null or world.quality != "low":
-					var l := OmniLight3D.new()
-					l.light_color = Defs.FIRE_C
-					l.light_energy = 2.5
-					l.omni_range = 6.0
-					root.add_child(l)
-			var trail := _particles(Defs.FIRE_C, 40, 0.45, 0.5)
-			trail.one_shot = false
-			trail.explosiveness = 0.0
-			root.add_child(trail)
-			trail.emitting = true
-		7 when hero == 1:  # Storm Hammer: a spinning steel hammer crackling with blue
-			var head := MeshInstance3D.new()
-			head.mesh = _shared("hammer_head", func() -> Resource:
-				var bx := BoxMesh.new()
-				bx.size = Vector3(0.55, 0.32, 0.32)
-				return bx)
-			head.material_override = _shared("hammer_mat", func() -> Resource:
-				var m := StandardMaterial3D.new()
-				m.albedo_color = Color(0.72, 0.76, 0.85)
-				m.metallic = 0.85
-				m.roughness = 0.3
-				m.emission_enabled = true
-				m.emission = Color(0.45, 0.6, 1.0)
-				m.emission_energy_multiplier = 1.4
-				return m)
-			root.add_child(head)
-			var haft := MeshInstance3D.new()
-			haft.mesh = _shared("hammer_haft", func() -> Resource:
-				var bx := BoxMesh.new()
-				bx.size = Vector3(0.1, 0.1, 0.7)
-				return bx)
-			haft.material_override = head.material_override
-			haft.position.z = 0.4
-			root.add_child(haft)
-			var glow := MeshInstance3D.new()
-			glow.mesh = spark_mesh(1.6, Color(0.55, 0.7, 1.0))
-			root.add_child(glow)
-			root.set_meta("spin", 14.0)
-			var sparks := _particles(Color(0.6, 0.75, 1.0), 30, 0.35, 0.3)
-			sparks.one_shot = false
-			sparks.explosiveness = 0.0
-			root.add_child(sparks)
-			sparks.emitting = true
-		0 when hero == 4:  # Stifling Dagger: a thin silver blade spinning end over end
-			var blade := MeshInstance3D.new()
-			blade.mesh = _shared("dagger_mesh", func() -> Resource:
-				var bx := BoxMesh.new()
-				bx.size = Vector3(0.08, 0.04, 0.6)
-				return bx)
-			blade.material_override = _shared("dagger_mat", func() -> Resource: return emissive(Color(0.85, 0.8, 1.0), 2.5))
-			root.add_child(blade)
-			root.set_meta("spin", 20.0)
-			var wisp := _particles(col, 16, 0.3, 0.15)
-			wisp.one_shot = false
-			wisp.explosiveness = 0.0
-			root.add_child(wisp)
-			wisp.emitting = true
-		_:  # soul bolt, Magic Missile and anything else: a glowing wisp with a trail
-			var core := MeshInstance3D.new()
-			core.mesh = spark_mesh(0.9, col.lightened(0.4))
-			root.add_child(core)
-			var halo := MeshInstance3D.new()
-			halo.mesh = spark_mesh(1.7, col)
-			root.add_child(halo)
-			var trail := _particles(col, 30, 0.4, 0.35)
-			trail.one_shot = false
-			trail.explosiveness = 0.0
-			root.add_child(trail)
-			trail.emitting = true
+	# an item's or a creature's bolt: a glowing wisp with a trail
+	var core := MeshInstance3D.new()
+	core.mesh = spark_mesh(0.9, col.lightened(0.4))
+	root.add_child(core)
+	var halo := MeshInstance3D.new()
+	halo.mesh = spark_mesh(1.7, col)
+	root.add_child(halo)
+	var trail := _particles(col, 30, 0.4, 0.35)
+	trail.one_shot = false
+	trail.explosiveness = 0.0
+	root.add_child(trail)
+	trail.emitting = true
 	return root
 
 func apply_quality(q: String) -> void:
 	var high := q == "high"
+	if _kit != null:
+		_kit.low = q == "low"
 	for c in get_children():
 		if c is Node3D and c.get_meta("look", "") == "bolt":
 			var l := c.get_node_or_null("Light") as OmniLight3D

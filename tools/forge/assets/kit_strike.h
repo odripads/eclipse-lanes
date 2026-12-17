@@ -79,12 +79,12 @@ inline Tress tress(v3 p, v3 a, v3 b, v3 c, v3 e, float r, float root = .55f, flo
 // ---------------------------------------------------------------- faces and hands
 // A youthful, strong-featured head in the space of the head bone (about 0.23 m chin to crown before
 // scaling). Lashes and brows are modelled, not painted, so that they stay crisp at 150 texels/m.
-struct Look { int skin, lip, lash, brow, white, iris; };
+struct Look { int skin, lip, lash, brow, white, iris; float arch = 0; };   // arch lifts the inner brow
 inline D visage(v3 p, const Look& m, float slant = .1f, float smile = .5f) {
     v3 q = mirrorX(p);
     float d = ellipsoid(p-v3(0,.118f,-.004f),{.1f,.112f,.112f});
-    d = smin(d,ellipsoid(p-v3(0,.054f,.03f),{.073f,.076f,.077f}),.04f);
-    d = smin(d,sphere(p-v3(0,-.008f,.074f),.021f),.036f);
+    d = smin(d,ellipsoid(p-v3(0,.054f,.03f),{.077f,.076f,.078f}),.04f);
+    d = smin(d,sphere(p-v3(0,-.004f,.074f),.026f),.04f);
     d = smin(d,sphere(q-v3(.047f,.052f,.072f),.028f),.03f);
     d = smin(d,rcone(q,{.012f,.112f,.106f},{.066f,.113f,.07f},.012f,.011f),.014f);
     v3 e = q-v3(.042f,.083f+slant*(q.x-.042f),.111f-.45f*(q.x-.042f));
@@ -93,13 +93,13 @@ inline D visage(v3 p, const Look& m, float slant = .1f, float smile = .5f) {
     D r{d,m.skin};
     // cheeks and the tip of the nose catch a little colour from the lip paint
     float mouth = p.y-.021f-smile*2.6f*q.x*q.x;
-    float lips = ellipsoid({p.x,mouth,p.z-.098f},{.028f,.0125f,.013f});
+    float lips = ellipsoid({p.x,mouth,p.z-.101f},{.027f,.0115f+.1f*q.x*(q.x<.012f),.015f});
     r = SU(r,lips+.003f*smoothstep(.004f,0,std::fabs(mouth)),m.lip,.004f);
     v3 b = e+v3(0,0,.0165f);
     float ball = ellipsoid(b,{.027f,.0175f,.012f});
-    r = U(r,ball,length(v2(b.x+.002f,b.y*.8f))<.0125f ? m.iris : m.white);
+    r = U(r,ball,length(v2(b.x+.002f,b.y*.8f))<.0115f ? m.iris : m.white);
     r = U(r,hook(q,{.014f,.092f-slant*.02f,.118f},{.044f,.104f+slant*.01f,.115f},{.08f,.101f+slant*.055f,.083f},.0045f,.0078f,.003f),m.lash);
-    return U(r,hook(q,{.014f,.118f-slant*.06f,.118f},{.045f,.13f+slant*.02f,.108f},{.082f,.124f+slant*.08f,.079f},.0065f,.0075f,.003f),m.brow);
+    return U(r,hook(q,{.016f,.119f-slant*.06f+m.arch,.12f-m.arch*.3f},{.045f,.131f+slant*.02f+m.arch*.6f,.111f-m.arch*.2f},{.082f,.125f+slant*.08f,.083f},.008f,.0095f,.004f),m.brow);
 }
 
 // Open hand: fingers along -Y, palm facing +Z, thumb toward +X. `curl` cups the fingers.
@@ -187,13 +187,13 @@ inline void settle(const Asset& a, Pose& p, const std::vector<Footing>& contacts
     p.pos[a.boneIndex("root")].y += clear-lowest;
 }
 
-inline void step(const Asset& a, Pose& p, float phase, float spread, float stride, float sole) {
+inline void step(const Asset& a, Pose& p, float phase, float spread, float stride, float sole, float high = .24f) {
     for(int s:{-1,1}) {
         float t=std::fmod(phase+(s<0 ? .5f : 0.f),1.f)*2;
         float u=t<1 ? t : 1-smoothstep(1,2,t);
         float lift=t<1 ? 0 : std::sin(PI*(t-1));
         float pitch=t<1 ? -11+34*t*t : 23-34*(1-u)+26*lift;
-        float y=sole+lift*.24f+std::max(-pitch*.0013f,pitch*.0033f);
+        float y=sole+lift*high+std::max(-pitch*.0013f,pitch*.0033f);
         foot(a,p,s,{s*spread,y,stride*(1-2*u)},s*8,pitch,7);
     }
 }

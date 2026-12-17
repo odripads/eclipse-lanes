@@ -81,6 +81,13 @@ or click ends the loading screen's short hold.
   (spells, missiles, zones, statuses), `hud`/`overlay` (HUD and health bars), `camera_rig`,
   `sfx` (audio), `harness` (shots, fps, hitches, smoke), `net`/`lobby`/`net_hud` (online
   play, below).
+- **Spell effects** (the standard is `../docs/art.md`). `fx` hands each cast to its hero's file
+  (`fx_heroes_a/b/c`, basic attacks in `fx_shots`), which plays ground marks and clusters of
+  matter from `fx_kit`: pooled nodes, meshes built once in `fx_meshes`, moved on the GPU by
+  `shaders/fx_*`. A new spell look also needs its row in `Fx.WARM`, so nothing is built or
+  compiled mid-match. Look at them with `sh tools/offscreen.sh --fixed-fps 30 -s
+  tools/fxsheet.gd -- OUT.png` (time strips; `--spell 2:0`, `--grey 1` all area spells in
+  greyscale, `--shots 1` basic attacks, `--quality low`).
 - **Key art.** The title, hero select, loading and results screens are drawn over the
   painted key art in `../assets/art` (1280x720 JPEGs, imported lossless). `Art` loads each
   one once on ResourceLoader's worker threads: the title and loading art when the app
