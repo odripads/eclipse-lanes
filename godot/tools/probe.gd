@@ -5173,7 +5173,7 @@ func _wave2() -> void:
 		and Models.summon_name_for(Defs.CC_CONTROLLABLE | Defs.CC_SUMMON_BEAR, 14) == "summon_bear" \
 		and Models.summon_name_for(Defs.CC_CONTROLLABLE | Defs.CC_SUMMON_FAMILIAR, 15) == "summon_familiar" \
 		and Models.summon_name_for(0, 6) == "summon_treant" and Models.summon_name_for("", 6) == "summon_treant"
-	_check("wave2", models_ok and naming and skins >= 6 and float(heights["summon_bear"]) > float(heights["summon_treant"]) \
+	_check("wave2", models_ok and naming and (skins >= 6 or Models.is_forge("summon_familiar")) and float(heights["summon_bear"]) > float(heights["summon_treant"]) \
 			and float(heights["summon_familiar"]) < float(heights["summon_bear"]),
 		"models: hero14, hero15, Spirit Bear (%.1f m, treant %.1f m) and stone Familiar (%.1f m, %d stone-skin parts); summon_name_for picks by kind %s" % [
 			heights["summon_bear"], heights["summon_treant"], heights["summon_familiar"], skins, naming])
@@ -6323,6 +6323,44 @@ func _wave3() -> void:
 	_check("wave3", bag_full and plan_dest == "backpack" and line_ok and fits and packed and said1 and forms and formed_packed and said2 and said3,
 		"a full bag (%s): the %s's plan says backpack (%s), the shop's line '%s' (%s, fits %s); bought, it is in the backpack %s, toast '%s' (%s); the quick-buy goal forms %s in the backpack %s, toast '%s' (%s); by auto-buy '%s' (%s)" % [
 			bag_full, b.shop_items[first][0], plan_dest, line, line_ok, fits, packed, toast1, said1, forms, formed_packed, toast2, said2, toast3, said3])
+
+	# --- 8. D: Vespera's Familiars drop into Stone Form at once, whoever is commanded; without
+	# any Familiar the key is Hold's; the HUD button does the same
+	b.bridge.new_match(15, false, 7)
+	b.bridge.test_quiet()
+	b.hero = 15
+	b.unit_mode = 0
+	b.selected = -1
+	_level_to(b.bridge, 0, 6)
+	b.bridge.test_place(0, 2400, 2400)
+	b.cur = b.bridge.units()
+	b.stats = b.bridge.hero_state(0)
+	hud._toast = ""
+	_key(b, Settings.key_for("stone_form") as Key)
+	var free_hold := Settings.key_for("stone_form") == KEY_D and Settings.key_for("hold") == KEY_D \
+		and not b.has_familiars() and not hud._toast.contains("Stone Form")
+	b.bridge.learn(3)
+	b.bridge.test_ready(3, 1)
+	b.bridge.cast(3, 2400, 2400)
+	_ticks(b.bridge, 20)
+	b.cur = b.bridge.units()
+	b.stats = b.bridge.hero_state(0)
+	var fams := b.familiars()
+	_key(b, Settings.key_for("stone_form") as Key)
+	_ticks(b.bridge, 2)
+	b.cur = b.bridge.units()
+	var all_stone := fams.size() == 2
+	for u in fams:
+		all_stone = all_stone and _cc_of(b.bridge, u) & Defs.CC_STONE_FORM != 0
+	b.stone_cd = b.stone_form_cd()
+	hud._toast = ""
+	await _draw_hud_now(hud, b)
+	var btn := hud.rects.has("stone_form_btn")
+	_click(hud, _drawn(hud, "stone_form_btn"), MOUSE_BUTTON_LEFT)
+	var told := hud._toast.begins_with("Stone Form ready in")
+	_check("stone", free_hold and all_stone and b.unit_mode == 0 and b.stone_cd > 10.0 and btn and told,
+		"D holds without Familiars %s; with %d aloft it turns both to stone %s while the hero stays commanded; %.1f s cooldown, button %s, again: '%s'" % [
+			free_hold, fams.size(), all_stone, b.stone_cd, btn, hud._toast])
 
 	view.queue_free()
 	world.queue_free()

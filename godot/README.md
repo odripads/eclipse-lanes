@@ -23,7 +23,7 @@ after a sim change, or after new forge models land.
 | Left click | select a unit and inspect it (panel above the minimap); Esc clears |
 | Right click | move / attack the unit under the cursor (an enemy wins over an ally drawn across it; a click on trees or a cliff walks to their near side, and the cursor greys over ground no one can stand on) |
 | A + left click | attack-move |
-| S / D / H | stop (then idle: attacks what comes near) / hold position (attacks only what is in range) / walk home |
+| S / D / H | stop (then idle: attacks what comes near) / hold position (attacks only what is in range; for Vespera with Familiars alive, `D` drops them all into Stone Form) / walk home |
 | Q W E R | hold to aim, release (or left click) to cast; right click cancels. Out of range, the hero walks into range first |
 | Ctrl + Q W E R | learn the ability |
 | B | shop: a tab per shelf (Boots, Attack, Defence, Magic, Support, Consumables), items in Basic, Upgrade and Final rows; left click picks an item and shows what it builds from and a card for each item it builds into (click a card to walk up the tree), right-click or double-click buys it |

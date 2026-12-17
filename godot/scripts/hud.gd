@@ -776,6 +776,8 @@ func _input(e: InputEvent) -> void:
 		battle.select_other_group()
 	elif hit == "group_all":
 		battle.set_unit_mode(2)
+	elif hit == "stone_form_btn":
+		battle.stone_form()
 	elif hit == "bag":
 		battle.toggle_shop()
 	elif hit == "pearl":
@@ -2536,13 +2538,43 @@ func _unit_group_chips(st: Dictionary) -> void:
 		Defs.GOLD if a_on else (Color(Defs.GOLD, 0.7) if a_hot else Color(Defs.SOFT, 0.45)), 5, 2 if a_on else 1, false)
 	Ui.text(root, Settings.label_for("select_all"), r_all.position + Vector2(5, 14), 11, Defs.GOLD if a_on else Defs.LIGHT, Ui.bold(), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
 	Ui.mid(root, "ALL", r_all.get_center().x, r_all.end.y - 9.0, 12, Defs.GOLD if a_on else Defs.LIGHT, Ui.bold())
+	# 4. Stone Form (D): Vespera's Familiars slam down at once, with their cooldown
+	if has_fam and battle.hero == 15:
+		_stone_form_button(Rect2(r_all.end.x + 4.0, y0 - 14.0, 56.0, 56.0), m)
 	# Active summon ability hint pill when unit_mode == 1
 	if mode == 1:
 		var hint_r := Rect2(x0, y0 - 28.0, r_all.end.x - x0, 23.0)
 		var q_lab := Settings.label_for("skill_0")
-		var hint := "%s: Stone Form" % q_lab if has_fam else ("%s: Recall Bear" % q_lab if has_bear else "%s: Unit Ability" % q_lab)
+		var hint := "%s or %s: Stone Form" % [q_lab, Settings.label_for("stone_form")] if has_fam else ("%s: Recall Bear" % q_lab if has_bear else "%s: Unit Ability" % q_lab)
 		Ui.panel(root, hint_r, Color(Defs.INK, 0.95), Defs.GOLD, 4, 1, false)
 		Ui.mid(root, hint, hint_r.get_center().x, hint_r.end.y - 6.0, 13, Defs.GOLD.lightened(0.15), Ui.bold())
+
+const STONE_FORM_CD := 16.0  # micro.rs STONE_CD
+
+## Vespera's Stone Form button on `r`: her familiar icon under the cooldown of whichever
+## Familiar is ready first, gold-framed when one is, the hotkey on it.
+func _stone_form_button(r: Rect2, m: Vector2) -> void:
+	rects["stone_form_btn"] = r
+	var cd := maxf(battle.stone_cd, 0.0)
+	var ready := cd <= 0.0
+	var hot := r.has_point(m)
+	if hot:
+		Icons.draw_glow(root, r, Color(Defs.GOLD, 0.35), 1.14)
+	root.draw_rect(r.grow(1.0), Color(0, 0, 0, 0.92))
+	Icons.draw_spell(root, r, 15, 3, false, Color.WHITE if ready else Color(0.75, 0.75, 0.8))
+	if not ready:
+		Icons.draw_sweep(root, r, clampf(cd / STONE_FORM_CD, 0.0, 1.0))
+		Ui.mid(root, "%d" % ceili(cd), r.get_center().x, r.get_center().y + 8.0, 22, Color.WHITE, Ui.display(), 4)
+	Icons.draw_frame(root, r, false, Color.WHITE if ready else Color(0.8, 0.8, 0.82))
+	var key := Rect2(r.position + Vector2(3, 3), Vector2(18, 18))
+	root.draw_rect(key, Color(0.02, 0.03, 0.04, 0.84))
+	root.draw_rect(key, Color(Defs.GOLD, 0.4), false, 1.0)
+	Ui.fit(root, Settings.label_for("stone_form"), key.get_center().x, key.end.y - 4.5, 13, Defs.LIGHT, key.size.x - 2, Ui.bold())
+	if hot:
+		var tip := Rect2(r.end.x + 6.0, r.position.y + 6.0, 236.0, 44.0)
+		Ui.panel(root, tip, Color(Defs.INK, 0.96), Defs.GOLD, 4, 1, false)
+		Ui.text(root, "Stone Form", tip.position + Vector2(10, 18), 14, Defs.GOLD, Ui.bold())
+		Ui.text(root, "Familiars slam down, stunning foes", tip.position + Vector2(10, 35), 12, Defs.LIGHT)
 
 ## Floating dragged item icon + hovered target slot highlight (red when stash move is out of base shop range).
 func _draw_drag_overlay(st: Dictionary) -> void:

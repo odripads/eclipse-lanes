@@ -483,7 +483,7 @@ draws them (see `contract::Fx`).
   strips one layer; one grows back every 8/7/6/5 s.
 - **R Summon Familiars** (150 / 110 s) – two lasting stone Familiars fly at her side
   (550/750/950 health, 45/65/85 damage, 420 speed, a thrown stone of 380 reach), over trees and
-  cliffs. Each has Stone Form (16 s cooldown): half a second later it slams down, stunning (1.2 s
+  cliffs. Each has Stone Form (16 s cooldown; `D` drops them all at once): half a second later it slams down, stunning (1.2 s
   at rank 1, 1.6 s at rank 3) and hurting (120 at rank 1 to 200 at rank 3) enemies within 325, then
   stays stone for 4 s: it cannot be hurt and heals to full. Their last hits and kills are hers.
   Recasting replaces them; each is worth 100 gold.

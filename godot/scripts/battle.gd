@@ -89,6 +89,8 @@ var _talent_points_seen := 0
 ## Who right click, attack-move, stop and hold command: 0 the hero, 1 the player's
 ## controllable summons (Select Other Units, default §), 2 both (Select All Units, F2).
 var unit_mode := 0
+## Vespera's Stone Form (`stone_form_cd`), refreshed with the stats for the HUD's button.
+var stone_cd := -1.0
 var input_enabled := true
 var stats := {}
 var _auto_toasts: Array[String] = []
@@ -285,7 +287,8 @@ func _load() -> void:
 		names.append(["summon_bear", team])
 		names.append(["summon_familiar", team])
 		if in_match.has(14):
-			names.append([Models.name_for(Defs.K_HERO, 14, team), team, Models.BEAR_FORM_TINT])
+			var form := Models.form_name("hero14")
+			names.append([form, team] if form != "" else ["hero14", team, Models.BEAR_FORM_TINT])
 	names.append(["rubble", 0])
 	# the jungle's creatures and Tharvok, in their own colours
 	for n in Defs.NEUTRAL_MODELS.size():
@@ -296,7 +299,7 @@ func _load() -> void:
 		var m := Models.instantiate(names[k][0])
 		stage.add_child(m)
 		Models.dress(m, names[k][0], names[k][1], names[k][2] if names[k].size() > 2 else Color(0, 0, 0, 0))
-		if names[k][0] == "summon_familiar" and names[k][1] == 1:
+		if names[k][0] == "summon_familiar" and names[k][1] == 1 and not Models.is_forge("summon_familiar"):
 			# the Stone Form skin compiles behind the card too
 			for mi in m.find_children("*", "MeshInstance3D", true, false):
 				if mi.has_meta("gargoyle_skin"):
@@ -532,6 +535,7 @@ func _frame(dt: float) -> void:
 		_sim_dirty = false
 		_last_sim_t = sim_t
 		stats = bridge.hero_state(Defs.me)
+		stone_cd = stone_form_cd() if hero == 15 else -1.0
 		_announce_talent()
 		fortify_st = bridge.fortify_state()
 		# the summons gone (fallen, expired): orders and selection rings go back to the hero
@@ -832,6 +836,12 @@ func _unhandled_input(e: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	var ctrl := k.ctrl_pressed or k.meta_pressed
+	# Vespera with Familiars aloft: one key drops them all into Stone Form where they fly,
+	# whoever is being commanded (it shares D with Hold, which stays hers until she has them)
+	if Settings.matches_event("stone_form", k) and not ctrl and has_familiars():
+		stone_form()
+		get_viewport().set_input_as_handled()
+		return
 	# commanding the summons alone, Q is their own ability (Stone Form, the bear's recall)
 	if slot == 0 and unit_mode == 1 and not ctrl:
 		unit_specials()
@@ -1112,6 +1122,45 @@ func order_units(screen: Vector2, attack: bool) -> bool:
 			set_unit_mode(0)
 	)
 	return true
+
+## The player's living Familiars (unit indices).
+func familiars() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for u in stats.get("controllables", PackedInt32Array()) as PackedInt32Array:
+		var at := u * Defs.U_STRIDE + Defs.U_CC
+		if at < cur.size() and int(cur[at]) & Defs.CC_SUMMON_FAMILIAR != 0:
+			out.append(u)
+	return out
+
+func has_familiars() -> bool:
+	return hero == 15 and not familiars().is_empty()
+
+## Seconds until the first Familiar can take Stone Form (0: ready now, -1: no Familiar).
+func stone_form_cd() -> float:
+	var best := -1.0
+	for u in familiars():
+		var cd := float(bridge.unit_info(u).get("stone_cd", 0.0))
+		if best < 0.0 or cd < best:
+			best = cd
+	return best
+
+## D (stone_form): every Familiar that can drops into Stone Form at once, without
+## selecting them first.
+func stone_form() -> void:
+	var orders := []
+	for u in familiars():
+		orders.append([SimBridge.CMD_UNIT_SPECIAL, [u]])
+	if orders.is_empty():
+		hud.toast("No Familiars to command")
+		return
+	issue_all(orders, func(answers: Array) -> void:
+		if answers.any(func(r: Variant) -> bool: return said_yes(r)):
+			if audio:
+				audio.ui("ui_click")
+		else:
+			var cd := stone_form_cd()
+			hud.toast("Stone Form ready in %d s" % ceili(cd) if cd > 0.0 else "Stone Form not ready")
+	)
 
 ## Q while commanding the summons: each uses its own ability (a Familiar's Stone Form,
 ## the Spirit Bear's recall).

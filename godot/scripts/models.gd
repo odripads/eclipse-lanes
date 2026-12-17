@@ -124,6 +124,8 @@ const CHARACTER_SCALE := 1.25
 ## default camera distance (33 m).
 const FORGE_HERO_BOOST := 1.85
 const FORGE_HERO_CAP := 3.9
+## A hero's other body (`hero14_form`, True Form) towers over the rest of the roster.
+const FORGE_FORM_CAP := 4.7
 const FORGE_CREEP_BOOST := 1.6
 const FORGE_CREEP_CAP := 2.3
 ## Jungle creatures keep their authored sizes to each other under a looser cap: an imp
@@ -132,6 +134,9 @@ const FORGE_CREEP_CAP := 2.3
 ## a hero, as a river boss should.
 const FORGE_NEUTRAL_CAP := 2.85
 const FORGE_BOSS_BOOST := 1.6
+## Summons that are characters of their own: the Spirit Bear (1.35 m at the hump) stands
+## about 3 m, as massive as a hero; a Familiar's body is smaller but its wings span wide.
+const FORGE_SUMMON_SCALE := {"summon_bear": 2.2, "summon_familiar": 1.6}
 ## Tharvok's own clips for the unit view's states: he bites on his attacks, the
 ## shockwave and slam (his bash) play on their NEUTRAL_SKILL cues, he roars when he
 ## rises and when he gives up a chase, and he wades about his pit in his idle (he has no
@@ -223,12 +228,18 @@ static func spec(name: String) -> Dictionary:
 			var hero := name.begins_with("hero")
 			if boss:
 				k = FORGE_BOSS_BOOST
+			elif FORGE_SUMMON_SCALE.has(name):
+				k = FORGE_SUMMON_SCALE[name]
+			elif name.ends_with("_form"):
+				k = minf(FORGE_HERO_BOOST, FORGE_FORM_CAP / h)
 			else:
 				var cap := FORGE_HERO_CAP if hero else (FORGE_NEUTRAL_CAP if wild else FORGE_CREEP_CAP)
 				k = minf(FORGE_HERO_BOOST if hero else FORGE_CREEP_BOOST, cap / h)
 			k /= CHARACTER_SCALE  # callers multiply characters by CHARACTER_SCALE
 		var clips := {"idle": "idle", "run": "run", "attack": "attack", "cast": "cast" if clip_names.has("cast") or clip_names.is_empty() else "attack",
 			"death": "death", "victory": "idle", "destroyed": "destroyed"}
+		if clip_names.has("stone"):
+			clips["stone"] = "stone"  # a Familiar crouched in Stone Form
 		if boss:
 			clips.merge(BOSS_CLIPS, true)
 		# release frames by state (attack, cast, and the boss's slam, shockwave and roar)
@@ -272,13 +283,18 @@ static func sidecar(name: String) -> Dictionary:
 static func is_forge(name: String) -> bool:
 	return ResourceLoader.exists(FORGE_DIR + name + ".glb")
 
+## The registry name of `name`'s other body (True Form's war-bear), "" when the forge has none.
+static func form_name(name: String) -> String:
+	var f := name + "_form"
+	return f if is_forge(f) else ""
+
 static var _scenes := {}
 
 static func instantiate(name: String) -> Node3D:
 	var s := spec(name)
-	if s.get("procedural", "") == "treant":
+	if s.get("procedural", "") == "treant" and not s["forge"]:
 		return _treant()
-	if s.get("procedural", "") == "familiar":
+	if s.get("procedural", "") == "familiar" and not s["forge"]:
 		return _familiar()
 	if s.get("procedural", "") == "ward":
 		return _ward(1 if name.ends_with("dusk") else 0)

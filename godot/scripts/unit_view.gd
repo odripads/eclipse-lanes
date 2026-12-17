@@ -47,6 +47,9 @@ var flags := 0
 var cc := 0
 ## The form the model is dressed for: 0 its own look, 1 True Form (bear-tinted), 2 Stone Form.
 var _form := 0
+## The body not being worn: a hero with a second forge model (True Form) keeps both, built
+## while the match loads, and swaps them (`_swap_body`). {} for everyone else.
+var _other_body := {}
 var hp_frac := 1.0
 var ground := Vector3.ZERO
 var status: Dictionary = {}
@@ -200,6 +203,7 @@ func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -
 	if kind == Defs.K_HERO:
 		_apply_hero_rim()
 		_set_outline(world.quality != "low")
+		_build_other_body()
 	elif kind == Defs.K_MELEE or kind == Defs.K_RANGED or kind == Defs.K_NEUTRAL:
 		_set_model_shadows(world.quality != "low")
 	# heights from the dressed model's real bounds (bars, projectiles and popups anchor here)
@@ -526,6 +530,11 @@ func _reset_juice() -> void:
 func hover_bob(dt: float) -> void:
 	if model == null:
 		return
+	if forge:
+		# the forge Familiar beats its own wings: only drift it a little
+		if flags & Defs.F_ALOFT == 0:
+			model.position.y = 0.25 + sin(_time * 1.9 + float(id)) * 0.12
+		return
 	if flags & Defs.F_ALOFT == 0:
 		model.position.y = 0.45 + sin(_time * 4.2 + float(id)) * 0.14
 	var flap := sin(_time * 10.5 + float(id))
@@ -589,7 +598,13 @@ func drive(cur: PackedFloat32Array, b: int, pos: Vector2, speed: float, dt: floa
 		if _last_target >= 0 and target < 0 and phase < 0.0:
 			skill("roar")
 		_last_target = target
-	if _time < skill_until:
+	if is_flying and cc & Defs.CC_STONE_FORM != 0 and anim and anim.has_animation(_clip("stone")):
+		# Stone Form: dive (the cast clip), then crouch in stone until it ends
+		if state != "cast" and state != "stone":
+			_play("cast", 0.06)
+		elif state == "cast" and not anim.is_playing():
+			_play("stone", 0.1)
+	elif _time < skill_until:
 		pass
 	elif phase >= 0.0:
 		_drive_attack(cur, b, phase)
@@ -966,7 +981,7 @@ func _status_more(dt: float) -> void:
 	# God's Strength: the knight swells; a hex shrinks & squashes (0.68x vertical) the victim
 	var want_rage := 1.18 if flags & Defs.F_RAGE != 0 else 1.0
 	# True Form: Bramgar swells into a bear-sized brute
-	if cc & Defs.CC_BEAR_FORM != 0:
+	if cc & Defs.CC_BEAR_FORM != 0 and _other_body.is_empty():
 		want_rage = maxf(want_rage, 1.35)
 	_update_form()
 	var want_squash := 0.68 if cc & Defs.CC_HEX != 0 else 1.0
@@ -989,6 +1004,59 @@ func _status_more(dt: float) -> void:
 		_spin = 0.0
 		model.rotation.y = yaw
 
+## True Form's own model, dressed, rimmed and outlined like the hero's, hidden until needed.
+func _build_other_body() -> void:
+	var fname := Models.form_name(reg_name)
+	if fname == "":
+		return
+	var mine := model
+	var fspec := Models.spec(fname)
+	model = Models.instantiate(fname)
+	add_child(model)
+	Models.dress(model, fname, team)
+	_apply_hero_rim()
+	_set_outline(world.quality != "low")
+	var fanim := model.find_child("AnimationPlayer", true, false) as AnimationPlayer
+	if fanim:
+		for loop in ["idle", "run"]:
+			var clip: String = fspec["clips"][loop]
+			if fanim.has_animation(clip):
+				fanim.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
+		fanim.active = false
+	var top := Portrait._bounds(model).end.y
+	model.visible = false
+	_other_body = {"model": model, "anim": fanim, "spec": fspec, "height": top, "bar_lift": top + 0.45}
+	model = mine
+
+## Put on the other body where this one stands: same place, facing and moment.
+func _swap_body() -> void:
+	_set_hit_flash(false)
+	_hit_t = 0.0
+	var old := {"model": model, "anim": anim, "spec": spec, "height": height, "bar_lift": bar_lift}
+	var veil := _translucent
+	_set_translucent(0.0)
+	model.visible = false
+	if anim:
+		anim.active = false
+	var next: Node3D = _other_body["model"]
+	next.position = model.position
+	next.rotation = model.rotation
+	model = next
+	anim = _other_body["anim"]
+	spec = _other_body["spec"]
+	height = _other_body["height"]
+	bar_lift = _other_body["bar_lift"]
+	_other_body = old
+	model.scale = (spec["scale"] as Vector3) * Models.CHARACTER_SCALE * _rage_k
+	model.visible = true
+	if anim:
+		anim.active = true
+	_set_outline(alive and world.quality != "low")
+	_set_translucent(veil)
+	cast_until = -1.0
+	skill_until = -1.0
+	_play("idle", 0.0)
+
 ## Re-dress the model when a form starts or ends: True Form tints a hero bear-brown, Stone
 ## Form turns a Familiar's skin to pale stone.
 func _update_form() -> void:
@@ -1000,7 +1068,11 @@ func _update_form() -> void:
 	if want == _form or model == null:
 		return
 	_form = want
-	if is_flying:
+	if not _other_body.is_empty():
+		_swap_body()
+	elif is_flying and forge:
+		Models.dress(model, reg_name, team, Models.STONE_FORM_TINT if want == 2 else Color(0, 0, 0, 0))
+	elif is_flying:
 		var mat := Models.familiar_material(want == 2)
 		for mi in model.find_children("*", "MeshInstance3D", true, false):
 			if mi.has_meta("gargoyle_skin"):

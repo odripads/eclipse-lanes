@@ -31,6 +31,8 @@ const DEFAULT_KEYS := {
 	"attack": KEY_A,
 	"stop": KEY_S,
 	"hold": KEY_D,
+	# shares D with Hold: it only answers while Vespera has Familiars (SHARED_KEYS)
+	"stone_form": KEY_D,
 	"home": KEY_H,
 	"shop": KEY_B,
 	"quick_buy": KEY_N,
@@ -61,11 +63,16 @@ const ACTION_TITLES := {
 	"attack": "Attack-Move",
 	"stop": "Stop",
 	"hold": "Hold Position",
+	"stone_form": "Vespera: Stone Form",
 	"home": "Walk Home",
 	"shop": "Armory / Shop",
 	"quick_buy": "Quick-Buy Next",
 	"courier": "Courier Deliver",
 }
+
+## Actions that may sit on one key together: Vespera's Stone Form takes the key only while
+## she has Familiars, Hold has it the rest of the time.
+const SHARED_KEYS := ["hold", "stone_form"]
 
 static var _loaded := false
 static var _keys := {}
@@ -182,10 +189,13 @@ static func set_key(action: String, keycode: int, swap_conflict := true) -> Stri
 	var conflict := ""
 	if swap_conflict and prev != keycode:
 		for other: String in DEFAULT_KEYS:
-			if other != action and int(_keys.get(other, DEFAULT_KEYS[other])) == keycode:
-				_keys[other] = prev
+			if other == action or int(_keys.get(other, DEFAULT_KEYS[other])) != keycode:
+				continue
+			if action in SHARED_KEYS and other in SHARED_KEYS:
+				continue
+			_keys[other] = prev
+			if conflict == "":
 				conflict = other
-				break
 	_keys[action] = keycode
 	return conflict
 

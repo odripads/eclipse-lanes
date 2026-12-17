@@ -12,7 +12,7 @@ const TABS := ["Controls & Hotkeys", "Gameplay", "Audio & Video"]
 const LEFT_GROUPS := [
 	["Skills", ["skill_0", "skill_1", "skill_2", "skill_3"]],
 	["Items", ["item_0", "item_1", "item_2", "item_3", "item_4", "item_5"]],
-	["Unit Micro", ["select_hero", "select_other", "select_all"]],
+	["Unit Micro", ["select_hero", "select_other", "select_all", "stone_form"]],
 ]
 
 const RIGHT_GROUPS := [
