@@ -70,7 +70,7 @@ D shoulder(v3 p,const M& m,bool heavy) {
         float x=p.x-.013f-.041f*i;
         float deck=ellipsoid({x,h-.011f,p.z},{.279f,.168f,.295f});
         float lip=h+.029f+.057f*std::cos(10*p.z);
-        int c=lip<.034f?(i==0?m.brass:m.steel):lip<.052f?m.iron:i==0?m.red:i==1?m.rust:m.iron;
+        int c=lip<.034f?(i==0?m.brass:m.steel):lip<.052f?m.iron:i==0?m.iron:i==1?m.hide:m.belt;
         r=U(r,std::max(deck-.013f*smoothstep(.046f,.031f,lip),-lip)-.004f,c);
     }
     if(heavy) for(float z:{-.122f,.104f}) {
@@ -157,7 +157,7 @@ void sculpt(Asset& a,const M& m) {
         return U(d,jewel({p.x,p.y-.034f,-p.z-.368f},.071f,.143f,m.brass,m.red));
     });
     drape(a,"apron","pelvis",{0,.078f,.226f},{-14,0,0},{0,-.55f,0},19);
-    a.part("apron","apron",{-.239f,-.649f,-.14f},{.239f,.09f,.106f},[=](v3 p){return pennant(p,.607f,.18f,m.red,m.brass,m.rust);});
+    a.part("apron","apron",{-.239f,-.649f,-.14f},{.239f,.09f,.106f},[=](v3 p){return pennant(p,.607f,.18f,m.hide,m.brass,m.belt);});
     legs(a,b,1.45f,{m.belt,m.pants,m.pants,m.iron,m.steel,m.brass});
     for(int s:{-1,1}) {
         auto x=suffix(s);
