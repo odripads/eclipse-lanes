@@ -25,6 +25,7 @@ func run(m: Node, a: Dictionary) -> void:
 	else:
 		dir = String(a["shoot"])
 		DirAccess.make_dir_recursive_absolute(dir)
+		get_tree().process_frame.connect(_draw_hidden)
 		if a.has("ending"):
 			await _shoot_ending()
 		else:
@@ -40,6 +41,12 @@ func run(m: Node, a: Dictionary) -> void:
 	get_tree().quit(code)
 
 # ------------------------------------------------------------------ helpers
+
+## macOS stops drawing a window that is wholly covered (a full-screen video, another
+## space), and every wait on a drawn frame would then hang: draw those frames by hand.
+func _draw_hidden() -> void:
+	if not DisplayServer.window_can_draw():
+		RenderingServer.force_draw(false)
 
 func _frames(n: int) -> void:
 	for i in n:
@@ -522,6 +529,12 @@ func _shoot() -> void:
 	_look(b, Vector2(1200, 1104), 0.85)
 	await _wait(1.2)
 	await _snap("14_river_bank")
+	# a side shop's raft and a hidden shop's stall
+	var sites := SimBridge.shop_sites()
+	for j in [0, 2]:
+		_look(b, Vector2(sites[j * 3 + 1], sites[j * 3 + 2]), 0.7)
+		await _wait(1.2)
+		await _snap("15_side_shop" if j == 0 else "15_hidden_shop")
 	# the stone mid bridge at ~1:50, beside the 2D client's docs/shots/2d-midbridge.png
 	var mb := MapGen.bridges()
 	var mid := Vector2(mb[2], mb[3])

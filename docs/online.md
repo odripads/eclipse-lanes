@@ -14,24 +14,22 @@ You need two things:
    many homes (this is called CGNAT), so a friend can't reach your computer directly.
    Tailscale gets around that.
 
-## 1. Get the game to your friend
+## 1. Get the game (both of you)
 
-The host makes both builds on the Mac, from the current code:
+Download the game from the same page at the same time, so you both have the same build:
 
-```sh
-sh godot/tools/package_friend_build.sh
-```
+- Windows PC: `Eclipse-Windows.zip`
+- Mac with an Apple chip (M1 or newer): `Eclipse-macOS.zip`
 
-This takes a while: it builds the game twice and exports it. It writes two files to
-`/Volumes/SSDODRI25/eclipse-builds/`:
+**On a Mac:**
 
-- `Eclipse-Windows.zip`: send this to your friend (Google Drive, WeTransfer or similar;
-  it is large).
-- `Eclipse-macOS.zip`: this is your copy. Unzip it and play `Eclipse.app`. The two zips
-  are the same build. A copy you build later from changed code won't match your
-  friend's.
+1. Double-click `Eclipse-macOS.zip`, then drag `Eclipse.app` into **Applications**.
+2. Open it. macOS says it can't check the app, because the game isn't signed by a
+   registered developer. Click **Done**.
+3. Open **System Settings**, then **Privacy & Security**, scroll down to the message about
+   Eclipse and click **Open Anyway**. You only do this once.
 
-**Your friend, on Windows:**
+**On Windows:**
 
 1. Right-click `Eclipse-Windows.zip`, choose **Extract All…**, then open the extracted
    `Eclipse-Windows` folder.
@@ -115,9 +113,8 @@ Keep Tailscale switched on (connected) on both computers while you play.
 - **Mac firewall:** open System Settings, then **Network**, then **Firewall**, then
   **Options…**. Set Eclipse to **Allow incoming connections**.
 
-**"Different versions of Eclipse"**: the two computers have different builds. The host
-runs `package_friend_build.sh` again and sends the new Windows zip, and both play the new
-build. The bottom line of the Play Online screen shows your build, so you can compare.
+**"Different versions of Eclipse"**: the two computers have different builds. Both of you
+download the game again from the same page and play the new build. The bottom line of the Play Online screen shows your build, so you can compare.
 
 **The ping stays red.** Tailscale may be relaying the traffic instead of connecting the
 two computers directly. Open Terminal (Mac) or Command Prompt (Windows) and type

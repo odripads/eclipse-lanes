@@ -383,8 +383,14 @@ static func shrine(lane: int, node: int, y: float) -> Array:
 
 static var _ward_tex := {}
 
+## One strip of a stall's canvas roof from `a` to `b`, each (z, y), `x0` to `x1` wide.
+static func _slab(st: SurfaceTool, x0: float, x1: float, a: Vector2, b: Vector2, col: Color) -> void:
+	var t := 0.05
+	_hexa(st, [Vector3(x0, a.y, a.x), Vector3(x1, a.y, a.x), Vector3(x1, b.y, b.x), Vector3(x0, b.y, b.x),
+		Vector3(x0, a.y + t, a.x), Vector3(x1, a.y + t, a.x), Vector3(x1, b.y + t, b.x), Vector3(x0, b.y + t, b.x)], col)
+
 ## A shop stall away from the bases (SimBridge.shop_sites): four posts, a counter with
-## a few wares, a sloped awning (teal for a side shop, violet for a hidden one) and a
+## a few wares, a striped canvas roof (teal for a side shop, violet for a hidden one) and a
 ## glowing lantern. `afloat` (a site on the river) moors it on a raft: a plank deck
 ## at the water line on four barrel floats, with a mooring post. Built once per site
 ## when the world loads.
@@ -394,7 +400,7 @@ static func shop_stall(hidden: bool, afloat := false) -> Node3D:
 	var st := _st()
 	var foot := 0.02 if afloat else -0.2
 	for q: Vector2 in [Vector2(-1.3, -0.9), Vector2(1.3, -0.9), Vector2(1.3, 0.9), Vector2(-1.3, 0.9)]:
-		_beam(st, Vector3(q.x, foot, q.y), Vector3(q.x, 2.5 if q.y < 0.0 else 2.08, q.y), 0.07, wood)
+		_beam(st, Vector3(q.x, foot, q.y), Vector3(q.x, 2.46 if q.y < 0.0 else 2.4, q.y), 0.07, wood)
 	if afloat:
 		_box(st, Vector3(0, -0.04, 0.12), Vector3(1.7, 0.07, 1.3), wood.darkened(0.12))
 		for q: Vector2 in [Vector2(-1.45, -1.0), Vector2(1.45, -1.0), Vector2(1.45, 1.22), Vector2(-1.45, 1.22)]:
@@ -405,9 +411,19 @@ static func shop_stall(hidden: bool, afloat := false) -> Node3D:
 	_box(st, Vector3(-0.7, 1.27, 0.85), Vector3(0.18, 0.15, 0.15), Color8(200, 160, 90))
 	_box(st, Vector3(-0.25, 1.22, 0.9), Vector3(0.12, 0.1, 0.12), Color8(150, 110, 70))
 	_crystal(st, Vector3(0.6, 1.34, 0.85), 0.12, 0.4, awning.lightened(0.3))
+	# a ridged canvas roof in seven stripes, each with a hanging flap at the front. Vertex
+	# colours are linear here, so the dyes are far darker than they look on the map
 	var cloth := _st()
-	_hexa(cloth, [Vector3(-1.55, 2.48, -1.15), Vector3(1.55, 2.48, -1.15), Vector3(1.55, 2.02, 1.3), Vector3(-1.55, 2.02, 1.3),
-		Vector3(-1.55, 2.56, -1.15), Vector3(1.55, 2.56, -1.15), Vector3(1.55, 2.1, 1.3), Vector3(-1.55, 2.1, 1.3)], awning)
+	var dye := Color(0.13, 0.045, 0.24) if hidden else Color(0.02, 0.17, 0.15)
+	var linen := Color(0.42, 0.32, 0.19)
+	for i in 7:
+		var x0 := -1.6 + i * 3.2 / 7.0
+		var x1 := x0 + 3.2 / 7.0
+		var c := dye if i % 2 == 0 else linen
+		_slab(cloth, x0, x1, Vector2(-1.3, 2.36), Vector2(0.05, 2.9), c)
+		_slab(cloth, x0, x1, Vector2(0.05, 2.9), Vector2(1.42, 2.16), c)
+		_box(cloth, Vector3((x0 + x1) * 0.5, 2.06 if i % 2 == 0 else 2.1, 1.42), Vector3(1.5 / 7.0, 0.14 if i % 2 == 0 else 0.1, 0.02), c.darkened(0.12))
+	_beam(st, Vector3(-1.72, 2.95, 0.05), Vector3(1.72, 2.95, 0.05), 0.06, wood.darkened(0.15))
 	var mesh := MeshInstance3D.new()
 	mesh.mesh = _mesh([[st, wood_material()], [cloth, wood_material()]])
 	var node := Node3D.new()
