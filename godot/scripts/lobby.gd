@@ -37,6 +37,9 @@ var _bots_pick: OptionButton
 var _start: Button
 var _waiting_label: Label
 var _refresh_t := 0.0
+## Start was pressed while some players are still in the last match: the next press starts
+## all the same.
+var _start_anyway := false
 
 func setup(n: Net, a: Sfx, start_page := Page.CHOICE) -> void:
 	net = n
@@ -114,6 +117,7 @@ func show_page(p: Page) -> void:
 	_hero_pick = null
 	_bots_pick = null
 	_start = null
+	_start_anyway = false
 	match p:
 		Page.CHOICE:
 			_build_choice()
@@ -139,7 +143,7 @@ func _build_choice() -> void:
 	buttons.add_child(_button("Host a Match", _host, Vector2(360, 66), true))
 	buttons.add_child(_button("Join a Match", _open_join, Vector2(360, 66), true))
 	_body.add_child(buttons)
-	var help := _label("Playing with a friend over the internet? Both of you install Tailscale (free) and sign in to the same account or share your machine with them; then the host's Tailscale address (100.x.y.z) works from anywhere, even behind your internet provider's shared address. The Play Online guide (docs/online.md) walks through it.", 18, Defs.SOFT)
+	var help := _label("Playing with friends over the internet (up to 10 players)? Everyone installs Tailscale (free), and the host shares their machine with each friend; then the host's Tailscale address (100.x.y.z) works from anywhere, even behind your internet provider's shared address. The Play Online guide (docs/online.md) walks through it.", 18, Defs.SOFT)
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	help.custom_minimum_size = Vector2(1100, 0)
 	_body.add_child(help)
@@ -237,7 +241,7 @@ func _refresh_room() -> void:
 	if page != Page.ROOM or _room_head == null or not is_instance_valid(_room_head):
 		return
 	if net.is_host():
-		_room_head.text = "Hosting on port %d    •    your friend joins with one of these addresses:" % net.port
+		_room_head.text = "Hosting on port %d    •    friends join with one of these addresses:" % net.port
 	else:
 		_room_head.text = "In %s's lobby at %s:%d    •    ping %d ms" % [_host_name(), net.host_address, net.port, net.ping_ms()]
 	for c in _addresses.get_children():
@@ -266,9 +270,15 @@ func _refresh_room() -> void:
 				continue
 			var who := "%s%s" % [p["name"], "  (you)" if bool(p["me"]) else ""]
 			var ping := "host" if int(p["peer"]) == 1 else "%d ms" % int(p["ping"])
-			box.add_child(_label("%s    •    %s    •    %s    •    %s" % [who, Defs.HEROES[int(p["hero"])], p["platform"], ping], 19,
-				Defs.LIGHT if bool(p["me"]) else Defs.SOFT, Ui.bold() if bool(p["me"]) else null))
-		box.add_child(_label("Bots fill the other seats", 15, Color(Defs.SOFT, 0.6)))
+			var note := ""
+			if bool(p["away"]):
+				note = "in the results"
+			elif int(p["wants"]) >= 0:
+				note = "wants to swap"
+			box.add_child(_player_row([who, Defs.HEROES[int(p["hero"])], note if note != "" else String(p["platform"]), ping],
+				bool(p["me"]), note != ""))
+		if _count(rows, team) < Net.TEAM_SIZE:
+			box.add_child(_label("Bots fill the other seats", 15, Color(Defs.SOFT, 0.6)))
 	var me := _me(rows)
 	if not me.is_empty():
 		for team in 2:
@@ -280,6 +290,21 @@ func _refresh_room() -> void:
 				_hero_pick.select(k)
 	if _bots_pick != null:
 		_bots_pick.select(clampi(net.difficulty, 0, _bots_pick.item_count - 1))
+
+## One player's line in fixed columns (a long name is cut, never the line pushed wide).
+func _player_row(cells: Array, me: bool, noted: bool) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	var widths := [212, 104, 138, 62]
+	for k in cells.size():
+		var l := _label(String(cells[k]), 18, Defs.GOLD if noted and k == 2 else (Defs.LIGHT if me else Defs.SOFT), Ui.bold() if me else null)
+		l.custom_minimum_size = Vector2(widths[k], 0)
+		l.clip_text = true
+		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		if k == 3:
+			l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		row.add_child(l)
+	return row
 
 func _host_name() -> String:
 	for p: Dictionary in net.roster():
@@ -369,9 +394,18 @@ func _pick_team(team: int) -> void:
 	_click()
 	var me := _me(net.roster())
 	net.pick(team, int(me.get("hero", 0)))
+	if team != int(me.get("team", 0)) and _count(net.roster(), team) >= Net.TEAM_SIZE:
+		_status.text = "%s is full: you swap as soon as someone there picks %s too" % [Defs.TEAM_NAME[team], Defs.TEAM_NAME[1 - team]]
+	else:
+		_status.text = ""
 
 func _start_match() -> void:
 	_click()
+	var away := net.away_names()
+	if not away.is_empty() and not _start_anyway:
+		_start_anyway = true
+		_status.text = "%s: still looking at the last match's results. Press Start again to go without waiting." % Net.few(away)
+		return
 	var why := net.start_match()
 	if why != "":
 		_status.text = why

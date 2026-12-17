@@ -472,6 +472,8 @@ func _follow_target() -> Vector2:
 
 ## Script time spent in this node's frame update (ms, smoothed) for the fps report.
 var cpu_ms := 0.0
+## When the player last read that Tharvok blocked their hit (sim seconds).
+var _pit_told := -100.0
 
 func _process(dt: float) -> void:
 	var t0 := Time.get_ticks_usec()
@@ -537,6 +539,10 @@ func _frame(dt: float) -> void:
 		stats = bridge.hero_state(Defs.me)
 		stone_cd = stone_form_cd() if hero == 15 else -1.0
 		_announce_talent()
+		var blocked := float(stats.get("pit_blocked", -100.0))
+		if blocked > _pit_told + 5.0:
+			_pit_told = blocked
+			hud.toast("Tharvok blocks the hit    •    Move closer to the pit")
 		fortify_st = bridge.fortify_state()
 		# the summons gone (fallen, expired): orders and selection rings go back to the hero
 		if unit_mode != 0 and (stats.get("controllables", PackedInt32Array()) as PackedInt32Array).is_empty():
@@ -1802,7 +1808,11 @@ func _show_rally_ack(responders: PackedInt32Array, world_word: String, retreatin
 			var v := units.view(j)
 			if v != null and v.alive:
 				overlay.popup(world_word, v.head() + Vector3(0, 0.45, 0), Defs.TEAM[Defs.me_team].lightened(0.28), 1.05)
-	if hud != null:
+	# with no bot on the side there is nobody to answer: the players have heard it
+	var bots := false
+	for j in range(Defs.me_team * 5, Defs.me_team * 5 + 5):
+		bots = bots or not bridge.is_human(j)
+	if hud != null and bots:
 		hud.rally_ack(responders.size(), names, retreating)
 
 ## Read the Lodestar Scroll toward sim point `p` (the world or the minimap under a

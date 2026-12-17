@@ -224,7 +224,7 @@ func team_ping(at: Vector2, kind: int, src: int, who: String, target := PackedIn
 	var k := clampi(kind, 0, 3)
 	if not silent_sound and battle and battle.audio:
 		battle.audio.ping()
-	if src != 0:
+	if src != Defs.me:
 		_alert = "%s %s" % [who, Defs.PING_SAY[k]]
 		_alert_t = 3.0
 		_alert_c = Defs.PING_C[k]
@@ -253,7 +253,7 @@ func team_chat(call: int, src: int, who: String) -> void:
 	_chat_feed.append([t, line, k])
 	while _chat_feed.size() > 5:
 		_chat_feed.pop_front()
-	if src != 0:
+	if src != Defs.me:
 		_alert = line
 		_alert_t = 3.0
 		_alert_c = Defs.CHAT_C[k]
@@ -1612,7 +1612,8 @@ func _warning(st: Dictionary) -> String:
 		return ""
 	var me := battle.me_pos()
 	# the enemy fountain burns only within its burn radius (its 550 heal ring is harmless)
-	var enemy_fountain: Vector2 = _fountains[1] if _fountains.size() == 2 else SimBridge.fountain(1)
+	var foe := 1 - Defs.me_team
+	var enemy_fountain: Vector2 = _fountains[foe] if _fountains.size() == 2 else SimBridge.fountain(foe)
 	var burn_r := _fountain_burn_r if _fountains.size() == 2 else SimBridge.fountain_burn_radius()
 	if me.distance_to(enemy_fountain) <= burn_r:
 		return "Enemy fountain    •    Leave the red zone"
@@ -2144,7 +2145,8 @@ func _mm_shrine() -> void:
 	for t in 2:
 		var c := float(sh["claim"]) if t == 0 else float(sh["enemy_claim"])
 		if c > 0.0:
-			root.draw_arc(p, s + 5.0 + 3.0 * t, -PI * 0.5, -PI * 0.5 + TAU * clampf(c / need, 0.0, 1.0), 20, Defs.TEAM[t], 2.5, true)
+			# (the claims are the player's side's and the enemy's, whichever those are)
+			root.draw_arc(p, s + 5.0 + 3.0 * t, -PI * 0.5, -PI * 0.5 + TAU * clampf(c / need, 0.0, 1.0), 20, Defs.TEAM[Defs.me_team if t == 0 else 1 - Defs.me_team], 2.5, true)
 
 ## The inspect panel for the unit a left click selected (Battle.selected), above the
 ## minimap: face or emblem, name, level, health and mana, damage, armour, attack and move

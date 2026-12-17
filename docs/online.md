@@ -1,22 +1,27 @@
 # Playing Eclipse online
 
-Two people, each on their own computer, play one match: on the same side against the
-bots, or on opposite sides with bots filling the other seats. One player **hosts** and the
-other **joins**. A Mac and a Windows PC can play together, for example a host in Medan
-and a friend in Jakarta.
+Up to ten people, each on their own computer, play one match: all on the same side
+against the bots, or split any way between **Dawn** and **Dusk**. Bots fill the empty
+seats. One player **hosts** and the others **join**. Macs and Windows PCs can play
+together.
 
 You need two things:
 
-1. **The same build of Eclipse on both computers.** The game checks this when your friend
+1. **The same build of Eclipse on every computer.** The game checks this when a friend
    joins. If the builds differ, it says so and names both versions.
-2. **Tailscale on both computers** (free). It lets the two computers find each other
-   over the internet. Most Indonesian home connections share one public address between
-   many homes (this is called CGNAT), so a friend can't reach your computer directly.
+2. **Tailscale on every computer** (free). It lets the computers find each other over
+   the internet. Most Indonesian home connections share one public address between many
+   homes (this is called CGNAT), so a friend can't reach your computer directly.
    Tailscale gets around that.
 
-## 1. Get the game (both of you)
+**Who should host?** The match runs through the host's computer and ends if the host
+leaves. Pick the person with the steadiest internet (a cable beats Wi-Fi) and a fast
+computer. Nine friends need about 0.4 Mbps of the host's upload, and a short burst of
+2 Mbps when someone reconnects.
 
-Download the game from the same page at the same time, so you both have the same build:
+## 1. Get the game (everyone)
+
+Download the game from the same page at the same time, so you all have the same build:
 
 - Windows PC: `Eclipse-Windows.zip`
 - Mac with an Apple chip (M1 or newer): `Eclipse-macOS.zip`
@@ -38,23 +43,26 @@ Download the game from the same page at the same time, so you both have the same
    **More info**, then **Run anyway**. The game isn't signed by a publisher, so Windows
    asks once.
 
-## 2. Install Tailscale (both of you)
+## 2. Install Tailscale (everyone)
 
 1. Download Tailscale from <https://tailscale.com/download>: the Mac app on the Mac, the
-   Windows app on the PC. Install it and sign in (a Google account works). Each of you
-   uses your own account.
-2. **Host:** share your Mac with your friend. Open <https://login.tailscale.com/admin/machines>,
-   click the **⋯** menu next to your Mac, choose **Share…**, and send your friend the link.
-3. **Friend:** open that link while signed in to Tailscale, and accept. The host's Mac now
-   shows in your Tailscale app with an address like `100.101.102.103`.
+   Windows app on the PC. Install it and sign in (a Google account works). Everyone
+   uses their own account.
+2. **Host:** share your computer with your friends. Open
+   <https://login.tailscale.com/admin/machines>, open the **⋯** menu next to your computer
+   and choose **Share**. On the **Copy invite link** tab, turn on **Reusable link** if you
+   have more than one friend, copy the link and send it to them. Send it only to people
+   you trust: anyone with the link can connect to your computer through Tailscale.
+3. **Friends:** open that link while signed in to Tailscale, and accept. The host's computer
+   now shows in your Tailscale app with an address like `100.101.102.103`.
 
-Keep Tailscale switched on (connected) on both computers while you play.
+Keep Tailscale switched on (connected) on every computer while you play.
 
-## 3. Host the match (Mac)
+## 3. Host the match
 
 1. Start Eclipse. On the title screen choose **Play Online**, type your name, and click
    **Host a Match**.
-2. The room lists this Mac's addresses. Send your friend the **gold** one, labelled
+2. The room lists this computer's addresses. Send your friends the **gold** one, labelled
    **Tailscale (share this with your friend)**. It starts with `100.`.
 3. The line under the addresses is the router's answer to a request to open the game's
    port. On most Indonesian connections it says the provider shares one address
@@ -62,39 +70,46 @@ Keep Tailscale switched on (connected) on both computers while you play.
 4. If macOS asks whether Eclipse may **accept incoming network connections**, click
    **Allow**.
 5. Choose your side (**Dawn** or **Dusk**), your hero and the enemy bots' level. When
-   your friend shows up in the list, click **Start the Match**.
+   everyone is in the list, click **Start the Match**. Nobody can join after that, except
+   players who dropped out.
 
-## 4. Join the match (Windows)
+## 4. Join the match
 
 1. Start Eclipse, choose **Play Online**, type your name and click **Join a Match**.
 2. Type the host's Tailscale address (`100.x.y.z`). Leave the port as `24680` (the host
    uses that port too). Click **Connect**. The game remembers the address for next time.
 3. If **Windows Defender Firewall** asks about Eclipse, tick **both Private networks and
    Public networks**, then click **Allow access**.
-4. In the room, choose your side and hero, then wait for the host to start.
+4. In the room, choose your side and hero, then wait for the host to start. If the other
+   side is full, click it anyway: you swap as soon as someone there clicks yours.
 
 ## During the match
 
 - **The ping readout**, at the top right next to the pause button, shows how long a
   message takes to reach the host and come back. For the host, it shows the slowest
-  friend. A green dot means under 90 ms: smooth. Yellow means under 160 ms: fine, though
+  friend's. A green dot means under 90 ms: smooth. Yellow means under 160 ms: fine, though
   orders feel a little late. Red means above 160 ms: laggy.
-- **Why orders wait.** Both computers run the whole match and must step it identically.
-  So an order (a click, a spell, a purchase) takes effect a moment later on both
-  computers at once: about half the ping plus a little, 67 to 200 ms. Below about
-  100 ms of ping you won't notice.
-- **"Waiting for <name>"** means one computer fell behind. The match waits for it, up to
-  5 seconds, then carries on. The slow computer catches up quickly behind a **Catching up
-  with the match** screen.
-- **Esc.** The host's Esc pauses the match for both players. The guest's Esc opens the
-  menu while the match goes on.
+- **Why orders wait.** Every computer runs the whole match and must step it identically.
+  So an order (a click, a spell, a purchase) takes effect a moment later on all of them at
+  once: about half the ping plus a little, 67 to 200 ms. Below about 100 ms of ping you
+  won't notice. With five players or more, the slowest quarter of the lines don't set the
+  pace for everyone: those players feel a little more delay themselves.
+- **"Waiting for <name>"** means that computer fell behind. The match waits for it, at
+  most 2.5 seconds (5 seconds with two or three players), then carries on. Someone who
+  keeps falling behind is waited for less and less, so one bad connection can't keep
+  stopping the match. Their computer catches up quickly behind a **Catching up with the
+  match** screen.
+- **Esc.** The host's Esc pauses the match for everyone. Anyone else's Esc opens the menu
+  while the match goes on.
+- **Fortify** is shared by the whole side. With two or more people on it, the bots leave it
+  to you.
 - **Pings** (Alt+click) and the **chat wheel** reach your own team only.
 - **F9** still records the screen on the Mac, as usual.
 
 ## If someone drops
 
-- If the guest's connection drops, or the guest chooses **Leave the Match**, a bot takes
-  over their hero straight away.
+- If a player chooses **Leave the Match**, a bot takes over their hero straight away. If
+  their connection goes dead, that takes 5 to 10 seconds.
 - To come back, click **Rejoin the Match** on the **Disconnected** screen. You can also go
   to Play Online, then Join, with the same address. The game fast-forwards to the
   present and gives the hero back.
@@ -104,7 +119,7 @@ Keep Tailscale switched on (connected) on both computers while you play.
 
 **"Couldn't reach … on port 24680" or "No answer from …"**
 - Check that Tailscale is switched on and signed in on both computers, and that the
-  friend's Tailscale app lists the host's Mac.
+  friend's Tailscale app lists the host's computer.
 - Check that the host is in the room (**Host a Match**) and that the friend typed the
   host's **Tailscale** address (`100.…`), not a `192.168.…` one.
 - **Windows firewall:** open Control Panel, then **Windows Defender Firewall**, then
@@ -113,8 +128,8 @@ Keep Tailscale switched on (connected) on both computers while you play.
 - **Mac firewall:** open System Settings, then **Network**, then **Firewall**, then
   **Options…**. Set Eclipse to **Allow incoming connections**.
 
-**"Different versions of Eclipse"**: the two computers have different builds. Both of you
-download the game again from the same page and play the new build. The bottom line of the Play Online screen shows your build, so you can compare.
+**"Different versions of Eclipse"**: the two computers have different builds. Everyone
+downloads the game again from the same page and plays the new build. The bottom line of the Play Online screen shows your build, so you can compare.
 
 **The ping stays red.** Tailscale may be relaying the traffic instead of connecting the
 two computers directly. Open Terminal (Mac) or Command Prompt (Windows) and type
@@ -125,22 +140,29 @@ direct connection. Avoid big downloads or video calls while you play.
 **"A match is under way"**: you can join only while the host is in the room. You can
 also rejoin a match you were already in.
 
-**"Out of Sync"**: the two computers worked out different results. That is a bug in
-Eclipse, not your connection. Please report it with both players' log files: on the Mac in
+**"Out of Sync"** or **"Your game fell out of step"**: the computers worked out different
+results. With three players or more, only the odd one out is dropped, and can click
+**Rejoin the Match** to replay it and carry on. It's a bug in Eclipse, not your
+connection. Please report it with the host's and that player's log files: on the Mac in
 `~/Library/Application Support/Godot/app_userdata/`, on Windows in
 `%APPDATA%\Godot\app_userdata\`, in the folder named after Eclipse, under `logs`.
 
 ## How it works (for the curious)
 
-Both computers run the same simulation. Only the players' orders travel, as small
-commands. The host collects them and sends everyone the list of orders for each sim
-tick a few ticks ahead, and no computer steps past the last tick the host has handed
-out. So both computers apply the same orders at the same tick and stay identical. Every
-second, each computer sends the host a fingerprint (a hash) of the whole match state,
-and the host compares them. Any difference stops the match and says so, rather than
-letting it drift. The sim uses the same math library on the Mac and on Windows, so
-both machines compute bit-identical results.
+Every computer runs the same simulation. Only the players' orders travel, as small
+commands. The host collects them and sends everyone the list of orders for each sim tick
+a few ticks ahead, and no computer steps past the last tick the host has handed out. So
+all of them apply the same orders at the same tick and stay identical. Every second, each
+computer sends the host a fingerprint (a hash) of the whole match state, and the host
+compares them. The sim uses the same math library on the Mac and on Windows, so every
+machine computes bit-identical results. Turns and orders are sent twice, so one lost
+packet doesn't hold anyone up.
 
-The two-process test plays a match between two copies of the game on one machine, with
-a simulated Medan–Jakarta line (40 ms each way, ±15 ms jitter, 1% loss):
-`sh godot/tools/nettest.sh` (it prints `NETTEST PASSED`).
+Two tests play real matches between copies of the game on one machine, over simulated
+home lines:
+
+- `sh godot/tools/nettest.sh`: two players, 40 ms each way, ±15 ms jitter, 1% loss. It
+  prints `NETTEST PASSED`.
+- `sh godot/tools/nettest10.sh`: ten players on lines from 8 to 90 ms each way with up to
+  3% loss. During the match players freeze, crash, load slowly, lose their line, rejoin
+  and quit. It prints `NETTEST10 PASSED`.

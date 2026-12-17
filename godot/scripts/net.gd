@@ -11,15 +11,25 @@ extends Node
 ## with its own and stops the match loudly on a mismatch (a desync is a bug, never patched
 ## over).
 ##
-## The delay follows the link: half the worst round trip plus twice its jitter, 2 to 6
-## ticks (67-200 ms). Clients keep in step with the host's clock (a little fast after a
-## stall); the host waits briefly for a peer that falls behind, under a "Waiting for"
-## banner. A player who drops is handed to the bots by a Leave command in the next turn and
-## may rejoin the running match: the host sends the turn log, the client fast-forwards to
-## the present and a Join command gives the seat back.
+## The delay follows the links: half the round trip plus twice its jitter, 2 to 6 ticks
+## (67-200 ms), of the worst line, or with four clients and more of the worst but the
+## slowest quarter (those see the match a moment later instead of slowing everyone's
+## clicks). Clients keep a steady distance behind the host's clock, wide enough for their
+## own line's jitter (`pace`). The host waits for a peer that falls behind, under a
+## "Waiting for" banner, but only as long as that peer's patience lasts: it runs down
+## while others wait and comes back slowly, so one bad line can't stop the rest again and
+## again. A player who drops is handed to the bots by a Leave command in the next turn and
+## may rejoin the running match: the host sends the turn log (packed, in pieces, so the
+## other lines keep their turns), the client fast-forwards to the present and a Join
+## command gives the seat back. With three players and more, one whose state alone differs
+## from the host's is dropped the same way, and can rejoin from the log.
 ##
 ## Transport: one ENetMultiplayerPeer, reliable and ordered for everything but pings,
-## progress reports and the waiting banner (unreliable). The link simulator (--sim-delay,
+## progress reports and the waiting banner (unreliable). Turns and orders also go out a
+## second time, unreliably, the last few turns in each packet: a lost packet is then made
+## good by the next instead of a resend a round trip later. What a client says about a
+## match carries the match's number, so a straggler's words from the last one never count
+## in the next. The link simulator (--sim-delay,
 ## --sim-jitter, --sim-loss) holds every send back: reliable messages stay in order and a
 ## "lost" one comes a resend later, holding up the rest; a "lost" unreliable one is dropped.
 
@@ -40,7 +50,7 @@ signal hashed(tick: int, hash: int)
 
 const PORT := 24680
 ## Bumped when the messages change: peers of different builds never talk anyway (build_id).
-const PROTOCOL := 1
+const PROTOCOL := 2
 const TICK_MS := 1000.0 / 30.0
 const HASH_EVERY := 30
 const MIN_DELAY := 2
@@ -49,11 +59,27 @@ const TEAM_SIZE := 5
 ## A client further behind than this many ticks fast-forwards (after a long stall, a slow
 ## load or a rejoin) instead of hurrying.
 const CATCH_UP := 60
-## Longest the host holds the match for one lagging peer before playing on without it
-## (it fast-forwards to the present once it is back).
-const WAIT_MAX_MS := 5000
-## How soon (ms) the host gives up on a silent peer: ENet's timeout, min and max.
-const TIMEOUT_MS := [32, 3000, 8000]
+## Players in a session, and the host's connection slots: a few over, so a player whose
+## old line hasn't timed out yet gets in on a new one, and a tenth guest hears why not.
+const MAX_PLAYERS := 10
+const SLOTS := 16
+## Longest the host holds the match for one lagging peer (ms) before playing on without it
+## (it fast-forwards to the present once it is back): with one or two clients, and with
+## more. What it used comes back at PATIENCE_BACK ms a ms.
+const PATIENCE_MS := [5000.0, 2500.0]
+const PATIENCE_BACK := 0.01
+## How soon (ms) a silent line is given up: ENet's timeout (limit, min, max), in play and
+## while either end loads (a slow computer answers nothing for many seconds then).
+const TIMEOUT_MS := [32, 5000, 10000]
+const LOADING_TIMEOUT_MS := [64, 30000, 45000]
+## Turns each unreliable copy covers.
+const ECHO_TICKS := 5
+## The turn log of a rejoin: bytes a second for all who rejoin together, and a piece.
+const LOG_RATE := 250000.0
+const LOG_PIECE := 8000
+## A client's orders: this many at once, and this many a second.
+const ORDER_BURST := 200.0
+const ORDER_RATE := 60.0
 
 enum Role { NONE, HOST, CLIENT }
 enum Phase { IDLE, CONNECTING, LOBBY, LOADING, PLAYING, ENDED }
@@ -61,7 +87,7 @@ enum Phase { IDLE, CONNECTING, LOBBY, LOADING, PLAYING, ENDED }
 enum {
 	M_HELLO = 1, M_WELCOME, M_REFUSE, M_LOBBY, M_PICK, M_START, M_LOADED, M_GO, M_CMD,
 	M_TURNS, M_PROG, M_HASH, M_DESYNC, M_PING, M_PONG, M_NOTICE, M_PAUSE, M_WAIT,
-	M_REJOIN, M_CAUGHT_UP, M_BYE,
+	M_REJOIN, M_CAUGHT_UP, M_BYE, M_ECHO, M_LOG, M_BACK, M_NO,
 }
 
 var role := Role.NONE
@@ -72,7 +98,8 @@ var port := PORT
 ## The address joined (a client's), for rejoining.
 var host_address := ""
 ## Everyone in the session by peer id (1 is the host): name, team, hero, seat, platform,
-## ping (ms), token, connected, loaded, tick (latest reported), lagging since (ms).
+## ping (ms), token, connected, loaded, tick (latest reported), and the host's books on
+## them (`_player`).
 var players := {}
 var my_peer := 0
 var my_seat := 0
@@ -93,6 +120,20 @@ var catching_up := false
 var _pending: Array = []
 var _log: Array[PackedByteArray] = []
 var _fresh: Array[PackedByteArray] = []
+## Host: the last non-empty turns ([tick, bytes]), for the unreliable copies.
+var _recent: Array = []
+## The number of the match being played (the host counts them).
+var match_id := 0
+## A client taking its seat back: from the host's answer until it has caught up. Orders
+## wait for it (the seat is the bots' until then).
+var rejoining := false
+## A rejoin's turn log as it comes in: the pieces so far, their whole size, the size
+## unpacked, the seat and the last turn it holds.
+var _replay := PackedByteArray()
+var _replay_info := PackedInt64Array()
+var _log_budget := 0.0
+## How far this client runs behind the newest turn, smoothed (ticks).
+var _slack := -1.0
 ## This peer's orders in flight (seq -> the Callable that takes the sim's answer).
 var _seq := 0
 var _waiting := {}
@@ -115,8 +156,10 @@ var jitter_ms := 0.0
 var _want_lower := 0
 ## Who and what to tell the player when the session ends.
 var _bye := false
-## Host: peers turned away, whose line drops a moment after the refusal went out.
+## Host: peers turned away, whose line drops a moment after the refusal went out, and
+## every peer with a line up.
 var _refused := {}
+var _live := {}
 
 ## Whether the session may write the settings file (the net test's two processes don't).
 var persist := true
@@ -126,8 +169,9 @@ var sim_delay_ms := 0.0
 var sim_jitter_ms := 0.0
 var sim_loss := 0.0
 var _sim_queue: Array = []
-## When the last reliable message is due out: they leave in order, whoever they go to.
-var _sim_last := 0.0
+## When the last reliable message to each peer is due out (peer -> ms): every line keeps
+## its own order, and a "lost" message holds up only the peer it was for.
+var _sim_last := {}
 
 ## UPnP (hosting): the mapping's state for the lobby: "", "trying", "ok", "failed", "cgnat".
 var upnp_state := ""
@@ -160,8 +204,8 @@ static func build_id() -> String:
 	return SimBridge.build_id()
 
 ## A short, readable form of the build for refusals ("3f2a91c0").
-static func short_build(id: String) -> String:
-	return id.left(8)
+static func short_build(id: String, proto := PROTOCOL) -> String:
+	return "%s.%d" % [id.left(8), proto]
 
 # ------------------------------------------------------------------ sessions
 
@@ -169,10 +213,11 @@ static func short_build(id: String) -> String:
 ## thread unless `upnp` is false (headless runs and tests skip it).
 func host(p: int, player_name: String, upnp := true) -> Error:
 	close()
+	_bye = false
 	port = p
 	my_name = _clean_name(player_name)
 	enet = ENetMultiplayerPeer.new()
-	var err := enet.create_server(port, 9)
+	var err := enet.create_server(port, SLOTS)
 	if err != OK:
 		enet = null
 		return err
@@ -190,6 +235,7 @@ func host(p: int, player_name: String, upnp := true) -> Error:
 ## held in the match under way.
 func join(address: String, p: int, player_name: String, token := "") -> Error:
 	close()
+	_bye = false
 	port = p
 	host_address = address.strip_edges()
 	my_name = _clean_name(player_name)
@@ -234,6 +280,8 @@ func close() -> void:
 	players = {}
 	setup = {}
 	my_peer = 0
+	_live = {}
+	_refused = {}
 	_reset_match()
 
 func _reset_match() -> void:
@@ -245,6 +293,12 @@ func _reset_match() -> void:
 	_pending = []
 	_log = []
 	_fresh = []
+	_recent = []
+	_seq = 0
+	_slack = -1.0
+	rejoining = false
+	_replay = PackedByteArray()
+	_replay_info = PackedInt64Array()
 	_waiting = {}
 	_my_hashes = {}
 	_early_hashes = {}
@@ -255,16 +309,43 @@ func _reset_match() -> void:
 	waiting_for = ""
 	_stalled_ms = -1
 	_sim_queue = []
-	_sim_last = 0.0
+	_sim_last = {}
 
 func _connect_enet() -> void:
 	enet.peer_connected.connect(_on_peer_connected)
 	enet.peer_disconnected.connect(_on_peer_disconnected)
 
+## A player's record. The host's books: `patience` (ms of waiting left for them) as of
+## `seen`, `moved` when they last got further, `seq` the last order taken, `quota` orders they may still send, `hash_tick` how
+## far their state is known to match, `bad` the first tick it didn't, `wants` the side
+## they'd swap to, `away` still in the last match's results, `replay` the rest of the log
+## they rejoin with.
 func _player(n: String, team: int, h: int, platform: String, tok: String) -> Dictionary:
 	return {"name": n, "team": team, "hero": h, "seat": -1, "platform": platform, "ping": 0,
-		"token": tok, "connected": true, "loaded": false, "tick": 0, "lag_since": -1,
-		"rtt": 0.0, "jitter": 0.0, "catching_up": false}
+		"token": tok, "connected": true, "wants": -1, "away": false, "rtt": 0.0, "jitter": 0.0,
+		"loaded": false, "tick": 0, "hash_tick": 0, "bad": 0, "bad_at": 0, "catching_up": false,
+		"rejoining": false, "replay": PackedByteArray(), "seq": 0, "quota": ORDER_BURST,
+		"patience": PATIENCE_MS[0], "seen": 0, "moved": 0}
+
+## Put `p`'s match books back to a fresh start.
+func _fresh_books(p: Dictionary) -> void:
+	var clean := _player("", 0, 0, "", "")
+	for k in ["loaded", "tick", "hash_tick", "bad", "catching_up", "rejoining", "replay", "seq", "quota", "patience"]:
+		p[k] = clean[k]
+	p["seen"] = Time.get_ticks_msec()
+	p["moved"] = p["seen"]
+
+## `n`, or "n 2", "n 3" ... when someone here has it already.
+func _own_name(n: String) -> String:
+	var taken := {}
+	for id in players:
+		taken[String(players[id]["name"]).to_lower()] = true
+	var out := n
+	var k := 2
+	while taken.has(out.to_lower()):
+		out = "%s %d" % [n.left(17), k]
+		k += 1
+	return out
 
 static func _clean_name(n: String) -> String:
 	var s := n.strip_edges().replace("\n", " ").left(20)
@@ -303,15 +384,29 @@ func pick(team: int, h: int) -> void:
 		_send(1, [M_PICK, team, h])
 
 func _apply_pick(id: int, team: int, h: int) -> void:
-	if not players.has(id):
+	if not players.has(id) or phase != Phase.LOBBY:
 		return
 	var p: Dictionary = players[id]
 	team = clampi(team, 0, 1)
-	if team != int(p["team"]) and team_count(team) >= TEAM_SIZE:
-		team = int(p["team"])
 	if h < 0 or h >= SimBridge.playable_heroes() or _hero_taken(h, id):
 		h = int(p["hero"])
-	p["team"] = team
+	if team == int(p["team"]):
+		if h == int(p["hero"]):
+			p["wants"] = -1
+	elif team_count(team) < TEAM_SIZE:
+		p["team"] = team
+		p["wants"] = -1
+	else:
+		# a full side: two players who both want across change places
+		p["wants"] = team
+		for other in players:
+			var q: Dictionary = players[other]
+			if bool(q["connected"]) and int(q["team"]) == team and int(q["wants"]) == int(p["team"]):
+				q["team"] = int(p["team"])
+				p["team"] = team
+				q["wants"] = -1
+				p["wants"] = -1
+				break
 	p["hero"] = h
 	_broadcast_lobby()
 
@@ -327,12 +422,14 @@ func _broadcast_lobby() -> void:
 	_send(0, [M_LOBBY, _lobby_rows(), difficulty, int(phase)])
 	lobby_changed.emit()
 
-## The lobby as everyone sees it: [peer, name, team, hero, platform, ping, connected].
+## The lobby as everyone sees it: [peer, name, team, hero, platform, ping, connected,
+## wants, away].
 func _lobby_rows() -> Array:
 	var rows := []
 	for id in players:
 		var p: Dictionary = players[id]
-		rows.append([id, p["name"], p["team"], p["hero"], p["platform"], p["ping"], p["connected"]])
+		rows.append([id, p["name"], p["team"], p["hero"], p["platform"], p["ping"], p["connected"],
+			p["wants"], p["away"]])
 	return rows
 
 ## The lobby's players for the UI: dictionaries with peer, name, team, hero, platform, ping.
@@ -342,8 +439,23 @@ func roster() -> Array:
 		var p: Dictionary = players[id]
 		if bool(p["connected"]):
 			out.append({"peer": id, "name": p["name"], "team": p["team"], "hero": p["hero"],
-				"platform": p["platform"], "ping": p["ping"], "me": id == my_peer})
+				"platform": p["platform"], "ping": p["ping"], "me": id == my_peer,
+				"wants": p["wants"], "away": p["away"]})
 	return out
+
+## The players still in the last match's results (starting now pulls them out of it).
+func away_names() -> PackedStringArray:
+	var out := PackedStringArray()
+	for id in players:
+		if bool(players[id]["connected"]) and bool(players[id]["away"]):
+			out.append(String(players[id]["name"]))
+	return out
+
+## `names` for a line of text: the first two, then how many more.
+static func few(names: PackedStringArray) -> String:
+	if names.size() <= 3:
+		return ", ".join(names)
+	return "%s, %s and %d more" % [names[0], names[1], names.size() - 2]
 
 ## Start the match (host): seats by team in join order, the bots' heroes dealt from a
 ## fresh seed, the same setup for everyone. "" when it starts, else why it can't.
@@ -358,8 +470,8 @@ func start_match() -> String:
 	var names := PackedStringArray()
 	names.resize(10)
 	var seats := {}
+	# (a Dictionary keeps its order: the host, then everyone as they joined)
 	var ids := players.keys()
-	ids.sort()
 	for id in ids:
 		var p: Dictionary = players[id]
 		if not bool(p["connected"]):
@@ -370,10 +482,9 @@ func start_match() -> String:
 		var seat: int = next[team]
 		next[team] += 1
 		p["seat"] = seat
-		p["loaded"] = false
-		p["tick"] = 0
-		p["lag_since"] = -1
-		p["catching_up"] = false
+		p["wants"] = -1
+		p["away"] = id != 1
+		_fresh_books(p)
 		fixed[seat] = int(p["hero"])
 		mask |= 1 << seat
 		names[seat] = String(p["name"])
@@ -386,7 +497,8 @@ func start_match() -> String:
 	var levels := PackedInt32Array([difficulty, difficulty])
 	if humans[0] != humans[1]:
 		levels[0 if humans[0] else 1] = 1
-	setup = {"seed": seed, "lineup": lineup, "mask": mask, "names": names, "seats": seats,
+	match_id = match_id % 1000000 + 1
+	setup = {"id": match_id, "seed": seed, "lineup": lineup, "mask": mask, "names": names, "seats": seats,
 		"difficulty": levels, "delay": delay, "build": build_id()}
 	_reset_match()
 	phase = Phase.LOADING
@@ -394,6 +506,7 @@ func start_match() -> String:
 	my_seat = int(seats[1])
 	for id in ids:
 		if id != 1 and bool(players[id]["connected"]):
+			_peer_timeout(id, LOADING_TIMEOUT_MS)
 			_send(id, [M_START, setup, int(seats[id])])
 	_start_local(setup, my_seat, false)
 	return ""
@@ -413,7 +526,7 @@ func local_loaded() -> void:
 			players[1]["loaded"] = true
 		_check_go()
 	elif role == Role.CLIENT:
-		_send(1, [M_LOADED])
+		_send(1, [M_LOADED, match_id])
 		if phase == Phase.PLAYING:
 			catching_up = true
 
@@ -427,10 +540,15 @@ func _check_go() -> void:
 			slow.append(String(p["name"]))
 	# a peer still loading after three minutes joins late, catching up when it is in
 	if not slow.is_empty() and Time.get_ticks_msec() - _loading_since < 180000:
-		waiting_for = ", ".join(slow)
+		waiting_for = few(slow)
 		return
 	waiting_for = ""
 	phase = Phase.PLAYING
+	for id in players:
+		if id != 1 and bool(players[id]["connected"]) and bool(players[id]["loaded"]) and not bool(players[id]["rejoining"]):
+			_peer_timeout(id)
+		players[id]["seen"] = Time.get_ticks_msec()
+		players[id]["moved"] = players[id]["seen"]
 	_send(0, [M_GO, delay])
 
 # ------------------------------------------------------------------ lockstep
@@ -438,13 +556,17 @@ func _check_go() -> void:
 ## Send this player's order (Battle.issue): it applies when its turn does, here and on
 ## every peer, and `done` then gets the sim's answer.
 func send_order(bytes: PackedByteArray, done: Callable) -> void:
+	if rejoining:
+		return  # the bots hold the seat until this peer has caught up
 	_seq = _seq % 65535 + 1
 	if done.is_valid():
 		_waiting[_seq] = done
 	if role == Role.HOST:
 		_pending.append([my_seat, _seq, bytes])
 	elif role == Role.CLIENT:
-		_send(1, [M_CMD, _seq, bytes])
+		# twice: the host takes the first to come, in order
+		_send(1, [M_CMD, match_id, _seq, bytes])
+		_send(1, [M_CMD, match_id, _seq, bytes], false)
 
 ## May this peer step tick `t` now? The host first closes the turns up to `t - 1 + delay`
 ## (unless paused, or a peer lags too far behind); anyone may step a closed tick.
@@ -464,15 +586,20 @@ func ready_for(t: int) -> bool:
 		_stalled_ms = Time.get_ticks_msec()
 	return ok
 
-## How fast a client steps (1 = real time): a peer behind the host's clock (more turns in
-## hand than the link needs) runs up to half again as fast until it has caught up.
+## How fast a client steps (1 = real time). It keeps as far behind the newest turn as the
+## host's delay leaves it, and no less than its own line's jitter asks for: too far back
+## (after a stall) it runs up to half again as fast; too close, up to a tenth slower until
+## the next late packet finds turns still in hand.
 func pace() -> float:
 	if role != Role.CLIENT or phase != Phase.PLAYING:
 		return 1.0
-	var behind := closed - local_tick
-	var want := maxi(1, delay - roundi(rtt_ms * 0.5 / TICK_MS))
-	var extra := behind - want
-	return 1.0 + minf(0.5, 0.08 * extra) if extra > 1 else 1.0
+	var behind := float(closed - local_tick)
+	_slack = behind if _slack < 0.0 else lerpf(_slack, behind, 0.05)
+	var want := maxf(delay - rtt_ms * 0.5 / TICK_MS, 1.0 + 2.0 * jitter_ms / TICK_MS)
+	var extra := _slack - clampf(want, 1.5, 8.0)
+	if extra > 1.0:
+		return 1.0 + minf(0.5, 0.08 * extra)
+	return 1.0 + maxf(-0.1, 0.06 * (extra + 0.5)) if extra < -0.5 else 1.0
 
 ## Apply turn `ticks() + 1` (if it holds orders) just before the Battle steps it; this
 ## player's own orders' answers go to their callbacks.
@@ -506,7 +633,7 @@ func ticked(bridge: SimBridge) -> void:
 			_check_early(local_tick)
 			_my_hashes.erase(local_tick - HASH_EVERY * 600)
 		else:
-			_send(1, [M_HASH, local_tick, h])
+			_send(1, [M_HASH, match_id, local_tick, h])
 
 ## A client far behind (a long stall, a slow load, a rejoin): step `budget_ms` worth of
 ## ticks without presentation. True once it is back within reach of the present.
@@ -522,7 +649,10 @@ func catch_up(bridge: SimBridge, budget_ms: float) -> bool:
 		bridge.fast_forward(1)
 		ticked(bridge)
 	catching_up = false
-	_send(1, [M_CAUGHT_UP, bridge.ticks()])
+	rejoining = false
+	_slack = -1.0
+	_peer_timeout(1)
+	_send(1, [M_CAUGHT_UP, match_id, bridge.ticks()])
 	return true
 
 ## How much of the way a catch-up has come (0..1), for the overlay.
@@ -540,36 +670,54 @@ func _close_through(target: int) -> void:
 			turns[closed] = bytes
 			_log.append(bytes)
 			_fresh.append(bytes)
+			_recent.append([closed, bytes])
 			_pending = []
 	_send(0, [M_TURNS, closed, _fresh, delay])
 	_fresh = []
+	# the last few turns again, unreliably: whoever lost a packet has them from the next
+	var from := maxi(0, closed - ECHO_TICKS)
+	while not _recent.is_empty() and int(_recent[0][0]) <= from:
+		_recent.pop_front()
+	_send(0, [M_ECHO, match_id, from, closed, _recent.map(func(e: Array) -> PackedByteArray: return e[1]), delay], false)
 
 ## Clients the host must wait for before stepping past `host_tick`: connected, playing
-## along (not catching up) and further behind than the link explains.
+## along (not catching up), further behind than the link explains, and with some patience
+## left.
 func _laggards(host_tick: int) -> PackedStringArray:
 	var out := PackedStringArray()
 	var now := Time.get_ticks_msec()
+	var clients := 0
+	for id in players:
+		clients += int(id != 1 and bool(players[id]["connected"]))
+	var most: float = PATIENCE_MS[0 if clients <= 2 else 1]
 	for id in players:
 		var p: Dictionary = players[id]
-		if id == 1 or not bool(p["connected"]) or int(p["seat"]) < 0 or bool(p["catching_up"]):
+		if id == 1 or not bool(p["connected"]) or int(p["seat"]) < 0:
+			continue
+		var passed := clampf(now - int(p["seen"]), 0.0, 500.0)
+		p["seen"] = now
+		if bool(p["catching_up"]) or bool(p["rejoining"]):
 			continue
 		var lead := delay + ceili(float(p["rtt"]) / TICK_MS) + 6
-		var behind := host_tick - int(p["tick"])
-		if behind <= lead:
-			p["lag_since"] = -1
+		if host_tick - int(p["tick"]) <= lead:
+			p["patience"] = minf(most, float(p["patience"]) + passed * PATIENCE_BACK)
 			continue
-		if int(p["lag_since"]) < 0:
-			p["lag_since"] = now
-		if now - int(p["lag_since"]) > WAIT_MAX_MS:
-			# gone quiet or too slow: play on; it fast-forwards to the present when it can
+		p["patience"] = minf(most, float(p["patience"])) - passed
+		if float(p["patience"]) <= 0.0:
+			# gone quiet, or too slow too often: play on; it fast-forwards to the present
+			# when it can
+			p["patience"] = 0.0
 			p["catching_up"] = true
-			p["lag_since"] = -1
+			# whoever else has been silent all this while has had their wait too
+			for other in players:
+				var q: Dictionary = players[other]
+				if other != 1 and now - int(q["moved"]) > 1000:
+					q["catching_up"] = true
 			continue
 		out.append(String(p["name"]))
-	var text := ", ".join(out)
-	if text != "" and _stalled_ms < 0:
+	if not out.is_empty() and _stalled_ms < 0:
 		_stalled_ms = now
-	waiting_for = text if text != "" and now - _stalled_ms > 400 else ""
+	waiting_for = few(out) if not out.is_empty() and now - _stalled_ms > 400 else ""
 	return out
 
 func _check_early(t: int) -> void:
@@ -590,12 +738,59 @@ func _compare(id: int, t: int, h: int) -> void:
 	if mine == h:
 		hash_checks += 1
 		hash_ticks = maxi(hash_ticks, t)
+		if players.has(id):
+			players[id]["hash_tick"] = maxi(int(players[id]["hash_tick"]), t)
 		return
-	var p: Dictionary = players.get(id, {})
-	var who := String(p.get("name", "?"))
-	print("NETDESYNC tick=%d seat=%d name=%s host=%x peer=%x" % [t, int(p.get("seat", -1)), who, mine, h])
-	_send(0, [M_DESYNC, t, int(p.get("seat", -1)), who])
-	_on_desync(t, int(p.get("seat", -1)), who)
+	if not players.has(id) or int(players[id]["bad"]) > 0:
+		return
+	players[id]["bad"] = t
+	players[id]["bad_at"] = Time.get_ticks_msec()
+	print("NETDIFFER tick=%d seat=%d name=%s host=%x peer=%x" % [t, int(players[id]["seat"]), players[id]["name"], mine, h])
+	_judge()
+
+## Host: some client's state differs from the host's. If another client's agrees with it
+## at that tick or later, the odd ones out are dropped (the bots take over; they can rejoin
+## and replay the match). If nobody's does, the match can't go on.
+func _judge() -> void:
+	var bad := []
+	var open := 0
+	var first := 0
+	var since := 0
+	for id in players:
+		var p: Dictionary = players[id]
+		if id != 1 and bool(p["connected"]) and int(p["bad"]) > 0:
+			bad.append(id)
+			if first == 0 or int(p["bad"]) < first:
+				first = int(p["bad"])
+				since = int(p["bad_at"])
+	if bad.is_empty() or not desync.is_empty():
+		return
+	var known := 0  # how far anyone else's state is known to match the host's
+	for id in players:
+		var p: Dictionary = players[id]
+		if id == 1 or not bool(p["connected"]) or int(p["bad"]) > 0 or bool(p["rejoining"]):
+			continue
+		open += 1
+		known = maxi(known, int(p["hash_tick"]))
+	if known >= first:
+		for b in bad:
+			if int(players[b]["bad"]) <= known:
+				_evict(b)
+		return
+	if open == 0 or Time.get_ticks_msec() - since > 3000:
+		var p: Dictionary = players[bad[0]]
+		print("NETDESYNC tick=%d seat=%d name=%s" % [first, int(p["seat"]), p["name"]])
+		_send(0, [M_DESYNC, first, int(p["seat"]), p["name"], false])
+		_on_desync(first, int(p["seat"]), String(p["name"]))
+
+## Host: drop a client that fell out of step with everyone else.
+func _evict(id: int) -> void:
+	var p: Dictionary = players[id]
+	print("NETEVICT tick=%d seat=%d name=%s" % [int(p["bad"]), int(p["seat"]), p["name"]])
+	_send_now(id, [M_DESYNC, int(p["bad"]), int(p["seat"]), p["name"], true])
+	_handle_drop(id)
+	_refused[id] = true
+	get_tree().create_timer(0.4).timeout.connect(_drop_refused.bind(id))
 
 func _on_desync(t: int, seat: int, who: String) -> void:
 	if not desync.is_empty():
@@ -666,9 +861,14 @@ func _process(dt: float) -> void:
 	if role == Role.HOST:
 		if _clock >= _next_lobby:
 			_next_lobby = _clock + 1.0
+			for id in players:
+				players[id]["quota"] = minf(ORDER_BURST, float(players[id]["quota"]) + ORDER_RATE)
 			_adapt_delay()
 			if phase == Phase.LOBBY:
 				_broadcast_lobby()
+			elif phase == Phase.PLAYING:
+				_judge()
+		_send_logs(dt)
 		if phase == Phase.LOADING:
 			_check_go()
 		if phase == Phase.PLAYING and waiting_for != "" and _clock >= _next_wait:
@@ -676,22 +876,25 @@ func _process(dt: float) -> void:
 			_send(0, [M_WAIT, waiting_for], false)
 	elif phase == Phase.PLAYING and _clock >= _next_prog:
 		_next_prog = _clock + 0.05
-		_send(1, [M_PROG, local_tick], false)
+		_send(1, [M_PROG, match_id, local_tick], false)
 		if not catching_up and closed - local_tick > CATCH_UP:
 			catching_up = true
 
-## The host's delay: half the worst client's round trip plus twice its jitter and a
-## frame's margin, in ticks; up at once, down only after three seconds of wanting less.
+## The host's delay: half a client's round trip plus twice its jitter and a frame's
+## margin, in ticks, for the worst client (of four and more, the worst after the slowest
+## quarter); up at once, down only after three seconds of wanting less.
 func _adapt_delay() -> void:
-	var worst := 0.0
+	var needs: Array[float] = []
 	var worst_rtt := 0.0
 	for id in players:
 		var p: Dictionary = players[id]
-		if id == 1 or not bool(p["connected"]):
+		if id == 1 or not bool(p["connected"]) or bool(p["rejoining"]):
 			continue
-		worst = maxf(worst, float(p["rtt"]) * 0.5 + 2.0 * float(p["jitter"]))
+		needs.append(float(p["rtt"]) * 0.5 + 2.0 * float(p["jitter"]))
 		worst_rtt = maxf(worst_rtt, float(p["rtt"]))
 	rtt_ms = worst_rtt
+	needs.sort()
+	var worst := needs[needs.size() - 1 - needs.size() / 4] if not needs.is_empty() else 0.0
 	var want := clampi(ceili((worst + 12.0) / TICK_MS), MIN_DELAY, MAX_DELAY)
 	if want > delay:
 		delay = want
@@ -703,6 +906,18 @@ func _adapt_delay() -> void:
 			_want_lower = 0
 	else:
 		_want_lower = 0
+
+## Host: the next pieces of the turn logs to whoever is rejoining, at LOG_RATE in all.
+func _send_logs(dt: float) -> void:
+	_log_budget = minf(_log_budget + dt * LOG_RATE, LOG_PIECE * 4.0)
+	for id in players:
+		var p: Dictionary = players[id]
+		var rest: PackedByteArray = p["replay"]
+		if rest.is_empty() or not bool(p["connected"]) or _log_budget < LOG_PIECE:
+			continue
+		_send(id, [M_LOG, match_id, rest.slice(0, LOG_PIECE)])
+		p["replay"] = rest.slice(LOG_PIECE)
+		_log_budget -= LOG_PIECE
 
 func _fail(reason: String) -> void:
 	var was := phase
@@ -734,57 +949,87 @@ func _pong(from: int, sample: float) -> void:
 		if not players.has(from):
 			return
 		var p: Dictionary = players[from]
-		if phase == Phase.LOADING and (not bool(p["loaded"]) or not bool(players[1]["loaded"])):
+		if bool(p["rejoining"]) or phase == Phase.LOADING and (not bool(p["loaded"]) or not bool(players[1]["loaded"])):
 			return
 		var r := float(p["rtt"])
 		p["jitter"] = lerpf(float(p["jitter"]), absf(sample - r), 0.2) if r > 0.0 else 0.0
 		p["rtt"] = lerpf(r, sample, 0.25) if r > 0.0 else sample
 		p["ping"] = roundi(float(p["rtt"]))
 	else:
-		if phase == Phase.LOADING:
+		if phase == Phase.LOADING or rejoining:
 			return
 		jitter_ms = lerpf(jitter_ms, absf(sample - rtt_ms), 0.2) if rtt_ms > 0.0 else 0.0
 		rtt_ms = lerpf(rtt_ms, sample, 0.25) if rtt_ms > 0.0 else sample
 
+## The whole number at `k` of a message (-1 when there is none).
+static func _num(m: Array, k: int) -> int:
+	return int(m[k]) if k < m.size() and (typeof(m[k]) == TYPE_INT or typeof(m[k]) == TYPE_FLOAT) else -1
+
 func _host_receive(from: int, m: Array) -> void:
-	var p: Dictionary = players.get(from, {})
+	if int(m[0]) == M_HELLO:
+		_hello(from, m)
+		return
+	if not players.has(from) or not bool(players[from]["connected"]):
+		return
+	var p: Dictionary = players[from]
+	if int(m[0]) == M_PICK:
+		_apply_pick(from, _num(m, 1), _num(m, 2))
+		return
+	# the rest is about a match: this one, not the last
+	if _num(m, 1) != match_id:
+		return
+	if int(m[0]) == M_BACK:
+		p["away"] = false
+		return
+	if not in_match() or int(p["seat"]) < 0:
+		return
 	match int(m[0]):
-		M_HELLO:
-			_hello(from, m)
-		M_PICK:
-			if not p.is_empty() and m.size() > 2:
-				_apply_pick(from, int(m[1]), int(m[2]))
 		M_LOADED:
-			if not p.is_empty():
-				p["loaded"] = true
-				_check_go()
+			p["loaded"] = true
+			if phase == Phase.PLAYING and not bool(p["rejoining"]):
+				_peer_timeout(from)
+			_check_go()
 		M_CMD:
-			if p.is_empty() or not in_match() or int(p["seat"]) < 0 or m.size() < 3:
-				return
-			var bytes: Variant = m[2]
-			var kind := SimBridge.command_kind(bytes) if bytes is PackedByteArray else -1
-			# a client gives its own hero's orders: never a seat change
-			if kind < 0 or kind == SimBridge.CMD_LEAVE or kind == SimBridge.CMD_JOIN:
-				return
-			_pending.append([int(p["seat"]), int(m[1]), bytes])
+			_take_order(from, p, m)
 		M_PROG:
-			if not p.is_empty() and m.size() > 1:
-				p["tick"] = maxi(int(p["tick"]), int(m[1]))
-				if bool(p["catching_up"]) and int(p["tick"]) >= local_tick - delay - 2:
-					p["catching_up"] = false
-		M_HASH:
-			if not p.is_empty() and m.size() > 2:
-				_compare(from, int(m[1]), int(m[2]))
-		M_CAUGHT_UP:
-			if p.is_empty() or int(p["seat"]) < 0:
+			var t := _num(m, 2)
+			if t > closed:
 				return
+			if t > int(p["tick"]):
+				p["tick"] = t
+				p["moved"] = Time.get_ticks_msec()
+			if bool(p["catching_up"]) and not bool(p["rejoining"]) and int(p["tick"]) >= local_tick - delay - 2:
+				p["catching_up"] = false
+		M_HASH:
+			var t := _num(m, 2)
+			if t > 0 and t <= closed and t % HASH_EVERY == 0 and m.size() > 3:
+				_compare(from, t, _num(m, 3))
+		M_CAUGHT_UP:
 			p["catching_up"] = false
-			p["tick"] = maxi(int(p["tick"]), int(m[1]) if m.size() > 1 else 0)
-			if bool(p.get("rejoining", false)):
+			p["tick"] = maxi(int(p["tick"]), mini(_num(m, 2), closed))
+			if bool(p["rejoining"]):
 				p["rejoining"] = false
+				_peer_timeout(from)
 				# the seat is theirs again from the next turn
 				_pending.append([int(p["seat"]), 0, SimBridge.command_bytes(SimBridge.CMD_JOIN, [])])
 				_tell_all("%s is back and plays %s again" % [p["name"], Defs.HEROES[int(p["hero"])]])
+
+## A client's order [M_CMD, match, seq, bytes]. Each comes twice (send_order): the next in
+## line is taken, whichever copy brings it.
+func _take_order(from: int, p: Dictionary, m: Array) -> void:
+	var seq := _num(m, 2)
+	if bool(p["rejoining"]) or m.size() < 4 or seq != int(p["seq"]) % 65535 + 1:
+		return
+	p["seq"] = seq
+	if float(p["quota"]) < 1.0:
+		_send(from, [M_NO, seq])
+		return
+	p["quota"] = float(p["quota"]) - 1.0
+	var kind := SimBridge.command_kind(m[3]) if m[3] is PackedByteArray else -1
+	# a client gives its own hero's orders: never a seat change
+	if kind < 0 or kind == SimBridge.CMD_LEAVE or kind == SimBridge.CMD_JOIN:
+		return
+	_pending.append([int(p["seat"]), seq, m[3]])
 
 func _hello(from: int, m: Array) -> void:
 	if m.size() < 6:
@@ -793,8 +1038,8 @@ func _hello(from: int, m: Array) -> void:
 	var proto := int(m[1])
 	var build := String(m[2])
 	if proto != PROTOCOL or build != build_id():
-		_refuse(from, "Different versions of Eclipse: yours is %s, the host's is %s. Both players need the same build (ask the host for the latest one)." % [
-			short_build(build), short_build(build_id())])
+		_refuse(from, "Different versions of Eclipse: yours is %s, the host's is %s. Everyone needs the same build (ask the host for the latest one)." % [
+			short_build(build, proto), short_build(build_id())])
 		return
 	var n := _clean_name(String(m[3]))
 	var platform := String(m[4]).left(24)
@@ -808,31 +1053,46 @@ func _hello(from: int, m: Array) -> void:
 				if bool(q["connected"]):
 					_handle_drop(id)
 					if enet != null:
+						_live.erase(id)  # (dropped by force, it sends no signal)
 						enet.disconnect_peer(id, true)
 				players.erase(id)
+				# (their patience and the count of their orders go on from where they were)
+				var left := float(q["patience"])
+				var seq := int(q["seq"])
+				_fresh_books(q)
+				q["patience"] = left
+				q["seq"] = seq
 				q["connected"] = true
-				q["catching_up"] = true
-				q["rejoining"] = true
-				q["tick"] = 0
-				q["lag_since"] = -1
 				players[from] = q
-				_peer_timeout(from)
+				_peer_timeout(from, LOADING_TIMEOUT_MS)
 				_send(from, [M_WELCOME, from, tok])
 				var s := setup.duplicate()
 				s["seats"] = {}
-				_send(from, [M_REJOIN, s, int(q["seat"]), _log, closed, delay])
+				if phase == Phase.LOADING:
+					# nothing played yet: they load with everyone else, the seat never given up
+					_pending = _pending.filter(func(e: Array) -> bool: return int(e[0]) != int(q["seat"]))
+					q["seq"] = 0
+					_send(from, [M_START, s, int(q["seat"])])
+					_tell_all("%s is reconnecting" % q["name"])
+					return
+				q["catching_up"] = true
+				q["rejoining"] = true
+				var raw := var_to_bytes(Array(_log, TYPE_NIL, &"", null))
+				var packed := raw.compress(FileAccess.COMPRESSION_ZSTD)
+				q["replay"] = packed
+				_send(from, [M_REJOIN, s, int(q["seat"]), packed.size(), raw.size(), closed, delay, seq])
 				_tell_all("%s is reconnecting" % q["name"])
 				return
 		_refuse(from, "A match is under way: join when it is over")
 		return
-	if players.size() >= 10:
-		_refuse(from, "The lobby is full (10 players)")
+	if players.size() >= MAX_PLAYERS:
+		_refuse(from, "The lobby is full (%d players)" % MAX_PLAYERS)
 		return
 	var team := 0 if team_count(0) <= team_count(1) else 1
 	if team_count(team) >= TEAM_SIZE:
 		team = 1 - team
 	var new_token := "%08x%08x" % [randi(), randi()]
-	players[from] = _player(n, team, _free_hero(team), platform, new_token)
+	players[from] = _player(_own_name(n), team, _free_hero(team), platform, new_token)
 	_peer_timeout(from)
 	_send(from, [M_WELCOME, from, new_token])
 	_broadcast_lobby()
@@ -867,41 +1127,72 @@ func _client_receive(m: Array) -> void:
 				var p := _player(String(row[1]), int(row[2]), int(row[3]), String(row[4]), "")
 				p["ping"] = int(row[5])
 				p["connected"] = bool(row[6])
+				p["wants"] = int(row[7])
+				p["away"] = bool(row[8])
 				players[int(row[0])] = p
 			difficulty = int(m[2])
 			# back in the lobby after a match (a peer still playing its ending stays in it)
 			if int(m[3]) == Phase.LOBBY and phase == Phase.LOADING:
 				phase = Phase.LOBBY
+				_reset_match()
+				_peer_timeout(1)
+				_send(1, [M_BACK, match_id])
 			lobby_changed.emit()
 		M_START:
 			_reset_match()
 			setup = m[1]
+			match_id = int(setup["id"])
 			delay = int(setup.get("delay", MIN_DELAY))
 			phase = Phase.LOADING
+			_peer_timeout(1, LOADING_TIMEOUT_MS)
 			_remember_seat()
 			_start_local(setup, int(m[2]), false)
 		M_REJOIN:
 			_reset_match()
 			setup = m[1]
-			for bytes: PackedByteArray in m[3]:
-				turns[SimBridge.turn_tick(bytes)] = bytes
-			closed = int(m[4])
-			delay = int(m[5])
-			phase = Phase.PLAYING
-			_start_local(setup, int(m[2]), true)
+			match_id = int(setup["id"])
+			rejoining = true
+			# turns closed from here on come as usual; the log brings the ones before
+			_replay_info = PackedInt64Array([int(m[2]), int(m[3]), int(m[4])])
+			closed = int(m[5])
+			delay = int(m[6])
+			_seq = int(m[7])
+			phase = Phase.LOADING
+			_peer_timeout(1, LOADING_TIMEOUT_MS)
+		M_LOG:
+			if not rejoining or _num(m, 1) != match_id or _replay_info.is_empty():
+				return
+			_replay.append_array(m[2])
+			if _replay.size() >= _replay_info[1]:
+				_replay_done()
 		M_GO:
 			delay = int(m[1])
-			if phase == Phase.LOADING:
+			if phase == Phase.LOADING and not rejoining:
 				phase = Phase.PLAYING
+				_peer_timeout(1)
 		M_TURNS:
 			if not in_match():
 				return
-			for bytes: PackedByteArray in m[2]:
-				turns[SimBridge.turn_tick(bytes)] = bytes
-			closed = maxi(closed, int(m[1]))
-			delay = int(m[3])
+			_take_turns(int(m[1]), m[2], int(m[3]))
+		M_ECHO:
+			# only when nothing is missing between the last turn here and its first
+			if in_match() and int(m[1]) == match_id and int(m[2]) <= closed and int(m[3]) > closed:
+				_take_turns(int(m[3]), m[4], int(m[5]))
 		M_DESYNC:
+			if not in_match():
+				return
+			if bool(m[4]):
+				print("NETEVICT tick=%d (this player, reported by the host)" % int(m[1]))
+				close()
+				ended.emit("Your game fell out of step with the others at %s. A bot plays your hero: rejoin to replay the match and take it back." % Defs.clock(int(m[1]) / 30.0), true)
+				return
 			_on_desync(int(m[1]), int(m[2]), String(m[3]))
+		M_NO:
+			# an order the host turned down (far too many at once): no answer will come
+			var cb: Callable = _waiting.get(int(m[1]), Callable())
+			_waiting.erase(int(m[1]))
+			if cb.is_valid():
+				cb.call(null)
 		M_NOTICE:
 			notice.emit(String(m[1]))
 		M_PAUSE:
@@ -915,8 +1206,33 @@ func _client_receive(m: Array) -> void:
 			close()
 			ended.emit("The host left the match" if was_match else "The host closed the lobby", false)
 
+## Turns up to `last` from the host (`list` holds those with orders): keep the new ones.
+func _take_turns(last: int, list: Array, d: int) -> void:
+	for bytes: PackedByteArray in list:
+		var t := SimBridge.turn_tick(bytes)
+		if t > closed:
+			turns[t] = bytes
+	closed = maxi(closed, last)
+	delay = d
+
+## The whole turn log of a rejoin is here: build the match and replay it.
+func _replay_done() -> void:
+	var seat := int(_replay_info[0])
+	var list: Variant = bytes_to_var(_replay.decompress(_replay_info[2], FileAccess.COMPRESSION_ZSTD))
+	_replay = PackedByteArray()
+	_replay_info = PackedInt64Array()
+	if not list is Array:
+		close()
+		ended.emit("The match's record didn't arrive whole", true)
+		return
+	for bytes: PackedByteArray in list:
+		turns[SimBridge.turn_tick(bytes)] = bytes
+	phase = Phase.PLAYING
+	_start_local(setup, seat, true)
+
 ## ENet's events come in the middle of its poll: act on them once it is over.
 func _on_peer_connected(id: int) -> void:
+	_live[id] = true
 	_handle_connect.call_deferred(id)
 
 func _handle_connect(id: int) -> void:
@@ -924,14 +1240,15 @@ func _handle_connect(id: int) -> void:
 		_peer_timeout(1)
 		_send(1, [M_HELLO, PROTOCOL, build_id(), my_name, OS.get_name(), _rejoin_token])
 
-func _peer_timeout(id: int) -> void:
-	if enet == null:
+func _peer_timeout(id: int, limits := TIMEOUT_MS) -> void:
+	if enet == null or not _live.has(id):
 		return
 	var pp := enet.get_peer(id)
 	if pp != null:
-		pp.set_timeout(TIMEOUT_MS[0], TIMEOUT_MS[1], TIMEOUT_MS[2])
+		pp.set_timeout(limits[0], limits[1], limits[2])
 
 func _on_peer_disconnected(id: int) -> void:
+	_live.erase(id)
 	_handle_drop.call_deferred(id)
 
 func _handle_drop(id: int) -> void:
@@ -952,8 +1269,13 @@ func _handle_drop(id: int) -> void:
 		players.erase(id)
 		_broadcast_lobby()
 		return
+	if not bool(p["connected"]):
+		return
 	p["connected"] = false
 	p["catching_up"] = false
+	p["rejoining"] = false
+	p["replay"] = PackedByteArray()
+	p["bad"] = 0
 	if int(p["seat"]) >= 0:
 		# the bots play the seat from the next turn; the player may still come back
 		_pending.append([int(p["seat"]), 0, SimBridge.command_bytes(SimBridge.CMD_LEAVE, [])])
@@ -983,12 +1305,16 @@ func back_to_lobby() -> void:
 		for id in players.keys():
 			if not bool(players[id]["connected"]):
 				players.erase(id)
+			else:
+				_fresh_books(players[id])
+				_peer_timeout(id)
 		phase = Phase.LOBBY
 		_reset_match()
 		_broadcast_lobby()
 	elif role == Role.CLIENT:
 		phase = Phase.LOBBY
 		_reset_match()
+		_send(1, [M_BACK, match_id])
 		lobby_changed.emit()
 
 # ------------------------------------------------------------------ sending
@@ -1001,18 +1327,26 @@ func _send(to: int, msg: Array, reliable := true) -> void:
 	if sim_delay_ms <= 0.0 and sim_jitter_ms <= 0.0 and sim_loss <= 0.0:
 		_put(to, bytes, reliable)
 		return
+	if to == 0:
+		for id in players:
+			if id != my_peer and bool(players[id]["connected"]):
+				_simulate(id, bytes, reliable)
+	else:
+		_simulate(to, bytes, reliable)
+
+## The link simulator: hold `bytes` back as the line to peer `to` would.
+func _simulate(to: int, bytes: PackedByteArray, reliable: bool) -> void:
 	var now := float(Time.get_ticks_msec())
 	var d := maxf(0.0, sim_delay_ms + randf_range(-sim_jitter_ms, sim_jitter_ms))
 	if not reliable:
-		if randf() < sim_loss:
-			return
-		_sim_queue.append([now + d, to, bytes, false])
+		if randf() >= sim_loss:
+			_sim_queue.append([now + d, to, bytes, false])
 		return
 	if randf() < sim_loss:
 		# ENet resends it: a retransmission timeout later, and all after it wait (in order)
 		d += maxf(150.0, 2.0 * maxf(rtt_ms, 2.0 * sim_delay_ms))
-	var at := maxf(now + d, _sim_last)
-	_sim_last = at
+	var at := maxf(now + d, float(_sim_last.get(to, 0.0)))
+	_sim_last[to] = at
 	_sim_queue.append([at, to, bytes, true])
 
 func _release_sim_queue() -> void:
@@ -1038,6 +1372,8 @@ func _put(to: int, bytes: PackedByteArray, reliable: bool) -> void:
 	if enet == null or enet.get_connection_status() == MultiplayerPeer.CONNECTION_DISCONNECTED:
 		return
 	if role == Role.CLIENT and enet.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED:
+		return
+	if to > 0 and not _live.has(to):
 		return
 	enet.transfer_channel = 0
 	enet.transfer_mode = MultiplayerPeer.TRANSFER_MODE_RELIABLE if reliable else MultiplayerPeer.TRANSFER_MODE_UNRELIABLE

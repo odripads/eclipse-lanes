@@ -1393,7 +1393,12 @@ impl Game {
 
     /// Fortify a weak structure under a visible hero push, or a tower below 25%
     /// health with three enemy lane creeps in siege range.
+    /// With two or more humans on the team the call is theirs: the shared cooldown
+    /// never goes without one of them pressing the key.
     fn bot_fortify(&mut self, team: usize) {
+        if (team * 5..team * 5 + 5).filter(|&i| self.is_human(i)).count() >= 2 {
+            return;
+        }
         if self.inner.fortify_cd[team] > 0. || self.inner.fortify_left[team] > 0. {
             return;
         }
@@ -1593,10 +1598,18 @@ impl Game {
     /// out of camps and lane farm. Explicit pings and existing objectives keep
     /// priority; the rally follows the target while it remains visible.
     fn plan_human_fight(&mut self, team: usize) {
-        if team != 0 || self.inner.autopilot || !self.alive(0) {
-            return;
+        let mut sent = 0u16;
+        for i in team * 5..team * 5 + 5 {
+            if self.is_human(i) && self.alive(i) {
+                self.rally_to(team, i, &mut sent);
+            }
         }
-        let e = &self.inner.ex[0];
+    }
+
+    /// The free bots near human `i` join the fight it picked. `sent` marks the bots an
+    /// earlier seat's fight has taken this round: they don't run between two.
+    fn rally_to(&mut self, team: usize, i: usize, sent: &mut u16) {
+        let e = &self.inner.ex[i];
         let targeted = (match e.order {
             Order::Attack(t, _) => Some(t),
             Order::Cast { tgt: Some((t, _)), .. } => Some(t),
@@ -1614,10 +1627,11 @@ impl Game {
             return;
         };
         let at = self.units[t].pos;
-        let pos = self.units[0].pos;
-        for j in 1..5 {
+        let pos = self.units[i].pos;
+        for j in team * 5..team * 5 + 5 {
             let e = &self.inner.ex[j];
-            if !self.free_bot(j)
+            if *sent & 1 << j != 0
+                || !self.free_bot(j)
                 || self.units[j].hp < 0.45 * self.units[j].max_hp
                 || self.units[j].pos.distance(pos) > 1800.
                 || (self.units[j].pos.distance(at) >= PING_FIGHT_REACH
@@ -1632,6 +1646,7 @@ impl Game {
             {
                 continue;
             }
+            *sent |= 1 << j;
             self.inner.ex[j].task = Some((Task::Rally(at, Some(t)), self.time + 10.));
             self.inner.ex[j].watch = None;
         }
@@ -4674,6 +4689,36 @@ mod laning_tests {
         g.inner.purse[1].tp_scrolls = 0;
         g.plan_human_fight(0);
         assert!(!matches!(g.inner.ex[1].task, Some((Task::Rally(_, Some(6)), _))));
+    }
+
+    #[test]
+    fn bots_join_any_human_on_either_team_and_never_run_between_two() {
+        // seats 2, 6 and 8 are players; each fights an enemy hero beside a free bot
+        let mut g = planner_lab(700.);
+        g.inner.autopilot = false;
+        g.set_human_mask(1 << 2 | 1 << 6 | 1 << 8);
+        let at = vec2(1500., 1500.);
+        for j in 0..10 {
+            g.units[j].hp = g.units[j].max_hp;
+            g.units[j].pos = vec2(4400., 400. + 20. * j as f32);
+            g.inner.ex[j].invis = 0.;
+            g.inner.ex[j].revealed = [f32::INFINITY; 2];
+            g.inner.ex[j].task = None;
+            g.inner.ex[j].order = Order::Idle;
+        }
+        for (j, x) in [(2, 0.), (1, -250.), (6, 400.), (7, 650.), (8, 500.), (0, 100.)] {
+            g.units[j].pos = at + vec2(x, 0.);
+        }
+        g.inner.ex[2].order = Order::Attack(6, g.units[6].id);
+        g.inner.ex[6].order = Order::Attack(2, g.units[2].id);
+        g.inner.ex[8].order = Order::Attack(0, g.units[0].id);
+        g.update_sight();
+        g.plan_human_fight(0);
+        g.plan_human_fight(1);
+        assert!(matches!(g.inner.ex[1].task, Some((Task::Rally(_, Some(6)), _))));
+        // seat 6's fight comes first: seat 8's doesn't pull the bot away again
+        assert!(matches!(g.inner.ex[7].task, Some((Task::Rally(_, Some(2)), _))));
+        assert!([2, 6, 8].iter().all(|&h| g.inner.ex[h].task.is_none()));
     }
 
     #[test]

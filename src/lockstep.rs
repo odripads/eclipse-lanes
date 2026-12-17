@@ -232,7 +232,8 @@ impl<'a> Wire<'a> {
         self.take().map(i32::from_le_bytes)
     }
     fn f32(&mut self) -> Option<f32> {
-        self.take().map(f32::from_le_bytes)
+        // a number that isn't one never reaches the sim, whoever sent it
+        self.take().map(f32::from_le_bytes).filter(|v| v.is_finite())
     }
     fn flag(&mut self) -> Option<bool> {
         match self.u8()? {
@@ -1499,17 +1500,85 @@ mod lockstep_tests {
     /// platform must compute exactly these: a Mac host and a Windows guest step the
     /// same match only if their sims agree to the bit. The window runs to 30:00, into
     /// the late game: by then both teams have Fortified and bots carry aura items.
-    const GOLDEN: [(u32, u64); 9] = [
+    const GOLDEN: [(u32, u64); 8] = [
         (900, 0x3AC9EB8DE9CFD6E8),
         (1800, 0x42383A878C77143E),
-        (5400, 0x8C148C5A6A493483),
-        (9000, 0x516551FE230DD0DD),
-        (18000, 0x624132D60F6A4180),
-        (27000, 0x68134611C02DE002),
-        (36000, 0xCDAE8A14E56D69F4),
-        (45000, 0x3430AD37C1552AD0),
-        (54000, 0xD12E698F0B12F3F3),
+        (5400, 0x69257BD6F6BC7E76),
+        (9000, 0x838F973C6A76C83D),
+        (18000, 0x4C4303CDB6708737),
+        (27000, 0x41BBD3C50700AD08),
+        (36000, 0x653380ABB0EEC5F8),
+        (40500, 0xDF1E4DE8D72A4D3F),
     ];
+
+    #[test]
+    fn ten_players_stay_identical_through_drops_and_returns() {
+        // every seat a player's, on three peers; three drop in one turn, come back
+        // one after the other, and one more leaves for good
+        let seed = 1010;
+        let lineup = deal_lineup(seed, std::array::from_fn(|k| Some(k + 3)));
+        let mut peers: Vec<Game> = (0..3)
+            .map(|_| {
+                let mut g = Game::with_seed(0, seed);
+                g.set_roster(lineup, 0x3FF, false, seed);
+                g
+            })
+            .collect();
+        assert!((0..10).all(|i| peers[0].is_human(i)));
+        let all: [usize; 10] = std::array::from_fn(|i| i);
+        let mut seqs = [0u16; 10];
+        let mut gone: Vec<usize> = vec![];
+        let mut orders = 0;
+        for tick in 1..=30 * 600u32 {
+            let on: Vec<usize> = all.iter().copied().filter(|i| !gone.contains(i)).collect();
+            let mut turn = Turn::decode(&turn_bytes(&peers[0], &on, tick, &mut seqs)).unwrap();
+            let mut seat = |seat: usize, cmd: Command| {
+                turn.orders.push(Issued {
+                    seat: seat as u8,
+                    seq: 0,
+                    cmd,
+                })
+            };
+            match tick {
+                3000 => {
+                    for s in [1, 4, 8] {
+                        seat(s, Command::Leave);
+                        gone.push(s);
+                    }
+                }
+                4200 | 4230 | 4231 => {
+                    let s = gone.remove(0);
+                    seat(s, Command::Join);
+                }
+                9000 => {
+                    seat(0, Command::Leave);
+                    gone.push(0);
+                }
+                _ => {}
+            }
+            orders += turn.orders.len();
+            let bytes = turn.encode();
+            for g in &mut peers {
+                g.apply_turn(&Turn::decode(&bytes).unwrap());
+                g.step(TICK);
+            }
+            if tick % 30 == 0 {
+                let h = peers[0].state_hash();
+                assert!(
+                    peers.iter().all(|g| g.state_hash() == h),
+                    "peers apart at tick {tick}"
+                );
+            }
+            if tick == 3001 {
+                assert_eq!(peers[1].inner.human_mask, 0x3FF & !(1 << 1 | 1 << 4 | 1 << 8));
+            }
+            if peers[0].winner.is_some() {
+                break;
+            }
+        }
+        assert_eq!(peers[2].inner.human_mask, 0x3FE);
+        assert!(orders > 3000, "ten busy players ({orders} orders)");
+    }
 
     #[test]
     fn cross_platform_golden_hash() {

@@ -2063,6 +2063,9 @@ pub struct State {
     pub ping_answers: [usize; 2],
     /// Rate limit, recent team chat-wheel callouts, and allied bots that responded to the latest call.
     pub chat_rate: [Vec<f32>; 10],
+    /// When Tharvok last shrugged off hero `i`'s hit from outside his pit (the HUD says
+    /// so to that player; nothing in the sim reads it).
+    pub pit_blocked: [f32; 10],
     pub chat_log: Vec<ChatMessage>,
     pub last_call_responders: [Vec<usize>; 2],
     /// A Twinlight Mirror's rebound is being dealt (it doesn't rebound again).
@@ -2456,6 +2459,7 @@ impl Game {
                 pings_made: [0; 2],
                 ping_answers: [0; 2],
                 chat_rate: Default::default(),
+                pit_blocked: [-100.; 10],
                 chat_log: vec![],
                 last_call_responders: [vec![], vec![]],
                 rebound: false,
@@ -5983,17 +5987,9 @@ impl Game {
             && !self.neutral_can_hit(tgt, self.tag(src))
             && self.neutral_target(tgt).is_none()
         {
-            const BLOCKED: &str = "Tharvok blocks the hit. Move closer to the pit.";
-            if src == 0
-                && !self
-                    .inner
-                    .events
-                    .iter()
-                    .rev()
-                    .take_while(|(at, _)| self.time - at < 5.)
-                    .any(|(_, line)| line == BLOCKED)
-            {
-                self.log(BLOCKED.into());
+            if src < 10 {
+                // for that player's screen only: nobody else learns who is at the pit
+                self.inner.pit_blocked[src] = self.time;
             }
             return 0.;
         }
@@ -16803,7 +16799,10 @@ mod tests {
             } else {
                 assert_eq!(g.units[b].hp, hp);
                 assert_eq!(g.inner.ex[b].hurt_at, hurt);
-                assert_eq!(g.inner.events.len(), 1);
+                // told to the attacker alone, never in the feed everyone reads
+                assert!(g.inner.events.is_empty());
+                assert_eq!(g.inner.pit_blocked[0], g.time);
+                assert!(g.inner.pit_blocked[1..].iter().all(|&t| t < 0.));
                 assert!(g.neutral_target(b).is_none());
             }
         }
@@ -17798,6 +17797,11 @@ mod tests {
         assert_eq!(g.inner.fortify_left[0], 0., "fortified a healthy tower");
 
         g.units[tower].hp = 0.39 * g.units[tower].max_hp;
+        // two players on the team: the key is theirs alone
+        g.inner.human_mask = 0b101;
+        g.bot_fortify(0);
+        assert_eq!(g.inner.fortify_left[0], 0., "spent the players' fortify");
+        g.inner.human_mask = 1;
         g.bot_fortify(0);
         assert!(g.inner.fortify_left[0] > 0.);
         assert!(cues(&g).contains(&Cue::Fortify { team: 0 }));

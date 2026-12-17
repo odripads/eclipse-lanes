@@ -2171,6 +2171,7 @@ impl SimBridge {
         // quick-buy: the goal, its next part and that part's price now (-1 none)
         d.set("goal", p.goal.map_or(-1, |k| k as i64));
         d.set("auto_buy", p.auto_buy);
+        d.set("pit_blocked", g.inner.pit_blocked[i]);
         let next = g.quick_buy_next(i);
         d.set("quick_next", next.map_or(-1, |k| k as i64));
         d.set("quick_price", g.quick_buy_price(i).map_or(-1, |c| c as i64));

@@ -1247,7 +1247,7 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 						_want_line("ult")
 					elif a == Defs.me and hero_has(CAST_LINES[slot]):
 						_want_line(CAST_LINES[slot])
-					elif a != 0 and team_of.call(a) == my_team and SAVE_SPELLS.has(key) \
+					elif a != Defs.me and team_of.call(a) == my_team and SAVE_SPELLS.has(key) \
 							and pos.distance_to(me) < 550.0 and cur[Defs.me_row + Defs.U_HP] > 0.0 \
 							and cur[Defs.me_row + Defs.U_HP] < 0.85 * cur[Defs.me_row + Defs.U_MHP]:
 						# an ally's heal or shield reaches the player's hurt hero
@@ -1273,7 +1273,7 @@ func react(c: PackedFloat32Array, cur: PackedFloat32Array) -> void:
 							announce("vo_you_fell")
 							_want_line("death")
 							_lowhp_armed = true
-						elif x == 0:
+						elif x == Defs.me:
 							announce("vo_enemy_slain")
 							_want_line("laugh" if randf() < KILL_LAUGH else "kill")
 						elif victim_team == my_team:

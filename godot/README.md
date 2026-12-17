@@ -109,8 +109,13 @@ get through home CGNAT with Tailscale. How to play: [docs/online.md](../docs/onl
   (`SimBridge.command_bytes`, `src/lockstep.rs`) sent to the host, which closes one turn
   per tick: the orders that arrived, for tick `now + delay`. Every peer applies turn N
   just before stepping tick N and never steps past the last closed turn, so all peers
-  apply the same orders at the same ticks. The input delay follows the link: half the
-  worst round trip plus twice its jitter, 2 to 6 ticks.
+  apply the same orders at the same ticks. The input delay follows the links: half the
+  round trip plus twice its jitter, 2 to 6 ticks, for the worst line (with four clients or
+  more, the worst after the slowest quarter). Turns and orders also go out a second time,
+  unreliably, so one lost packet costs nothing.
+- **Ten players.** Nine clients at most (`MAX_PLAYERS`), with spare connection slots for a
+  player who comes back before the old line has timed out. What a client says about a match
+  carries its number (`match_id`). Change a message and bump `Net.PROTOCOL`.
 - **One order path.** `Battle.issue()` carries every order the player gives. Offline it
   applies the order at once through `SimBridge.exec_command`; online it goes to the host,
   and the sim's answer reaches the same callback when the turn applies. A new kind of
@@ -118,28 +123,34 @@ get through home CGNAT with Tailscale. How to play: [docs/online.md](../docs/onl
   `src/lockstep.rs`, plus a `SimBridge.CMD_*` constant). Calling a bridge order such as
   `move_item_slot` straight from a script changes only the local sim, and an online
   match then stops out of sync.
-- **Checks.** Every 30 ticks each client sends the host its `state_hash()`; a mismatch
-  stops the match on every peer ("Out of Sync", `NETDESYNC` in the log). The sim's
+- **Checks.** Every 30 ticks each client sends the host its `state_hash()`; when one
+  client differs and another agrees with the host, only the odd one is dropped and can
+  rejoin (`NETEVICT` in the log); otherwise the match stops on every peer ("Out of Sync",
+  `NETDESYNC`). The sim's
   transcendental maths goes through `libm` (`src/dmath.rs`), so a Mac and a Windows PC
   step bit-identically (`cross_platform_golden_hash` pins the hashes).
 - **Drops.** A player who drops is handed to the bots by a Leave command. A peer that falls
-  behind is waited for (a "Waiting for" banner, at most 5 s) and then fast-forwards. A
-  dropped player rejoins with its seat token: the host sends the turn log, the client
-  replays it and a Join command gives the seat back. When the host leaves, every guest
+  behind is waited for (a "Waiting for" banner) while its `patience` lasts (2.5 s, 5 s with one or
+  two clients, won back at 1% of play time) and then fast-forwards. A
+  dropped player rejoins with its seat token: the host sends the turn log (packed, in
+  paced pieces), the client replays it and a Join command gives the seat back. When the host leaves, every guest
   sees "Host Left".
 - **Scripts.** `net` (session, lockstep, transport, UPnP, link simulator), `lobby` (Play
   Online pages), `net_hud` (ping readout, banners, end of session), `net_test` (the
-  two-process test). The handshake compares `SimBridge.build_id()`, a fingerprint of the
+  online tests), `tools/netpeer` (a light player: session and sim, nothing drawn). The handshake compares `SimBridge.build_id()`, a fingerprint of the
   sim sources, which is the same for a macOS and a Windows build of one commit.
 
 ```sh
 sh godot/tools/nettest.sh [SECONDS]        # two headless peers on localhost, 40±15 ms, 1% loss
+sh godot/tools/nettest10.sh [SECONDS]      # ten players on ten different lines, with faults
 sh godot/tools/package_friend_build.sh     # Eclipse-macOS.zip + Eclipse-Windows.zip of HEAD
 ```
 
 `nettest.sh` plays SECONDS of sim time (default 180) with scripted orders on both sides,
-then kills the client and checks that a bot takes its hero over: `NETTEST PASSED`. The
-package script cross-builds the Windows library (`x86_64-pc-windows-gnu`, mingw-w64)
+then kills the client and checks that a bot takes its hero over: `NETTEST PASSED`.
+`nettest10.sh` runs the host, one full client and eight light players in three processes:
+they freeze, crash, load slowly, drop together, rejoin, quit and go out of step, then play
+a rematch and all vanish at once: `NETTEST10 PASSED`. The package script cross-builds the Windows library (`x86_64-pc-windows-gnu`, mingw-w64)
 and exports both platforms with the Godot 4.8 templates (`export_presets.cfg`).
 
 ## Quality presets

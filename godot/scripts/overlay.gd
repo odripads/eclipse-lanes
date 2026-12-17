@@ -253,7 +253,7 @@ func _shrine_meter(cam: Camera3D, vp: Vector2) -> void:
 		var c := float(sh["claim"]) if t == 0 else float(sh["enemy_claim"])
 		if c > 0.0:
 			var r := rad - 4.0 * t
-			canvas.draw_arc(p, r, -PI * 0.5, -PI * 0.5 + TAU * clampf(c / need, 0.0, 1.0), 32, Defs.TEAM[t].lightened(0.2), 3.5, true)
+			canvas.draw_arc(p, r, -PI * 0.5, -PI * 0.5 + TAU * clampf(c / need, 0.0, 1.0), 32, Defs.TEAM[Defs.me_team if t == 0 else 1 - Defs.me_team].lightened(0.2), 3.5, true)
 	var lines := shrine_text(sh)
 	Ui.mid(canvas, lines[0], p.x, p.y + rad + 20.0, NAME_SIZE + 2, Battle.SHRINE_COL if not bool(sh.get("contested", false)) else Defs.GOLD, Ui.bold(), 3)
 	Ui.mid(canvas, lines[1], p.x, p.y + rad + 36.0, NAME_SIZE, Defs.LIGHT, Ui.bold(), 3)
@@ -268,9 +268,9 @@ static func shrine_text(sh: Dictionary) -> PackedStringArray:
 	if bool(sh.get("contested", false)):
 		state = "Contested  •  claim frozen"
 	elif mine > 0.0 and mine >= theirs:
-		state = "Dawn claiming  %.1f of %d s" % [minf(mine, need), roundi(need)]
+		state = Defs.TEAM_NAME[Defs.me_team] + " claiming  %.1f of %d s" % [minf(mine, need), roundi(need)]
 	elif theirs > 0.0:
-		state = "Dusk claiming  %.1f of %d s" % [minf(theirs, need), roundi(need)]
+		state = Defs.TEAM_NAME[1 - Defs.me_team] + " claiming  %.1f of %d s" % [minf(theirs, need), roundi(need)]
 	var reward := "Favor: +%d%% spell damage  •  +%d speed  •  %d s" % [
 		roundi(float(sh.get("favor_damage", 0.15)) * 100.0), roundi(float(sh.get("favor_speed", 20.0))),
 		roundi(float(sh.get("favor_time", 60.0)))]
