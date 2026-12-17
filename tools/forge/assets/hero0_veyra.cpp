@@ -17,22 +17,25 @@ D head(v3 p,const M& m) {
     d=U(d,hook(q,{.079f,.077f,-.012f},{.127f,.105f,-.024f},{.187f,.149f,-.071f},.029f,.021f),m.face.skin);
     float scalp=ellipsoid(p-v3(0,.13f,-.038f),{.133f,.141f,.143f});
     d=U(d,std::max(scalp,p.z-.055f-.52f*(p.y-.12f)),m.auburn);
+    // A crown of swept locks. Shade along the curve, so the highlights
+    // flow into the point instead of ringing each bend of the lock.
     auto lock=[&](v3 l,v3 a,v3 b,v3 c,v3 e,float w,int f) {
-        Tress t=tress(l,a,b,c,e,w);
-        float stripe=std::cos(t.off.x*83+t.off.z*42+3*t.t);
-        d=U(d,t.d+.0014f*stripe,stripe<-.6f?m.flame:f);
+        Tress t=tress(l,a,b,c,e,w,.68f,.002f,14);
+        float h=t.off.x+.13f*t.off.z;
+        d=U(d,t.d,fabs(h-.17f*w)<w*.19f*(1-t.t*t.t)?m.flame:f);
     };
-    // Swept fringe with one loose lock beside each cheek.
-    lock(p,{.051f,.212f,.032f},{-.031f,.245f,.1f},{-.062f,.151f,.148f},{-.134f,.117f,.078f},.063f,m.copper);
-    lock(p,{.035f,.218f,.032f},{.084f,.224f,.092f},{.109f,.143f,.089f},{.139f,.12f,.011f},.053f,m.copper);
-    lock(q,{.084f,.162f,.041f},{.114f,.103f,.064f},{.088f,.034f,.128f},{.137f,-.049f,.104f},.042f,m.copper);
-    lock(q,{.077f,.16f,-.046f},{.13f,.065f,-.114f},{.135f,-.039f,-.026f},{.171f,-.122f,.118f},.063f,m.auburn);
-    for(int i=0;i<3;i++)
-        lock(q,{.009f,.219f,-.023f+.034f*i},{.093f,.284f-.024f*i,.041f*i},
-             {.118f,.251f-.029f*i,-.161f},{.053f,.105f-.027f*i,-.219f},.061f,m.copper);
-    lock(p,{0,.223f,-.08f},{-.022f,.256f,-.178f},{.043f,.098f,-.212f},{.026f,-.018f,-.182f},.077f,m.copper);
+    lock(p,{.055f,.21f,.023f},{-.053f,.254f,.121f},{-.069f,.147f,.15f},{-.146f,.104f,.063f},.068f,m.copper);
+    lock(p,{.039f,.22f,.032f},{.091f,.224f,.09f},{.113f,.136f,.096f},{.146f,.092f,.013f},.051f,m.copper);
+    lock(q,{.094f,.168f,.042f},{.136f,.076f,.097f},{.067f,.017f,.141f},{.154f,-.068f,.126f},.043f,m.copper);
+    lock(q,{.083f,.146f,-.046f},{.165f,.044f,-.152f},{.124f,-.082f,.054f},{.196f,-.119f,.131f},.065f,m.auburn);
+    v3 back=p;
+    back.x-=.091f*smoothstep(.165f,-.066f,p.y)-.026f*std::sin(18*p.y);
+    v3 sweep=mirrorX(back);
+    lock(sweep,{.026f,.224f,.018f},{.139f,.247f,-.021f},{.123f,.132f,-.176f},{.129f,-.003f,-.114f},.061f,m.copper);
+    lock(sweep,{.008f,.221f,-.017f},{.082f,.285f,-.101f},{.12f,.126f,-.211f},{.018f,-.029f,-.184f},.062f,m.copper);
+    lock(back,{.005f,.225f,.011f},{-.049f,.316f,-.164f},{.003f,.07f,-.24f},{-.036f,-.084f,-.198f},.072f,m.copper);
     // Laurel hairpins.
-    d=U(d,leafD(into(q,{.103f,.144f,.039f},{.34f,.48f,-1},{1,.45f,.1f}),
+    d=U(d,leafD(into(q,{.119f,.141f,.051f},{.39f,.55f,-1},{1,.45f,.1f}),
                 {.229f,.047f,19,.44f,.014f,.38f,.44f},m.green,m.gold,m.lime));
     return scaled(d,1.24f);
 }
@@ -78,7 +81,7 @@ D sleeve(v3 p,const M& m) {
     float f=std::cos(u*91);
     D d{r+.005f*f,u<-.192f?m.hide:m.cream};
     for(int i=0;i<2;i++) {
-        v3 q=into(p,{.014f,.087f-.042f*i,0},{.64f,-1,-.1f},{1,.6f,0});
+        v3 q=into(p,{.014f,.048f-.042f*i,0},{.64f,-1,-.1f},{1,.6f,0});
         d=U(d,leafD(q,{.231f,.112f,-21,.47f,.017f,.39f,.75f},i?m.pine:m.green,m.gold,m.lime));
     }
     return d;
@@ -119,7 +122,7 @@ D limb(v3 p,kitf::Bow b,const M& m) {
     v3 q{p.x,y,p.z};
     d=U(d,hook(q,{0,.169f,.015f},{0,.361f,.099f},{0,.546f,.11f},.058f,.051f),fabs(p.x)<.023f?m.gold:m.cream);
     d=U(d,jewel({p.x,y-.302f,p.z-.133f},.049f,.094f,m.gold,m.emerald));
-    return U(d,hook(q,{0,.87f,-.331f},{0,1.004f,-.212f},{0,1.126f,-.154f},.039f,.032f),m.gold);
+    return U(d,hook(q,{0,.91f,-.334f},{0,1.063f,-.214f},{0,1.192f,-.136f},.039f,.032f),m.gold);
 }
 
 void sculpt(Asset& a,const M& m,BowRig& r) {
@@ -128,7 +131,7 @@ void sculpt(Asset& a,const M& m,BowRig& r) {
     b.upper=.302f; b.fore=.28f; b.neck=.235f; b.head=.079f;
     humanoid(a,b);
     a.B("head").offset.z=.048f;
-    a.part("face","head",{-.298f,-.204f,-.322f},{.298f,.438f,.272f},[=](v3 p){return head(p,m);}).voxel=.003f;
+    a.part("face","head",{-.353f,-.204f,-.347f},{.353f,.438f,.272f},[=](v3 p){return head(p,m);}).voxel=.003f;
     a.part("jacket","chest",{-.387f,-.389f,-.311f},{.387f,.441f,.251f},[=](v3 p){return jacket(p,m);});
     a.part("skirts","pelvis",{-.28f,-.212f,-.221f},{.28f,.21f,.23f},[=](v3 p){return skirts(p,m);});
     legs(a,b,.946f,{m.hide,m.strap,m.pants,m.pine,m.gold,m.strap});
@@ -162,15 +165,15 @@ void sculpt(Asset& a,const M& m,BowRig& r) {
         }
         return d;
     });
-    r.bow.half=1.022f; r.bow.depth=.55f; r.bow.recurve=.34f;
+    r.bow.half=1.08f; r.bow.depth=.55f; r.bow.recurve=.34f;
     r.bow.sr=.007f; r.arrow.len=.833f; r.arrow.r=.012f;
     kitf::addBowRig(a,r,"hand_l","hand_r","quiver",{0,-.062f,0});
     r.drawPt={0,-.101f,.016f};
     r.stored={rotX(180),{0,.735f,0}};
-    a.part("yew","bow",{-.132f,-1.18f,-.507f},{.132f,1.18f,.229f},[=](v3 p){return limb(p,r.bow,m);});
+    a.part("yew","bow",{-.132f,-1.25f,-.507f},{.132f,1.25f,.229f},[=](v3 p){return limb(p,r.bow,m);});
     for(const char* n:{"string_ua","string_ub","string_la","string_lb"})
-        a.part(n,n,{-.022f,-.703f,-.022f},{.022f,.033f,.022f},[=](v3 p){
-            return D{kitf::stringSeg(p,.664f,r.bow.sr),m.cream};
+        a.part(n,n,{-.022f,-.723f,-.022f},{.022f,.033f,.022f},[=](v3 p){
+            return D{kitf::stringSeg(p,.684f,r.bow.sr),m.cream};
         }).voxel=.0028f;
     a.part("arrow","arrow",{-.071f,-.04f,-.07f},{.071f,.91f,.07f},[=](v3 p){
         D d{cyl(p-v3(0,.392f,0),.011f,.398f),m.cream};
@@ -224,7 +227,7 @@ void animate(Asset& a,BowRig r) {
              .r("silk_r",86+5*u,-49+4*v,22).r("silk_l",56+4*v,-49+5*u,14);
             foot(a,p,-1,{-.201f,.074f,.231f},-8,0,6);
             foot(a,p,1,{.201f,.074f,-.192f},45,0,5);
-            hold(p,{-.529f,1.195f+.02f*u,.413f},{4,-53,12+3*u},.24f);
+            hold(p,{-.486f,1.271f+.02f*u,.57f},{4,-57,12+3*u},.37f);
         }
         return p;
     };
@@ -260,10 +263,10 @@ void animate(Asset& a,BowRig r) {
 void build(Asset& a) {
     settings(a,1.82f,36,.0045f); a.worldHeight=80; a.meshErr=.06f; a.aoRadius=.074f;
     Material complexion=skin(rgb(0xffdeae));
-    complexion.emit=rgb(0xffb48a); complexion.emitPower=.29f;
+    complexion.emit=rgb(0xffc89b); complexion.emitPower=.49f;
     M m{{a.mat(complexion),a.mat(skin(rgb(0xbe4854))),a.mat(flat(rgb(0x35192a))),
         a.mat(cloth(rgb(0x983925))),a.mat(flat(rgb(0xfff2d5))),a.mat(flat(rgb(0x07837e)))},
-        fabric(a,0xc5421c,0x942814,0xf77527),fabric(a,0xff7b26,0xe0481d,0xffbe51),a.mat(cloth(rgb(0x9f361d))),
+        fabric(a,0xc5421c,0x942814,0xf77527),fabric(a,0xf76b22,0xca4016,0xffb245),a.mat(cloth(rgb(0x9f361d))),
         fabric(a,0x5eb838,0x268443,0xa4df42),fabric(a,0xa4cf39,0x66af39,0xd8fd56),fabric(a,0x167753,0x234f49,0x48b461),
         fabric(a,0xffe7b2,0xdec489,0xfff7dc),alloy(a,0xf6ac37,0xffed93),a.mat(leather(rgb(0xa75929))),
         a.mat(leather(rgb(0x653732))),a.mat(cloth(rgb(0x503a46))),banner(a),a.mat(glow(rgb(0x7bffd9),1.19f))};

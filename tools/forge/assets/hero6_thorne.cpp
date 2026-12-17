@@ -1,441 +1,283 @@
-// Sylvarch, the Grove Warden: very wide branching birch antlers, a three-tier tree-crown leaf mantle,
-// layered bark armour, substantial tapered limbs and a gnarled living staff.
-#include "kit_nature.h"
-#include "kit_fighters.h"
-using namespace kit;
+// Sylvarch, king of the first leaves. Pale birch forks repeat in the crown,
+// the breastplate and the two living shoots clasping the seed of his staff.
+#include "kit_quad.h"
 
 namespace {
-struct Mats {
-    int bark, barkLight, skin, leaf, leafLight, goldLeaf, bone, leather, cloth, glow, dark, team;
+using namespace quad;
+struct M {
+    Look face;
+    int wood, rind, birch, shade, ink, bronze, edge, linen, forest, leaf, bud, light, team;
 };
-constexpr float GY = 0.075f;
 
-D hips(v3 p, const Mats& m) {
-    p.x /= 1.32f;
-    float d = ellipsoid(p - v3(0, -0.025f, 0), {0.16f, 0.12f, 0.125f});
-    D r{d, m.cloth};
-    float belt = std::max(ellipsoid(p - v3(0, 0.035f, 0), {0.175f, 0.15f, 0.14f}), std::fabs(p.y - 0.035f) - 0.026f);
-    r = U(r, belt, m.leather);
-    r = U(r, rbox(p - v3(0, 0.035f, 0.137f), {0.038f, 0.031f, 0.014f}, 0.005f), m.barkLight);
-    return r;
+// Strong cheek planes, a straight nose and a short, pointed walnut beard.
+D king(v3 p,const M& m) {
+    v3 q=mirrorX(p);
+    D d=visage(p/v3(1.42f,1.58f,1.45f),m.face,.08f,-.4f);
+    d=scaled(d,1.4f);
+    d=SU(d,rcone(q,{.081f,.089f,.095f},{.069f,.013f,.079f},.038f,.039f),m.face.skin,.019f);
+    d=SU(d,rcone(p,{0,.166f,.149f},{0,.083f,.183f},.015f,.02f),m.face.skin,.012f);
+    d=U(d,hook(q,{.096f,.12f,0},{.182f,.14f,-.019f},{.28f,.226f,-.089f},.046f,.033f),m.face.skin);
+    d=U(d,hook(q,{.129f,.143f,.022f},{.181f,.149f,.009f},{.23f,.188f,-.048f},.015f,.012f),m.face.lip);
+    d=U(d,hook(q,{.107f,.1f,.038f},{.082f,-.006f,.084f},{0,-.04f,.112f},.024f,.033f,.043f),m.ink);
+    d=U(d,hook(q,{.008f,.063f,.151f},{.049f,.051f,.15f},{.081f,.007f,.113f},.011f,.016f),m.ink);
+    d=U(d,hook(q,{.03f,-.014f,.123f},{.017f,-.049f,.129f},{0,-.109f,.148f},.029f,.027f),m.ink);
+    float hair=ellipsoid(p-v3(0,.182f,-.068f),{.189f,.202f,.171f});
+    d=U(d,std::max(hair,p.z-.062f-.71f*(p.y-.21f)),m.ink);
+    for(int i=0;i<3;i++) {
+        float x=.066f*i;
+        v3 a{x,.301f-.025f*i,-.015f};
+        Tress t=tress(q,a,{x+.05f,.417f,-.159f},{x+.06f,.079f,-.319f+.054f*i},
+                      {x+.047f,-.206f+.023f*i,-.341f+.139f*i},.098f);
+        d=U(d,t.d,t.off.x>.029f?m.wood:m.ink);
+    }
+    // Diadem, clear of the brows.
+    float band=p.y-.231f-.31f*q.x;
+    float rim=ellipsoid(p-v3(0,.235f,-.004f),{.188f,.155f,.161f});
+    d=U(d,std::max(rim,fabs(band)-.028f),band<-.006f?m.bronze:m.edge);
+    return U(d,jewel(p-v3(0,.261f,.163f),.053f,.089f,m.bronze,m.light));
 }
 
-D torso(v3 p, const Mats& m) {
-    p.x /= 1.36f;
-    float d = ellipsoid(p - v3(0, 0.07f, 0), {0.185f, 0.19f, 0.125f});
-    d = smin(d, ellipsoid(p - v3(0, 0.19f, -0.025f), {0.16f, 0.09f, 0.115f}), 0.035f);
-    D r{d, m.cloth};
-    for (int row = 0; row < 3; row++) {
-        for (int col = -1; col <= 1; col++) {
-            float x = col * 0.072f + (row & 1) * 0.025f;
-            float y = 0.18f - row * 0.078f;
-            v3 q = rot(p - v3(x, y, 0.105f), {78, 0, col * -7.f});
-            float plate = nature::leaf(q, 0.115f, 0.047f, 0.012f);
-            r = U(r, plate, (row + col + 3) % 3 == 0 ? m.barkLight : m.bark);
+D hart(v3 p,const M& m) {
+    v3 q=mirrorX(p);
+    v3 a{.119f,.235f,-.043f}, b{.281f,.362f,-.064f}, c{.539f,.393f,-.132f};
+    v3 e{.785f,.493f,-.149f}, f{.934f,.671f,-.064f};
+    float r=hook(q,a,b,c,.079f,.061f,.052f);
+    r=smin(r,hook(q,c,e,f,.052f,.037f,.026f),.024f);
+    r=smin(r,rcone(q,f,{.977f,.838f,.056f},.026f,.003f),.022f);
+    r=smin(r,hook(q,b,{.24f,.541f,.019f},{.328f,.717f,.095f},.048f,.034f),.04f);
+    r=smin(r,hook(q,c,{.474f,.579f,-.07f},{.543f,.849f,.039f},.048f,.035f),.044f);
+    r=smin(r,hook(q,{.49f,.628f,-.045f},{.624f,.726f,-.008f},{.661f,.835f,.054f},.031f,.02f),.025f);
+    r=smin(r,hook(q,e,{.744f,.643f,-.247f},{.8f,.82f,-.288f},.043f,.029f),.037f);
+    r=smin(r,hook(q,f,{1.047f,.718f,-.094f},{1.169f,.86f,-.039f},.034f,.023f),.021f);
+    float h=q.y+.23f*q.x;
+    int tone=h<.385f?m.wood:h<.459f?m.bronze:h<.482f?m.edge:h<.55f?m.rind:h<.62f?m.shade:m.birch;
+    return {r-.009f*smoothstep(.041f,.028f,fabs(h-.442f)),tone};
+}
+
+// Keeled leaves. A single vein forks toward the edges, with less contrast on
+// the leaves below the canopy. The front row slopes down to frame the neck.
+D blade(v3 p,Leaf shape,int green,int lip,int line) {
+    auto l=mkt::leaf(p,shape);
+    float v=fabs(l.x);
+    float rib=wave(3.4f*l.u-1.3f*v/shape.w);
+    int mat=l.edge<.011f?lip:v<.008f || (rib<.048f && l.u>.23f && l.u<.83f)?line:green;
+    return {l.d,mat};
+}
+
+void canopy(Asset& a,const M& m) {
+    auto pair=[&](v3 at,v3 dir,v3 normal,float len,float w,float tilt,int face,int lip,int vein) {
+        v3 mid=at+normalize(dir)*(.5f*len);
+        v3 extent=abs(normalize(dir))*(len*.5f)+v3(w+.087f);
+        v3 hi=mid+extent;
+        a.part("leaves","chest",{-hi.x,mid.y-extent.y,mid.z-extent.z},hi,[=](v3 p) {
+            return blade(into(mirrorX(p),at,dir,normal),{len,w,tilt,.44f,.024f,.44f,.44f},face,lip,vein);
+        },2).voxel=.0055f;
+    };
+    pair({.189f,.208f,-.068f},{.86f,-.24f,-.76f},{.4f,1,-.4f},.521f,.156f,-28,m.forest,m.leaf,m.bud);
+    pair({.158f,.235f,.012f},{1,-.28f,.11f},{.38f,1,.75f},.566f,.179f,-39,m.forest,m.leaf,m.bud);
+    pair({.12f,.214f,.077f},{.74f,-.37f,.35f},{.25f,.68f,1},.457f,.146f,-37,m.leaf,m.bud,m.edge);
+    pair({.077f,.236f,-.095f},{.25f,.16f,-1},{.2f,1,-.21f},.457f,.161f,-27,m.leaf,m.bud,m.edge);
+    pair({.138f,.238f,-.058f},{.98f,.47f,-.47f},{.1f,1,.17f},.599f,.193f,-23,m.bud,m.bud,m.leaf);
+    pair({.12f,.254f,.043f},{1,.46f,.24f},{.1f,1,.77f},.598f,.181f,-30,m.leaf,m.bud,m.edge);
+}
+
+D cuirass(v3 p,const M& m) {
+    float x=fabs(p.x);
+    float core=loft(p,{{-.387f,.193f,.147f},{-.217f,.16f,.133f},{-.103f,.184f,.139f},
+                       {.116f,.289f,.193f},{.194f,.309f,.15f},{.258f,.148f,.117f}});
+    float v=p.y-.84f*x;
+    float t=wave((v+.032f)*9);
+    D d{core-.008f*std::cos(PI*2*t),v>.029f?m.forest:v<-.238f?m.wood:t<.12f?m.rind:t>.9f?m.shade:m.birch};
+    d=SU(d,rcone(p,{0,.205f,0},{0,.461f,.091f},.125f,.102f),m.face.skin,.026f);
+    d=U(d,std::max(core-.031f,fabs(v-.033f)-.042f),v<.011f?m.edge:m.bronze);
+    d=U(d,ellipsoid(p-v3(0,.078f,.176f),{.071f,.076f,.043f}),m.bronze);
+    d=U(d,jewel(p-v3(0,.056f,.226f),.082f,.124f,m.bronze,m.light));
+    return U(d,leafD(into(mirrorX(p),{.045f,.087f,.205f},{1,.6f,-.29f},{0,.55f,1}),
+        {.243f,.079f,12,.47f,.027f,.55f,.37f},m.forest,m.edge,m.bud));
+}
+
+D waist(v3 p,const M& m) {
+    float x=fabs(p.x);
+    float r=loft(p,{{-.259f,.291f,.191f},{-.166f,.266f,.168f},{-.03f,.243f,.18f},{.152f,.177f,.151f}});
+    float line=p.y+.207f-.22f*x+.037f*std::cos(33*x);
+    float belt=fabs(p.y-.059f-.26f*x);
+    D d{std::max(r-.013f*std::cos(36*x),-line),line<.028f?m.leaf:m.forest};
+    d=U(d,std::max(r-.032f,belt-.065f),belt>.044f?m.bronze:m.wood);
+    return U(d,jewel(p-v3(0,.059f,.206f),.098f,.078f,m.edge,m.bronze));
+}
+
+D staff(v3 p,const M& m) {
+    // Winding grain and a raised strand travel continuously around the shaft.
+    float y=p.y, u=smoothstep(.13f,.72f,fabs(y));
+    v3 q=rotY(y*724)*(p-v3(.049f*u*std::sin(y*8),0,.029f*u*std::cos(y*9)));
+    float g=length(v2(q.x,q.z))-.035f-.016f*u;
+    float knot=length(v2(q.x-.046f,q.z))-.016f;
+    float cuff=std::min(fabs(fabs(y)-.16f),fabs(y+.903f));
+    float stem=smin(g,std::max(knot,.19f-fabs(y)),.009f);
+    D d{std::max(stem,std::max(y-.699f,-y-.959f))-.012f*smoothstep(.039f,.024f,cuff),
+        cuff<.033f?m.bronze:fabs(y)<.16f?m.ink:knot<g?m.rind:m.wood};
+    d=U(d,rcone(p,{-.043f,-.923f,-.014f},{.01f,-1.054f,-.015f},.064f,.018f),m.bronze);
+    v3 l=mirrorX(p);
+    d=U(d,hook(l,{0,.54f,0},{.153f,.78f,-.034f},{.123f,1.027f,.045f},.065f,.047f),m.rind);
+    d=U(d,hook(l,{0,.574f,0},{.084f,.71f,.077f},{.093f,.851f,.109f},.057f,.029f),m.bronze);
+    d=U(d,leafD(into(l,{.095f,.687f,-.031f},{.83f,.41f,-.17f},{0,.5f,1}),
+                {.239f,.077f,28,.39f,.02f,.38f,.49f},m.leaf,m.bud,m.edge));
+    v3 seed=p-v3(0,.808f,0);
+    seed.x*=1+1.83f*seed.y;
+    seed.z*=1+1.83f*seed.y;
+    return U(d,ellipsoid(seed,{.083f,.166f,.091f}),m.light);
+}
+
+float trainFold(float x,float t) {
+    return .031f*std::cos(7*x+3*t)+.081f*x*x-.113f*std::sin(4*t)*t;
+}
+
+void carve(Asset& a,const M& m) {
+    Body b;
+    b.hip=1.031f; b.thigh=.46f; b.shin=.444f; b.hipX=.134f;
+    b.clavX=.119f; b.shoulder=.185f; b.upper=.359f; b.fore=.331f;
+    b.neck=.269f; b.head=.113f;
+    humanoid(a,b);
+    a.B("head").offset.z=.096f;
+    a.part("face","head",{-.32f,-.309f,-.404f},{.32f,.448f,.262f},[=](v3 p){return king(p,m);}).voxel=.0036f;
+    a.part("rack","head",{-1.221f,.097f,-.347f},{1.221f,.905f,.172f},[=](v3 p){return hart(p,m);},1);
+    a.part("heart","chest",{-.411f,-.438f,-.278f},{.411f,.601f,.343f},[=](v3 p){return cuirass(p,m);});
+    a.part("girdle","pelvis",{-.446f,-.408f,-.287f},{.446f,.231f,.296f},[=](v3 p){return waist(p,m);});
+    canopy(a,m);
+    legs(a,b,1.201f,{m.wood,m.ink,m.forest,m.shade,m.birch,m.bronze});
+    for(int s:{-1,1}) {
+        auto x=suffix(s);
+        side(a,"arm",s,{-.151f,-.46f,-.18f},{.174f,.148f,.184f},[=](v3 p){
+            float r=loft(p,{{-.421f,.081f,.074f},{-.32f,.085f,.08f},{-.19f,.115f,.114f,.014f},
+                             {-.079f,.093f,.099f},{-.016f,.105f,.097f},{.06f,.072f,.078f}});
+            float v=p.y+.42f*p.z-.31f*p.x;
+            return D{r+.008f*std::sin(78*v),v<-.263f?m.wood:v<-.223f?m.bronze:v>-.15f?m.leaf:m.linen};
+        });
+        side(a,"fore",s,{-.171f,-.414f,-.158f},{.165f,.147f,.164f},[=](v3 p){
+            D d=bracer(p,b.fore,.105f,m.wood,m.rind,m.shade,m.bronze);
+            return U(d,leafD(into(p,{0,-.271f,.076f},{0,1,.108f},{0,0,1}),
+                {.352f,.096f,8,.47f,.024f,.52f,.34f},m.birch,m.rind,m.bronze));
+        });
+        drape(a,"coat"+x,"pelvis",{s*.16f,-.027f,.16f},{-34,s*18.f,s*24.f},{0,-.724f,0},18);
+        side(a,"coat",s,{-.238f,-.747f,-.22f},{.238f,.101f,.159f},[=](v3 p) {
+            v3 q{p.x,-p.y+.026f,p.z};
+            D d=blade(q,{.685f,.152f,-11,.42f,.027f,.61f,.72f},m.forest,m.leaf,m.bud);
+            return U(d,blade(q-v3(0,.01f,.008f),{.446f,.148f,-1,.5f,.029f,.37f,.58f},m.leaf,m.bud,m.edge));
+        });
+    }
+    drape(a,"tabard","pelvis",{0,.019f,.18f},{-19,0,0},{0,-.61f,0},16);
+    a.part("front","tabard",{-.25f,-.72f,-.159f},{.25f,.126f,.153f},[=](v3 p){
+        D d=pennant(p,.636f,.161f,m.linen,m.bronze,m.shade);
+        return U(d,leafD(into(p,{0,-.487f,.024f},{0,1,-.046f},{0,0,1}),
+                          {.301f,.073f,0,.27f,.016f,.5f,.13f},m.leaf,m.bronze,m.bud));
+    });
+    drape(a,"train","chest",{0,.212f,-.16f},{0,0,0},{0,-1.17f,0},17);
+    a.part("train","train",{-.576f,-1.36f,-.327f},{.576f,.132f,.183f},[=](v3 p){
+        float t=sat(-p.y/1.25f), w=.231f+.186f*t;
+        float x=fabs(p.x)/w;
+        float z=p.z-trainFold(x,t);
+        float hem=-p.y-1.255f+.34f*x+.055f*std::cos(9*x+1.3f);
+        return D{std::max({hem,p.y-.063f,fabs(p.x)-w,fabs(z)-.017f}),m.team};
+    }).team=true;
+    a.part("crest","train",{-.287f,-.736f,-.249f},{.287f,.031f,.167f},[=](v3 p){
+        v3 q=mirrorX(p);
+        float t=sat(-p.y/1.25f), u=q.x/(.231f+.186f*t);
+        q.z=-p.z+trainFold(u,t)-.024f;
+        D d=leafD(into(q,{.009f,-.25f,0},{.86f,-1,0},{0,0,1}),
+                   {.265f,.071f,0,.22f,.019f,.58f,.32f},m.forest,m.edge,m.bud);
+        return U(d,jewel(q-v3(0,-.375f,.004f),.063f,.188f,m.bronze,m.edge));
+    });
+    a.part("ribbons","chest",{-.606f,.102f,-.403f},{.635f,.517f,.268f},[=](v3 p) {
+        v3 q=into(mirrorX(p),{.158f,.271f,-.069f},{.96f,.445f,-.38f},{.1f,1,.17f});
+        return D{mkt::leaf(q,{.463f,.091f,-16,.46f,.021f,.45f,.39f}).d,m.team};
+    }).team=true;
+    a.part("hand_l","hand_l",{-.189f,-.371f,-.116f},{.187f,.132f,.217f},[=](v3 p){
+        return openPalm(p,m.face.skin,.53f,1.05f,1.36f);
+    }).voxel=.0035f;
+    a.bone("staff","hand_r",{0,0,.069f},{90,0,0});
+    a.part("hand_r","hand_r",{-.15f,-.164f,-.091f},{.15f,.164f,.207f},[=](v3 p){
+        return grip(p-v3(0,0,.069f),.039f,m.face.skin,m.face.skin,m.face.skin);
+    });
+    a.part("staff","staff",{-.421f,-1.097f,-.251f},{.421f,1.088f,.244f},[=](v3 p){return staff(p,m);});
+}
+
+void animate(Asset& a) {
+    // The hand is the staff socket. Keep the seed and the fingers together
+    // through the whole stroke, including when the haft is horizontal.
+    ground(a,[&a](Pose& p){
+        int h=a.boneIndex("hand_r");
+        v3 wrist=p.pos[h], angle=p.rot[h];
+        p.pos[h]={};
+        ik(a,p,"arm_r","fore_r","hand_r",wrist,-1,{1,.58f,.24f});
+        orient(a,p,"hand_r",euler(angle));
+        p.rot[a.boneIndex("staff")]={-90,0,0};
+    });
+    auto hold=[&](Pose& p,v3 wrist,v3 angles) {
+        int h=a.boneIndex("hand_r");
+        p.pos[h]=wrist; p.rot[h]=angles;
+    };
+    auto pose=[&](float phase,bool run) {
+        float u=std::sin(phase*PI*2), v=std::cos(phase*PI*2);
+        Pose p=a.pose(); Sym k{a,p};
+        if(run) {
+            k.t("root",.041f*v,-.13f+.033f*std::cos(4*PI*phase)).r("pelvis",1,-9*v,2*u)
+             .r("chest",18,19*v).r("head",-17,-6*v)
+             .r("arm_l",-18+36*v,0,-21).r("fore_l",-59-14*u)
+             .r("train",41+4*u).r("tabard",-34);
+            step(a,p,phase,.158f,.367f,.095f);
+            hold(p,{.658f,1.19f+.069f*u,.37f+.21f*v},{-31+8*v,7,-26});
+        } else {
+            k.t("root",-.023f,-.069f+.013f*v).r("pelvis",1,-22,3).r("chest",3+u,6,-6)
+             .r("head",-9+u,21+4*v,3).r("arm_l",-8+3*u,-18,-28).r("fore_l",-68+4*v,-9)
+             .r("hand_l",-18,-21,24).r("train",28+3*u,0,5*v);
+            foot(a,p,-1,{-.226f,.094f,-.158f},-33,0,7);
+            foot(a,p,1,{.264f,.094f,.216f},9,0,8);
+            hold(p,{.749f,1.054f+.003f*v,.468f},{4,13,-8+u});
         }
-    }
-    for (int side : {-1, 1}) {
-        v3 q = rot(p - v3(side * 0.145f, 0.08f, 0.02f), {0, 0, side * 18.f});
-        r = U(r, rbox(q, {0.032f, 0.15f, 0.105f}, 0.014f), m.bark);
-    }
-    v3 c = p - v3(0, 0.095f, 0.145f);
-    r = U(r, nature::leaf(rot(c, {90, 0, 0}), 0.065f, 0.024f, 0.006f), m.glow);
-    return r;
-}
-
-D sash(v3 p, const Mats& m) {
-    p.x /= 1.36f;
-    v3 q = rot(p - v3(0, 0.06f, 0), {0, 0, -24});
-    float d = std::max(std::fabs(q.x) - 0.035f, ellipsoid(p - v3(0, 0.07f, 0), {0.193f, 0.205f, 0.137f}));
-    d = std::max(d, -ellipsoid(p - v3(0, 0.07f, 0), {0.18f, 0.19f, 0.123f}));
-    return {d, m.team};
-}
-
-D head(v3 p, const Mats& m) {
-    float d = ellipsoid(p - v3(0, 0.075f, 0.01f), {0.103f, 0.125f, 0.098f});
-    d = smin(d, ellipsoid(p - v3(0, 0.005f, 0.035f), {0.087f, 0.065f, 0.086f}), 0.025f);
-    d = smin(d, ellipsoid(p - v3(0, 0.065f, 0.108f), {0.025f, 0.045f, 0.035f}), 0.015f);
-    D r{d, m.skin};
-    v3 q = mirrorX(p);
-    r = U(r, rcone(q, {0.085f, 0.085f, 0}, {0.16f, 0.105f, -0.025f}, 0.029f, 0.004f), m.skin);
-    r = U(r, rbox(q - v3(0.046f, 0.12f, 0.091f), {0.043f, 0.013f, 0.02f}, 0.007f), m.bark);
-    r = U(r, ellipsoid(q - v3(0.044f, 0.085f, 0.096f), {0.019f, 0.011f, 0.012f}), m.glow);
-    r = Carve(r, rbox(p - v3(0, 0.005f, 0.113f), {0.038f, 0.005f, 0.012f}, 0.003f), m.dark);
-    for (int i = -1; i <= 1; i++) {
-        v3 b = rot(p - v3(i * 0.037f, -0.015f, 0.155f), {168, 0, i * -9.f});
-        float beard = nature::leaf(b, 0.19f - std::fabs(i) * 0.025f, 0.045f, 0.018f);
-        r = U(r, beard, i == 0 ? m.barkLight : m.bark);
-    }
-    float hair = ellipsoid(p - v3(0, 0.13f, -0.035f), {0.112f, 0.085f, 0.09f});
-    hair = std::max(hair, p.z - 0.045f);
-    r = U(r, hair, m.bark);
-    return r;
-}
-
-D antlers(v3 p, const Mats& m) {
-    D r = NONE;
-    for (int side : {-1, 1}) {
-        auto P = [=](float x, float y, float z) { return v3(x * side, y, z); };
-        v3 a = P(0.08f, 0.14f, -0.02f), b = P(0.2f, 0.32f, -0.04f), c = P(0.39f, 0.45f, -0.05f);
-        v3 d = P(0.6f, 0.57f, -0.02f), e = P(0.75f, 0.73f, 0.02f), f = P(0.8f, 0.89f, 0.06f);
-        float main = rcone(p, a, b, 0.046f, 0.038f);
-        main = smin(main, rcone(p, b, c, 0.038f, 0.031f), 0.016f);
-        main = smin(main, rcone(p, c, d, 0.031f, 0.023f), 0.014f);
-        main = smin(main, rcone(p, d, e, 0.023f, 0.014f), 0.012f);
-        main = smin(main, rcone(p, e, f, 0.014f, 0.0035f), 0.008f);
-        float tines = kitf::rcone3(p, b, P(0.17f, 0.52f, 0.06f), P(0.15f, 0.7f, 0.1f), 0.026f, 0.017f, 0.003f, 0.008f);
-        tines = std::min(tines, kitf::rcone3(p, c, P(0.39f, 0.67f, 0.1f), P(0.43f, 0.83f, 0.14f), 0.025f, 0.015f, 0.003f, 0.008f));
-        tines = std::min(tines, kitf::rcone3(p, d, P(0.62f, 0.77f, -0.12f), P(0.66f, 0.96f, -0.1f), 0.021f, 0.012f, 0.0025f, 0.007f));
-        tines = std::min(tines, kitf::rcone3(p, e, P(0.9f, 0.79f, 0.08f), P(0.99f, 0.91f, 0.12f), 0.016f, 0.009f, 0.002f, 0.006f));
-        tines = std::min(tines, kitf::rcone3(p, c, P(0.32f, 0.57f, -0.22f), P(0.38f, 0.73f, -0.28f), 0.022f, 0.012f, 0.0025f, 0.007f));
-        r = U(r, main, m.bone);
-        r = U(r, tines, m.bone);
-        r = U(r, nature::veinedLeaf(p, P(0.58f, 0.66f, 0.04f), {25.f, side * 25.f, side * -55.f}, 0.14f, 0.048f, m.leafLight, m.goldLeaf, 0.01f));
-        r = U(r, nature::veinedLeaf(p, P(0.8f, 0.82f, 0.04f), {55.f, side * -20.f, side * 40.f}, 0.12f, 0.043f, m.leaf, m.goldLeaf, 0.01f));
-    }
-    return r;
-}
-
-D shoulder(v3 p, const Mats& m) {
-    D r{ellipsoid(p - v3(0.025f, 0.035f, 0), {0.17f, 0.11f, 0.17f}), m.bark};
-    for (int i = 0; i < 4; i++) {
-        v3 q = rot(p - v3(0.02f + i * 0.018f, 0.06f - i * 0.035f, 0), {0.f, 0.f, -18.f - i * 7.f});
-        float plate = rbox(q, {0.12f - i * 0.008f, 0.027f, 0.145f - i * 0.012f}, 0.012f);
-        plate = smax(plate, (std::fabs(q.x) + std::fabs(q.z)) * 0.7071f - (0.15f - i * 0.008f), 0.008f);
-        r = U(r, plate, i == 0 ? m.barkLight : m.bark);
-    }
-    for (int i = 0; i < 3; i++) {
-        r = U(r, rcone(p, {0.03f + i * 0.045f, 0.095f, -0.04f}, {0.04f + i * 0.05f, 0.19f - i * 0.025f, -0.055f}, 0.024f, 0.004f), m.barkLight);
-    }
-    for (int i = 0; i < 5; i++) {
-        float z = -0.11f + i * 0.055f;
-        r = U(r, nature::veinedLeaf(p, {0.07f, 0.11f, z}, {35, 0, -55}, 0.19f, 0.065f, i % 2 ? m.leaf : m.leafLight, m.barkLight, 0.014f));
-    }
-    return r;
-}
-
-D mantle(v3 p, const Mats& m) {
-    D r = NONE;
-    for (int layer = 0; layer < 3; layer++) {
-        int count = layer == 0 ? 14 : (layer == 1 ? 12 : 8);
-        for (int i = 0; i < count; i++) {
-            float ang = (i + layer * 0.5f) * 2 * PI / count;
-            float rx = layer == 0 ? 0.34f : (layer == 1 ? 0.25f : 0.15f);
-            float rz = layer == 0 ? 0.26f : (layer == 1 ? 0.19f : 0.12f);
-            float height = 0.12f + layer * 0.1f + 0.065f * std::cos(ang - 0.5f) - 0.045f * std::max(0.f, std::sin(ang));
-            v3 at{rx * std::cos(ang), height, rz * std::sin(ang)};
-            float len = (layer == 0 ? 0.34f : (layer == 1 ? 0.34f : 0.27f)) + 0.035f * std::sin(i * 2.3f);
-            float tilt = layer == 0 ? 55.f : (layer == 1 ? 43.f : 25.f);
-            int mat = i % 11 == 0 ? m.goldLeaf : (i % 2 ? m.leaf : m.leafLight);
-            r = U(r, nature::veinedLeaf(p, at, {tilt, 90.f - ang / DEG, 0}, len, layer == 0 ? 0.105f : 0.095f, mat, m.barkLight, 0.016f));
-        }
-    }
-    return r;
-}
-
-D cloak(v3 p, const Mats& m) {
-    D r = NONE;
-    for (int row = 0; row < 5; row++) {
-        int count = 4 + row;
-        for (int i = 0; i < count; i++) {
-            float x = (i - (count - 1) * 0.5f) * 0.061f;
-            float y = -row * 0.105f;
-            float z = -0.02f * row - 0.02f * std::fabs(x) / 0.15f;
-            int mat = (row + i) % 6 == 0 ? m.goldLeaf : ((row + i) % 2 ? m.leaf : m.leafLight);
-            r = U(r, nature::veinedLeaf(p, {x, y, z}, {168.f + row * 2.f, 0.f, x * -85.f}, 0.21f, 0.065f, mat, m.barkLight));
-        }
-    }
-    return r;
-}
-
-D tail(v3 p, const Mats& m) {
-    float d = rcone(p, {0, 0, 0}, {0, -0.22f, -0.18f}, 0.045f, 0.065f);
-    d = smin(d, rcone(p, {0, -0.22f, -0.18f}, {0, -0.45f, -0.21f}, 0.065f, 0.015f), 0.03f);
-    D r{d, m.leaf};
-    for (int i = 0; i < 9; i++) {
-        float ang = i * 2.4f;
-        v3 at{0.055f * std::cos(ang), -0.08f - i * 0.037f, -0.06f - i * 0.017f};
-        r = U(r, nature::leafAt(p, at, {150, ang / DEG, 0}, 0.16f, 0.047f, 0.012f), i > 6 ? m.goldLeaf : m.leafLight);
-    }
-    return r;
-}
-
-D upperArm(v3 p, const Mats& m) {
-    D r{kitf::armUpper(p, 0.28f, 0.09f, 1.05f), m.skin};
-    float band = std::max(std::fabs(p.y + 0.09f) - 0.07f, kitf::armUpper(p, 0.28f, 0.099f, 0.8f) - 0.002f);
-    r = U(r, band, m.bark);
-    return r;
-}
-
-D forearm(v3 p, const Mats& m) {
-    D r{kitf::armFore(p, 0.25f, 0.075f, 1.05f), m.skin};
-    float bracer = rcone(p, {0, -0.035f, 0}, {0, -0.245f, 0}, 0.09f, 0.073f);
-    bracer = smax(bracer, -(p.z + 0.045f), 0.015f);
-    r = U(r, bracer, m.bark);
-    for (int i = 0; i < 3; i++) {
-        v3 q = rot(p - v3(0, -0.055f - i * 0.058f, 0.058f), {162, 0, 0});
-        r = U(r, nature::veinedLeaf(q, {0, 0, 0}, {0, 0, 0}, 0.105f, 0.065f, i == 1 ? m.barkLight : m.bark, m.leafLight, 0.016f));
-    }
-    for (float y : {-0.055f, -0.22f}) r = U(r, torus(p - v3(0, y, 0), 0.065f, 0.011f), m.barkLight);
-    r = U(r, nature::leafAt(p, {0.045f, -0.08f, 0.01f}, {150, 0, -35}, 0.12f, 0.045f, 0.012f), m.leafLight);
-    return r;
-}
-
-D hand(v3 p, const Mats& m) {
-    p = p / 1.25f;
-    float d = ellipsoid(p - v3(0, -0.055f, 0.015f), {0.045f, 0.06f, 0.04f});
-    for (int i = 0; i < 3; i++) {
-        float x = -0.025f + i * 0.025f;
-        d = smin(d, rcone(p, {x, -0.08f, 0.035f}, {x, -0.125f, 0.025f}, 0.012f, 0.009f), 0.008f);
-    }
-    return {d * 1.25f, m.skin};
-}
-
-D thigh(v3 p, const Mats& m) {
-    D r{kitf::legThigh(p, 0.42f, 0.1f, 1.05f), m.cloth};
-    v3 q = rot(p - v3(0, -0.12f, 0.06f), {165, 0, 0});
-    r = U(r, nature::leaf(q, 0.23f, 0.07f, 0.016f), m.bark);
-    return r;
-}
-
-D shin(v3 p, const Mats& m) {
-    D r{kitf::legShin(p, 0.42f, 0.082f, 1.f), m.leather};
-    float greave = rcone(p, {0, -0.035f, 0.005f}, {0, -0.38f, 0}, 0.096f, 0.072f);
-    greave = smax(greave, -(p.z + 0.035f), 0.012f);
-    r = U(r, greave, m.bark);
-    v3 q = rot(p - v3(0, -0.075f, 0.065f), {165, 0, 0});
-    r = U(r, nature::veinedLeaf(q, {0, 0, 0}, {0, 0, 0}, 0.25f, 0.065f, m.barkLight, m.leafLight, 0.016f));
-    for (int i = 0; i < 4; i++) {
-        float band = std::max(std::fabs(p.y + 0.08f + i * 0.075f) - 0.014f, length(v2(p.x, p.z)) - (0.078f - i * 0.004f));
-        r = U(r, band, i == 2 ? m.leafLight : m.barkLight);
-    }
-    return r;
-}
-
-D boot(v3 p, const Mats& m) {
-    float d = ellipsoid(p - v3(0, -0.035f, 0.065f), {0.08f, 0.052f, 0.15f});
-    d = smin(d, ellipsoid(p - v3(0, -0.02f, -0.025f), {0.075f, 0.07f, 0.075f}), 0.025f);
-    d = std::max(d, -p.y - 0.072f);
-    D r{d, m.leather};
-    r = U(r, nature::leafAt(p, {0, 0.005f, 0.02f}, {82, 0, 0}, 0.13f, 0.05f, 0.01f), m.bark);
-    return r;
-}
-
-D staff(v3 p, const Mats& m) {
-    float d = rcone(p, {0.015f, -0.78f, 0}, {-0.012f, 0.62f, 0}, 0.034f, 0.042f);
-    d = smin(d, rcone(p, {-0.012f, 0.35f, 0}, {-0.18f, 0.84f, 0.015f}, 0.045f, 0.016f), 0.025f);
-    d = smin(d, rcone(p, {0, 0.4f, 0}, {0.18f, 0.84f, -0.025f}, 0.044f, 0.014f), 0.025f);
-    D r{d, m.bark};
-    for (int i = 0; i < 5; i++) {
-        float y = -0.52f + i * 0.19f;
-        float knot = std::max(length(v2(p.x, p.z)) - 0.036f, std::fabs(p.y - y) - 0.013f);
-        r = U(r, knot, m.barkLight);
-    }
-    r = U(r, crystal(p - v3(0, 0.62f, 0.025f), 0.075f, 0.16f, 0.085f), m.glow);
-    r = U(r, torus(p - v3(0, 0.66f, 0.025f), 0.08f, 0.009f), m.glow);
-    for (int i = 0; i < 14; i++) {
-        float ang = i * 2.4f;
-        v3 at{0.115f * std::cos(ang), 0.62f + 0.035f * (i % 3), 0.115f * std::sin(ang)};
-        r = U(r, nature::veinedLeaf(p, at, {30.f + (i % 3) * 25.f, -ang / DEG, 0.f}, 0.235f, 0.068f, i % 5 == 0 ? m.goldLeaf : m.leafLight, m.barkLight, 0.014f));
-    }
-    return r;
+        return p;
+    };
+    loops(a,12,8,15,pose);
+    Pose rest=pose(0,false),wind=rest,hit=rest,recover=rest;
+    Sym{a,wind}.r("chest",-9,58,-9).r("head",5,-33,6).r("arm_l",-52,-23,-23);
+    hold(wind,{.739f,1.39f,-.26f},{-45,21,-34});
+    Sym{a,hit}.r("spine",13).r("chest",11,-33,5).r("head",-22,54,-7)
+        .r("arm_l",31,-6,-37).r("fore_l",-19);
+    hold(hit,{.167f,1.366f,1.082f},{74,-21,4});
+    hold(recover,{.444f,1.19f,.771f},{41,-6,-8});
+    a.clip("attack",14,18,false,7).keys={{0,rest},{.34f,wind,.85f},{.413f,wind},{7.f/13,hit,.26f},{.654f,hit},{.84f,recover,.65f},{1,rest,.98f}};
+    Pose rise=rest,plant=rest;
+    Sym{a,rise}.r("chest",-14,15,-7).r("head",-8,6).r("arm_l",-125,4,-44).r("fore_l",-26);
+    hold(rise,{.716f,1.975f,.213f},{-7,10,-26});
+    Sym{a,plant}.r("spine",16).r("chest",25,10,-4).r("head",-30,8,5)
+        .r("arm_l",-81,0,-43).r("fore_l",-13).r("hand_l",45);
+    hold(plant,{.522f,1.076f,.821f},{1,3,-1});
+    a.clip("cast",16,16,false,9).keys={{0,rest},{.32f,rise,.83f},{.45f,rise},{.60f,plant,.4f,1.7f},{.73f,plant},{1,rest,1}};
+    Pose recoil=rest,knee=rest,down=rest;
+    Sym{a,recoil}.r("chest",-28,-8,9).r("head",-13,8);
+    Sym{a,knee}.r("chest",22,15).both("thigh",-51,21,9).both("shin",134)
+        .r("arm_l",-38,0,-35).r("fore_l",-14).r("train",38);
+    hold(knee,{.69f,1.285f,.42f},{41,4,-73});
+    Sym{a,down}.r("pelvis",16).r("chest",63,4).r("spine",25).r("head",9,-7)
+        .both("thigh",-88,13,8).both("shin",156).both("foot",37)
+        .r("arm_l",-32,0,-47).r("fore_l",-53).r("train",-21);
+    hold(down,{.677f,.796f,.694f},{0,12,-84});
+    a.clip("death",14,13,false).keys={{0,rest},{.16f,recoil,.51f},{.54f,knee,.8f,1.39f},{.84f,down,.91f},{1,down}};
 }
 
 void build(Asset& a) {
-    a.cell = 192;
-    a.ppm = 36;
-    a.anchor = {96, 126};
-    a.worldHeight = 82;
-    a.lineDepth = 0.055f;
-    a.modelHeight = 2.3f;
-    a.triBudget = 13900;
-    a.meshVoxel = 0.003f;
-    a.texSize = 1024;
-    a.aoRadius = 0.1f;
-
-    Mats m;
-    Material barkMat = nature::bark(rgb(0x8b6d49), rgb(0x584331));
-    barkMat.top = rgb(0x819452);
-    barkMat.topAmt = 0.28f;
-    m.bark = a.mat(barkMat);
-    m.barkLight = a.mat(nature::bark(rgb(0xc5b387), rgb(0x827457)));
-    Material sk = skin(rgb(0xc59b78), rgb(0x8c6a52));
-    sk.vary = 0.24f;
-    m.skin = a.mat(sk);
-    m.leaf = a.mat(nature::foliage(rgb(0x83ad55), rgb(0x567a3e), rgb(0xc0d68a)));
-    m.leafLight = a.mat(nature::foliage(rgb(0xa5c56b), rgb(0x708e4d), rgb(0xd4dfa0)));
-    m.goldLeaf = a.mat(nature::foliage(rgb(0xba9848), rgb(0x7c6432), rgb(0xdbc273)));
-    m.bone = a.mat(skin(rgb(0xd8c99e), rgb(0x9b8660)));
-    m.leather = a.mat(leather(rgb(0x66503a)));
-    m.cloth = a.mat(cloth(rgb(0x5d7650), rgb(0x3d5337)));
-    m.glow = a.mat(glow(rgb(0x91c95d), 1.55f, 0.65f, true));
-    m.dark = a.mat(flat(rgb(0x151812)));
-    m.team = a.mat(nature::teamCloth());
-
-    Body b;
-    b.hip = 0.94f;
-    b.spine = 0.14f;
-    b.chest = 0.22f;
-    b.neck = 0.22f;
-    b.head = 0.08f;
-    b.clavX = 0.12f;
-    b.clavY = 0.2f;
-    b.shoulder = 0.24f;
-    b.upper = 0.3f;
-    b.fore = 0.27f;
-    b.thigh = 0.42f;
-    b.shin = 0.42f;
-    b.armOut = 10;
-    humanoid(a, b);
-    a.bone("pad_r", "clav_r", {0.24f, 0, 0});
-    a.bone("pad_l", "clav_l", {-0.24f, 0, 0});
-    a.bone("staff", "hand_r", {0.1f, -0.07f, 0.16f});
-    int cl = a.bone("cloak", "chest", {0, 0.16f, -0.14f}, {12, 0, 0});
-    int tl = a.bone("tail", "pelvis", {0, 0.02f, -0.12f}, {-15, 0, 0});
-    for (int i : {cl, tl}) {
-        Bone& bn = a.bones[i];
-        bn.dyn = true;
-        bn.tip = {0, -0.48f, -0.15f};
-        bn.stiff = 75;
-        bn.damp = 8;
-        bn.grav = 3;
-        bn.drag = 1.5f;
-        bn.maxAngle = 45;
-    }
-
-    a.part("hips", "pelvis", {-0.28f, -0.18f, -0.2f}, {0.28f, 0.12f, 0.22f}, [=](v3 p) { return hips(p, m); }, 0, 0.035f);
-    a.part("waist", "spine", {-0.24f, -0.25f, -0.18f}, {0.24f, 0.25f, 0.18f},
-           [=](v3 p) { return D{ellipsoid(p, {0.2f, 0.24f, 0.14f}), m.cloth}; }, 0, 0.04f);
-    a.part("torso", "chest", {-0.34f, -0.16f, -0.21f}, {0.34f, 0.35f, 0.25f}, [=](v3 p) { return torso(p, m); }, 0, 0.035f);
-    a.part("sash", "chest", {-0.29f, -0.14f, -0.17f}, {0.29f, 0.3f, 0.18f}, [=](v3 p) { return sash(p, m); }, 1).team = true;
-    a.part("head", "head", {-0.23f, -0.3f, -0.2f}, {0.23f, 0.3f, 0.3f}, [=](v3 p) { D r = head(p / 1.18f, m); r.d *= 1.18f; return r; }, 1);
-    a.part("antlers", "head", {-1.08f, 0.08f, -0.45f}, {1.08f, 1.08f, 0.32f}, [=](v3 p) { return antlers(p, m); }, 2).voxel = 0.0036f;
-    a.part("mantle", "chest", {-0.82f, -0.3f, -0.7f}, {0.82f, 0.72f, 0.7f}, [=](v3 p) { return mantle(p, m); }, 2).voxel = 0.004f;
-    a.part("cloak", "cloak", {-0.31f, -0.82f, -0.28f}, {0.31f, 0.06f, 0.11f}, [=](v3 p) { return cloak(p, m); }, 1).voxel = 0.0045f;
-    a.part("tail", "tail", {-0.2f, -0.61f, -0.39f}, {0.2f, 0.08f, 0.09f}, [=](v3 p) { return tail(p, m); }, 1).voxel = 0.0045f;
-    for (int s : {-1, 1}) {
-        std::string x = s > 0 ? "_r" : "_l";
-        auto mir = [=](v3 p) { return v3(p.x * s, p.y, p.z); };
-        a.part("shoulder" + x, "pad" + x, {s > 0 ? -0.18f : -0.29f, -0.15f, -0.2f}, {s > 0 ? 0.25f : 0.18f, 0.31f, 0.2f}, [=](v3 p) { return shoulder(mir(p), m); }, 1);
-        a.part("arm" + x, "arm" + x, {-0.12f, -0.33f, -0.12f}, {0.12f, 0.11f, 0.12f}, [=](v3 p) { return upperArm(p, m); }, 0, 0.025f);
-        a.part("fore" + x, "fore" + x, {-0.13f, -0.32f, -0.11f}, {0.13f, 0.09f, 0.15f}, [=](v3 p) { return forearm(p, m); }, 1);
-        a.part("hand" + x, "hand" + x, {-0.1f, -0.21f, -0.09f}, {0.1f, 0.06f, 0.11f}, [=](v3 p) { return hand(p, m); }, 0, 0.02f);
-        a.part("thigh" + x, "thigh" + x, {-0.16f, -0.48f, -0.16f}, {0.16f, 0.12f, 0.21f}, [=](v3 p) { return thigh(p, m); }, 0, 0.03f);
-        a.part("shin" + x, "shin" + x, {-0.14f, -0.47f, -0.13f}, {0.14f, 0.11f, 0.15f}, [=](v3 p) { return shin(p, m); }, 1);
-        a.part("boot" + x, "foot" + x, {-0.11f, -0.1f, -0.13f}, {0.11f, 0.07f, 0.25f}, [=](v3 p) { return boot(p, m); }, 1);
-    }
-    a.part("staff", "staff", {-0.4f, -0.84f, -0.36f}, {0.4f, 0.99f, 0.36f}, [=](v3 p) { return staff(p, m); }, 2).voxel = 0.0036f;
-
-    int armR = a.boneIndex("arm_r"), armL = a.boneIndex("arm_l");
-    int padR = a.boneIndex("pad_r"), padL = a.boneIndex("pad_l");
-    a.rig = [=](Pose& p) {
-        for (auto [arm, pad] : {std::pair<int, int>{armR, padR}, {armL, padL}}) {
-            v3 r = p.rot[arm];
-            p.rot[pad] = {clampf(r.x * 0.35f, -45, 20), r.y * 0.2f, clampf(r.z * 0.4f, -20, 30)};
-        }
-    };
-
-    auto stance = [&](float crouch, float breath) {
-        Pose p = a.pose();
-        Sym s{a, p};
-        s.t("root", -0.03f, -0.06f - crouch, 0);
-        s.r("pelvis", 3, -14, -3);
-        s.r("spine", 6 + breath, 6, 4);
-        s.r("chest", 4 - breath * 1.5f, -10, -5);
-        s.r("head", -2 + breath, 10, 6);
-        foot(a, p, 1, {0.24f, GY, -0.17f}, 16, 0, 10);
-        foot(a, p, -1, {-0.23f, GY, 0.22f}, -12, 0, 10);
-        s.rs("arm", 1, -8 - breath, 0, 12);
-        s.rs("fore", 1, -18);
-        s.rs("hand", 1, 8, 0, 0);
-        s.rs("arm", -1, -45 + breath, -12, 35);
-        s.rs("fore", -1, -50, -12, 0);
-        s.rs("hand", -1, 18, 0, -12);
-        p.glow = 1 + breath * 0.3f;
-        return p;
-    };
-    {
-        Clip& c = a.clip("idle", 12, 8, true);
-        c.keys = {{0, stance(0, 0)}, {0.5f, stance(0.012f, 1)}};
-    }
-    {
-        Clip& c = a.clip("run", 12, 15, true);
-        c.travel = {0, 0, 4.1f};
-        for (int i = 0; i < 8; i++) {
-            float t = i / 8.f, sw = std::cos(2 * PI * t);
-            Pose p = a.pose();
-            Sym s{a, p};
-            s.t("root", 0, -0.04f + 0.035f * std::cos(4 * PI * (t - 0.3f)), 0);
-            s.r("pelvis", 5, -7 * sw, 3 * std::sin(2 * PI * t));
-            s.r("spine", 9, 3 * sw, 0);
-            s.r("chest", 8, 8 * sw, 0);
-            s.r("head", -9, -5 * sw, 0);
-            auto leg = [&](int side, float q) {
-                v3 ank;
-                float pitch;
-                if (q < 0.5f) {
-                    float u = q * 2;
-                    ank = {side * 0.13f, GY + 0.035f * u * u * u, mixf(0.27f, -0.28f, u)};
-                    pitch = mixf(-15, 28, u * u);
-                } else {
-                    float u = (q - 0.5f) * 2;
-                    ank = {side * 0.13f, GY + 0.04f + 0.2f * std::sin(u * PI), mixf(-0.28f, 0.27f, smoothstep(0, 1, u))};
-                    pitch = mixf(35, -15, smoothstep(0.1f, 1, u));
-                }
-                ank.y += 0.002f * std::max(0.f, pitch) + 0.0015f * std::max(0.f, -pitch);
-                foot(a, p, side, ank, side * 7, pitch, 7);
-            };
-            leg(1, t);
-            leg(-1, std::fmod(t + 0.5f, 1.f));
-            s.rs("arm", 1, -18 + 18 * sw, 0, 10);
-            s.rs("fore", 1, -32 + 8 * sw);
-            s.rs("arm", -1, -25 - 32 * sw, 0, 18);
-            s.rs("fore", -1, -55);
-            c.keys.push_back({t, p});
-        }
-    }
-    {
-        Clip& c = a.clip("attack", 14, 18, false, 7);
-        Pose p0 = stance(0, 0), draw = stance(0.025f, 0), shot = stance(0.055f, 0), follow = stance(0.02f, 0);
-        Sym{a, draw}.r("chest", -14, 34, -7).r("head", -5, -28, 0).rs("arm", 1, 38, -24, 30).rs("fore", 1, -88).rs("arm", -1, -58, 0, 34).rs("fore", -1, -65);
-        draw.glow = 1.8f;
-        Sym{a, shot}.t("root", 0, -0.13f, 0.16f).r("spine", 18, -12, 0).r("chest", 16, -24, 5).r("head", -12, 20, 0).rs("arm", 1, -100, -10, 0).rs("fore", 1, -4).rs("hand", 1, -14).rs("arm", -1, -70, 0, 30).rs("fore", -1, -30);
-        shot.glow = 3.2f;
-        Sym{a, follow}.r("chest", 6, -20, 3).rs("arm", 1, -65, -15, 5).rs("fore", 1, -20).rs("arm", -1, -40, 0, 20);
-        follow.glow = 1.4f;
-        c.keys = {{0, p0}, {4.f / 13, draw, 0.5f}, {5.5f / 13, draw, 1, 2.5f}, {7.f / 13, shot, 0, 0.8f}, {9.f / 13, follow, 0.7f}, {1, p0, 1}};
-    }
-    {
-        Clip& c = a.clip("cast", 16, 16, false, 9);
-        Pose p0 = stance(0, 0), rise = stance(-0.03f, 0), root = stance(0.18f, 0), hold = root;
-        Sym{a, rise}.r("spine", -10).r("chest", -14).r("head", -20).both("arm", -145, 0, 30).both("fore", -35);
-        rise.glow = 2.f;
-        Sym{a, root}.t("root", 0, -0.31f, 0.12f).r("pelvis", 18).r("spine", 30).r("chest", 30).r("head", -38).rs("arm", 1, -72, 0, 8).rs("fore", 1, -12).rs("hand", 1, 20).rs("arm", -1, -62, 0, 20).rs("fore", -1, -18).rs("hand", -1, 30);
-        foot(a, root, 1, {0.24f, GY, 0.24f}, 12, 0, 12);
-        foot(a, root, -1, {-0.22f, GY + 0.1f, -0.26f}, -10, 35, 12);
-        root.glow = 3.5f;
-        auto plantStaff = [&](Pose& p) {
-            orient(a, p, "staff", m3{});
-            v3 local = fk(a, p, a.boneIndex("hand_r")).inverse()(v3{0.34f, 0.8f, 0.38f}) - a.bones[a.boneIndex("staff")].offset;
-            Sym{a, p}.t("staff", local.x, local.y, local.z);
-        };
-        plantStaff(root);
-        plantStaff(hold);
-        hold.glow = 2.2f;
-        c.keys = {{0, p0}, {4.f / 15, rise, 0.5f}, {6.5f / 15, rise, 1, 2.4f}, {9.f / 15, root, 0, 0.8f}, {12.f / 15, hold, 0.7f}, {1, p0, 0.8f}};
-    }
-    {
-        Clip& c = a.clip("death", 14, 13, false);
-        Pose p0 = stance(0, 0), hit = stance(0.02f, 0), kneel = a.pose(), down = a.pose(), settle;
-        Sym{a, hit}.r("spine", -10, 8, 5).r("chest", -15, 12, 8).r("head", -25, 0, 10).rs("arm", 1, -45, 0, 40).rs("arm", -1, -50, 0, 45);
-        Sym{a, kneel}.t("root", 0.05f, -0.34f, 0.08f).r("pelvis", 15, 0, 5).r("spine", 25).r("chest", 25).r("head", -15, 0, 10).both("arm", -35, 0, 25).both("fore", -30);
-        foot(a, kneel, 1, {0.18f, GY + 0.09f, -0.25f}, 10, 30, 8);
-        foot(a, kneel, -1, {-0.18f, GY + 0.09f, -0.2f}, -8, 30, 8);
-        Sym{a, down}.t("root", 0.48f, 0.55f, 0.12f).r("root", 8, 0, 88).r("spine", 12).r("chest", 10).r("head", 15, 25, 0).rs("arm", 1, -50, 0, 20).rs("fore", 1, -20).rs("arm", -1, -30, 0, -20).rs("thigh", 1, -45).rs("shin", 1, 55).rs("thigh", -1, -15).rs("shin", -1, 25);
-        settle = down;
-        Sym{a, settle}.t("root", 0.48f, 0.53f, 0.12f).r("root", 8, 0, 91);
-        c.keys = {{0, p0}, {2.f / 13, hit, 0.4f}, {5.f / 13, kneel, 0.4f, 1.4f}, {9.f / 13, down, 0, 1.5f}, {10.5f / 13, settle, 0.5f}, {1, down, 1}};
-    }
+    settings(a,2.3f,33,.0048f);
+    a.worldHeight=82; a.triBudget=13600; a.meshErr=.073f; a.aoRadius=.083f;
+    Material tan=skin(rgb(0xe8a263)); tan.emit=rgb(0xffb478); tan.emitPower=.32f;
+    int walnut=fabric(a,0x502931,0x381e29,0xaa5626);
+    int sun=a.mat(glow(rgb(0xbaff43),1.08f));
+    M m{{a.mat(tan),a.mat(skin(rgb(0xaa5344))),walnut,walnut,a.mat(flat(rgb(0xfff2be))),sun},
+        fabric(a,0x854426,0x512532,0xbe6b32),fabric(a,0xac6840,0x674535,0xda9746),
+        fabric(a,0xfff0c2,0xdbc18a,0xfffbd9),fabric(a,0xd1a364,0xa67048,0xfde3a0),walnut,
+        alloy(a,0xd5892a,0xffce69),alloy(a,0xffc445,0xfff6b1),fabric(a,0xffdda0,0xcd975f,0xfffade),
+        fabric(a,0x166449,0x25453c,0x3db23b),fabric(a,0x44b435,0x187438,0xaff346),
+        fabric(a,0x96dc25,0x61a334,0xe0ff67),sun,banner(a)};
+    carve(a,m);
+    animate(a);
 }
-}  // namespace
-FORGE_ASSET("hero6", build);
+}
+FORGE_ASSET("hero6",build);
