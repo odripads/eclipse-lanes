@@ -2438,13 +2438,14 @@ func _deny_picks() -> void:
 		if layer.bar_rects.has(5) and layer.bar_rects.has(6):
 			var r5: Rect2 = layer.bar_rects[5]
 			var r6: Rect2 = layer.bar_rects[6]
-			var raised := r6.end.y < r5.position.y
+			# whichever model is taller carries the upper frame; they must never overlap
+			var raised := not r5.intersects(r6)
 			var outer_r := Vector2(r6.position.x + r6.size.x * 0.85, r6.get_center().y)
 			var outer_l := Vector2(r6.position.x + r6.size.x * 0.15, r6.get_center().y)
 			var pr := layer.pick(cam, outer_r, u2, 0, layer.bar_rects, true)
 			var pl := layer.pick(cam, outer_l, u2, 0, layer.bar_rects, false)
 			stack_ok = raised and pr == 6 and pl == 6
-			stack_detail = "raised %s (y %.0f above %.0f), outer-right right-click %d, outer-left plain %d" % [raised, r6.end.y, r5.position.y, pr, pl]
+			stack_detail = "apart %s (y %.0f-%.0f and %.0f-%.0f), outer-right right-click %d, outer-left plain %d" % [raised, r6.position.y, r6.end.y, r5.position.y, r5.end.y, pr, pl]
 	for j in 3:
 		print("PROBE picks info  %s in reach: %d (bars %d); chest clicks wrong unit %d (other team %d), bar clicks wrong unit %d (other team %d)" % [
 			names[j], tried[j], bar_tried[j], wrong[j][0], wrong_team[j][0], wrong[j][1], wrong_team[j][1]])
