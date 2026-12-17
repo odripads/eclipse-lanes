@@ -711,4 +711,10 @@ func _comet() -> void:    # a tail streaming back along -z from a blunt head: fl
 	for q in 3:
 		var a := PI * q / 3.0
 		var d := Vector3(cos(a), sin(a), 0)
-		quad(d * -0.5, d * 0.5, d * 0.5 + Vector3(0, 0, -1), d * -0.5 + Vector3(0, 0, -1), Color.WHITE)
+		for j in 4:   # drawn out thin, and gone by its end
+			var t0 := j / 4.0
+			var t1 := (j + 1) / 4.0
+			var w0 := 0.5 * (1.0 - 0.8 * t0)
+			var w1 := 0.5 * (1.0 - 0.8 * t1)
+			quad(d * -w0 + Vector3(0, 0, -t0), d * -w1 + Vector3(0, 0, -t1), d * w1 + Vector3(0, 0, -t1), d * w0 + Vector3(0, 0, -t0),
+				Color(1, 1, 1, 1.0 - t0 * t0), Color(1, 1, 1, 1.0 - t1 * t1), [Vector2(t0, 0), Vector2(t1, 0), Vector2(t1, 1), Vector2(t0, 1)])

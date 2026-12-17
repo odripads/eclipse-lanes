@@ -130,10 +130,22 @@ func _windra(c: Cast) -> bool:
 ## Links from `a` to `b`, alternately on edge, each appearing as the front passes.
 func _chain(a: Vector3, b: Vector3, life: float, secs: float) -> void:
 	var len := a.distance_to(b)
-	var snapped := maxf(snappedf(len, 0.5), 0.5)
-	var mm := along_line("chain:%d" % roundi(secs * 100.0), "link", snapped, 0.52, secs, func(l: Kit.Layout, k: int, z: float, t: float) -> void:
+	var snapped := span(len)
+	kit.play(_links(snapped, secs), (a + b) * 0.5, 0.0, {move = Kit.FLOAT, p = v4(), pop = 0.04, basis = Kit.along(b - a, Vector3(1, 1, len / snapped)), life = life, out = 0.15, air = true, glow = 0.15, reach = len})
+
+func _links(len: float, secs: float) -> MultiMesh:
+	return along_line("chain:%d" % roundi(secs * 100.0), "link", len, 0.52, secs, func(l: Kit.Layout, k: int, z: float, t: float) -> void:
 		l.add(Vector3(0, 0, z), Basis(Vector3.BACK, (k % 2) * PI * 0.5 + 0.4).scaled(Vector3.ONE * 0.8), t))
-	kit.play(mm, (a + b) * 0.5, 0.0, {move = Kit.FLOAT, p = v4(), pop = 0.04, basis = Kit.along(b - a, Vector3(1, 1, len / snapped)), life = life, out = 0.15, air = true, glow = 0.15, reach = len})
+
+func _bites(len: float) -> MultiMesh:
+	return along_line("biteline", "ice", len, 0.55, 0.1, func(l: Kit.Layout, k: int, z: float, t: float) -> void:
+		l.add(Vector3(l.f(-0.25, 0.25), 0, z), Kit.leaning(0.0, 0.5, Vector3.ONE * l.f(0.8, 1.2), k * 1.3), t))
+
+func warm() -> void:
+	for m in range(1, SPANS + 1):
+		_links(m, 0.12)
+		_links(m, 0.0)
+		_bites(m)
 
 func _splinters(at: Vector3) -> void:
 	glow(at + up(1.0), 2.2, Color(1.0, 0.95, 0.7), 0.12)
@@ -245,9 +257,8 @@ func _rylith(c: Cast) -> bool:
 			motes(c.a, 8, 0.7, Color(0.6, 1.0, 0.85), 0.8, 2.6)
 			return true
 		[2, 3]:    # Frostbite: frost races along the ground to its victim
-			var mm := along_line("biteline", "ice", maxf(c.len - 1.0, 1.0), 0.55, 0.1, func(l: Kit.Layout, k: int, z: float, t: float) -> void:
-				l.add(Vector3(l.f(-0.25, 0.25), 0, z), Kit.leaning(0.0, 0.5, Vector3.ONE * l.f(0.8, 1.2), k * 1.3), t))
-			kit.play(mm, kit.down((c.a + c.b) * 0.5), c.yaw, {p = v4(0.05, 1.0), tint = ICE_LIT, tint2 = ICE_DIM, life = 0.45, out = 0.15, reach = c.len, glow = 0.25})
+			var far := maxf(c.len - 1.0, 1.0)
+			kit.play(_bites(span(far)), kit.down((c.a + c.b) * 0.5), c.yaw, {size = Vector3(1, 1, far / span(far)), p = v4(0.05, 1.0), tint = ICE_LIT, tint2 = ICE_DIM, life = 0.45, out = 0.15, reach = c.len, glow = 0.25})
 			return true
 		[2, 20]:   # ... and shuts a cage of it round them
 			kit.mark(Kit.FROSTBITE, c.b, Vector2(2.2, 2.2), 0.0, {tint = Color(0.45, 0.72, 1.0), tint2 = SNOW, life = 1.3, grow = 0.1, delay = 0.08})

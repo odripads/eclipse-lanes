@@ -826,6 +826,8 @@ func _warm_heroes(at: Vector2) -> Array:
 	var made: Array = []
 	for w: Array in WARM:
 		spell(w[0], 0, at, at + Vector2(w[4], 0), w[3], w[5], w[1], w[2])
+	for k in [0, 6, 11]:   # one hero of each spell file
+		(_book[k] as Spells).warm()
 	for w: Array in WARM_ZONES:
 		var pieces: Array = []
 		made.append(_make_zone(PackedFloat32Array([at.x, at.y, at.x + w[3], at.y, w[2], 0, w[0], 2.0, -1, -1, 0, w[1]]), 0, pieces))

@@ -29,7 +29,7 @@ func shot(hero: int, root: Node3D) -> void:
 			body(root, "tusk", Vector3(0, 0, -0.3), Basis(Vector3.RIGHT, PI * 0.5) * Basis.from_scale(Vector3(0.6, 1.2, 0.6)), {tint = Color(0.75, 0.55, 0.35)})
 		8:     # Malvessa: a little skull trailing green ghost fire
 			facing(root, "skull", 1.2, {glow = 0.3})
-			body(root, "comet", Vector3(0, 0, 0.05), Basis.from_scale(Vector3(0.95, 0.95, 1.9)), {look = Kit.RIBBON, tint = Color(0.12, 0.5, 0.36), tint2 = Color(0.75, 1.0, 0.8)})
+			body(root, "comet", Vector3(0, 0, 0.05), Basis.from_scale(Vector3(0.95, 0.95, 1.9)), {look = Kit.RIBBON, tint = Color(0.12, 0.55, 0.22), tint2 = Color(0.8, 1.0, 0.7)})
 		9:     # Kardun: a brass shell with tracer behind it
 			body(root, "shell", Vector3.ZERO, Basis.from_scale(Vector3(1.15, 1.15, 1.15)), {tint = Color(1.0, 0.85, 0.5), glow = 0.2})
 			body(root, "drop", Vector3(0, 0, -0.4), Basis(Vector3.RIGHT, -PI * 0.5) * Basis.from_scale(Vector3(0.9, 2.6, 0.9)), {look = Kit.LIGHT, tint = Color(1.0, 0.6, 0.2), tint2 = Color(1.0, 0.95, 0.7)})

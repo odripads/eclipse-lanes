@@ -32,6 +32,16 @@ func _init(f: Fx, k: Kit) -> void:
 func cast(_c: Cast) -> bool:
 	return false
 
+## Loading: build the layouts whose casts are as long as the target is far (or turned as the
+## caster faces), so no distance ever builds one mid-match.
+func warm() -> void:
+	pass
+
+## The length in metres a layout for a cast `len` long is built at. Stretch it by len / span(len).
+const SPANS := 22
+static func span(len: float) -> float:
+	return clampf(roundf(len), 1.0, SPANS)
+
 ## The pieces of a lasting area (Fx tells them to die when it ends), or null.
 func zone(_kind: int, _c: Cast, _left: float, _follow: Node3D) -> Variant:
 	return null

@@ -203,10 +203,8 @@ func _dazelle(c: Cast) -> bool:
 			var secs := maxf(c.dur, 0.25)
 			kit.mark(Kit.STAVE, mid, Vector2(c.r, c.len * 0.5), c.yaw, {tint = Color(0.95, 0.72, 0.3), tint2 = CREAM, life = 1.05, grow = secs, out = 0.4})
 			_toll(c.a + up(5.2), 2.2)
-			var mm := along_line("pealnotes", "note", c.len, 1.7, secs, func(l: Kit.Layout, k: int, z: float, t: float) -> void:
-				l.add(Vector3((1.0 if k % 2 == 0 else -1.0) * 0.45, 0.5 + 0.35 * (k % 3), z), FACE.scaled(Vector3.ONE * 1.6), t))
 			# notes stand facing the eye, so the line is laid out turned by the cast's yaw first
-			kit.play(_turned(mm, "pealnotes", c.yaw), mid, 0.0, {move = Kit.FLOAT, p = v4(1.4, 0.12), pop = 0.1, tint = CREAM, tint2 = Color(0.7, 0.48, 0.2), glow = 0.35, life = 0.9, out = 0.3, reach = c.len})
+			kit.play(_peal_notes(c.len, secs, c.yaw), mid, 0.0, {move = Kit.FLOAT, p = v4(1.4, 0.12), pop = 0.1, tint = CREAM, tint2 = Color(0.7, 0.48, 0.2), glow = 0.35, life = 0.9, out = 0.3, reach = c.len})
 			var waves := Kit.cluster("pealwaves", "arcwall", func(l: Kit.Layout) -> void:
 				for k in 3:
 					l.add(Vector3(0, 0.1, -1.7 - 1.3 * k), Basis.from_scale(Vector3(1.7 - 0.25 * k, 1.9 - 0.3 * k, 1.7 - 0.2 * k))))
@@ -239,6 +237,15 @@ func _dazelle(c: Cast) -> bool:
 
 ## `mm`'s pieces placed as if the cluster were turned by `yaw`, but each keeping its own
 ## attitude (notes that must face the eye).
+func _peal_notes(len: float, secs: float, yaw: float) -> MultiMesh:
+	return _turned(along_line("pealnotes", "note", len, 1.7, secs, func(l: Kit.Layout, k: int, z: float, t: float) -> void:
+		l.add(Vector3((1.0 if k % 2 == 0 else -1.0) * 0.45, 0.5 + 0.35 * (k % 3), z), FACE.scaled(Vector3.ONE * 1.6), t)), "pealnotes", yaw)
+
+## Peal always runs its full 700 units.
+func warm() -> void:
+	for q in range(-12, 13):
+		_peal_notes(700.0 * Defs.S, 0.35, q * PI / 12.0)
+
 func _turned(mm: MultiMesh, name: String, yaw: float) -> MultiMesh:
 	var q := roundi(yaw / (PI / 12.0))
 	return Kit.cluster("%s:%d:%d" % [name, mm.instance_count, q], "note", func(l: Kit.Layout) -> void:

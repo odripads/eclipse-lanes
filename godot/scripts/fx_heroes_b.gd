@@ -11,9 +11,8 @@ const STEEL_LIT := Color(0.94, 0.97, 1.0)
 const STEEL_DIM := Color(0.36, 0.37, 0.46)
 const BLOOD := Color(0.86, 0.14, 0.1)
 const BONE := Color(0.96, 0.92, 0.8)
-const GHOST_GREEN := Color(0.3, 0.86, 0.66)
 const FIRE_GREEN := Color(0.16, 0.8, 0.34)
-const HEX := Color(0.55, 0.9, 0.35)
+const HEX := Color(0.2, 0.84, 0.36)
 const BRASS := Color(1.0, 0.8, 0.46)
 const TRACER := Color(1.0, 0.86, 0.42)
 const POWDER := Color(0.46, 0.42, 0.4)
@@ -44,7 +43,7 @@ func missile(kind: int, hero: int, root: Node3D) -> bool:
 	match [hero, kind]:
 		[8, 19]:   # Soul Drain: a howling skull, its jaw full of ghost fire
 			facing(root, "skull", 2.2, {tint = BONE, glow = 0.25})
-			body(root, "comet", Vector3(0, 0, 0.2), Basis.from_scale(Vector3(1.9, 1.9, 3.4)), {look = Kit.RIBBON, tint = Color(0.1, 0.5, 0.42), tint2 = Color(0.72, 1.0, 0.86)})
+			body(root, "comet", Vector3(0, 0, 0.2), Basis.from_scale(Vector3(1.9, 1.9, 3.4)), {look = Kit.RIBBON, tint = Color(0.1, 0.55, 0.22), tint2 = Color(0.8, 1.0, 0.7)})
 			return true
 		[9, 10]:   # Clockwork Grenade: a cage of cogs round a lit fuse
 			var spin := Node3D.new()
@@ -74,13 +73,19 @@ func _petal_rain(at: Vector3, n: int, r: float, o := {}) -> Variant:
 	d.merge(o, true)
 	return kit.play(mm, at, 0.0, d)
 
+func _racing(len: float) -> MultiMesh:
+	return along_line("rootrace", "root", len, 1.5, 0.14, func(l: Kit.Layout, k: int, z: float, t: float) -> void:
+		l.add(Vector3(0.25 * (1.0 if k % 2 == 0 else -1.0), -0.1, z - 0.85), Basis(Vector3.UP, 0.18 * (1.0 if k % 2 == 0 else -1.0)).scaled(Vector3(1.7, 1.7, 1.8)), t))
+
+func warm() -> void:
+	for m in range(1, SPANS + 1):
+		_racing(m)
+
 func _sylvarch(c: Cast) -> bool:
 	match [c.slot, c.kind]:
 		[0, 8]:    # Sprout: roots dive and leap along the ground, then leaves shut on it
 			if c.len > 1.0:
-				var mm := along_line("rootrace", "root", c.len, 1.5, 0.14, func(l: Kit.Layout, k: int, z: float, t: float) -> void:
-					l.add(Vector3(0.25 * (1.0 if k % 2 == 0 else -1.0), -0.1, z - 0.85), Basis(Vector3.UP, 0.18 * (1.0 if k % 2 == 0 else -1.0)).scaled(Vector3(1.7, 1.7, 1.8)), t))
-				kit.play(mm, kit.down((c.a + c.b) * 0.5), c.yaw, {p = v4(0.07, 0.8), tint = BARK, life = 0.65, out = 0.2, reach = c.len})
+				kit.play(_racing(span(c.len)), kit.down((c.a + c.b) * 0.5), c.yaw, {size = Vector3(1, 1, c.len / span(c.len)), p = v4(0.07, 0.8), tint = BARK, life = 0.65, out = 0.2, reach = c.len})
 			_bud(c.b, 1.0, 0.12)
 			return true
 		[1, 11]:   # Living Grove: blossom thrown up as it takes root (the grove is its zone)
@@ -96,25 +101,35 @@ func _sylvarch(c: Cast) -> bool:
 			thrown("leaf", c.b, 12, 0.7, 0.6, 0.9, 3.0, 6.0, {tint = GREEN, tint2 = GREEN_DARK, life = 0.9})
 			return true
 		[3, 11]:   # Overgrowth: bramble heaves up over everything, outward from him
-			kit.mark(Kit.THICKET, c.a, Vector2(c.r, c.r), 0.0, {tint = GREEN, tint2 = Color(0.85, 0.95, 0.55), life = 1.15, grow = 0.3, out = 0.35, clear = 0.95})
-			var canes := Kit.cluster("thicket:%d" % key(c.r), "cane", func(l: Kit.Layout) -> void:
-				for k in 26:
-					var p := Kit.out(TAU * k * 0.382, c.r * sqrt((k + 0.8) / 26.0) * 0.92)
-					l.add(p, Basis(Vector3.UP, l.f(0, TAU)).scaled(Vector3(3.6, 3.4, 3.8) * l.f(0.8, 1.15)), 0.26 * p.length() / c.r, 1.0, l.shade(Color.WHITE)))
-			kit.play(canes, c.a, 0.0, {p = v4(0.12, 2.0), tint = Color.WHITE, tint2 = Color(0.4, 0.42, 0.3), life = 0.85, out = 0.25, reach = c.r + 3.0})
-			# rosettes of broad leaves the briar grows out of, and bare thorns as tall as a man
-			var bush := Kit.cluster("thicketleaf:%d" % key(c.r), "leaf", func(l: Kit.Layout) -> void:
-				for k in 17:
-					var p := Kit.out(TAU * (k * 0.382 + 0.2), c.r * sqrt((k + 0.5) / 17.0) * 0.9)
-					for q in 4:
-						var a := TAU * (q + l.f(-0.2, 0.2)) / 4.0 + k
-						l.add(p + Kit.out(a, 0.2), Basis(Vector3.UP, a) * Basis(Vector3.RIGHT, -l.f(0.5, 0.95)) * Basis.from_scale(Vector3(3.0, 2.4, 2.5) * l.f(0.8, 1.1)), 0.26 * p.length() / c.r + 0.02 * q, 1.0, l.shade(Color.WHITE, 0.22)))
-			kit.play(bush, c.a, 0.0, {p = v4(0.14, 1.5), tint = GREEN, tint2 = GREEN_DARK, life = 0.85, out = 0.25, reach = c.r + 3.0})
-			var thorns := Kit.cluster("thicketthorn:%d" % key(c.r), "tusk", func(l: Kit.Layout) -> void:
-				for k in 16:
-					var p := Kit.out(TAU * (k * 0.382 + 0.55), c.r * sqrt((k + 1.0) / 16.0) * 0.9)
-					l.add(p, Kit.leaning(l.f(0, TAU), l.f(0.1, 0.4), Vector3(1.5, l.f(2.0, 3.0), 1.5)), 0.05 + 0.26 * p.length() / c.r))
-			kit.play(thorns, c.a, 0.0, {p = v4(0.07, 3.0), tint = Color(0.72, 0.46, 0.34), tint2 = Color(0.3, 0.2, 0.16), life = 0.8, out = 0.2, reach = c.r + 3.0})
+			# the floor is dark, so the briar stands out on it; its middle goes first, and units show
+			kit.mark(Kit.THICKET, c.a, Vector2(c.r, c.r), 0.0, {tint = Color(0.32, 0.55, 0.2), tint2 = Color(0.85, 0.95, 0.55), life = 1.15, grow = 0.3, out = 0.35, clear = 0.62})
+			for ring in 2:
+				var inner := ring == 0
+				var fits := func(p: Vector3) -> bool: return (p.length() < c.r * 0.6) == inner
+				var name := "%d:%d" % [ring, key(c.r)]
+				var life := 0.46 if inner else 0.95
+				var canes := Kit.cluster("thicket:" + name, "cane", func(l: Kit.Layout) -> void:
+					for k in 26:
+						var p := Kit.out(TAU * k * 0.382, c.r * sqrt((k + 0.8) / 26.0) * 0.92)
+						if fits.call(p):
+							l.add(p, Basis(Vector3.UP, l.f(0, TAU)).scaled(Vector3(3.6, 3.4, 3.8) * l.f(0.8, 1.15)), 0.26 * p.length() / c.r, 1.0, l.shade(Color.WHITE)))
+				kit.play(canes, c.a, 0.0, {p = v4(0.1, 2.0), tint = Color.WHITE, tint2 = Color(0.4, 0.42, 0.3), life = life, out = 0.18, reach = c.r + 3.0})
+				# rosettes of broad leaves the briar grows out of, and bare thorns as tall as a man
+				var bush := Kit.cluster("thicketleaf:" + name, "leaf", func(l: Kit.Layout) -> void:
+					for k in 17:
+						var p := Kit.out(TAU * (k * 0.382 + 0.2), c.r * sqrt((k + 0.5) / 17.0) * 0.9)
+						if not fits.call(p):
+							continue
+						for q in 4:
+							var a := TAU * (q + l.f(-0.2, 0.2)) / 4.0 + k
+							l.add(p + Kit.out(a, 0.2), Basis(Vector3.UP, a) * Basis(Vector3.RIGHT, -l.f(0.5, 0.95)) * Basis.from_scale(Vector3(3.0, 2.4, 2.5) * l.f(0.8, 1.1)), 0.26 * p.length() / c.r + 0.02 * q, 1.0, l.shade(Color.WHITE, 0.22)))
+				kit.play(bush, c.a, 0.0, {p = v4(0.12, 1.5), tint = GREEN, tint2 = GREEN_DARK, life = life, out = 0.18, reach = c.r + 3.0})
+				var thorns := Kit.cluster("thicketthorn:" + name, "tusk", func(l: Kit.Layout) -> void:
+					for k in 16:
+						var p := Kit.out(TAU * (k * 0.382 + 0.55), c.r * sqrt((k + 1.0) / 16.0) * 0.9)
+						if fits.call(p):
+							l.add(p, Kit.leaning(l.f(0, TAU), l.f(0.1, 0.4), Vector3(1.5, l.f(2.0, 3.0), 1.5)), 0.05 + 0.26 * p.length() / c.r))
+				kit.play(thorns, c.a, 0.0, {p = v4(0.07, 3.0), tint = Color(0.72, 0.46, 0.34), tint2 = Color(0.3, 0.2, 0.16), life = life, out = 0.18, reach = c.r + 3.0})
 			shake(c.a, 0.2)
 			return true
 		[3, 8]:    # ... and binds everyone in it
@@ -223,16 +238,16 @@ func _skulls(name: String, at: Vector3, n: int, r: float, size: float, o: Dictio
 func _malvessa(c: Cast) -> bool:
 	match [c.slot, c.kind]:
 		[1, 2]:    # Hex: a thread of green across to the victim
-			flown("comet", c.a + up(1.6), c.b + up(1.1), 0.14, Vector3(1.0, 1.0, 2.6), {look = Kit.RIBBON, tint = Color(0.2, 0.45, 0.12), tint2 = Color(0.85, 1.0, 0.55)})
+			flown("comet", c.a + up(1.6), c.b + up(1.1), 0.14, Vector3(1.0, 1.0, 2.6), {look = Kit.RIBBON, tint = Color(0.1, 0.55, 0.22), tint2 = Color(0.8, 1.0, 0.7)})
 			return true
 		[1, 9]:    # ... the crooked eye opens under it, skulls laughing out of the smoke
-			kit.mark(Kit.HEXEYE, c.b, Vector2(3.4, 3.4), -0.5, {tint = HEX, tint2 = Color(0.95, 1.0, 0.7), life = 1.1, grow = 0.2, out = 0.35})
-			smoke(c.b, 7, 1.2, 1.4, HEX, Color(0.16, 0.3, 0.14), 0.5, 2.0)
+			kit.mark(Kit.HEXEYE, c.b, Vector2(3.4, 3.4), -0.5, {tint = HEX, tint2 = Color(0.86, 1.0, 0.7), life = 1.1, grow = 0.2, out = 0.35})
+			smoke(c.b, 7, 1.2, 1.4, HEX, Color(0.06, 0.28, 0.14), 0.5, 2.0)
 			_skulls("hex", c.b, 4, 1.9, 1.35, {})
 			return true
 		[2, 3]:    # Earth Spike: the ground tears and tusks stab up, one pair after another
 			var mid := kit.down((c.a + c.b) * 0.5)
-			kit.mark(Kit.RIFT, mid, Vector2(c.r, c.len * 0.5), c.yaw, {tint = Color(0.45, 0.95, 0.72), tint2 = BONE, life = 1.05, grow = 0.3, out = 0.4})
+			kit.mark(Kit.RIFT, mid, Vector2(c.r, c.len * 0.5), c.yaw, {tint = HEX, tint2 = BONE, life = 1.05, grow = 0.3, out = 0.4})
 			var mm := along_line("tusks:%d" % key(c.r), "tusk", c.len, 0.8, 0.28, func(l: Kit.Layout, k: int, z: float, t: float) -> void:
 				var s := 1.0 if k % 2 == 0 else -1.0
 				var h := l.f(2.3, 3.1)
