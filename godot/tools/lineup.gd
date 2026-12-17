@@ -1,7 +1,7 @@
 # Model review sheet: every hero and summon side by side, as the game dresses them.
 #   godot --path godot -s tools/lineup.gd -- OUT.png [--names hero14,summon_bear] [--clip idle] [--at 0.4]
-#                                          [--view game|close] [--cols 6] [--team 0|1] [--form bear|stone]
-# "game" is the match camera's pitch and the size units really have on screen (x2); "close" is a
+#                                          [--view game|close] [--cols 6] [--team 0|1] [--form bear|stone] [--outline 1]
+# "bust" is the HUD portrait; --outline 1 adds the in-match team outline. "game" is the match camera's pitch and the size units really have on screen (x2); "close" is a
 # three-quarter beauty view. Needs a window (run it off-screen with no_focus, see docs/art.md).
 extends SceneTree
 
@@ -9,7 +9,7 @@ const DEFAULT := "hero0,hero1,hero2,hero3,hero4,hero5,hero6,hero7,hero8,hero9,he
 var _frames := 0
 var _out := ""
 var _cells: Array = []
-var _opt := {"names": DEFAULT, "clip": "idle", "at": "0.35", "view": "close", "cols": "6", "team": "0", "form": ""}
+var _opt := {"names": DEFAULT, "clip": "idle", "at": "0.35", "view": "close", "cols": "6", "team": "0", "form": "", "outline": "0"}
 
 func _initialize() -> void:
 	var a := OS.get_cmdline_user_args()
@@ -24,6 +24,13 @@ func _build() -> void:
 	var close: bool = _opt["view"] == "close"
 	var px := Vector2i(420, 480) if close else Vector2i(300, 300)
 	for n in names:
+		if _opt["view"] == "bust":
+			var p := Portrait.new()
+			root.add_child(p)
+			p.setup(Vector2i(300, 300), false)
+			p.show_unit(n, int(_opt["team"]))
+			_cells.append([n, p])
+			continue
 		var vp := SubViewport.new()
 		vp.size = px
 		vp.own_world_3d = true
@@ -61,6 +68,13 @@ func _build() -> void:
 		var tint := Models.BEAR_FORM_TINT if _opt["form"] == "bear" else Color(0, 0, 0, 0)
 		Models.dress(m, n, team, tint)
 		m.rotation_degrees.y = 25.0
+		if _opt["outline"] == "1":
+			for mi: MeshInstance3D in m.find_children("*", "MeshInstance3D", true, false):
+				var keep: Array = range(mi.get_surface_override_material_count()).map(mi.get_surface_override_material)
+				mi.mesh = Models.outline_mesh(mi.mesh)
+				for si in keep.size():
+					mi.set_surface_override_material(si, keep[si])
+				mi.material_overlay = UnitView.outline_material(team)
 		var ap := m.find_child("AnimationPlayer", true, false) as AnimationPlayer
 		if ap:
 			var clip: String = Models.spec(n)["clips"].get(_opt["clip"], _opt["clip"])

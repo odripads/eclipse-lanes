@@ -281,7 +281,9 @@ func setup(w: World, i: int, row: PackedFloat32Array, base: int, player: bool) -
 	_prev_yaw = yaw
 	model.rotation.y = yaw
 
-## Strengthen the dressed material's Fresnel rim and lift it slightly toward the team hue.
+## Strengthen the dressed material's Fresnel rim and lift it a little off the ground. The
+## sculpted heroes wear their team colour and have the outline, so no team haze over the
+## paint, and their painted glow (eyes, runes, crystals) keeps its full strength.
 ## Models.dress caches by hero and team, so this stays shared and the guard makes restarts idempotent.
 func _apply_hero_rim() -> void:
 	for mi in model.find_children("*", "MeshInstance3D", true, false):
@@ -292,12 +294,15 @@ func _apply_hero_rim() -> void:
 				continue
 			mat.set_meta("hero_separated", true)
 			mat.rim_enabled = true
-			mat.rim = 0.72
+			mat.rim = 0.6
 			mat.rim_tint = 0.6
-			mat.albedo_color = mat.albedo_color.lightened(0.06)
-			mat.emission_enabled = true
-			mat.emission = Defs.TEAM[team].darkened(0.35)
-			mat.emission_energy_multiplier = 0.14
+			mat.albedo_color = Color(mat.albedo_color.r * 1.14, mat.albedo_color.g * 1.14, mat.albedo_color.b * 1.14)
+			if mat.emission_enabled and mat.emission_texture != null:
+				mat.emission_energy_multiplier = maxf(mat.emission_energy_multiplier, 1.0)
+			else:
+				mat.emission_enabled = true
+				mat.emission = Defs.TEAM[team].darkened(0.35)
+				mat.emission_energy_multiplier = 0.14
 
 ## The team-coloured silhouette on every mesh of a hero's model (per instance: the
 ## portraits draw the same shared materials without it). Off while the hero lies dead.

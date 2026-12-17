@@ -107,12 +107,34 @@ func _frame() -> void:
 		var d := h * 0.5 / tan(deg_to_rad(cam.fov * 0.5)) * 1.25
 		cam.position = look + Vector3(0, h * 0.12, d)
 		cam.look_at(look, Vector3.UP)
+	elif _head_at() != Vector3.INF:
+		# head and shoulders round the head bone, whatever horns, plumes, chimneys or boulders
+		# rise over it; a crest counts, up to about a head's height more
+		var at := _head_at()
+		var unit := maxf(at.y, h * 0.78)
+		var lo := at.y - unit * 0.17
+		var hi := clampf(top, at.y + unit * 0.14, at.y + unit * 0.36)
+		var look := Vector3(at.x, (lo + hi) * 0.5, at.z)
+		var d := (hi - lo) * 0.5 / tan(deg_to_rad(cam.fov * 0.5)) * 1.08
+		cam.position = look + Vector3(d * 0.28, d * 0.1, d)
+		cam.look_at(look, Vector3.UP)
 	else:
 		var look := Vector3(0, top - h * 0.2, 0)
 		var d := h * 0.24 / tan(deg_to_rad(cam.fov * 0.5)) * 1.1
 		cam.position = look + Vector3(d * 0.28, h * 0.04, d)
 		cam.look_at(look, Vector3.UP)
 	rim.position = Vector3(-1.2, top, -1.6)
+
+## Where the model's head bone is in its idle pose (model space of this world), or INF.
+func _head_at() -> Vector3:
+	for s in model.find_children("*", "Skeleton3D", true, false):
+		var sk := s as Skeleton3D
+		var b := sk.find_bone("head")
+		if b >= 0:
+			if anim and anim.is_playing():
+				anim.seek(0.0, true)
+			return sk.global_transform * sk.get_bone_global_pose(b).origin
+	return Vector3.INF
 
 static func _bounds(n: Node) -> AABB:
 	var out := AABB()
