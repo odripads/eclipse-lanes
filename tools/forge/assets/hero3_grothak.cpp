@@ -9,9 +9,11 @@ using namespace mkt;
 
 namespace {
 struct Mats {
-    int st[3], dk[3], lt[3], joint, moss, mossDk, amber, crystal, eye, dark, tooth, rope, team, teamHi, teamDk;
+    int st[3], dk[3], lt[3], joint, moss, mossDk, amber, crystal, amberDk, eye, dark, tooth, rope, team, teamHi, teamDk;
 };
 constexpr float F = .15f;      // ankle height
+constexpr float HEART = .19f;   // how far the heart sits below the chest bone
+constexpr float HS = 1.2f;      // the head is sculpted at 1 and worn at this size
 constexpr float FIST = .353f;   // wrist height of a fist resting on its knuckles
 
 // A boulder: an ellipsoid cut by n planes at jittered support distances.
@@ -69,7 +71,7 @@ D moss(v3 p, float base, float y0, float ph, const Mats& m, float th = .03f, flo
     float n = fbm(p * 3.4f + v3(ph * 3.1f, 0, ph), 2, 5u), tuft = fbm(p * 9.f, 2, 9u);
     float line = std::min(p.y - y0 - w, (bare - n) * .24f);
     float d = smax(base - th * sat(line / .05f + .35f) - .016f * tuft, -line, .03f) * .8f;
-    return {d, line < .03f || tuft < -.2f ? m.mossDk : m.moss};
+    return {d, line < .03f || tuft < -.3f ? m.mossDk : m.moss};
 }
 // A broken standing stone growing from o along dir: five-sided, tapering, its top sheared off at a slant.
 D spire(v3 p, v3 o, v3 dir, v3 nrm, float w, float h, float slant, const Mats& m) {
@@ -78,9 +80,20 @@ D spire(v3 p, v3 o, v3 dir, v3 nrm, float w, float h, float slant, const Mats& m
     int i = (int)std::lround(an / sec + .2f) + 5;
     float b = an + .2f * sec - sec * (i - 5);
     float t = sat(q.y / h);
-    float d = R * std::cos(b) - w * (1 - .42f * t - .12f * smoothstep(.45f, .5f, t));
-    d = std::max(d * .72f, std::max((q.y - h + slant * q.x) / std::sqrt(1 + slant * slant), -q.y - .05f));
-    return {d, q.y - h + slant * q.x > -.035f ? m.lt[0] : m.lt[(i * 2) % 3]};
+    float d = R * std::cos(b) - w * (1.12f - .55f * t);
+    float cut = (q.y - h + slant * q.x) / std::sqrt(1 + slant * slant);
+    float chip = dot(q - v3(0, h * .62f, 0), normalize(v3(slant > 0 ? -1.f : 1.f, .42f, .5f))) - w * .52f;   // a flake lost from the far shoulder
+    d = std::max(d * .72f, std::max(std::max(cut, chip), -q.y - .05f));
+    return {d, cut > -.03f || chip > -.012f ? m.lt[0] : t < .3f ? m.st[i % 3] : m.lt[1 + i % 2]};
+}
+
+// Cut amber: a six-sided spike, widest a third of the way up, its facets painted light and dark by turns.
+D shard(v3 p, float w, float h, const Mats& m) {
+    float an = std::atan2(p.z, p.x), sec = PI / 3;
+    int i = (int)std::floor(an / sec) + 6;
+    float R = length(v2(p.x, p.z)) * std::cos(an - sec * (i - 6 + .5f)), t = p.y / h;
+    float prof = t < .34f ? mixf(.62f, 1.f, t / .34f) : (1 - t) / .66f;
+    return {std::max((R - w * prof) * .9f, -p.y - .05f), (i + (t < .34f)) % 2 ? m.crystal : m.amberDk};
 }
 
 // ------------------------------------------------------------------ trunk (chest space)
@@ -96,30 +109,28 @@ D torso(v3 p, const Trunk& T, const Mats& m) {
     static const v2 V[][2] = {{{.0f, .0f}, {.13f, .1f}}, {{.13f, .1f}, {.2f, .08f}}, {{.2f, .08f}, {.33f, .17f}}, {{0, 0}, {-.14f, .07f}}, {{-.14f, .07f}, {-.2f, .15f}}, {{-.2f, .15f}, {-.36f, .14f}},
                               {{0, 0}, {.1f, -.12f}}, {{.1f, -.12f}, {.22f, -.15f}}, {{0, 0}, {-.08f, -.13f}}, {{-.08f, -.13f}, {-.2f, -.2f}}, {{0, 0}, {.02f, -.26f}}};
     float v = 1e9f;
-    v2 c{p.x, p.y + .04f};
-    for (auto& s : V) v = std::min(v, segment2(c, s[0], s[1]) - .017f + .03f * length(c));
+    v2 c{p.x, p.y + HEART};
+    for (auto& s : V) v = std::min(v, segment2(c, s[0], s[1]) - .024f + .035f * length(c));
     r = Carve(r, std::max(std::max(v, -(r.d + .035f)), .15f - p.z), m.amber);
     // the heart: a cut crystal in a socket
-    v3 k = p - v3(0, -.04f, .44f);
-    r = Carve(r, ellipsoid(k, {.12f, .13f, .12f}), m.dk[2]);
-    r = U(r, octa(k * v3(1, .78f, .9f), .135f), m.crystal);
-    r = U(r, octa((k - v3(.075f, .085f, -.03f)) * v3(1, .7f, 1), .065f), m.crystal);
+    v3 k = p - v3(0, -HEART, .455f);
+    r = Carve(r, ellipsoid(k, {.155f, .17f, .13f}), m.dk[2]);
+    r = U(r, shard(v3(k.x, k.y + .13f, k.z + .02f), .125f, .33f, m));
+    r = U(r, shard(into(k, {.05f, -.1f, .0f}, {.5f, 1, .1f}, {0, 0, 1}), .06f, .2f, m));
     return U(r, h);
 }
 D ridge(v3 p, const Trunk& T, const Mats& m) {
     float base = 1e9f;
     for (const Rock& k : T.hump) base = std::min(base, k.dist(p));
-    D r = moss(p, base, .5f + .1f * std::fabs(p.x) - .25f * std::min(p.z + .1f, 0.f), 1.f, m, .04f);
-    r = U(r, spire(p, {.02f, .56f, -.08f}, {.04f, 1, -.3f}, {0, .3f, 1}, .19f, .62f, .75f, m));
-    r = U(r, spire(p, {.27f, .5f, -.14f}, {.38f, 1, -.34f}, {-.2f, .3f, 1}, .15f, .46f, 1.f, m));
-    r = U(r, spire(p, {-.25f, .5f, -.12f}, {-.32f, 1, -.3f}, {.3f, .3f, 1}, .165f, .4f, -.9f, m));
-    r = U(r, spire(p, {-.08f, .48f, -.33f}, {-.08f, 1, -.8f}, {0, .8f, 1}, .14f, .4f, .8f, m));
-    r = U(r, spire(p, {.14f, .56f, .12f}, {.2f, 1, .02f}, {-.2f, 0, 1}, .09f, .26f, -.8f, m));
-    // amber growing in clusters between them
-    for (auto& g : {std::pair<v3, v3>{{.17f, .56f, .02f}, {.5f, 1, .5f}}, {{-.15f, .58f, .08f}, {-.2f, 1, .55f}}, {{-.4f, .48f, .1f}, {-.5f, 1, .5f}}, {{.14f, .5f, -.32f}, {.35f, 1, -.8f}}, {{-.27f, .48f, -.32f}, {-.4f, 1, -.7f}}}) {
-        v3 q = into(p, g.first, g.second, {0, 0, 1});
-        r = U(r, crystal(q, .058f, .15f, .11f, .06f), m.crystal);
-        r = U(r, crystal(into(q, {.05f, .0f, .03f}, {.6f, 1, .3f}, {0, 0, 1}), .036f, .09f, .08f, .04f), m.crystal);
+    D r = moss(p, base, .4f + .1f * std::fabs(p.x) - .25f * std::min(p.z + .1f, 0.f) + .3f * std::max(p.z - .16f, 0.f), 1.f, m, .046f, .2f);
+    r = U(r, spire(p, {.03f, .52f, -.14f}, {.06f, 1, -.34f}, {.25f, .3f, 1}, .2f, .62f, .9f, m));
+    r = U(r, spire(p, {.32f, .48f, -.16f}, {.46f, 1, -.36f}, {-.2f, .3f, 1}, .16f, .44f, 1.1f, m));
+    r = U(r, spire(p, {-.28f, .48f, -.14f}, {-.4f, 1, -.32f}, {.3f, .3f, 1}, .175f, .5f, -1.f, m));
+    r = U(r, spire(p, {-.05f, .46f, -.38f}, {-.1f, 1, -.95f}, {0, .8f, 1}, .14f, .36f, .8f, m));
+    // the amber that fills him breaks out in front of them
+    for (auto& g : {std::pair<v3, v3>{{-.13f, .54f, .08f}, {-.3f, 1, .3f}}, {{.03f, .53f, .13f}, {.3f, 1, .75f}}, {{-.27f, .5f, .13f}, {-.8f, 1, .7f}}}) {
+        float k = g.first.x == -.13f ? 1.1f : g.first.x > 0 ? .55f : .7f;
+        r = U(r, shard(into(p, g.first, g.second, {0, 0, 1}), .105f * k, .46f * k, m));
     }
     return r;
 }
@@ -131,14 +142,16 @@ D mantle(v3 p, bool team, const Mats& m) {
     float dn = std::max(.16f - p.y, 0.f);
     float prof = p.y > .16f ? std::sqrt(std::max(.05f, 1 - sq((p.y - .16f) / .66f))) : 1 + .26f * dn;
     float fold = std::sin(an * 9 + .8f * std::sin(p.y * 6));
-    float s = (rr - prof - .03f * fold * sat(dn * 3 + .25f)) * .6f;
+    float s = (rr - prof - .04f * fold * sat(dn * 3 + .2f)) * .6f;
     float top = .44f + .05f * std::cos(an * 3);
     if (team) {
         float tri = std::fabs(std::fmod(an * 2.1f + 20.3f, 1.f) - .5f) * 2;
         float hem = -.5f + .2f * tri + .13f * an * an + .04f * std::sin(an * 11);
         float side = (std::fabs(an) - 1.5f) * .6f;
         float d = std::max(std::fabs(s) - .02f, std::max(std::max(hem - p.y, p.y - top) * .75f, side));
-        return {d * .9f, p.y - hem < .045f || fold < -.82f ? m.teamDk : m.team};
+        float u = std::fabs(an) * .62f, pk = p.y + 1.15f * u;           // two nested peaks painted on the back
+        bool sigil = (std::fabs(pk - .33f) < .04f && u < .4f) || (std::fabs(pk - .17f) < .04f && u < .27f);
+        return {d * .9f, p.y - hem < .05f ? m.teamDk : sigil ? m.teamDk : m.team};
     }
     // braided rope along its collar, and two stone toggles
     float tw = .01f * std::sin(an * 46 + p.y * 60);
@@ -150,8 +163,8 @@ D mantle(v3 p, bool team, const Mats& m) {
 
 // ------------------------------------------------------------------ head
 struct Head {
-    Rock skull{{0, .13f, -.02f}, {.27f, .22f, .27f}, 21}, crest{{0, .29f, -.07f}, {.13f, .16f, .25f}, 33, {-14, 0, 0}}, muzzle{{0, -.035f, .23f}, {.18f, .105f, .165f}, 36, {}, 14, .1f};
-    Rock brow{{.11f, .168f, .2f}, {.185f, .056f, .12f}, 35, {10, 14, -17}, 12, .08f}, jaw{{0, -.1f, .15f}, {.225f, .085f, .2f}, 22, {-6, 0, 0}, 14, .1f};
+    Rock skull{{0, .13f, -.02f}, {.27f, .22f, .27f}, 21}, crest{{0, .29f, -.07f}, {.13f, .16f, .25f}, 33, {-14, 0, 0}}, muzzle{{0, -.042f, .24f}, {.175f, .098f, .165f}, 36, {}, 14, .1f};
+    Rock brow{{.118f, .178f, .205f}, {.18f, .06f, .125f}, 35, {14, 14, 19}, 12, .1f}, jaw{{0, -.11f, .15f}, {.24f, .095f, .22f}, 22, {-6, 0, 0}, 14, .1f};
     Rock cheek{{.225f, .0f, .05f}, {.1f, .19f, .15f}, 38, {0, 0, 10}, 12};
 };
 D head(v3 p, const Head& H, const Mats& m) {
@@ -159,21 +172,21 @@ D head(v3 p, const Head& H, const Mats& m) {
     D r = H.skull(p, m.st);
     r = U(r, H.crest(p, m.lt));
     r = U(r, H.cheek(q, m.st));
-    r = Carve(r, ellipsoid(rot(q - v3(.115f, .07f, .24f), {0, 0, 14}), {.088f, .056f, .075f}), m.dark);
-    r = U(r, ellipsoid(rot(q - v3(.112f, .068f, .215f), {0, 14, 16}), {.062f, .036f, .036f}), m.eye);
-    r = U(r, H.brow(q, m.lt));
+    r = Carve(r, ellipsoid(rot(q - v3(.122f, .09f, .25f), {0, 0, -16}), {.092f, .056f, .09f}), m.dark);
+    r = U(r, ellipsoid(rot(q - v3(.12f, .086f, .212f), {0, 14, -18}), {.062f, .034f, .04f}), m.eye);
+    r = U(r, H.brow(q, m.st));
     r = U(r, H.muzzle(p, m.st));
     r = U(r, rbox(p - v3(0, -.1f, .16f), {.15f, .05f, .17f}, .04f), m.dark);                                    // palate
-    r = Carve(r, ellipsoid(rot(q - v3(.052f, .03f, .375f), {0, 0, 30}), {.026f, .017f, .04f}), m.dark);         // nostrils
+    r = Carve(r, ellipsoid(rot(q - v3(.056f, .0f, .385f), {0, 0, 30}), {.034f, .022f, .05f}), m.dark);         // nostrils
     for (float x : {.032f, .084f}) r = U(r, rbox(q - v3(x, -.13f, .325f), {.021f, .026f, .021f}, .007f), m.tooth);
     float b = std::min(H.skull.dist(p), H.crest.dist(p));
-    return U(r, moss(p, b, .3f - .3f * p.z, 2.4f, m, .026f, .3f));
+    return U(r, moss(p, b, .33f + .5f * p.z, 2.4f, m, .026f, .3f));
 }
 D jaw(v3 p, const Head& H, const Mats& m) {       // hinged at the cheeks
     v3 q = mirrorX(p);
     D r = H.jaw(p, m.lt);
     r = U(r, rbox(p - v3(0, -.05f, .15f), {.15f, .03f, .15f}, .02f), m.dark);
-    return U(r, rcone(q, {.12f, -.07f, .29f}, {.135f, .075f, .345f}, .042f, .012f), m.tooth);                   // blunt tusks
+    return U(r, rcone(q, {.125f, -.08f, .31f}, {.15f, .09f, .375f}, .048f, .012f), m.tooth);                   // blunt tusks
 }
 
 // ------------------------------------------------------------------ limbs (right side, +X outward)
@@ -191,11 +204,18 @@ struct Limb {
 D shoulder(v3 p, bool big, const Limb& L, const Mats& m) {
     D r = pile(p, L.pad, m.st, m.dk[2]);
     float b = std::min(L.pad[0].dist(p), L.pad[1].dist(p));
-    r = U(r, moss(p, b, .2f, big ? .3f : 2.f, m, .036f, .13f));
-    r = U(r, spire(p, {.24f, .22f, -.06f}, {.75f, 1, -.25f}, {-.6f, .5f, .4f}, big ? .13f : .1f, big ? .34f : .24f, .9f, m));
-    if (big) r = U(r, spire(p, {.32f, .14f, .12f}, {1, .8f, .3f}, {-.6f, .8f, 0}, .095f, .24f, -.8f, m));
-    r = U(r, crystal(into(p, {.16f, .28f, .13f}, {.3f, 1, .6f}, {0, 0, 1}), .05f, .12f, .1f, .05f), m.crystal);
-    return U(r, crystal(into(p, {.1f, .28f, .17f}, {-.3f, 1, .9f}, {0, 0, 1}), .034f, .07f, .07f, .04f), m.crystal);
+    if (big) r = U(r, moss(p, b, .12f, .3f, m, .046f, .24f));
+    r = U(r, spire(p, {.24f, .2f, -.06f}, {.75f, 1, -.25f}, {-.6f, .5f, .4f}, big ? .15f : .12f, big ? .38f : .3f, .9f, m));
+    if (big) r = U(r, spire(p, {.32f, .12f, .14f}, {1, .8f, .4f}, {-.6f, .8f, 0}, .1f, .25f, -.8f, m));
+    return r;
+}
+// His clan's colours, knotted over the bare shoulder.
+D drape(v3 p, const Limb& L, const Mats& m) {
+    float b = smin(L.pad[0].dist(p), L.pad[1].dist(p), .06f), an = std::atan2(p.z, p.x - .08f);
+    float tri = std::fabs(std::fmod(an * 1.75f + 20.2f, 1.f) - .5f) * 2, fold = std::sin(an * 8 + 5 * p.y);
+    float hem = -.04f + .15f * tri + .05f * std::sin(an * 2 + 1);
+    float d = smax(b - .038f - .01f * fold, (hem - p.y) * .8f, .012f) * .85f;
+    return {d, p.y - hem < .045f ? m.teamDk : p.y - hem < .085f ? m.teamHi : m.team};
 }
 D upperArm(v3 p, const Limb& L, const Mats& m) {
     D r = pile(p, L.upper, m.dk, m.dk[2]);
@@ -212,14 +232,14 @@ D foreArm(v3 p, const Limb& L, const Mats& m) {
 }
 D wrap(v3 p, bool team, const Mats& m) {
     float R = length(v2(p.x, p.z - .015f)), an = std::atan2(p.x, p.z);
-    float y = p.y + .47f + .05f * std::cos(an + .8f), w = (y + .14f) / .07f, fr = w - std::floor(w);
+    float y = p.y + .47f + .05f * std::cos(an + .8f), w = (y + .14f) / .094f, fr = w - std::floor(w);
     if (team) {
-        float d = std::max(R - .28f - .016f * fr - .36f * (p.y + .47f), std::fabs(y) - .14f) * .85f;
+        float d = std::max(R - .282f - .014f * fr - .2f * (p.y + .47f), std::fabs(y) - .14f) * .85f;
         return {d, fr < .09f ? m.teamDk : m.teamHi};
     }
     float tw = std::sin(an * 22 + p.y * 70);
     float e = std::fabs(std::fabs(y) - .145f);
-    return {(length(v2(R - .284f - .36f * (p.y + .47f), e)) - .026f - .005f * tw) * .85f, tw > .4f ? m.lt[0] : m.rope};
+    return {(length(v2(R - .288f - .2f * (p.y + .47f), e)) - .026f - .005f * tw) * .85f, tw > .4f ? m.lt[0] : m.rope};
 }
 D fist(v3 p, const Limb& L, const Mats& m) {
     D r = pile(p, L.fist, m.st, m.dk[2]);
@@ -242,7 +262,7 @@ void build(Asset& a) {
     a.worldHeight = 100;
     a.lineDepth = .09f;
     a.modelHeight = 2.5f;
-    a.triBudget = 13400;
+    a.triBudget = 13900;
     a.texSize = 1024;
     a.voxel = a.meshVoxel = .0085f;
     a.meshErr = .08f;
@@ -251,15 +271,15 @@ void build(Asset& a) {
     Mats m;
     auto gran = [&](int c, int c2, int top, float amt) {
         Material s = stone(rgb(c), rgb(c2));
-        s.vary = .35f; s.varyScale = 2.6f; s.grain = .05f; s.edge = .7f;
+        s.vary = .35f; s.varyScale = 2.6f; s.grain = .05f; s.edge = .38f;
         s.top = rgb(top); s.topAmt = amt; s.topNoise = 2;
         return a.mat(s);
     };
-    const int ST[3] = {0xae8a64, 0x9c7855, 0x8a694c}, DK[3] = {0x86684d, 0x775b45, 0x624b3b}, LT[3] = {0xc9a67e, 0xb8946d, 0xa58260};
+    const int ST[3] = {0xae8a64, 0x9c7855, 0x8a694c}, DK[3] = {0x94745a, 0x846650, 0x705746}, LT[3] = {0xc9a67e, 0xb8946d, 0xa58260};
     for (int i = 0; i < 3; i++) {
         m.st[i] = gran(ST[i], DK[i], 0xe6c597, .5f);
         m.dk[i] = gran(DK[i], 0x52443c, 0xb3906a, .4f);
-        m.lt[i] = gran(LT[i], ST[i], 0xf8dfb4, .55f);
+        m.lt[i] = gran(LT[i], ST[i], 0xf0d4a6, .5f);
     }
     m.joint = a.mat(stone(rgb(0x54463e), rgb(0x463a34)));
     auto green = [&](int c, int c2, int top) {
@@ -270,7 +290,8 @@ void build(Asset& a) {
     m.moss = green(0x8f9e38, 0x74862f, 0xc8cb5c);
     m.mossDk = green(0x67752e, 0x546327, 0x93a044);
     m.amber = a.mat(glow(rgb(0xff8a16), 2.2f, .9f));
-    m.crystal = a.mat(glow(rgb(0xff8412), .85f, .7f));
+    m.crystal = a.mat(glow(rgb(0xffa126), .9f, .7f));
+    m.amberDk = a.mat(glow(rgb(0xd8560a), .6f, .5f));
     m.eye = a.mat(glow(rgb(0xffb12e), 2.2f, 1.f, false));
     m.dark = a.mat(flat(rgb(0x2c221d)));
     Material tooth = stone(rgb(0xe6d8ba), rgb(0xc4b08a));
@@ -288,8 +309,8 @@ void build(Asset& a) {
     a.B("spine").offset = {0, .2f, .1f};
     a.B("chest").offset = {0, .3f, .18f};
     a.B("neck").offset = {0, .1f, .44f};
-    a.B("head").offset = {0, .05f, .13f};
-    a.bone("jaw", "head", {0, -.085f, .02f});
+    a.B("head").offset = {0, .07f, .17f};
+    a.bone("jaw", "head", v3(0, -.085f, .02f) * HS);
     for (int s : {-1, 1}) a.bone("pad" + sfx(s), "clav" + sfx(s), {s * .4f, 0, 0});
 
     auto T = std::make_shared<Trunk>();
@@ -303,8 +324,8 @@ void build(Asset& a) {
     a.part("ridge", "chest", {-.76f, .24f, -.85f}, {.76f, 1.28f, .42f}, [=](v3 p) { return ridge(p, *T, m); }, 1);
     a.part("mantle", "chest", {-.86f, -.6f, -.84f}, {.86f, .54f, .12f}, [=](v3 p) { return mantle(p, true, m); }).team = true;
     a.part("collar", "chest", {-.8f, .28f, -.74f}, {.8f, .6f, .16f}, [=](v3 p) { return mantle(p, false, m); }, 2);
-    a.part("head", "head", {-.38f, -.28f, -.38f}, {.38f, .54f, .46f}, [=](v3 p) { return head(p, *H, m); }).voxel = .007f;
-    a.part("jaw", "jaw", {-.26f, -.23f, -.1f}, {.26f, .12f, .42f}, [=](v3 p) { return jaw(p, *H, m); }).voxel = .007f;
+    a.part("head", "head", v3(-.38f, -.28f, -.38f) * HS, v3(.38f, .54f, .46f) * HS, [=](v3 p) { D d = head(p / HS, *H, m); d.d *= HS; return d; }).voxel = .007f;
+    a.part("jaw", "jaw", v3(-.28f, -.25f, -.12f) * HS, v3(.28f, .14f, .44f) * HS, [=](v3 p) { D d = jaw(p / HS, *H, m); d.d *= HS; return d; }).voxel = .007f;
     for (int s : {-1, 1}) {
         auto mir = [s](v3 p) { return v3(p.x * s, p.y, p.z); };
         auto P = [&](const std::string& n, const std::string& bone, v3 lo, v3 hi, ShapeFn f, int g = 0) -> Part& {
@@ -312,6 +333,7 @@ void build(Asset& a) {
             return a.part(n + sfx(s), bone + sfx(s), lo, hi, [=](v3 p) { return f(mir(p)); }, g);
         };
         P("pad", "pad", {-.34f, -.36f, -.42f}, {.66f, .58f, .42f}, [=](v3 p) { return shoulder(p, s < 0, *L, m); });
+        if (s > 0) P("drape", "pad", {-.38f, -.24f, -.46f}, {.6f, .5f, .46f}, [=](v3 p) { return drape(p, *L, m); }).team = true;
         P("arm", "arm", {-.27f, -.72f, -.28f}, {.3f, .22f, .28f}, [=](v3 p) { return upperArm(p, *L, m); });
         P("fore", "fore", {-.31f, -.8f, -.33f}, {.4f, .2f, .34f}, [=](v3 p) { return foreArm(p, *L, m); });
         P("wrap", "fore", {-.36f, -.68f, -.34f}, {.36f, -.24f, .37f}, [=](v3 p) { return wrap(p, true, m); }).team = true;

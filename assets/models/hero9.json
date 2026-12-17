@@ -9,7 +9,7 @@
   ],
   "height": 1.62,
   "scale": 0.9821578,
-  "triangles": 13376,
+  "triangles": 13378,
   "bones": 26,
   "materials": ["body", "team"],
   "team_default": [0.1843137, 0.3333333, 0.7215686]

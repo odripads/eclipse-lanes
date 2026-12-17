@@ -392,7 +392,7 @@ void build(Asset& a) {
     a.bone("drum", "cannon", {0, 0, 0});
     { Bone& q = a.B("beard"); q.dyn = true; q.tip = {0, -.36f, .28f}; q.stiff = 150; q.damp = 13; q.grav = 1; q.maxAngle = 9; }
 
-    a.part("hips", "pelvis", {-.46f, -.24f, -.44f}, {.46f, .15f, .44f}, [=](v3 p) { return hips(p, m); });
+    a.part("hips", "pelvis", {-.48f, -.26f, -.46f}, {.48f, .17f, .46f}, [=](v3 p) { return hips(p, m); });
     a.part("torso", "chest", {-.42f, -.36f, -.28f}, {.42f, .3f, .34f}, [=](v3 p) { return torso(p, m); });
     a.part("face", "head", {-.17f, -.06f, -.17f}, {.17f, .28f, .29f}, [=](v3 p) { return face(p, m); });
     a.part("cap", "head", {-.24f, -.07f, -.22f}, {.24f, .35f, .24f}, [=](v3 p) { return cap(p, m); }, 1);
