@@ -8,7 +8,7 @@ using namespace strike;
 using casters::Flare;
 
 struct M {
-    int wine, crimson, rose, coal, ash, gold, bronze, skin, mark, team;
+    int wine, crimson, rose, coal, ash, gold, bronze, skin, lip, mark, team;
     int fire[5];   // root red, ember, orange, amber, white-hot
     Look look;
 };
@@ -30,9 +30,14 @@ D licks(v3 p,const Lick* k,int n,const M& m,float blend,float cool=0,float root=
 }
 
 // ------------------------------------------------------------------ head
-D tabard(v3 p,const M& m);
+D tabard(v3 p,const M& m,bool team);
 D face(v3 p,const M& m) {
     D r=visage(p,m.look,.08f,1.f);
+    {
+        // full lips, proud of the skin so that the paint keeps a clean edge
+        float x=std::fabs(p.x),y=p.y-.021f-1.6f*x*x;
+        r=U(r,ellipsoid({p.x,y-.001f+.1f*std::max(0.f,.01f-x)*(y>0),p.z-.107f},{.0235f,.0135f,.0155f})+.0035f*smoothstep(.004f,0,std::fabs(y)),m.lip);
+    }
     v3 q=mirrorX(p);
     r=U(r,ellipsoid(q-v3(.1f,.085f,-.004f),{.016f,.032f,.022f}),m.skin);
     return U(r,ellipsoid(q-v3(.108f,.028f,.004f),{.014f,.032f,.014f}),m.gold);
@@ -61,8 +66,8 @@ D mop(v3 p,const M& m) {
 // The standing fire: a crest over the crown and a mane streaming behind.
 D crest(v3 p,const M& m) {
     static const Lick k[]={
-        {{0,-.06f,-.02f},{.04f,.14f,.07f},{.13f,.3f,-.17f},{-.03f,.6f,-.09f},.083f},
-        {{.06f,-.07f,0},{.18f,.1f,.04f},{.05f,.25f,-.13f},{.21f,.43f,-.1f},.066f},
+        {{0,-.06f,-.02f},{.0f,.16f,.1f},{.19f,.33f,-.2f},{-.07f,.62f,-.11f},.083f},
+        {{.06f,-.07f,0},{.18f,.1f,.04f},{.06f,.27f,-.13f},{.25f,.42f,-.14f},.066f},
         {{-.06f,-.07f,0},{-.19f,.1f,.04f},{-.06f,.23f,-.13f},{-.24f,.38f,-.08f},.066f},
         {{.02f,-.07f,-.06f},{-.09f,.12f,-.12f},{.08f,.24f,-.29f},{.03f,.47f,-.3f},.075f},
         {{.03f,0,-.02f},{.11f,.2f,0},{-.01f,.31f,-.1f},{.1f,.52f,-.13f},.045f},
@@ -71,14 +76,14 @@ D crest(v3 p,const M& m) {
 }
 D mane(v3 p,const M& m) {
     static const Lick k[]={
-        {{0,.04f,.04f},{.03f,.12f,-.13f},{.09f,.16f,-.25f},{-.04f,.44f,-.31f},.085f},
-        {{.06f,.04f,.04f},{.2f,.04f,-.08f},{.13f,.16f,-.2f},{.32f,.31f,-.2f},.07f},
-        {{-.06f,.04f,.04f},{-.2f,.04f,-.08f},{-.14f,.14f,-.2f},{-.33f,.25f,-.21f},.07f},
-        {{.05f,-.03f,.03f},{.17f,-.1f,-.08f},{.14f,-.1f,-.2f},{.33f,.07f,-.21f},.066f},
-        {{-.05f,-.03f,.03f},{-.16f,-.11f,-.08f},{-.14f,-.14f,-.19f},{-.33f,.0f,-.22f},.066f},
-        {{.04f,-.02f,.02f},{.07f,-.14f,-.13f},{.1f,-.25f,-.07f},{.2f,-.28f,-.17f},.062f},
-        {{-.04f,-.02f,.02f},{-.06f,-.16f,-.13f},{-.08f,-.28f,-.07f},{-.19f,-.33f,-.17f},.062f},
-        {{0,.02f,0},{.0f,-.08f,-.17f},{.03f,-.24f,-.09f},{-.02f,-.36f,-.19f},.07f}};
+        {{0,.04f,.04f},{.04f,.12f,-.15f},{.1f,.2f,-.27f},{-.05f,.5f,-.3f},.085f},
+        {{.06f,.04f,.04f},{.2f,.03f,-.08f},{.15f,.19f,-.2f},{.27f,.42f,-.19f},.07f},
+        {{-.06f,.04f,.04f},{-.21f,.03f,-.08f},{-.14f,.17f,-.2f},{-.28f,.36f,-.2f},.07f},
+        {{.05f,-.03f,.03f},{.18f,-.13f,-.08f},{.19f,.0f,-.2f},{.31f,.2f,-.22f},.064f},
+        {{-.05f,-.03f,.03f},{-.17f,-.14f,-.08f},{-.2f,-.03f,-.19f},{-.32f,.13f,-.23f},.064f},
+        {{.04f,-.02f,.02f},{.07f,-.19f,-.12f},{.13f,-.17f,-.2f},{.2f,.0f,-.33f},.06f},
+        {{-.04f,-.02f,.02f},{-.06f,-.2f,-.12f},{-.12f,-.2f,-.19f},{-.2f,-.06f,-.34f},.06f},
+        {{0,.02f,0},{.0f,-.14f,-.16f},{.03f,-.14f,-.3f},{-.02f,.1f,-.4f},.07f}};
     D scalp{ellipsoid(p-v3(0,-.04f,.03f),{.13f,.15f,.11f}),m.fire[0]};
     return SU(scalp,licks(p,k,8,m,.018f),.02f);
 }
@@ -97,7 +102,7 @@ D bodice(v3 p,const M& m) {
     }
     float seam=std::fabs(q.x-.045f-.3f*p.y);
     bool trim=neckline>-.024f;
-    return {d-(trim ? .012f : 0),trim ? m.gold : seam<.01f ? m.gold : q.x<.045f+.3f*p.y ? m.rose : m.crimson};
+    return {d-(trim ? .012f : 0),trim ? m.gold : seam<.01f ? m.gold : q.x<.045f+.3f*p.y ? m.crimson : m.ash};
 }
 D corset(v3 p,const M& m) {
     float u=sat((p.y+.1f)/.3f);
@@ -117,32 +122,43 @@ D girdle(v3 p,const M& m) {
     v3 q=mirrorX(p);
     return U(r,jewel(rot(q-v3(.1f,.0f,.14f),{0,34,0}),.034f,.062f,m.gold,m.fire[3]));
 }
-// Team cowl over her right shoulder, gathered at a brooch.
-D cowl(v3 p,const M& m,bool team) {
-    v3 c=p-v3(.135f,.115f,-.008f);
-    c=rot(c,{0,0,16});
-    float fold=std::cos(52*length(p-v3(0,.27f,.03f)));   // swags hanging from the neck
-    float shell=ellipsoid(c,{.2f,.155f,.185f})-.007f*fold;
-    float hem=p.y-.05f+.45f*(p.x-.2f)*(p.x>.2f);
-    float inner=p.x+.015f-.55f*(p.y-.16f);                 // falls from the neck to the breastbone
-    float edge=std::min(hem,inner);
-    if(team) return {std::max(shell,-edge*.85f),m.team};
-    D r{std::max({shell-.011f,-.022f-shell,std::fabs(edge-.002f)-.014f})*.85f,m.gold};
-    return U(r,jewel(rot(p-v3(.06f,.12f,.178f),{-12,10,0}),.048f,.06f,m.gold,m.fire[2]));
+// Team mantle: wraps her right shoulder and the whole upper back, gathered at a brooch; the left
+// shoulder stays bare.
+float mantle(v3 p) {
+    // a dome over the shoulder that falls on as a flaring skirt of cloth
+    auto dome=[](v3 q,v3 r){float w=std::max(0.f,-q.y); q.x/=1+1.1f*w; q.z/=1+1.1f*w; q.y=std::max(q.y,0.f); return ellipsoid(q,r);};
+    float shell=smin(dome(rot(p-v3(.14f,.125f,-.012f),{0,0,12}),{.18f,.133f,.157f}),dome(p-v3(.0f,.09f,-.058f),{.2f,.155f,.15f}),.06f);
+    shell=smin(shell,dome(p-v3(.065f,.1f,.01f),{.15f,.14f,.15f}),.05f);
+    v3 k=p-v3(.06f,.26f,-.01f);
+    return shell-.026f*sat(-k.y/.36f)*(.6f+std::cos(12*std::atan2(k.x,k.z)));   // folds fall from the neck
 }
-constexpr float FALL=.8f;
+D cowl(v3 p,const M& m,bool team) {
+    float shell=mantle(p);
+    float ang=std::atan2(p.x-.06f,p.z+.01f);
+    float out=sat((p.x-.12f)/.14f);
+    float hem=p.y-mixf(p.z<0 ? mixf(.03f,-.075f,sat(-p.z/.1f)) : .02f,-.055f,out)-.06f*(1-std::pow(std::fabs(std::sin(6*ang)),.7f))+.03f;
+    float inner=p.x-.02f-.42f*std::max(0.f,.19f-p.y);        // in front: swept aside from the clasp
+    float bare=p.x+.165f-.3f*(p.y-.1f);                      // behind: stops short of the bare shoulder
+    float edge=std::min(hem,mixf(bare,inner,smoothstep(-.05f,.03f,p.z)));
+    edge=std::min(edge,length(v2(p.x,p.z*1.1f))-.068f);      // open round the neck
+    if(team) return {std::max({shell,-.04f-shell,-edge*.8f})*.85f,m.team};
+    static const float front=[]{float z=.3f; while(z>.05f && mantle({.055f,.155f,z})>0) z-=.002f; return z;}();
+    D r{std::max({shell-.01f,-.046f-shell,std::fabs(edge-.002f)-.012f})*.8f,m.gold};
+    return U(r,jewel(rot(p-v3(.055f,.155f,front+.02f),{-24,16,0}),.05f,.062f,m.gold,m.fire[2]));
+}
+constexpr float FALL=.92f;
 D cape(v3 p,int part,const M& m) {
     float t=sat(-p.y/FALL);
-    float w=.14f+.13f*t;
-    float x=p.x-.07f*t*t;
+    float w=.185f+.15f*t;
+    float x=p.x-.02f*t*t;
     float u=x/w;
     float wave=std::sin(5.8f*u+1.5f*t);
-    float z=p.z+(.008f+.03f*t)*wave-.5f*x*x+.045f*std::sin(4*t);
+    float z=p.z+(.008f+.03f*t)*wave-.8f*x*x+.045f*std::sin(4*t);
     // the hem is cut into tongues
-    float hem=-FALL*(.92f+.06f*u)+.15f*std::pow(std::fabs(std::sin(4.2f*u+.5f)),.8f);
+    float hem=-FALL*(.92f+.06f*u)+.15f*std::pow(std::fabs(std::sin(5.6f*u+.5f)),.8f);
     float edge=std::max({std::fabs(x)-w,(hem-p.y)*.5f,p.y-.05f});
     if(part==0) return {extrude(edge,z,.013f)*.75f,m.team};
-    float rim=std::max(std::fabs(edge+.011f)-.012f,std::fabs(z)-.021f);
+    float rim=std::max({std::fabs(edge+.011f)-.012f,std::fabs(z)-.021f,p.y+.02f});
     // a rising flame in gold
     v2 e{p.x-.03f,p.y+.4f};
     static const v2 blaze[]={{.01f,.2f},{.05f,.07f},{.095f,.11f},{.092f,-.05f},{.045f,-.115f},{-.04f,-.115f},{-.09f,-.04f},{-.062f,.05f},{-.03f,.02f}};
@@ -153,17 +169,21 @@ D cape(v3 p,int part,const M& m) {
 
 // ------------------------------------------------------------------ the sun in her hand
 D sun(v3 p,const M& m) {
-    float n=fbm(p*13.f,3,5u);
-    D r{length(p)-.112f-.008f*n,n>.12f ? m.fire[4] : n>-.12f ? m.fire[3] : m.fire[2]};
-    // four licks wind round it and meet in one tongue above
-    D f=NONE;
-    for(int i=0;i<4;++i) {
-        v3 q=rotY(i*90.f+20)*p;
-        float h=.3f-.045f*i;
-        Tress t=tress(q,{.075f,-.05f,.04f},{.17f,.06f,-.05f},{.02f,.17f,-.1f},{.02f,h,.01f},.046f,.6f,.004f,11);
-        f=SU(f,t.d,heat(m,.95f-.75f*t.t),.02f);
+    float lon=std::atan2(p.x,p.z);
+    // a molten ball, cracked with white heat, and the flame standing on it
+    float swirl=std::sin(3*lon+20*p.y+1.4f*std::sin(2*lon+9*p.y));
+    float ball=length(p)-.128f-.005f*swirl;
+    D r{ball,swirl>.45f ? m.fire[4] : swirl>-.55f ? m.fire[3] : m.fire[2]};
+    static const Lick k[]={
+        {{.0f,.06f,.01f},{.04f,.2f,.05f},{-.09f,.26f,-.03f},{.06f,.45f,-.03f},.07f},
+        {{.07f,.04f,.04f},{.17f,.1f,.08f},{.07f,.2f,.04f},{.15f,.31f,.01f},.042f},
+        {{-.07f,.04f,.03f},{-.17f,.1f,.06f},{-.08f,.2f,.02f},{-.16f,.34f,-.02f},.042f},
+        {{.0f,.04f,-.07f},{.04f,.12f,-.18f},{-.03f,.19f,-.09f},{.02f,.33f,-.15f},.042f}};
+    for(const Lick& l:k) {
+        Tress t=tress(p,l.a,l.b,l.c,l.d,l.r,.9f,.004f,12);
+        r=SU(r,t.d,heat(m,.86f-.66f*t.t+.08f*std::sin(4*std::atan2(t.off.x,t.off.z)+9*t.t)),.008f);
     }
-    return SU(r,f,.022f);
+    return r;
 }
 
 // ------------------------------------------------------------------ skirt
@@ -172,7 +192,7 @@ float burn(float g,float above) {
     float best=9;
     for(int i=0;i<2;++i) {
         float n=i ? 17.f : 11.f,s=g/(2*PI)*n+i*.37f,k=std::floor(s);
-        float h=(i ? .15f : .27f)*(.65f+.7f*hashf(hash32((uint32_t)(int(k+64)%64)*97u+i*13u)));
+        float h=(i ? .22f : .42f)*(.65f+.7f*hashf(hash32((uint32_t)(int(k+64)%64)*97u+i*13u)));
         float lean=.35f*std::sin(above*16+k*2);
         float x=std::fabs(s-k-.5f-lean*above)*2;
         best=std::min(best,above/(h*std::max(.02f,1-x*x)));
@@ -193,7 +213,7 @@ Flare sculpt(Asset& a,const M& m,std::vector<int>& bones) {
     drape(a,"crest","head",{0,.24f,-.03f},{0,0,0},{0,.5f,-.15f},12);
     a.part("crest","crest",{-.36f,-.24f,-.52f},{.34f,.82f,.3f},[=](v3 p){return big(crest(p/HS,m));});
     drape(a,"mane","head",{0,.17f,-.08f},{0,0,0},{0,.1f,-.4f},12);
-    a.part("mane","mane",{-.46f,-.5f,-.46f},{.46f,.6f,.22f},[=](v3 p){return big(mane(p/HS,m));});
+    a.part("mane","mane",{-.46f,-.42f,-.56f},{.46f,.7f,.22f},[=](v3 p){return big(mane(p/HS,m));});
     for(const char* n:{"crest","mane"}) a.bones[a.boneIndex(n)].grav=0;
 
     a.part("neck","neck",{-.1f,-.14f,-.1f},{.1f,.17f,.1f},[=](v3 p){
@@ -202,15 +222,16 @@ Flare sculpt(Asset& a,const M& m,std::vector<int>& bones) {
         return U(d,std::max(std::fabs(length(v2(p.x,p.z))-.06f)-.008f,y-.016f)-.004f,m.gold);
     });
     a.part("bodice","chest",{-.25f,-.18f,-.17f},{.25f,.28f,.2f},[=](v3 p){return bodice(p,m);});
-    a.part("cowl","chest",{-.12f,-.1f,-.23f},{.38f,.34f,.23f},[=](v3 p){return cowl(p,m,true);}).team=true;
-    a.part("brooch","chest",{-.13f,-.11f,-.24f},{.4f,.35f,.25f},[=](v3 p){return cowl(p,m,false);});
-    drape(a,"cape","chest",{.1f,.1f,-.165f},{12,-6,4},{0,-FALL,0},18);
-    a.part("cape","cape",{-.3f,-.88f,-.16f},{.42f,.08f,.16f},[=](v3 p){return cape(p,0,m);}).team=true;
-    a.part("hem","cape",{-.32f,-.9f,-.17f},{.43f,.09f,.17f},[=](v3 p){return cape(p,1,m);});
+    a.part("cowl","chest",{-.29f,-.2f,-.3f},{.44f,.34f,.27f},[=](v3 p){return cowl(p,m,true);}).team=true;
+    a.part("brooch","chest",{-.32f,-.23f,-.33f},{.47f,.36f,.32f},[=](v3 p){return cowl(p,m,false);});
+    drape(a,"cape","chest",{.015f,.05f,-.146f},{13.5f,-2,1},{0,-FALL,0},18);
+    a.part("cape","cape",{-.4f,-1.0f,-.18f},{.42f,.08f,.2f},[=](v3 p){return cape(p,0,m);}).team=true;
+    a.part("hem","cape",{-.41f,-1.02f,-.19f},{.44f,.09f,.21f},[=](v3 p){return cape(p,1,m);});
     a.part("corset","spine",{-.2f,-.2f,-.16f},{.2f,.34f,.16f},[=](v3 p){return corset(p,m);});
     a.part("girdle","pelvis",{-.24f,-.18f,-.2f},{.24f,.16f,.24f},[=](v3 p){return girdle(p,m);});
     drape(a,"tabard","pelvis",{-.02f,-.01f,.168f},{-8,-4,0},{0,-.55f,0},20);
-    a.part("tabard","tabard",{-.15f,-.62f,-.07f},{.15f,.06f,.09f},[=](v3 p){return tabard(p,m);});
+    a.part("tabard","tabard",{-.17f,-.63f,-.07f},{.17f,.06f,.09f},[=](v3 p){return tabard(p,m,true);}).team=true;
+    a.part("tabtrim","tabard",{-.18f,-.64f,-.08f},{.18f,.07f,.1f},[=](v3 p){return tabard(p,m,false);});
     for(int s:{-1,1}) {
         std::string x=suffix(s);
         a.bone("reach"+x,"chest",{0,0,0});
@@ -224,7 +245,7 @@ Flare sculpt(Asset& a,const M& m,std::vector<int>& bones) {
                 float r=length(v2(p.x,p.z));
                 float ruff=std::fabs(r-.07f-.05f*t-.011f*std::cos(8*ang)*t)-.011f;
                 float hem=p.y+.195f-.03f*std::fabs(std::sin(4*ang));
-                d=U(d,std::max({ruff,-hem,p.y+.07f})*.85f,hem<.018f ? m.gold : hem<.045f ? m.fire[2] : std::cos(8*ang)<-.4f ? m.wine : m.crimson);
+                d=U(d,std::max({ruff,-hem,p.y+.07f})*.85f,hem<.018f ? m.gold : hem<.045f ? m.fire[2] : std::cos(8*ang)<-.4f ? m.fire[1] : m.crimson);
             }
             return d;
         });
@@ -256,11 +277,11 @@ Flare sculpt(Asset& a,const M& m,std::vector<int>& bones) {
         });
     }
     a.bone("sun","hand_l",{0,-.085f,.135f});
-    a.part("sun","sun",{-.21f,-.17f,-.21f},{.21f,.36f,.21f},[=](v3 p){return sun(p,m);});
+    a.part("sun","sun",{-.24f,-.17f,-.24f},{.24f,.49f,.22f},[=](v3 p){return sun(p,m);});
 
     Flare o;
     o.name="skirt"; o.c={0,.02f,0}; o.len=.92f; o.r0=.158f; o.r1=.63f; o.depth=.94f; o.flare=1.5f; o.th=.0105f;
-    o.folds=14; o.foldAmp=.036f; o.at={24,72,120,168,216,264,312}; o.half=31; o.layer=.013f;
+    o.folds=14; o.foldAmp=.036f; o.at={24,72,120,168,216,264,312}; o.half=34; o.layer=.013f;
     // flame-cut hem; slit over her left leg
     o.hemRise=[](float g){
         float f=std::pow(std::fabs(std::sin(5.5f*g)),.75f);
@@ -268,15 +289,15 @@ Flare sculpt(Asset& a,const M& m,std::vector<int>& bones) {
     };
     o.paint=[=](float g,float above,float,bool in,int) {
         float t=burn(g,above);
-        if(in) return above<.07f ? m.fire[1] : t<.8f ? m.wine : m.coal;
+        if(in) return above<.07f ? m.fire[1] : t<.8f ? m.crimson : m.wine;
         if(above<.03f) return m.fire[4];
         if(t<.3f) return m.fire[4];
         if(t<.55f) return m.fire[3];
         if(t<.8f) return m.fire[2];
         if(t<1) return m.fire[1];
         float fold=std::sin(14*g);
-        if(above>.74f && std::fabs(std::sin(5.5f*g))<.1f) return m.gold;
-        return fold<-.55f ? m.wine : fold>.5f ? m.rose : m.crimson;
+        if(t<1.3f+.3f*fold) return m.crimson;
+        return fold<-.5f ? m.wine : fold>.45f ? m.rose : m.coal;
     };
     o.stiff=68; o.damp=8; o.maxAngle=26; o.grav=2;
     bones=casters::addFlare(a,o);
@@ -284,16 +305,17 @@ Flare sculpt(Asset& a,const M& m,std::vector<int>& bones) {
 }
 
 // A narrow fall down the front of the girdle.
-D tabard(v3 p,const M& m) {
+D tabard(v3 p,const M& m,bool team) {
     float t=sat(-p.y/.56f);
-    float w=.07f+.045f*t;
-    float wave=std::sin(34*p.x+2*t);
-    float hem=-.56f+.11f*std::pow(std::fabs(std::sin(20*p.x+.2f)),.8f)+.25f*std::fabs(p.x);
+    float w=.085f+.06f*t;
+    float wave=std::sin(30*p.x+2*t);
+    float hem=-.56f+.11f*std::pow(std::fabs(std::sin(17*p.x+.2f)),.8f)+.22f*std::fabs(p.x);
     float edge=std::max({std::fabs(p.x)-w,(hem-p.y)*.55f,p.y-.03f});
-    float above=p.y-hem;
-    float k=extrude(edge,p.z+.014f*wave*t-.03f*std::sin(3*t),.013f)*.75f;
-    float mark=std::fabs(kite({p.x,p.y+.2f},.045f,.1f));
-    return {k,above<.035f ? m.fire[4] : above<.075f ? m.fire[3] : above<.12f ? m.fire[2] : edge>-.016f || mark<.008f ? m.gold : wave<-.4f ? m.wine : m.crimson};
+    float z=p.z+.014f*wave*t-.03f*std::sin(3*t);
+    if(team) return {extrude(edge,z,.013f)*.75f,m.team};
+    float rim=std::max(std::fabs(edge+.01f)-.011f,std::fabs(z)-.02f);
+    float mark=std::max(kite({p.x,p.y+.22f},.05f,.1f),std::fabs(z-.01f)-.016f);
+    return {std::min(rim,mark)*.75f,m.gold};
 }
 
 // ------------------------------------------------------------------ motion
@@ -308,7 +330,7 @@ void animate(Asset& a,const Flare& F,const std::vector<int>& bones) {
         wide->pts.push_back({a.boneIndex("thigh"+suffix(s)),{0,-.41f,0},.075f});
         wide->pts.push_back({a.boneIndex("shin"+suffix(s)),{0,-.03f,.02f},.09f});
     }
-    wide->margin=.016f; wide->share=.5f; wide->maxPush=44;
+    wide->margin=.016f; wide->share=.62f; wide->maxPush=34;
     a.rig=[&a,land,wide](Pose& p) {
         settle(a,p,land);
         v3 up=fk(a,p,a.boneIndex("chest")).r.c1;
@@ -369,7 +391,7 @@ void animate(Asset& a,const Flare& F,const std::vector<int>& bones) {
             hand(p,1,{.1f,-.8f,.5f-.4f*v},{-1,0,.1f});
             hand(p,-1,{-.9f,.1f,.1f},{.1f,1,.1f});
             s.r("sun",-34,0,8*u).r("crest",-30+4*u,0,5*v).r("mane",-8+5*v,0,5*u);
-            step(a,p,t,.095f,.24f,.07f,.2f);
+            step(a,p,t,.095f,.23f,.07f,.13f);
             c.keys.push_back({t,p});
         }
     }
@@ -434,7 +456,7 @@ void animate(Asset& a,const Flare& F,const std::vector<int>& bones) {
         hand(kneel,1,{-.5f,-.4f,.5f},{-.5f,0,-1});
         Sym{a,down}.t("root",0,-.74f,0).r("pelvis",4,-24,5).r("spine",56,0,8).r("chest",28,8,5).r("head",10,-46,0)
             .both("thigh",-72,20,4).both("shin",150).both("foot",30)
-            .t("reach_r",.34f,.18f,.26f).t("reach_l",-.4f,.26f,.2f).r("crest",-12).r("mane",-26).r("cape",-34);
+            .t("reach_r",.34f,.18f,.26f).t("reach_l",-.4f,.26f,.2f).r("crest",-12).r("mane",-26).r("cape",-27);
         hand(down,1,{.4f,-.1f,.9f},{0,-1,.1f});
         hand(down,-1,{-.5f,-.1f,.9f},{0,1,.1f});
         down.glow=.05f;
@@ -452,21 +474,22 @@ static void build(Asset& a) {
     auto flame=[&](int c,float power){Material k=cloth(rgb(c),rgb(c)); k.vary=0; k.edge=.2f; k.emit=rgb(c); k.emitPower=power; k.glow=.15f; k.pulse=true; return a.mat(k);};
     auto warm=[&](int c,int shade,int own,float power){Material k=skin(rgb(c),rgb(shade)); k.emit=rgb(own); k.emitPower=power; return a.mat(k);};
     auto gilt=[&](int c,int top){Material k=metal(rgb(c),34,.6f,.4f); k.metal=.3f; k.top=rgb(top); k.topAmt=.55f; return a.mat(k);};
-    m.wine=dye(0x6d1226,0x560d20,0x8f2232,.3f);
-    m.crimson=dye(0xa51c2c,0x8a1527,0xc93336,.45f);
-    m.rose=dye(0xc22f33,0xa92330,0xe04a3c,.4f);
-    m.coal=dye(0x4a3a44,0x3c2e39,0x6a5560,.4f);
+    m.wine=dye(0x4c302c,0x3e2624,0x6b443c,.35f);      // char in the folds
+    m.crimson=dye(0xc4451a,0xa83614,0xe8662a,.45f);   // burnt ember cloth
+    m.rose=dye(0x83503c,0x6b4034,0xa86c4c,.45f);      // ridge of the charcoal cloth
+    m.coal=dye(0x5c4340,0x4c3636,0x806058,.45f);
     m.ash=dye(0x5c4852,0x4b3a45,0x7d6670,.4f);
     m.gold=gilt(0xe9a63a,0xffe7a0);
     m.bronze=gilt(0xb06a32,0xe8a95c);
-    m.fire[0]=flame(0xb3241b,.22f);
-    m.fire[1]=flame(0xdb3d17,.32f);
+    m.fire[0]=flame(0xc2341a,.24f);
+    m.fire[1]=flame(0xe04d16,.34f);
     m.fire[2]=flame(0xf47318,.45f);
     m.fire[3]=flame(0xffa928,.6f);
     m.fire[4]=flame(0xffe27c,.8f);
     m.skin=warm(0xf6bf99,0xe9a580,0xeaa67e,.5f);
     m.mark=a.mat(glow(rgb(0xff8a2a),.8f,.2f));
-    m.look={m.skin,warm(0xb5283a,0xa02034,0xa8283a,.4f),a.mat(flat(rgb(0x3a1620))),m.fire[0],a.mat(glow(rgb(0xfff1d6),.5f,.1f,false)),a.mat(glow(rgb(0xff9a1e),.8f,.2f)),.016f};
+    m.lip=warm(0xc23a35,0xa82c2e,0xb83430,.4f);
+    m.look={m.skin,m.skin,a.mat(flat(rgb(0x3a1620))),m.fire[0],a.mat(glow(rgb(0xfff1d6),.5f,.1f,false)),a.mat(glow(rgb(0xff9a1e),.8f,.2f)),.016f};
     m.team=banner(a);
     std::vector<int> bones;
     Flare F=sculpt(a,m,bones);
