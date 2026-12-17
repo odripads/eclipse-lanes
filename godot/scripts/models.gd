@@ -135,8 +135,8 @@ const FORGE_CREEP_CAP := 2.3
 const FORGE_NEUTRAL_CAP := 2.85
 const FORGE_BOSS_BOOST := 1.6
 ## Summons that are characters of their own: the Spirit Bear (1.35 m at the hump) stands
-## about 3 m, as massive as a hero; a Familiar's body is smaller but its wings span wide.
-const FORGE_SUMMON_SCALE := {"summon_bear": 2.2, "summon_familiar": 1.6}
+## about 2.5 m: long and heavy, its back at a hero's chest; a Familiar's body is smaller but its wings span wide.
+const FORGE_SUMMON_SCALE := {"summon_bear": 1.75, "summon_familiar": 1.6}
 ## Tharvok's own clips for the unit view's states: he bites on his attacks, the
 ## shockwave and slam (his bash) play on their NEUTRAL_SKILL cues, he roars when he
 ## rises and when he gives up a chase, and he wades about his pit in his idle (he has no
