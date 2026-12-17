@@ -180,9 +180,10 @@ draws them (see `contract::Fx`).
 ---
 
 ## 0 · Windra, the Gale Ranger — ranged, agility carry
-- **Look:** lean hooded ranger. Forest-green hooded cloak falling to the knees, leather bracers,
-  quiver on the back, a long recurve bow (taller than her torso). Hood is the silhouette.
-  Palette: moss green, tan leather, brass, pale skin.
+- **Look:** red-haired elf archer in a moss-green mantle and leaf-cut coat, leather bracers and
+  greaves, a split green cape and a long team-coloured streamer. Her gilded recurve bow is taller
+  than she is and always half drawn (the silhouette). Palette: moss green, auburn, gold, tan
+  leather.
 - **Attack:** arrow (projectile 1200). Range 550.
 - **Q Shackleshot** (80 / 14 s) – shoot an enemy within 750: it is stunned 1/1.4/1.8/2.2 s, and so
   is the nearest other enemy (not a structure) up to 400 behind it, within 26° of the shot's line.
@@ -198,8 +199,9 @@ draws them (see `contract::Fx`).
   ally (or a creep) when she has the shackle up.
 
 ## 1 · Svardan, the Stormblade Knight — melee, strength initiator/carry
-- **Look:** armoured knight. Full-face great helm with a crest, broad pauldrons, kite shield on the
-  left arm, longsword. Palette: steel grey, dark blue tabard, gold trim.
+- **Look:** full plate knight. Barred great helm with a blue plume and lit eye slit, huge layered
+  pauldrons, a blue tabard and half-cape, a tall kite shield with a winged bolt on the left arm and
+  a broad longsword (the silhouette). Palette: silver steel, royal blue, gold trim, cyan glow.
 - **Attack:** sword slash. Range 160.
 - **Q Great Cleave** (40 / 6 s) – every enemy within 270 takes 100/155/210/265 + 0.8 AP
   + 0.5 ATK; heals 10% of the damage dealt.
@@ -215,9 +217,9 @@ draws them (see `contract::Fx`).
   closer.
 
 ## 2 · Rylith, the Frostheart Maiden — ranged, intelligence support
-- **Look:** small mage with an enormous wide-brimmed pointed hat (the silhouette), long robe,
-  glowing staff topped with a crystal. Palette: deep violet, midnight blue, gold buckles,
-  white-cyan glow.
+- **Look:** pale sorceress under a tall crown of ice splinters, in a bell of layered, frost-hemmed
+  skirts, with a crescent-moon staff holding a floating shard (the silhouette: spikes over a bell).
+  Palette: lilac, violet, white, ice blue.
 - **Attack:** magic bolt (projectile 900). Range 500.
 - **Q Crystal Nova** (60 / 5 s) – blast 150 radius up to 800 away: 105/170/235/300 + 1.1 AP and
   25% slow for 1.5 s.
@@ -232,9 +234,9 @@ draws them (see `contract::Fx`).
 - **Counterplay:** she has no blink any more; reach her and she is the easiest kill on her team.
 
 ## 3 · Tor, the Living Avalanche — melee, strength initiator
-- **Look:** hulking stone golem, twice as wide as a human, hunched, huge fists, moss and small
-  crystals on the shoulders, glowing amber cracks in the chest. Slow, heavy movement.
-  Palette: granite grey-brown, moss green, amber glow.
+- **Look:** a silverback built of boulders, walking on his knuckles. No neck, stone tusks, a ridge
+  of standing stones and moss along the hump, an amber crystal and amber cracks. The widest hero.
+  Palette: warm granite, moss green, amber glow.
 - **Attack:** two-fisted slam. Range 150. Slow, heavy (1.05 s, 0.5 s attack point).
 - **Q Avalanche** (90 / 13 s) – hurls a boulder (missile, 900/s) at an enemy within 700:
   80/140/200/260 + 0.8 AP and a 1/1.2/1.4/1.6 s stun when it lands.
@@ -250,9 +252,9 @@ draws them (see `contract::Fx`).
   on his team, and Landslide punishes anyone already held.
 
 ## 4 · Mortessa, the Shadowstrike Assassin — melee, agility assassin
-- **Look:** slender assassin, dark purple wrapped leathers, long trailing scarf, half mask,
-  a curved dagger in each hand, crouched stance. Palette: plum, charcoal, silver blades,
-  violet glow on the blades.
+- **Look:** lithe killer in a long low lunge. Peaked hood over a half mask and two violet eyes,
+  swept leaf spaulders, plum cuirass, a curved dagger held out in each hand and a long scarf
+  streaming behind (the silhouette). Palette: violet, plum, silver.
 - **Attack:** quick double slash. Range 150. Fast (0.70 s, 0.25 s attack point).
 - **Q Phantom Strike** (70 / 9 s) – blink behind an **enemy unit** within 700 (never onto empty
   ground, never toward an ally) and strike it for 90/140/190/240 + 0.8 AP + 0.6 ATK, then keep
@@ -273,9 +275,9 @@ draws them (see `contract::Fx`).
   invisibility is gone, so wards and vision see her coming.
 
 ## 5 · Embra, the Ashen Pyromancer — ranged, intelligence nuker
-- **Look:** witch in layered red-orange robes, wild hair rendered as flame (the silhouette), a
-  burning orb floating above her open hand, bare arms with ember tattoos.
-  Palette: crimson, burnt orange, charcoal, yellow-white flame core.
+- **Look:** fire witch whose hair is a standing flame (the silhouette), with a skirt that burns from
+  a flame-cut hem, a charcoal bodice, one bare shoulder, a half-cape and a small fire riding in her
+  left palm. Palette: crimson, orange, charcoal, gold, yellow-white flame.
 - **Attack:** fire mote (projectile 1000). Range 575.
 - **Q Dragonfire** (80 / 7 s) – fireball (missile, 1100/s) to a point up to 900 away, explodes in
   220: 95/155/215/275 + AP.
@@ -290,9 +292,9 @@ draws them (see `contract::Fx`).
   easy to catch.
 
 ## 6 · Sylvarch, the Verdant Prophet — ranged, intelligence support
-- **Look:** druid with tall antlers (the silhouette), bark-plated shoulders, cloak of leaves and
-  moss, gnarled wooden staff sprouting leaves, a fox tail of foliage. Palette: bark brown, leaf
-  green, autumn gold, soft green glow.
+- **Look:** forest king with a wide crown of pale birch antlers (the silhouette), a short walnut
+  beard, a mantle and kilt of broad leaves over bark plates, and a staff whose two shoots clasp a
+  glowing seed. Palette: leaf green, bark brown, birch white, bronze, lime glow.
 - **Attack:** seed thorn (projectile 950). Range 550.
 - **Q Sprout** (80 / 11 s) – root an enemy within 650 for 1.2/1.6/2/2.4 s; it takes
   36/50/64/78 + 0.2 AP per second while rooted.
@@ -304,9 +306,9 @@ draws them (see `contract::Fx`).
   rooted 1.75/2.25/2.75 s.
 
 ## 7 · Mogrul, the Crimson Berserker — melee, strength initiator
-- **Look:** broad-shouldered tusked brute, grey-green skin, red war paint, mohawk, fur mantle,
-  a single-bladed axe in each hand, bare chest with scars. Palette: grey-green skin, rust red,
-  dark fur brown, iron.
+- **Look:** green-skinned tusked brute with a red mohawk, a spiked iron pauldron on one shoulder and
+  layered plates on the other, a hide loincloth and one great two-edged axe carried low (the
+  silhouette). Palette: green skin, rust red, iron, hide brown.
 - **Attack:** axe chop. Range 155.
 - **Q Counter Helix** (90 / 12 s) – spins for 2 s: 88/132/176/220 + 0.4 AP per second (a hit every
   0.25 s) to enemies within 250. He cannot attack while spinning but keeps full speed.
@@ -323,9 +325,9 @@ draws them (see `contract::Fx`).
   silences on him before the call stop the whole combo.
 
 ## 8 · Malvessa, the Hexbound Witch — ranged, intelligence disabler
-- **Look:** tall gaunt necromancer in tattered black-green robes with a deep cowl (no face, two
-  green eyes), bone collar, a staff topped with a horned skull, three small skulls orbiting her.
-  Palette: black, bone, sickly green glow.
+- **Look:** hunched witch under a long drooping cowl, a pale green face inside it, a bone collar, a
+  reliquary on her bent back, ragged robes and long bony claws. Two flaming skull lanterns float at
+  her hands (the silhouette). No staff. Palette: deep teal green, bone, brass, cold green fire.
 - **Attack:** soul bolt (projectile 900). Range 550.
 - **Q Soul Drain** (75 / 7 s) – soul bolt (missile, 1000/s) at an enemy within 700:
   100/160/220/280 + 0.9 AP, heals her for half the damage dealt.
@@ -341,9 +343,9 @@ draws them (see `contract::Fx`).
   line, catches her.
 
 ## 9 · Kardun, the Siege Marksman — ranged, agility/strength artillery
-- **Look:** stout dwarf, very short and wide, huge braided ginger beard, brass goggles on a leather
-  cap, mechanical brass arm, an oversized blunderbuss/hand-cannon (the silhouette), backpack with
-  a pipe. Palette: brass, copper, ginger, leather brown, soot black.
+- **Look:** dwarf gunner as wide as he is tall: orange leather jerkin, goggles under a brass-ridged
+  cap, a pale beard singed at the tips, two smoke stacks on his back and a belled bombard longer
+  than he is (the silhouette). Palette: brass, leather orange, copper, soot.
 - **Attack:** cannon shot (projectile 850). Range 575. Slower attack.
 - **Q Scatter Shot** (70 / 8 s) – cone 500 long, 60° wide: 80/130/180/230 + 0.8 AP, a 160
   **knockback** and a 1/1.25/1.5/1.75 s silence.
@@ -358,11 +360,10 @@ draws them (see `contract::Fx`).
 - **Counterplay:** his rocket boots are gone, so a diver who closes the distance stays on him.
 
 ## 10 · Shendra, the Vengeful Shrike — melee, agility ganker
-- **Look:** lean raptor huntress. A pair of great storm-grey wings folded high behind her
-  shoulders, their tips rising well above her head (the silhouette: two swept wing points), a
-  bone-white beaked half-mask, a short crest of saffron feathers, copper talon gauntlets with three
-  hooked claws on each hand, wrapped leggings and soft boots. Crouched, forward-leaning stance.
-  Palette: storm grey, saffron gold, bone white, copper.
+- **Look:** lean raptor huntress with great spread wings of slate and gold-tipped feathers (the
+  silhouette), a white falcon-skull mask, a saffron crest and collar, and copper gauntlets with long
+  hooked claws. Crouched, forward-leaning stance. Palette: storm blue-grey, saffron, bone white,
+  copper.
 - **Attack:** talon rake. Range 150. Fast (0.72 s, 0.3 s attack point).
 - **Q Magic Missile** (100 / 12 s) – a bolt (missile, 1250/s) at an enemy within 600:
   100/160/220/280 + 0.8 AP and a 1.2/1.3/1.4/1.5 s stun.
@@ -378,12 +379,9 @@ draws them (see `contract::Fx`).
   go.
 
 ## 11 · Tresdar, the Dueling Commander — melee, agility carry
-- **Look:** tall, rangy duellist in a long ash-grey coat over a dark leather jerkin, one shoulder
-  in a steel pauldron, the other under a tattered half-cape, close-cropped greying hair and
-  beard. He carries a long glaive (a curved single-edged blade on a haft longer than he is)
-  slanted across his back and swings it two-handed (the silhouette: the long pole and its blade),
-  with a whetstone on a chain at his belt. Palette: ash grey, umber leather, steel, ember-amber glow
-  along the edge.
+- **Look:** legion veteran in an ivory and bronze cuirass, with cheek guards, a red horsehair crest
+  set crosswise (the silhouette), a red tabard and a broad-bladed glaive held in both hands.
+  Palette: ivory, bronze, legion red, umber leather, ember glow along the edge.
 - **Attack:** glaive sweep. Range 175, the roster's longest melee reach (0.72 s, 0.35 s attack
   point).
 - **Q Overwhelming Odds** (45 / 7 s) – a sweeping cut in a 60° arc 325 long: 60/95/130/165 + 0.4 AP
@@ -403,10 +401,9 @@ draws them (see `contract::Fx`).
   Stay grouped so he never gets a fair fight.
 
 ## 12 · Vitrael, the Prism Disruptor — ranged, intelligence controller
-- **Look:** slender sorceress in a long ivory gown banded with leaded panes. A great round disc of
-  stained glass stands upright behind her shoulders like a halo (the silhouette), and a thin staff
-  ends in a prism. Shards drift around her hands as she casts. Palette: ivory, rose glass, pale
-  gold leading, lead grey, rose-white glow.
+- **Look:** slender sorceress who floats, with a round rose window of stained glass standing behind
+  her head like a halo (the silhouette), white hair, a gown of pleated glass panes, long trailing
+  sleeves and a thin gold staff tipped with a prism. Palette: ivory, ruby and rose glass, gold.
 - **Attack:** glass shard (projectile 950). Range 525.
 - **Q Shardstrike** (85 / 10 s) – glass erupts at a point up to 800 away after 0.5 s: enemies within
   175 take 90/140/190/240 + 0.8 AP and are rooted 1/1.2/1.4/1.6 s.
@@ -424,10 +421,9 @@ draws them (see `contract::Fx`).
   her before she walls you off.
 
 ## 13 · Dazelle, the Grave Priestess — ranged, intelligence support
-- **Look:** sturdy temple keeper in layered cream robes and a sky-blue mantle, with braided hair
-  under a plain coif and a ring of small brass chimes at her belt. She leans on a tall shepherd's
-  crook, and a big bronze bell hangs from its hook above her head (the silhouette). Palette: cream,
-  sky blue, bronze, warm gold light.
+- **Look:** temple keeper in a skirt shaped like a bell, a tall gilt-edged mitre, two long auburn
+  braids, small bells at her belt and a lit candle in one hand. A big bronze bell hangs from the
+  hook of her crook (the silhouette). Palette: cream, royal blue, bronze, warm candlelight.
 - **Attack:** chime note (projectile 900). Range 575.
 - **Q Peal** (70 / 9 s) – a ringing wave along a line 700 long: every enemy on it takes
   80/125/170/215 + 0.8 AP, is shoved 140 along the line, away from her, and is dazed (stunned)
@@ -444,10 +440,11 @@ draws them (see `contract::Fx`).
   casts it.
 
 ## 14 · Bramgar, the Wildheart Druid — ranged, strength carry
-- **Look:** grey-bearded druid in bark-and-leaf armour, braids tied with bone, a crooked living staff
-  in one hand. His Spirit Bear walks at his shoulder: a great brown bear in carved bark plates with
-  green spirit-fire in its eyes and claws (the silhouette is the pair). Palette: moss, bark brown,
-  bone, spirit green.
+- **Look:** powerful old man of the deep woods. Silver mane and braided beard, bronze suns on a fur
+  collar, bark-and-antler shoulders, a ragged cloak and kilt of leaves, and a tall living staff
+  whose hooked head curls round a green light. His Spirit Bear is a great brown bear in carved
+  bronze plates with green eyes and claws; True Form is a huge upright war-bear with antlers, in the
+  same bronze. Palette: bark brown, leaf green, silver, bronze, spirit green.
 - **Attack:** spirit seed (projectile 1000). Range 520; 110 and melee in True Form.
 - **Q Summon Spirit Bear** (75 / 12 s) – a lasting Spirit Bear rises beside him with
   1400/1800/2200/2600 health (+75 for each of his levels past 1), 55/70/85/100 damage and 360 to
@@ -468,9 +465,10 @@ draws them (see `contract::Fx`).
   him while it is away: a hurt bear cannot be called back.
 
 ## 15 · Vespera, the Gargoyle Binder — ranged, intelligence controller
-- **Look:** a hooded binder in dark plate and tattered violet cloth, her face lost in the hood but for
-  two cold green eyes; chains of ghost-light run from her hands to two winged stone gargoyles (her
-  Familiars). Palette: slate, charcoal, faded violet, ghost teal.
+- **Look:** a tall hooded binder, floating, no face but two cold blue eyes. Huge swept pauldrons of
+  chased steel (the silhouette), a ragged violet robe and a chained sceptre. Her Familiars are
+  winged stone gargoyles with the same blue eyes and violet runes on their arms. Palette: plum
+  violet, blue steel, stone grey, cold blue glow.
 - **Attack:** soul shard (projectile 900). Range 550.
 - **Q Grave Chill** (90 / 12 s) – an enemy within 650 is chilled for 5 s: 22/26/30/34% slower and
   35/50/65/80% slower to attack. She and every Familiar within 1200 of her gain the move speed she
