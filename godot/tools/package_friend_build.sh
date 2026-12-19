@@ -17,9 +17,10 @@ set -eu
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
 SSD=/Volumes/SSDODRI25
-STAGE=${ECLIPSE_STAGE:-$SSD/eclipse-builds/stage}
-TARGET=${ECLIPSE_CARGO_TARGET:-$SSD/eclipse-builds/cargo-target}
-OUT=${ECLIPSE_BUILDS:-$SSD/eclipse-builds}
+ALL="$SSD/ECLIPSE GAME ALL"
+STAGE=${ECLIPSE_STAGE:-$ALL/eclipse-builds/stage}
+TARGET=${ECLIPSE_CARGO_TARGET:-$ALL/eclipse-builds/cargo-target}
+OUT=${ECLIPSE_BUILDS:-$ALL/eclipse-builds}
 case "$STAGE$TARGET$OUT" in
   *"$SSD"*) [ -d "$SSD" ] || {
     echo "$SSD isn't mounted: plug the SSD in, or set ECLIPSE_STAGE, ECLIPSE_CARGO_TARGET and ECLIPSE_BUILDS"

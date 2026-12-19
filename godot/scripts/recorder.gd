@@ -3,7 +3,7 @@ class_name Recorder
 ## + Godot AudioEffectCapture on the Master bus, muxed to AAC on stop):
 ## the title menu's Record row and F9 in a match toggle it; quitting stops it. ffmpeg stops
 ## cleanly on SIGTERM (screencapture -v can't be stopped early without losing the video). Videos land in
-## /Volumes/SSDODRI25/eclipse-recordings when that drive is mounted, else ~/Movies/Eclipse.
+## /Volumes/SSDODRI25/ECLIPSE GAME ALL/eclipse-recordings when that drive is mounted, else ~/Movies/Eclipse.
 ## Godot.app (the desktop launcher opens the game through it) needs macOS Screen Recording permission; without it no
 ## file appears, and blocked() says so.
 
@@ -55,7 +55,7 @@ static func blocked() -> bool:
 
 static func folder() -> String:
 	if DirAccess.dir_exists_absolute("/Volumes/SSDODRI25"):
-		return "/Volumes/SSDODRI25/eclipse-recordings"
+		return "/Volumes/SSDODRI25/ECLIPSE GAME ALL/eclipse-recordings"
 	return OS.get_environment("HOME").path_join("Movies/Eclipse")
 
 static func toggle() -> void:
