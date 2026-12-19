@@ -1,0 +1,13 @@
+# Keep LF line endings on every platform: tests read sources and docs with
+# include_str!/read_to_string and expect "\n" (Windows CI used to check out CRLF).
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ogg binary
+*.glb binary
+*.wav binary
+*.mp4 binary
+*.ttf binary
+*.otf binary
+*.icns binary
+*.zip binary

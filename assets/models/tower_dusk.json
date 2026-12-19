@@ -1,0 +1,14 @@
+{
+  "name": "tower_dusk",
+  "clips": [
+    {"name": "idle", "duration": 2, "loop": true, "release": null, "sprite_frames": 24, "sprite_fps": 12},
+    {"name": "attack", "duration": 0.7333333, "loop": false, "release": 0.4, "sprite_frames": 12, "sprite_fps": 15},
+    {"name": "destroyed", "duration": 1.416667, "loop": false, "release": null, "sprite_frames": 18, "sprite_fps": 12}
+  ],
+  "height": 7,
+  "scale": 1.005924,
+  "triangles": 13184,
+  "bones": 14,
+  "materials": ["body", "team"],
+  "team_default": [0.9333333, 0.3019608, 0.3372549]
+}

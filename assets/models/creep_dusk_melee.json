@@ -1,0 +1,16 @@
+{
+  "name": "creep_dusk_melee",
+  "clips": [
+    {"name": "idle", "duration": 1.6, "loop": true, "release": null, "sprite_frames": 16, "sprite_fps": 10},
+    {"name": "run", "duration": 0.8571429, "loop": true, "release": null, "sprite_frames": 12, "sprite_fps": 14},
+    {"name": "attack", "duration": 0.75, "loop": false, "release": 0.4, "sprite_frames": 16, "sprite_fps": 20},
+    {"name": "cast", "duration": 0.8125, "loop": false, "release": 0.4375, "sprite_frames": 14, "sprite_fps": 16},
+    {"name": "death", "duration": 0.7857143, "loop": false, "release": null, "sprite_frames": 12, "sprite_fps": 14}
+  ],
+  "height": 1.4,
+  "scale": 1.087339,
+  "triangles": 3478,
+  "bones": 25,
+  "materials": ["body", "team"],
+  "team_default": [0.7843137, 0.1960784, 0.227451]
+}

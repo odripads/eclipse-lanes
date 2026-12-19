@@ -1,0 +1,17 @@
+{
+  "name": "summon_familiar",
+  "clips": [
+    {"name": "idle", "duration": 0.875, "loop": true, "release": null, "sprite_frames": 14, "sprite_fps": 16},
+    {"name": "run", "duration": 0.5263158, "loop": true, "release": null, "sprite_frames": 10, "sprite_fps": 19},
+    {"name": "attack", "duration": 0.7777778, "loop": false, "release": 0.3888889, "sprite_frames": 15, "sprite_fps": 18},
+    {"name": "cast", "duration": 0.875, "loop": false, "release": 0.5, "sprite_frames": 15, "sprite_fps": 16},
+    {"name": "death", "duration": 1.142857, "loop": false, "release": null, "sprite_frames": 17, "sprite_fps": 14},
+    {"name": "stone", "duration": 1, "loop": true, "release": null, "sprite_frames": 2, "sprite_fps": 2}
+  ],
+  "height": 1.47,
+  "scale": 1.00231,
+  "triangles": 6654,
+  "bones": 34,
+  "materials": ["body", "team"],
+  "team_default": [0.1843137, 0.3333333, 0.7215686]
+}

@@ -1,0 +1,12 @@
+[configuration]
+entry_symbol = "gdext_rust_init"
+compatibility_minimum = 4.4
+reloadable = false
+
+[libraries]
+macos.debug = "res://bin/libeclipse_godot.dylib"
+macos.release = "res://bin/libeclipse_godot.dylib"
+linux.debug = "res://bin/libeclipse_godot.so"
+linux.release = "res://bin/libeclipse_godot.so"
+windows.debug.x86_64 = "res://bin/eclipse_godot.dll"
+windows.release.x86_64 = "res://bin/eclipse_godot.dll"

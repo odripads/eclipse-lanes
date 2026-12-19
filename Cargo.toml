@@ -6,3 +6,10 @@ license = "MIT"
 
 [dependencies]
 macroquad = { version = "0.4", features = ["audio"] }
+# macroquad decodes PNG and TGA only; the painted key art (assets/art) is JPEG.
+image = { version = "0.24", default-features = false, features = ["jpeg"] }
+# Platform-independent float math: online peers on macOS and Windows must step the
+# simulation to the same bits (src/dmath.rs). glam is macroquad's own; its libm
+# feature makes Vec2::from_angle and friends portable too.
+libm = "0.2"
+glam = { version = "0.27", features = ["libm"] }

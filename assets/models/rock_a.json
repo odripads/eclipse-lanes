@@ -1,0 +1,12 @@
+{
+  "name": "rock_a",
+  "clips": [
+    {"name": "idle", "duration": 1, "loop": true, "release": null, "sprite_frames": 1, "sprite_fps": 1}
+  ],
+  "height": 0.9,
+  "scale": 0.9987013,
+  "triangles": 856,
+  "bones": 1,
+  "materials": ["body", "team"],
+  "team_default": [0.1843137, 0.3333333, 0.7215686]
+}

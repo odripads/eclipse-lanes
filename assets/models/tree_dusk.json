@@ -1,0 +1,12 @@
+{
+  "name": "tree_dusk",
+  "clips": [
+    {"name": "idle", "duration": 2, "loop": true, "release": null, "sprite_frames": 16, "sprite_fps": 8}
+  ],
+  "height": 4.9,
+  "scale": 0.990906,
+  "triangles": 5820,
+  "bones": 3,
+  "materials": ["body", "team"],
+  "team_default": [0.1843137, 0.3333333, 0.7215686]
+}

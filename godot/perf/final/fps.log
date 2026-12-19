@@ -1,0 +1,12 @@
+Initialize godot-rust (API v4.6.stable.official, runtime v4.8.stable.official, safeguards balanced)
+Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org
+Metal 4.0 - Forward+ - Using Device #0: Apple - Apple M2 (Apple8)
+
+LOAD 823 ms (pools + warm-up)
+  process 14.57 ms  gpu 10.20 ms  render-cpu 0.47 ms  draws 459  prims 1307k  objects 908
+FPS midlane 1920x1080: avg 92.4 fps (10.83 ms), 1% low 86.6 fps, 924 frames
+CPU script: battle 1.18 ms, bars 0.22 ms, hud 1.47 ms
+SYNC attack release: mean 0.014 s, max 0.027 s over 9 releases
+  process 20.04 ms  gpu 13.74 ms  render-cpu 1.09 ms  draws 922  prims 2604k  objects 1819
+FPS teamfight 1920x1080: avg 70.6 fps (14.16 ms), 1% low 61.4 fps
+CPU script: battle 1.85 ms, bars 0.61 ms, hud 1.89 ms

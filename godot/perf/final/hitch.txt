@@ -1,0 +1,40 @@
+HITCH match: 12274 frames over 180 s (game 00:00-03:00), 1920x1080, quality balanced
+HITCH match frame ms: p50 14.7  p90 15.4  p99 17.5  max 65.4  avg fps 68.2
+HITCH match frames over 33 ms: 8, over 20 ms: 64
+HITCH match spike causes (frames over 25 ms, tags overlap): other (render/OS) 26, script > 8 ms 1
+HITCH teamfight: 1999 frames over 30 s (game 09:36-10:06), 1920x1080, quality balanced
+HITCH teamfight frame ms: p50 14.9  p90 15.9  p99 17.3  max 28.5  avg fps 66.6
+HITCH teamfight frames over 33 ms: 0, over 20 ms: 3
+HITCH teamfight spike causes (frames over 25 ms, tags overlap): other (render/OS) 1
+
+frame, game clock, frame time, process and render CPU of the previous frame, GPU, sim ticks, views spawned, models instantiated, cues, node delta, pipeline compiles | script ms by section (>= 1 ms)
+-- match
+  5909  01:23    27.7 ms  process  19.2  render-cpu   2.5  gpu  14.8  draws  908  prims 2852k  ticks 0  views  0  models  0  cues   0  nodes   +0  pipelines +0  | units 1.8, hud 2.1
+  6377  01:31    37.5 ms  process  16.1  render-cpu   2.9  gpu  15.5  draws  870  prims 2825k  ticks 0  views  0  models  0  cues   0  nodes   +0  pipelines +0  | units 1.9, hud 2.6
+  6457  01:32    27.3 ms  process  37.4  render-cpu   1.5  gpu  14.5  draws  799  prims 2812k  ticks 0  views  0  models  0  cues   0  nodes   +0  pipelines +0  | units 1.9, hud 1.7
+  6475  01:32    30.6 ms  process  16.3  render-cpu   1.7  gpu  29.6  draws  793  prims 2628k  ticks 1  views  0  models  0  cues   0  nodes   +0  pipelines +0  | units 1.2, hud 1.9
+  6543  01:33    26.7 ms  process  30.5  render-cpu   1.5  gpu  14.2  draws  768  prims 2841k  ticks 1  views  0  models  0  cues   0  nodes   +0  pipelines +0  | units 1.2, hud 1.7
+  6689  01:35    32.3 ms  process  16.1  render-cpu   2.0  gpu  14.4  draws  991  prims 2698k  ticks 0  views  0  models  0  cues   0  nodes   +0  pipelines +0  | units 1.5, hud 2.1
+  7175  01:43    34.2 ms  process  15.1  render-cpu   2.1  gpu  14.4  draws 1085  prims 2665k  ticks 1  views  0  models  0  cues   0  nodes   +0  pipelines +0  | units 1.7, hud 1.9
+  7381  01:46    31.7 ms  process  15.4  render-cpu   2.0  gpu  30.7  draws 1076  prims 2666k  ticks 0  views  0  models  0  cues   0  nodes   +0  pipelines +0  | units 1.6, hud 1.6
+  7382  01:46    27.1 ms  process  15.4  render-cpu   2.0  gpu  21.1  draws 1076  prims 2666k  ticks 1  views  0  models  0  cues   2  nodes   +0  pipelines +0  | units 1.5, hud 1.9
+  7383  01:46    28.5 ms  process  15.4  render-cpu   2.0  gpu  23.2  draws 1076  prims 2666k  ticks 0  views  0  models  0  cues   0  nodes   +0  pipelines +0  | units 1.6, hud 1.7
+  7388  01:46    39.0 ms  process  15.4  render-cpu   2.2  gpu  14.4  draws 1076  prims 2666k  ticks 0  views  0  models  0  cues   0  nodes   +0  pipelines +0  | units 1.7, hud 1.8
+  9042  02:10    30.1 ms  process  15.9  render-cpu   2.6  gpu  14.4  draws 1027  prims 2522k  ticks 0  views  0  models  0  cues   0  nodes   +0  pipelines +0  | units 2.1, hud 2.2
+  9295  02:14    34.8 ms  process  16.5  render-cpu   3.3  gpu  33.6  draws  959  prims 2461k  ticks 0  views  0  models  0  cues   0  nodes   +0  pipelines +0  | units 2.8, hud 2.4
+  9296  02:14    27.1 ms  process  16.5  render-cpu   2.9  gpu  24.5  draws  959  prims 2461k  ticks 1  views  0  models  0  cues   9  nodes   +0  pipelines +0  | units 2.3, hud 2.4
+  9298  02:14    27.2 ms  process  16.5  render-cpu   3.1  gpu  21.5  draws  957  prims 2460k  ticks 1  views  0  models  0  cues   3  nodes   +0  pipelines +0  | units 2.4, hud 2.5
+  9309  02:15    38.1 ms  process  16.5  render-cpu   2.8  gpu  14.4  draws  959  prims 2463k  ticks 1  views  0  models  0  cues   0  nodes   +0  pipelines +0  | units 2.2, hud 2.4
+  9334  02:15    26.9 ms  process  16.5  render-cpu   2.7  gpu  14.1  draws  955  prims 2460k  ticks 0  views  0  models  0  cues   0  nodes   +0  pipelines +0  | units 2.2, hud 2.1
+  9565  02:19    28.4 ms  process  19.1  render-cpu   2.9  gpu  27.4  draws  942  prims 2421k  ticks 0  views  0  models  0  cues   0  nodes   +0  pipelines +0  | units 2.2, hud 2.4
+  9566  02:19    25.8 ms  process  19.1  render-cpu   2.8  gpu  23.2  draws  939  prims 2421k  ticks 0  views  0  models  0  cues   0  nodes   +0  pipelines +0  | units 2.3, hud 2.5
+  9567  02:19    26.2 ms  process  19.1  render-cpu   2.8  gpu  23.1  draws  937  prims 2419k  ticks 1  views  0  models  0  cues   1  nodes   +0  pipelines +0  | units 2.4, hud 2.4
+  9568  02:19    25.5 ms  process  19.1  render-cpu   2.9  gpu  23.3  draws  938  prims 2420k  ticks 1  views  0  models  0  cues   2  nodes   +0  pipelines +0  | units 3.7, hud 2.8
+  9576  02:19    33.1 ms  process  19.1  render-cpu   2.4  gpu  14.3  draws  936  prims 2416k  ticks 0  views  0  models  0  cues   0  nodes   +0  pipelines +0  | units 2.1, hud 2.2
+  9605  02:19    38.8 ms  process  32.9  render-cpu   2.9  gpu  14.2  draws  938  prims 2421k  ticks 0  views  0  models  0  cues   0  nodes   +0  pipelines +0  | units 2.3, hud 2.4
+  9861  02:23    31.4 ms  process  17.9  render-cpu   3.1  gpu  30.3  draws  955  prims 2503k  ticks 0  views  0  models  0  cues   0  nodes   +0  pipelines +0  | units 2.3, hud 2.5
+  9863  02:23    39.2 ms  process  17.9  render-cpu   3.3  gpu  21.5  draws  955  prims 2503k  ticks 1  views  0  models  0  cues   2  nodes   +0  pipelines +0  | units 2.2, hud 2.4
+  9866  02:24    25.8 ms  process  17.9  render-cpu   2.9  gpu  15.3  draws  958  prims 2505k  ticks 0  views  0  models  0  cues   0  nodes   +0  pipelines +0  | units 2.8, hud 4.1
+  9876  02:24    65.4 ms  process  17.9  render-cpu   2.9  gpu  14.6  draws  962  prims 2508k  ticks 0  views  0  models  0  cues   0  nodes   +0  pipelines +0  | units 2.2, hud 2.4
+-- teamfight
+  1610  10:01    28.5 ms  process  15.7  render-cpu   2.0  gpu  13.8  draws  774  prims 2275k  ticks 1  views  0  models  0  cues   1  nodes   +0  pipelines +0  | units 1.8, hud 2.5
